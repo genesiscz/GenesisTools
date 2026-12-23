@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileS
 import { dirname, join } from "node:path";
 import { HUB_SERVER_DOORS } from "@app/hub/server/doors";
 import { doorlessPrefix } from "@app/hub/server/doors/types";
+import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import type { LinkGate } from "@genesiscz/utils/browser-router/link-gate";
 import { SafeJSON } from "@genesiscz/utils/json";
 import * as ocrBoxes from "@genesiscz/utils/macos/ocr-boxes";
@@ -49,6 +50,7 @@ import { meetingBadges, meetingsOverview } from "./overview";
 import { removeProject, renameProject, restoreProject } from "./project-admin";
 import { displayFocusSpans, screenTimeline } from "./screen-timeline";
 import { InProcessMeetingsClient } from "./service/client";
+import { AUDIO_INDEX } from "./sound";
 import { saveSoundClock } from "./sound-clock";
 import { openMeetingsWindow, playInWindow, type WindowRequest, windowOpenArgs } from "./window";
 import { revisionsRead, revisionTokens } from "./window-reads";
@@ -598,6 +600,47 @@ describe("window revisions", () => {
         const after = await revisionsRead({ store: meetings, record: created });
         expect(after.speakers).not.toBe(before.speakers);
         expect(after.transcript).toBe(before.transcript);
+    });
+
+    test("a second source that gives no revision makes the window read again, and our own without files does not", async () => {
+        const { meetings } = stores();
+        const made = await meetings.create(
+            { title: "Energy", start: "2026-11-05T10:00:00.000Z", createdBy: "record" },
+            { command: "test", change: "fixture" }
+        );
+        const created = await meetings.update(made.id, { command: "test", change: "two sources" }, (current) => {
+            current.sources = { recorder: { meetingId: made.id }, wisprflow: { meetingId: "w-other" } };
+        });
+        // The owner of the lines is our own recording here; its reader is a fake with a known revision.
+        const linked = {
+            source: { ...wisprflowSource, id: "recorder" as const, revision: async () => "r1" },
+            sourceMeetingId: made.id,
+        };
+        const second = spyOn(wisprflowSource, "revision").mockResolvedValue(null);
+
+        try {
+            const unknown = await revisionsRead({ store: meetings, record: created, linked });
+            expect([unknown.speakers, unknown.transcript, unknown.timeline]).toEqual([null, null, null]);
+
+            second.mockResolvedValue("w2");
+            expect((await revisionsRead({ store: meetings, record: created, linked })).speakers).not.toBeNull();
+
+            // A record whose lines a provider owns, with our recording beside it and none of its revision files.
+            second.mockResolvedValue("w2");
+            const provider = await meetings.update(made.id, { command: "test", change: "one block" }, (current) => {
+                current.sources = { wisprflow: { meetingId: "w-other" } };
+            });
+            mkdirSync(join(meetings.folder(made.id), "audio"), { recursive: true });
+            writeFileSync(join(meetings.folder(made.id), AUDIO_INDEX), "");
+            const own = await revisionsRead({
+                store: meetings,
+                record: provider,
+                linked: { source: wisprflowSource, sourceMeetingId: "w-other" },
+            });
+            expect(own.speakers).not.toBeNull();
+        } finally {
+            second.mockRestore();
+        }
     });
 
     test("word evidence invalidates only the transcript and unknown evidence forces a read", () => {
