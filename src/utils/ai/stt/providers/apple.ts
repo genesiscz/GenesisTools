@@ -12,6 +12,8 @@ const { log } = logger.scoped("ai-stt");
 const READY_DEADLINE_MS = 60_000;
 /** A recognizer that closed its output has this long to say how it ended. */
 const EXIT_DEADLINE_MS = 1_000;
+/** After the end of the sound, the longest silence of the recognizer before it is given up on. */
+const END_DEADLINE_MS = 30_000;
 
 const line = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("ready") }),
@@ -37,10 +39,12 @@ export function openAppleStt({
     command,
     signal,
     readyTimeoutMs = READY_DEADLINE_MS,
+    endTimeoutMs = END_DEADLINE_MS,
 }: {
     command: string[];
     signal?: AbortSignal;
     readyTimeoutMs?: number;
+    endTimeoutMs?: number;
 }): AppleStt {
     signal?.throwIfAborted();
     const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "pipe"], detached: true });
@@ -49,7 +53,22 @@ export function openAppleStt({
     const opened = performance.now();
     let startedAtMs = 0;
     let ended = false;
+    let isReady = false;
+    let isInputEnded = false;
+    let stall: ReturnType<typeof setTimeout> | undefined;
     void ready.catch(() => {});
+
+    /** Each line starts it again, so a long file that is still being heard is not cut. */
+    function watchTheEnd() {
+        if (!isInputEnded || !isReady || ended) {
+            return;
+        }
+        clearTimeout(stall);
+        stall = setTimeout(() => {
+            finish(`The speech recognizer did not finish within ${endTimeoutMs / 1000} s after the sound ended`);
+            killProcessGroup(child, "SIGTERM", "speech recognizer");
+        }, endTimeoutMs);
+    }
 
     function finish(error?: string) {
         if (ended) {
@@ -57,6 +76,7 @@ export function openAppleStt({
         }
         ended = true;
         clearTimeout(deadline);
+        clearTimeout(stall);
         reject(new Error(error ?? "The speech recognizer ended"));
         if (error) {
             queue.push({ kind: "error", text: "", isFinal: false, startedAtMs, error });
@@ -68,6 +88,7 @@ export function openAppleStt({
         const event = line.parse(SafeJSON.parse(text, { strict: true }));
         if (event.kind === "ready") {
             clearTimeout(deadline);
+            isReady = true;
             resolve();
         } else if (event.kind === "error") {
             finish(event.error);
@@ -99,6 +120,7 @@ export function openAppleStt({
             for (const text of lines) {
                 if (text.trim() && !ended) {
                     hear(text);
+                    watchTheEnd();
                 }
             }
         }
@@ -154,7 +176,11 @@ export function openAppleStt({
                 child.stdin.write(pcm);
             }
         },
-        end: () => void child.stdin.end(),
+        end: () => {
+            child.stdin.end();
+            isInputEnded = true;
+            watchTheEnd();
+        },
         async *events() {
             for (let event = await queue.take(); event; event = await queue.take()) {
                 yield event;
