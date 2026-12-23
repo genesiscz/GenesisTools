@@ -1336,6 +1336,32 @@ describe("suggestions from whole voices", () => {
         expect(about(await planned()).evidence?.cleanWindow).toBe(false);
     });
 
+    test("a question about a voice plays a line that sounds like it, also when no line says where it ends", async () => {
+        // A source gives the start of each line alone. The first line of the voice is longer, and it is somebody else.
+        const transcript = meeting.transcript.map(({ endSec: _end, ...entry }) => entry);
+        const hearing = (index: number, toSec: number, nearness: number): Hearing => ({
+            index,
+            fromSec: index * 10,
+            toSec,
+            side: "call",
+            verified: true,
+            kind: "single",
+            digest: "line",
+            samples: 16_000,
+            group: "C2",
+            main: { group: "C2", share: 1, seconds: 2, nearness },
+            share: 1,
+            seconds: 2,
+        });
+        const clip = async (first: number) =>
+            (await planned({ transcript, hearings: [hearing(3, 40, first), hearing(6, 70, 0.8)] })).questions.find(
+                (question) => question.evidence?.voiceGroup === "C2"
+            )!.clip;
+
+        expect(await clip(0.45)).toEqual({ fromSec: 60, toSec: 70 });
+        expect(await clip(0.8)).toEqual({ fromSec: 30, toSec: 40 });
+    });
+
     test("a second run asks nothing twice, and closes a question the witnesses now agree on", async () => {
         const first = await planned();
         const again = await planned({ items: first.items });
