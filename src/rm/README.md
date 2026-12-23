@@ -150,21 +150,23 @@ The first rule that answers decides.
    holds a clone with uncommitted changes or commits on no remote asks, even in the session's scratch.
 6. **git-history** (ask): a `.git` folder or anything inside it, even in the session's scratch: its history and
    unpushed commits go with it.
-7. **git-tracked** (ask): files git tracks. Prefer `git rm`.
-8. **unsaved-clone** (ask): a clone with uncommitted changes or commits on no remote.
-9. **session-scratch** (allow): inside the calling session's `/tmp/cc/<project>/<session id>/` (or the agent's own
+7. **git-unknown** (ask): git gave no answer about the path. It was stopped at its limit of 30 seconds (a loaded Mac),
+   or it could not read the repository around it. The path may be tracked, so no rule below may allow it.
+8. **git-tracked** (ask): files git tracks. Prefer `git rm`.
+9. **unsaved-clone** (ask): a clone with uncommitted changes or commits on no remote.
+10. **session-scratch** (allow): inside the calling session's `/tmp/cc/<project>/<session id>/` (or the agent's own
    folder, such as `/tmp/codex/<project>/<session id>/`). The folder must be named with the FULL session id: the
    SessionStart hook of the genesis-tools plugin prints it. On 2026-11-01, four of 24 requests (395 MB) came from
    scratch folders named with the 8-character prefix. A profile can turn the rule off (`allowSessionScratch`).
-10. **own-files** (allow): a file the calling session wrote that git does not track: with the Write, Edit or
+11. **own-files** (allow): a file the calling session wrote that git does not track: with the Write, Edit or
     NotebookEdit tool (Claude's modified-file journal), or with a Bash command (the agents change log,
     `~/.genesis-tools/agents/<session>/changes.jsonl`, any harness). A Bash file counts only when it was born while
     that command ran (between the start the row records and the row itself), so a file the command only changed, or
     moved in (`mv ~/x ./y` keeps its birthtime), never does. A row written before 2026-11-02 records no start and
     counts for nothing. Only the last 8 MB of the log are read. A profile can turn it off (`allowOwnFiles`), or only
     the Bash part (`ownFilesFromBash`, `own-bash-files`).
-11. **git-untracked** (ask): untracked files git does not ignore, which may be new work.
-12. **tmp-small** (allow): a path in `/tmp` or the per-user temp folder (`getconf DARWIN_USER_TEMP_DIR`, never
+12. **git-untracked** (ask): untracked files git does not ignore, which may be new work.
+13. **tmp-small** (allow): a path in `/tmp` or the per-user temp folder (`getconf DARWIN_USER_TEMP_DIR`, never
     `$TMPDIR`) of at most `tmpSmallMB` (default 10, `tmp-small-mb`; 0 turns it off), with no socket and no repository
     with unsaved work anywhere inside. The rules above already asked for tracked and new work. A scratch root and a
     project folder under it never match, nor the system's folders at the top of a temp root (`com.apple.*`, `tmux-*`,
@@ -177,15 +179,15 @@ The first rule that answers decides.
     `/tmp/removable/disk-reclaim-<ts>/` folders a disk reclaim leaves. `tools rm` of one from an agent opens a
     request, the default rule's reason says `inside /tmp/removable, a staging area for the user's review: tmp-small
     never deletes there (tmp-small-exclude)`, and `tools rm ask <id>` opens it for the person.
-13. **nested-repos** (ask): a folder that holds git repositories.
-14. **preset** (allow): a folder a build or install recreates, next to the file that proves it: `node_modules` next to
+14. **nested-repos** (ask): a folder that holds git repositories.
+15. **preset** (allow): a folder a build or install recreates, next to the file that proves it: `node_modules` next to
     `package.json`, `dist`/`build`/`.next`/`.turbo`/... next to `package.json`, `.build` next to `Package.swift`,
     `target` next to `Cargo.toml`, Gradle and CMake output, Python caches, Pods, Xcode DerivedData and more. The ids:
     `node_modules`, `js-build`, `node-cache`, `swiftpm`, `xcode-derived-data`, `cocoapods`, `rust`, `gradle`,
     `python`, `cmake`, `zig`, `dotnet`, plus the [opt-in cache presets](#opt-in-cache-presets).
-15. **root** (allow): inside a folder the user trusts (`tools rm roots add`). A root the approval window remembered
+16. **root** (allow): inside a folder the user trusts (`tools rm roots add`). A root the approval window remembered
     for "this session, this folder" counts only for that session and for 8 hours (`session`, `expiresAt`).
-16. **default** (ask).
+17. **default** (ask).
 
 A person at a terminal (not inside an agent) is asked to confirm an ask at once, in the same approval window, instead
 of getting a request. A path the person does not tick stays, and the run exits 1.
