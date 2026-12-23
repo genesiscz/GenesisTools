@@ -3,7 +3,7 @@ import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { type LineEvidence, SELF } from "@genesiscz/utils/transcribe/evidence";
-import { SharedMicrophone } from "./engine/evidence/SharedMicrophone";
+import { SharedMicrophone, UNCLEAR_VOICE_MAX } from "./engine/evidence/SharedMicrophone";
 import type { Hearing } from "./engine/input/RecordingObservations";
 import {
     type EvidenceInput,
@@ -431,6 +431,41 @@ describe("several voices at a microphone without seats", () => {
         const { microphone } = heardBy([said("i1", dana, 200)], hearings, lines, near);
         expect(["brief", "guest-one"].map((voice) => microphone?.voices.get(voice)?.voice)).toEqual(["owner", "owner"]);
         expect(microphone?.voices.get("guest-two")?.voice).toBe("other");
+    });
+
+    test("a short voice that is far from the owner's own one, and not far enough for a stranger, is only maybe the owner", () => {
+        const rows = [own(0, "self"), own(1, "self"), own(2, "second"), own(3, "second"), own(4, "second")];
+        const transcript = lines.slice(0, 5);
+        const at = (owner: number, items: unknown[] = []) => {
+            const record = meetingRecordSchema.parse({ ...scene(transcript).record, items });
+            return SharedMicrophone.of({
+                record,
+                hearings: rows,
+                groups: [
+                    { group: "self", seconds: 60, owner: 0.77 },
+                    { group: "second", seconds: 80, owner },
+                ],
+                transcript,
+                selfName: dana,
+            });
+        };
+
+        const doubt = at(0.47);
+        expect(doubt?.at(0)).toEqual({ voice: "owner", group: "self" });
+        expect(doubt?.at(2)).toEqual({ voice: "unclear", group: "second" });
+        expect(doubt?.voices.get("second")).toEqual({ voice: "unknown" });
+        expect(doubt?.unnamed).toMatchObject([{ group: "second", ownerKnown: true, maybeOwner: true }]);
+        // The owner's name stays a guess there, never a certain one.
+        const input = scene(transcript);
+        const speakers = new LineSpeakers({ ...input, selfName: dana, microphone: doubt });
+        expect(speakers.ownerCeiling({ fromSec: 20, toSec: 20, label: eli, speaker: dana })).toBe(UNCLEAR_VOICE_MAX);
+
+        expect(at(0.6)).toBeUndefined();
+        expect(at(0.3)?.at(2)).toEqual({ voice: "other", group: "second" });
+        expect(at(0.3)?.unnamed[0]).not.toHaveProperty("maybeOwner");
+        // One answer decides it.
+        expect(at(0.47, [said("i1", dana, 20)])?.at(3)).toMatchObject({ voice: "owner", group: "second" });
+        expect(at(0.47, [said("i1", flo, 20)])?.at(3)).toMatchObject({ voice: "other", named: { person: flo } });
     });
 
     test("one answer that names many lines of a voice counts once for how sure the voice is", () => {

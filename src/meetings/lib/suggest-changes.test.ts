@@ -1562,13 +1562,17 @@ test("automatic recognizes current call activity without a recorder account and 
         person: named,
         at: now,
     });
-    const byEar = (assignments: ReturnType<typeof assignment>[]) => [
-        ...earNamedVoices({ assignments, hearings: heard, transcript, merges: [] }).values(),
+    const byEar = (assignments: ReturnType<typeof assignment>[], hearings = heard) => [
+        ...earNamedVoices({ assignments, hearings, transcript, merges: [] }).values(),
     ];
     expect(byEar([assignment("s1", 0, rival)])).toEqual([rival]);
     expect(byEar([assignment("s1", 0, rival), assignment("s2", 5, person)])).toEqual([]);
     // The line at 10 s has no main voice, so its name is no vote.
     expect(byEar([assignment("s1", 0, rival), assignment("s2", 10, person)])).toEqual([rival]);
+    // A named line that sounds nothing like its voice says who speaks on the line, not whose voice it is.
+    const sounding = (nearness: number) => heard.map((row) => ({ ...row, main: { ...row.main, nearness } }));
+    expect(byEar([assignment("s1", 0, rival)], sounding(0.45))).toEqual([rival]);
+    expect(byEar([assignment("s1", 0, rival)], sounding(0.3))).toEqual([]);
     const withVoice = plan("automatic", { ...inputs, hearings: heard.map((row) => ({ ...row, earNamed: rival })) });
     const voices = withVoice.items.map((item) => [item.evidence?.transcriptLine, item.evidence?.heardVoice]);
     expect(voices).toContainEqual([0, { group: "a".repeat(16), earNamed: rival }]);
@@ -2889,7 +2893,7 @@ describe("several voices at a microphone that no seat describes", () => {
         const alone = scene({ voices: ["mine", "mine", undefined] }).data;
         expect(await plan(alone)).toEqual(await plan({ ...alone, microphoneGroups: undefined }));
 
-        const visit = visitor(0.6);
+        const visit = visitor(0.7);
         expect(await plan(visit)).toEqual(await plan({ ...visit, microphoneGroups: undefined }));
 
         const seated = scene().data;
@@ -2926,6 +2930,37 @@ describe("several voices at a microphone that no seat describes", () => {
         expect(await named({ ...far, microphoneGroups: [mine!, { ...theirs!, seconds: 20 }] })).toBe(before);
         // The owner's own voice is far from the samples too (another microphone), so nothing says who is who.
         expect(await named({ ...far, microphoneGroups: [{ ...mine!, owner: 0.5 }, theirs!] })).toBe(before);
+    });
+
+    test("a short voice between the owner's and a stranger's keeps the owner's name as a guess, and one question asks", async () => {
+        const { entries, record } = await run(visitor(0.6));
+        const theirs = entries.filter((_, index) => index < 20 && index % 3 === 1);
+        expect(theirs.length).toBeGreaterThan(0);
+        expect(theirs.map((entry) => entry.speaker)).toEqual(theirs.map(() => `[${owner}: 50 %]`));
+        const asked = record.items.filter((item) => item.kind === "question" && item.evidence?.microphoneVoice);
+        expect(asked).toMatchObject([{ evidence: { microphoneVoice: { voice: "unclear" } } }]);
+    });
+
+    test("the question about a voice at the microphone plays a line that sounds like the voice", async () => {
+        const plays = async (like: number | undefined) => {
+            const far = visitor(0.2);
+            const hearings = far.hearings!.map((row) =>
+                row.group === "theirs"
+                    ? {
+                          ...row,
+                          toSec: row.index === 4 ? row.toSec : row.toSec + 0.5,
+                          main: { ...row.main!, nearness: row.index === 4 ? like : 0.5 },
+                      }
+                    : row
+            );
+            const { record } = await run({ ...far, hearings });
+            const question = record.items.find((item) => item.kind === "question" && item.evidence?.microphoneVoice);
+            const { fromSec } = hearings.find((row) => row.index === 4)!;
+            return question?.kind === "question" && question.clip?.fromSec === fromSec;
+        };
+
+        expect(await plays(0.8)).toBe(true);
+        expect(await plays(0.5)).toBe(false);
     });
 
     test("seats that put the owner there alone are wrong only when somebody else's voice speaks beside theirs", async () => {

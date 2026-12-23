@@ -1508,16 +1508,14 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
                       found,
                   });
             // The recorder's own label names the owner without a finding. A line without a clear voice needs one, or it
-            // shows the owner as certain.
-            const finding =
-                heard?.voice === "unclear" && !named && isSelfLabel
-                    ? {
-                          speaker: selfName,
-                          rules: [MeetingRule.Channel],
-                          confidence: UNCLEAR_VOICE_MAX,
-                          microphoneVoice: heard,
-                      }
-                    : named;
+            // shows the owner as certain. A voice that may be the owner's is asked about, so its lines carry it.
+            const owner: EvidenceFinding | undefined =
+                !named && isSelfLabel
+                    ? { speaker: selfName, rules: [MeetingRule.Channel], confidence: UNCLEAR_VOICE_MAX }
+                    : heard?.group && (!named?.speaker || sameName(named.speaker, selfName))
+                      ? named
+                      : undefined;
+            const finding = heard?.voice === "unclear" && owner ? { ...owner, microphoneVoice: heard } : named;
 
             if (!finding) {
                 outcomes.push({ kind: "none", line, reason: "no-finding" });
