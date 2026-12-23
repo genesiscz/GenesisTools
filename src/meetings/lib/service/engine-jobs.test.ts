@@ -532,6 +532,29 @@ describe("what a job waits for", () => {
             expect(await facts("2026-03-02T08:50:00Z", "2026-03-02T09:20:00Z")).toBe(false);
         });
 
+        test("a setting that was turned off while the recording was written down stops the guesses", async () => {
+            const { id, store } = await recorded();
+            let suggested = 0;
+            const result = await runGuess({
+                store,
+                meeting: id,
+                signal: new AbortController().signal,
+                tell: () => {},
+                own: async () => {
+                    await new MeetingsConfigStore().update((raw) => {
+                        raw.global = { engine: { afterRecording: "off" } };
+                    });
+                    return { lines: true, notes: [] };
+                },
+                suggest: async () => {
+                    suggested++;
+                    throw new Error("no run may start");
+                },
+            });
+            expect(result).toMatchObject({ guesses: 0, questions: 0 });
+            expect(suggested).toBe(0);
+        });
+
         test("a person's start does not wait for another source", async () => {
             const { id, jobs, engine, runs, running } = await recorded();
             await jobs.request({ meeting: id, trigger: "person" });
@@ -1484,6 +1507,60 @@ describe("a changed voice", () => {
         engine.stop();
     });
 
+    test("a round that could not be saved as ended is closed once the storage works, without a second look", async () => {
+        const { note, clock, pass } = await changing();
+        await note();
+        let looks = 0;
+        let full = true;
+        class Full extends VoiceRounds {
+            override async close(...args: Parameters<VoiceRounds["close"]>) {
+                if (full) {
+                    throw new Error("the disk is full");
+                }
+
+                await super.close(...args);
+            }
+        }
+
+        const rounds = new Full();
+        const { engine } = await rig({
+            now: clock,
+            rounds,
+            plan: async () => {
+                looks++;
+                return { meetings: [], changed: [], left: {}, usable: [] };
+            },
+        });
+        pass(QUIET_ROUND_MS);
+        await engine.wake();
+        await engine.settled();
+        expect(rounds.open()).toBeDefined();
+        full = false;
+        await engine.wake();
+        await engine.settled();
+        expect(rounds.open()).toBeUndefined();
+        expect(looks).toBe(1);
+        engine.stop();
+    });
+
+    test("a meeting whose lines did not read is kept for the next round", async () => {
+        const { rounds, note, clock, pass } = await changing();
+        await note("one");
+        const { engine } = await rig({
+            now: clock,
+            plan: async () => ({ meetings: [], changed: [], left: {}, usable: [], unread: ["a"] }),
+        });
+        pass(QUIET_ROUND_MS);
+        await engine.wake();
+        await engine.settled();
+        expect(rounds.read()).toEqual({ version: 1, usable: [], unread: ["a"] });
+        await note("two");
+        expect(rounds.open()?.unread).toEqual(["a"]);
+        // A look that fails has read nothing, so the list stays.
+        await rounds.close(rounds.open()!);
+        expect(rounds.read().unread).toEqual(["a"]);
+    });
+
     test("each meeting it names gets a job that says why, behind every other job", async () => {
         const named: string[] = [];
         const { create, note, wake, pass, jobs, engine, runs, running } = await changing(() => named);
@@ -1777,6 +1854,37 @@ describe("a changed voice", () => {
                 "lines-not-read": 1,
             });
             expect(plan.usable.map(({ owner }) => owner.name)).toEqual(["Bob Example", "Alice Example"]);
+        });
+
+        test("a meeting whose lines did not read runs in a later round, once they read", async () => {
+            const { store, create, teach, config, taught } = await library();
+            teach();
+            const meeting = await create("Retro");
+            let readable = false;
+            const plan = (more: { unread?: string[]; known?: UsableRow[] }) =>
+                planVoiceRound({
+                    store,
+                    config: config(),
+                    round: { ...round, meetings: { [taught]: now }, ...(more.unread ? { unread: more.unread } : {}) },
+                    ...(more.known ? { known: more.known } : {}),
+                    heard: async ({ id }) => (id === meeting ? voice(ALICE) : []),
+                    source: async () => {
+                        if (!readable) {
+                            throw new Error("no transcript");
+                        }
+
+                        return source();
+                    },
+                });
+            const first = await plan({});
+            expect(first).toMatchObject({ meetings: [], unread: [meeting] });
+            // The next round knows every sample, so only the list brings the meeting back.
+            const known = first.usable;
+            expect((await plan({ unread: [meeting], known })).unread).toEqual([meeting]);
+            readable = true;
+            const later = await plan({ unread: [meeting], known });
+            expect(later.meetings.map((one) => one.meeting)).toEqual([meeting]);
+            expect(later.unread).toBeUndefined();
         });
 
         test("a sample that only its own side may use reaches the kept voice of that side", async () => {

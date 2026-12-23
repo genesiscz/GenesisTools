@@ -36,6 +36,8 @@ const roundSchema = z.object({
     meetings: z.record(z.string(), z.string()),
     /** The meetings where guesses are open because their sample was corrected. A run makes them again. */
     emptied: z.array(z.string()).optional(),
+    /** Meetings whose lines did not read when a voice changed. They run once the lines read. */
+    unread: z.array(z.string()).optional(),
 });
 export type VoiceRound = z.output<typeof roundSchema>;
 
@@ -46,6 +48,8 @@ const stateSchema = z.object({
     round: roundSchema.optional(),
     /** Meetings of a closed round that lost guesses and got no run yet. The next round takes them over. */
     emptied: z.array(z.string()).optional(),
+    /** The `unread` of a closed round, for the next one. */
+    unread: z.array(z.string()).optional(),
     /** Meetings that have to compare a voice again after an answer elsewhere, and have no job for it yet. */
     owed: z.array(z.string()).optional(),
 });
@@ -73,6 +77,8 @@ export const voicePlanSchema = z.object({
     changed: z.array(z.object({ before: z.number(), after: z.number() })),
     left: z.partialRecord(z.enum(LEFT_OUT), z.number()),
     usable: z.array(usableRowSchema),
+    /** The meetings whose lines did not read, so nothing is known about them yet. */
+    unread: z.array(z.string()).optional(),
 });
 export type VoicePlan = z.output<typeof voicePlanSchema>;
 
@@ -140,7 +146,8 @@ export class VoiceRounds {
         const { meeting = LIBRARY, at, restored = [] } = options;
         await this.change((state) => {
             const { since = at, last = at, revision = 0, meetings = {}, emptied = [] } = state.round ?? {};
-            const { emptied: carried = [], ...rest } = state;
+            const { emptied: carried = [], unread: waiting = [], ...rest } = state;
+            const unread = [...new Set([...waiting, ...(state.round?.unread ?? [])])];
             const still = [...carried, ...emptied].filter((one) => !restored.includes(one));
             const without = [...new Set([...still, ...(options.emptied ?? [])])];
             return {
@@ -151,6 +158,7 @@ export class VoiceRounds {
                     revision: revision + 1,
                     meetings: { ...meetings, [meeting]: at },
                     ...(without.length > 0 ? { emptied: without } : {}),
+                    ...(unread.length > 0 ? { unread } : {}),
                 },
             };
         });
@@ -158,9 +166,14 @@ export class VoiceRounds {
 
     /**
      * The engine looked at the round. One more change since then keeps it open, and only what is new counts next.
-     * `unqueued`: meetings of `emptied` that got no job, so the next round has them.
+     * `unqueued`: meetings of `emptied` that got no job, so the next round has them. `unread`: what the look could not
+     * read; without it, as after a failed look, the earlier list stays.
      */
-    async close(round: VoiceRound, usable?: UsableRow[], unqueued: readonly string[] = []): Promise<void> {
+    async close(
+        round: VoiceRound,
+        usable?: UsableRow[],
+        { unqueued = [], unread }: { unqueued?: readonly string[]; unread?: readonly string[] } = {}
+    ): Promise<void> {
         await this.change((state) => {
             const added =
                 state.round && (state.round.revision !== round.revision || state.round.last !== round.last)
@@ -168,11 +181,14 @@ export class VoiceRounds {
                     : undefined;
             // An open round holds its own `emptied`, which includes those of this one.
             const emptied = added ? [] : [...new Set([...(state.emptied ?? []), ...unqueued])];
+            const waiting = [...(unread ?? (added ?? state.round)?.unread ?? state.unread ?? [])];
+            const left = waiting.length > 0 ? waiting : undefined;
             return {
                 version: 1,
                 ...((usable ?? state.usable) ? { usable: usable ?? state.usable } : {}),
-                ...(added ? { round: added } : {}),
+                ...(added ? { round: { ...added, unread: left } } : {}),
                 ...(emptied.length > 0 ? { emptied } : {}),
+                ...(!added && left ? { unread: left } : {}),
                 ...(state.owed ? { owed: state.owed } : {}),
             };
         });

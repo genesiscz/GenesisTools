@@ -82,6 +82,8 @@ export class MeetingEngineJobs {
     private planning?: AbortController;
     /** The last change of the round it looked at (`changeOf`), so a round that cannot be closed is not looked at in a circle. */
     private lookedAt?: string;
+    /** The end of a look that could not be saved. Every later look tries it again, so the jobs behind it go on. */
+    private unclosed?: () => Promise<void>;
     private readonly rounds: VoiceRounds;
     private looking?: Promise<void>;
     private again = false;
@@ -177,6 +179,10 @@ export class MeetingEngineJobs {
     private async look(): Promise<void> {
         clearTimeout(this.timer);
         const { jobs, facts, store } = this.options;
+        if (!this.planning) {
+            await this.closeRound();
+        }
+
         const active = jobs.list({ active: true }).reverse();
         const round = this.rounds.open();
         await this.checkRun();
@@ -269,7 +275,7 @@ export class MeetingEngineJobs {
     /**
      * The voices were quiet for long enough: asks for a run in each meeting where they change a name (ADR 0123). A look
      * that fails ends the round and is not repeated. What it missed is still in the next one, because only a look that
-     * worked saves the samples it saw.
+     * worked saves the samples it saw. A round that cannot be saved as ended is closed by a later look.
      */
     private planRound(round: VoiceRound): void {
         const planning = new AbortController();
@@ -290,7 +296,7 @@ export class MeetingEngineJobs {
                         queued.add(meeting);
                     }
 
-                    await this.rounds.close(round, plan.usable);
+                    this.unclosed = () => this.rounds.close(round, plan.usable, { unread: plan.unread ?? [] });
                 } catch (error) {
                     if (!this.closed) {
                         log.warn(
@@ -298,15 +304,32 @@ export class MeetingEngineJobs {
                             "the meetings of a changed voice were not found; the next round looks again"
                         );
                         const unqueued = (round.emptied ?? []).filter((meeting) => !queued.has(meeting));
-                        await this.rounds.close(round, undefined, unqueued);
+                        this.unclosed = () => this.rounds.close(round, undefined, { unqueued });
                     }
                 }
+
+                await this.closeRound();
             })
             .catch((error: unknown) => log.warn({ error }, "a round of changed voices could not end"))
             .finally(() => {
                 this.planning = undefined;
                 void this.wake();
             });
+    }
+
+    private async closeRound(): Promise<void> {
+        const close = this.unclosed;
+
+        if (!close) {
+            return;
+        }
+
+        try {
+            await close();
+            this.unclosed = undefined;
+        } catch (error) {
+            log.warn({ error }, "a round of changed voices could not end; the next look tries again");
+        }
     }
 
     /** The last Meetings window closed: the waits after answers end, except in a meeting where a round still runs. */

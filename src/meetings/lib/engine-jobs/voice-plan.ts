@@ -357,6 +357,8 @@ function namesThatChange(
     });
 }
 
+const UNREAD_REASON = "The lines of this meeting did not read when a voice changed, so it is compared now.";
+
 /** Why the meeting runs, for a person who never opened it today. */
 export function reasonText(people: readonly ChangedVoice[]): string {
     if (people.length === 0) {
@@ -401,12 +403,23 @@ export async function planVoiceRound(options: {
     const same = samePersonOwner(library);
     const left: VoicePlan["left"] = {};
     const meetings: Array<VoicePlan["meetings"][number] & { start: string }> = [];
-    for (const record of change.people.length > 0 || round.emptied?.length ? store.list() : []) {
+    const unread: string[] = [];
+    const due = change.people.length > 0 || round.emptied?.length || round.unread?.length;
+    for (const record of due ? store.list() : []) {
         const found = await runsAgain({ store, config, round, change, same, record, heard, source });
         if (typeof found === "string") {
             left[found] = (left[found] ?? 0) + 1;
+
+            if (found === "lines-not-read") {
+                unread.push(record.id);
+            }
         } else {
-            meetings.push({ meeting: record.id, reason: reasonText(found), start: record.start });
+            const waited = found.length === 0 && !round.emptied?.includes(record.id);
+            meetings.push({
+                meeting: record.id,
+                reason: waited ? UNREAD_REASON : reasonText(found),
+                start: record.start,
+            });
         }
     }
 
@@ -417,6 +430,7 @@ export async function planVoiceRound(options: {
         changed: change.people.map(({ before, after }) => ({ before: before.size, after: after.size })),
         left,
         usable: change.after.library.samples.map(({ id, owner }) => ({ id, owner })),
+        ...(unread.length > 0 ? { unread } : {}),
     };
     log.info(
         { meetings: plan.meetings.length, changed: plan.changed, left },
@@ -428,9 +442,15 @@ export async function planVoiceRound(options: {
 /** The changed people who can speak in a meeting, and everybody the run compares its voices with. */
 function whoChangedHere(
     record: MeetingRecord,
-    options: { change: VoiceChange; same: SamePerson; emptied: boolean; participants?: SourcePeople }
+    options: {
+        change: VoiceChange;
+        same: SamePerson;
+        emptied: boolean;
+        unread: boolean;
+        participants?: SourcePeople;
+    }
 ): { here: ChangedVoice[]; listed: readonly string[] | undefined; guessed: readonly string[] } | LeftOut {
-    const { change, same, emptied } = options;
+    const { change, same, emptied, unread } = options;
     const compared = comparedPeople(record, options.participants);
     if (compared === "nobody" && !emptied) {
         return "nobody-compared";
@@ -440,7 +460,7 @@ function whoChangedHere(
     const guessed = guessedPeople(record);
     const named = [...(listed ?? []), ...guessed];
     const here = change.people.filter(({ owner }) => !listed || named.some((name) => same({ name }, owner)));
-    return here.length === 0 && !emptied ? "nobody-changed-here" : { here, listed, guessed };
+    return here.length === 0 && !emptied && !unread ? "nobody-changed-here" : { here, listed, guessed };
 }
 
 /** The changed people that a run would name in another way here, or why the meeting stays as it is. */
@@ -462,6 +482,8 @@ async function runsAgain(options: {
 
     // The run after its own answers knew every sample already.
     const emptied = round.emptied?.includes(record.id) === true;
+    // What changed for it is in the samples of an earlier look, so it runs once its lines read.
+    const unread = round.unread?.includes(record.id) === true;
     if (!emptied && !changedAfter(round, record.id)) {
         return "answered-last";
     }
@@ -497,7 +519,7 @@ async function runsAgain(options: {
         return "all-decided";
     }
 
-    const found = whoChangedHere(record, { change, same, emptied, participants });
+    const found = whoChangedHere(record, { change, same, emptied, unread, participants });
     if (typeof found === "string") {
         return found;
     }
@@ -510,12 +532,13 @@ async function runsAgain(options: {
     const hidden = here.filter(
         ({ owner, lostSound }) => lostSound && !answered(owner.name) && guessed.some((name) => same({ name }, owner))
     );
-    if (voices.length === 0 && hidden.length === 0 && !emptied) {
+    const forced = emptied || unread;
+    if (voices.length === 0 && hidden.length === 0 && !forced) {
         return "same-names";
     }
 
     const renamed = namesThatChange(voices, { recordings, lines, same, answered });
-    if (renamed.length === 0 && hidden.length === 0 && !emptied) {
+    if (renamed.length === 0 && hidden.length === 0 && !forced) {
         return "shown-already";
     }
 
