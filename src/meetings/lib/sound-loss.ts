@@ -258,7 +258,11 @@ export function markMeetingSoundLoss(options: {
                     (change.source === source &&
                         // Another microphone took over: the sound went on.
                         !changes.some(
-                            (later) => later.kind === "device" && later.source === source && later.untilMs > change.atMs
+                            (later) =>
+                                later.kind === "device" &&
+                                later.source === source &&
+                                later.resumed !== false &&
+                                later.untilMs > change.atMs
                         )));
             return hits ? [change] : [];
         });

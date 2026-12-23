@@ -63,7 +63,8 @@ export class QuietMicrophone {
         this.window ??= { index, mic: [], call: [], input };
         const mic = dbfs(block.mic);
 
-        if (mic !== undefined) {
+        // A call level nobody measured (muted, or no samples) is not a silent call, so such a block tells nothing.
+        if (mic !== undefined && block.system !== null) {
             this.window.mic.push(mic);
             this.window.call.push(dbfs(block.system) ?? -120);
         }
@@ -96,6 +97,11 @@ export class QuietMicrophone {
 
         if (isKnown && level <= percentile(usual, 0.5) - DROP_DB) {
             if (isSpeech) {
+                // The loud windows from before the stretch are its baseline, not interruptions of it.
+                if (this.quiet.length === 0) {
+                    this.loud = [];
+                }
+
                 this.quiet.push({ fromMs, level });
             }
 

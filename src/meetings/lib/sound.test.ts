@@ -484,6 +484,13 @@ test("sound lost at a change of the microphone names its cause, and only a micro
         [[], []],
         [[], []],
     ]);
+    // A device chosen while nothing records with it is no sign that the sound came back.
+    expect(
+        lossOf([
+            { ...gone, atMs: zero + 5000 },
+            { kind: "device", source: "mic", atMs: zero + 6000, untilMs: zero + 6000, resumed: false },
+        ])[1]?.[0]
+    ).toEqual([[1000, 6000]]);
     // It went away for good while the call went on: the system track is whole.
     expect(lossOf([{ ...gone, atMs: zero + 5000 }])).toEqual([
         [[[1000, 4000]], ["screen piece restarted"]],

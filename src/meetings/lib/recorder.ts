@@ -154,11 +154,13 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                               }
                               previousLevels = block;
                               levels?.observe(block);
-                              const { muted } = recording.audio;
+                              const { muted, sources } = recording.audio;
+                              // A recording of the microphone alone has no call sound to wait for.
+                              const call = sources.includes("system") ? block.system : 0;
                               const span = quiet?.observe({
                                   ...block,
                                   mic: muted.mic ? null : block.mic,
-                                  system: muted.system ? null : block.system,
+                                  system: muted.system ? null : call,
                               });
                               if (span) {
                                   void run.noteQuiet(span);

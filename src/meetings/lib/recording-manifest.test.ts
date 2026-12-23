@@ -220,10 +220,11 @@ async function soundOnlyRun(
     during: (run: {
         handle: RecordingHandle;
         folder: string;
-        levels: (atMs: number, micDb: number) => void;
+        levels: (atMs: number, micDb: number, system?: number | null) => void;
         notices: Array<{ title: string; message: string }>;
         argv: string[];
-    }) => Promise<void>
+    }) => Promise<void>,
+    audio?: Array<"mic" | "system">
 ) {
     const store = new MeetingStore(new Storage(`sound-only-${crypto.randomUUID()}`));
     const record = await store.create(
@@ -247,6 +248,7 @@ async function soundOnlyRun(
         store,
         meetingId: record.id,
         withoutScreen: "the test records no screen",
+        ...(audio ? { audio } : {}),
         capture: meetingsConfigSchema.parse({ global: { capture } }).global.capture,
         deps: {
             recorder: new SoundOnly({
@@ -276,11 +278,11 @@ async function soundOnlyRun(
             folder,
             argv,
             notices,
-            levels: (atMs, micDb) =>
+            levels: (atMs, micDb, system = 0) =>
                 options.onLevels?.({
                     atMs,
                     mic: 10 ** (micDb / 20),
-                    system: 0,
+                    system,
                     input: "Mac Microphone",
                     output: "Out",
                 }),
@@ -376,6 +378,21 @@ test("a microphone that hears the person very quietly is marked, and one notice 
             ].slice(0, spans)
         );
     }
+}, 60_000);
+
+test("a recording of the microphone alone still marks a quiet microphone", async () => {
+    const zero = Date.parse("2026-11-03T12:00:00.000Z");
+    const { record } = await soundOnlyRun(
+        {},
+        async ({ levels }) => {
+            for (let block = 0; block < 7 * 600; block++) {
+                const db = block < 4 * 600 ? -20 : -45;
+                levels(zero + block * 100, block % 10 < 5 ? db : db - 30, null);
+            }
+        },
+        ["mic"]
+    );
+    expect(record.recording?.quietSpans).toHaveLength(1);
 }, 60_000);
 
 // Each wait ends on its event; the bound only has to outlast a loaded full-suite run, where 5 s was too short.
