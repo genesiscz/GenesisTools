@@ -95,6 +95,11 @@ export function SidePanel({ target }: { target: PanelTarget }) {
 
         seededPanelRef.current = true;
 
+        // A fold that the account no longer remembers must not fold the next page before the account answers.
+        if (panel.rememberCollapse === false && storedCollapse) {
+            void setPanelCollapsed(false);
+        }
+
         if (panel.defaultTab && isVideoDetailTab(panel.defaultTab)) {
             setActive(panel.defaultTab);
         }
@@ -139,9 +144,9 @@ export function SidePanel({ target }: { target: PanelTarget }) {
                 <ServerNotice health={health} />
                 <PageNotice />
                 {target.kind === "channel" ? (
-                    <ChannelPanel handle={target.handle} />
+                    <ChannelPanel key={target.handle} handle={target.handle} />
                 ) : target.kind === "playlist" ? (
-                    <PlaylistPanel listId={target.listId} />
+                    <PlaylistPanel key={target.listId} listId={target.listId} />
                 ) : (
                     <VideoPanel
                         key={target.videoId}

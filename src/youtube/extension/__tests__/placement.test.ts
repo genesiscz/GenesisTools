@@ -139,8 +139,8 @@ describe("initialCollapse", () => {
         expect(initialCollapse({ account: {}, stored: null })).toBeNull();
     });
 
-    it("leaves this browser's fold out when the account turned remembering off", () => {
-        expect(initialCollapse({ account: { rememberCollapse: false }, stored: true })).toBeNull();
+    it("opens the panel over this browser's fold when the account turned remembering off", () => {
+        expect(initialCollapse({ account: { rememberCollapse: false }, stored: true })).toBe(false);
         expect(initialCollapse({ account: { rememberCollapse: false, collapsed: false }, stored: true })).toBe(false);
     });
 });
