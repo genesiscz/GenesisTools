@@ -30,6 +30,7 @@ import {
 } from "@genesiscz/utils/genesis-tools/areas/person/system-dialog";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { persistentFixture } from "@genesiscz/utils/test/persistent-fixture";
 import { sessionScratchPath } from "../../../plugins/genesis-tools/hooks/session-scratch";
 import {
     type AppApproval,
@@ -452,6 +453,79 @@ describe("git", () => {
         expect(facts.get(join(repo, "dist"))).toEqual({ state: "ignored", repo });
         expect(facts.get(join(repo, "notes.md"))).toEqual({ state: "untracked", repo });
         expect(facts.get(outside)).toEqual({ state: "none" });
+    });
+
+    describe.skipIf(process.platform === "win32")("when git gives no answer", () => {
+        // A git that a signal ends at one subcommand, as the time limit does on a loaded Mac; every other call is git's.
+        const silentGit = persistentFixture("git", "rm-silent-git-v1", (path) => {
+            writeFileSync(
+                path,
+                '#!/bin/sh\ncase " $* " in *" $GT_TEST_SILENT_GIT "*) kill -TERM $$ ;; esac\nexec "$GT_TEST_REAL_GIT" "$@"\n',
+                { mode: 0o755 }
+            );
+        });
+        const realGit = Bun.which("git") ?? "";
+
+        async function verdictWithout(subcommand: string, path: string, context: RmRuleContext) {
+            let seen: { kind: string; rule: string; unsaved?: boolean } | undefined;
+            await env.testing.withOverrides(
+                {
+                    PATH: `${dirname(silentGit)}:${env.get("PATH") ?? ""}`,
+                    GT_TEST_SILENT_GIT: subcommand,
+                    GT_TEST_REAL_GIT: realGit,
+                },
+                () => {
+                    const { kind, rule, unsaved } = evaluateTarget(resolveTarget(path, context.cwd), context);
+                    seen = { kind, rule, unsaved };
+                }
+            );
+            return seen;
+        }
+
+        test("a path no answer came for needs the user, also in a preset, the session's own files and a small temp file", async () => {
+            const tracked = join(repo, "src", "a.ts");
+            const unknown = { kind: "ask", rule: "git-unknown", unsaved: true };
+            const own = ctx({ ownFiles: new Set([tracked]) });
+            const temp = ctx({ tempRoots: [base] });
+
+            for (const subcommand of ["rev-parse", "ls-files"]) {
+                expect(await verdictWithout(subcommand, tracked, own)).toEqual(unknown);
+                expect(await verdictWithout(subcommand, tracked, temp)).toEqual(unknown);
+                expect(await verdictWithout(subcommand, join(repo, "dist"), ctx())).toEqual(unknown);
+            }
+
+            // The same fake with nothing to stop at: git answers, so the verdicts are the usual ones.
+            expect(await verdictWithout("no-such-call", tracked, own)).toMatchObject({ rule: "git-tracked" });
+            expect(await verdictWithout("no-such-call", join(repo, "dist"), ctx())).toMatchObject({ rule: "preset" });
+        });
+
+        test("a tracked file whose changes git could not list counts as changed", async () => {
+            const tracked = join(repo, "src", "a.ts");
+
+            expect(await verdictWithout("status", tracked, ctx())).toEqual({
+                kind: "ask",
+                rule: "git-tracked",
+                unsaved: true,
+            });
+            expect(await verdictWithout("no-such-call", tracked, ctx())).toMatchObject({ unsaved: false });
+        });
+
+        test("a clean clone whose changes or unpushed commits git could not list is never small temp waste", async () => {
+            const clone = join(base, "silent-parent", "clone");
+            dir("silent-parent");
+            git(repo, "clone", "-q", repo, clone);
+            const temp = ctx({ tempRoots: [base] });
+
+            expect(await verdictWithout("no-such-call", clone, temp)).toMatchObject({
+                kind: "allow",
+                rule: "tmp-small",
+            });
+
+            for (const subcommand of ["status", "log"]) {
+                expect(await verdictWithout(subcommand, clone, temp)).toMatchObject({ rule: "unsaved-clone" });
+                expect(await verdictWithout(subcommand, dirname(clone), temp)).toMatchObject({ kind: "ask" });
+            }
+        });
     });
 });
 

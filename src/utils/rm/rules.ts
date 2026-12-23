@@ -2,6 +2,7 @@ import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync } from "n
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
 import type { TranscriptAnchor } from "@genesiscz/utils/agent/source-anchor";
+import { env } from "@genesiscz/utils/env";
 import { formatBytes, formatCount } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -106,6 +107,8 @@ export interface RmGitFacts {
     unsavedClone: string | null;
     /** Set when the target is a linked worktree that git still lists. */
     linkedWorktreeOf: string | null;
+    /** Git gave no answer: stopped at its time limit, killed, or refused inside a work tree. The counts say nothing. */
+    unanswered: boolean;
 }
 
 export interface RmRuleContext {
@@ -531,6 +534,19 @@ export const RM_RULES: readonly RmRule[] = [
                 : null,
     },
     {
+        // Before every rule that allows: on a loaded Mac git answered nothing within its limit, the counts stayed 0,
+        // and a tracked file read as one git does not know (2026-12-23).
+        id: "git-unknown",
+        evaluate: (_target, _ctx, git) =>
+            git().unanswered
+                ? {
+                      kind: "ask",
+                      rule: "git-unknown",
+                      reason: "git gave no answer about it (stopped at its time limit, or it cannot read the repository), so it may be tracked: try again when the Mac is less busy",
+                  }
+                : null,
+    },
+    {
         id: "git-tracked",
         evaluate: (_target, _ctx, git) => {
             const facts = git();
@@ -894,7 +910,7 @@ function holdsUnsavedWork(verdict: RmVerdict, target: RmTarget, ctx: RmRuleConte
 
     const facts = git();
 
-    if (facts.dirty > 0 || facts.untracked > 0 || facts.unsavedClone) {
+    if (facts.unanswered || facts.dirty > 0 || facts.untracked > 0 || facts.unsavedClone) {
         return true;
     }
 
@@ -979,6 +995,8 @@ export function evaluateTarget(target: RmTarget, ctx: RmRuleContext): RmVerdict 
     return { kind: "ask", rule: "default", reason: "no rule answered" };
 }
 
+const NO_ANSWER = Symbol("git gave no answer");
+
 const NO_GIT: RmGitFacts = {
     workTree: null,
     tracked: 0,
@@ -986,20 +1004,36 @@ const NO_GIT: RmGitFacts = {
     untracked: 0,
     unsavedClone: null,
     linkedWorktreeOf: null,
+    unanswered: false,
 };
 
-function git(cwd: string, args: string[]): string | null {
-    const proc = Bun.spawnSync(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+const GIT_TIMEOUT_MS = 30_000;
 
-    if (proc.exitCode !== 0) {
-        return null;
+/** What git printed, `null` when it refused (not a repository), or `NO_ANSWER` when it was stopped before it said. */
+function git(cwd: string, args: string[]): string | null | typeof NO_ANSWER {
+    const proc = Bun.spawnSync(["git", "-C", cwd, ...args], {
+        stdout: "pipe",
+        stderr: "pipe",
+        // These are questions: `git status` must not take the index lock from a commit that runs beside it.
+        env: { ...env.getProcessEnv(), GIT_OPTIONAL_LOCKS: "0" },
+        timeout: GIT_TIMEOUT_MS,
+    });
+
+    if (proc.exitCode === 0) {
+        return new TextDecoder().decode(proc.stdout);
     }
 
-    return new TextDecoder().decode(proc.stdout);
+    // A process a signal ended, the time limit's own included, has no exit code of its own.
+    if (proc.exitCode === null || proc.signalCode) {
+        logger.warn({ cwd, args, signal: proc.signalCode }, "rm: git gave no answer");
+        return NO_ANSWER;
+    }
+
+    return null;
 }
 
-function countZ(output: string | null): number {
-    return output ? output.split("\0").filter(Boolean).length : 0;
+function countZ(output: string): number {
+    return output.split("\0").filter(Boolean).length;
 }
 
 /** What git knows about a target: the work tree around it, its tracked and untracked files, unsaved clone work. */
@@ -1020,7 +1054,14 @@ export function probeGit(target: RmTarget): RmGitFacts {
     }
 
     const around = target.kind === "dir" && !isRepoRoot ? target.path : dirname(target.path);
-    const top = git(around, ["rev-parse", "--show-toplevel"])?.trim();
+    const root = git(around, ["rev-parse", "--show-toplevel"]);
+
+    if (root === NO_ANSWER) {
+        facts.unanswered = true;
+        return facts;
+    }
+
+    const top = root?.trim();
 
     if (!top || isSameOrInside(realOrSelf(top), target.canonical)) {
         return facts;
@@ -1030,19 +1071,42 @@ export function probeGit(target: RmTarget): RmGitFacts {
     facts.workTree = top;
     // One call for both counts: `-t` tags each path, `? ` for untracked and a letter (`H`, `S`, ...) for tracked.
     // Literal: `--` ends the options but not the pathspec magic, so `:draft.txt` would name `draft.txt`.
-    const listed = (
-        git(top, ["--literal-pathspecs", "ls-files", "-z", "-t", "-c", "-o", "--exclude-standard", "--", rel]) ?? ""
-    )
-        .split("\0")
-        .filter(Boolean);
+    const files = git(top, [
+        "--literal-pathspecs",
+        "ls-files",
+        "-z",
+        "-t",
+        "-c",
+        "-o",
+        "--exclude-standard",
+        "--",
+        rel,
+    ]);
+
+    // Inside a work tree a refusal is no "nothing here" either: a broken index refuses, and its files are still work.
+    if (files === NO_ANSWER || files === null) {
+        facts.unanswered = true;
+        return facts;
+    }
+
+    const listed = files.split("\0").filter(Boolean);
     facts.untracked = listed.filter((entry) => entry.startsWith("? ")).length;
     facts.tracked = listed.length - facts.untracked;
-    facts.dirty =
-        facts.tracked > 0
-            ? countZ(
-                  git(top, ["--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=no", "--", rel])
-              )
-            : 0;
+
+    if (facts.tracked > 0) {
+        const changed = git(top, [
+            "--literal-pathspecs",
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=no",
+            "--",
+            rel,
+        ]);
+        // Without an answer every tracked file may hold a change that is not committed.
+        facts.dirty = changed === NO_ANSWER || changed === null ? facts.tracked : countZ(changed);
+    }
+
     logger.debug({ path: target.path, top, tracked: facts.tracked, untracked: facts.untracked }, "rm: git facts");
     return facts;
 }
@@ -1072,6 +1136,10 @@ function linkedWorktreeOwner(dotGit: string): string | null {
 function unsavedCloneWork(repo: string): string | null {
     const status = git(repo, ["status", "--porcelain", "--untracked-files=normal"]);
 
+    if (status === NO_ANSWER) {
+        return "a git repository whose changes git could not list in time";
+    }
+
     if (status === null) {
         return "a git repository git cannot read";
     }
@@ -1082,6 +1150,10 @@ function unsavedCloneWork(repo: string): string | null {
 
     // HEAD too: a commit made on a detached HEAD is on no branch, and no remote has it either.
     const unpushed = git(repo, ["log", "HEAD", "--branches", "--not", "--remotes", "-1", "--format=%h"]);
+
+    if (unpushed === NO_ANSWER) {
+        return "a clone whose unpushed commits git could not list in time";
+    }
 
     if (unpushed?.trim()) {
         return `a clone with commits on no remote (e.g. ${unpushed.trim()})`;
