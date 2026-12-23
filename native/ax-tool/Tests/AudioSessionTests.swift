@@ -743,14 +743,15 @@ final class AudioSessionTests: XCTestCase {
         private var rows: [[String: Any]] = []
         private(set) var failures: [String] = []
 
-        init(_ hardware: ScriptedMicrophones, rule: CallInputRule?, fixed: String? = nil, folder: URL) {
+        init(_ hardware: ScriptedMicrophones, rule: CallInputRule?, fixed: String? = nil, folder: URL,
+             now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
             self.hardware = hardware
             self.folder = folder
             var sink: ((Data) -> Void)?
             let audio = SegmentedAudio(directory: folder, seconds: 60, emit: { sink?($0) },
                                        clock: { (.zero, Date(timeIntervalSince1970: 1_800_000_000)) })
             self.audio = audio
-            microphone = FollowedMicrophone(hardware: hardware, rule: rule, fixed: fixed, samples: audio.queue, settleSeconds: 0.2) {
+            microphone = FollowedMicrophone(hardware: hardware, rule: rule, fixed: fixed, samples: audio.queue, settleSeconds: 0.2, now: now) {
                 audio.append($0, source: .mic)
             }
             microphone.changed = { audio.microphoneChanged($0) }
@@ -907,6 +908,26 @@ final class AudioSessionTests: XCTestCase {
         XCTAssertEqual(take.failures, [])
         take.microphone.stop()
         try await take.audio.finish()
+    }
+
+    /// Nothing was recorded before this device took over, so only the take-over can say how long that was.
+    func testADeviceThatTakesOverFromASilentOneSaysWhatIsMissingAndANormalStartDoesNot() async throws {
+        for fails in [true, false] {
+            let hardware = ScriptedMicrophones(scene([Self.mac, Self.desk], standard: Self.desk))
+            var clock = 100.0
+            let take = Take(hardware, rule: follow(), folder: try directory(), now: { clock })
+            try take.microphone.start()
+            clock = 104
+            if fails {
+                hardware.all[0].lost("it gave no sound")
+                try await until("the Mac's microphone is open") { hardware.open == ["mac"] }
+            }
+            hardware.sound(fails ? "mac" : "desk", try pcm(rate: 48_000, seconds: 0.1, at: at(4)))
+            try await until("the first sound is reported") { take.events("microphone").count == 1 }
+            XCTAssertEqual(take.events("microphone")[0]["lostMs"] as? Int, fails ? 4000 : nil)
+            take.microphone.stop()
+            try await take.audio.finish()
+        }
     }
 
     /// The order of the two queues: the old device's loss is queued before the new one's take-over, and runs after the

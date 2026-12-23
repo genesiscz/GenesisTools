@@ -69,6 +69,9 @@ final class FollowedMicrophone {
     /// Why nothing records, from the moment a device was lost until the next one gives sound.
     private var silentCause: String?
     private var silenceReported = false
+    private var startedAt: TimeInterval = 0
+    /// A device failed, or none could open: what is missing before the first sound is then a loss, not a start-up.
+    private var soundMissed = false
     private var timer: DispatchWorkItem?
 
     // On `samples`.
@@ -94,6 +97,7 @@ final class FollowedMicrophone {
     /// only microphones are Bluetooth ones that nobody uses starts without a microphone.
     func start() throws {
         try work.sync {
+            startedAt = now()
             guard follows else { return try openPlain() }
             hardware.watch { [weak self] in
                 self?.work.async { self?.look() }
@@ -116,6 +120,7 @@ final class FollowedMicrophone {
                         throw audioInputError("The microphone is unavailable.")
                     }
                     silentCause = "only Bluetooth microphones are here and no app uses one"
+                    soundMissed = true
                     return reportSilence()
                 }
             }
@@ -238,17 +243,19 @@ final class FollowedMicrophone {
         if next === link {
             next = nil
             live = link
+            let first = soundEnd == nil
             let missing = soundEnd.map { CMTimeGetSeconds(CMTimeSubtract(time, $0)) }
             let lostMs = missing.flatMap { $0 > 0.005 ? Int(($0 * 1000).rounded()) : nil }
-            work.async { [weak self] in self?.tookOver(link, at: time, lostMs: lostMs) }
+            work.async { [weak self] in self?.tookOver(link, at: time, first: first, lostMs: lostMs) }
         }
         guard live === link else { return }
         soundEnd = CMTimeAdd(time, CMSampleBufferGetDuration(buffer))
         append(buffer)
     }
 
-    private func tookOver(_ link: Link, at time: CMTime, lostMs: Int?) {
+    private func tookOver(_ link: Link, at time: CMTime, first: Bool, lostMs: Int?) {
         guard !stopped, arriving === link else { return }
+        let lostMs = lostMs ?? (first && soundMissed ? Int(((now() - startedAt) * 1000).rounded()) : nil)
         let old = recording
         recording = link
         arriving = nil
@@ -286,6 +293,7 @@ final class FollowedMicrophone {
             return
         }
         warned?("The microphone \(choice.device.name) did not open: \(reason)")
+        soundMissed = true
         follower.refused(choice.device.id, now: now())
         look()
     }
