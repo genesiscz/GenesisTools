@@ -286,6 +286,18 @@ describe("the facts of a meeting", () => {
         expect(says("call-of-two", factsOf(["R1", "C1", "C2"], { people: two }))).toEqual([]);
         expect(says("call-of-two", factsOf(["R1", "C1"]))).toEqual([]);
         expect(says("call-of-two", factsOf(["R1", "C1"], { people: { ...two, from: "project" } }))).toEqual([]);
+
+        // Somebody must answer at the microphone. Two voices that last there are one person more than the list holds.
+        const beside = (lasting: boolean) => {
+            const facts = factsOf(["R1", "R2", "C1"], { people: two });
+            return {
+                ...facts,
+                voices: facts.voices.map((voice) => (voice.seat === "mic" ? { ...voice, lasting } : voice)),
+            };
+        };
+        expect(says("call-of-two", beside(false))).toEqual([["C1", "is", ALICE]]);
+        expect(says("call-of-two", beside(true))).toEqual([]);
+        expect(says("call-of-two", factsOf(["C1"], { people: two }))).toEqual([]);
     });
 
     test("the owner's name on one of two voices at the microphone is the owner, and on both it says nothing", () => {
