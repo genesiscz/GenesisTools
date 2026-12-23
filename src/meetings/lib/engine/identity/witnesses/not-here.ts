@@ -12,7 +12,15 @@ export const NOT_HERE = {
 /** The voice speaks before the person came or after they left. */
 export const notHere: VoiceWitness = {
     testify({ voices, stays, personOf }) {
-        const spans = staySpans(stays ?? [], personOf);
+        // A join or leave that was only seen later is an open end, as in the absent-speaker hint.
+        const spans = staySpans(
+            (stays ?? []).map((stay) => ({
+                ...stay,
+                fromSec: stay.joinedAtExact === false ? 0 : stay.fromSec,
+                toSec: stay.leftAtExact === false ? Number.POSITIVE_INFINITY : stay.toSec,
+            })),
+            personOf
+        );
         return voices
             .filter((voice) => voice.seat === "call")
             .flatMap(({ voice, speech }): Testimony[] => {

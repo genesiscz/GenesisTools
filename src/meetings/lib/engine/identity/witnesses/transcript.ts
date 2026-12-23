@@ -34,6 +34,8 @@ export function nameGroupsByTranscript(options: {
     open: ReadonlySet<string>;
     /** The person a label stands for, or undefined when the label is nobody, the owner or no person at all. */
     personOf: (label: string) => string | undefined;
+    /** The record's renames of the source's labels. */
+    labels?: Readonly<Record<string, string>>;
 }): GroupName[] {
     const counts = new Map<string, Map<string, number>>();
     const written = new Map<string, number>();
@@ -42,7 +44,8 @@ export function nameGroupsByTranscript(options: {
         const label = options.transcript[index]?.speaker ?? "";
         const own = size.get(group) ?? { lines: 0, named: 0 };
         own.lines += 1;
-        own.named += label && !isAnonymousSpeaker(label) ? 1 : 0;
+        const shown = writtenLabel(options.labels ?? {}, label);
+        own.named += shown && !isAnonymousSpeaker(shown) ? 1 : 0;
         size.set(group, own);
         const person = options.personOf(label);
         if (person === undefined) {
@@ -84,6 +87,11 @@ export function nameGroupsByTranscript(options: {
     });
 }
 
+/** What a line's label says after the record's renames. */
+function writtenLabel(labels: Readonly<Record<string, string>>, label: string): string {
+    return Object.hasOwn(labels, label) ? labels[label]! : label.trim();
+}
+
 /** A source's draft calls whoever speaks at the microphone this. */
 const DRAFT_SELF = /^me$/iu;
 
@@ -96,7 +104,7 @@ export function ownerLabelOf(options: {
     const { labels, selfName, personName } = options;
     const self = selfName === undefined ? undefined : personName(selfName);
     return (label) => {
-        const written = Object.hasOwn(labels, label) ? labels[label]! : label.trim();
+        const written = writtenLabel(labels, label);
         return (
             DRAFT_SELF.test(written) || (self !== undefined && written !== "" && sameName(personName(written), self))
         );
@@ -113,7 +121,7 @@ export function transcriptPerson(options: {
     const { labels, selfName, personName } = options;
     const self = selfName === undefined ? undefined : personName(selfName);
     return (label) => {
-        const written = Object.hasOwn(labels, label) ? labels[label]! : label.trim();
+        const written = writtenLabel(labels, label);
         if (!written || isAnonymousSpeaker(written) || DRAFT_SELF.test(written) || options.excluded(written)) {
             return undefined;
         }
@@ -125,12 +133,13 @@ export function transcriptPerson(options: {
 
 /** The name that the source program wrote on the lines of one voice, and on no other voice. */
 export const transcript: VoiceWitness = {
-    testify({ groups, transcript, labelPerson }) {
+    testify({ groups, transcript, labelPerson, labels }) {
         return nameGroupsByTranscript({
             groups,
             transcript,
             open: new Set(groups.voices.keys()),
             personOf: labelPerson,
+            labels,
         }).map(({ group, person, confidence }) => ({ voice: group, person: person!, says: "is", confidence }));
     },
 };

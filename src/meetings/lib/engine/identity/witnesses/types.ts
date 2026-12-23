@@ -40,6 +40,8 @@ export interface MeetingFacts {
     /** The person that a label of the transcript stands for. The owner is nobody here (`transcriptPerson`). */
     readonly labelPerson: (label: string) => string | undefined;
     readonly isOwnerLabel: (label: string) => boolean;
+    /** The record's renames of the source's labels. */
+    readonly labels?: Readonly<Record<string, string>>;
     /** The voices that have a name already. Empty for a witness of the first round (`WitnessRow.after`). */
     readonly named: ReadonlyMap<string, string>;
 }
