@@ -29,12 +29,11 @@
  * for. `apply-voices.ts` gives the answers to the store. The page itself is `listen-page/RoomTruth.tsx`, and
  * its header holds the steps from the data file to the checked HTML file.
  */
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { parseNonNegativeInt, parsePositiveInt } from "@genesiscz/utils/cli/parse";
-import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import type { ChannelLayout } from "@genesiscz/utils/meetings/energy";
@@ -48,6 +47,7 @@ import { channelForSeat } from "../../../../src/meetings/lib/engine/signal/chann
 import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { recordSourceAudio } from "../../../../src/meetings/lib/source-audio";
 import { sourceRefOf } from "../../../../src/meetings/lib/sources";
+import { requireScratchHome } from "../scratch-home";
 import { collectTruth } from "../truth";
 import { opus } from "./clip";
 import { askedLines, playedSpan } from "./lines";
@@ -136,16 +136,6 @@ interface People {
     call: string[];
 }
 
-function scratchHome(): void {
-    const home = env.get("GENESIS_TOOLS_HOME");
-    if (!home) {
-        throw new Error("Set GENESIS_TOOLS_HOME to a scratch copy: measuring channels writes into the record folder.");
-    }
-    if (realpathSync(home) === realpathSync(homedir())) {
-        throw new Error("GENESIS_TOOLS_HOME is the user's home; use a scratch copy.");
-    }
-}
-
 function required(name: "cache" | "meeting" | "people" | "out"): string {
     const value = args[name];
     if (!value) {
@@ -226,7 +216,7 @@ async function wholeTrack(options: {
 }
 
 async function prepare(): Promise<void> {
-    scratchHome();
+    requireScratchHome();
     const cache = required("cache");
     const id = required("meeting");
     mkdirSync(cache, { recursive: true, mode: 0o700 });

@@ -22,10 +22,10 @@ import { voiceFindingOf } from "../../../../src/meetings/lib/engine/words/findin
 import { benchPath, setBenchRoot } from "../diar/corpus";
 import { finishedRunFiles, peopleShown } from "../diar/finished";
 import { canonicalNames, truthOf, truthPart } from "../diar/ledger";
-import { requireScratchHome } from "../diar/own";
 import type { LineResult } from "../diar/rehearsal";
 import { replayOf } from "../diar/replay-copy";
 import type { TruthLedger } from "../diar/types";
+import { requireScratchHome } from "../scratch-home";
 
 const { values: args } = parseArgs({
     options: { labels: { type: "string" }, work: { type: "string" }, skip: { type: "string" } },

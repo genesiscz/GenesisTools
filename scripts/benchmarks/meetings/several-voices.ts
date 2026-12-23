@@ -28,7 +28,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { parsePositiveInt } from "@genesiscz/utils/cli";
-import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { median } from "@genesiscz/utils/math";
@@ -39,6 +38,7 @@ import type { EvidenceSegment, SpeakingObservation } from "@genesiscz/utils/tran
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { MicEnergy } from "../../../src/meetings/lib/energy";
 import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
+import { requireScratchHome } from "./scratch-home";
 
 const { values: args } = parseArgs({
     args: import.meta.main ? process.argv.slice(2) : [],
@@ -725,9 +725,7 @@ function family(rows: readonly Row[], features: (typeof FAMILIES)[number]): Rule
 }
 
 async function main(): Promise<void> {
-    if (!env.tools.getHome()) {
-        throw new Error("Set GENESIS_TOOLS_HOME to a copy of the store: opening a meeting can write into its folder.");
-    }
+    requireScratchHome();
 
     drawCount = parsePositiveInt("--draws")(args.draws);
     const store = new MeetingStore();

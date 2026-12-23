@@ -27,14 +27,11 @@ import {
     openSync,
     readFileSync,
     readSync,
-    realpathSync,
     renameSync,
     unlinkSync,
     writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { env } from "@genesiscz/utils/env";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -47,6 +44,7 @@ import { channelForSeat } from "../../../../src/meetings/lib/engine/signal/chann
 import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { recordSourceAudio } from "../../../../src/meetings/lib/source-audio";
 import { mergeMatcher } from "../../../../src/meetings/lib/speaker-scores";
+import { requireScratchHome } from "../scratch-home";
 import { collectTruth } from "../truth";
 import { benchPath, freeBytes } from "./corpus";
 import { inPart, peopleByLine, sourceKeyOf, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
@@ -119,19 +117,6 @@ export interface OwnLines {
 
 /** Person per transcript line, by meeting id. */
 type LedgerTruth = ReadonlyMap<string, ReadonlyMap<number, string>>;
-
-export function requireScratchHome(): string {
-    const home = env.get("GENESIS_TOOLS_HOME");
-    if (!home) {
-        throw new Error("Set GENESIS_TOOLS_HOME to a scratch copy: this benchmark never reads the user's own store.");
-    }
-
-    if (realpathSync(home) === realpathSync(homedir())) {
-        throw new Error("GENESIS_TOOLS_HOME is the user's home; use a scratch copy.");
-    }
-
-    return home;
-}
 
 /** The meeting's truth on room lines, with people and labels renamed P1, L1 in order of first appearance. */
 export async function roomTruth(input: {

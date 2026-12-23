@@ -16,12 +16,11 @@
  * that the store holds more than once is measured once. `--cache` keeps where each minute belongs (a few kB for each
  * recording), so a second run decodes only what `measureSoundClock` reads.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { concurrentMap } from "@genesiscz/utils/async";
 import { toFloat32AudioWindow } from "@genesiscz/utils/audio/converter";
-import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
@@ -46,7 +45,8 @@ import {
     soundShape,
 } from "../../../src/meetings/lib/sound-align";
 import type { SoundClock } from "../../../src/meetings/lib/sound-clock";
-import { everyRow, largerPieceError } from "./honest-counts";
+import { cachedMeasure, everyRow, largerPieceError } from "./honest-counts";
+import { requireScratchHome } from "./scratch-home";
 
 const RATE = 16_000;
 const WINDOW_SEC = 60;
@@ -62,6 +62,8 @@ const { values: args, positionals } = parseArgs({
     allowPositionals: true,
     options: { cache: { type: "string" }, json: { type: "boolean", default: false } },
 });
+
+requireScratchHome();
 
 const minuteSchema = z.object({
     source: z.enum(AUDIO_SOURCES),
@@ -95,7 +97,7 @@ async function shapeOf(path: string, window: { fromSec: number; toSec: number; c
 }
 
 /** The source's channel of a seat as one shape. */
-async function sourceShape(source: NonNullable<SoundInputs["source"]>, channel: 0 | 1): Promise<SoundShape> {
+async function sourceShape(source: NonNullable<SoundInputs["source"]>, channel: 0 | 1) {
     const items = Array.from({ length: Math.ceil(source.durationSec / WINDOW_SEC) }, (_, index) => index);
     const parts = await concurrentMap({
         items,
@@ -103,20 +105,20 @@ async function sourceShape(source: NonNullable<SoundInputs["source"]>, channel: 
         fn: (index) => shapeOf(source.path, { fromSec: index * WINDOW_SEC, toSec: (index + 1) * WINDOW_SEC, channel }),
         onError: (index, error) => out.log.warn(`minute ${index} of the source does not decode: ${String(error)}`),
     });
-    return joinShapes({
+    const joined = joinShapes({
         parts: items.map((index) => parts.get(index)),
         fromStep: 0,
         steps: items.length * WINDOW_STEPS,
         windowSteps: WINDOW_STEPS,
     });
+    return { joined, failed: items.length - parts.size };
 }
 
 async function minutesOf(inputs: SoundInputs, source: NonNullable<SoundInputs["source"]>) {
     const micChannel = source.layout === "right-mic" ? 1 : 0;
-    const heard = {
-        mic: await sourceShape(source, micChannel),
-        system: await sourceShape(source, micChannel === 0 ? 1 : 0),
-    };
+    const mic = await sourceShape(source, micChannel);
+    const system = await sourceShape(source, micChannel === 0 ? 1 : 0);
+    const heard = { mic: mic.joined, system: system.joined };
     const rows = inputs.rows.filter((row) => row.durationMs > 0);
     const unplacedMinute = (row: AudioRow): Minute => ({
         source: row.source,
@@ -146,25 +148,18 @@ async function minutesOf(inputs: SoundInputs, source: NonNullable<SoundInputs["s
         onError: (row, error) => out.log.warn(`${row.file} does not decode: ${String(error)}`),
     });
     const minutes = everyRow(rows, found, unplacedMinute).sort((a, b) => a.stampSec - b.stampSec);
-    return { minutes, failed: rows.length - found.size };
+    return { value: minutes, failed: rows.length - found.size + mic.failed + system.failed };
 }
 
 /** `minutesOf`, from the cache when a run before this one saved it. */
 async function savedMinutes(id: string, inputs: SoundInputs, source: NonNullable<SoundInputs["source"]>) {
-    const cached = args.cache && join(args.cache, `${id}.json`);
-
-    if (cached && existsSync(cached)) {
-        return z.array(minuteSchema).parse(SafeJSON.parse(readFileSync(cached, "utf8"), { strict: true }));
-    }
-
-    const { minutes, failed } = await minutesOf(inputs, source);
-
-    // A minute that did not decode is tried again by the next run.
-    if (cached && !failed) {
-        writeFileSync(cached, SafeJSON.stringify(minutes));
-    }
-
-    return minutes;
+    return cachedMeasure({
+        cache: args.cache && join(args.cache, `${id}.json`),
+        files: [source.path, ...inputs.rows.map((row) => join(inputs.folder, row.file))],
+        inputs: { source, rows: inputs.rows, timelineZeroMs: inputs.timelineZeroMs },
+        schema: z.array(minuteSchema),
+        measure: () => minutesOf(inputs, source),
+    });
 }
 
 function gapsOf(rows: readonly AudioRow[]): number {
