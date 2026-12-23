@@ -49,24 +49,27 @@ extension LiveNotifications {
         guard !axChildren(window).contains(where: { axStringAttribute($0, "AXRole") == "AXSheet" }) else {
             throw TapChanged(message: "a sheet is open")
         }
-        func point() -> CGPoint? {
-            MovingObject.place(sightings, at: ProcessInfo.processInfo.systemUptime + deliveryDelay).map {
+        let aimed = try MovingObject.aim(clock: { ProcessInfo.processInfo.systemUptime }, point: { time in
+            MovingObject.place(sightings, at: time + deliveryDelay).map {
                 CGPoint(x: bounds.minX + $0.x * bounds.width, y: bounds.minY + $0.y * bounds.height)
             }
-        }
-        guard let near = point() else { return nil }
-        guard bounds.contains(near), let hit = workflowElement(at: near, pid: pid),
-              CFEqual(hit, window) || axAttribute(hit, "AXWindow").map({ CFEqual($0, window) }) == true else {
-            throw TapChanged(message: "another window is at that place")
-        }
-        guard !axActionNames(hit).contains("AXPress") else { throw TapChanged(message: "a control is at that place") }
+        }, check: { point in
+            guard bounds.contains(point), let hit = workflowElement(at: point, pid: pid),
+                  CFEqual(hit, window) || axAttribute(hit, "AXWindow").map({ CFEqual($0, window) }) == true else {
+                throw TapChanged(message: "another window is at that place")
+            }
+            guard !axActionNames(hit).contains("AXPress") else { throw TapChanged(message: "a control is at that place") }
+        })
+        guard let place = aimed else { return nil }
         let factory = try WindowEventFactory(windowID: Int(windowID), bounds: bounds)
-        // The checks took a moment, and the object went on.
-        guard let place = point(), bounds.contains(place) else { return nil }
         gate.release(try factory.pressClick(point: place, button: .left, clickCount: 1, modifiers: [], background: true, pid: pid, gate: gate))
         let sent = ProcessInfo.processInfo.systemUptime
-        ActionCursor.emit("click", point: place, background: true)
-        return ["ok": true, "dispatchState": "dispatched", "frameAgeMs": (sent - (sightings.last?.time ?? sent)) * 1000,
-                "x": (place.x - bounds.minX) / bounds.width, "y": (place.y - bounds.minY) / bounds.height, "sequence": revision]
+        let unshown = ActionCursor.emit("click", point: place, background: true, afterDispatch: true)
+        var reply: [String: Any] = ["ok": true, "dispatchState": "dispatched",
+                                    "frameAgeMs": (sent - (sightings.last?.time ?? sent)) * 1000,
+                                    "x": (place.x - bounds.minX) / bounds.width,
+                                    "y": (place.y - bounds.minY) / bounds.height, "sequence": revision]
+        if let unshown { reply["cursorFeedback"] = unshown }
+        return reply
     }
 }

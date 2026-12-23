@@ -110,6 +110,19 @@ public struct MovingObject {
     public static let stillAfter = 0.12
 
     /// The place at `time`, or nil while one more frame is needed to tell how the object moves.
+    /// The point to click: checked by `check` itself, never one computed after the check. The object goes on while a
+    /// check runs, so the point is aimed one check ahead.
+    public static func aim(clock: () -> TimeInterval, point: (TimeInterval) -> CGPoint?,
+                           check: (CGPoint) throws -> Void) rethrows -> CGPoint? {
+        let began = clock()
+        guard let near = point(began) else { return nil }
+        try check(near)
+        let now = clock()
+        guard let place = point(now + (now - began)) else { return nil }
+        try check(place)
+        return place
+    }
+
     public static func place(_ sightings: [Sighting], at time: Double) -> CGPoint? {
         guard let last = sightings.last else { return nil }
         if time - last.time > stillAfter { return last.place }

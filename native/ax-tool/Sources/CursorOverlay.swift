@@ -54,7 +54,7 @@ enum ActionCursor {
     private static var targetApp: String?
     private static var targetRole: String?
     private static var targetName: String?
-    private static var targetSecure = false
+    private(set) static var targetSecure = false
     /// The line under the label: the text a set, paste or type writes, or the keys a key act sends.
     private static var detail: String?
 
@@ -106,11 +106,11 @@ enum ActionCursor {
     }
 
     /// The same names from an observation, so that nothing asks the app again.
-    static func describe(role: String?, name: String?, pid: pid_t) {
+    static func describe(role: String?, subrole: String? = nil, name: String?, pid: pid_t) {
         describe(pid: pid)
         targetRole = role
         targetName = name
-        targetSecure = role == "AXSecureTextField"
+        targetSecure = [role, subrole].contains("AXSecureTextField")
     }
 
     /// Names the element an act goes to: its role and title, never its value, which can be a password.
@@ -129,17 +129,23 @@ enum ActionCursor {
             && cursorFeedbackEnabled(arguments: CommandLine.arguments,
                                      environment: ProcessInfo.processInfo.environment)
     }
+    /// `afterDispatch`: the input already went out, so a required feedback that fails ends nothing. An exit here would
+    /// tell the caller that the act failed, and it would act again. The failure is returned instead.
+    @discardableResult
     static func emit(_ verb: String, point: CGPoint?, background: Bool = false, target: String = "ax",
-                     waitForPresentation: Bool = true, button: String? = nil, clickCount: Int = 1) {
-        guard let action = CursorFeedbackEvent.semantic(verb) else { return }
-        guard enabled else {
-            if ProcessInfo.processInfo.environment["GENESIS_CONTROL_CURSOR_WAIT"] == "required" {
-                errorExit("Required cursor feedback conflicts with disabled feedback; input was stopped.")
-            }
-            return
+                     waitForPresentation: Bool = true, button: String? = nil, clickCount: Int = 1,
+                     afterDispatch: Bool = false) -> String? {
+        guard let action = CursorFeedbackEvent.semantic(verb) else { return nil }
+        let required = ProcessInfo.processInfo.environment["GENESIS_CONTROL_CURSOR_WAIT"] == "required"
+        func failed(_ message: String) -> String {
+            if !afterDispatch { errorExit(message + "; input was stopped. Inspect current state before retrying.") }
+            return message + "; the input was already sent"
         }
-        if point == nil && target == "ax" && ProcessInfo.processInfo.environment["GENESIS_CONTROL_CURSOR_WAIT"] == "required" {
-            errorExit("Required cursor feedback needs observed target geometry; input was stopped.")
+        guard enabled else {
+            return required ? failed("Required cursor feedback conflicts with disabled feedback") : nil
+        }
+        if point == nil && target == "ax" && required {
+            return failed("Required cursor feedback needs observed target geometry")
         }
         var event = CursorFeedbackEvent(action: action, point: point, background: background, target: target)
         event.button = button == "left" ? nil : button
@@ -167,9 +173,7 @@ enum ActionCursor {
         let wait = waitForPresentation && waitsForPresentation
         if wait { presentationMayHaveBlocked = true }
         let ready = send(event, waitForPresentation: wait)
-        if !ready && ProcessInfo.processInfo.environment["GENESIS_CONTROL_CURSOR_WAIT"] == "required" {
-            errorExit("Cursor presentation was not acknowledged; input was stopped. Inspect current state before retrying.")
-        }
+        return !ready && required ? failed("Cursor presentation was not acknowledged") : nil
     }
     static func element(_ verb: String, _ element: AXUIElement, background: Bool = false, button: String? = nil) {
         describe(element)
