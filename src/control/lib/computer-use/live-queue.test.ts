@@ -769,7 +769,15 @@ test("a plain command that is refused as busy leaves the running list in its app
         ],
     });
     const running = w.run();
+    const deadline = Date.now() + 3000;
+    let ended = false;
+    void running.finally(() => {
+        ended = true;
+    });
     while (!w.notes.log.includes("see")) {
+        if (ended || Date.now() > deadline) {
+            throw new Error("The running list never read Notes");
+        }
         await Bun.sleep(5);
     }
 
@@ -854,6 +862,50 @@ test("the screen follows a run, and Stop ends it before the next step", async ()
 });
 
 const box = (label: string, value = "0"): Row => ({ role: "AXCheckBox", label, value });
+
+test("undo does not overwrite text that a person typed while it looked at the field", async () => {
+    let undoing = false;
+    let sees = 0;
+    const acts: string[] = [];
+    const w = world({
+        rows: [field("Name", "Q3")],
+        goal: "Set the name to Q4",
+        script: ['type "Q4" in "Name"\ndone'],
+        native(args, app) {
+            if (undoing && args[0] === "see" && ++sees === 3) {
+                app.rows[0].value = "Q5";
+            }
+            if (undoing && args[0] === "act") {
+                acts.push(args.join(" "));
+            }
+            return undefined;
+        },
+    });
+    const result = await w.run();
+    undoing = true;
+    const undone = await w.live.undo(result.changes);
+    expect(undone.rows).toMatchObject([{ state: "kept", reason: "The field was changed again after the drive." }]);
+    expect(acts).toEqual([]);
+    expect(w.app.rows[0].value).toBe("Q5");
+});
+
+test("an undo that was sent and did not take is not called kept", async () => {
+    let undoing = false;
+    const w = world({
+        rows: [box("Sounds")],
+        goal: "Flip the sounds",
+        script: ['click "Sounds"\ndone'],
+        press(_, app) {
+            if (undoing) {
+                app.rows[0].value = "1";
+            }
+        },
+    });
+    const result = await w.run();
+    undoing = true;
+    const undone = await w.live.undo(result.changes);
+    expect(undone).toMatchObject({ ok: false, rows: [{ state: "unknown" }] });
+});
 
 test("undo puts five changes back, and names the message that is gone", async () => {
     const w = world({
@@ -1524,6 +1576,59 @@ test("a yes to a key counts only while the focus is where the question said", as
     expect(await w.run()).toMatchObject({ ok: false, completed: 0 });
     expect(w.app.sent).toEqual([]);
     expect(w.prompts[1]).toContain("the focus or the selection changed");
+});
+
+test("a yes to a click or a text counts only for the rows that were selected", async () => {
+    for (const step of ['click "Delete"', 'confirm "Write it?" type "Q4" in "Name"']) {
+        const rows = (selected: string): Row[] => [
+            { ...button("Report A"), selected: selected === "A" },
+            { ...button("Report B"), selected: selected === "B" },
+        ];
+        const w = world({
+            rows: [...rows("A"), button("Delete"), field("Name")],
+            goal: "Write Q4 and delete",
+            script: [step, 'stop "moved"'],
+            confirm(_, app) {
+                app.rows.splice(0, 2, ...rows("B"));
+                return "yes";
+            },
+        });
+        expect(await w.run()).toMatchObject({ ok: false, completed: 0 });
+        expect(w.app.sent).toEqual([]);
+        expect(w.app.rows[3].value).toBe("");
+        expect(w.prompts[1]).toContain("the focus or the selection changed");
+    }
+});
+
+test("a yes to a drag counts only for the two ends that were shown", async () => {
+    for (const [end, name] of [
+        [0, "Report"],
+        [1, "Trash"],
+    ] as const) {
+        const w = world({
+            rows: [said("Report"), said("Trash")],
+            script: ['drag "Report" to "Trash"', 'stop "replaced"'],
+            confirm(_, app) {
+                app.rows.splice(end, 1, { ...said(name), id: "another" });
+                return "yes";
+            },
+        });
+        expect(await w.run()).toMatchObject({ ok: false, completed: 0 });
+        expect(w.app.sent).toEqual([]);
+        expect(w.prompts[1]).toContain("the control changed while the user decided");
+    }
+});
+
+test("an answer is no proof when the caller asked for one", async () => {
+    const file = join(tmpdir(), `live-queue-${crypto.randomUUID()}.txt`);
+    const w = world({
+        rows: ["Export"],
+        script: ['answer "Done"', 'stop "no"'],
+        drive: { until: { kind: "file", path: file, contains: "saved" } },
+        timeoutMs: 2000,
+    });
+    expect(await w.run()).toMatchObject({ ok: false });
+    expect(w.prompts[1]).toContain("You wrote answer, but the file does not exist.");
 });
 
 test("a yes to a menu item or a key counts only for the rows that were selected", async () => {

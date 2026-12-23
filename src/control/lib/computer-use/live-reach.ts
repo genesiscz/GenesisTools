@@ -1,4 +1,5 @@
 import { abortableSleep } from "@genesiscz/utils/async";
+import { SafeJSON } from "@genesiscz/utils/json";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import type { ObservedWindow } from "../decision/observation";
 import { type LiveBridge, UNSTABLE_OBSERVATION, windowGone } from "./live-bridge";
@@ -92,6 +93,15 @@ export type Sent = { ok: true; value?: string } | { ok: false; reason: string; u
 type StrictCall = { app: string; window_id: number; signal: AbortSignal; timeout_ms: number };
 
 const STOPPED_BY_USER = "The user pressed Esc twice. Only the user starts the work again.";
+
+/** What a key, a menu item or a yes acts on: the window, the focus and the selection. */
+const actsOn = ({ window, elements }: ComputerState) =>
+    SafeJSON.stringify([
+        window.id,
+        ...elements
+            .filter((row) => row.focused || row.selected)
+            .map((row) => [row.role, row.label, row.identifier, row.focused, row.selected]),
+    ]);
 
 /** Smaller than this is a hint or a badge, not a window to work in. */
 const ROOM = { width: 120, height: 60 };
@@ -552,8 +562,37 @@ export class Reach {
     ) {
         await this.settle();
         const asked = await find();
+        const { state } = this.page;
         await this.permission(action, asked, question);
-        await this.deliver(this.unchanged(action, asked, find), send);
+        await this.deliver(this.approved(action, asked, find, state), send);
+    }
+
+    /** A yes counts for the control that was shown, with the focus and the selection it was shown with. */
+    protected approved<T extends Control | undefined>(
+        action: string,
+        asked: T,
+        find: () => Promise<T>,
+        before: ComputerState
+    ) {
+        const sameControl = this.unchanged(action, asked, find);
+        const samePick = this.still(action, before);
+        return async (): Promise<T> => {
+            const now = await sameControl();
+            await samePick();
+            return now;
+        };
+    }
+
+    /** Reads the window again, and stops the step when the focus or the selection is another one than in `before`. */
+    protected still(step: string, before: ComputerState) {
+        return async () => {
+            const { state } = await this.settle();
+            if (actsOn(state) !== actsOn(before)) {
+                throw new Halt("hold", `${step}: the focus or the selection changed.`);
+            }
+
+            return undefined;
+        };
     }
 
     /** A yes counts only for the control that was shown. Reads the window again each time. */
@@ -561,16 +600,19 @@ export class Reach {
         return async (): Promise<T> => {
             await this.observe(asked?.region !== undefined);
             const now = await find();
-            if (
-                now?.row.role !== asked?.row.role ||
-                now?.row.label !== asked?.row.label ||
-                now?.row.identifier !== asked?.row.identifier ||
-                now?.count !== asked?.count
-            ) {
-                throw new Halt("hold", `${action}: the control changed while the user decided.`);
-            }
-
+            this.asShown(action, asked, now);
             return now;
         };
+    }
+
+    protected asShown(action: string, asked: Control | undefined, now: Control | undefined) {
+        if (
+            now?.row.role !== asked?.row.role ||
+            now?.row.label !== asked?.row.label ||
+            now?.row.identifier !== asked?.row.identifier ||
+            now?.count !== asked?.count
+        ) {
+            throw new Halt("hold", `${action}: the control changed while the user decided.`);
+        }
     }
 }

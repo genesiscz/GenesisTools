@@ -140,6 +140,17 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         }
     }
 
+    /** Waits for the proof. It leaves as `reached`, so what comes after this wait is a claim without proof. */
+    async function unproven(word: string): Promise<never> {
+        await hands.untilSatisfied(prove);
+        throw new Halt(
+            "hold",
+            finish
+                ? `You wrote ${word}, but ${SafeJSON.stringify(finish)} is not visible.`
+                : `You wrote ${word}, but ${check?.summary ?? "the result is not there yet"}.`
+        );
+    }
+
     /** The planner heard once that it forgot a control. It can have a reason, so its next done counts. */
     let isTold = false;
 
@@ -156,18 +167,24 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
             case "stop":
                 return { status: "stopped", error: step.reason };
             case "answer":
+                if (provable) {
+                    // The caller asked for proof, so the words of the model alone end nothing.
+                    try {
+                        await unproven("answer");
+                    } catch (error) {
+                        if (error instanceof Halt && error.kind === "reached") {
+                            obey();
+                            return { status: "verified", answer: step.answer };
+                        }
+                        throw error;
+                    }
+                }
                 await hands.settle();
                 obey();
                 return { status: "reported", answer: step.answer };
             case "done": {
                 if (provable) {
-                    await hands.untilSatisfied(prove);
-                    throw new Halt(
-                        "hold",
-                        finish
-                            ? `You wrote done, but ${SafeJSON.stringify(finish)} is not visible.`
-                            : `You wrote done, but ${check?.summary ?? "the result is not there yet"}.`
-                    );
+                    await unproven("done");
                 }
                 try {
                     await hands.settle();
@@ -197,7 +214,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                 guide?.begin(tellStep(step));
                 let ran = true;
                 try {
-                    await hands.run(step, trace, was);
+                    await hands.run(step, trace, { was });
                 } catch (error) {
                     if (!(error instanceof Halt && error.kind === "reached")) {
                         trace.held = reason(error);
