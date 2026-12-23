@@ -82,7 +82,7 @@ import { readSourceCopy, type SourceCopyRef, saveSourceCopy } from "../../../../
 import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { observeCall } from "../../../../src/meetings/lib/testing/behavior-driver";
 import { EVIDENCE_ARM_IDS, EVIDENCE_ARMS, type EvidenceArm } from "../own/arms";
-import { keepOwnVoices, stageArm } from "../own/stage";
+import { joinOwnPeople, keepOwnVoices, stageArm } from "../own/stage";
 import { audioDigests, taughtBy } from "./cold";
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
 import {
@@ -690,6 +690,10 @@ async function one(): Promise<void> {
     const store = new MeetingStore();
     assert.equal(store.root, genesisToolsDirIn(join(replay, "store"), "meetings"));
     const before = recordMode() === "as-is" ? await observe(store, meeting) : undefined;
+    if (evidenceArm()?.alone) {
+        await joinOwnPeople(store, meeting);
+    }
+
     const sampler = sample();
     const diarized = substitute(modes.automatic, { operation: "diarize", adapter: id });
     const trial = sampler ? substitute(diarized, { operation: "sample", adapter: sampler }) : diarized;

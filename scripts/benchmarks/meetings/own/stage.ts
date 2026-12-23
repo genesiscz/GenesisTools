@@ -2,9 +2,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
-import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { mergeParticipants } from "@genesiscz/utils/meetings/participant-names";
+import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { KEPT_DETECTIONS_FILE } from "../../../../src/meetings/lib/engine/diarization/KeptDetections";
 import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "../../../../src/meetings/lib/own-recording/files";
+import { peopleOfOwnRecording } from "../../../../src/meetings/lib/own-recording/people";
 import { CALL_READINGS_FILE } from "../../../../src/meetings/lib/own-recording/readings";
 import { type EvidenceArm, OWN_SOUND_CACHES, ownAloneRecord, readOwnSide } from "./arms";
 
@@ -95,6 +97,16 @@ export function stageArm(options: {
     return ownAloneRecord(record, {
         startedAt: side.startedAt,
         audio: { ...side.audio, path: side.audio.path.replace(`${from}/`, `${to}/`) },
+    });
+}
+
+/** The people that our own recording brings into its record when its words become the lines (`transcribeOwnRecording`). */
+export async function joinOwnPeople(store: MeetingStore, meeting: string): Promise<void> {
+    const record = store.read(meeting)!;
+    const timelineZeroMs = Date.parse(record.recording!.clock!.startedAt);
+    const people = peopleOfOwnRecording({ store, record, timelineZeroMs });
+    await store.update(meeting, { command: "transcribe", change: "the people of our own recording" }, (next) => {
+        next.participants = mergeParticipants(next.participants, people);
     });
 }
 

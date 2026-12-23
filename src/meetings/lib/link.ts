@@ -4,11 +4,10 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfigStore, preservesSourceAudio } from "@genesiscz/utils/meetings/config";
 import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
-import { absorbNames, sameParticipant } from "@genesiscz/utils/meetings/participant-names";
+import { mergeParticipants, sameParticipant } from "@genesiscz/utils/meetings/participant-names";
 import {
     heldSourceMeetings,
     type MeetingCreator,
-    type MeetingParticipant,
     type MeetingRecord,
     type MeetingStore,
     missingMeetingText,
@@ -23,31 +22,6 @@ import { captureSourceCopy } from "./source-copy";
 import { inRecordFolder, meetingSource, sourceCopyHolder, sourceRefOf } from "./sources";
 
 const { log } = logger.scoped("meetings-link");
-
-/**
- * People from the source join the record's list; a person already there gains the source in `from`, and a name the
- * source gives a person the record knew only by an account becomes the person's name (`sameParticipant`).
- */
-function mergeParticipants(current: MeetingParticipant[], incoming: MeetingParticipant[]): MeetingParticipant[] {
-    const merged = current.map((person) => ({ ...person, from: [...person.from] }));
-
-    for (const person of incoming) {
-        const known = merged.find((existing) => sameParticipant(existing, person));
-
-        if (!known) {
-            merged.push(person);
-            continue;
-        }
-
-        absorbNames(known, person);
-        known.from = [...new Set([...known.from, ...person.from])];
-        known.self ||= person.self;
-        known.firstSeenSec = person.firstSeenSec ?? known.firstSeenSec;
-        known.stays ??= person.stays;
-    }
-
-    return merged;
-}
 
 /** The records other than `exceptId` that hold this source meeting (its whole id, never a prefix). */
 export function sourceHolders(options: {
