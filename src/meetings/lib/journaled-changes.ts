@@ -110,6 +110,8 @@ export async function undoNoted(options: {
     token: string;
     kind: NotedAction["kind"];
     actor: DecisionActor;
+    /** Items that stay as they are, per meeting; the rest of that meeting's entry is put back. */
+    keep?: ReadonlyMap<string, ReadonlySet<string>>;
 }): Promise<{ restored: string[]; refused: Array<{ meeting: string; reason: string }> }> {
     const { journal, token, kind, actor } = options;
     const restored: string[] = [];
@@ -122,8 +124,14 @@ export async function undoNoted(options: {
             continue;
         }
 
+        const kept = options.keep?.get(meeting);
+        const items = kept && entry.changes.map((change) => change.id).filter((id) => !kept.has(id));
+        if (items?.length === 0) {
+            continue;
+        }
+
         try {
-            await journal.revert({ meeting, token, actor });
+            await journal.revert({ meeting, token, actor, ...(items ? { items } : {}) });
             restored.push(meeting);
         } catch (error) {
             log.warn({ error, meeting, token, kind }, "the changes of a noted entry are not put back");

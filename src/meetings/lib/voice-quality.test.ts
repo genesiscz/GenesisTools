@@ -15,13 +15,15 @@ import {
     type SampleId,
     sourceForVoicePrint,
     type VoicePrint,
+    type VoiceSample,
 } from "@genesiscz/utils/meetings/voice-library";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
+import type { JournalEntry } from "./decision-actions";
 import { DecisionJournal } from "./decision-journal";
 import { GUESS_LOST_NOTE } from "./lost-guesses";
 import { SAMPLE_LOST_NOTE } from "./voice-confirms";
-import { editVoice, recheckVoiceConfirms } from "./voices";
+import { editVoice, followSamples, recheckVoiceConfirms } from "./voices";
 
 let original: string;
 beforeEach(() => {
@@ -443,6 +445,61 @@ describe("names that an agent confirmed from the voice alone", () => {
 
         await editVoice({ store, config, action: { kind: "revert", correction: "wrong-voice" } });
         expect(items()).toEqual(before);
+    });
+
+    test("an Undo that gets only one person's sample back leaves the other person's name open", async () => {
+        const { store, record, items, open } = await confirmed();
+        const before = items();
+        const printOf = (meeting: string): VoicePrint => ({
+            meeting,
+            embedding: [1, 0],
+            sourceSha: meeting,
+            seat: "mic",
+            track: "source-mic",
+            fromSec: 1,
+            toSec: 3,
+            confirmedAt: day(1),
+        });
+        const sample = (id: SampleId, name: string, meeting: string): VoiceSample => ({
+            ...printOf(meeting),
+            id,
+            project: "orchard",
+            owner: { name },
+            source: sourceForVoicePrint(printOf(meeting)),
+            origin: "answer",
+            acquiredBy: "live",
+        });
+        const entry = (action: JournalEntry["action"]): JournalEntry => ({
+            token: action.kind === "revert" ? "the-undo" : "the-answer",
+            at: day(6),
+            meeting: "elsewhere",
+            actor: { kind: "window" },
+            action,
+            decided: [],
+            settled: [],
+            skipped: [],
+            changes: [],
+            labels: [],
+            corrections: [],
+        });
+        const removed = [sample("vs_reed", reed, "previous-c"), sample("vs_vale", "Vale Example", "previous-b")];
+        const answered = entry({ kind: "answer", question: "i1", answer: reed });
+        await followSamples({ store, config, entry: answered, removed, added: 0 });
+        expect(open().map((one) => one.id)).toEqual(["i1", "i5"]);
+
+        const vale = { project: "orchard", person: "Vale Example", model: "fixture", id: removed[1]!.id };
+        await followSamples({
+            store,
+            config,
+            entry: entry({ kind: "revert", token: "the-answer" }),
+            removed: [],
+            added: 1,
+            absent: [{ ...vale, before: printOf("previous-b"), after: printOf("previous-b") }],
+        });
+
+        expect(open().map((one) => one.id)).toEqual(["i5"]);
+        expect(items()[0]).toEqual(before[0]!);
+        expect(new DecisionJournal({ store }).read(record.id)[0]?.action.kind).toBe("revert");
     });
 
     test("the Undo of the answer that gave the sample opens them too, and undoing that Undo confirms them again", async () => {

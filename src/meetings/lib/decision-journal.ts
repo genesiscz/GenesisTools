@@ -2869,7 +2869,7 @@ export class DecisionJournal {
         }
 
         let takeBack = (): void => {};
-        let moved: Pick<VoiceTransition, "removed" | "added"> | undefined;
+        let moved: Pick<VoiceTransition, "removed" | "added" | "notRestored"> | undefined;
         const unwrite = () => revertDictionaryChanges(this.dictionaryConfig(), dictionary, meeting);
 
         try {
@@ -2942,7 +2942,7 @@ export class DecisionJournal {
             const { followSamples } = await import("./voices");
             const { removed, added } = moved;
             const config = () => this.dictionaryConfig().read();
-            await followSamples({ store, config, entry: result.entry, removed, added });
+            await followSamples({ store, config, entry: result.entry, removed, added, absent: moved.notRestored });
         }
 
         return result;
