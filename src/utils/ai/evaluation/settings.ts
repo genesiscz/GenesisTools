@@ -34,6 +34,8 @@ export const DEFAULT_CONTROL_STATUS_STAY: ControlStatusStay = "short";
 /** Whether a run of `control` keeps the steps of a goal and does the same goal again without a model. */
 export const CONTROL_MEMORY_MODES = ["on", "off"] as const;
 export const DEFAULT_CONTROL_MEMORY: (typeof CONTROL_MEMORY_MODES)[number] = "on";
+/** Where the kept steps are. Named here because saving `control.memory off` deletes them at once. */
+export const CONTROL_PLANS_FILE = { tool: "control", name: "plans.json" } as const;
 
 const controlSettingsSchema = z
     .object({
@@ -295,6 +297,10 @@ export async function setJevSetting(key: JevSettingKey, raw: string): Promise<Je
     const next = jevSettingsSchema.parse(withSetting(await loadJevSettingsStrict(), key, value));
     await settingsStore().setConfigValue("settings", next);
     cache = next;
+    if (key === "control.memory" && value === "off") {
+        await new Storage(CONTROL_PLANS_FILE.tool).deleteCacheFile(CONTROL_PLANS_FILE.name);
+    }
+
     logger.debug({ key }, "Saved a Jev setting");
     return next;
 }
