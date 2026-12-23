@@ -12,6 +12,8 @@ import {
     boundedRun,
     capturePath,
     defaultArms,
+    pieceWatcher,
+    selectArms,
     summarize,
     VictimRecord,
 } from "./run";
@@ -52,6 +54,26 @@ describe("sck-coexist runner", () => {
         expect(defaultArms(1)).not.toContain("A10");
         expect(defaultArms(2)).toContain("A10");
         expect(defaultArms(2)).not.toContain("A9");
+    });
+
+    test("a Mac whose displays could not be listed runs no batch", () => {
+        expect(selectArms(undefined, 0)).toHaveProperty("problem");
+        expect(selectArms(["A4"], 0)).toHaveProperty("problem");
+        expect(selectArms(["A10"], 1)).toHaveProperty("problem");
+        expect(selectArms(undefined, 1)).toEqual({ arms: defaultArms(1) });
+    });
+
+    test("piece folders of earlier recordings in a reused home are not new pieces", () => {
+        const root = mkdtempSync(join(tmpdir(), "sck-coexist-"));
+
+        for (let n = 1; n <= 6; n++) {
+            mkdirSync(join(root, "earlier", ".piece", `d1-${n}`), { recursive: true });
+        }
+
+        const newPieces = pieceWatcher(root);
+        expect(newPieces()).toEqual([]);
+        mkdirSync(join(root, "now", ".piece", "d1-1"), { recursive: true });
+        expect(newPieces()).toEqual(["now/d1-1"]);
     });
 
     test("the capture path is read from the day the run started, not only from today", () => {
