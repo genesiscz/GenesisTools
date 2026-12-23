@@ -53,14 +53,32 @@ export function canonicalPath(path: string): string {
 }
 
 /**
+ * `realpath` of the nearest ancestor that exists, with the missing rest appended. Both sides of a containment check
+ * need this one rule, or a missing root under a symlinked parent does not even contain itself.
+ */
+function nearestRealPath(path: string): string {
+    const abs = resolve(path);
+    try {
+        return realpathSync(abs);
+    } catch (err) {
+        if (!isMissingPathError(err)) {
+            logger.debug({ err, path: abs }, "nearestRealPath: realpath failed, resolving the parent");
+        }
+
+        const parent = dirname(abs);
+        return parent === abs ? abs : join(nearestRealPath(parent), basename(abs));
+    }
+}
+
+/**
  * True when `child` is `root` itself or sits underneath it, compared on the
  * CANONICAL form of both. `path.resolve` does not follow symlinks, so a string
  * prefix check alone approves a symlink inside `root` that points outside it.
- * A file that is not there (yet, or any more) is judged by its folder.
+ * A path that is not there (yet, or any more) is judged by its nearest folder that is.
  */
 export function isInsideDir(root: string, child: string): boolean {
-    const realRoot = canonicalDir(root);
-    const realChild = canonicalPath(child);
+    const realRoot = nearestRealPath(root);
+    const realChild = nearestRealPath(child);
 
     return realChild === realRoot || realChild.startsWith(realRoot + sep);
 }

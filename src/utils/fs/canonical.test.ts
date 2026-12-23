@@ -125,6 +125,26 @@ describe("isInsideDir", () => {
         }
     });
 
+    test("a missing root under a symlinked parent holds itself and its missing children", () => {
+        const base = tempRoot("inside-absent-");
+        const outside = tempRoot("inside-absent-outside-");
+        mkdirSync(join(base, "real"));
+        symlinkSync(join(base, "real"), join(base, "alias"));
+        symlinkSync(outside, join(base, "real", "escape"));
+        const root = join(base, "alias", "new");
+
+        try {
+            expect(isInsideDir(root, root)).toBe(true);
+            expect(isInsideDir(root, join(root, "deeper", "file.txt"))).toBe(true);
+            expect(isInsideDir(root, join(base, "real", "new", "file.txt"))).toBe(true);
+            // Two missing levels below a link that leaves the folder are outside too.
+            expect(isInsideDir(join(base, "real"), join(base, "real", "escape", "a", "b.txt"))).toBe(false);
+        } finally {
+            rmSync(base, { recursive: true, force: true });
+            rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
     test("a symlink inside the root that points back INSIDE it stays inside", () => {
         const root = tempRoot("inside-loop-");
         const real = join(root, "real");
