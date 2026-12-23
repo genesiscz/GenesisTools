@@ -33,7 +33,7 @@ import { type AttributionPolicy, tiedSpeakerRows } from "./engine/evidence/Attri
 import type { AttributionMode } from "./engine/evidence/attribution";
 import { labeledItems } from "./engine/evidence/label-proposals";
 import { OccupancyDraft } from "./engine/evidence/OccupancyDraft";
-import { ProposalReconciler } from "./engine/evidence/ProposalReconciler";
+import { ProposalReconciler, retireGoneVoices } from "./engine/evidence/ProposalReconciler";
 import { supportForRecord } from "./engine/evidence/RecordingSupport";
 import { assignments } from "./engine/evidence/registry";
 import { type MicrophoneGroup, microphoneVoiceOf, SharedMicrophone } from "./engine/evidence/SharedMicrophone";
@@ -862,6 +862,10 @@ function buildSuggestions(
     // The sides that this run heard, or every line when an older labeler compared the lines by themselves.
     const byLine = !options.hearings?.length && options.labels?.some((label) => label.labeler === "voice");
     retireLostGuesses(taken, (line) => byLine || attribution.heard?.has(line) === true);
+    if (options.voiceNames?.voices.size) {
+        const sides = new Set(options.hearings?.map(({ side }) => side));
+        retireGoneVoices(taken, { voices: options.voiceNames.voices, sides });
+    }
 
     // Only the unsure items that matter become questions for `tools meetings listen`, clustered and ranked.
     const policy = reviewPolicies.create(options.reviewPolicy ?? "ordinary");

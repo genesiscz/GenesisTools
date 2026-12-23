@@ -36,6 +36,11 @@ hold two people. One voice of a colleague was 13 % somebody else.
    meetings ([0123](0123-meetings-a-changed-voice-reaches-other-meetings.md),
    [0128](0128-meetings-one-question-for-a-voice-of-several-meetings.md)) reads the sorted voices.
 8. **Only the modes that name whole voices do this**, because the others read no voice of a line.
+9. **A name goes away with its voice** (`retireGoneVoices`). A later run can hear other voices, after this change or with
+   new seats, and it says nothing about some lines. Such a line kept the guess of the earlier run, for a voice that no
+   longer exists. Now a run that heard the side again sets these guesses aside, and they come back when a run hears the
+   voice again. A guess with another reason beside the voice stays, and so does every decision. In the first four meetings
+   that ran again, 24 of 2,482 guesses went away.
 
 ## Results
 

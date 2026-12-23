@@ -6,6 +6,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { LOST_GUESS_RETIREMENT } from "../../lost-guesses";
 import type { NewItem } from "../../new-item";
 import { type NewQuestion, questionKey } from "../../questions";
+import { LABEL_VOICE } from "../../speaker-labels/types";
 import { anchorScores, speakerScoresOf } from "../../speaker-scores";
 import { hearsEvery } from "../../voice-turns";
 import { CHANNEL_CUT_RETIREMENT } from "../identity/ChannelCuts";
@@ -91,9 +92,14 @@ export function statedNames(items: readonly MeetingItem[]) {
 /** The rules of the voice alone: a range that carries only these says what the voice said, and nothing more. */
 export const VOICE_RULES: ReadonlySet<string> = new Set([MeetingRule.VoiceEmbedding, MeetingRule.Voice]);
 
+/** `evidence.retired` of a name that an earlier run gave a line for a voice that a later run did not hear. */
+const GONE_VOICE_RETIREMENT = "a later run heard the recording again, and this voice is not in it";
+/** `evidence.retired` of a one-line name of the voice pass that a run set aside, for a newer name or for none. */
+const SET_ASIDE: ReadonlySet<unknown> = new Set(["independent-voice", GONE_VOICE_RETIREMENT]);
+
 /**
  * A one-line range that the voice pass named by itself in an earlier run: no person, agent or other rule took part,
- * and nobody decided it. With `retired`, also such a range that a run set aside for a newer voice name.
+ * and nobody decided it. With `retired`, also such a range that a run set aside (`SET_ASIDE`).
  */
 export function ownVoiceName(item: MeetingItem | NewItem, options: { retired?: boolean } = {}): boolean {
     if (item.kind !== "speaker-range" || !item.speaker || item.fromSec !== item.toSec || item.decision) {
@@ -104,7 +110,7 @@ export function ownVoiceName(item: MeetingItem | NewItem, options: { retired?: b
         item.status === "suggested" ||
         (options.retired === true &&
             item.status === "rejected" &&
-            item.evidence?.retired === "independent-voice" &&
+            SET_ASIDE.has(item.evidence?.retired) &&
             !item.decidedAt);
     return (
         open &&
@@ -112,6 +118,30 @@ export function ownVoiceName(item: MeetingItem | NewItem, options: { retired?: b
         item.rules.length > 0 &&
         item.rules.every((rule) => VOICE_RULES.has(rule))
     );
+}
+
+/**
+ * Takes away the names that an earlier run gave to lines because of their voice, when this run heard that side of the
+ * recording again and has no such voice. Without this the name of a grouping that is gone stays on every line about
+ * which the new run says nothing.
+ */
+export function retireGoneVoices(
+    items: readonly MeetingItem[],
+    run: { readonly voices: { has(voice: string): boolean }; readonly sides: ReadonlySet<unknown> }
+): void {
+    for (const item of items) {
+        const { voiceGroup, seat } = item.evidence ?? {};
+        if (
+            typeof voiceGroup === "string" &&
+            !voiceGroup.startsWith(LABEL_VOICE) &&
+            !run.voices.has(voiceGroup) &&
+            run.sides.has(seat) &&
+            ownVoiceName(item)
+        ) {
+            item.status = "rejected";
+            item.evidence = { ...item.evidence, retired: GONE_VOICE_RETIREMENT };
+        }
+    }
 }
 
 /** A name the voice labeler gives a line at or above the apply threshold: sure enough to stand alone. */
@@ -142,6 +172,7 @@ const REVIVED: ReadonlySet<unknown> = new Set([
     CHANNEL_CUT_RETIREMENT,
     SOURCE_NAME_RETIREMENT,
     LOST_GUESS_RETIREMENT,
+    GONE_VOICE_RETIREMENT,
 ]);
 
 /** One draft owns the existing addresses, new proposals and the IDs of their review targets.

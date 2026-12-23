@@ -27,7 +27,7 @@ import { type LentVoice, type MainVoice, mainVoiceConfidence } from "./engine/id
 import type { HeardTurn } from "./engine/input/RecordingObservations";
 import { staysOnItsSide } from "./engine/learning/guess-sources";
 import type { Seat, TrackKind } from "./sound";
-import type { LabelContext, LineLabel } from "./speaker-labels/types";
+import { LABEL_VOICE, type LabelContext, type LineLabel } from "./speaker-labels/types";
 import { hearsEvery, marksSentences, segmentLine, type TurnName, type TurnRefusal } from "./voice-turns";
 
 type VoiceSettings = MeetingsConfig["global"]["speakerLabels"]["voice"];
@@ -839,7 +839,7 @@ function nameBySourceLabel(options: NamingInputs): Map<number, LineLabel> {
                 seat: line.seat,
                 score: name.confidence,
                 band: groupBand(name),
-                voiceGroup: `source:${name.group}`,
+                voiceGroup: `${LABEL_VOICE}${name.group}`,
                 groupBasis: "answered",
                 person,
                 reason: "named",
