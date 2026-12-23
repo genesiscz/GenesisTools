@@ -155,6 +155,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                 return { status: "stopped", error: step.reason };
             case "answer":
                 await hands.settle();
+                obey();
                 return { status: "reported", answer: step.answer };
             case "done": {
                 if (provable) {
@@ -182,6 +183,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                         `You wrote done, but the goal names ${SafeJSON.stringify(missed.name)}. It came up after you wrote the list, and no step used it.`
                     );
                 }
+                obey();
                 return { status: "reported" };
             }
             case "look":
@@ -224,6 +226,19 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         failed.clear();
         hands.nextList({ newWords: true });
         throw new Halt("hold", `The user said: ${SafeJSON.stringify(words)}. Plan the rest again.`);
+    }
+
+    /** After the last window closed, only the check of the caller can still say that the goal is reached. */
+    async function proveClosed() {
+        const end = performance.now() + Math.min(hands.expectMs, budget.remaining() / 2);
+        for (;;) {
+            await prove();
+            const left = end - performance.now();
+            if (left <= 0) {
+                return;
+            }
+            await abortableSleep(Math.min(250, left), signal);
+        }
     }
 
     async function nextLine(lines: AsyncQueue<ScriptLine>) {
@@ -446,7 +461,12 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
     let first: Awaited<ReturnType<typeof recall>>;
     let ending: Ending;
     try {
-        ending = await run();
+        ending = await run().catch(async (error: unknown) => {
+            if (error instanceof LastWindowClosed && plan.check) {
+                await proveClosed();
+            }
+            throw error;
+        });
     } catch (error) {
         if (error instanceof Halt && error.kind === "reached") {
             ending = { status: "verified" };
@@ -460,6 +480,12 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
     } finally {
         life.abort();
         planner.close();
+    }
+    // No step reads words from here on. A later steer() is refused, and words that nobody read are named.
+    const unread = steering?.tryTake()?.trim();
+    steering?.close();
+    if (unread && ending.status !== "stopped") {
+        ending = { status: "stopped", error: `The run ended before it could take these words: ${unread}` };
     }
 
     // An answer depends on what the window says, and new words of the user are not in the goal.

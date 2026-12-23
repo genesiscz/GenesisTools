@@ -26,6 +26,8 @@ const QUIET_MS = 60;
 const SETTLE_LIMIT_MS = 400;
 /** Two looks tell a repaint from an object that moves all the time. */
 const SETTLE_MOVING_MS = 130;
+/** A check outside the window announces nothing, so a still window asks it this often. */
+const CHECK_MS = 500;
 
 export interface Driver extends DriveHooks {
     computer: ComputerUse;
@@ -199,7 +201,16 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
             let withoutWait = false;
             if (still?.hash === frame.pngHash) {
                 // Without the frame stream nothing announces a repaint, so look more often.
-                if (await observer.changedBefore(still.until, started ? 250 : 50)) {
+                const pace = started ? 250 : 50;
+                let changed = false;
+                for (let until = 0; !changed && until < still.until; ) {
+                    until = plan.check ? Math.min(still.until, performance.now() + CHECK_MS) : still.until;
+                    changed = await observer.changedBefore(until, pace);
+                    if (!changed && (await proven())) {
+                        return verified(state);
+                    }
+                }
+                if (changed) {
                     continue;
                 }
                 // A still window is no proof of loading. Ask again, and say what is known now.

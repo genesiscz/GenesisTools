@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { LiveBridge } from "./live-bridge";
@@ -214,6 +217,23 @@ test("a window with nothing to press yet is watched until something comes, when 
         ok: false,
         error: expect.stringContaining("no step"),
     });
+});
+
+test("a check outside the window is asked again while the window stays as it is", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "live-drive-check-"));
+    const saved = join(dir, "saved");
+    const w = world({ buttons: [], answer: () => "STOP", timeoutMs: 3000 });
+    setTimeout(() => writeFileSync(saved, "yes"), 100);
+    const checked = readDrive({
+        goal: "Save it",
+        until: { kind: "file", path: saved },
+        allow_points: false,
+    }) as StepPlan;
+    try {
+        expect(await driveWindow(checked, w.driver)).toMatchObject({ ok: true, verifiedBy: "check" });
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test("the model studies the picture after a repaint, not the one that is already old", async () => {
