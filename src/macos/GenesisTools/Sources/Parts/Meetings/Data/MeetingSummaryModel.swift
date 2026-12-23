@@ -29,14 +29,21 @@ final class MeetingSummaryModel {
         var detail: String?
         /// The settings refuse the call, so the way out is the setting.
         var isSetting = false
+        /// What failed, for "Details". Nil for a refusal: its text is the whole reason.
+        var failure: MeetingsCLI.Failure?
 
         /// The refusals that a setting of the language model can change (`MODEL_REFUSALS`, src/meetings/lib/models/types.ts).
         static let settingCodes: Set<String> = ["off", "not-subscription", "no-account", "no-server"]
 
-        init(text: String, detail: String? = nil, isSetting: Bool = false) {
+        init(text: String, isSetting: Bool = false) {
             self.text = text
-            self.detail = detail
             self.isSetting = isSetting
+        }
+
+        init(_ failure: MeetingsCLI.Failure) {
+            text = failure.sentence
+            detail = failure.detail
+            self.failure = failure
         }
 
         init(_ refusal: SummaryPreview.Refusal) {
@@ -241,14 +248,15 @@ final class MeetingSummaryModel {
 
     private static func trouble(_ error: Error, calling: Bool) -> Trouble {
         if let lost = error as? MeetingsService.Unavailable {
-            return Trouble(text: calling ? "The Meetings service did not answer. The model may have read the transcript already, so look for a summary before you try again."
-                               : "The Meetings service did not answer. Nothing was sent.",
-                           detail: lost.reason)
+            return Trouble(MeetingsCLI.Failure(
+                sentence: calling ? "The Meetings service did not answer. The model may have read the transcript already, so look for a summary before you try again."
+                    : "The Meetings service did not answer. Nothing was sent.",
+                detail: lost.reason))
         }
         let failure = asFailure(error)
         // The service's own words for this one name a terminal command.
         if failure.code == EngineJobRefusal.code { return Trouble(text: EngineJobsModel.gateText) }
-        return Trouble(text: failure.sentence, detail: failure.detail)
+        return Trouble(failure)
     }
 }
 

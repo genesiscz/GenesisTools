@@ -241,8 +241,14 @@ final class EngineJobsModel {
         log.refresh()
     }
 
-    /// The window is on screen again: the open log reads what it missed.
-    func windowShown() { openLog?.refreshIfStale() }
+    /// The window is on screen again: the open log reads what it missed, and a failure that the open meeting's strip
+    /// shows is seen now.
+    func windowShown() {
+        openLog?.refreshIfStale()
+        guard let window, let meeting = window.detail?.id,
+              let job = strip(of: meeting, showsResult: MeetingsPreferences.Panes.engineResult.value(window.defaults)) else { return }
+        markSeen([job])
+    }
 
     // MARK: Gates
 
@@ -287,6 +293,7 @@ final class EngineLogModel: Identifiable {
     @ObservationIgnored private let service: MeetingsService?
     @ObservationIgnored private var linesRead: Task<Void, Never>?
     @ObservationIgnored private var callsRead: Task<Void, Never>?
+    @ObservationIgnored private var textReads: [String: Task<Void, Never>] = [:]
     /// A change came while a read ran or while the window was hidden.
     @ObservationIgnored private var isStale = false
     @ObservationIgnored private var knownCalls: [String]?
@@ -375,6 +382,7 @@ final class EngineLogModel: Identifiable {
                                                           orRun: ["models", "calls", meeting, "--json"]).run(service: service)
                 guard !Task.isCancelled else { return }
                 calls = .loaded(next)
+                refreshOpenCall(next.calls)
             } catch {
                 guard !Task.isCancelled else { return }
                 calls = .failed(asFailure(error), previous: calls.value)
@@ -388,18 +396,29 @@ final class EngineLogModel: Identifiable {
         if openCall == call { readTexts(call) }
     }
 
+    /// The texts of a call that ended never change. Those of a started call lack the answer, so they are read again.
     func readTexts(_ call: String) {
-        if case .loaded = texts[call] { return }
-        texts[call] = .loading(previous: nil)
-        Task {
+        if case .loaded(let whole) = texts[call], !whole.isStarted { return }
+        textReads[call]?.cancel()
+        texts[call] = .loading(previous: texts[call]?.value)
+        textReads[call] = Task {
             do {
                 let whole = try await MeetingsRead.service(MeetingsAPI.ModelsCall.self, .init(meeting: meeting, id: call),
                                                            orRun: ["models", "call", meeting, call, "--json"]).run(service: service)
+                guard !Task.isCancelled else { return }
                 texts[call] = .loaded(whole)
             } catch {
-                texts[call] = .failed(asFailure(error), previous: nil)
+                guard !Task.isCancelled else { return }
+                texts[call] = .failed(asFailure(error), previous: texts[call]?.value)
             }
         }
+    }
+
+    /// The open call ended since its texts were read, so its answer is there now.
+    private func refreshOpenCall(_ calls: [EngineModelCall]) {
+        guard let openCall, texts[openCall]?.value?.isStarted == true,
+              calls.first(where: { $0.id == openCall })?.isStarted == false else { return }
+        readTexts(openCall)
     }
 
     /// A picture or a test shows this without a service.
