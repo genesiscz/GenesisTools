@@ -174,7 +174,9 @@ zoom, find, undo, redo, select all, copy, save, `press cmd+shift+p`, `click Save
 window after about 0.1 s (`bun src/control/scripts/instant-smoke.ts` measures it).
 
 The phrase must be the whole goal. A question, "do not scroll", "scroll down and click Send", or a name that the window
-does not show goes to the model, and nothing was sent before. A command that cannot be undone still asks for a yes.
+does not show goes to the model, and nothing was sent before. A step whose label the risk filter
+reads as risky asks for a yes. The filter cannot tell what every control does, so a step with an ordinary label can
+run without one, also when it cannot be undone.
 `instant: false` turns this off, and an `until` condition does too. The result has `pace: "instant"`.
 
 ##### Goals for a model
