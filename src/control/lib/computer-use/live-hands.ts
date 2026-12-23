@@ -38,6 +38,15 @@ const clicks: Record<ClickKind, { name: string; options: Partial<ClickOptions> }
 const anything: Wanted = { fits: () => true, things: true };
 const nothing = async () => undefined;
 
+/** What a key or a menu item acts on: the window, the focus and the selection. */
+const actsOn = ({ window, elements }: ComputerState) =>
+    SafeJSON.stringify([
+        window.id,
+        ...elements
+            .filter((row) => row.focused || row.selected)
+            .map((row) => [row.role, row.label, row.identifier, row.focused, row.selected]),
+    ]);
+
 /** On or off, or nothing for a control that has no such state. */
 export function switchedOn({ kind, row }: Control): boolean | undefined {
     if (kind !== "checkbox" && kind !== "switch") {
@@ -372,33 +381,29 @@ export class Hands extends Reach {
         }
     }
 
-    private async key(step: Step<"key">, question?: string) {
-        const { elements, window } = (await this.settle()).state;
-        const focused = elements.find((row) => row.focused);
-        const send = () =>
-            this.strict((common) => this.computer.press_key({ ...common, key: step.key, activate: false }));
-        // The key goes where the focus is. The question and the risk check are about this focus only.
-        const sameFocus = async () => {
+    /** Reads the window again, and stops the step when the focus or the selection is another one than in `before`. */
+    private still(step: string, before: ComputerState) {
+        return async () => {
             const { state } = await this.settle();
-            const now = state.elements.find((row) => row.focused);
-            if (
-                state.window.id !== window.id ||
-                now?.role !== focused?.role ||
-                now?.label !== focused?.label ||
-                now?.identifier !== focused?.identifier
-            ) {
-                throw new Halt("hold", `${nameStep(step)}: the focus changed.`);
+            if (actsOn(state) !== actsOn(before)) {
+                throw new Halt("hold", `${step}: the focus or the selection changed.`);
             }
 
             return undefined;
         };
+    }
+
+    private async key(step: Step<"key">, question?: string) {
+        const { state } = await this.settle();
+        const focused = state.elements.find((row) => row.focused);
+        const send = () =>
+            this.strict((common) => this.computer.press_key({ ...common, key: step.key, activate: false }));
+        // The key goes where the focus is. The question and the risk check are about this focus only.
+        const same = this.still(nameStep(step), state);
         const isAsked = question || riskyKey(step.key, focused && `${focused.label} ${focused.identifier ?? ""}`);
         const place = focused?.label ? ` in ${say(focused.label.slice(0, 80))}` : "";
         await this.recorded(
-            () =>
-                isAsked
-                    ? this.final(`${nameStep(step)}${place}`, sameFocus, send, question)
-                    : this.deliver(sameFocus, send),
+            () => (isAsked ? this.final(`${nameStep(step)}${place}`, same, send, question) : this.deliver(same, send)),
             () => ({ kind: "other", step: nameStep(step) })
         );
     }
@@ -589,11 +594,12 @@ export class Hands extends Reach {
         await this.keepUp();
         const titles = await this.menuItem(step.path);
         const named = nameStep({ op: "menu", path: titles });
+        const { state } = await this.settle();
         const send = () => this.direct("menu", ["menu", "--path", SafeJSON.stringify(titles), "--press", "true"]);
         await this.recorded(
             () =>
                 question || titles.some(riskyText)
-                    ? this.final(named, nothing, send, question)
+                    ? this.final(named, this.still(named, state), send, question)
                     : this.deliver(nothing, send),
             () => ({ kind: "other", step: named })
         );
