@@ -56,10 +56,11 @@ export function canonicalPath(path: string): string {
  * True when `child` is `root` itself or sits underneath it, compared on the
  * CANONICAL form of both. `path.resolve` does not follow symlinks, so a string
  * prefix check alone approves a symlink inside `root` that points outside it.
+ * A file that is not there (yet, or any more) is judged by its folder.
  */
 export function isInsideDir(root: string, child: string): boolean {
     const realRoot = canonicalDir(root);
-    const realChild = canonicalDir(child);
+    const realChild = canonicalPath(child);
 
     return realChild === realRoot || realChild.startsWith(realRoot + sep);
 }
