@@ -1015,9 +1015,10 @@ describe.skipIf(process.platform === "win32")("the readers against this machine"
                 const lifetime = (100 * (usage?.cpuTimeMs ?? 0)) / (Date.now() - startMs);
 
                 // Half the life busy: the lifetime average is half of the share of a core the child got, recent usage
-                // most of it. A ratio, because a loaded machine gives the child less than a whole core.
+                // most of it. A ratio, because a loaded machine gives the child less than a whole core: beside a Swift
+                // build it was 1.27 (2026-12-23). A reader of the lifetime average gives 1.
                 expect(Math.abs(ours - fromPs)).toBeLessThan(15);
-                expect(ours).toBeGreaterThan(lifetime * 1.3);
+                expect(ours).toBeGreaterThan(lifetime * 1.1);
             } finally {
                 child.kill();
                 await child.exited;
