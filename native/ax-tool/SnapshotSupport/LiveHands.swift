@@ -102,8 +102,12 @@ public struct ReactionElement: Equatable {
     public let onView: Bool
     public let role: String
     public let identifier: String
+    /// The element that the caller checked. True for every element when it named none.
+    public let isChecked: Bool
 
-    public init(label: String, text: String, enabled: Bool, onView: Bool = true, role: String = "", identifier: String = "") {
+    public init(label: String, text: String, enabled: Bool, onView: Bool = true, role: String = "", identifier: String = "",
+                isChecked: Bool = true) {
+        self.isChecked = isChecked
         self.role = role
         self.identifier = identifier
         self.label = label
@@ -113,22 +117,36 @@ public struct ReactionElement: Equatable {
     }
 }
 
-/// `react <ms> --when <text> --label <name> [--role <role> [--identifier <id>]]`: press the control `name` as soon as
-/// `text` is in the window. With a role, only a control of that role and identifier (none: no identifier) is pressed.
+/// What a prepared reaction does after one look at the window.
+public enum ReactionChoice: Equatable {
+    case wait
+    case press(Int)
+    /// Another element took the place of the one that the caller checked. Nothing is pressed.
+    case replaced
+    case several(Int)
+}
+
+/// `react <ms> --when <text> --label <name> [--role <role> [--identifier <id>] [--element <n>]]`: press the control `name`
+/// as soon as `text` is in the window. With a role, only a control of that role and identifier (none: no identifier) is
+/// pressed. With an element of the last observation, only that very element.
 public struct ReactionRequest: Equatable {
     public let milliseconds: Int
     public let when: String
     public let label: String
     public let role: String?
     public let identifier: String
+    public let element: Int?
 
     public init?(_ argv: [String]) {
-        guard [5, 7, 9].contains(argv.count), let ms = Int(argv[0]), (1...5000).contains(ms),
+        guard [5, 7, 9, 11].contains(argv.count), let ms = Int(argv[0]), (1...5000).contains(ms),
               let when = Self.value("--when", argv), let label = Self.value("--label", argv) else { return nil }
         let role = Self.value("--role", argv)
         let identifier = Self.value("--identifier", argv)
-        // Every pair of arguments is one of the known flags, and an identifier never comes without its role.
-        guard argv.count == 5 + (role == nil ? 0 : 2) + (identifier == nil ? 0 : 2), identifier == nil || role != nil else { return nil }
+        let index = Self.value("--element", argv)
+        // Every pair of arguments is one of the known flags, and an identifier or an element never comes without its role.
+        guard argv.count == 5 + [role, identifier, index].compactMap({ $0 }).count * 2, role != nil || (identifier == nil && index == nil),
+              index == nil || Int(index ?? "").map({ $0 >= 0 }) == true else { return nil }
+        element = index.flatMap { Int($0) }
         milliseconds = ms
         self.when = when
         self.label = label
@@ -156,5 +174,14 @@ public struct ReactionRequest: Equatable {
                 && (role == nil || (elements[$0].role == role && elements[$0].identifier == identifier))
         }
         return exactFirst(named, named: label) { elements[$0].label }
+    }
+
+    /// `canPress` asks the app, so it is called only for a control that fits.
+    public func choose(in elements: [ReactionElement], canPress: (Int) -> Bool) -> ReactionChoice {
+        guard elements.contains(where: isTriggered) else { return .wait }
+        let targets = targets(in: elements).filter { elements[$0].enabled && canPress($0) }
+        guard targets.count < 2 else { return .several(targets.count) }
+        guard let target = targets.first else { return .wait }
+        return elements[target].isChecked ? .press(target) : .replaced
     }
 }

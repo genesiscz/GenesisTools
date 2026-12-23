@@ -244,7 +244,12 @@ test("a command that ran at the pause is not part of the rest of its sentence", 
     for (const [said, rest] of [
         ["Scroll down and click Send.", "click Send."],
         ["Sjeď dolů a klikni na Odeslat.", "klikni na Odeslat."],
+        ["Scroll down and close this tab.", "close this tab."],
+        ["Sjeď dolů a zavři tuhle kartu.", "zavři tuhle kartu."],
         ["Scroll down until you see the total.", "Scroll down until you see the total."],
+        ["Scroll down a bit.", "Scroll down a bit."],
+        ["Scroll down and again.", "Scroll down and again."],
+        ["Sjeď dolů, dokud neuvidíš součet.", "Sjeď dolů, dokud neuvidíš součet."],
     ]) {
         const h = host();
         const early = said.startsWith("Sjeď") ? "sjeď dolů" : "scroll down";

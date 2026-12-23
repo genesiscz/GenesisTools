@@ -70,6 +70,25 @@ final class LiveHandsTests: XCTestCase {
         XCTAssertNil(ReactionRequest(["900", "--when", "Ready", "--label", "OK", "--identifier", "keep"]))
     }
 
+    func testAControlThatWasReplacedDuringTheWaitIsNotPressed() throws {
+        let argv = ["900", "--when", "Ready", "--label", "OK", "--role", "AXButton", "--element", "4"]
+        let request = try XCTUnwrap(ReactionRequest(argv))
+        XCTAssertEqual(request.element, 4)
+        func ok(checked: Bool) -> ReactionElement {
+            ReactionElement(label: "OK", text: "", enabled: true, role: "AXButton", isChecked: checked)
+        }
+        let ready = ReactionElement(label: "", text: "Ready", enabled: false, role: "AXStaticText", isChecked: false)
+        XCTAssertEqual(request.choose(in: [ok(checked: true)]) { _ in true }, .wait)
+        XCTAssertEqual(request.choose(in: [ready, ok(checked: true)]) { _ in true }, .press(1))
+        XCTAssertEqual(request.choose(in: [ready, ok(checked: false)]) { _ in true }, .replaced)
+        XCTAssertEqual(request.choose(in: [ready, ok(checked: true), ok(checked: false)]) { _ in true }, .several(2))
+        XCTAssertEqual(request.choose(in: [ready, ok(checked: true)]) { _ in false }, .wait)
+        for bad in ["-1", "x"] {
+            XCTAssertNil(ReactionRequest(argv.dropLast() + [bad]), bad)
+        }
+        XCTAssertNil(ReactionRequest(["900", "--when", "Ready", "--label", "OK", "--element", "4"]), "an element without its role")
+    }
+
     func testAMenuRequestIsAPathAndNothingElse() {
         XCTAssertEqual(MenuRequest(["--path", #"["File","Export…"]"#])?.press, false)
         XCTAssertEqual(MenuRequest(["--path", #"["File"]"#, "--press", "true"])?.press, true)

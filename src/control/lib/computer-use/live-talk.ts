@@ -69,8 +69,12 @@ const bare = (text: string) =>
         .replace(/[^\p{L}\p{N}]+/gu, " ")
         .trim();
 
-/** A word that starts a new action, after the joint that can tie it to the one before. */
-const joint = /^[\s,.;]*(?:(?:and then|and|then|a pak|a potom|a|pak|potom)(?!\p{L}))?[\s,]*/iu;
+/** What ties a new action to the one before. "a" is "and" in Czech, and an article in "scroll down a bit". */
+const joint =
+    /^[\s,.;]*(?:(?:and then|and|then|a pak|a potom|a(?! (?:bit|little|lot|few|page|half|couple|touch)(?!\p{L}))|pak|potom)(?!\p{L}))?[\s,]*/iu;
+/** Words that say more about the command before, or take it back. */
+const goesOn =
+    /^(?:until|till|to|so|more|further|again|slowly|quickly|by|for|no|not|wait|sorry|actually|dokud|az|nez|tak|vic|jeste|znovu|pomalu|rychle|o|na|k|do|ne|pockej|vlastne)(?!\p{L})/u;
 const action =
     /^(?:click|press|tap|type|write|open|choose|select|scroll|klikni|klepni|stiskni|zm[aá][cč]kni|napi[sš]|otev[rř]i|vyber|zvol|sje[dď]|vyje[dď])(?!\p{L})/iu;
 
@@ -97,9 +101,14 @@ function unrun(words: string, ran: string) {
     if (!last || !done.every((word, index) => foldText(said[index][0]) === word)) {
         return words;
     }
-    const left = words.slice(last.index + last[0].length).replace(joint, "");
+    const rest = words.slice(last.index + last[0].length);
+    const left = rest.replace(joint, "");
+    const isTied = /\p{L}/u.test(joint.exec(rest)?.[0] ?? "");
     // "Scroll down until you see the total" stays whole: what follows is no action of its own.
-    return action.test(left) || plainStep(meant(left)) ? left : words;
+    const isNew = isTied
+        ? bare(left) !== "" && !goesOn.test(foldText(left))
+        : action.test(left) || plainStep(meant(left));
+    return isNew ? left : words;
 }
 
 /** A longer sentence that another language hears as a command is a chance, and not what was said. */
