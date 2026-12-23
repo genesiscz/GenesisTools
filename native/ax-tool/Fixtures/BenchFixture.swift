@@ -238,25 +238,27 @@ final class ShapeCanvas: NSView {
         NSColor.white.setFill()
         bounds.fill()
         NSColor.systemPurple.setFill()
-        for (index, shape) in order.enumerated() {
-            let r = box(index)
-            switch shape {
-            case "circle": NSBezierPath(ovalIn: r).fill()
-            case "square": r.fill()
-            default:
-                let path = NSBezierPath()
-                path.move(to: NSPoint(x: r.minX, y: r.minY))
-                path.line(to: NSPoint(x: r.maxX, y: r.minY))
-                path.line(to: NSPoint(x: r.midX, y: r.maxY))
-                path.close()
-                path.fill()
-            }
+        for (index, shape) in order.enumerated() { outline(shape, in: box(index)).fill() }
+    }
+
+    /// One path for the paint and the click, so a click beside a shape is not a click on it.
+    private func outline(_ shape: String, in r: NSRect) -> NSBezierPath {
+        switch shape {
+        case "circle": return NSBezierPath(ovalIn: r)
+        case "square": return NSBezierPath(rect: r)
+        default:
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: r.minX, y: r.minY))
+            path.line(to: NSPoint(x: r.maxX, y: r.minY))
+            path.line(to: NSPoint(x: r.midX, y: r.maxY))
+            path.close()
+            return path
         }
     }
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        let hit = order.enumerated().first { box($0.offset).contains(p) }
+        let hit = order.enumerated().first { outline($0.element, in: box($0.offset)).contains(p) }
         clicks.append(hit?.element ?? "empty")
     }
 }

@@ -266,10 +266,12 @@ The tool cannot lock out concurrent desktop changes, so read the errors and refr
 - `see` reads the whole tree in one `AXUIElementCopyHierarchy` round trip when that private call is available
   (`"bulk": true` in the output). `AX_TOOL_NO_BULK=1` forces the per-attribute walk, and the chrome scope always
   walks.
-- A list or table with more than 40 rows is read by its visible rows only, because an app makes the view of every row
+- Outside `--scope chrome`, a list or table with more than 40 rows is read by its visible rows only, because an app makes the view of every row
   that is asked about. Its row carries `childrenOmitted`, such as `4027 of 4042 rows were not read; scroll the list to
   bring them into view`. Scroll the list to reach the others, or search all rows with `--query`, which takes about
   6 ms for each row (400 rows: 2.3 s).
+- With `--scope chrome`, every row of a long native list is read, which can take seconds in a busy app, and a window
+  above 4000 elements fails. Do not use it to make the output of a long native list smaller.
 - `--depth N` takes 1 to 50, or `auto` for 50. A tree deeper than the depth fails by default, and the error
   suggests `--depth auto` and `--truncate`. `--truncate` returns the tree cut at the depth: the result carries
   `truncated: true` and `truncatedAt` (the rows whose children were left out). The token remembers the cut, so `act`

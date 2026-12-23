@@ -169,9 +169,10 @@ it and recovery never tries a remedy for it. `GENESIS_CONTROL_ABORT_CORNER=0` tu
 (it is read once per process). A command that itself aims into that square (`click --coords 1,1`)
 leaves the pointer there, so the next command refuses until the pointer moves.
 
-A live session listens to more. Physical input in the window it works in closes the gate too, with the same refusal, and
-the session stays open: its caller waits with `quiet` and observes again. Two presses of Esc within half a second give
-`user_stop`, and only a new run goes on after it.
+A live session listens to more when macOS gives it an event tap. Physical input in the window it works in closes the gate
+too, with the same refusal, and the session stays open: its caller waits with `quiet` and observes again. Two presses of
+Esc within half a second give `user_stop`, and only a new run goes on after it. Without the tap, physical input does not
+close the gate, Esc does not stop the session, and only the corner stops it. The first reply says so.
 
 ## Extended snapshot actions
 
