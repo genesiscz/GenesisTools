@@ -49,8 +49,8 @@ enum StatusLayout {
 }
 
 /// Looks again and again for as long as the window shows: with several runs, an older window can move into the place
-/// that a younger one took, after any fixed number of looks.
-func keepSettled(every seconds: TimeInterval = 0.25, _ settle: @escaping () -> Void) -> Timer {
+/// that a younger one took, after any fixed number of looks. One look at the window list takes about 2.5 ms.
+func keepSettled(every seconds: TimeInterval = 0.5, _ settle: @escaping () -> Void) -> Timer {
     Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { _ in settle() }
 }
 
