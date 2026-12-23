@@ -211,7 +211,7 @@ export class VoiceRounds {
 /**
  * Says that the voice samples may have changed: a person said who speaks in `meeting`, or a sample was moved, refused,
  * removed or added. The service looks at it once nothing changed for ten minutes. Never throws: an answer or a
- * correction is saved whatever the engine does.
+ * correction is saved whatever the engine does. False when the change is still not noted.
  */
 export async function noteVoiceChange(options: {
     meeting?: string;
@@ -221,7 +221,7 @@ export async function noteVoiceChange(options: {
     restored?: readonly string[];
     config?: () => Promise<MeetingsConfig>;
     rounds?: VoiceRounds;
-}): Promise<void> {
+}): Promise<boolean> {
     try {
         const config = await (options.config?.() ?? new MeetingsConfigStore().read());
 
@@ -233,7 +233,10 @@ export async function noteVoiceChange(options: {
                 ...(options.restored ? { restored: options.restored } : {}),
             });
         }
+
+        return true;
     } catch (error) {
         log.warn({ error, meeting: options.meeting }, "a changed voice was not noted for the other meetings");
+        return false;
     }
 }

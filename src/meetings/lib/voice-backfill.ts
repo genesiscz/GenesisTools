@@ -450,8 +450,15 @@ export async function learnMeetingVoices(options: {
         access.store.withRecords({ ids: [record.id], fn: (current) => finish(current.get(record.id)!) });
     const published = await (job.publishWhenFree ? job.publishWhenFree(publish) : publish());
 
-    if (published.some((row) => row.added > 0)) {
-        await noteVoiceChange({ meeting: record.id, ...(access.config ? { config: access.config } : {}) });
+    // A sample that is already there counts too: the run that saved it may have failed to note it, and this run is
+    // what tells the other meetings then.
+    if (published.some((row) => row.added > 0 || row.present > 0)) {
+        const note = () => noteVoiceChange({ meeting: record.id, ...(access.config ? { config: access.config } : {}) });
+        if (!(await note()) && !(await note())) {
+            throw new Error(
+                "The voice samples are saved, but the other meetings could not be told about them. Run the voice backfill again."
+            );
+        }
     }
 
     return published;

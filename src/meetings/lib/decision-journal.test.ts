@@ -4094,6 +4094,26 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
+    test("a voice backfill that cannot tell the other meetings fails, and the next run tells them", async () => {
+        const fx = await voiceAnswerFixture();
+        const client = new InProcessMeetingsClient({ deps: { store: () => fx.store } });
+        try {
+            const meeting = fx.meeting.id;
+            await fx.answer();
+            const rounds = new VoiceRounds();
+            // A folder where the file of the round belongs: the write of the round fails.
+            mkdirSync(rounds.file, { recursive: true });
+            await expect(client.call("voice.backfill", { meetings: [meeting] })).rejects.toThrow(/other meetings/);
+
+            renameSync(rounds.file, `${rounds.file}.aside`);
+            expect((await client.call("voice.backfill", { meetings: [meeting] })).added).toBe(0);
+            expect(rounds.open()?.meetings).toHaveProperty([meeting]);
+        } finally {
+            client.close();
+            fx.restore();
+        }
+    });
+
     test("voice backfill cannot turn a copy into another owner of an answer that can outlive Undo", async () => {
         const { duplicateMeeting } = await import("./duplicate");
         const fx = await voiceAnswerFixture();
