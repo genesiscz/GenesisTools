@@ -183,6 +183,19 @@ describe("code", () => {
         expect(md).toContain("use `a\\_b` [x]");
     });
 
+    test("placeholder characters typed in a message stay as they are", () => {
+        expect(teamsHtmlToMarkdown("<p>\uE0000\uE000</p>")).toBe("\uE0000\uE000");
+        expect(teamsHtmlToMarkdown("<p>a\uE001b <code>x_y</code></p>")).toBe("a\uE001b `x_y`");
+    });
+
+    test("a quoted fence inside a code block does not close it", () => {
+        const html = "<pre><code>&gt; ```\nkeep\\_this</code></pre><p>snake\\_case</p><pre><code>tail</code></pre>";
+        const markdown = teamsHtmlToMarkdown(html);
+
+        expect(markdown).toContain("keep\\_this");
+        expect(markdown).not.toContain("snake\\\\");
+    });
+
     test("keeps a line break written as a tag inside a code block", () => {
         expect(teamsHtmlToMarkdown("<pre><code>one<br>two<br>\r\nthree</code></pre>")).toContain("one\ntwo\nthree");
     });
