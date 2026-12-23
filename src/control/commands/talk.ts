@@ -197,7 +197,7 @@ export function registerTalkCommand(program: Command): void {
                 .map((app) => app.trim())
                 .filter(Boolean)
         )
-        .option("--confirm [how]", "before a step that cannot be undone: ask or refuse (default: ask)")
+        .option("--confirm [how]", "before a step whose label reads as risky: ask or refuse (default: ask)")
         .option("--compose", "allow typed text that you did not say")
         .option("--capsule [when]", "the small voice window: on or off (default: on with a microphone)")
         .option("--timeout <seconds>", "end one command after this time", wholeNumber, 60)

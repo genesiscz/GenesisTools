@@ -190,7 +190,7 @@ export function registerDriveCommand(program: Command): void {
             "--picture [when]",
             "when the model gets a picture and not only names and texts: auto, always or never (default: auto)"
         )
-        .option("--confirm [how]", "before a step that cannot be undone: ask or refuse (default: ask)")
+        .option("--confirm [how]", "before a step whose label reads as risky: ask or refuse (default: ask)")
         .option("--compose", "allow typed text that is not in the goal")
         .option(
             "--guide <folder>",
