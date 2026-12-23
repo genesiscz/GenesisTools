@@ -49,6 +49,40 @@ import { contextScreenIdentifiers, contextSpellingEvidence } from "./screen-lead
 import { showText } from "./show-text";
 import { audioRowZeroMs, readAudioRows } from "./sound";
 
+/**
+ * Ends a fixture's recording whatever failed before: asks it to stop, signals it, then waits. A recording left
+ * running stays in this process for every later test. Each step has a time limit; answers what failed.
+ */
+async function endRecording(run: {
+    running: Promise<unknown>;
+    /** The SIGTERM listeners from before the recording started; its own one is the stop that needs no socket. */
+    signalsBefore: NodeJS.SignalsListener[];
+    stop?: () => Promise<unknown>;
+}): Promise<unknown[]> {
+    const failures: unknown[] = [];
+    const step = async (name: string, work: () => unknown) => {
+        try {
+            await withTimeout(Promise.resolve(work()), 10_000, new Error(`${name} did not finish`));
+        } catch (error) {
+            failures.push(error);
+        }
+    };
+
+    if (run.stop) {
+        await step("the stop call", run.stop);
+    }
+
+    await step("the stop signal", () => {
+        for (const listener of process.listeners("SIGTERM")) {
+            if (!run.signalsBefore.includes(listener)) {
+                listener("SIGTERM");
+            }
+        }
+    });
+    await step("the recording", () => run.running);
+    return failures;
+}
+
 /** Three frame pieces on a generated sample clock. Each frame releases the corresponding sound segment. */
 async function recordSoundTimeline(interrupted: boolean) {
     const store = new MeetingStore(new Storage(interrupted ? "sound-timeline-restart" : "sound-timeline"));
@@ -150,6 +184,7 @@ async function recordSoundTimeline(interrupted: boolean) {
             },
         },
     }).global.capture;
+    const signalsBefore = process.listeners("SIGTERM");
     const running = runRecorder({
         store,
         meetingId: record.id,
@@ -164,15 +199,24 @@ async function recordSoundTimeline(interrupted: boolean) {
             },
         },
     });
+    let failures: unknown[] = [];
     try {
         await withTimeout(third.promise, 5000, new Error("missing third frame piece"));
         expect(starts).toBe(1);
         expect(requests.map((request) => request.audio)).toEqual([undefined, undefined, undefined]);
         await withTimeout(allSound.promise, 5000, new Error("missing continuous sound"));
     } finally {
-        await callRecorder({ id: meetingLiveId(record.id), method: "stop", dir: liveDir });
-        await running;
+        failures = await endRecording({
+            running,
+            signalsBefore,
+            stop: () => callRecorder({ id: meetingLiveId(record.id), method: "stop", dir: liveDir }),
+        });
     }
+
+    if (failures.length > 0) {
+        throw failures[0];
+    }
+
     return { folder, zero, rows: readAudioRows(folder), frames: store.read(record.id)?.recording?.frames };
 }
 
@@ -224,7 +268,8 @@ async function soundOnlyRun(
         notices: Array<{ title: string; message: string }>;
         argv: string[];
     }) => Promise<void>,
-    audio?: Array<"mic" | "system">
+    audio?: Array<"mic" | "system">,
+    connect: typeof RecorderClient.connect = (id, options) => RecorderClient.connect(id, options)
 ) {
     const store = new MeetingStore(new Storage(`sound-only-${crypto.randomUUID()}`));
     const record = await store.create(
@@ -244,6 +289,7 @@ async function soundOnlyRun(
     }
 
     const notices: Array<{ title: string; message: string }> = [];
+    const signalsBefore = process.listeners("SIGTERM");
     const running = runRecorder({
         store,
         meetingId: record.id,
@@ -268,11 +314,19 @@ async function soundOnlyRun(
             },
         },
     });
-    const options = await withTimeout(started.promise, 15_000, new Error("the sound session did not start"));
-    const handle = new RecordingHandle(await RecorderClient.connect(meetingLiveId(record.id), { dir: liveDir }));
     const folder = store.folder(record.id);
+    let handle: RecordingHandle | undefined;
+    let failures: unknown[] = [];
 
     try {
+        const options = await withTimeout(started.promise, 15_000, new Error("the sound session did not start"));
+        handle = new RecordingHandle(
+            await withTimeout(
+                connect(meetingLiveId(record.id), { dir: liveDir }),
+                10_000,
+                new Error("the recording did not answer")
+            )
+        );
         await during({
             handle,
             folder,
@@ -288,13 +342,26 @@ async function soundOnlyRun(
                 }),
         });
     } finally {
-        await handle.stop();
-        await running;
-        handle.client.close();
+        const open = handle;
+        failures = await endRecording({ running, signalsBefore, ...(open ? { stop: () => open.stop() } : {}) });
+        open?.client.close();
+    }
+
+    if (failures.length > 0) {
+        throw failures[0];
     }
 
     return { folder, store, record: store.read(record.id)! };
 }
+
+test("a recording fixture whose connect fails leaves no recording running", async () => {
+    const listening = process.listeners("SIGTERM").length;
+    const refused = async () => {
+        throw new Error("no socket");
+    };
+    await expect(soundOnlyRun({}, async () => {}, undefined, refused)).rejects.toThrow("no socket");
+    expect(process.listeners("SIGTERM")).toHaveLength(listening);
+}, 30_000);
 
 test("a meeting keeps the microphones it used, tells each change live, and says why sound is missing", async () => {
     const changes: MicrophoneChange[] = [];
@@ -486,6 +553,7 @@ test("native sound mode and each fallback reach live status, the meeting record 
             const capture = meetingsConfigSchema.parse({
                 global: { capture: { displays: "main", recorders: { native: { audio: { mode } } } } },
             }).global.capture;
+            const signalsBefore = process.listeners("SIGTERM");
             const running = runRecorder({
                 store,
                 meetingId: record.id,
@@ -504,6 +572,7 @@ test("native sound mode and each fallback reach live status, the meeting record 
             });
             const dim = spyOn(ui, "dim").mockImplementation(() => undefined);
             const result = spyOn(out, "result").mockImplementation(() => undefined);
+            let failures: unknown[] = [];
             try {
                 if (failsDuringCapture) {
                     await withTimeout(
@@ -565,8 +634,15 @@ test("native sound mode and each fallback reach live status, the meeting record 
             } finally {
                 dim.mockRestore();
                 result.mockRestore();
-                await callRecorder({ id: meetingLiveId(record.id), method: "stop" });
-                await running;
+                failures = await endRecording({
+                    running,
+                    signalsBefore,
+                    stop: () => callRecorder({ id: meetingLiveId(record.id), method: "stop" }),
+                });
+            }
+
+            if (failures.length > 0) {
+                throw failures[0];
             }
             const last = SafeJSON.parse(readFileSync(join(store.folder(record.id), "recorder-last.json"), "utf8"));
             const saved = new MeetingStore().read(record.id);
