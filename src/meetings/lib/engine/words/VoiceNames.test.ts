@@ -255,7 +255,7 @@ describe("the facts of a meeting", () => {
     const labels = (...parts: Array<[string, number]>) =>
         parts.flatMap(([speaker, count]) => Array(count).fill({ speaker, text: "Ano." }));
 
-    test("a line that its own sound moved to another voice adds no speech to the voice it left", () => {
+    test("a line that its own sound took from a voice adds no speech to it", () => {
         const { groups, transcript } = talk(Array(4).fill(["C1", "Ano."]));
         const hearings = transcript.map(({ startSec, endSec }, index) =>
             singleHearing({ index, fromSec: startSec, toSec: endSec, voice: "C1", groups })
@@ -263,7 +263,12 @@ describe("the facts of a meeting", () => {
         const speech = (rows: typeof hearings) => factVoices(groups, rows)[0]!.speech.length;
         const moved = hearings.map((row, index) => (index === 0 ? row : { ...row, movedFrom: "C1" }));
 
+        const likeNone = hearings.map((row, index) =>
+            index === 0 ? row : { ...row, main: { group: "C1", share: 1, seconds: 2, nearness: 0.1 } }
+        );
+
         expect(speech(moved)).toBe(1);
+        expect(speech(likeNone)).toBe(1);
         expect(speech(hearings)).toBeGreaterThan(1);
     });
 

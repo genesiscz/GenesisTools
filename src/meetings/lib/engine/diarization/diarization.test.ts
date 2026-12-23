@@ -554,6 +554,7 @@ describe("kept detections", () => {
 
     test("a comparison between meetings reads the sorted voices, until the sound is heard anew", async () => {
         const { KeptDetections, file, found, key } = await kept();
+        const { SORTED_VOICES_FILE } = await import("./KeptDetections");
         const store = new KeptDetections(file, versions);
         const { recordingGrid } = await import("./RecordingTurns");
         const { globalLocalVoices, globalRule } = await import("./GlobalVoices");
@@ -579,6 +580,13 @@ describe("kept detections", () => {
 
         expect(await voices()).toEqual([2]);
         expect((await store.heard())[0]?.turns.map(({ group }) => group)).toEqual(["0", "1"]);
+        // An edited row is a miss, as in the detections.
+        const sortedFile = join(file, "..", SORTED_VOICES_FILE);
+        const text = readFileSync(sortedFile, "utf8");
+        writeFileSync(sortedFile, text.replace('"seconds":1', '"seconds":9'));
+        expect(readFileSync(sortedFile, "utf8")).not.toBe(text);
+        expect(await voices()).toEqual([1]);
+        writeFileSync(sortedFile, text);
         // The detection itself stays as it was heard, so the next run sorts the same turns.
         expect(await store.find(key)).toEqual(heard);
         await store.keepSorted(from, undefined);

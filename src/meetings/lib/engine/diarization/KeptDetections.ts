@@ -55,6 +55,8 @@ type Row = z.infer<typeof rowSchema>;
 const sortedSchema = z.strictObject({
     of: z.string(),
     rule: z.string(),
+    /** Over the rest of the row, as in a detection. A row without it is from before, and a miss. */
+    digest: z.string().optional(),
     turns: detectionSchema.shape.turns,
     voices: detectionSchema.shape.voices.unwrap(),
 });
@@ -71,6 +73,7 @@ const sortedOf = (pcmDigest: string, turns: readonly AnonymousTurn[], encoder: s
 
 const rowDigest = ({ key, value, seat }: Omit<Row, "digest">) => sha256Json([key, value, ...(seat ? [seat] : [])]);
 const intact = (row: Row) => row.digest === rowDigest(row);
+const sortedDigest = ({ of, rule, turns, voices }: SortedVoices) => sha256Json([of, rule, turns, voices]);
 
 /** Everything a detection depends on, except the runtime's version, which is read here. */
 export interface DetectionKey {
@@ -247,7 +250,8 @@ export class KeptDetections implements DetectionMemory {
     ): Promise<void> {
         const of = sortedOf(from.pcmDigest, from.turns, from.encoder);
         try {
-            const row = sorted && sortedSchema.parse({ of, rule: sha256Json(voicePartsRule), ...sorted });
+            const plain = sorted && sortedSchema.parse({ of, rule: sha256Json(voicePartsRule), ...sorted });
+            const row = plain && { ...plain, digest: sortedDigest(plain) };
             const known = (await this.sortedRows()).find((one) => one.of === of);
             if (isDeepStrictEqual(known, row)) {
                 return;
@@ -285,7 +289,7 @@ export class KeptDetections implements DetectionMemory {
         try {
             const rule = sha256Json(voicePartsRule);
             const { rows } = sortedFileSchema.parse(SafeJSON.parse(await file.text(), { strict: true }));
-            return rows.filter((row) => row.rule === rule);
+            return rows.filter((row) => row.rule === rule && row.digest === sortedDigest(row));
         } catch (error) {
             log.warn({ error, file: this.sortedFile }, "the sorted voices are unreadable, so the heard ones count");
             return [];

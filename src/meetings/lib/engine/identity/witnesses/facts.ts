@@ -4,6 +4,7 @@ import type { VoiceGroups } from "../../../voice-names";
 import { persistent } from "../../evidence/RecordingSupport";
 import { LASTING_SECONDS } from "../../evidence/SharedMicrophone";
 import type { Hearing } from "../../input/RecordingObservations";
+import { lineVoiceLimits } from "../LineVoice";
 import { joinSpans } from "./spans";
 import type { FactVoice, MeetingFacts, Span } from "./types";
 
@@ -23,6 +24,11 @@ function aloneIn({ intervals = [], fromSec, toSec }: Hearing): Array<{ voice: st
     );
 }
 
+/** Whether the line's own sound took it from this voice: it moved to another one, or it is like none. */
+function notItsSound({ movedFrom, main }: Hearing, voice: string): boolean {
+    return voice === movedFrom || (voice === main?.group && (main.nearness ?? 1) < lineVoiceLimits.own);
+}
+
 /** The voices of a recording with what the witnesses need of them, the one with the most speech first. */
 export function factVoices(groups: VoiceGroups, hearings: readonly Hearing[]): FactVoice[] {
     const heard = hearings.filter((row) => row.kind !== "echo");
@@ -32,7 +38,7 @@ export function factVoices(groups: VoiceGroups, hearings: readonly Hearing[]): F
     );
     // A line that its own sound took from a voice says nothing about when that voice speaks.
     const speech = Map.groupBy(
-        heard.flatMap((row) => aloneIn(row).filter(({ voice }) => voice !== row.movedFrom)),
+        heard.flatMap((row) => aloneIn(row).filter(({ voice }) => !notItsSound(row, voice))),
         (row) => row.voice
     );
     return [...groups.voices]
