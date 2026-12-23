@@ -63,6 +63,25 @@ describe("openAppleStt", () => {
         await session.close();
     });
 
+    test("a recognizer that is never ready is given up on", async () => {
+        const session = openAppleStt({ command: ["/bin/sh", "-c", "exec sleep 5"], readyTimeoutMs: 50 });
+        await expect(session.ready).rejects.toThrow("not ready after");
+        expect((await heard(session)).map(({ kind }) => kind)).toEqual(["error"]);
+    });
+
+    test("a recognizer that is killed or fails after it was ready ends the events with an error", async () => {
+        for (const [end, told] of [
+            ["kill -9 $$", "SIGKILL"],
+            ["exit 3", "code 3"],
+        ]) {
+            const session = recognizer(`echo '{"kind":"ready"}'; ${end}`);
+            await session.ready;
+            const events = await heard(session);
+            expect(events.map(({ kind }) => kind)).toEqual(["error"]);
+            expect(events[0].error).toContain(told);
+        }
+    });
+
     test("a recognizer that ends, does not exist or is closed never leaves the caller waiting", async () => {
         await expect(recognizer("exit 3").ready).rejects.toThrow("ended");
         await expect(openAppleStt({ command: ["/nonexistent/ax-tool"] }).ready).rejects.toThrow("ENOENT");

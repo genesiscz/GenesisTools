@@ -8,6 +8,11 @@ import type { LiveSttSession, LiveTranscriptEvent } from "../types";
 
 const { log } = logger.scoped("ai-stt");
 
+/** The models can take long to load the first time, but not for ever. */
+const READY_DEADLINE_MS = 60_000;
+/** A recognizer that closed its output has this long to say how it ended. */
+const EXIT_DEADLINE_MS = 1_000;
+
 const line = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("ready") }),
     z.object({ kind: z.literal("start") }),
@@ -28,7 +33,15 @@ export interface AppleStt extends Pick<LiveSttSession, "write" | "end" | "events
 }
 
 /** `command` starts the recognizer: `ax-tool live-speech --languages en-US,cs-CZ --rate 16000`. */
-export function openAppleStt({ command, signal }: { command: string[]; signal?: AbortSignal }): AppleStt {
+export function openAppleStt({
+    command,
+    signal,
+    readyTimeoutMs = READY_DEADLINE_MS,
+}: {
+    command: string[];
+    signal?: AbortSignal;
+    readyTimeoutMs?: number;
+}): AppleStt {
     signal?.throwIfAborted();
     const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "pipe"], detached: true });
     const queue = new AsyncQueue<LiveTranscriptEvent>();
@@ -43,6 +56,7 @@ export function openAppleStt({ command, signal }: { command: string[]; signal?: 
             return;
         }
         ended = true;
+        clearTimeout(deadline);
         reject(new Error(error ?? "The speech recognizer ended"));
         if (error) {
             queue.push({ kind: "error", text: "", isFinal: false, startedAtMs, error });
@@ -53,6 +67,7 @@ export function openAppleStt({ command, signal }: { command: string[]; signal?: 
     function hear(text: string) {
         const event = line.parse(SafeJSON.parse(text, { strict: true }));
         if (event.kind === "ready") {
+            clearTimeout(deadline);
             resolve();
         } else if (event.kind === "error") {
             finish(event.error);
@@ -87,14 +102,35 @@ export function openAppleStt({ command, signal }: { command: string[]; signal?: 
                 }
             }
         }
-        finish();
+        finish(await howItEnded());
+    }
+
+    /** Nothing for a normal end, else what went wrong: a killed recognizer must not look like a finished one. */
+    async function howItEnded(): Promise<string | undefined> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<string>((done) => {
+            timer = setTimeout(done, EXIT_DEADLINE_MS, "The speech recognizer closed its output and did not end");
+        });
+        const failure = await Promise.race([exited, late]);
+        clearTimeout(timer);
+        return failure;
     }
 
     const stop = () => {
         finish();
         killProcessGroup(child, "SIGTERM", "speech recognizer");
     };
+    const deadline = setTimeout(() => {
+        finish(`The speech recognizer was not ready after ${readyTimeoutMs / 1000} s`);
+        killProcessGroup(child, "SIGTERM", "speech recognizer");
+    }, readyTimeoutMs);
     child.once("error", (error) => finish(error.message));
+    const exited = new Promise<string | undefined>((done) => {
+        child.once("error", (error) => done(error.message));
+        child.once("exit", (code, exitSignal) =>
+            done(code === 0 ? undefined : `The speech recognizer ended with ${exitSignal ?? `code ${code}`}`)
+        );
+    });
     child.stdin.on("error", (error) => log.debug({ error }, "speech recognizer took no more sound"));
     child.stderr.on("data", (chunk) => log.debug({ stderr: String(chunk).slice(0, 2000) }, "speech recognizer"));
     signal?.addEventListener("abort", stop, { once: true });
@@ -102,7 +138,14 @@ export function openAppleStt({ command, signal }: { command: string[]; signal?: 
         signal?.removeEventListener("abort", stop);
         log.debug({ code, signal: exitSignal }, "speech recognizer ended");
     });
-    read().catch((error: unknown) => finish(error instanceof Error ? error.message : "The speech recognizer failed"));
+    read()
+        .catch((error: unknown) => finish(error instanceof Error ? error.message : "The speech recognizer failed"))
+        .finally(() => {
+            // A recognizer that was given up on must not keep running.
+            if (child.exitCode === null && child.signalCode === null) {
+                killProcessGroup(child, "SIGTERM", "speech recognizer");
+            }
+        });
 
     return {
         ready,
