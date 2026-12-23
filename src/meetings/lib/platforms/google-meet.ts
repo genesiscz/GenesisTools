@@ -1,4 +1,4 @@
-import type { CallFacts, CallObserver } from "@genesiscz/utils/meetings/call-reading";
+import type { CallFacts, CallNode, CallObserver } from "@genesiscz/utils/meetings/call-reading";
 import type { MeetingPlatform } from "@genesiscz/utils/meetings/platform";
 import {
     ICON_WORDS,
@@ -9,6 +9,7 @@ import {
     placedNodes,
     type ShownPerson,
     type SpeakerMark,
+    textsIn,
 } from "./call-nodes";
 
 /** The class Meet puts on a tile's voice indicator while that person speaks. Meet renames its classes at will. */
@@ -81,30 +82,35 @@ function tilePeople(placed: readonly PlacedNode[]): ShownPerson[] {
 
 /**
  * The name of a mark whose tile has no button: the first text that is no icon and is drawn directly in a box around
- * the mark. The climb ends at a box that is more than this mark's tile (the page, the call's frame, a box with
- * another mark or a person's tile), so a text of another tile or the meeting title never names the mark.
+ * the mark. A tile draws its icon beside its name, so the box with an icon is the tile, with a name or without one. The
+ * climb also ends at a box that is more than this mark's tile (the page, the call's frame, a box with another mark, a
+ * person's tile or another box with a text), so a text of another tile or the meeting title never names the mark.
  */
 function textName(mark: PlacedNode, marks: readonly PlacedNode[], listed: readonly ShownPerson[]): string | undefined {
+    let from: CallNode | undefined;
+
     for (let up: PlacedNode | undefined = mark, climbed = 0; up && climbed <= TEXT_CLIMB; climbed += 1) {
         const inside = placedNodes([up.node]);
+        const beside = up.node.children?.filter((child) => child !== from) ?? [];
         const isMoreThanATile =
             PAGE_ROLES.test(up.node.role) ||
             inside.some(({ node }) => node.role === "AXButton" && LEAVE.test(node.label ?? "")) ||
             inside.some(({ node }) => listed.some((person) => person.at.node === node)) ||
-            marks.filter((other) => inside.some(({ node }) => node === other.node)).length > 1;
+            marks.filter((other) => inside.some(({ node }) => node === other.node)).length > 1 ||
+            beside.some((box) => box.role !== "AXStaticText" && textsIn(box).some((text) => !isIcon(text)));
 
         if (isMoreThanATile) {
             return undefined;
         }
 
-        const name = up.node.children?.find(
-            ({ role, value }) => role === "AXStaticText" && value && value.trim().length > 1 && !isIcon(value)
-        )?.value;
+        const drawn = beside.flatMap(({ role, value }) => (role === "AXStaticText" && value?.trim() ? [value] : []));
+        const name = drawn.find((text) => text.trim().length > 1 && !isIcon(text));
 
-        if (name) {
+        if (name || drawn.some(isIcon)) {
             return name;
         }
 
+        from = up.node;
         up = up.parent;
     }
 

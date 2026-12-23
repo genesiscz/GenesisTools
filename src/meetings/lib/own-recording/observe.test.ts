@@ -203,6 +203,8 @@ describe("the Google Meet page", () => {
         ["a tile with a button", group(button("Pin Ann Lee to your main screen"))],
         ["a tile with a button bar", group(group(button("Pin Ann Lee"), button("More options for Ann Lee")))],
         ["a tile with a drawn name", group(text("Ann Lee"))],
+        ["a drawn name in the same box", text("Ann Lee")],
+        ["a meeting title and a tile", group(text("Weekly sync"), group(text("Ann Lee")))],
     ])("a marked tile without a name, beside %s, names nobody", (_, neighbour) => {
         const unnamed = group(group(speaking), text("mic_off"));
         const read = googleMeetObserver.read(page([button("Leave call"), group(neighbour, unnamed)]));
