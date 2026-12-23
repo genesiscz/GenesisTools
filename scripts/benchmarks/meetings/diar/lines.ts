@@ -45,6 +45,25 @@ export function coverOf(stretch: Stretch, turns: readonly GroupedStretch[]): { g
     return coverAll([stretch], turns);
 }
 
+/**
+ * A line of one recording piece against the diarizer's sample turns. The group covers more than half of the recorder's
+ * words (`said`, record seconds), else of the whole span; `covered` is the detected speech of the whole span.
+ */
+export function coverSaidLine(input: {
+    line: { fromSample: number; toSample: number; said?: readonly Stretch[] };
+    offsetSec: number;
+    rate: number;
+    turns: readonly GroupedStretch[];
+}): { group: string | null; covered: number } {
+    const { line, offsetSec, rate, turns } = input;
+    const span = { from: line.fromSample, to: line.toSample };
+    const said = (line.said ?? []).map(({ from, to }) => ({
+        from: (from - offsetSec) * rate,
+        to: (to - offsetSec) * rate,
+    }));
+    return { group: coverAll(said.length ? said : [span], turns).group, covered: coverOf(span, turns).covered };
+}
+
 /** `coverOf` over all the stretches together. The turns of one group may overlap: its cover is their union. */
 function coverAll(
     stretches: readonly Stretch[],
@@ -245,15 +264,17 @@ export function scoreLines(input: {
     const groupOf = input.lines.map((line) => {
         return coverAll(saidOf(line) ?? [{ from: line.fromSec, to: line.toSec }], turns).group;
     });
+    // Numbers, not made-up names: a hypothesis file may use any speaker id.
     const names = new Map<string, number>();
     const clusterOf = new Map<number, number>();
+    let clusters = 0;
     for (const [i, group] of groupOf.entries()) {
-        const key = group ?? `alone-${i}`;
-        if (!names.has(key)) {
-            names.set(key, names.size);
+        const cluster = (group === null ? undefined : names.get(group)) ?? clusters++;
+        if (group !== null) {
+            names.set(group, cluster);
         }
 
-        clusterOf.set(i, names.get(key)!);
+        clusterOf.set(i, cluster);
     }
 
     const items = input.lines.map((_, i) => i);
