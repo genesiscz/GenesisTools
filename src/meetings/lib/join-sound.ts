@@ -21,7 +21,8 @@ import {
 } from "@genesiscz/utils/meetings/record";
 import { SOURCE_AUDIO_FOLDER } from "@genesiscz/utils/meetings/source-audio-paths";
 import { shellWord } from "@genesiscz/utils/shell/quote";
-import { KEPT_DETECTIONS_FILE } from "./engine/diarization/KeptDetections";
+import { KEPT_DETECTIONS_FILE, SORTED_VOICES_FILE } from "./engine/diarization/KeptDetections";
+import { KEPT_LINE_VOICES_FILE } from "./engine/embedding/KeptLineVoices";
 import { isClaimFile } from "./merge";
 import { AUDIO_FOLDER, AUDIO_INDEX, audioRowZeroMs, readAudioRows } from "./sound";
 import { readSoundClock, SOUND_CLOCK_FILE, type SoundClock, saveSoundClock } from "./sound-clock";
@@ -46,6 +47,8 @@ const SOUND_CACHES = [
     "seat-voice-lines.json",
     "voice-frames.bin",
     KEPT_DETECTIONS_FILE,
+    SORTED_VOICES_FILE,
+    KEPT_LINE_VOICES_FILE,
 ];
 const LEVELS_FILE = join("evidence", "levels.jsonl");
 

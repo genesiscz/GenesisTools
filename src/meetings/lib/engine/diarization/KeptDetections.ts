@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -10,15 +10,19 @@ import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { z } from "zod";
 import type { PhysicalAddress } from "../signal/VerifiedPcm";
-import type { Detection } from "./Diarizer";
+import type { Detection, TurnVoice } from "./Diarizer";
 import { globalLocalVoices, globalRule } from "./GlobalVoices";
 import { detectionSchema } from "./RecordingCapture";
 import { recordingGrid } from "./RecordingTurns";
+import type { AnonymousTurn } from "./turns";
+import { voicePartsRule } from "./VoiceParts";
 
 const { log } = logger.scoped("meetings-kept-detections");
 
 /** In a meeting's folder: anonymous turns and voice vectors, beside the vectors of its lines (`voice-lines.json`). */
 export const KEPT_DETECTIONS_FILE = "voice-turns.json";
+/** Beside it: the voices after `sortVoices`, of the recordings where it changed something. */
+export const SORTED_VOICES_FILE = "sorted-voices.json";
 /** Every detector gets the sound at this rate (`native-protocol.ts`). */
 const SAMPLE_RATE = 16_000;
 
@@ -44,6 +48,18 @@ const rowSchema = z.strictObject({
 });
 const fileSchema = z.strictObject({ version: z.literal(VERSION), rows: z.array(rowSchema) });
 type Row = z.infer<typeof rowSchema>;
+/** A detection with its turns sorted into other voices. `of` is the digest of the detection it was made from. */
+const sortedSchema = z.strictObject({
+    of: z.string(),
+    rule: z.string(),
+    turns: detectionSchema.shape.turns,
+    voices: detectionSchema.shape.voices.unwrap(),
+});
+const sortedFileSchema = z.strictObject({ version: z.literal(VERSION), rows: z.array(sortedSchema) });
+type SortedVoices = z.infer<typeof sortedSchema>;
+
+const sortedOf = (pcmDigest: string, turns: readonly AnonymousTurn[]) =>
+    sha256Json([pcmDigest, turns.map(({ fromSample, toSample, group }) => [fromSample, toSample, group])]);
 
 /** Everything a detection depends on, except the runtime's version, which is read here. */
 export interface DetectionKey {
@@ -123,8 +139,11 @@ export class KeptDetections implements DetectionMemory {
         const rules = { recordingGrid, globalRule, globalLocalVoices };
         const versions = this.versions();
         const recordings = new Map<string, KeptVoices>();
+        const sorted = new Map((await this.sortedRows()).map((row) => [row.of, row]));
         for (const { value } of await this.rows()) {
-            const { runtime, voices = [], turns = [] } = value.kind === "ok" ? value : {};
+            const { runtime } = value.kind === "ok" ? value : {};
+            const { voices = [], turns = [] } =
+                value.kind === "ok" ? (sorted.get(sortedOf(value.pcmDigest, value.turns)) ?? value) : {};
             const {
                 recordingGrid: grid,
                 globalRule: rule,
@@ -179,6 +198,61 @@ export class KeptDetections implements DetectionMemory {
             );
         } catch (error) {
             log.warn({ error, file: this.file }, "the found voices could not be kept; the next run listens again");
+        }
+    }
+
+    /**
+     * Keeps the voices of a recording after `sortVoices`, or forgets them when it changed nothing, so that a comparison
+     * between meetings (`heard`) reads the voices that the meeting itself was named with.
+     */
+    async keepSorted(
+        from: { pcmDigest: string; turns: readonly AnonymousTurn[] },
+        sorted: { turns: readonly AnonymousTurn[]; voices: readonly TurnVoice[] } | undefined
+    ): Promise<void> {
+        const of = sortedOf(from.pcmDigest, from.turns);
+        try {
+            const row = sorted && sortedSchema.parse({ of, rule: sha256Json(voicePartsRule), ...sorted });
+            const known = (await this.sortedRows()).find((one) => one.of === of);
+            if (isDeepStrictEqual(known, row)) {
+                return;
+            }
+
+            await withFileLock(
+                `${this.sortedFile}.lock`,
+                async () => {
+                    const others = (await this.sortedRows()).filter((one) => one.of !== of);
+                    const rows = [...others, ...(row ? [row] : [])].slice(-MAX_ROWS);
+                    atomicWriteFileSync(this.sortedFile, SafeJSON.stringify({ version: VERSION, rows }), {
+                        mode: 0o600,
+                    });
+                },
+                SAVE_LOCK_MS
+            );
+        } catch (error) {
+            log.warn(
+                { error, file: this.sortedFile },
+                "the sorted voices could not be kept; other meetings compare with the voices as they were heard"
+            );
+        }
+    }
+
+    private get sortedFile(): string {
+        return join(dirname(this.file), SORTED_VOICES_FILE);
+    }
+
+    private async sortedRows(): Promise<SortedVoices[]> {
+        const file = Bun.file(this.sortedFile);
+        if (!(await file.exists())) {
+            return [];
+        }
+
+        try {
+            const rule = sha256Json(voicePartsRule);
+            const { rows } = sortedFileSchema.parse(SafeJSON.parse(await file.text(), { strict: true }));
+            return rows.filter((row) => row.rule === rule);
+        } catch (error) {
+            log.warn({ error, file: this.sortedFile }, "the sorted voices are unreadable, so the heard ones count");
+            return [];
         }
     }
 

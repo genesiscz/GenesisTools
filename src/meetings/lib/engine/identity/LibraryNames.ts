@@ -21,7 +21,11 @@ interface HeardVoice extends GroupVoice {
  */
 export const openList = Object.freeze({ nameFrom: 0.65, minSeconds: 30 });
 
-function peopleOf(view: VoiceLibrarySnapshot, personName: (name: string) => string): GroupCandidate[] {
+/** Every saved person under one name, with the samples of all their owners. */
+export function peopleOf(
+    view: VoiceLibrarySnapshot,
+    personName: (name: string) => string
+): Array<GroupCandidate & { readonly samples: readonly VoiceSample[] }> {
     const same = samePersonOwner(view);
     const directory = groupedOwners(view);
     const people: VoiceSample[][] = [];
@@ -40,6 +44,7 @@ function peopleOf(view: VoiceLibrarySnapshot, personName: (name: string) => stri
         return {
             person: personName(directory.shown(directory.binding(owner)) ?? owner.name),
             prints: samples.map((sample) => sample.embedding),
+            samples,
         };
     });
 }

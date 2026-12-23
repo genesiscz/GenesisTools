@@ -20,7 +20,7 @@ import {
     type MeetingStore,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
-import { roomSeatNames } from "@genesiscz/utils/meetings/seats";
+import { remoteSeatNames, roomSeatNames } from "@genesiscz/utils/meetings/seats";
 import type { VoiceProgress } from "@genesiscz/utils/meetings/voice";
 import { type LineVoice, lineVoices, voiceFrames } from "@genesiscz/utils/meetings/voice-features";
 import { collectVoiceFrames } from "@genesiscz/utils/meetings/voice-frame-cache";
@@ -47,6 +47,7 @@ import {
 } from "./engine/evidence/SharedMicrophone";
 import { channelCutLabels, undoneCuts } from "./engine/identity/ChannelCuts";
 import { type GroupName, groupBand } from "./engine/identity/GroupNaming";
+import { savedLines, savedPeople } from "./engine/identity/SavedLines";
 import { notCompared, RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
 import { resolveVoiceWitnesses, voiceGuessSource, wholeVoiceTeachers } from "./engine/learning/guess-sources";
@@ -958,6 +959,25 @@ async function nameHeardVoices(options: {
         inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
         warnings.push(...named.notes);
     }
+    if (engine.wholeVoices && enabled && !options.learning) {
+        const saved = tiers.everybody()?.voiceLibrary();
+        const same = samePerson(opened.peopleMerges);
+        const seated = { mic: roomSeatNames(record.seats), call: remoteSeatNames(record.seats) };
+        if (saved) {
+            inputs.labels = savedLines({
+                labels: inputs.labels,
+                voices: recording.lineVoices,
+                hearings: [...inputs.hearings, ...(inputs.energyHearings ?? [])],
+                people: savedPeople(saved, meetingNamer(record, opened.peopleMerges)),
+                model: saved.library.model,
+                elsewhere: (person, seat) =>
+                    (seat === "call" && selfName !== undefined && same(person, selfName)) ||
+                    (seated[seat === "mic" ? "call" : "mic"].some((name) => same(name, person)) &&
+                        !seated[seat].some((name) => same(name, person))),
+            });
+        }
+    }
+
     if (inputs.hearings.length) {
         options.onVoices?.(
             longVoicesOf({

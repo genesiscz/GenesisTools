@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AnonymousTurn } from "./turns";
+import { type HeardVoiceTurn, sortVoices, voicePartsRule } from "./VoiceParts";
 
 const rate = 16000;
 
@@ -275,7 +276,7 @@ describe("all voices of one recording grouped at once", () => {
     test("a voice that crosses windows returns as one turn, and the seats give the bound", async () => {
         const { RecordingTurns } = await import("./RecordingTurns");
         const { GlobalVoices, globalLocalVoices } = await import("./GlobalVoices");
-        const { voiceBounds } = await import("../input/RecordingInputs");
+        const { sortedVoiceBounds, voiceBounds } = await import("../input/RecordingInputs");
         const samples = new Float32Array(15 * rate).fill(0.5);
         let windows = 0;
         const infer = async () => {
@@ -324,6 +325,13 @@ describe("all voices of one recording grouped at once", () => {
         expect(voiceBounds(twice, "mic")).toEqual({ maxVoices: 5 });
         expect(voiceBounds(twice, "mic", same)).toEqual({ maxVoices: 3 });
         expect(voiceBounds({ room: ["Avery,Blake"], remote: [] }, "mic", same)).toEqual({ maxVoices: 2 });
+
+        // Three people joined the call and the seats name one of them. The room has only the people who sit there.
+        const participants = ["Avery", "avery@example.com", "Casey", "Drew", "Ellis"].map((name) => ({ name }));
+        expect(sortedVoiceBounds({ seats, participants }, "call", same)).toEqual({ maxVoices: 4 });
+        expect(sortedVoiceBounds({ seats, participants: [] }, "call", same)).toEqual({ maxVoices: 2 });
+        expect(sortedVoiceBounds({ seats, participants }, "mic", same)).toEqual({ maxVoices: 3 });
+        expect(sortedVoiceBounds({ participants }, "call", same)).toBeUndefined();
     });
 });
 
@@ -383,6 +391,79 @@ onMac("the native route takes the time limit of its longest track, and no more",
     };
     expect(await refusal(longest)).toContain("missing local models");
     expect(await refusal(longest + 1)).toBe("unsupported route, sandbox or budget");
+});
+
+describe("a voice of the grouping that holds two people", () => {
+    const axes = 12;
+    /** A sound between directions, with a small deviation of its own that a failure can repeat. */
+    const sound = (parts: Record<number, number>, seed: number, spread = 0.12) =>
+        Array.from({ length: axes }, (_, i) => (parts[i] ?? 0) + spread * Math.sin(seed * 7.3 + i * 2.1));
+    const alice = { 0: 1 };
+    const bob = { 1: 1 };
+    /** Turns of four seconds, one after the other, all under voice "0". */
+    const talk = (rows: ReadonlyArray<Record<number, number>>, spread?: number): HeardVoiceTurn[] =>
+        rows.map((parts, i) => ({ ...turn("0", [i * 5, i * 5 + 4]), vector: sound(parts, i, spread) }));
+    const times = (count: number, parts: Record<number, number>) => Array.from({ length: count }, () => parts);
+    const voice = (group: string, parts: Record<number, number>, seconds = 100) => ({
+        group,
+        vector: sound(parts, 0, 0),
+        seconds,
+    });
+    const groupsOf = (sorted: ReturnType<typeof sortVoices>) => sorted?.turns.map(({ group }) => group).join("");
+
+    test("becomes two voices, and a short turn follows the turn beside it", () => {
+        const turns = [...talk([...times(30, alice), ...times(6, bob)]), turn("0", [184, 185]), turn("0", [20, 21])];
+        const sorted = sortVoices({ turns, voices: [voice("0", { 0: 0.9, 1: 0.2 }, 146)], sampleRate: rate });
+
+        expect(groupsOf(sorted)).toBe("0".repeat(30) + "1".repeat(6) + "1" + "0");
+        expect(sorted?.voices.map(({ group }) => group)).toEqual(["0", "1"]);
+        const [first, second] = sorted!.voices;
+        expect(first!.vector[0]).toBeGreaterThan(0.95);
+        expect(second!.vector[1]).toBeGreaterThan(0.95);
+        expect(first!.seconds + second!.seconds).toBeCloseTo(146, 6);
+        expect(second!.seconds).toBeCloseTo(25, 6);
+        // The seats allow one voice there.
+        expect(sortVoices({ turns, voices: [voice("0", alice)], sampleRate: rate, maxVoices: 1 })).toBeUndefined();
+    });
+
+    test("gives the smaller half to the voice of the recording that it is", () => {
+        const sorted = sortVoices({
+            turns: talk([...times(30, alice), ...times(6, { 0: 0.45, 1: 0.7, 2: 0.4 })]),
+            voices: [voice("0", alice), voice("4", { 0: 0.4, 1: 0.8 })],
+            sampleRate: rate,
+        });
+
+        expect(groupsOf(sorted)).toBe("0".repeat(30) + "4".repeat(6));
+        expect(sorted?.voices.map(({ group }) => group)).toEqual(["0", "4"]);
+    });
+
+    test("stays one voice when its halves sound like one person, or when the smaller one is only noise", () => {
+        const voices = [voice("0", alice)];
+        const two = talk([...times(20, alice), ...times(20, { 0: 0.8, 1: 0.6 })]);
+        expect(sortVoices({ turns: two, voices, sampleRate: rate })).toBeUndefined();
+
+        const noise = Array.from({ length: 6 }, (_, i) => ({ [i + 2]: 1 }));
+        expect(sortVoices({ turns: talk([...times(30, alice), ...noise]), voices, sampleRate: rate })).toBeUndefined();
+        // Six noises with a little in common make a group, and still no voice.
+        const humming = Array.from({ length: 6 }, (_, i) => ({ 1: 0.55, [i + 2]: 1 }));
+        const loose = talk([...times(30, alice), ...humming]);
+        expect(sortVoices({ turns: loose, voices, sampleRate: rate })).toBeUndefined();
+        expect(
+            sortVoices({ turns: loose, voices, sampleRate: rate, rule: { ...voicePartsRule, holds: 0.5 } })?.voices
+        ).toHaveLength(2);
+        // Too few turns say nothing of a voice.
+        const few = talk([...times(12, alice), ...times(6, bob)]);
+        expect(sortVoices({ turns: few, voices, sampleRate: rate })).toBeUndefined();
+    });
+
+    test("one turn goes to a voice that it is clearly nearer to, and not to a voice of a few seconds", () => {
+        const turns = talk([...times(5, alice), bob]);
+        const at = (seconds: number) =>
+            sortVoices({ turns, voices: [voice("0", alice), voice("3", bob, seconds)], sampleRate: rate });
+
+        expect(groupsOf(at(60))).toBe("000003");
+        expect(at(10)).toBeUndefined();
+    });
 });
 
 describe("kept detections", () => {
@@ -469,6 +550,82 @@ describe("kept detections", () => {
         expect(await store.find(key)).toBeUndefined();
         await store.keep(key, found);
         expect(await store.find(key)).toEqual(found);
+    });
+
+    test("a comparison between meetings reads the sorted voices, until the sound is heard anew", async () => {
+        const { KeptDetections, file, found, key } = await kept();
+        const store = new KeptDetections(file, versions);
+        const { recordingGrid } = await import("./RecordingTurns");
+        const { globalLocalVoices, globalRule } = await import("./GlobalVoices");
+        const runtime = {
+            backend: "global",
+            version: "1.0.0",
+            nativeDigest: "a".repeat(64),
+            ...digests,
+            settings: { recordingGrid, globalRule, globalLocalVoices, frameRuntime: "1.0.0" },
+        };
+        const heard = { ...found, turns: [turn("0", [0, 1]), turn("0", [1, 2])], runtime };
+        await store.keep(key, heard);
+        const sorted = {
+            turns: [turn("0", [0, 1]), turn("1", [1, 2])],
+            voices: [
+                { group: "0", vector: [1, 0], seconds: 1 },
+                { group: "1", vector: [0, 1], seconds: 1 },
+            ],
+        };
+        const from = { pcmDigest: found.pcmDigest, turns: heard.turns };
+        await store.keepSorted(from, sorted);
+        const voices = async () => (await new KeptDetections(file, versions).heard()).map((one) => one.voices.length);
+
+        expect(await voices()).toEqual([2]);
+        expect((await store.heard())[0]?.turns.map(({ group }) => group)).toEqual(["0", "1"]);
+        // The detection itself stays as it was heard, so the next run sorts the same turns.
+        expect(await store.find(key)).toEqual(heard);
+        await store.keepSorted(from, undefined);
+        expect(await voices()).toEqual([1]);
+        await store.keepSorted(from, sorted);
+        await store.keep(key, { ...heard, turns: [turn("0", [0, 2])] });
+        expect(await voices()).toEqual([1]);
+    });
+
+    test("the voice of a line is measured once, and another sound or model measures again", async () => {
+        const { KEPT_LINE_VOICES_FILE, KeptLineVoices } = await import("../embedding/KeptLineVoices");
+        const { VerifiedPcm, file, pcm } = await kept();
+        const store = new KeptLineVoices(join(file, "..", KEPT_LINE_VOICES_FILE));
+        let measured = 0;
+        const encoder = (model: string) => ({
+            id: "fixture",
+            model,
+            sampleRate: rate,
+            embed: ({ samples }: { samples: Float32Array }) => {
+                measured++;
+                return samples.length > 100
+                    ? { kind: "ok" as const, embedding: [0.6, -0.8, 0.003] }
+                    : { kind: "unavailable" as const, reason: "short" };
+            },
+        });
+        const read = async (address: typeof pcm.address, model = "m") => {
+            measured = 0;
+            const track = await store.open(address, encoder(model));
+            const span = (fromSample: number, toSample: number) =>
+                track.voice({ fromSample, toSample }, () => pcm.copySamples({ fromSample, toSample }));
+            const [long, short] = [await span(0, 8000), await span(8000, 8050)];
+            await track.save();
+            return { long, short, measured };
+        };
+
+        const first = await read(pcm.address);
+        expect(first.short).toBeUndefined();
+        expect(first.long![0]).toBeCloseTo(0.6, 2);
+        expect(first.long![1]).toBeCloseTo(-0.8, 2);
+        expect(first.measured).toBe(2);
+        expect(await read(pcm.address)).toEqual({ ...first, measured: 0 });
+        expect((await read(pcm.address, "other")).measured).toBe(2);
+        const louder = VerifiedPcm.create(new Float32Array(rate).fill(0.1), origin);
+        expect((await read(louder.address)).measured).toBe(2);
+        // The first sound is still there beside the others.
+        expect((await read(pcm.address)).measured).toBe(0);
+        expect(statSync(store.file).mode & 0o077).toBe(0);
     });
 
     onMac("the native diarizer answers from the kept detection and starts no worker", async () => {

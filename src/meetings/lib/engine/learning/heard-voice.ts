@@ -7,6 +7,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import type { Seat } from "../../sound";
 import { mergeMatcher } from "../../speaker-scores";
+import { provesItsVoice } from "../identity/LineVoice";
 import { lendsItsName } from "../identity/MainVoice";
 import type { Hearing, SideActivity } from "../input/RecordingObservations";
 import { type CleanWindow, stretchOf, type VoiceStretch, windowKey } from "./material";
@@ -83,7 +84,7 @@ export function earNamedVoices(input: {
     const same = samePerson(input.merges);
     const votes = new Map<string, Vote[]>();
     for (const { index, fromSec, main } of input.hearings) {
-        if (!main || !lendsItsName(main)) {
+        if (!main || !provesItsVoice(main)) {
             continue;
         }
 
@@ -105,7 +106,7 @@ export function earNamedVoices(input: {
 
 export function heardVoiceOf(hearing: Hearing): HeardVoice | undefined {
     const { main, earNamed } = hearing;
-    return main && lendsItsName(main) ? { group: voiceId(main.group), ...(earNamed ? { earNamed } : {}) } : undefined;
+    return main && provesItsVoice(main) ? { group: voiceId(main.group), ...(earNamed ? { earNamed } : {}) } : undefined;
 }
 
 /** Whether the sampler offers a part of the line that is not spoken by the voice that leads the line. */

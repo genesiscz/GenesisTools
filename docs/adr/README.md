@@ -189,6 +189,8 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0126 | [A recording checks its own speaker marks, and keeps the shape of the call window](0126-meetings-our-call-marks-are-checked.md) | Accepted | 2026-12-22 | No real call had proved our reader, and a call app that changes its class names stops the marks without an error |
 | 0127 | [The retention setting of the meetings is the permission to delete](0127-meetings-the-retention-setting-is-the-permission-to-delete.md) | Accepted | 2026-12-22 | No rule of `tools rm` names the meetings store, so the daily pass asked nobody and kept every picture |
 | 0128 | [One meeting asks who an unknown voice of several meetings is](0128-meetings-one-question-for-a-voice-of-several-meetings.md) | Accepted | 2026-12-23 | The same unknown colleague was asked about once in each meeting. Voices join from 90 % likeness: 0 of 171 judged pairs of two people joined, and 16 of 90 questions about voices wait |
+| 0129 | [A line is also judged by the sound of its own words](0129-meetings-a-line-is-judged-by-its-own-sound.md) | Accepted | 2026-12-23 | A line lasted until the next one starts, so 39 % of the time of all lines was silence, and a short sentence inside a long talk had the other person's name at 91 % |
+| 0130 | [A voice that holds two people is taken apart by the sound of its turns](0130-meetings-a-voice-of-two-people-is-taken-apart.md) | Accepted | 2026-12-23 | 22 of 155 long voices fall into two halves, and eight of the ten that people had judged hold two people |
 
 ## Live computer use
 
