@@ -19,6 +19,7 @@ import { channelCutLabels, type HeardPart, undoneCuts } from "./engine/identity/
 import { selectReviewQuestions } from "./engine/review/material-questions";
 import { holdOpenQuestions } from "./held-questions";
 import { addQualityQuestions } from "./listen-quality";
+import { GUESS_LOST_NOTE, LOST_GUESS_RETIREMENT, openGuess } from "./lost-guesses";
 import type { NewItem } from "./new-item";
 import { groupSpeakerQuestions, type QuestionItem, questionFor, refreshSpeakerQuestions } from "./questions";
 import { LineSpeakers } from "./speaker-evidence";
@@ -2888,18 +2889,69 @@ describe("several voices at a microphone that no seat describes", () => {
         const alone = scene({ voices: ["mine", "mine", undefined] }).data;
         expect(await plan(alone)).toEqual(await plan({ ...alone, microphoneGroups: undefined }));
 
-        const brief = scene().data;
-        const visit = {
-            ...brief,
-            hearings: brief.hearings!.map((row) =>
-                row.group === "theirs" && row.index > 20 ? { ...row, group: "mine" } : row
-            ),
-        };
+        const visit = visitor(0.6);
         expect(await plan(visit)).toEqual(await plan({ ...visit, microphoneGroups: undefined }));
 
         const seated = scene().data;
         seated.record.seats = { room: [owner], remote: [] };
         expect(await plan(seated)).toEqual(await plan({ ...seated, microphoneGroups: undefined }));
+    });
+
+    /** The other voice says seven lines only, `owner` near to the owner's saved samples. */
+    function visitor(near: number): SuggestInputs {
+        const { data } = scene({
+            microphoneGroups: [
+                { group: "mine", seconds: 80, owner: 0.84 },
+                { group: "theirs", seconds: 40, owner: near },
+            ],
+        });
+        return {
+            ...data,
+            hearings: data.hearings!.map((row) =>
+                row.group === "theirs" && row.index > 20 ? { ...row, group: "mine" } : row
+            ),
+        };
+    }
+
+    test("a voice far from the owner's samples is somebody else with few lines too, but not before 30 seconds", async () => {
+        const named = async (data: SuggestInputs) =>
+            (await run(data)).entries.filter((entry, index) => index < 20 && index % 3 === 1 && entry.speaker === owner)
+                .length;
+        const far = visitor(0.2);
+        const [mine, theirs] = far.microphoneGroups!;
+
+        const before = await named({ ...far, microphoneGroups: undefined });
+        expect(before).toBeGreaterThan(0);
+        expect(await named(far)).toBe(0);
+        expect(await named({ ...far, microphoneGroups: [mine!, { ...theirs!, seconds: 20 }] })).toBe(before);
+        // The owner's own voice is far from the samples too (another microphone), so nothing says who is who.
+        expect(await named({ ...far, microphoneGroups: [{ ...mine!, owner: 0.5 }, theirs!] })).toBe(before);
+    });
+
+    test("seats that put the owner there alone are wrong only when somebody else's voice speaks beside theirs", async () => {
+        const { ownerIsNotAlone } = await import("./engine/evidence/SharedMicrophone");
+        const notAlone = (near: number, room: string[], voices = far.hearings!) =>
+            ownerIsNotAlone({
+                record: { seats: { room, remote: [] } },
+                hearings: voices,
+                groups: visitor(near).microphoneGroups!,
+                selfName: owner,
+            });
+        const far = visitor(0.2);
+
+        expect(notAlone(0.2, [owner])).toBe(true);
+        // The owner on a second microphone was at 0.46 and 0.49 beside 0.77 and 0.84.
+        expect(notAlone(0.49, [owner])).toBe(false);
+        expect(notAlone(0.2, [owner, guest])).toBe(false);
+        expect(notAlone(0.2, [])).toBe(false);
+        // Nobody hears a voice that speaks no line alone, and nobody could be asked about it.
+        expect(
+            notAlone(
+                0.2,
+                [owner],
+                far.hearings!.filter((row) => row.group !== "theirs")
+            )
+        ).toBe(false);
     });
 
     test("each piece of a joined recording has its own voices, so one person in two pieces is one person", async () => {
@@ -3304,6 +3356,34 @@ describe("a name that the source program wrote is one witness", () => {
             },
         });
         expect(shown(run(assigned))).toEqual([alice, alice, alice, alice]);
+    });
+
+    test("a guess whose sample was corrected stays until a run compares its voice, then it is made again or goes away", () => {
+        // The source names nobody, so the voice is the one reason for the guess of line 0.
+        const room = { ...meeting, transcript: meeting.transcript.map((line) => ({ ...line, speaker: "Room" })) };
+        const alone = { voiceNames: undefined, meeting: room };
+        const first = run(planned([]), alone);
+        const guess = (record: MeetingRecord) =>
+            record.items.flatMap((item) => (item.kind === "speaker-range" && item.fromSec === 0 ? [item] : []));
+        const [made] = guess(first);
+        expect(made).toMatchObject({ speaker: bob, status: "suggested" });
+        const corrected = structuredClone(first);
+        openGuess(guess(corrected)[0]!);
+
+        const rerun = (record: MeetingRecord, found: LineLabel[]) => guess(run(record, { ...alone, labels: found }));
+        // This run compared no voice, so it knows nothing about the line.
+        expect(rerun(corrected, [])).toMatchObject([
+            { id: made!.id, status: "suggested", evidence: { note: GUESS_LOST_NOTE, reviewOnly: true } },
+        ]);
+        const [again] = rerun(corrected, labels);
+        expect(again).toMatchObject({ id: made!.id, status: "suggested", speaker: bob });
+        expect(again!.evidence).not.toHaveProperty("note");
+        const lost = run(corrected, { ...alone, labels: labels.slice(1) });
+        expect(guess(lost)).toMatchObject([
+            { id: made!.id, status: "rejected", evidence: { retired: LOST_GUESS_RETIREMENT } },
+        ]);
+        // One more sample later gives the name again, on the same item.
+        expect(rerun(lost, labels)).toMatchObject([{ id: made!.id, status: "suggested", speaker: bob }]);
     });
 
     test("a guess that a later run does not make goes away, and comes back under its own id", () => {

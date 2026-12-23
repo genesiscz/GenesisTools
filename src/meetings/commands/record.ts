@@ -18,6 +18,7 @@ import {
     RpcError,
 } from "@genesiscz/utils/screen-recorder/control";
 import { callRecorder, RecorderClient } from "@genesiscz/utils/screen-recorder/live";
+import { microphoneReasonText } from "@genesiscz/utils/screen-recorder/microphone";
 import { createBoxTable } from "@genesiscz/utils/table";
 import { formatClock, localTime, parseClock } from "@genesiscz/utils/transcribe/render";
 import { type Command, Option } from "commander";
@@ -31,6 +32,8 @@ import {
     neverCaptureCostLines,
     quitCaptureBlockersNow,
 } from "../lib/never-capture";
+import { CallWindowReader } from "../lib/own-recording/observe";
+import { keepsCallShape } from "../lib/own-recording/setting";
 import {
     parseAudioSources,
     parseDisplayPolicy,
@@ -44,6 +47,7 @@ import { meetingScreen, type ScreenBoxFrame } from "../lib/screen-boxes";
 import { screenTimeline } from "../lib/screen-timeline";
 import { type SetSettingsFlags, settingsPatchFromFlags } from "../lib/settings-flags";
 import { errorText, fail, TOOL, unknownMeetingText } from "../lib/shared";
+import { LineClock } from "../lib/sound-clock";
 import { captureCostRead, windowJson } from "../lib/window-reads";
 
 const { log } = logger.scoped("meetings-record-cmd");
@@ -371,6 +375,10 @@ async function status(opts: { json?: boolean }): Promise<void> {
         ui.dim("Sound: inside the screen pieces (the setting)");
     }
 
+    if (state.microphone) {
+        ui.dim(`Microphone: ${state.microphone.name} (${microphoneReasonText(state.microphone.reason)})`);
+    }
+
     const blockers = live?.captureBlockers ?? state.captureBlockers;
 
     if (blockers) {
@@ -427,6 +435,7 @@ async function runCommand(
     try {
         const config = await new MeetingsConfigStore().read();
         const display = opts.display === undefined ? undefined : parseDisplayPolicy(opts.display);
+        const { observe } = config.sources.recorder;
         await runRecorder({
             store,
             meetingId: id,
@@ -435,6 +444,16 @@ async function runCommand(
             capture: config.global.capture,
             minSeparation: config.global.speakerLabels.channels.minSeparation,
             ocrLanguages: languageSettings(config).ocr,
+            ...(observe.enabled
+                ? {
+                      callWindow: (run) =>
+                          new CallWindowReader({
+                              ...run,
+                              everyMs: observe.everyMs,
+                              keepShape: keepsCallShape(config),
+                          }),
+                  }
+                : {}),
             ...(opts.audio ? { audio: parseAudioSources(opts.audio) ?? [] } : {}),
         });
     } catch (err) {
@@ -660,7 +679,8 @@ async function screen(ref: string, opts: ScreenOptions): Promise<void> {
             : {}),
     });
     const { spans, recorded, displays, frames } = result;
-    const clockOf = (ms: number): string => formatClock(Math.max(0, (ms - result.zeroMs) / 1000));
+    const clock = LineClock.of(store.folder(record.id), result.zeroMs);
+    const clockOf = (ms: number): string => formatClock(Math.max(0, clock.secAt(ms)));
     const textOf = (line: { text: string; pending?: true }): string =>
         line.pending ? "(OCR pending)" : line.text.trim() || "(no text)";
 

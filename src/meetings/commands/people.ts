@@ -9,6 +9,7 @@ import { createBoxTable, truncateDisplay } from "@genesiscz/utils/table";
 import { localTime, parseClock } from "@genesiscz/utils/transcribe/render";
 import type { Command } from "commander";
 import pc from "picocolors";
+import { parseLineName } from "../lib/moment-schema";
 import type { MeetingsParams, MeetingsResult } from "../lib/service/api";
 import { withMeetingsClient } from "../lib/service/client";
 import { fail, TOOL } from "../lib/shared";
@@ -245,8 +246,8 @@ function assignAction(
 ): MeetingsParams<"decision.plan">["action"] | string {
     const fromSec = opts.from === undefined ? undefined : parseClock(opts.from);
     const toSec = opts.to === undefined ? fromSec : parseClock(opts.to);
-    const lines = (opts.line ?? []).map((value) => ({ value, atSec: parseClock(value) }));
-    const badLine = lines.find((line) => line.atSec === undefined);
+    const lines = (opts.line ?? []).map((value) => ({ value, name: parseLineName(value) }));
+    const badLine = lines.find((line) => line.name === undefined);
 
     if ((person === undefined) !== (opts.several === true)) {
         return "Name the person who said the lines, or give --several when several people speak on them, not both.";
@@ -271,9 +272,7 @@ function assignAction(
         ...(fromSec !== undefined && toSec !== undefined
             ? { stretches: [{ ...(opts.label ? { label: opts.label } : {}), fromSec, toSec }] }
             : {}),
-        ...(lines.length > 0
-            ? { lines: lines.flatMap((line) => (line.atSec === undefined ? [] : [{ atSec: line.atSec }])) }
-            : {}),
+        ...(lines.length > 0 ? { lines: lines.flatMap((line) => line.name ?? []) } : {}),
     };
 }
 
@@ -552,7 +551,11 @@ export function registerPeopleCommand(program: Command): void {
         .option("--from <time>", "the stretch's start (transcript time)")
         .option("--to <time>", "the stretch's end (the start by default)")
         .option("--label <label>", "only this source label's lines in the stretch (every voice by default)")
-        .option("--line <time>", "one line, by its start time (repeat it)", collect)
+        .option(
+            "--line <time>",
+            "one line, by its start time, or time#index when two lines start together (repeat it)",
+            collect
+        )
         .option("--email <address>", "the person's email")
         .option("--plan", "print what it would give, and the other stretches it may reach, without saving")
         .option("--reason <text>", "why: kept in the decision journal")

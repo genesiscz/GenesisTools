@@ -76,6 +76,7 @@ import {
 } from "./decision-journal";
 import type { HeardLine } from "./engine/learning/heard-voice";
 import { CONTRADICTED_ANSWER } from "./engine/review/contradiction";
+import { VoiceRounds } from "./engine-jobs/voice-round";
 import { decidedLines, parsePersonAnswer, personKey, personPresent } from "./listen-answers";
 import { KnownSpeakerAnswers } from "./listen-known";
 import {
@@ -90,6 +91,7 @@ import {
 import { lineSpeakerFacts } from "./look";
 import { meetingFieldsChange } from "./meeting-fields";
 import { planMoment } from "./moment";
+import { parseLineName } from "./moment-schema";
 import { OpenedMeeting } from "./opened-meeting";
 import { personStays, presenceOf, rosterPresence, stayLeaveSource } from "./person-stays";
 import type { QuestionItem } from "./questions";
@@ -115,6 +117,7 @@ import { InProcessMeetingsClient, type MeetingsClient, SocketMeetingsClient } fr
 import { meetingsServiceDir } from "./service/launch";
 import { startMeetingsService } from "./service/service";
 import type { MeetingVoiceJobs } from "./service/voice-jobs";
+import { sharedVoiceOf } from "./shared-voices/evidence";
 import { saveSourceCopy } from "./source-copy";
 import { assignmentReach } from "./speaker-assign";
 import { LineSpeakers } from "./speaker-evidence";
@@ -692,6 +695,7 @@ describe("speaker answers and their project voice prints", () => {
             { voices: ["g1", "g2", "g1", "g1"], added: 1 },
             { voices: ["g2", "g2", "g1", "g1"], added: 2 },
         ];
+        const rounds = new VoiceRounds();
         for (const { voices, added } of cases) {
             const fx = await voiceAnswerFixture(undefined, [older("i4", 10, "t1"), older("i5", 15, "t2")]);
             try {
@@ -703,7 +707,7 @@ describe("speaker answers and their project voice prints", () => {
                 }));
                 const learn = (job: LearningRun) =>
                     learnMeetingVoices({
-                        access: { store: fx.store },
+                        access: { store: fx.store, config: async () => meetingsConfigSchema.parse({}) },
                         record,
                         project: fx.project,
                         dryRun: job.acquiredBy === "live",
@@ -712,7 +716,9 @@ describe("speaker answers and their project voice prints", () => {
                 // The learner after a decision stays quick: it hears nothing.
                 await learn({ acquiredBy: "live" });
                 expect(hear).not.toHaveBeenCalled();
+                await rounds.close(rounds.open() ?? { since: now, last: now, meetings: {} });
                 const [row] = await learn({ acquiredBy: "backfill" });
+                expect(Object.keys(rounds.open()?.meetings ?? {})).toEqual(added > 0 ? [fx.meeting.id] : []);
                 expect(hear).toHaveBeenCalledTimes(1);
                 expect(row).toMatchObject({ person: "Alice Example", added });
                 expect(Object.values(row!.skipped).reduce((sum, count) => sum + count, 0)).toBe(2 - added);
@@ -1308,7 +1314,8 @@ describe("speaker answers and their project voice prints", () => {
                 });
             const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
             const guess = (on: boolean) =>
-                RecordingProfiles.read(fx.store, next, "verified", "answers", () => on)?.guess;
+                RecordingProfiles.read(fx.store, next, "verified", "answers", () => ({ answers: on, facts: false }))
+                    ?.guess;
             const origins = (on: boolean) =>
                 guess(on)
                     ?.voiceLibrary()
@@ -2128,7 +2135,7 @@ describe("speaker answers and their project voice prints", () => {
         const sourceSha = "c".repeat(64);
         const config = (wholeVoices: "off" | "answers", own?: "off" | "answers") =>
             meetingsConfigSchema.parse({
-                meetings: { voices: { wholeVoices } },
+                meetings: { voices: { wholeVoices, witnesses: "off" } },
                 ...(own ? { projects: { [fx.project]: { voices: { wholeVoices: own } } } } : {}),
             });
         // Lines 0, 1 and 2 are led by one voice of `seconds`, and no line of it is a clean window.
@@ -2155,7 +2162,10 @@ describe("speaker answers and their project voice prints", () => {
         };
         const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
         const read = (record: MeetingRecord = next, on = config("answers")) =>
-            RecordingProfiles.read(fx.store, record, "verified", "answers", (project) => wholeVoicesTeach(on, project));
+            RecordingProfiles.read(fx.store, record, "verified", "answers", (project) => ({
+                answers: wholeVoicesTeach(on, project),
+                facts: false,
+            }));
         const taught = () => read()?.guess?.voiceLibrary().library.samples ?? [];
         const answer = (actor: DecisionActor, question: string, person: string) =>
             fx.journal.apply({
@@ -2221,11 +2231,180 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
+    test("a voice that a fact of its meeting names teaches guesses while the fact and nobody's answer stands against it", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { hasHeardVoices, keepHeardVoices, longVoicesOf } = await import("./engine/learning/whole-voices");
+        const { staysOnItsSide, wholeVoiceTeachers } = await import("./engine/learning/guess-sources");
+        const fx = await voiceAnswerFixture();
+        const config = (witnesses: "name" | "teach") =>
+            meetingsConfigSchema.parse({
+                meetings: { voices: { witnesses, ...(witnesses === "name" ? { wholeVoices: "off" } : {}) } },
+            });
+        const keep = (use: "name" | "teach") => {
+            const record = fx.store.read(fx.meeting.id)!;
+            const heard = longVoicesOf({
+                voices: [
+                    {
+                        group: "voice-a",
+                        vector: [1, 0],
+                        seconds: 60,
+                        seat: "mic",
+                        track: "source-mic",
+                        model: "fixture-model",
+                        sourceSha: "c".repeat(64),
+                    },
+                ],
+                hearings: [{ index: 0, fromSec: 0, toSec: 5, main: { group: "voice-a", share: 0.8, seconds: 4 } }],
+                transcript: [{ speaker: "Voice", startSec: 0 }],
+                witnessed: { record, voices: [{ voice: "voice-a", person: "Alice Example", witnesses: ["alone"] }] },
+            });
+            keepHeardVoices({ store: fx.store, record, config: config(use), heard });
+        };
+        const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+        const read = (use: "name" | "teach" = "teach") =>
+            RecordingProfiles.read(fx.store, next, "verified", "answers", (project) =>
+                wholeVoiceTeachers(config(use), project)
+            );
+        const taught = () => read()?.guess?.voiceLibrary().library.samples ?? [];
+        try {
+            keep("name");
+            expect(hasHeardVoices(fx.store, fx.meeting.id)).toBe(false);
+            keep("teach");
+            expect(taught()).toMatchObject([
+                { origin: "voice", owner: { name: "Alice Example" }, seat: "mic", embedding: [1, 0] },
+            ]);
+            expect(taught()[0]!.question).toBeUndefined();
+            expect(staysOnItsSide(taught()[0]!.source)).toBe(true);
+            // Guesses only, never saved, and only where the setting says so.
+            expect(read()?.view.library.samples).toEqual([]);
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+            expect(read("name")?.guess).toBeUndefined();
+
+            // Other seats are another fact, and the run that read the old ones says nothing about them.
+            const seats = (room: string[]) =>
+                fx.store.update(fx.meeting.id, { command: "test", change: "seats" }, (draft) => {
+                    draft.seats = { room, remote: [] };
+                });
+            await seats(["Bob Example"]);
+            expect(taught()).toEqual([]);
+            keep("teach");
+            expect(taught()).toHaveLength(1);
+            const token = (
+                await fx.journal.apply({
+                    meeting: fx.meeting.id,
+                    actor: { kind: "listen" },
+                    action: { kind: "answer", question: "i2", answer: "Bob Example" },
+                })
+            ).entry!.token;
+            expect(taught()).toEqual([]);
+            await fx.journal.revert({ meeting: fx.meeting.id, token, actor: person });
+            expect(taught()).toHaveLength(1);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a meeting without a project teaches its whole voices and guesses from those of others, while no setting says off", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { hasHeardVoices, heardVoicesFile, keepHeardVoices, longVoicesOf } = await import(
+            "./engine/learning/whole-voices"
+        );
+        const { wholeVoiceTeachers } = await import("./engine/learning/guess-sources");
+        const { captureSuggestionRevision } = await import("./engine/input/snapshot");
+        const on = meetingsConfigSchema.parse({ meetings: { voices: { wholeVoices: "answers" } } });
+        const off = meetingsConfigSchema.parse({ meetings: { voices: { wholeVoices: "off", witnesses: "off" } } });
+        const unset = meetingsConfigSchema.parse({ meetings: { voices: { witnesses: "off" } } });
+        const orchardOff = meetingsConfigSchema.parse({
+            meetings: { voices: { wholeVoices: "answers", witnesses: "off" } },
+            projects: { orchard: { voices: { wholeVoices: "off" } } },
+        });
+        const fx = await voiceAnswerFixture("");
+        const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z", participants: [], seats: undefined };
+        const keep = (config: typeof on) =>
+            keepHeardVoices({
+                store: fx.store,
+                record: fx.store.read(fx.meeting.id)!,
+                config,
+                heard: longVoicesOf({
+                    voices: [
+                        {
+                            group: "voice-a",
+                            vector: [1, 0],
+                            seconds: 60,
+                            seat: "mic",
+                            track: "source-mic",
+                            model: "fixture-model",
+                            sourceSha: "c".repeat(64),
+                        },
+                    ],
+                    hearings: [{ index: 0, fromSec: 0, toSec: 5, main: { group: "voice-a", share: 0.8, seconds: 4 } }],
+                    transcript: [{ speaker: "Voice", startSec: 0 }],
+                }),
+            });
+        const taught = (config: typeof on, record: MeetingRecord = next) =>
+            RecordingProfiles.everybody(fx.store, record, "verified", "answers", (project) =>
+                wholeVoiceTeachers(config, project)
+            )
+                ?.voiceLibrary()
+                .library.samples.map(({ origin, owner }) => [origin, owner.name]) ?? [];
+        try {
+            expect(fx.meeting.project).toBeUndefined();
+            keep(off);
+            expect(hasHeardVoices(fx.store, fx.meeting.id)).toBe(false);
+            keep(on);
+            expect(taught(on)).toEqual([]);
+            await fx.journal.apply({
+                meeting: fx.meeting.id,
+                actor: { kind: "window" },
+                action: { kind: "answer", question: "i2", answer: "Alice Example" },
+            });
+            // No sample can be saved without a project, and the library stays as it was.
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+            const alice = [["voice", "Alice Example"]];
+            expect(taught(on)).toEqual(alice);
+            expect(taught(on, { ...next, project: "orchard" })).toEqual(alice);
+            expect(taught(off)).toEqual([]);
+            // The project that said no neither guesses from it nor teaches it.
+            expect(taught(orchardOff)).toEqual(alice);
+            expect(taught(orchardOff, { ...next, project: "orchard" })).toEqual([]);
+            // Without a saved value nothing else could carry this answer on.
+            expect(taught(unset)).toEqual(alice);
+            const revision = captureSuggestionRevision({
+                store: fx.store,
+                record: next,
+                profileHistory: true,
+                wholeVoices: (project) => wholeVoiceTeachers(on, project),
+            });
+            expect(revision).not.toThrow();
+            appendFileSync(heardVoicesFile(fx.store, fx.meeting.id), "\n");
+            expect(revision).toThrow(StaleSuggestionError);
+            await fx.store.update(fx.meeting.id, { command: "test", change: "project" }, (draft) => {
+                draft.project = "orchard";
+            });
+            expect(taught(orchardOff)).toEqual([]);
+            expect(taught(on)).toEqual(alice);
+            // In a project the answer saves its sample, unless it stands for the voice in other meetings too.
+            expect(taught(unset)).toEqual([]);
+            await fx.store.update(fx.meeting.id, { command: "test", change: "shared" }, (draft) => {
+                const asked = draft.items.find((item) => item.id === "i2")!;
+                asked.evidence = {
+                    ...asked.evidence,
+                    sharedVoice: { voices: [{ meeting: fx.meeting.id, voice: "voice-a", seconds: 60 }] },
+                };
+            });
+            expect(taught(unset)).toEqual(alice);
+            expect(taught(off)).toEqual([]);
+        } finally {
+            fx.restore();
+        }
+    });
+
     test("an answer about one line teaches that line's voice, never the voice of another line of the same second", async () => {
         const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
         const { heardVoicesFile, keepHeardVoices } = await import("./engine/learning/whole-voices");
         const { captureSuggestionRevision } = await import("./engine/input/snapshot");
         const config = meetingsConfigSchema.parse({ meetings: { voices: { wholeVoices: "answers" } } });
+        const answers = () => ({ answers: true, facts: false });
         // Two lines start at second 0. The voice of line 0 is too short to keep, so only line 1 has one.
         for (const [transcriptLine, samples] of [
             [0, 0],
@@ -2256,14 +2435,14 @@ describe("speaker answers and their project voice prints", () => {
                 });
                 const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
                 const taught = () =>
-                    RecordingProfiles.read(fx.store, next, "verified", "answers", () => true)?.guess?.voiceLibrary()
+                    RecordingProfiles.read(fx.store, next, "verified", "answers", answers)?.guess?.voiceLibrary()
                         .library.samples.length ?? 0;
                 const guard = () =>
                     captureSuggestionRevision({
                         store: fx.store,
                         record: next,
                         profileHistory: true,
-                        wholeVoices: () => true,
+                        wholeVoices: answers,
                     });
                 const beforeAnswer = guard();
                 expect(beforeAnswer).not.toThrow();
@@ -2332,7 +2511,11 @@ describe("speaker answers and their project voice prints", () => {
             expect(hear).toHaveBeenCalledTimes(2);
 
             const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
-            const read = () => RecordingProfiles.read(fx.store, next, "verified", "enrolments", () => true)?.guess;
+            const read = () =>
+                RecordingProfiles.read(fx.store, next, "verified", "enrolments", () => ({
+                    answers: true,
+                    facts: false,
+                }))?.guess;
             expect(read()?.eligible).toBe(1);
             // Alice's own sample is far from the voice, and five samples of Bob are close to it.
             const others = [
@@ -3599,9 +3782,13 @@ describe("speaker answers and their project voice prints", () => {
                 fromSec: 0,
                 toSec: 5,
                 confirmed: true,
+                config: async () => meetingsConfigSchema.parse({}),
             });
+        const rounds = new VoiceRounds();
+        await rounds.close(rounds.open() ?? { since: now, last: now, meetings: {} });
         try {
             expect(await manual("Alice Example")).toMatchObject({ samples: 1 });
+            expect(rounds.open()).toBeDefined();
             const first = readVoiceLibrary().library.samples[0]!;
             expect(first).toMatchObject({ origin: "enrol", acquiredBy: "manual" });
             await client.call("voices.reject", { id: first.id, reason: "wrong-person" });
@@ -5684,6 +5871,65 @@ describe("speaker assignments (assign)", () => {
         expect(shown(fx.record())[2]).toEqual(SEVERAL);
         await fx.decide({ kind: "assign", person: "Dana Example", lines: [{ atSec: 30, line: 2 }] });
         expect(shown(fx.record())[2]).toBe("Dana Example");
+    });
+
+    test("a person gets one of two lines that start together only when the caller says which one", async () => {
+        const lines: TranscriptEntry[] = [
+            { startSec: 10, speaker: "S1", text: "We start." },
+            { startSec: 10.3, speaker: "S1", text: "With the harbor and all of its boats." },
+            { startSec: 20, speaker: "S1", text: "And then?" },
+            { startSec: 20, speaker: "S1", text: "Then we stop." },
+            { startSec: 40, speaker: "S1", text: "Fine." },
+        ];
+        const fx = await fixture([]);
+        const journal = new DecisionJournal({
+            store: fx.store,
+            ledger: () => undefined,
+            split: { transcript: async () => lines },
+            now: () => new Date(now),
+        });
+        const give = (action: object) =>
+            journal.apply({
+                meeting: fx.meeting.id,
+                action: decisionActionSchema.parse({ kind: "assign", person: "Dana Example", ...action }),
+                actor: person,
+            });
+        const names = () => shown(fx.store.read(fx.meeting.id)!, lines);
+        const none = ["S1", "S1", "S1", "S1", "S1"];
+
+        // The address of the line.
+        const second = await give({ lines: [{ atSec: 10.3, line: 1 }] });
+        expect(names()).toEqual(none.with(1, "Dana Example"));
+        expect(second.entry?.assignments).toMatchObject([{ after: { fromSec: 10.3, transcriptLine: 1 } }]);
+        await journal.revert({ meeting: fx.meeting.id, token: second.entry!.token, actor: person });
+
+        // A stretch of one moment at the exact start of one of them, as the window sends it.
+        const exact = await give({ stretches: [{ label: "S1", fromSec: 10, toSec: 10 }] });
+        expect(names()).toEqual(none.with(0, "Dana Example"));
+        await journal.revert({ meeting: fx.meeting.id, token: exact.entry!.token, actor: person });
+
+        // A time alone fits both, so nothing is saved and both are named.
+        const both =
+            '2 lines start within half a second of 00:20, name one of them: 00:20#2 S1 "And then?", 00:20#3 S1 "Then we stop."';
+        for (const action of [
+            { lines: [{ atSec: 20 }] },
+            { stretches: [{ label: "S1", fromSec: 20, toSec: 20 }] },
+            { stretches: [{ fromSec: 20, toSec: 20 }] },
+        ]) {
+            const refused = await give(action);
+            expect(refused.entry).toBeUndefined();
+            expect(refused.skipped.map((skip) => skip.reason)).toEqual([both]);
+        }
+
+        // A line with no neighbour keeps no address, so an older build reads it.
+        const alone = await give({ lines: [{ atSec: 40 }] });
+        expect(alone.entry?.assignments?.[0]?.after).not.toHaveProperty("transcriptLine");
+        expect(parseLineName("0:20#3")).toEqual({ atSec: 20, line: 3 });
+        expect([parseLineName("1:02:03"), parseLineName("soon"), parseLineName("0:20#x")]).toEqual([
+            { atSec: 3723 },
+            undefined,
+            undefined,
+        ]);
     });
 
     test("of two lines of one label in one second, only the line that was heard says several voices", async () => {
@@ -9024,5 +9270,364 @@ describe("w_3cqkmbbf: an answer to a speaker question without a line names what 
         await fx.answer("none of these");
         expect(fx.item("i1")).toMatchObject({ status: "confirmed" });
         expect(fx.named()).toEqual([]);
+    });
+});
+
+describe("one question for a voice of several meetings", () => {
+    /** One store with a meeting for each voice. Voices with the same vector are one person. */
+    async function setup(
+        voices: Array<{ title: string; minutes: number; vector?: number[]; clean?: boolean; project?: string }>
+    ) {
+        const { KeptDetections } = await import("./engine/diarization/KeptDetections");
+        const { settleSharedVoices } = await import("./shared-voices/settle");
+        const { requestAfterDecision } = await import("./engine-jobs/request");
+        const { EngineJobStore } = await import("./engine-jobs/store");
+        const storage = new Storage(`meetings-shared-${process.pid}-${++stores}`);
+        const store = new MeetingStore(storage);
+        const config = new MeetingsConfigStore(storage);
+        const jobs = new EngineJobStore({ dir: join(store.root, "jobs") });
+        const kept = new Map<string, { vector: number[]; seconds: number }>();
+        const ids: string[] = [];
+        for (const { title, minutes, vector = [1, 0], clean = false, project } of voices) {
+            const evidence = {
+                voiceGroup: `voice-of-${title}`,
+                seat: "call",
+                witnesses: { state: "neither", people: "seats", shownAs: "Person 1" },
+            };
+            const { meeting } = await fixture(
+                [
+                    speakerRange("i1", 0, { evidence: { ...evidence, endSec: minutes * 60 } }),
+                    question("i2", {
+                        about: "speaker",
+                        heard: undefined,
+                        fromSec: 0,
+                        toSec: 5,
+                        question: "Who is Person 1?",
+                        choices: ["Alice Example", "Bob Example"],
+                        decides: ["i1"],
+                        evidence: { ...evidence, ...(clean ? { cleanWindow: true } : {}) },
+                    }),
+                ],
+                {},
+                { title, ...(project ? { project } : {}) },
+                store
+            );
+            kept.set(store.folder(meeting.id), { vector, seconds: minutes * 60 });
+            ids.push(meeting.id);
+        }
+
+        const spy = spyOn(KeptDetections, "of").mockImplementation((folder) => {
+            const voice = kept.get(folder);
+            const heard = {
+                encoder: "fixture-model",
+                turns: voice ? [{ group: "g1", fromSec: 0, toSec: voice.seconds }] : [],
+                voices: voice ? [{ group: "g1", ...voice }] : [],
+            };
+            return Object.assign(Object.create(KeptDetections.prototype), { heard: async () => [heard] });
+        });
+        openRestores.push(() => spy.mockRestore());
+        const journal = new DecisionJournal({
+            store,
+            now: () => new Date(now),
+            split: { transcript: async () => [{ speaker: "Voice", startSec: 0, text: "A fixture line." }] },
+        });
+        const asked = (id: string) => store.read(id)!.items.find((item) => item.id === "i2") as QuestionItem;
+        return {
+            store,
+            config,
+            jobs,
+            ids,
+            asked,
+            settle: async (inUse = false) =>
+                settleSharedVoices({ store, config: await config.read(), inUse: () => inUse }),
+            states: () => ids.map((id) => asked(id).status),
+            queued: () => jobs.list({ active: true }).filter((job) => job.trigger === "voices"),
+            decide: async (meeting: string, action: DecisionAction) => {
+                const { entry } = await journal.apply({ meeting, actor: { kind: "window" }, action });
+                await requestAfterDecision(store, entry, { config, jobs, launch: false });
+                return entry!;
+            },
+            revert: async (meeting: string, token: string) => {
+                const { entry } = await journal.revert({ meeting, token, actor: { kind: "window" } });
+                await requestAfterDecision(store, entry, { config, jobs, launch: false });
+            },
+        };
+    }
+
+    test("the meeting with the most speech asks for all, the others wait and say where, and a second look changes nothing", async () => {
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+            { title: "Wed", minutes: 8 },
+            { title: "Thu", minutes: 9, vector: [0, 1] },
+        ]);
+        const [mon, tue, wed, thu] = fx.ids as [string, string, string, string];
+        const before = fx.store.read(thu)!;
+        expect((await fx.settle()).sort()).toEqual([mon, tue, wed].sort());
+        expect(fx.states()).toEqual(["rejected", "suggested", "rejected", "suggested"]);
+        expect(fx.asked(tue).question).toBe("This voice speaks in 3 meetings, 42 minutes in all. Who is Person 1?");
+        expect(fx.asked(mon).evidence).toMatchObject({
+            retired: "asked-in-another-meeting",
+            sharedVoice: { askedIn: { meeting: tue, question: "i2" } },
+        });
+        expect(fx.store.read(thu)).toEqual(before);
+        const { voiceReports } = await import("./engine/words/report");
+        expect(voiceReports(fx.store.read(mon)!)[0]).toMatchObject({
+            shownAs: "Person 1",
+            askedIn: { meeting: tue, question: "i2" },
+        });
+        expect(await fx.settle()).toEqual([]);
+        // Speech that comes later does not move the question.
+        await fx.store.update(tue, { command: "test", change: "shorter" }, (draft) => {
+            const range = draft.items.find((item) => item.id === "i1")!;
+            range.evidence = { ...range.evidence, endSec: 1700 };
+        });
+        await fx.settle();
+        expect(fx.states()).toEqual(["rejected", "suggested", "rejected", "suggested"]);
+    });
+
+    test("a clean clip asks before a longer voice, because its answer can teach a sample", async () => {
+        const fx = await setup([
+            { title: "Mon", minutes: 30 },
+            { title: "Tue", minutes: 4, clean: true },
+        ]);
+        await fx.settle();
+        expect(fx.states()).toEqual(["rejected", "suggested"]);
+    });
+
+    test("a question that somebody may be looking at stays open, and the setting `each` gives every meeting its own back", async () => {
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+        ]);
+        await fx.settle(true);
+        expect(fx.states()).toEqual(["suggested", "suggested"]);
+        await fx.settle();
+        expect(fx.states()).toEqual(["rejected", "suggested"]);
+        await fx.config.update((raw) => {
+            raw.meetings = { voices: { unknown: "each" } };
+        });
+        await fx.settle();
+        expect(fx.states()).toEqual(["suggested", "suggested"]);
+        for (const id of fx.ids) {
+            expect(fx.asked(id).question).toBe("Who is Person 1?");
+            expect(fx.asked(id).evidence?.sharedVoice).toBeUndefined();
+        }
+    });
+
+    test("a skip and `none of these` both let the next meeting ask", async () => {
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+            { title: "Wed", minutes: 8 },
+        ]);
+        const [mon, tue, wed] = fx.ids as [string, string, string];
+        await fx.settle();
+        await fx.decide(tue, { kind: "skip", question: "i2" });
+        expect([fx.asked(mon).status, fx.asked(wed).status]).toEqual(["rejected", "suggested"]);
+        await fx.decide(wed, { kind: "answer", question: "i2", answer: "none of these" });
+        expect(fx.asked(mon)).toMatchObject({
+            status: "suggested",
+            question: "This voice speaks in 3 meetings, 42 minutes in all. Who is Person 1?",
+        });
+        expect(fx.queued()).toEqual([]);
+        await fx.settle();
+        expect(fx.asked(mon).status).toBe("suggested");
+    });
+
+    test("an answer sends the other meetings to compare the voice again, and Undo takes it back", async () => {
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+        ]);
+        const [mon, tue] = fx.ids as [string, string];
+        await fx.settle();
+        const { token } = await fx.decide(tue, { kind: "answer", question: "i2", answer: "Alice Example" });
+        const answer = () => sharedVoiceOf(fx.asked(mon))?.askedIn?.answer;
+        expect(fx.asked(mon).status).toBe("rejected");
+        expect(answer()).toBe("Alice Example");
+        expect(fx.queued()).toMatchObject([
+            { meeting: mon, reason: "The question about a voice of this meeting was answered in another one." },
+        ]);
+        // The end of another run does not open it: the run of this meeting decides.
+        await fx.settle();
+        expect(answer()).toBe("Alice Example");
+
+        const [job] = fx.queued();
+        await fx.jobs.change(job!.id, { set: { state: "done", endedAt: now } });
+        await fx.revert(tue, token);
+        expect(fx.states()).toEqual(["rejected", "suggested"]);
+        expect(answer()).toBeUndefined();
+        expect(fx.queued()).toMatchObject([{ meeting: mon }]);
+    });
+
+    test("a new recording whose facts name a voice sends the older meetings with that voice to compare it again", async () => {
+        const { keepHeardVoices, longVoicesOf } = await import("./engine/learning/whole-voices");
+        const { requestForNamedVoices } = await import("./engine-jobs/request");
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 9, vector: [0, 1] },
+            { title: "Wed", minutes: 8 },
+            { title: "Thu", minutes: 10 },
+        ]);
+        const [mon, , wed, thu] = fx.ids as [string, string, string, string];
+        // Wednesday shows the name already, so a run would change nothing there.
+        await fx.store.update(wed, { command: "test", change: "a guess" }, (draft) => {
+            Object.assign(draft.items.find((item) => item.id === "i1")!, { speaker: "Alice Example" });
+        });
+        const options = { config: fx.config, jobs: fx.jobs, launch: false } as const;
+        await requestForNamedVoices(fx.store, thu, options);
+        expect(fx.queued()).toEqual([]);
+
+        const record = fx.store.read(thu)!;
+        keepHeardVoices({
+            store: fx.store,
+            record,
+            config: await fx.config.read(),
+            heard: longVoicesOf({
+                voices: [
+                    {
+                        group: "voice-a",
+                        vector: [1, 0],
+                        seconds: 600,
+                        seat: "call",
+                        track: "source-call",
+                        model: "encoder:fixture-model",
+                        sourceSha: "c".repeat(64),
+                    },
+                ],
+                hearings: [{ index: 0, fromSec: 0, toSec: 5, main: { group: "voice-a", share: 0.8, seconds: 4 } }],
+                transcript: [{ speaker: "Voice", startSec: 0 }],
+                witnessed: {
+                    record,
+                    voices: [{ voice: "voice-a", person: "Alice Example", witnesses: ["one-speaker"] }],
+                },
+            }),
+        });
+        await requestForNamedVoices(fx.store, thu, options);
+        expect(fx.queued()).toMatchObject([
+            { meeting: mon, reason: "Another meeting shows who a voice of this meeting is." },
+        ]);
+
+        // The run after a recording asks for it. No other run does, so two meetings never start each other in turn.
+        const { runGuess } = await import("./engine-jobs/guess");
+        const { EngineJobStore } = await import("./engine-jobs/store");
+        const run = (trigger: "recording-end" | "agent") =>
+            runGuess({
+                store: fx.store,
+                meeting: thu,
+                trigger,
+                signal: new AbortController().signal,
+                tell: () => undefined,
+                own: async () => ({ lines: true, notes: [] }),
+                suggest: async () => ({
+                    fresh: [],
+                    retired: [],
+                    warnings: [],
+                    deviceOffers: [],
+                    mode: { command: "finish", mode: "automatic", from: "default" },
+                }),
+            });
+        const asked = () => new EngineJobStore().list({ meeting: mon, active: true });
+        await run("agent");
+        expect(asked()).toEqual([]);
+        await run("recording-end");
+        expect(asked()).toMatchObject([{ trigger: "voices" }]);
+    });
+
+    test("where no run comes by itself, the next meeting asks after an answer", async () => {
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+        ]);
+        await fx.config.update((raw) => {
+            raw.global = { engine: { otherMeetings: "off" } };
+        });
+        const [mon, tue] = fx.ids as [string, string];
+        await fx.settle();
+        await fx.decide(tue, { kind: "answer", question: "i2", answer: "Alice Example" });
+        expect(fx.asked(mon).status).toBe("suggested");
+        expect(fx.queued()).toEqual([]);
+    });
+
+    test("two voices that a person tells apart ask for themselves until that is undone, and the lists follow", async () => {
+        const { tellApart, unknownVoices } = await import("./shared-voices/report");
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+            { title: "Wed", minutes: 8 },
+        ]);
+        const [mon, tue, wed] = fx.ids as [string, string, string];
+        await fx.settle();
+        const config = await fx.config.read();
+        const list = () => unknownVoices({ store: fx.store, config });
+        expect(await list()).toMatchObject({
+            setting: "once",
+            alone: 0,
+            people: [
+                {
+                    meetings: 3,
+                    seconds: 42 * 60,
+                    voices: [
+                        { meeting: tue, state: "asks", shownAs: "Person 1" },
+                        { meeting: wed, state: "waits" },
+                        { meeting: mon, state: "waits" },
+                    ],
+                },
+            ],
+        });
+        expect((await unknownVoices({ store: fx.store, config, meeting: "elsewhere" })).people).toEqual([]);
+
+        const apart = (options: { from?: string[]; undo?: boolean; voice?: string }) =>
+            tellApart({ store: fx.store, config, voice: "voice-of-Mon", ...options });
+        await expect(apart({ voice: "voi" })).rejects.toThrow("at least 6 characters");
+        await expect(apart({ voice: "voice-of" })).rejects.toThrow("3 unknown voices have the id");
+        await expect(apart({ voice: "voice-of-Sun" })).rejects.toThrow("No unknown voice has the id");
+        await expect(apart({ undo: true })).rejects.toThrow("Nobody told the voice");
+        expect((await apart({})).changed).toBe(2);
+        expect(fx.states()).toEqual(["suggested", "suggested", "rejected"]);
+        expect(fx.asked(mon).question).toBe("Who is Person 1?");
+        expect(fx.asked(tue).question).toStartWith("This voice speaks in 2 meetings, 38 minutes in all.");
+        expect((await list()).people[0]?.voices.map(({ meeting }) => meeting)).toEqual([tue, wed]);
+
+        // Another run gives the voice another id, and its lines still say which one was meant.
+        await fx.store.update(mon, { command: "test", change: "another id" }, (draft) => {
+            for (const item of draft.items) {
+                item.evidence = { ...item.evidence, voiceGroup: "another-id-of-Mon" };
+            }
+        });
+        expect(await fx.settle()).toEqual([]);
+        expect((await apart({ voice: "another-id", undo: true })).changed).toBe(2);
+        expect(fx.states()).toEqual(["rejected", "suggested", "rejected"]);
+    });
+
+    test("a fact that rules a person out keeps two voices apart, and a copy of a recording joins nobody", async () => {
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+        ]);
+        const say = (id: string, says: "is" | "is-not") =>
+            fx.store.update(id, { command: "test", change: "a fact" }, (draft) => {
+                const range = draft.items.find((item) => item.id === "i1")!;
+                range.evidence = {
+                    ...range.evidence,
+                    witnesses: {
+                        state: "neither",
+                        people: "seats",
+                        facts: [{ witness: "alone", person: "Alice Example", says }],
+                    },
+                };
+            });
+        const [mon, tue] = fx.ids as [string, string];
+        await say(mon, "is-not");
+        await say(tue, "is");
+        expect(await fx.settle()).toEqual([]);
+        await say(mon, "is");
+        expect(await fx.settle()).toHaveLength(2);
+        await fx.store.update(mon, { command: "test", change: "a copy" }, (draft) => {
+            draft.voiceRootMeeting = tue;
+        });
+        expect(await fx.settle()).toHaveLength(2);
+        expect(fx.states()).toEqual(["suggested", "suggested"]);
     });
 });

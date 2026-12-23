@@ -4,9 +4,13 @@ import { MeetingsConflictError } from "./conflict";
 
 const isoTime = z.string().min(1);
 
-/** Some call clients emit participant-shaped rows for controls. A control is never a speaker. */
+/** The id Teams gives a bot in a call (a recorder, a note taker). It stands in the name when the bot has none. */
+const TEAMS_BOT = /^28:[0-9a-f-]{36}$/iu;
+
+/** Some call clients emit participant-shaped rows for controls and for bots. Neither is ever a speaker. */
 export function isRosterControl(value: string): boolean {
-    return /^has control of production tools$/iu.test(value.trim().replace(/\s+/gu, " "));
+    const name = value.trim().replace(/\s+/gu, " ");
+    return /^has control of production tools$/iu.test(name) || TEAMS_BOT.test(name);
 }
 
 const rosterName = z.string().trim().min(1);

@@ -23,16 +23,8 @@ import { SOURCE_AUDIO_FOLDER } from "@genesiscz/utils/meetings/source-audio-path
 import { shellWord } from "@genesiscz/utils/shell/quote";
 import { KEPT_DETECTIONS_FILE } from "./engine/diarization/KeptDetections";
 import { isClaimFile } from "./merge";
-import {
-    AUDIO_FOLDER,
-    AUDIO_INDEX,
-    audioRowZeroMs,
-    readAudioRows,
-    readSoundClock,
-    SOUND_CLOCK_FILE,
-    type SoundClock,
-    saveSoundClock,
-} from "./sound";
+import { AUDIO_FOLDER, AUDIO_INDEX, audioRowZeroMs, readAudioRows } from "./sound";
+import { readSoundClock, SOUND_CLOCK_FILE, type SoundClock, saveSoundClock } from "./sound-clock";
 import { present } from "./source-audio";
 import { sourceRefOf } from "./sources";
 
@@ -302,14 +294,31 @@ export function applyJoinSound(
         }
     }
 
+    // A sample keeps the clock that cut it. That of a later recording holds from the start of that recording on.
+    const earlier = [
+        ...(keptClock?.earlier ?? []),
+        ...plan.later.flatMap((one) =>
+            (one.clock?.earlier ?? []).map(({ samples, sources, later }) => ({
+                samples,
+                sources: {},
+                later: [{ from: one.from, sources }, ...(later ?? [])],
+            }))
+        ),
+    ];
+
     if (keptClock || plan.later.some((one) => one.clock)) {
         saveSoundClock(keptFolder, {
             version: 1,
             sources: keptClock?.sources ?? {},
             later: [
                 ...(keptClock?.later ?? []),
-                ...plan.later.map((one) => ({ from: one.from, sources: one.clock?.sources ?? {} })),
+                // A step inside a later recording stays its own: its times are wall times too.
+                ...plan.later.flatMap((one) => [
+                    { from: one.from, sources: one.clock?.sources ?? {} },
+                    ...(one.clock?.later ?? []),
+                ]),
             ],
+            ...(earlier.length > 0 ? { earlier } : {}),
         });
     }
 

@@ -84,7 +84,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as ocr from "@genesiscz/utils/macos/ocr";
-import { MEETINGS_MODES } from "@genesiscz/utils/meetings/config";
+import { MEETINGS_MODES, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
@@ -326,6 +326,7 @@ interface MeetingsHandle {
     show(input: unknown): Promise<unknown>;
     voiceReadiness(input: unknown): Promise<unknown>;
     items: Record<"recheck" | "undoRecheck", (input: unknown) => Promise<unknown>>;
+    audio: { clock(input?: unknown): Promise<unknown> };
     voices: ((input: unknown) => Promise<MeetingsResult<"voices.list">>) & VoiceDoors;
     lineEligibility(input: { meeting: string; line: number }): Promise<unknown>;
     join(input: { meetings: string[]; dryRun?: boolean }): Promise<unknown>;
@@ -485,6 +486,13 @@ describe("toolset method names", () => {
             expect(describeMethod([api], `meetings.${name}`)).toContain("meetings summary");
         }
         expect(api.methods.find((method) => method.name === "summary")?.effect).toBe("read");
+        expect(describeMethod([api], "meetings.sources")).toContain("meetings sources");
+        expect(api.methods.find((method) => method.name === "sources")?.effect).toBe("read");
+        expect(describeMethod([api], "meetings.sourcesCheck")).toContain("meetings sources check");
+        expect(api.methods.find((method) => method.name === "sourcesCheck")?.effect).toBe("read");
+        for (const name of ["transcribePreview", "transcribe"]) {
+            expect(describeMethod([api], `meetings.${name}`)).toContain("meetings transcribe");
+        }
         expect(api.methods.find((method) => method.name === "summaryMake")?.effect).toBe("destructive");
         expect(describeMethod([api], "meetings.polish.check")).toContain("meetings polish build");
         expect(describeMethod([api], "meetings.polish.check")).toContain("--check");
@@ -500,6 +508,7 @@ describe("toolset method names", () => {
         expect(describeMethod([api], "meetings.captureBlockers")).toContain("meetings record blockers");
         expect(describeMethod([api], "meetings.quitCaptureBlockers")).toContain("meetings record blockers --quit");
         expect(describeMethod([api], "meetings.captureCost")).toContain("meetings record cost");
+        expect(describeMethod([api], "meetings.callWindow")).toContain("meetings call-window");
         expect(api.methods.find((method) => method.name === "captureBlockers")?.effect).toBe("read");
         expect(api.methods.find((method) => method.name === "quitCaptureBlockers")?.effect).toBe("reversible");
     });
@@ -539,6 +548,8 @@ describe("toolset method names", () => {
             reject: { id, person, reason: "wrong-person" },
             remove: { project: "harbor", person, sample: 1, preview: true },
             recheck: { apply: true },
+            unknown: { meeting: "fixture" },
+            apart: { voice: "abcdef", undo: true },
             undo: { token: "correction-fixture" },
             rename: { from: { name: person }, to: { name: "Wren Example" }, preview: true },
             apply: { meeting: "fixture" },
@@ -555,6 +566,8 @@ describe("toolset method names", () => {
             ["reject", "voices.reject", () => voices.reject(inputs.reject)],
             ["remove", "voices.remove", () => voices.remove(inputs.remove)],
             ["recheck", "voices.recheck", () => voices.recheck(inputs.recheck)],
+            ["unknown", "voices.unknown", () => voices.unknown(inputs.unknown)],
+            ["apart", "voices.apart", () => voices.apart({ voice: "abcdef", undo: true })],
             ["undo", "voices.undo", () => voices.undo(inputs.undo)],
             ["rename", "voices.rename", () => voices.rename(inputs.rename)],
             ["apply", "voices.apply", () => voices.apply(inputs.apply)],
@@ -595,6 +608,14 @@ describe("toolset method names", () => {
         } finally {
             call.mockRestore();
         }
+    });
+
+    test("meetings.audio.clock names its CLI twin and refuses a meeting that does not exist", async () => {
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.audio.clock")).toContain("meetings audio clock");
+        const meetings = await loadMeetings();
+        await expect(meetings.audio.clock({ meeting: "no-such-a" })).rejects.toThrow('No meeting "no-such-a"');
+        expect(await meetings.audio.clock()).toMatchObject({ meetings: [], applied: false });
     });
 
     test("meetings.join names its CLI twin and joins through the same core as tools meetings join", async () => {
@@ -904,9 +925,13 @@ describe("toolset method names", () => {
         expect(await meetings.jobs.settings()).toMatchObject({
             settings: [
                 { value: "guess", from: "default" },
+                { value: "when-missing", from: "default" },
                 { value: "guess", from: "default" },
+                { key: "engine.otherMeetings", value: "guess", from: "default" },
                 { value: "run", from: "global" },
                 { value: "off", from: "default" },
+                { key: "meetings.voices.witnesses", value: "teach", from: "default" },
+                { key: "meetings.voices.unknown", value: "once", from: "default" },
             ],
         });
         await meetings.jobs.set({ key: "engine.onBattery", clear: true });
@@ -2162,55 +2187,80 @@ describe("recorder and editor toolsets", () => {
     });
 
     test("parent startup expires at every async stage and late completion starts no capture", async () => {
-        for (const stage of ["create", "available", "displays"]) {
-            const gate = Promise.withResolvers<void>();
-            const entered = Promise.withResolvers<void>();
-            const recorder = new ControlledRecorder();
-            const wait = async () => {
-                entered.resolve();
-                await gate.promise;
-            };
-            if (stage === "available") {
-                recorder.available = async () => {
-                    await wait();
-                    return { ok: true };
-                };
+        // The two limits end when the test says so. By the clock, a slow Mac reached one of them before the stage.
+        const TURN_MS = 60_001;
+        const STARTUP_MS = 60_002;
+        const limits = new Map<number, () => void>();
+        const startTimer = globalThis.setTimeout;
+        const timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+            run: (...args: unknown[]) => void,
+            ms?: number,
+            ...args: unknown[]
+        ) => {
+            if (ms === TURN_MS || ms === STARTUP_MS) {
+                limits.set(ms, run);
             }
-            if (stage === "displays") {
-                const displays = await recorder.displays();
-                recorder.displays = async () => {
-                    await wait();
-                    return displays;
+
+            return startTimer(run, ms, ...args);
+        }) as typeof setTimeout);
+
+        try {
+            for (const stage of ["create", "available", "displays"]) {
+                limits.clear();
+                const gate = Promise.withResolvers<void>();
+                const entered = Promise.withResolvers<void>();
+                const recorder = new ControlledRecorder();
+                const wait = async () => {
+                    entered.resolve();
+                    await gate.promise;
                 };
-            }
-            const engine = new ReplEngine({
-                toolsets: ["recorder"],
-                // The startup budget is what this test expires; the preload gets room, since loading the toolset
-                // took over 1 s at load 99 (2026-11-05) and failed the test for the wrong reason.
-                preloadTimeoutMs: 30_000,
-                recordingStartupTimeoutMs: 1_000,
-                recorder: {
-                    create: async () => {
-                        if (stage === "create") {
-                            await wait();
-                        }
-                        return recorder;
+                if (stage === "available") {
+                    recorder.available = async () => {
+                        await wait();
+                        return { ok: true };
+                    };
+                }
+                if (stage === "displays") {
+                    const displays = await recorder.displays();
+                    recorder.displays = async () => {
+                        await wait();
+                        return displays;
+                    };
+                }
+                const engine = new ReplEngine({
+                    toolsets: ["recorder"],
+                    preloadTimeoutMs: 30_000,
+                    recordingStartupTimeoutMs: STARTUP_MS,
+                    recorder: {
+                        create: async () => {
+                            if (stage === "create") {
+                                await wait();
+                            }
+                            return recorder;
+                        },
                     },
-                },
-            });
-            try {
-                expect((await engine.run("true")).ok).toBe(true);
-                const turn = engine.run("await recorder.start()", 100);
-                await withTimeout(entered.promise, 2_000);
-                expect((await turn).ok).toBe(false);
-                await withTimeout(engine.reset(), 2_000);
-                gate.resolve();
-                await Bun.sleep(100);
-                expect(recorder.requests).toHaveLength(0);
-            } finally {
-                gate.resolve();
-                await engine.shutdown();
+                });
+                try {
+                    expect((await engine.run("true")).ok).toBe(true);
+                    const turn = engine.run("await recorder.start()", TURN_MS);
+                    await entered.promise;
+                    limits.get(TURN_MS)?.();
+                    expect((await turn).ok).toBe(false);
+                    // The reset waits for the start, and only the start's own limit ends it.
+                    const reset = engine.reset();
+                    expect(limits.has(STARTUP_MS)).toBe(true);
+                    limits.get(STARTUP_MS)?.();
+                    await reset;
+                    gate.resolve();
+                    await Bun.sleep(100);
+                    expect(recorder.requests).toHaveLength(0);
+                } finally {
+                    gate.resolve();
+                    await engine.shutdown();
+                }
             }
+        } finally {
+            timers.mockRestore();
         }
         // Three REPL engines start one after another; inside the full parallel suite on a busy Mac (2026-11-05) the
         // test ran past 10 s while it passes alone, so the ceiling leaves room for slow starts.
@@ -3707,7 +3757,7 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         const { meetings } = (await new MeetingsToolset().bootstrap()) as {
             meetings: {
                 recordStart: (input: { audio: string }) => Promise<unknown>;
-                autostart: () => ReturnType<typeof recordingAutostart>;
+                autostart: (mode?: "off", source?: "recorder") => ReturnType<typeof recordingAutostart>;
             };
         };
         const home = mkdtempSync(join(tmpdir(), "repl-meeting-failure-"));
@@ -3729,6 +3779,12 @@ describe("live recording settings from the movies and meetings toolsets", () => 
 
                 const status = await meetings.autostart();
                 expect(typeof status.enabled).toBe("boolean");
+                await new MeetingsConfigStore().setAutoRecord(true);
+                await new MeetingsConfigStore().setAutoRecord(true, "recorder");
+                expect((await meetings.autostart("off", "recorder")).sources).toMatchObject([
+                    { id: "wisprflow", enabled: true },
+                    { id: "recorder", enabled: false },
+                ]);
                 expect(status.lastFailure).toMatchObject({
                     meeting: "Atlas review",
                     problem: "Microphone permission denied",

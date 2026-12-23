@@ -1,5 +1,6 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { concurrentMap } from "@genesiscz/utils/async";
 import { toFloat32AudioWindow } from "@genesiscz/utils/audio/converter";
 import { isInsideDir } from "@genesiscz/utils/fs/canonical";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
@@ -16,7 +17,24 @@ import { channelForSeat } from "./engine/signal/channel";
 import { type PieceClockMap, type TranscriptSpan, transcriptToSamples } from "./engine/signal/clock";
 import { type PhysicalSpan, VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import type { OpenedMeeting } from "./opened-meeting";
-import { ALIGN_MATCH_SEC, ALIGN_SEARCH_SEC, alignPiece, alignReferenceFromSec } from "./sound-align";
+import {
+    ALIGN_MATCH_SEC,
+    ALIGN_SEARCH_SEC,
+    alignPiece,
+    alignReferenceFromSec,
+    joinShapes,
+    SHAPE_STEP_SEC,
+    type SoundShape,
+    soundShape,
+} from "./sound-align";
+import {
+    type ClockCorrections,
+    hasClockStep,
+    measuredCorrection,
+    readSoundClock,
+    type SoundClock,
+} from "./sound-clock";
+import { type ClockSteps, findClockSteps, type StampedPiece } from "./sound-steps";
 import { present, recordSourceAudio } from "./source-audio";
 import { isMeetingSourceId } from "./sources";
 
@@ -30,9 +48,6 @@ const { log } = logger.scoped("meetings-sound");
 
 export const AUDIO_FOLDER = "audio";
 export const AUDIO_INDEX = "audio.jsonl";
-/** The measured clock of the recorder tracks, beside the other derived evidence of the meeting. */
-export const SOUND_CLOCK_FILE = join("evidence", "sound-clock.json");
-
 const SOURCE_TRACK_KINDS = ["source-mic", "source-call"] as const;
 export const TRACK_KINDS = [...SOURCE_TRACK_KINDS, "mic-raw", "system"] as const;
 export type TrackKind = (typeof TRACK_KINDS)[number];
@@ -130,6 +145,24 @@ export interface SoundPiece {
     durationSec: number;
     /** Seconds of the file (from its second 0) with no real sound: the microphone was muted or the writer lost it. */
     unheard?: ReadonlyArray<readonly [number, number]>;
+    /**
+     * Only on a recording whose clock has a step (`SoundClock.later` with `lostFrom`): the seconds of the file that
+     * `zeroSec` holds for. A file that a step cuts is a piece on each side, and what lies between is on none.
+     */
+    stretch?: {
+        fromSec: number;
+        toSec: number;
+        /** Second 0 on the clock before the first step: two files of ours that were recorded together stay together. */
+        recordedZeroSec: number;
+    };
+}
+
+/** Where a piece lies on the transcript clock. */
+export function pieceSpan(piece: SoundPiece): { fromSec: number; toSec: number } {
+    return {
+        fromSec: piece.zeroSec + (piece.stretch?.fromSec ?? 0),
+        toSec: piece.zeroSec + (piece.stretch?.toSec ?? piece.durationSec),
+    };
 }
 
 export interface SoundTrack {
@@ -203,37 +236,6 @@ export const PREFERENCE: Record<SoundPurpose, Record<Seat, readonly TrackKind[]>
     voice: { mic: ["mic-raw", "source-mic"], call: ["source-call", "system"] },
 };
 
-/** The measured clock of the recorder tracks: per recorder source, the shift from the stamp to the source's clock. */
-export const soundClockSchema = z.object({
-    version: z.literal(1),
-    sources: z.partialRecord(
-        z.enum(AUDIO_SOURCES),
-        z.object({
-            /** Seconds to add to a piece's stamped second 0. */
-            correctionSec: z.number(),
-            /** Pieces measured, and how many of them had a clear peak. */
-            pieces: z.number(),
-            clear: z.number(),
-        })
-    ),
-    /**
-     * A joined record's later recordings, each measured on its own before the join (`meetings join`): a recorder piece
-     * whose second 0 is at or after `from` (wall time) takes the corrections of the last entry it reaches.
-     */
-    later: z
-        .array(
-            z.object({
-                from: z.string(),
-                sources: z.partialRecord(
-                    z.enum(AUDIO_SOURCES),
-                    z.object({ correctionSec: z.number(), pieces: z.number(), clear: z.number() })
-                ),
-            })
-        )
-        .optional(),
-});
-export type SoundClock = z.infer<typeof soundClockSchema>;
-
 export interface SoundInputs {
     /** The meeting folder (the `audio.jsonl` rows name files relative to it). */
     folder: string;
@@ -262,48 +264,87 @@ function sourceChannels(layout: ChannelLayout): Record<Seat, 0 | 1> {
     return layout === "right-mic" ? { mic: 1, call: 0 } : { mic: 0, call: 1 };
 }
 
-/** The measured correction of one recorder piece: its recording's entry of the clock, undefined when not measured. */
-function correctionOf(clock: SoundClock | undefined, row: AudioRow): number | undefined {
+/** A part of a recorder piece that one correction holds for, in the seconds of the file. */
+interface PiecePart {
+    row: AudioRow;
+    correctionSec: number | undefined;
+    fromSec: number;
+    toSec: number;
+}
+
+/**
+ * The parts of a recorder piece by the measured clock: the whole piece with its recording's correction (undefined when
+ * not measured), or what the steps of the clock leave of it.
+ */
+function partsOf(clock: SoundClock | undefined, row: AudioRow): PiecePart[] {
     const zeroMs = audioRowZeroMs(row);
-    const recording = (clock?.later ?? [])
-        .filter((entry) => Date.parse(entry.from) <= zeroMs)
-        .sort((a, b) => Date.parse(a.from) - Date.parse(b.from))
-        .at(-1);
-    const measured = (recording ?? clock)?.sources[row.source];
-    return measured && measured.clear > 0 ? measured.correctionSec : undefined;
+    const durationSec = row.durationMs / 1000;
+    const later = (clock?.later ?? []).toSorted((a, b) => Date.parse(a.from) - Date.parse(b.from));
+    const correctionIn = (stretch: { sources: ClockCorrections } | undefined) =>
+        stretch && measuredCorrection(stretch, row.source);
+    const parts: PiecePart[] = [];
+    let current: { sources: ClockCorrections } | undefined =
+        later.filter((entry) => Date.parse(entry.from) <= zeroMs).at(-1) ?? clock;
+    let fromSec = 0;
+
+    for (const entry of later) {
+        const resumesSec = (Date.parse(entry.from) - zeroMs) / 1000;
+
+        if (entry.lostFrom === undefined || resumesSec <= 0) {
+            continue;
+        }
+
+        const lostSec = Math.min(durationSec, Math.max(fromSec, (Date.parse(entry.lostFrom) - zeroMs) / 1000));
+
+        if (lostSec > fromSec) {
+            parts.push({ row, correctionSec: correctionIn(current), fromSec, toSec: lostSec });
+        }
+
+        if (resumesSec >= durationSec) {
+            return parts;
+        }
+
+        fromSec = resumesSec;
+        current = entry;
+    }
+
+    return [...parts, { row, correctionSec: correctionIn(current), fromSec, toSec: durationSec }];
 }
 
 function recorderTrackRows(inputs: Pick<SoundInputs, "rows" | "clock">) {
     return AUDIO_SOURCES.flatMap((source) => {
-        const rows = inputs.rows
-            .filter((row) => row.source === source)
-            .map((row) => ({ row, correctionSec: correctionOf(inputs.clock, row) }));
+        const rows = inputs.rows.filter((row) => row.source === source);
 
         if (rows.length === 0) {
             return [];
         }
 
-        const clock: SoundTrack["clock"] = rows.every((one) => one.correctionSec !== undefined) ? "measured" : "stamp";
-        return [{ kind: RECORDER_KIND[source], source, rows, clock }];
+        const parts = rows.flatMap((row) => partsOf(inputs.clock, row));
+        const clock: SoundTrack["clock"] = parts.every((one) => one.correctionSec !== undefined) ? "measured" : "stamp";
+        return [{ kind: RECORDER_KIND[source], source, parts, clock }];
     });
 }
 
 /** The recorder tracks per source, each piece on the transcript clock, corrected when its source was measured. */
 function recorderTracks(inputs: SoundInputs): SoundTrack[] {
-    return recorderTrackRows(inputs).map(({ kind, source, rows, clock }) => {
-        const pieces = rows
-            .map(({ row, correctionSec }): SoundPiece => {
+    const stepped = hasClockStep(inputs.clock);
+    return recorderTrackRows(inputs).map(({ kind, source, parts, clock }) => {
+        const pieces = parts
+            .map(({ row, correctionSec, fromSec, toSec }): SoundPiece => {
                 const unheard = [...row.mutedSpans, ...(row.lostSpans ?? [])].map(
                     ([fromMs, toMs]) => [fromMs / 1000, toMs / 1000] as const
                 );
+                const stampSec = (audioRowZeroMs(row) - inputs.timelineZeroMs) / 1000;
+                const recordedZeroSec = stampSec + (inputs.clock?.sources[source]?.correctionSec ?? 0);
                 return {
                     path: join(inputs.folder, row.file),
-                    zeroSec: (audioRowZeroMs(row) - inputs.timelineZeroMs) / 1000 + (correctionSec ?? 0),
+                    zeroSec: stampSec + (correctionSec ?? 0),
                     durationSec: row.durationMs / 1000,
                     ...(unheard.length > 0 ? { unheard } : {}),
+                    ...(stepped ? { stretch: { fromSec, toSec, recordedZeroSec } } : {}),
                 };
             })
-            .sort((a, b) => a.zeroSec - b.zeroSec);
+            .sort((a, b) => pieceSpan(a).fromSec - pieceSpan(b).fromSec);
         return {
             kind,
             seat: SEAT_OF[kind],
@@ -402,8 +443,8 @@ function sliceTracks(options: {
 
         // A muted or lost span is silence in the file: neither listening nor a voice sample may take it.
         const covers = (one: SoundPiece) =>
-            one.zeroSec <= request.fromSec &&
-            request.toSec <= one.zeroSec + one.durationSec &&
+            pieceSpan(one).fromSec <= request.fromSec &&
+            request.toSec <= pieceSpan(one).toSec &&
             !one.unheard?.some(
                 ([fromSec, toSec]) => request.fromSec - one.zeroSec < toSec && request.toSec - one.zeroSec > fromSec
             );
@@ -440,9 +481,9 @@ export function soundRun(track: SoundTrack, span: { fromSec: number; toSec?: num
     let playedToSec = span.fromSec;
 
     for (const piece of track.pieces) {
-        const endSec = piece.zeroSec + piece.durationSec;
+        const { fromSec: startSec, toSec: endSec } = pieceSpan(piece);
 
-        if (span.toSec !== undefined && piece.zeroSec >= span.toSec) {
+        if (span.toSec !== undefined && startSec >= span.toSec) {
             break;
         }
 
@@ -454,9 +495,11 @@ export function soundRun(track: SoundTrack, span: { fromSec: number; toSec?: num
             track: track.kind,
             path: piece.path,
             ...(piece.channel !== undefined ? { channel: piece.channel } : {}),
-            fileFromSec: Math.max(playedToSec, piece.zeroSec) - piece.zeroSec,
-            fileToSec:
-                span.toSec === undefined ? piece.durationSec : Math.min(piece.durationSec, span.toSec - piece.zeroSec),
+            fileFromSec: Math.max(playedToSec, startSec) - piece.zeroSec,
+            fileToSec: Math.min(
+                piece.stretch?.toSec ?? piece.durationSec,
+                (span.toSec ?? Number.POSITIVE_INFINITY) - piece.zeroSec
+            ),
             clock: track.clock,
         });
         playedToSec = endSec;
@@ -479,39 +522,17 @@ export function soundRunOf(
     return track ? soundRun(track, span) : [];
 }
 
-export function readSoundClock(folder: string): SoundClock | undefined {
-    const path = join(folder, SOUND_CLOCK_FILE);
-
-    if (!existsSync(path)) {
-        return undefined;
-    }
-
-    try {
-        const parsed = soundClockSchema.safeParse(SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }));
-        return parsed.success ? parsed.data : undefined;
-    } catch (err) {
-        log.warn({ err, path }, "the measured sound clock could not be read; the stamps are used");
-        return undefined;
-    }
-}
-
-export function saveSoundClock(folder: string, clock: SoundClock): void {
-    const path = join(folder, SOUND_CLOCK_FILE);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${SafeJSON.stringify(clock, null, 2)}\n`);
-}
-
 /** The transcript timeline: the source's when the record has one and it answers, else the stored clock. */
 async function soundTimeline(opened: OpenedMeeting): Promise<CallTimeline> {
     if (!opened.sourceRef) {
-        return CallTimeline.stored(opened.record);
+        return CallTimeline.stored(opened.record, opened.store);
     }
 
     try {
         return await opened.timeline();
     } catch (err) {
         log.warn({ err, meeting: opened.record.id }, "the source's clock is unavailable; the stored clock is used");
-        return CallTimeline.stored(opened.record);
+        return CallTimeline.stored(opened.record, opened.store);
     }
 }
 
@@ -627,9 +648,155 @@ export interface PieceClock {
 /** Decoded at this rate: the envelope needs no more. */
 const ALIGN_RATE = 16_000;
 
+/** The longest window that one decode gives. */
+const WINDOW_SEC = 60;
+const DECODERS = 4;
+
+/** What the steps of a clock are measured on: our tracks in windows, each on the clock of its stamps. */
+function stampedPieces(inputs: SoundInputs): StampedPiece[] {
+    return inputs.rows.flatMap((row) => {
+        const stampSec = (audioRowZeroMs(row) - inputs.timelineZeroMs) / 1000;
+        const durationSec = row.durationMs / 1000;
+        return Array.from({ length: Math.ceil(durationSec / WINDOW_SEC) }, (_, index) => {
+            const fromSec = index * WINDOW_SEC;
+            return {
+                source: row.source,
+                file: row.file,
+                fromSec,
+                stampSec: stampSec + fromSec,
+                durationSec: Math.min(WINDOW_SEC, durationSec - fromSec),
+            };
+        });
+    });
+}
+
+/** Where the sound itself puts our tracks (`findClockSteps`); undefined when no minute of them has a clear place. */
+async function comparedClock(options: {
+    inputs: SoundInputs;
+    source: NonNullable<SoundInputs["source"]>;
+    signal?: AbortSignal;
+}): Promise<ClockSteps | undefined> {
+    const { inputs, source, signal } = options;
+    const channels = sourceChannels(source.layout);
+    const shapes = new Map<string, Promise<SoundShape | undefined>>();
+    const decode = (path: string, window: { fromSec: number; toSec: number; channel?: 0 | 1 }) => {
+        const key = SafeJSON.stringify([path, window]);
+        const shape =
+            shapes.get(key) ??
+            toFloat32AudioWindow(path, { ...window, signal }).then(
+                (samples) => soundShape(samples, ALIGN_RATE),
+                (err: unknown) => {
+                    signal?.throwIfAborted();
+                    log.warn(
+                        { err, path, ...window },
+                        "a minute of sound does not decode; the clock is measured without it"
+                    );
+                    return undefined;
+                }
+            );
+        shapes.set(key, shape);
+        return shape;
+    };
+    return findClockSteps({
+        pieces: stampedPieces(inputs),
+        sourceEndSec: source.durationSec,
+        shapeOf: ({ file, fromSec, durationSec }) =>
+            decode(join(inputs.folder, file), { fromSec, toSec: fromSec + durationSec }),
+        referenceOf: async (recorderSource, fromStep, toStep) => {
+            const windowSteps = Math.round(WINDOW_SEC / SHAPE_STEP_SEC);
+            const first = Math.max(0, Math.floor(fromStep / windowSteps));
+            const last = Math.floor(Math.min(toStep, source.durationSec / SHAPE_STEP_SEC) / windowSteps);
+            const windows = Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => first + index);
+            const parts = await concurrentMap({
+                items: windows,
+                concurrency: DECODERS,
+                fn: (window) =>
+                    decode(source.path, {
+                        fromSec: window * WINDOW_SEC,
+                        toSec: (window + 1) * WINDOW_SEC,
+                        channel: channels[SEAT_OF[RECORDER_KIND[recorderSource]]],
+                    }),
+            });
+            return joinShapes({
+                parts: windows.map((window) => parts.get(window)),
+                fromStep: fromStep - first * windowSteps,
+                steps: toStep - fromStep,
+                windowSteps,
+            });
+        },
+    });
+}
+
+/** Two places of a track nearer than this are the same one: a clock that was measured before keeps its number. */
+export const SAME_PLACE_SEC = 0.1;
+
 /**
- * Measures up to `maxPieces` recorder pieces per source (spread over the meeting) against the source channel of the
- * same seat. Reads only; `saveSoundClock` keeps the result. Undefined without source sound or ffmpeg.
+ * The corrections by the loudness of a few pieces, moved to where the comparison of the whole sound is sure of another
+ * place. A track that it finds nowhere stays.
+ */
+function comparedCorrections(loudness: ClockCorrections, compared: ClockCorrections): ClockCorrections {
+    return Object.fromEntries(
+        AUDIO_SOURCES.flatMap((source) => {
+            const found = compared[source];
+            const known = loudness[source];
+            const same =
+                known &&
+                known.clear > 0 &&
+                found &&
+                Math.abs(known.correctionSec - found.correctionSec) <= SAME_PLACE_SEC;
+            const kept = found && !same ? found : known;
+            return kept ? [[source, kept]] : [];
+        })
+    );
+}
+
+function steppedClock({ first, steps }: ClockSteps, timelineZeroMs: number): SoundClock {
+    const wallTime = (sec: number) => new Date(Math.round(timelineZeroMs + sec * 1000)).toISOString();
+    return {
+        version: 1,
+        sources: first,
+        later: steps.map(({ lostFromSec, fromSec, sources }) => ({
+            from: wallTime(fromSec),
+            lostFrom: wallTime(lostFromSec),
+            sources,
+        })),
+    };
+}
+
+/** The recordings of a joined meeting, each with its own tracks, sound and start; undefined for a single recording. */
+function joinedRecordings(inputs: SoundInputs): Array<{ from?: string; inputs: SoundInputs }> | undefined {
+    const { source, clock, rows, timelineZeroMs, ...rest } = inputs;
+    const starts = (clock?.later ?? [])
+        .filter((entry) => entry.lostFrom === undefined)
+        .toSorted((a, b) => Date.parse(a.from) - Date.parse(b.from));
+
+    if (!source?.pieces || starts.length === 0 || source.pieces.length !== starts.length + 1) {
+        return undefined;
+    }
+
+    const { pieces, ...whole } = source;
+    return pieces.map(({ path, zeroSec, durationSec, layout }, index) => {
+        const from = starts[index - 1]?.from;
+        const fromMs = from ? Date.parse(from) : Number.NEGATIVE_INFINITY;
+        const toMs = Date.parse(starts[index]?.from ?? "") || Number.POSITIVE_INFINITY;
+        return {
+            ...(from ? { from } : {}),
+            inputs: {
+                ...rest,
+                timelineZeroMs: timelineZeroMs + zeroSec * 1000,
+                rows: rows.filter((row) => fromMs <= audioRowZeroMs(row) && audioRowZeroMs(row) < toMs),
+                source: { ...whole, path, durationSec, ...(layout && layout !== "unknown" ? { layout } : {}) },
+            },
+        };
+    });
+}
+
+/**
+ * Measures where our tracks lie against the source channel of the same seat: up to `maxPieces` pieces per source by
+ * their loudness, then the whole recording by its sound (`findClockSteps`), which wins where the two disagree. Where
+ * the clock jumps inside the recording, the clock holds a correction for each side of the step (`later` with
+ * `lostFrom`). Each recording of a joined meeting is measured by itself. Reads only; `saveSoundClock` keeps the
+ * result. Undefined without source sound or ffmpeg.
  */
 export async function measureSoundClock(
     inputs: SoundInputs,
@@ -639,6 +806,31 @@ export async function measureSoundClock(
 
     if (!source) {
         return undefined;
+    }
+
+    const recordings = joinedRecordings(inputs);
+
+    if (recordings) {
+        const pieces: PieceClock[] = [];
+        const clocks: Array<{ from?: string; clock: SoundClock }> = [];
+
+        for (const { from, inputs: own } of recordings) {
+            const one = await measureSoundClock(own, options);
+            pieces.push(...(one?.pieces ?? []));
+            clocks.push({ ...(from ? { from } : {}), clock: one?.clock ?? { version: 1, sources: {} } });
+        }
+
+        return {
+            clock: {
+                version: 1,
+                sources: clocks[0]!.clock.sources,
+                later: clocks.flatMap(({ from, clock }) => [
+                    ...(from ? [{ from, sources: clock.sources }] : []),
+                    ...(clock.later ?? []),
+                ]),
+            },
+            pieces,
+        };
     }
 
     const channels = sourceChannels(source.layout);
@@ -699,7 +891,20 @@ export async function measureSoundClock(
         }
     }
 
-    return { clock, pieces: measured };
+    const compared = Number.isFinite(source.durationSec)
+        ? await comparedClock({ inputs, source, ...(options.signal ? { signal: options.signal } : {}) })
+        : undefined;
+
+    if (compared?.steps.length) {
+        const stepped = steppedClock(compared, inputs.timelineZeroMs);
+        log.info({ folder: inputs.folder, later: stepped.later }, "the source closed a hole in its recording");
+        return { clock: stepped, pieces: measured };
+    }
+
+    return {
+        clock: { ...clock, sources: comparedCorrections(clock.sources, compared?.first ?? {}) },
+        pieces: measured,
+    };
 }
 
 export interface MeetingPcmDecoder {

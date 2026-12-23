@@ -26,6 +26,7 @@ import { OpenedMeeting, onFileClock, onRecordClock } from "./opened-meeting";
 import { partNoteOf, questionSpan, range, type Span, speakerPart } from "./played-part";
 import { PAST_END_GRACE_SEC } from "./players";
 import { askedSpotSec, questionIdOf, questionOccurrence } from "./questions";
+import { LineClock } from "./sound-clock";
 import { resolveToneSound, sineToneSound, type ToneSound } from "./tone-sound";
 import { correctedTranscriptRead, timedTranscriptView } from "./window-reads";
 import { meetingWordTimingCache } from "./word-timings";
@@ -910,6 +911,7 @@ export async function momentFrames(
             windowSec: 0,
             ...(wanted.length > 0 ? { blocks: true as const } : {}),
         });
+        const clock = LineClock.of(folder, screen.zeroMs);
         const frames: MomentFrame[] = screen.displays.flatMap((display) => {
             const frame = display.frames.at(-1);
             return frame
@@ -918,7 +920,7 @@ export async function momentFrames(
                           file: frame.file,
                           path: join(folder, frame.file),
                           at: frame.at,
-                          meetingSec: Math.round((Date.parse(frame.at) - screen.zeroMs) / 100) / 10,
+                          meetingSec: Math.round(clock.secAt(Date.parse(frame.at)) * 10) / 10,
                           ...(frame.displayId === undefined ? {} : { displayId: frame.displayId }),
                       },
                   ]

@@ -4,7 +4,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { clearOwnBackground } from "@genesiscz/utils/process/priority";
 import { errorText } from "../shared";
-import { type GuessEvent, runGuess, WINDOW_OPEN } from "./guess";
+import { type GuessEvent, runGuess } from "./guess";
 import { type EngineJobTrigger, engineJobSchema } from "./job";
 
 const { log } = logger.scoped("meetings-engine-jobs");
@@ -20,7 +20,7 @@ const NICE = 10;
  * One engine run in its own process (started by `execute.ts`). Events go out as JSON lines. The owner holds stdin
  * open: its end is the stop, so a run never outlives a service that crashed.
  */
-async function main(meeting: string, trigger: EngineJobTrigger, windowOpen: boolean): Promise<number> {
+async function main(meeting: string, trigger: EngineJobTrigger): Promise<number> {
     const stop = new AbortController();
     void (async () => {
         for await (const _chunk of Bun.stdin.stream()) {
@@ -42,7 +42,6 @@ async function main(meeting: string, trigger: EngineJobTrigger, windowOpen: bool
                 store: new MeetingStore(),
                 meeting,
                 trigger,
-                windowOpen,
                 signal: stop.signal,
                 tell,
             }),
@@ -56,7 +55,7 @@ async function main(meeting: string, trigger: EngineJobTrigger, windowOpen: bool
 }
 
 if (import.meta.main) {
-    const [, , meeting = "", trigger, open] = process.argv;
-    const code = await main(meeting, engineJobSchema.shape.trigger.parse(trigger), open === WINDOW_OPEN);
+    const [, , meeting = "", trigger] = process.argv;
+    const code = await main(meeting, engineJobSchema.shape.trigger.parse(trigger));
     process.exit(code);
 }

@@ -65,10 +65,14 @@ import {
     toneSoundSchema,
 } from "../moment-schema";
 import type { MeetingsOverview } from "../overview";
+import { marksCheckParamsSchema, marksCheckReportSchema } from "../own-recording/marks-check-schema";
+import { ownWordsMadeSchema, ownWordsParamsSchema, ownWordsPlanSchema } from "../own-recording/words-schema";
 import { reviewRowSchema, reviewRowsPatchSchema, reviewRowsSchema } from "../review-row-schema";
 import { meetingSearchParamsSchema, meetingSearchResultSchema } from "../search-schema";
+import { LEAST_ID_LENGTH, unknownVoicesSchema } from "../shared-voices/report-schema";
 import { TRACK_KINDS } from "../sound";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
+import { meetingSourcesReportSchema } from "../source-report-schema";
 import { summaryMadeSchema, summaryPreviewSchema, summaryReadSchema } from "../summary-schema";
 import { thresholdsResultSchema, thresholdValuesSchema } from "../threshold-schema";
 import { learntVoiceSchema } from "../voice-quality";
@@ -258,6 +262,46 @@ export const meetingSummaryMake = defineMethod({
     result: summaryMadeSchema,
     resultName: "{ made: true, summary } | { made: false, code, text, call? }",
     doc: "Send the meeting's transcript to the model that the meetings model settings allow, and save its summary. Call it only when the user asked for a summary. Without replace: true a saved summary stays and nothing is sent. A refusal is a value with its code. CLI twin: meetings summary --make.",
+    effect: "destructive",
+    mcp: { openWorld: true },
+});
+
+export const meetingSourcesRead = defineMethod({
+    name: "meeting.sources",
+    params: z.object({ meeting: meetingRef }).strict(),
+    result: meetingSourcesReportSchema,
+    resultName:
+        "{ meeting, lengthSec, sources: { id, label, ownsWords, facts: { fact, label, state, coveredSec?, count?, text }[] }[], incomplete, marks?, summary }",
+    doc: "What each source of a meeting gave: which one gave the words (ownsWords), and per fact (words, channels, speaking, participants, sound) how much of the meeting it covers, or why it covers nothing. incomplete names the facts that all sources together do not cover. marks says whether the speaker marks of our own recorder can be believed. It measures nothing and writes nothing. CLI twin: meetings sources.",
+    effect: "read",
+});
+
+export const meetingsSourcesCheck = defineMethod({
+    name: "meetings.sources.check",
+    params: marksCheckParamsSchema,
+    result: marksCheckReportSchema,
+    resultName:
+        "{ since?, summary: { recordings, verdicts, apps, failedReads, shapes, text }, checks: { meeting, start, verdict, text, problems: { code, text }[], platform?, app?, numbers?, compared, reader?, failures, shape?, saved? }[] }",
+    doc: "Whether the marks that our own recorder read from the call windows (who speaks, who is muted) can be believed, for one meeting or for every recording since a day. verdict: works, gaps, silent (nobody was ever marked), unread (a call whose window gave nothing) or no-call. numbers compares the marks with the sound, compared with every other source; failures and reader say why ax-tool gave nothing; shape.path is the file with masked trees of the window, to repair a parser from. It opens no window and writes nothing. CLI twin: meetings sources check.",
+    effect: "read",
+});
+
+export const meetingTranscribePreview = defineMethod({
+    name: "meeting.transcribe.preview",
+    params: ownWordsParamsSchema,
+    result: ownWordsPlanSchema,
+    resultName:
+        "{ meeting, title, provider, model, remote, language, seconds, speechMeasured, usd, use, replaces?, refusal? }",
+    doc: "What writing our own recorder's sound down would do: the model, the seconds of sound, the price (0 for a local model, null when unknown), whether the words become the lines (use: lines) or are only kept for comparison because another source owns the lines, what they replace, and why nothing would run. It runs no model and writes nothing. CLI twin: meetings transcribe --dry-run.",
+    effect: "read",
+});
+
+export const meetingTranscribeMake = defineMethod({
+    name: "meeting.transcribe",
+    params: ownWordsParamsSchema,
+    result: ownWordsMadeSchema,
+    resultName: "{ meeting, use, lines, model, readSec }",
+    doc: "Write our own recorder's sound down with the local model: a recording without another source gets its transcript, and then the engine's job. It takes minutes. A run that stopped goes on where it was. Name a provider that is not local only when the user asked for it: the sound goes to a server and can cost money. Lines with answers on them are never replaced. CLI twin: meetings transcribe.",
     effect: "destructive",
     mcp: { openWorld: true },
 });
@@ -1851,6 +1895,26 @@ export const voicesList = defineMethod({
     doc: "Read project voice samples, their meeting, seat, track, transcript times and words. An attended person without a sample has an empty samples array. mergeHints names two listed owners the people list joins by name while their samples stay apart, with the merge command that joins them. soundsLike and otherLine mark a sample that supports no name; nearHeard counts the samples a person played that decided it. Saves nothing.",
     effect: "read",
 });
+export const voicesUnknown = defineMethod({
+    name: "voices.unknown",
+    params: z.object({ meeting: meetingRef.optional() }).strict(),
+    result: unknownVoicesSchema,
+    doc: "List the unknown people who speak in several meetings: in each meeting the voice's id, what its lines show, how long it speaks and whether its question asks here or waits for another meeting. meeting: only the people of that one. alone counts the unknown voices of one meeting. Saves nothing.",
+    effect: "read",
+});
+export const voicesApart = defineMethod({
+    name: "voices.apart",
+    params: z
+        .object({
+            voice: z.string().min(LEAST_ID_LENGTH),
+            from: z.array(z.string().min(LEAST_ID_LENGTH)).min(1).optional(),
+            undo: z.boolean().optional(),
+        })
+        .strict(),
+    result: z.object({ voice: z.string(), from: z.array(z.string()), changed: z.number().int() }),
+    doc: "Say that a voice of voices.unknown is not the same person as in the other meetings (from: only as in these voices). It is kept, and the voice asks for itself again. undo: true takes it back. changed counts the statements that this added or removed.",
+    effect: "reversible",
+});
 export const voicesPreview = defineMethod({
     name: "voices.preview",
     params: z.object({ meeting: meetingRef }).strict(),
@@ -1933,7 +1997,7 @@ export const voicesRemove = defineMethod({
     name: "voices.remove",
     params: voiceSelectionSchema.extend({ preview: z.boolean().optional(), planToken: z.string().optional() }).strict(),
     result: voiceRemovalSchema,
-    doc: "With preview, read which suggested lines lose a voice name without writing. Otherwise retire those suggestions across the project before removing the person's samples, or one numbered sample. Human-confirmed names remain.",
+    doc: "With preview, read which suggested lines rest on the samples without writing. Otherwise open those suggestions again (they stay as guesses until a run compares the voice) before removing the person's samples, or one numbered sample. Human-confirmed names remain.",
     effect: "reversible",
 });
 export const voicesSample = defineMethod({
@@ -1968,7 +2032,7 @@ const correctionResult = z.union([
         planToken: z.string(),
         ids: z.array(idSchema),
         affected: voiceAffectedSchema,
-        /** After an undo: the meetings whose retired voice suggestions the journal put back. */
+        /** After an undo: the meetings whose voice suggestions the journal put back as they were. */
         restored: z.array(z.string()).optional(),
     }),
     z.object({ status: z.enum(["stale", "refused"]), reason: z.string() }),
@@ -2245,6 +2309,8 @@ export const VOICES_METHODS = [
     voicesReject,
     voicesUndo,
     voicesRecheck,
+    voicesUnknown,
+    voicesApart,
     voicesRename,
     voicesQuality,
     voiceBackfill,
@@ -2281,9 +2347,9 @@ export const jobsLog = defineMethod({
 });
 export const jobsStart = defineMethod({
     name: "jobs.start",
-    params: z.object({ meeting: meetingRef }).strict(),
+    params: z.object({ meeting: meetingRef, onPower: z.boolean().optional() }).strict(),
     result: engineJobSchema,
-    doc: "Let the engine guess for a meeting: it adds suggested items and applies none. A meeting with an active job returns that job. It still waits for a running recording, never for power.",
+    doc: "Let the engine guess for a meeting: it adds suggested items and applies none. A meeting with an active job returns that job. It still waits for a running recording. onPower: for many meetings at once; the job runs only on power, after every other job. CLI: tools meetings jobs start <meeting> --on-power.",
     effect: "reversible",
 });
 export const jobsCancel = defineMethod({
@@ -2299,7 +2365,7 @@ export const jobsSettings = defineMethod({
     result: engineSettingsReportSchema,
     resultName:
         "{ project?, settings: { key, title, description, value?, from, unknown?, saved, fallback?, choices? }[] }",
-    doc: "What the engine does after a recording and on battery: each setting's words, the value that runs, the level it came from, what each level saves and the values to pick from. A meeting shows its project's; neither shows the global level.",
+    doc: "What the engine does after a recording and on battery: each setting's words, the value that runs, the level it came from, what each level saves and the values to pick from. A meeting shows its project's; neither shows the global level. A project leaves out sources.recorder.words.afterRecording, which is one value for every meeting.",
     effect: "read",
 });
 export const jobsSet = defineMethod({
@@ -2314,7 +2380,7 @@ export const jobsSet = defineMethod({
         .strict(),
     result: engineSettingsReportSchema,
     resultName: "{ project?, settings }",
-    doc: "Save one setting on a project, or on the global level without one; clear removes it, so the next level applies. Waiting jobs follow it at once: off ends the ones a recording asked for.",
+    doc: "Save one setting on a project, or on the global level without one (sources.recorder.words.afterRecording has only that one); clear removes it, so the next level applies. Waiting jobs follow it at once: off ends the ones a recording asked for.",
     effect: "reversible",
 });
 export const JOBS_METHODS = [jobsList, jobsShow, jobsLog, jobsStart, jobsCancel, jobsSettings, jobsSet] as const;
@@ -2345,6 +2411,10 @@ export const meetingsApi = defineApi({
         meetingSeatsSuggest,
         meetingThresholdsPreview,
         transcript,
+        meetingSourcesRead,
+        meetingsSourcesCheck,
+        meetingTranscribePreview,
+        meetingTranscribeMake,
         wordTimingsGenerate,
         revisions,
         decisionPlan,

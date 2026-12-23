@@ -84,7 +84,7 @@ import { readRecorderState } from "./recorder-shared";
 import { localStamp } from "./shared";
 import { preservedSourceAudio, sourceAudioCandidate, syncSourceAudio } from "./source-audio";
 import { hasSourceCopy } from "./source-copy";
-import { meetingSource, recordingSource, sourceRefOf } from "./sources";
+import { inRecordFolder, meetingSource, recordingSource, sourceRefOf } from "./sources";
 
 const { log } = logger.scoped("meetings-join");
 
@@ -488,9 +488,9 @@ export async function joinMeetings(request: JoinRequest): Promise<JoinResult> {
     for (const record of records) {
         const ref = sourceRefOf(record);
 
-        if (ref && !preservedSourceAudio(record)) {
+        if (ref && !inRecordFolder(ref.sourceId) && !preservedSourceAudio(record)) {
             try {
-                const source = await meetingSource(ref.sourceId);
+                const source = await meetingSource(ref.sourceId, store);
                 const live = await source.liveRecording();
                 const path =
                     live?.sourceMeetingId === ref.sourceMeetingId
@@ -523,11 +523,11 @@ export async function joinMeetings(request: JoinRequest): Promise<JoinResult> {
     for (const record of records) {
         const ref = sourceRefOf(record);
 
-        if (ref && !preservedSourceAudio(record)) {
+        if (ref && !inRecordFolder(ref.sourceId) && !preservedSourceAudio(record)) {
             await syncSourceAudio({
                 store,
                 record,
-                source: await meetingSource(ref.sourceId),
+                source: await meetingSource(ref.sourceId, store),
                 sourceMeetingId: ref.sourceMeetingId,
             }).catch((error: unknown) =>
                 log.warn({ error, meeting: record.id }, "join: the source sound could not be kept")

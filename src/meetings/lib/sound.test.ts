@@ -20,6 +20,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import * as voice from "@genesiscz/utils/meetings/voice";
+import { changeVoiceLearning, sourceForVoicePrint, type VoicePrint } from "@genesiscz/utils/meetings/voice-library";
 import * as audioSession from "@genesiscz/utils/screen-recorder/audio-session";
 import type { AudioSource } from "@genesiscz/utils/screen-recorder/control";
 import { callRecorder } from "@genesiscz/utils/screen-recorder/live";
@@ -33,16 +34,25 @@ import {
     FrameRecorder,
 } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { CallTimeline } from "./call-timeline";
+import { captionSegments } from "./editor-project";
 import { channelForSeat, observeChannels } from "./engine/signal/channel";
 import { fitPieceClock, transcriptToSamples } from "./engine/signal/clock";
 import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import { MeetingRun } from "./meeting-run";
+import type { CallWindowPort } from "./own-recording/call-window";
+import { CallWindowReader } from "./own-recording/observe";
+import { appendCallReading, CALL_READINGS_FILE, readOwnReadings } from "./own-recording/readings";
 import { runRecorder } from "./recorder";
 import { meetingLiveId } from "./recorder-shared";
+import { meetingScreen, type OcrRow, readScreenRecord } from "./screen-boxes";
+import { writeScreenNote } from "./screen-note";
+import { alignScreenContext } from "./screen-timeline";
 import { showText } from "./show-text";
 import * as soundModule from "./sound";
 import {
     type AudioRow,
+    appendAudioRow,
     measureSoundClock,
     meetingSound,
     readAudioRows,
@@ -50,8 +60,11 @@ import {
     type SoundSlice,
     soundRun,
 } from "./sound";
-import { alignPiece, alignReferenceFromSec } from "./sound-align";
+import { alignPiece, alignReferenceFromSec, joinShapes, soundShape } from "./sound-align";
+import { LineClock, readSoundClock, type SoundClock, saveSoundClock } from "./sound-clock";
 import * as soundLoss from "./sound-loss";
+import { recheckSoundClocks } from "./sound-recheck";
+import { findClockSteps, type StampedPiece } from "./sound-steps";
 import {
     comparePcm,
     DECODE_RATE,
@@ -62,6 +75,7 @@ import {
     runFixtureFfmpeg,
     writePcm16,
 } from "./testing/signals";
+import { voiceSample } from "./voices";
 
 const display: DisplayInfo = {
     id: 1,
@@ -423,6 +437,59 @@ test("duplicate mute events keep the first boundary until unmuted", () => {
     expect(showText(record)).not.toContain("sound lost");
 });
 
+test("sound lost at a change of the microphone names its cause, and only a microphone that never came back ends the track", () => {
+    const zero = Date.parse("2026-11-03T12:00:00.000Z");
+    const lossOf = (changes: audioSession.AudioCaptureChange[]) => {
+        const folder = mkdtempSync(join(tmpdir(), "microphone-loss-"));
+        const files = new Set<string>();
+        for (const [source, start, durationMs] of [
+            ["mic", 0, 1000],
+            ["mic", 4000, 1000],
+            ["system", 0, 8000],
+        ] as const) {
+            const file = `audio/${source}-${start}.m4a`;
+            files.add(file);
+            soundModule.appendAudioRow(folder, {
+                file,
+                source,
+                at: new Date(zero + start).toISOString(),
+                durationMs,
+                mutedSpans: [],
+            });
+        }
+        soundLoss.markMeetingSoundLoss({
+            folder,
+            files,
+            changes,
+            spans: [],
+            stoppedMs: zero + 10_000,
+            sources: ["mic", "system"],
+        });
+        return readAudioRows(folder).map((row) => [row.lostSpans ?? [], row.lostSpanReasons ?? []]);
+    };
+    const reason = "Headphones went away";
+    const gone = { kind: "failure", source: "mic", reason } as const;
+
+    expect(
+        lossOf([
+            // The levels see the new device first, and do not know why.
+            { kind: "device", source: "mic", atMs: zero + 3900, untilMs: zero + 4100 },
+            { ...gone, atMs: zero + 1000 },
+            { kind: "device", source: "mic", atMs: zero + 1000, untilMs: zero + 4000, reason },
+        ])
+    ).toEqual([
+        [[[1000, 4000]], [reason]],
+        [[], []],
+        [[], []],
+    ]);
+    // It went away for good while the call went on: the system track is whole.
+    expect(lossOf([{ ...gone, atMs: zero + 5000 }])).toEqual([
+        [[[1000, 4000]], ["screen piece restarted"]],
+        [[[1000, 6000]], [reason]],
+        [[], []],
+    ]);
+});
+
 test("a failed or cancelled salvage leaves its track in the piece folder for the next pass", async () => {
     const folder = mkdtempSync(join(tmpdir(), "salvage-row-fails-"));
     const piece = join(folder, ".piece");
@@ -550,6 +617,77 @@ describe("the recorder keeps the meeting's sound", () => {
             expect(rows[1]?.mic).toMatchObject({ sampled: false, dbfs: null });
         }
     );
+    test("the call window is read beside the recording, from its start to its stop", async () => {
+        const store = new MeetingStore(new Storage("meetings-call-window"));
+        const meeting = await store.create(
+            { title: "Orchard planning", start: new Date().toISOString(), createdBy: "record" },
+            { command: "test", change: "fixture" }
+        );
+        const liveDir = mkdtempSync(join(tmpdir(), "call-window-live-"));
+        let reader: CallWindowReader | undefined;
+        let closed = 0;
+        const port: CallWindowPort = {
+            inputs: async () => [{ pid: 8, appPid: 7, appBundleId: "com.microsoft.teams2" }],
+            tree: async () => ({
+                bundleId: "com.microsoft.teams2",
+                pid: 7,
+                complete: true,
+                windows: [
+                    {
+                        role: "AXWindow",
+                        children: [
+                            { role: "AXButton", id: "hangup-button" },
+                            { role: "AXMenuItem", label: "Bob Example, muted" },
+                        ],
+                    },
+                ],
+                windowIds: [1],
+                windowStates: ["visible"],
+                nodes: 3,
+                ms: 1,
+            }),
+            close: () => {
+                closed += 1;
+            },
+        };
+        class CallRecorder extends GrantRecorder {
+            override async capture(): Promise<CaptureResult> {
+                await reader?.tick();
+                await callRecorder({
+                    id: meetingLiveId(meeting.id),
+                    method: "stop",
+                    params: { wait: false },
+                    dir: liveDir,
+                });
+                return { startedAtMs: Date.now(), frames: [], endedEarly: "stopped" };
+            }
+        }
+        await runRecorder({
+            store,
+            meetingId: meeting.id,
+            display: "main",
+            capture: meetingsConfigSchema.parse({}).global.capture,
+            callWindow: (run) => {
+                reader = new CallWindowReader({ ...run, port, everyMs: 60_000, keepShape: true });
+                return reader;
+            },
+            deps: {
+                recorder: new CallRecorder(async () => undefined),
+                liveDir,
+                startOcr: () => {},
+                notify: async () => {},
+            },
+        });
+        const rows = readFileSync(join(store.folder(meeting.id), CALL_READINGS_FILE), "utf8")
+            .trim()
+            .split("\n");
+        expect(rows.map((row) => SafeJSON.parse(row, { strict: true }))).toMatchObject([
+            { platform: "teams", speaking: [], muted: ["Bob Example"], people: ["Bob Example"] },
+            // The stop ends the last row.
+            { platform: "teams", speaking: null, muted: null, people: null },
+        ]);
+        expect(closed).toBe(1);
+    });
     test("without a screen grant the native session keeps both sidecars and never opens a frame capture", async () => {
         const store = new MeetingStore(new Storage("meetings-sound-only"));
         const meeting = await store.create(
@@ -1104,9 +1242,12 @@ describe("alignPiece", () => {
                     { source: "system", file: quietRow.file, stampSec: 9.75, zeroSec: 9.75, clear: false },
                 ]);
                 const clock = measured!.clock;
-                expect(clock.sources).toEqual({
-                    mic: { correctionSec: 0.25, pieces: 1, clear: 1 },
-                    system: { correctionSec: 0, pieces: 1, clear: 0 },
+                expect(clock).toEqual({
+                    version: 1,
+                    sources: {
+                        mic: { correctionSec: 0.25, pieces: 1, clear: 1 },
+                        system: { correctionSec: 0, pieces: 1, clear: 0 },
+                    },
                 });
                 const request = { seat: "mic", fromSec: 10, toSec: 11, purpose: "voice" } as const;
                 const sound = meetingSound({ ...inputs, clock });
@@ -1146,6 +1287,664 @@ describe("alignPiece", () => {
         },
         20_000
     );
+});
+
+/** A sound of always the same loudness whose pitch jumps as speech does: only a comparison by bands can place it. */
+function evenVoice(seconds: number): Float32Array {
+    const pitches = [180, 320, 520, 820, 1250, 1850, 2600, 3400];
+    const samples = new Float32Array(seconds * DECODE_RATE);
+    let seed = 7;
+    let step = 0;
+
+    for (let index = 0, next = 0, phase = 0; index < samples.length; index++) {
+        if (index === next) {
+            seed = (seed * 16_807) % 2_147_483_647;
+            step = (2 * Math.PI * pitches[seed % pitches.length]!) / DECODE_RATE;
+            next += Math.round((0.08 + (seed % 400) / 1000) * DECODE_RATE);
+        }
+
+        phase += step;
+        samples[index] = Math.sin(phase) * 0.4;
+    }
+
+    return samples;
+}
+
+describe("a source that stopped and went on", () => {
+    const RATE = 8000;
+    const SECONDS = 420;
+
+    /** What both recorders could hear: noise whose loudness changes as speech does, the same on every run. */
+    function room(seed: number): Float32Array {
+        const samples = noise(SECONDS * RATE, seed);
+        let level = 0;
+
+        for (let index = 0, next = 0; index < samples.length; index++) {
+            if (index === next) {
+                seed = (seed * 16_807) % 2_147_483_647;
+                level = seed % 3 === 0 ? 0.01 : (seed % 100) / 100;
+                next += Math.round((0.08 + (seed % 400) / 1000) * RATE);
+            }
+
+            samples[index] = samples[index]! * level;
+        }
+
+        return samples;
+    }
+
+    const wall: Record<AudioSource, Float32Array> = { mic: room(7), system: room(11) };
+
+    /** The source's sound without the seconds from `stopSec` to `goSec`, and our pieces as they were recorded. */
+    async function steps(options: {
+        hole?: readonly [stopSec: number, goSec: number];
+        captures: ReadonlyArray<readonly [fromSec: number, toSec: number]>;
+        /** Our tracks hold nothing there. */
+        silent?: readonly [fromSec: number, toSec: number];
+        /** The stamps of a track are late by so many seconds. */
+        late?: Partial<Record<AudioSource, number>>;
+        /** This track of ours holds nothing at all. */
+        mute?: AudioSource;
+        /** Our microphone holds only these seconds. */
+        onlyMic?: readonly [fromSec: number, toSec: number];
+    }) {
+        const [stopSec, goSec] = options.hole ?? [SECONDS, SECONDS];
+        const pieces = options.captures.flatMap(([fromSec, toSec]) =>
+            (["mic", "system"] as const).flatMap((source) =>
+                Array.from({ length: Math.ceil((toSec - fromSec) / 60) }, (_, index): StampedPiece => {
+                    const stampSec = fromSec + index * 60;
+                    const durationSec = Math.min(60, toSec - stampSec);
+                    return { source, file: `${source}-${stampSec}`, fromSec: 0, stampSec, durationSec };
+                })
+            )
+        );
+        const heard = {} as Record<AudioSource, ReturnType<typeof soundShape>>;
+
+        for (const source of ["mic", "system"] as const) {
+            const kept = new Float32Array((SECONDS - (goSec - stopSec)) * RATE);
+            kept.set(wall[source].subarray(0, stopSec * RATE));
+            kept.set(wall[source].subarray(goSec * RATE), stopSec * RATE);
+            heard[source] = soundShape(kept, RATE);
+        }
+
+        return findClockSteps({
+            pieces,
+            sourceEndSec: SECONDS - (goSec - stopSec),
+            shapeOf: async ({ source, stampSec, durationSec }) => {
+                const late = options.late?.[source] ?? 0;
+                const samples = new Float32Array(durationSec * RATE);
+                const heardFrom = Math.max(0, stampSec - late);
+                samples.set(
+                    wall[source].subarray(heardFrom * RATE, (stampSec - late + durationSec) * RATE),
+                    Math.round((heardFrom - stampSec + late) * RATE)
+                );
+
+                if (
+                    options.mute === source ||
+                    (source === "mic" && options.onlyMic && stampSec !== options.onlyMic[0])
+                ) {
+                    samples.fill(0);
+                }
+
+                const [from, to] = (options.silent ?? [0, 0]).map((sec) => Math.max(0, (sec - stampSec) * RATE));
+                samples.fill(0, from, Math.max(from!, to!));
+                return soundShape(samples, RATE);
+            },
+            referenceOf: async (source, fromStep, toStep) =>
+                joinShapes({
+                    parts: [heard[source]],
+                    fromStep,
+                    steps: toStep - fromStep,
+                    windowSteps: heard[source].steps,
+                }),
+        });
+    }
+
+    test("a hole inside our own capture is a step in the middle of a piece", async () => {
+        const found = await steps({ hole: [150, 166], captures: [[0, 420]] });
+
+        expect(found?.first.mic?.correctionSec).toBeCloseTo(0, 1);
+        expect(found?.steps).toHaveLength(1);
+        const [step] = found!.steps;
+        expect(step!.sources.mic?.correctionSec).toBeCloseTo(-16, 1);
+        expect(step!.sources.system?.correctionSec).toBeCloseTo(-16, 1);
+        // Never past the hole, and at most three seconds of good sound are given up on each side.
+        expect(step!.lostFromSec).toBeGreaterThan(146);
+        expect(step!.lostFromSec).toBeLessThanOrEqual(150);
+        expect(step!.fromSec).toBeGreaterThanOrEqual(166);
+        expect(step!.fromSec).toBeLessThan(170);
+    });
+
+    test("a recording without a hole has one correction, also when our recorder had a gap", async () => {
+        const gap = [
+            [0, 130],
+            [160, 420],
+        ] as const;
+
+        for (const captures of [[[0, 420]] as const, gap]) {
+            const found = await steps({ captures });
+            expect(found?.steps).toEqual([]);
+            expect(found?.first.mic?.correctionSec).toBeCloseTo(0, 1);
+        }
+    });
+
+    test("a track beside the source is found, and one that says nothing gets no place", async () => {
+        const found = await steps({ captures: [[0, 420]], late: { mic: 2.2 }, mute: "system" });
+
+        expect(found?.steps).toEqual([]);
+        expect(found?.first.mic).toEqual({ correctionSec: expect.closeTo(-2.2, 2), pieces: 3, clear: 3 });
+        expect(found?.first.system).toBeUndefined();
+    });
+
+    test("a track with one minute of sound is found there, because more pieces are tried", async () => {
+        const found = await steps({ captures: [[0, 420]], late: { mic: 0.7 }, onlyMic: [120, 180] });
+        expect(found?.first.mic).toMatchObject({ correctionSec: expect.closeTo(-0.7, 2), clear: 1 });
+    });
+
+    test("a minute that says nothing takes the clock of its own capture", async () => {
+        const found = await steps({
+            hole: [150, 166],
+            captures: [
+                [0, 155],
+                [180, 420],
+            ],
+            silent: [180, 300],
+        });
+
+        expect(found?.steps).toHaveLength(1);
+        expect(found!.steps[0]!.sources.mic?.correctionSec).toBeCloseTo(-16, 1);
+        expect(found!.steps[0]!.lostFromSec).toBeLessThanOrEqual(150);
+        expect(found!.steps[0]!.fromSec).toBeLessThanOrEqual(300);
+    });
+
+    test("a hole before the first clear piece leaves the start without a correction", async () => {
+        const found = await steps({
+            hole: [100, 116],
+            captures: [
+                [0, 60],
+                [180, 420],
+            ],
+            silent: [0, 60],
+        });
+
+        expect(found?.first).toEqual({});
+        expect(found?.steps.map(({ lostFromSec, fromSec }) => [lostFromSec, fromSec])).toEqual([[0, 180]]);
+        expect(found!.steps[0]!.sources.mic?.correctionSec).toBeCloseTo(-16, 1);
+    });
+
+    test("a capture after a gap that nothing measures has no place on the transcript", async () => {
+        const found = await steps({
+            hole: [150, 166],
+            captures: [
+                [0, 155],
+                [180, 300],
+            ],
+            silent: [180, 300],
+        });
+
+        expect(found?.first.mic?.correctionSec).toBeCloseTo(0, 1);
+        expect(found?.steps.map(({ lostFromSec, fromSec }) => [lostFromSec, fromSec])).toEqual([[155, 300]]);
+    });
+
+    describe("on the transcript clock", () => {
+        const at = (sec: number) => new Date(sec * 1000).toISOString();
+        const row = (source: AudioSource, fromSec: number): AudioRow => ({
+            file: `audio/${source}-${fromSec}.m4a`,
+            source,
+            at: at(fromSec),
+            durationMs: 60_000,
+            mutedSpans: [],
+        });
+        const one = { pieces: 3, clear: 3 };
+        const inputs: SoundInputs = {
+            folder: "/meetings/hole",
+            timelineZeroMs: 0,
+            rows: [row("mic", 0), row("mic", 60), row("mic", 120)],
+            source: { path: "/sources/call.ogg", source: "wisprflow", layout: "left-mic", durationSec: 164 },
+            tracks: "best",
+            clock: {
+                version: 1,
+                sources: { mic: { correctionSec: 0, ...one } },
+                later: [{ lostFrom: at(80), from: at(96), sources: { mic: { correctionSec: -16, ...one } } }],
+            },
+        };
+        const cut = (fromSec: number, toSec: number, purpose: "listen" | "voice" = "listen") => {
+            const slice = meetingSound(inputs).slice({ seat: "mic", fromSec, toSec, purpose });
+            return slice && [slice.track, slice.path.split("/").at(-1), slice.fileFromSec, slice.fileToSec];
+        };
+
+        test("each side of the step is cut from the seconds that hold it", () => {
+            expect(cut(70, 75)).toEqual(["mic-raw", "mic-60.m4a", 10, 15]);
+            expect(cut(85, 90)).toEqual(["mic-raw", "mic-60.m4a", 41, 46]);
+            expect(cut(110, 115, "voice")).toEqual(["mic-raw", "mic-120.m4a", 6, 11]);
+        });
+
+        test("what our track cannot say is the source's sound", () => {
+            expect(cut(78, 82)).toEqual(["source-mic", "call.ogg", 78, 82]);
+            const lost = {
+                ...inputs,
+                clock: { ...inputs.clock!, later: [{ ...inputs.clock!.later![0]!, from: at(180) }] },
+            };
+            const slice = meetingSound(lost).slice({ seat: "mic", fromSec: 110, toSec: 115, purpose: "listen" });
+            expect(slice).toMatchObject({ track: "source-mic", fileFromSec: 110 });
+        });
+
+        test("a play over the step skips what the source did not record", () => {
+            const track = meetingSound(inputs).tracks.find((found) => found.kind === "mic-raw")!;
+            const parts = soundRun(track, { fromSec: 70, toSec: 110 });
+            expect(parts.map((part) => [part.path.split("/").at(-1), part.fileFromSec, part.fileToSec])).toEqual([
+                ["mic-60.m4a", 10, 20],
+                ["mic-60.m4a", 36, 60],
+                ["mic-120.m4a", 0, 6],
+            ]);
+        });
+
+        test("the clock with its step reads back from its file", () => {
+            const folder = mkdtempSync(join(tmpdir(), "sound-steps-"));
+            saveSoundClock(folder, inputs.clock!);
+            expect(readSoundClock(folder)).toEqual(inputs.clock);
+        });
+    });
+});
+
+test.skipIf(missingDecoder)(
+    `a track whose loudness says nothing is placed by its sound, and stays where the sound says nothing${decoderPrerequisite}`,
+    async () => {
+        const files = new TemporaryArtifacts({ prefix: "sound-place", maxFiles: 1 });
+
+        try {
+            const folder = files.allocateDirectory();
+            mkdirSync(join(folder, "audio"));
+            const heard = evenVoice(80);
+            const row = (source: AudioSource): AudioRow => ({
+                file: `audio/${source}.wav`,
+                source,
+                at: new Date(10_000).toISOString(),
+                durationMs: 60_000,
+                mutedSpans: [],
+            });
+            await Promise.all([
+                writePcm16(join(folder, "call.wav"), [heard, noise(heard.length, 5)]),
+                writePcm16(join(folder, "audio/mic.wav"), [heard.slice(7.8 * DECODE_RATE, 67.8 * DECODE_RATE)]),
+                writePcm16(join(folder, "audio/system.wav"), [new Float32Array(60 * DECODE_RATE)]),
+            ]);
+            const measured = await measureSoundClock({
+                folder,
+                timelineZeroMs: 0,
+                tracks: "best",
+                rows: [row("mic"), row("system")],
+                source: {
+                    path: join(folder, "call.wav"),
+                    source: "wisprflow",
+                    layout: "left-mic",
+                    durationSec: 80,
+                },
+            });
+
+            expect(measured?.pieces.map(({ clear }) => clear)).toEqual([false, false]);
+            expect(measured?.clock).toEqual({
+                version: 1,
+                sources: {
+                    mic: { correctionSec: expect.closeTo(-2.2, 2), pieces: 1, clear: 1 },
+                    system: { correctionSec: 0, pieces: 1, clear: 0 },
+                },
+            });
+        } finally {
+            files.dispose();
+        }
+    },
+    20_000
+);
+
+test.skipIf(missingDecoder)(
+    `each recording of a joined meeting is compared with its own sound${decoderPrerequisite}`,
+    async () => {
+        const files = new TemporaryArtifacts({ prefix: "sound-joined", maxFiles: 1 });
+
+        try {
+            const folder = files.allocateDirectory();
+            mkdirSync(join(folder, "audio"));
+            const heard = evenVoice(80);
+            const cut = (fromSec: number, toSec: number) => heard.slice(fromSec * DECODE_RATE, toSec * DECODE_RATE);
+            const at = (sec: number) => new Date(sec * 1000).toISOString();
+            const row = (name: string, sec: number): AudioRow => ({
+                file: `audio/${name}.wav`,
+                source: "mic",
+                at: at(sec),
+                durationMs: 30_000,
+                mutedSpans: [],
+            });
+            const piece = (name: string, zeroSec: number) => ({
+                path: join(folder, `${name}.wav`),
+                zeroSec,
+                durationSec: 40,
+            });
+            const call = noise(40 * DECODE_RATE, 5);
+            await Promise.all([
+                writePcm16(join(folder, "first.wav"), [cut(0, 40), call]),
+                writePcm16(join(folder, "second.wav"), [cut(40, 80), call]),
+                writePcm16(join(folder, "audio/one.wav"), [cut(4, 34)]),
+                writePcm16(join(folder, "audio/two.wav"), [cut(48.5, 78.5)]),
+            ]);
+            const measured = await measureSoundClock({
+                folder,
+                timelineZeroMs: 0,
+                tracks: "best",
+                rows: [row("one", 5), row("two", 110)],
+                clock: { version: 1, sources: {}, later: [{ from: at(110), sources: {} }] },
+                source: {
+                    path: join(folder, "first.wav"),
+                    source: "wisprflow",
+                    layout: "left-mic",
+                    durationSec: 140,
+                    pieces: [piece("first", 0), piece("second", 100)],
+                },
+            });
+            const placed = (sec: number) => ({ mic: { correctionSec: expect.closeTo(sec, 2), pieces: 1, clear: 1 } });
+            expect(measured?.clock).toEqual({
+                version: 1,
+                sources: placed(-1),
+                later: [{ from: at(110), sources: placed(-1.5) }],
+            });
+        } finally {
+            files.dispose();
+        }
+    },
+    20_000
+);
+
+describe("every time of our recorder after a hole that the source closed", () => {
+    const start = Date.parse("2026-11-03T12:00:00.000Z");
+    const at = (sec: number) => new Date(start + sec * 1000).toISOString();
+    const one = { pieces: 3, clear: 3 };
+    /** The source stopped at second 240 and went on at 256; our sound from 238 to 258 fits both sides. */
+    const stepped: SoundClock = {
+        version: 1,
+        sources: { mic: { correctionSec: -0.1, ...one }, system: { correctionSec: -0.3, ...one } },
+        later: [
+            {
+                lostFrom: at(238),
+                from: at(258),
+                sources: { mic: { correctionSec: -16.1, ...one }, system: { correctionSec: -16.3, ...one } },
+            },
+        ],
+    };
+    const secOf = (clock: LineClock, sec: number) => clock.secAt(start + sec * 1000);
+
+    test("a wall time and a second of the lines turn into each other on both sides of the hole", () => {
+        const clock = new LineClock(start, stepped);
+
+        // The hole is 16 seconds. The small delay of each track belongs to its sound, never to a picture.
+        expect([100, 237, 258, 300].map((sec) => secOf(clock, sec))).toEqual([100, 237, 242, 284]);
+        expect([100, 237, 242, 284].map((sec) => (clock.msAt(sec) - start) / 1000)).toEqual([100, 237, 258, 300]);
+        // Inside the hole the seconds never pass the one where the lines go on.
+        expect([240, 250].map((sec) => secOf(clock, sec))).toEqual([240, 242]);
+        expect([237, 240, 257, 258].map((sec) => clock.holds(start + sec * 1000))).toEqual([true, false, false, true]);
+        expect(clock.placed(start + 230_000, start + 270_000)).toEqual([
+            { fromSec: 230, toSec: 238 },
+            { fromSec: 242, toSec: 254 },
+        ]);
+        expect(clock.placed(start + 240_000, start + 250_000)).toEqual([]);
+    });
+
+    test("a clock without a hole is the plain difference, and the next recording of a join has its own start", () => {
+        const plain = new LineClock(start, { version: 1, sources: stepped.sources });
+        expect(plain.hasSteps).toBe(false);
+        expect(secOf(plain, 300.123)).toBe(300.123);
+
+        const joined = new LineClock(start, {
+            ...stepped,
+            later: [...stepped.later!, { from: at(600), sources: { mic: { correctionSec: -0.2, ...one } } }],
+        });
+        expect([300, 599, 600, 700].map((sec) => secOf(joined, sec))).toEqual([284, 583, 600, 700]);
+    });
+
+    test("a hole before the first clear piece counts whole", () => {
+        const clock = new LineClock(start, {
+            version: 1,
+            sources: {},
+            later: [{ lostFrom: at(0), from: at(20), sources: { mic: { correctionSec: -16, ...one } } }],
+        });
+        expect(secOf(clock, 300)).toBe(284);
+    });
+
+    test("pictures, call readings, stays, captions and the screen note stand beside the line that was said then", async () => {
+        const store = new MeetingStore(new Storage(`meetings-line-clock-${process.pid}`));
+        const record = await store.create(
+            {
+                title: "Planning",
+                start: at(0),
+                createdBy: "record",
+                recording: {
+                    status: "stopped",
+                    spans: [{ from: at(0), to: at(600) }],
+                    displaySpans: [{ displayId: 1, from: at(0), to: at(600) }],
+                },
+            },
+            { command: "new", change: "fixture" }
+        );
+        const folder = store.folder(record.id);
+        saveSoundClock(folder, stepped);
+        const row = (name: string, sec: number): OcrRow => ({
+            file: `frames/${name}.jpg`,
+            at: at(sec),
+            displayId: 1,
+            text: name,
+            blocks: [{ text: name, confidence: 1, bounds: { x: 0.1, y: 0.1, width: 0.4, height: 0.05 } }],
+        });
+        const rows = [row("agenda", 100), row("lobby", 245), row("budget", 300)];
+        writeFileSync(join(folder, "ocr.jsonl"), rows.map((one) => `${SafeJSON.stringify(one)}\n`).join(""));
+        const index = rows.map(({ file, at, displayId }) => ({
+            file,
+            at,
+            displayId,
+            changePercent: 1,
+            reason: "change",
+        }));
+        writeFileSync(join(folder, "frames.jsonl"), index.map((one) => `${SafeJSON.stringify(one)}\n`).join(""));
+
+        const { frames } = await meetingScreen({ store, record, atSec: 284, windowSec: 0 });
+        expect(frames.map(({ text, meetingSec }) => [text, meetingSec])).toEqual([["budget", 284]]);
+        const read = readScreenRecord({ store, record, zeroMs: start, savedOnly: true });
+        const context = alignScreenContext({ read, observationGroup: "screen" });
+        expect(context.observations.map(({ text, atSec }) => [text, atSec])).toEqual([
+            ["agenda", 100],
+            ["budget", 284],
+        ]);
+        expect(context.near({ fromSec: 284.5, toSec: 285 }).map(({ text }) => text)).toEqual(["budget"]);
+        const notePath = join(folder, "screen.md");
+        writeScreenNote({ record, meetingFolder: folder, notePath, zeroMs: start });
+        expect(readFileSync(notePath, "utf8")).toContain("transcript 04:44");
+
+        for (const [sec, speaking, muted] of [
+            [100, ["Alice"], []],
+            [241, ["Cyril"], []],
+            [245, ["Bob"], []],
+            [300, ["Dana"], ["Alice"]],
+        ] as const) {
+            appendCallReading(folder, {
+                version: 1,
+                at: start + sec * 1000,
+                platform: "teams",
+                reader: "accessibility",
+                people: null,
+                speaking: [...speaking],
+                muted: [...muted],
+            });
+        }
+
+        const readings = readOwnReadings(folder, start)!;
+        expect(readings.speaking.map((one) => [one.tSec, one.speaking, one.muted])).toEqual([
+            [100, ["Alice"], []],
+            // Cyril spoke inside the hole only. Bob's reading held until the next one, so it counts from where the lines go on.
+            [242, ["Bob"], []],
+            [284, ["Dana"], ["Alice"]],
+        ]);
+        expect(readings.coverage).toEqual([
+            { fromSec: 100, toSec: 102 },
+            { fromSec: 242, toSec: 286 },
+        ]);
+
+        const teams = join(folder, "teams.json");
+        const attendance = [
+            { name: "Bob", joinedAt: at(30), leftAt: at(300) },
+            { name: "Cyril", joinedAt: at(400), leftAt: at(500) },
+        ];
+        writeFileSync(teams, SafeJSON.stringify([{ meeting: { title: "Planning", startedAt: at(0) }, attendance }]));
+        const timeline = CallTimeline.stored(record, store);
+        expect((await timeline.stays(teams)).presence.map((stay) => [stay.name, stay.fromSec, stay.toSec])).toEqual([
+            ["Bob", 30, 284],
+            ["Cyril", 384, 484],
+        ]);
+
+        const captions = captionSegments({
+            entries: [
+                { speaker: "Alice", startSec: 100, text: "Before." },
+                { speaker: "Dana", startSec: 284, text: "After." },
+            ],
+            clock: timeline.lines,
+            startedMs: start,
+            durationSec: 600,
+        });
+        expect(captions.map((caption) => caption.start)).toEqual([100, 300]);
+    });
+});
+
+test("the recheck saves a clock only for a recording with a step, and only when asked", async () => {
+    const store = new MeetingStore(new Storage(`meetings-sound-recheck-${process.pid}`));
+    const old: SoundClock = { version: 1, sources: { mic: { correctionSec: 0.1, pieces: 2, clear: 1 } } };
+    const stepped: SoundClock = {
+        ...old,
+        later: [{ lostFrom: "2026-11-03T12:05:00.000Z", from: "2026-11-03T12:05:20.000Z", sources: old.sources }],
+    };
+    const records = ["2026-11-03_12-00-stopped", "2026-11-04_12-00-whole", "2026-11-05_12-00-no-sound"].map((id) => {
+        const record = meetingRecordSchema.parse({
+            version: 1,
+            id,
+            title: id,
+            project: "general",
+            labels: [],
+            start: "2026-11-03T12:00:00.000Z",
+            createdAt: "2026-11-03T12:00:00.000Z",
+            createdBy: "record",
+            participants: [],
+            items: [],
+            history: [],
+        });
+        mkdirSync(store.folder(id), { recursive: true });
+        saveSoundClock(store.folder(id), old);
+        return record;
+    });
+
+    for (const { id } of records.slice(0, 2)) {
+        appendAudioRow(store.folder(id), {
+            file: "audio/mic.m4a",
+            source: "mic",
+            at: "2026-11-03T12:00:00.000Z",
+            durationMs: 60_000,
+            mutedSpans: [],
+        });
+    }
+
+    const inputs = spyOn(soundModule, "readSoundInputs").mockImplementation(async (opened) => ({
+        folder: store.folder(opened.record.id),
+        timelineZeroMs: 0,
+        rows: [],
+        tracks: "best",
+    }));
+    const measure = spyOn(soundModule, "measureSoundClock").mockImplementation(async ({ folder }) => ({
+        clock: folder.endsWith("stopped") ? stepped : old,
+        pieces: [],
+    }));
+
+    try {
+        const found = [{ meeting: records[0]!.id, before: old, clock: stepped, moved: {} }];
+        const preview = await recheckSoundClocks({ store, records });
+        expect(preview).toEqual({ checked: 2, meetings: found, skipped: [], applied: false });
+        expect(readSoundClock(store.folder(records[0]!.id))).toEqual(old);
+
+        const applied = await recheckSoundClocks({ store, records, apply: true });
+        const saved = { ...stepped, earlier: [{ samples: [], sources: old.sources }] };
+        expect(applied).toMatchObject({ meetings: [{ ...found[0]!, clock: saved }], applied: true });
+        expect(readSoundClock(store.folder(records[0]!.id))).toEqual(saved);
+        expect(readSoundClock(store.folder(records[1]!.id))).toEqual(old);
+        const kept = readFileSync(join(applied.backup!, records[0]!.id, "sound-clock.json"), "utf8");
+        expect(SafeJSON.parse(kept)).toEqual(old);
+        expect((await recheckSoundClocks({ store, records })).checked).toBe(1);
+    } finally {
+        inputs.mockRestore();
+        measure.mockRestore();
+    }
+});
+
+test("a voice sample plays the sound it was cut from after its track moved, and stays follow the hole", async () => {
+    const store = new MeetingStore();
+    const start = Date.parse("2026-11-03T12:00:00.000Z");
+    const at = (sec: number) => new Date(start + sec * 1000).toISOString();
+    const one = { pieces: 3, clear: 3 };
+    const before: SoundClock = { version: 1, sources: { mic: { correctionSec: 0.1, ...one } } };
+    const after: SoundClock = {
+        version: 1,
+        sources: { mic: { correctionSec: -2.1, ...one } },
+        later: [{ lostFrom: at(238), from: at(258), sources: { mic: { correctionSec: -18.1, ...one } } }],
+    };
+    const created = await store.create(
+        { title: "Moved tracks", start: at(0), createdBy: "record", project: "planning" },
+        { command: "new", change: "fixture" }
+    );
+    const record = await store.update(created.id, { command: "attendance", change: "fixture" }, (next) => {
+        next.attendance = { from: "teams", people: [{ name: "Bob", fromSec: 30, toSec: 300 }] };
+    });
+    const folder = store.folder(record.id);
+    const file = "audio/mic.m4a";
+    mkdirSync(join(folder, "audio"), { recursive: true });
+    writeFileSync(join(folder, file), "the sound of our microphone");
+    appendAudioRow(folder, { file, source: "mic", at: at(0), durationMs: 600_000, mutedSpans: [] });
+    saveSoundClock(folder, before);
+    const sourceSha = await sha256FileAsync(join(folder, file));
+    const sampleAt = (fromSec: number) => {
+        const print = {
+            meeting: record.id,
+            sourceSha,
+            seat: "mic" as const,
+            track: "mic-raw" as const,
+            fromSec,
+            toSec: fromSec + 4,
+            embedding: [1, 0],
+            confirmedAt: at(900),
+        } satisfies VoicePrint;
+        const { results } = changeVoiceLearning({
+            add: [
+                {
+                    project: "planning",
+                    owner: { name: "Alice" },
+                    print,
+                    model: "fixture",
+                    source: sourceForVoicePrint(print, record.id, `line-${fromSec}`),
+                    origin: "enrol",
+                    acquiredBy: "manual",
+                },
+            ],
+        });
+        const [added] = results;
+        return added?.status === "added" ? added.id : undefined;
+    };
+    const heard = async (id: ReturnType<typeof sampleAt>) =>
+        (await voiceSample({ store, id: id! })).fileFromSec.toFixed(1);
+    const measure = spyOn(soundModule, "measureSoundClock").mockResolvedValue({ clock: after, pieces: [] });
+
+    try {
+        const old = sampleAt(20);
+        expect(await heard(old)).toBe("19.9");
+        const { meetings } = await recheckSoundClocks({ store, records: [record], apply: true });
+
+        expect(meetings[0]?.moved.mic).toBeCloseTo(-2.2, 6);
+        expect(readSoundClock(folder)?.earlier).toEqual([{ samples: [old!], sources: before.sources }]);
+        expect(await heard(old)).toBe("19.9");
+        expect(await heard(sampleAt(40))).toBe("42.1");
+        expect(store.read(record.id)?.attendance?.people).toEqual([{ name: "Bob", fromSec: 30, toSec: 284 }]);
+    } finally {
+        measure.mockRestore();
+    }
 });
 
 test("the same-input check rejects one changed PCM sample", () => {

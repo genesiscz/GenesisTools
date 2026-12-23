@@ -15,10 +15,12 @@ import { matchPreview } from "@app/meetings/lib/match-preview";
 import { projectLabels, setMeetingFields } from "@app/meetings/lib/meeting-fields";
 import { listModelCalls, readModelCall } from "@app/meetings/lib/models/call-log";
 import { modelSettings, setModelSetting, settingsProject } from "@app/meetings/lib/models/settings";
+import { parseLineName } from "@app/meetings/lib/moment-schema";
 import { captureBlockersRead, quitCaptureBlockersNow } from "@app/meetings/lib/never-capture";
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
 import { outputSchemaText } from "@app/meetings/lib/output-types";
 import { meetingsOverview } from "@app/meetings/lib/overview";
+import { readCallWindow } from "@app/meetings/lib/own-recording/call-window-report";
 import { confirmVoiceSample } from "@app/meetings/lib/person-door";
 import { rawEvidence } from "@app/meetings/lib/raw-evidence";
 import { startMeetingRecording } from "@app/meetings/lib/record-start";
@@ -40,9 +42,11 @@ import {
     assignAsk,
     assignLines,
     audioApply,
+    audioClock,
     audioPlan,
     autostartMethod,
     type backfillVoices,
+    callWindow,
     commentRead,
     commentWithdraw,
     configGet,
@@ -114,6 +118,7 @@ import {
 } from "@app/meetings/lib/service/toolset-api";
 import { locateMeeting } from "@app/meetings/lib/shared";
 import { showJson } from "@app/meetings/lib/show-json";
+import { recheckSoundClocks } from "@app/meetings/lib/sound-recheck";
 import { applyLocalSourceAudio, planLocalSourceAudio } from "@app/meetings/lib/source-audio-backfill";
 import { localMeetingTranscript } from "@app/meetings/lib/sources";
 import { isSuggestRule, SUGGEST_RULES } from "@app/meetings/lib/suggest";
@@ -402,6 +407,9 @@ export class MeetingsToolset extends ReplToolset {
                         rename: serviceCall("voices.rename"),
                         sample: resolveSample,
                         undo: serviceCall("voices.undo"),
+                        unknown: (params: MeetingsParams<"voices.unknown"> = {}) =>
+                            withMeetingsClient((client) => client.call("voices.unknown", params)),
+                        apart: serviceCall("voices.apart"),
                     }
                 ),
                 schema: (input: z.input<typeof schemaMethod.params> = {}) =>
@@ -419,11 +427,21 @@ export class MeetingsToolset extends ReplToolset {
                     },
                     apply: async (plan: z.input<typeof audioApply.params>["plan"]) =>
                         applyLocalSourceAudio({ plan: audioApply.params.parse({ plan }).plan, store }),
+                    clock: async (input: z.input<typeof audioClock.params> = {}) => {
+                        const { meeting, apply } = audioClock.params.parse(input);
+                        return recheckSoundClocks({
+                            store,
+                            records: meeting ? [recordOf(store, meeting)] : store.list(),
+                            ...(apply ? { apply } : {}),
+                        });
+                    },
                 },
                 recordStart: (input: z.input<typeof recordStart.params> = {}) =>
                     startMeetingRecording({ ...recordStart.params.parse(input), yes: true }, store),
-                autostart: (mode?: z.input<typeof autostartMethod.params>["mode"]) =>
-                    recordingAutostart(autostartMethod.params.parse({ mode }).mode, store),
+                autostart: (
+                    mode?: z.input<typeof autostartMethod.params>["mode"],
+                    source?: z.input<typeof autostartMethod.params>["source"]
+                ) => recordingAutostart({ ...autostartMethod.params.parse({ mode, source }), store }),
                 list: (input: z.input<typeof list.params> = {}) => {
                     const { project } = list.params.parse(input);
                     return store
@@ -448,6 +466,11 @@ export class MeetingsToolset extends ReplToolset {
                 summaryPreview: serviceCall("meeting.summary.preview"),
                 summaryMake: async (params: MeetingsParams<"meeting.summary.make">) =>
                     withMeetingsClient((client) => client.call("meeting.summary.make", params), { role: "agent" }),
+                sources: serviceCall("meeting.sources"),
+                sourcesCheck: serviceCall("meetings.sources.check"),
+                transcribePreview: serviceCall("meeting.transcribe.preview"),
+                transcribe: async (params: MeetingsParams<"meeting.transcribe">) =>
+                    withMeetingsClient((client) => client.call("meeting.transcribe", params), { role: "agent" }),
                 look: async (input: z.input<typeof look.params>) => lookMeeting(store, input),
                 measure: async ({ meeting }: z.input<typeof measure.params>) => {
                     // lazy, like exportMeeting: the room-call scorer loads only for a measurement
@@ -523,6 +546,8 @@ export class MeetingsToolset extends ReplToolset {
                 },
                 watchOnce: () => watchOnce(store),
                 captureCost: () => captureCostRead({ store }),
+                callWindow: (input: z.input<typeof callWindow.params> = {}) =>
+                    readCallWindow(callWindow.params.parse(input)),
                 captureBlockers: () => captureBlockersRead(),
                 quitCaptureBlockers: () => quitCaptureBlockersNow(),
                 frames: {
@@ -657,12 +682,12 @@ export class MeetingsToolset extends ReplToolset {
             given: { lines: readonly string[]; reason?: string }
         ) => {
             const lines = given.lines.map((value) => {
-                const atSec = parseClock(value);
-                if (atSec === undefined) {
-                    throw new Error(`a line is named by its start time, "12:34" (got "${value}")`);
+                const name = parseLineName(value);
+                if (name === undefined) {
+                    throw new Error(`a line is named by its start time, "12:34" or "12:34#41" (got "${value}")`);
                 }
 
-                return { atSec };
+                return name;
             });
             return withMeetingsClient((client) =>
                 client.call("decision.apply", {

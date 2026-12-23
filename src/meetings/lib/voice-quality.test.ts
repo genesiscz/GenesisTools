@@ -17,7 +17,10 @@ import {
     type VoicePrint,
 } from "@genesiscz/utils/meetings/voice-library";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { z } from "zod";
 import { DecisionJournal } from "./decision-journal";
+import { GUESS_LOST_NOTE } from "./lost-guesses";
+import { SAMPLE_LOST_NOTE } from "./voice-confirms";
 import { editVoice, recheckVoiceConfirms } from "./voices";
 
 let original: string;
@@ -189,6 +192,8 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
     }
     const applied = await editVoice({ store, config, action, planToken: preview.planToken });
     expect(applied).toMatchObject({ status: "applied", token: action.token, ids: [suspect], affected });
+    const { VoiceRounds } = await import("./engine-jobs/voice-round");
+    expect(new VoiceRounds().open()?.emptied).toEqual([future.id]);
     expect(await editVoice({ store, config, action })).toMatchObject({
         status: "applied",
         token: action.token,
@@ -199,7 +204,14 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
     expect(prediction()).toEqual(stored.filter((sample) => sample.id !== suspect));
     expect(prediction().map((sample) => sample.id)).toContain(anchor);
     const reopened = new MeetingStore();
-    expect(reopened.read(future.id)?.items).toEqual(futureBefore.items.filter((item) => item.id !== "i1"));
+    // The guess keeps its line until a run looks again: a meeting without saved voices gets no run by itself.
+    expect(reopened.read(future.id)?.items).toEqual(
+        futureBefore.items.map((item) =>
+            item.id === "i1"
+                ? { ...item, evidence: { ...item.evidence, reviewOnly: true, note: GUESS_LOST_NOTE } }
+                : item
+        )
+    );
     expect(
         new DecisionJournal({ store: reopened }).read(future.id).map((entry) => [entry.token, entry.action.kind])
     ).toEqual([
@@ -209,6 +221,92 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
     expect(readVoiceLibrary().library.receipts.filter((entry) => entry.kind === "correct")).toMatchObject([
         { token: action.token, before: [{ id: suspect }], after: [], impact: { affected } },
     ]);
+    // A second correction leaves the open guess to the first one, whose Undo needs it as it is.
+    const second = await editVoice({ store, config, action: { kind: "remove", ids: [anchor] }, preview: true });
+    expect(second).toMatchObject({ status: "preview", affected: [] });
+    // Its Undo gives the guess back, so that meeting needs no run for it any more.
+    const undone = await editVoice({ store, config, action: { kind: "revert", correction: action.token } });
+    expect(undone).toMatchObject({ status: "applied", restored: [future.id] });
+    expect(store.read(future.id)?.items).toEqual(futureBefore.items);
+    expect(new VoiceRounds().open()?.emptied).toBeUndefined();
+});
+
+describe("the guesses that a correction reaches", () => {
+    const alice = "Alice Example";
+    const config = async () => meetingsConfigSchema.parse({ meetings: { voices: { guessFrom: "enrolments" } } });
+
+    /** A meeting with two guesses of Alice: one of the engine that checks each sample, and an older one. */
+    async function guessed() {
+        const store = new MeetingStore();
+        const create = (title: string, items: object[] = []) =>
+            store.create(
+                {
+                    title,
+                    start: "2026-10-02T08:00:00Z",
+                    createdBy: "new",
+                    project: "orchard",
+                    items: items.map((item) => meetingItemSchema.parse(item)),
+                },
+                { command: "fixture", change: title }
+            );
+        const range = (id: string, sec: number, evidence: object) => ({
+            id,
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Room",
+            fromSec: sec,
+            toSec: sec,
+            speaker: alice,
+            confidence: 0.7,
+            suggestedAt: "2026-10-02T09:00:00Z",
+            rules: [MeetingRule.VoiceEmbedding],
+            evidence: { transcriptLine: sec / 10, ...evidence },
+        });
+        const taught = await create("Kickoff");
+        const checked = range("i1", 0, { band: "check" });
+        const record = await create("Retro", [checked, range("i2", 10, {})]);
+        const own = await create("Its own sample", [checked]);
+        return { store, taught, record, own };
+    }
+
+    async function opens(store: MeetingStore, id: SampleId) {
+        const action = { kind: "reject", id, reason: "wrong-person" } as const;
+        const { affected } = z
+            .object({ affected: z.array(z.object({ meeting: z.string(), item: z.string() })) })
+            .parse(await editVoice({ store, config, action, preview: true }));
+        return affected.map(({ meeting, item }) => [meeting, item]);
+    }
+
+    test("a sample that supports no guess takes away only the guesses of the engine that checked nothing", async () => {
+        const { store, taught, record, own } = await guessed();
+        // Its recording is gone, so the engine counts it for nobody.
+        const unusable = add(alice, "no-such-meeting", [1, 0]);
+        const usable = add(alice, taught.id, [1, 0]);
+        const ofOwn = add(alice, own.id, [1, 0]);
+        const later = add(alice, taught.id, [1, 0], { fromSec: 5, toSec: 8, confirmedAt: "2099-01-01" });
+
+        expect(await opens(store, unusable)).toEqual([[record.id, "i2"]]);
+        expect(await opens(store, usable)).toEqual(
+            [
+                [record.id, "i1"],
+                [record.id, "i2"],
+                [own.id, "i1"],
+            ].sort()
+        );
+        // A recording never compares its voices with its own samples.
+        expect(await opens(store, ofOwn)).toEqual([
+            [record.id, "i1"],
+            [record.id, "i2"],
+        ]);
+        expect(await opens(store, later)).toEqual([]);
+    });
+
+    test("a move takes nothing from the person who gains the sample", async () => {
+        const { store, taught } = await guessed();
+        const id = add("Bob Example", taught.id, [1, 0]);
+        const action = { kind: "move", id, to: { name: alice } } as const;
+        expect(await editVoice({ store, config, action, preview: true })).toMatchObject({ affected: [] });
+    });
 });
 
 describe("names that an agent confirmed from the voice alone", () => {
@@ -297,6 +395,98 @@ describe("names that an agent confirmed from the voice alone", () => {
 
         await editVoice({ store, config, action: { kind: "revert", correction: "wrong-voice" } });
         expect(items()).toEqual(before);
+    });
+
+    test("the Undo of the answer that gave the sample opens them too, and undoing that Undo confirms them again", async () => {
+        const { store, record, items, open } = await confirmed();
+        // A guess of the engine in the same meeting, from after the answer.
+        await store.update(record.id, { command: "fixture", change: "one guess" }, (draft) => {
+            draft.items.push(
+                meetingItemSchema.parse({
+                    id: "i8",
+                    kind: "speaker-range",
+                    status: "suggested",
+                    label: "Voice",
+                    fromSec: 70,
+                    toSec: 70,
+                    speaker: "Vale Example",
+                    candidates: ["Vale Example", reed],
+                    rules: [MeetingRule.VoiceEmbedding],
+                    evidence: { band: "check", transcriptLine: 7 },
+                    suggestedAt: day(6),
+                })
+            );
+        });
+        const question = {
+            id: "i1",
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            question: "Who speaks?",
+            choices: [reed, "Vale Example"],
+            fromSec: 0,
+            toSec: 0,
+            decides: ["i2"],
+            suggestedAt: day(1),
+            rules: [],
+        };
+        const line = { kind: "speaker-range", status: "suggested", label: "Voice", fromSec: 0, toSec: 0, rules: [] };
+        const asked = await store.create(
+            {
+                title: "Kickoff",
+                start: day(1),
+                createdBy: "new",
+                project: "orchard",
+                items: [question, { ...line, id: "i2", suggestedAt: day(1) }].map((item) =>
+                    meetingItemSchema.parse(item)
+                ),
+            },
+            { command: "fixture", change: "one question" }
+        );
+        const journal = new DecisionJournal({ store, now: () => new Date(day(1)) });
+        const person = { kind: "window" } as const;
+        const { entry } = await journal.apply({
+            meeting: asked.id,
+            actor: person,
+            action: { kind: "answer", question: "i1", answer: reed },
+        });
+        const print: VoicePrint = {
+            meeting: asked.id,
+            embedding: [1, 0],
+            sourceSha: "clip",
+            seat: "mic",
+            track: "source-mic",
+            fromSec: 0,
+            toSec: 4,
+            question: "i1",
+            confirmedAt: entry!.at,
+        };
+        const change = { project: "orchard", person: reed, model: "fixture", token: entry!.token, item: "i1" };
+        expect(journal.publishBackfilledVoices(asked.id, [{ ...change, after: print }], false)).toMatchObject([
+            { status: "added" },
+        ]);
+        const before = items();
+
+        const undone = await journal.revert({ meeting: asked.id, token: entry!.token, actor: person });
+        expect(open().map((one) => [one.id, one.evidence?.note])).toEqual([
+            ["i1", SAMPLE_LOST_NOTE],
+            ["i8", GUESS_LOST_NOTE],
+        ]);
+        expect(items()).toHaveLength(before.length);
+        const { VoiceRounds } = await import("./engine-jobs/voice-round");
+        expect(new VoiceRounds().open()?.emptied).toEqual([record.id]);
+
+        await journal.revert({ meeting: asked.id, token: undone.entry!.token, actor: person });
+        expect(items()).toEqual(before);
+        expect(new VoiceRounds().open()?.emptied).toBeUndefined();
+
+        // Another answer to the question takes the sample back as well.
+        await journal.apply({
+            meeting: asked.id,
+            actor: person,
+            action: { kind: "answer", question: "i1", answer: "Vale Example", replaces: entry!.token },
+        });
+        expect(open().map((one) => one.id)).toEqual(["i1", "i8"]);
     });
 
     test("the next guess run puts its own finding in the place of the opened name", async () => {

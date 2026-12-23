@@ -5,11 +5,14 @@ import type { ServiceLaunch } from "@genesiscz/utils/rpc/service-host";
 import { sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
 import { isInTestTempRoot, isTestProcess } from "@genesiscz/utils/test-process";
 import type { JournalEntry } from "../decision-actions";
+import { wantsOwnWords } from "../own-recording/setting";
 import { openQuestions } from "../questions";
 import { launchMeetingsService, meetingsServiceDir } from "../service/launch";
-import { type EngineJob, type EngineJobTrigger, isActive, quietMs } from "./job";
-import { resolveEngineRun } from "./setting";
+import { meetingsOfNamedVoices, settleAfterDecision } from "../shared-voices/settle";
+import { type EngineJob, type EngineJobTrigger, isActive, KEPT_VOICES_TRIGGERS, quietMs } from "./job";
+import { ownRunSetting, resolveEngineRun } from "./setting";
 import { EngineJobStore } from "./store";
+import { noteVoiceChange, type VoiceRounds } from "./voice-round";
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
@@ -25,6 +28,7 @@ interface AfterOptions {
     /** False: the caller is the service, or starts it itself. */
     launch?: LaunchEngine | false;
     config?: MeetingsConfigStore;
+    rounds?: VoiceRounds;
 }
 
 /** Starts the Meetings service, which runs the jobs; a running one hears the new job from the jobs folder. */
@@ -43,6 +47,8 @@ export async function requestEngineJob(options: {
     meeting: string;
     trigger: EngineJobTrigger;
     quietUntil?: string;
+    onPower?: boolean;
+    reason?: string;
     jobs?: EngineJobStore;
     launch?: LaunchEngine | false;
 }): Promise<{ job: EngineJob; joined: boolean; launch?: ServiceLaunch }> {
@@ -53,6 +59,8 @@ export async function requestEngineJob(options: {
         trigger: options.trigger,
         ...(project ? { project } : {}),
         ...(options.quietUntil ? { quietUntil: options.quietUntil } : {}),
+        ...(options.onPower ? { onPower: true } : {}),
+        ...(options.reason ? { reason: options.reason } : {}),
     });
 
     if (options.launch === false) {
@@ -70,7 +78,8 @@ export async function requestEngineJob(options: {
 
 /**
  * The end of a recording, whoever saw it: the recorder, a source link, the watcher that closed an interrupted one. It
- * adds a job unless the project or the global setting says `off`. A store outside the normal home keeps the job for
+ * adds a job unless the project or the global setting says `off`, and also then when the recording has no transcript and
+ * its own setting asks for one. A store outside the normal home keeps the job for
  * the next service somebody starts there and launches none, as it gets no watcher either. Never throws: a recording
  * must end whatever the engine does.
  */
@@ -85,8 +94,8 @@ export async function requestAfterRecording(
 /**
  * A meeting the engine already worked on got its project: the project's dictionary and its proven samples now count, so
  * the run after a recording runs once more, under the same setting. A run that still waits or works needs nothing: it
- * reads the record when it starts, and an edit during it makes it try again. Only a run after answers does less than
- * this one, so that job becomes a full run. Never throws.
+ * reads the record when it starts, and an edit during it makes it try again. Only a run on the kept voices
+ * does less than this one, so that job becomes a full run. Never throws.
  */
 export async function requestAfterProject(
     store: MeetingStore,
@@ -95,7 +104,7 @@ export async function requestAfterProject(
 ): Promise<EngineJob | undefined> {
     try {
         const ended = (options.jobs ?? new EngineJobStore()).list({ meeting });
-        return ended.length > 0 && ended.every((job) => !isActive(job) || job.trigger === "answers")
+        return ended.length > 0 && ended.every((job) => !isActive(job) || KEPT_VOICES_TRIGGERS.has(job.trigger))
             ? await requestByItself(store, meeting, { trigger: "project-set" }, options)
             : undefined;
     } catch (error) {
@@ -138,14 +147,31 @@ export function saysWhoSpeaks(entry: JournalEntry): boolean {
 /**
  * A person decided something in a meeting. When it says who speaks, the engine guesses the other lines again once the
  * decisions stop: each one moves the start of the same job (ADR 0119). The answer to the last open question starts it
- * at once. The service starts in the background, so an answer never waits for it. Never throws.
+ * at once. The same decision can teach or take back a voice sample, so the other meetings hear of it too (ADR 0123).
+ * The service starts in the background, so an answer never waits for it. Never throws.
  */
 export async function requestAfterDecision(
     store: MeetingStore,
     entry: JournalEntry | undefined,
     options: AfterOptions = {}
 ): Promise<EngineJob | undefined> {
-    if (!entry || !saysWhoSpeaks(entry)) {
+    const { config, rounds } = options;
+    const speaks = entry !== undefined && saysWhoSpeaks(entry);
+
+    if (entry && (speaks || entry.voices?.length)) {
+        await noteVoiceChange({
+            meeting: entry.meeting,
+            at: entry.at,
+            ...(config ? { config: () => config.read() } : {}),
+            ...(rounds ? { rounds } : {}),
+        });
+    }
+
+    if (entry && isPersonActor(entry.actor.kind)) {
+        await compareElsewhere(store, entry, options);
+    }
+
+    if (!entry || !speaks) {
         return undefined;
     }
 
@@ -164,6 +190,54 @@ export async function requestAfterDecision(
     }
 
     return job;
+}
+
+/**
+ * The question asked for a voice of several meetings: the others go on from its answer (ADR 0128). Their runs have the
+ * rank of the runs for a changed voice, so they wait for the end of the answers and for power. Never throws.
+ */
+async function compareElsewhere(store: MeetingStore, entry: JournalEntry, options: AfterOptions): Promise<void> {
+    try {
+        const config = await (options.config ?? new MeetingsConfigStore()).read();
+        for (const meeting of await settleAfterDecision({ store, config }, entry)) {
+            await requestByItself(
+                store,
+                meeting,
+                {
+                    trigger: "voices",
+                    reason: "The question about a voice of this meeting was answered in another one.",
+                },
+                { ...options, launch: false }
+            );
+        }
+    } catch (error) {
+        log.warn({ error, meeting: entry.meeting }, "the other meetings of an answered voice were not told");
+    }
+}
+
+/**
+ * The run after a new recording is done, and the facts of the meeting may name a voice that older meetings only number.
+ * Each of those compares its kept voices again. Only a new recording and a new project do this, so no run starts a run
+ * that starts it again. Never throws, because the guesses of the run itself are saved.
+ */
+export async function requestForNamedVoices(
+    store: MeetingStore,
+    meeting: string,
+    options: AfterOptions = {}
+): Promise<void> {
+    try {
+        const config = await (options.config ?? new MeetingsConfigStore()).read();
+        for (const other of await meetingsOfNamedVoices({ store, config, meeting })) {
+            await requestByItself(
+                store,
+                other,
+                { trigger: "voices", reason: "Another meeting shows who a voice of this meeting is." },
+                { ...options, launch: false }
+            );
+        }
+    } catch (error) {
+        log.warn({ error, meeting }, "the older meetings of a named voice were not told");
+    }
 }
 
 /** The person ended the round, so the run after the answers of this meeting starts now. Never throws. */
@@ -200,7 +274,7 @@ function launchLater(launch: LaunchEngine | false | undefined): void {
 async function requestByItself(
     store: MeetingStore,
     meeting: string,
-    { trigger, quietUntil }: { trigger: EngineJobTrigger; quietUntil?: string },
+    { trigger, quietUntil, reason }: { trigger: EngineJobTrigger; quietUntil?: string; reason?: string },
     options: AfterOptions
 ): Promise<EngineJob | undefined> {
     try {
@@ -211,10 +285,9 @@ async function requestByItself(
         }
 
         const config = await (options.config ?? new MeetingsConfigStore()).read();
-        const { afterRecording, afterAnswers } = resolveEngineRun({ record, config });
-        const setting = trigger === "answers" ? afterAnswers : afterRecording;
+        const setting = resolveEngineRun({ record, config })[ownRunSetting(trigger).name];
 
-        if (setting.value === "off") {
+        if (setting.value === "off" && (KEPT_VOICES_TRIGGERS.has(trigger) || !wantsOwnWords(store, record, config))) {
             log.info({ meeting, trigger, from: setting.from }, "the engine's own run is off");
             return undefined;
         }
@@ -225,6 +298,7 @@ async function requestByItself(
             meeting,
             trigger,
             ...(quietUntil ? { quietUntil } : {}),
+            ...(reason ? { reason } : {}),
             ...(options.jobs ? { jobs: options.jobs } : {}),
             ...(launch === undefined ? {} : { launch }),
         });

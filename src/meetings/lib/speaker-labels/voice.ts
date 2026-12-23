@@ -44,14 +44,8 @@ import type { LearningSupport } from "../engine/learning/profile-view";
 import type { VoiceSampler, VoiceSamplingInput, VoiceWindowSelection } from "../engine/sampling/VoiceSampler";
 import { type PieceClockMap, transcriptToSamples } from "../engine/signal/clock";
 import type { OpenedMeeting } from "../opened-meeting";
-import {
-    type MeetingSound,
-    measureSoundClock,
-    meetingSound,
-    readSoundClock,
-    saveSoundClock,
-    type VerifiedSoundSlice,
-} from "../sound";
+import { type MeetingSound, measureSoundClock, meetingSound, type VerifiedSoundSlice } from "../sound";
+import { readSoundClock, saveSoundClock } from "../sound-clock";
 import { nameByVoice, type OnGroupNames, type TurnLine, type VoiceGroups, type VoiceLine } from "../voice-names";
 import { voiceTurnAsks } from "../voice-turn-retirement";
 import type { LabelContext, LineLabel, SpeakerLabeler, VoiceSupport } from "./types";

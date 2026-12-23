@@ -14,11 +14,13 @@ import {
     loadRmConfig,
     moveToTrash,
     planRemoval,
+    retentionMayMove,
     rmCallerFromRuntime,
 } from "@genesiscz/utils/rm";
 import { RECORDING_MANIFEST } from "@genesiscz/utils/screen-recorder/library";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { frameFiles, OCR_FILE, ocrTextFiles } from "./frame-index";
+import { CALL_SHAPE_FILE } from "./own-recording/call-shape";
 
 const { log } = logger.scoped("meetings-retention");
 
@@ -38,9 +40,15 @@ const SOUND_PATHS = RECORDED_SOUND_PATHS;
 /**
  * Made from the capture when the meeting opens in the editor: the frame list, the proxy movie (the same screen, with
  * the meeting audio) and its caption cache. They go with the capture; opening the editor rewrites them, so their
- * time dates a meeting only when its capture is already gone.
+ * time dates a meeting only when its capture is already gone. The masked trees of the call window go the same way: they
+ * are for the repair of a parser, and the check of the marks stays without them.
  */
-const DERIVED_PATHS = [RECORDING_MANIFEST, PROXY_FILE, basename(transcriptCachePath(PROXY_FILE))] as const;
+const DERIVED_PATHS = [
+    RECORDING_MANIFEST,
+    PROXY_FILE,
+    basename(transcriptCachePath(PROXY_FILE)),
+    CALL_SHAPE_FILE,
+] as const;
 /** When the last pass ran, beside the meeting folders. */
 export const RETENTION_STAMP_FILE = "retention-last.json";
 
@@ -58,7 +66,7 @@ export interface PruneResult {
     plans: PrunePlan[];
     /** The trash batch the paths went into, or null when nothing moved. */
     batch: string | null;
-    /** The planned paths still on disk after the pass: the `tools rm` rules move them only with the owner's approval. */
+    /** The planned paths still on disk after the pass: something about them needs a look, such as git tracking them. */
     left: string[];
 }
 
@@ -222,13 +230,15 @@ function picturesWithText(folder: string, pictures: string[]): string[] {
     return [...pictures.filter((path) => path !== framesDir), ...read.map((name) => join(framesDir, name))];
 }
 
-/** The repository's delete helper: the `tools rm` rules and trash, never a plain unlink. A path the rules deny stays. */
+/**
+ * The repository's delete helper: the `tools rm` rules and trash, never a plain unlink. The owner's answer is
+ * `capture.retentionDays` and `capture.audioRetentionDays`; without `retentionMayMove` no picture ever went.
+ */
 export const trashWithRm: TrashPaths = (paths) => {
     const config = loadRmConfig();
     const caller = rmCallerFromRuntime();
     const ctx = defaultRuleContext(config, caller, process.cwd());
-    // Automatic retention moves only what the rules allow outright; a path that needs approval stays where it is.
-    const plan = planRemoval(paths, ctx).filter((item) => item.verdict.kind === "allow");
+    const plan = planRemoval(paths, ctx).filter(retentionMayMove);
 
     if (plan.length === 0) {
         return null;
@@ -276,7 +286,7 @@ export function pruneCaptures(
     if (left.length > 0) {
         log.warn(
             { left: left.length, sample: left.slice(0, 3), meetings: plans.length, days: options.days },
-            `capture retention left paths in place: the ${toolCommand("rm")} rules move them only with the owner's approval (${toolCommand("rm", "-n")} <path> names the rule)`
+            `capture retention left paths in place: a ${toolCommand("rm")} rule keeps them (${toolCommand("rm", "-n")} <path> names it)`
         );
     }
 

@@ -1,14 +1,19 @@
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { formatCount } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type Block, json2md } from "@genesiscz/utils/json2md";
 import { type MeetingRecord, selfMark } from "@genesiscz/utils/meetings/record";
 import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
 import { truncateDisplay } from "@genesiscz/utils/table";
 import { formatClock, localTime } from "@genesiscz/utils/transcribe/render";
+import { type VoiceReport, voiceReports } from "./engine/words/report";
+import { factSentences, peopleOfFacts } from "./engine/words/why";
+import { microphoneSentences } from "./recorded-microphones";
 import { recordingSummary } from "./screen";
 import { TOOL } from "./shared";
+import { askedInText } from "./shared-voices/evidence";
 import type { ShowFacts } from "./show-json";
 import { present } from "./source-audio";
 import { assignedTo, assignmentText } from "./speaker-assign";
@@ -54,6 +59,12 @@ export function showText(record: MeetingRecord, { lostSound = {}, olderExports =
     }
 
     facts.push(...recordingSummary(record));
+    const microphones = microphoneSentences(record.recording, (iso) => localTime(iso).slice(11));
+
+    if (microphones.length > 0) {
+        facts.push(`microphone: ${microphones.join(" ")}`);
+    }
+
     const lost = AUDIO_SOURCES.flatMap((source) => {
         const seconds = lostSound[source];
         return seconds === undefined ? [] : [`${SOUND_NAMES[source]} ${seconds} s`];
@@ -87,6 +98,29 @@ export function showText(record: MeetingRecord, { lostSound = {}, olderExports =
     }
 
     const blocks: Block[] = [{ ul: facts }];
+    const reports = voiceReports(record);
+    const voices = reports.filter((voice) => peopleOfFacts(voice).length > 0);
+    const called = ({ person, shownAs, confidence, lines }: VoiceReport) => {
+        const sure = person && confidence !== undefined ? `, ${Math.round(confidence * 100)} %` : "";
+        return `${person ?? shownAs ?? "nobody"} (${formatCount(lines, "line")}${sure})`;
+    };
+
+    if (voices.length > 0) {
+        blocks.push(
+            { h2: "Voices that a fact of the meeting names" },
+            {
+                ul: voices.map((voice) => `${called(voice)}: ${factSentences(voice.facts ?? []).join(" ")}`),
+            }
+        );
+    }
+
+    const elsewhere = reports.flatMap((voice) =>
+        voice.askedIn ? [`${called(voice)}: ${askedInText(voice.askedIn)}`] : []
+    );
+
+    if (elsewhere.length > 0) {
+        blocks.push({ h2: "Voices that another meeting asks about" }, { ul: elsewhere });
+    }
 
     if (record.context.length > 0) {
         blocks.push(

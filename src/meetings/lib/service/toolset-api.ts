@@ -26,6 +26,8 @@ import { dictionaryEntrySchema } from "@genesiscz/utils/transcribe/dictionary";
 import { DEFAULT_SPAN_GAP_SEC } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
 import { meetingTimeRangeSchema } from "../moment-schema";
+import { callWindowOptionsSchema } from "../own-recording/call-window-report";
+import { soundRecheckSchema } from "../sound-recheck";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
     itemsRecheck,
@@ -40,15 +42,20 @@ import {
     listenPrepare,
     meetingFinish,
     meetingPeopleEdit,
+    meetingSourcesRead,
     meetingSummaryMake,
     meetingSummaryPreview,
     meetingSummaryRead,
     meetingsMethod,
     meetingsSearch,
+    meetingsSourcesCheck,
+    meetingTranscribeMake,
+    meetingTranscribePreview,
     meetingVoice,
     momentSave,
     voiceBackfill,
     voiceEnrol,
+    voicesApart,
     voicesApply,
     voicesCorrections,
     voicesDedupe,
@@ -64,6 +71,7 @@ import {
     voicesRename,
     voicesSample,
     voicesUndo,
+    voicesUnknown,
     voicesWithdraw,
 } from "./api";
 
@@ -74,6 +82,7 @@ import {
  */
 
 import { meetingSeatsSchema } from "@genesiscz/utils/meetings/seats";
+import { MEETING_SOURCE_IDS } from "@genesiscz/utils/meetings/sources";
 import { byChannelOptionsSchema } from "../by-channel";
 
 export const byChannel = defineMethod({
@@ -130,6 +139,26 @@ export const summaryMake = defineMethod({
     ...meetingSummaryMake,
     name: "summaryMake",
     doc: `Send a meeting's transcript to the model that the meetings model settings allow and save the summary, meetings.summaryMake({ meeting, replace? }). Only when the user asked for a summary; read summaryPreview first. Without replace: true a saved summary stays and nothing is sent. { made: false, code, text } says why there is none. CLI twin: ${toolCommand("meetings", "summary")} <meeting> --make --yes.`,
+});
+export const sources = defineMethod({
+    ...meetingSourcesRead,
+    name: "sources",
+    doc: `What each source of a meeting gave, meetings.sources({ meeting: "last" }): sources [{ id, label, ownsWords, facts }] with the owner of the words first; each fact (words, channels, speaking, participants, sound) has state whole, part or none, coveredSec and a text that says how much of the meeting it covers or why it covers nothing. incomplete names what all sources together do not cover, and summary is one line. It measures nothing. CLI twin: ${toolCommand("meetings", "sources")} <meeting>.`,
+});
+export const sourcesCheck = defineMethod({
+    ...meetingsSourcesCheck,
+    name: "sourcesCheck",
+    doc: `Whether our own recorder's speaker marks can be believed, meetings.sourcesCheck({ since: "2026-12-22" }) or ({ meeting: "last" }): summary counts the verdicts, the apps, the reasons of failed reads and lists the saved window shapes; checks has one entry for each recording with verdict (works, gaps, silent, unread, no-call), text, problems by code, numbers against the sound, compared against each other source, and shape.path (masked trees, to repair a parser from). It opens no window and writes nothing. CLI twin: ${toolCommand("meetings", "sources", "check")} [<meeting>] [--since <date>].`,
+});
+export const transcribePreview = defineMethod({
+    ...meetingTranscribePreview,
+    name: "transcribePreview",
+    doc: `What writing our own recorder's sound down would do, meetings.transcribePreview({ meeting: "last" }): model, seconds of sound, usd (0 for a local model, null when unknown), use ("lines": the words become the transcript; "comparison": another source owns the lines and nothing changes), replaces, and refusal when nothing would run. It runs no model. CLI twin: ${toolCommand("meetings", "transcribe")} <meeting> --dry-run.`,
+});
+export const transcribe = defineMethod({
+    ...meetingTranscribeMake,
+    name: "transcribe",
+    doc: `Write our own recorder's sound down with the local model, meetings.transcribe({ meeting, language? }): the transcript of a recording that no other source has. It takes minutes; a stopped run goes on where it was. Read transcribePreview first. Name a provider that is not local only when the user asked for it: the sound leaves this Mac and can cost money. Lines with answers on them are never replaced. CLI twin: ${toolCommand("meetings", "transcribe")} <meeting>.`,
 });
 export const open = defineMethod({
     name: "open",
@@ -503,7 +532,7 @@ export const assignLines = defineMethod({
     params: z
         .object({
             person: z.string().min(1),
-            /** The start time of each line, "12:34" or "1:02:03". */
+            /** The start time of each line, "12:34" or "1:02:03", with the line's index when two start together: "12:34#41". */
             lines: z.array(z.string().min(1)).min(1),
             reason: z.string().min(1).optional(),
         })
@@ -513,7 +542,7 @@ export const assignLines = defineMethod({
     resultName: "{ entry?, skipped, warnings? }",
     effect: "reversible",
     doc:
-        'Name single transcript lines by their start times (`speakers.assign("Alice", ["12:34"])`). `entry.token` undoes it with items.reopen. CLI twin: ' +
+        'Name single transcript lines by their start times (`speakers.assign("Alice", ["12:34"])`). When two lines start within half a second, `skipped` names both, and "12:34#41" (time and line index) picks one. `entry.token` undoes it with items.reopen. CLI twin: ' +
         toolCommand("meetings people assign") +
         " <meeting> <person> --line <time> [--reason <text>] --json.",
 });
@@ -793,6 +822,15 @@ export const audioApply = defineMethod({
     effect: "reversible",
     doc: "Explicitly preserve a revalidated audio plan. Leaves originals untouched.",
 });
+export const audioClock = defineMethod({
+    name: "audio.clock",
+    params: z.object({ meeting: z.string().min(1).optional(), apply: z.boolean().optional() }).strict(),
+    result: soundRecheckSchema,
+    resultName:
+        "{ checked, meetings: { meeting, before?, clock, moved: { mic?, system? } }[], skipped, applied, backup? }",
+    effect: "reversible",
+    doc: `Compares our own tracks with the sound of the source and returns the recordings where they play the wrong seconds: a track lies more than 0.1 s beside the source (moved: by how many seconds each track moves), or the source stopped and went on (clock.later: a correction after each step). Each has its saved clock (before) and the measured one (clock). Writes only with apply: true, after a backup of the old clock. Without a meeting it reads every recording, a few seconds each. CLI twin: ${toolCommand("meetings", "audio", "clock")} [<meeting>] [--apply] --json.`,
+});
 
 export const configGet = defineMethod({
     name: "config.get",
@@ -835,11 +873,23 @@ export const watchOnceMethod = defineMethod({
 });
 export const autostartMethod = defineMethod({
     name: "autostart",
-    params: z.object({ mode: z.enum(["on", "off", "status"]).optional() }).strict(),
-    positional: ["mode"],
+    params: z
+        .object({ mode: z.enum(["on", "off", "status"]).optional(), source: z.enum(MEETING_SOURCE_IDS).optional() })
+        .strict(),
+    positional: ["mode", "source"],
     result: z.unknown(),
+    resultName: "{ enabled, sources: { id, label, enabled }[], running, lastFailure? }",
     effect: "reversible",
-    doc: `Read or change ${toolCommand("meetings", "autostart")}. Returns enabled, running and the last failed or partial start with its time and delivery receipts.`,
+    doc: `Read or change what starts a recording by itself: meetings.autostart("on", "recorder") (CLI twin: ${toolCommand("meetings", "autostart")} on|off|status [--source <id>]). source "wisprflow" (the default) follows Wispr Flow's meetings; "recorder" follows a call in Teams or Google Meet by our own detection. Returns enabled (any source), each source with on or off, running and the last failed or partial start with its time and delivery receipts.`,
+});
+export const callWindow = defineMethod({
+    name: "callWindow",
+    params: callWindowOptionsSchema,
+    result: z.unknown(),
+    resultName:
+        "{ platform, app?, pid?, microphone, readings: { atSec, facts: { speaking, muted, people, reason? } | null }[], windows, nodes?, ms?, cut?, changedClasses, dump? }",
+    effect: "read",
+    doc: `Who speaks, who is muted and who is in the running call, as its window shows it now: meetings.callWindow(). platform null: no app of a known call platform uses the microphone; facts null: the app shows no call. speaking null is not nobody: reason says why it was not read. {seconds} reads once a second and returns each change; {dump: "/abs/file.json"} writes the window's shape with private words replaced; {pid} reads that app. CLI twin: ${toolCommand("meetings", "call-window")} [--seconds <n>] [--dump <file>].`,
 });
 export const captureCostMethod = defineMethod({
     name: "captureCost",
@@ -1305,6 +1355,14 @@ export const voiceLibraryMethods = {
         ...voicesRecheck,
         doc: `Return the names that agents confirmed from the voice alone and that rest on voice samples a correction took from the person since: { status, samples, affected, people, planToken }. Saves nothing; { apply: true } makes them suggestions again after a backup and returns the token for voices.undo. A name a person confirmed never changes. CLI: ${toolCommand("meetings voices recheck")} [--apply] --json.`,
     }),
+    unknown: defineMethod({
+        ...voicesUnknown,
+        doc: `Return the unknown people who speak in several meetings: { setting, people: [{ seat, meetings, seconds, voices: [{ id, meeting, title, shownAs, seconds, lines, atSec, question?, state }] }], alone }. state says whether the question asks there (asks) or waits for the one of another meeting (waits). { meeting }: only the people of that meeting. CLI: ${toolCommand("meetings voices unknown")} [--meeting <id>] --json.`,
+    }),
+    apart: defineMethod({
+        ...voicesApart,
+        doc: `Say that the voice { voice: id } of voices.unknown is not the same person as in the other meetings, or with { from: [ids] } not as in these; it is kept, and the voice asks for itself again. { undo: true } takes it back. CLI: ${toolCommand("meetings voices apart")} <voice> [<other>...] [--undo] --json.`,
+    }),
     rename: defineMethod({
         ...voicesRename,
         doc: `Name a person's voice samples again with no wrong-person refusal: a target the people list knows becomes a people merge (undo.method people.unmerge), a new name re-keys the samples (undo.method voices.undo). Set preview to true for the mechanism, sample IDs and planToken to pass when confirming. CLI: ${toolCommand("meetings voices rename")} <person> --to <person> [--yes] --json.`,
@@ -1325,7 +1383,7 @@ export const answerMethods = {
 export const jobsMethods = {
     list: defineMethod({
         ...jobsList,
-        doc: `Return the engine's own jobs after recordings and after a person's answers, newest first: trigger, state, waitsFor.text, progress, result. { meeting?, active? }. CLI: ${toolCommand("meetings jobs list")} [--meeting <m>] [--active] --json.`,
+        doc: `Return the engine's own jobs after recordings, after a person's answers and for a changed voice, newest first: trigger, reason (why this meeting, for a changed voice), state, waitsFor.text, progress, result. { meeting?, active? }. CLI: ${toolCommand("meetings jobs list")} [--meeting <m>] [--active] --json.`,
     }),
     show: defineMethod({
         ...jobsShow,
@@ -1348,11 +1406,11 @@ export const jobsMethods = {
     }),
     settings: defineMethod({
         ...jobsSettings,
-        doc: `Return what the engine does after a recording, after a person's answers, on battery and after a finish as { project?, settings: [{ key, value, from, saved, choices, … }] }, for the global level, { project } or { meeting }. CLI: ${toolCommand("meetings jobs settings")} [--project <name>] --json.`,
+        doc: `Return what the engine does after a recording, with a recording that no other source wrote down, after a person's answers, in other meetings of a changed voice, on battery and after a finish, and what the facts of a meeting may do with its voices, as { project?, settings: [{ key, value, from, saved, choices, … }] }, for the global level, { project } or { meeting }. CLI: ${toolCommand("meetings jobs settings")} [--project <name>] --json.`,
     }),
     set: defineMethod({
         ...jobsSet,
-        doc: `Save { key: "engine.afterRecording" | "engine.afterAnswers" | "engine.onBattery" | "engine.afterFinish", value } or remove it with { key, clear: true }, globally or for { project }, and return the settings. CLI: ${toolCommand("meetings jobs set")} <key> [value] [--clear] [--project <name>] --json.`,
+        doc: `Save { key: "engine.afterRecording" | "sources.recorder.words.afterRecording" (when-missing or off, global only) | "engine.afterAnswers" | "engine.otherMeetings" | "engine.onBattery" | "engine.afterFinish" | "meetings.voices.witnesses" (teach, name or off, global only), value } or remove it with { key, clear: true }, globally or for { project }, and return the settings. CLI: ${toolCommand("meetings jobs set")} <key> [value] [--clear] [--project <name>] --json.`,
     }),
 };
 
@@ -1389,6 +1447,10 @@ export const meetingsToolsetApi = defineApi({
         summary,
         summaryPreview,
         summaryMake,
+        sources,
+        sourcesCheck,
+        transcribePreview,
+        transcribe,
         levels,
         schemaMethod,
         open,
@@ -1414,6 +1476,7 @@ export const meetingsToolsetApi = defineApi({
         configGet,
         audioPlan,
         audioApply,
+        audioClock,
         configSet,
         captureCostMethod,
         captureBlockersMethod,
@@ -1421,6 +1484,7 @@ export const meetingsToolsetApi = defineApi({
         framesCompressMethod,
         recordStart,
         autostartMethod,
+        callWindow,
         watchOnceMethod,
         assignSweepMethod,
     ],

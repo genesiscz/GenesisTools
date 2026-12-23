@@ -45,12 +45,18 @@ import { actionMentions } from "./engine/review/ActionMentions";
 import { contradictedAnswers, refreshContradictions } from "./engine/review/ContradictedAnswers";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
-import { ownedByVoice, refreshVoiceQuestions, wholeVoiceQuestions } from "./engine/review/WholeVoiceQuestions";
+import {
+    ownedByVoice,
+    refreshVoiceQuestions,
+    settleLineQuestions,
+    wholeVoiceQuestions,
+} from "./engine/review/WholeVoiceQuestions";
 import type { VoiceSearch } from "./engine/words/MeetingVoices";
 import type { VoiceNames } from "./engine/words/VoiceNames";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, longStretches, qualityLines, uncertainSharedCallRanges } from "./listen-quality";
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
+import { retireLostGuesses } from "./lost-guesses";
 import type { NewItem } from "./new-item";
 import { personStays, rosterPresence, speechAfter } from "./person-stays";
 import {
@@ -853,6 +859,9 @@ function buildSuggestions(
         fusion: options.fusion,
     });
     const { taken } = proposals;
+    // The sides that this run heard, or every line when an older labeler compared the lines by themselves.
+    const byLine = !options.hearings?.length && options.labels?.some((label) => label.labeler === "voice");
+    retireLostGuesses(taken, (line) => byLine || attribution.heard?.has(line) === true);
 
     // Only the unsure items that matter become questions for `tools meetings listen`, clustered and ranked.
     const policy = reviewPolicies.create(options.reviewPolicy ?? "ordinary");
@@ -891,6 +900,7 @@ function buildSuggestions(
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
         refreshVoiceQuestions(taken, context);
+        settleLineQuestions(record.items, context);
     }
     // Without the recording's voices nothing can contradict an answer, and nothing closes a question about one.
     const contradictions =
@@ -1036,7 +1046,8 @@ type StayEdit = {
     after: MeetingRecord["participants"][number]["stays"];
 };
 
-function suggestionInputKey(record: MeetingRecord): string {
+/** What a plan rests on of a record, without its guesses. A plan is written only while the record still has this key. */
+export function suggestionInputKey(record: MeetingRecord): string {
     // Attendance lookup also records diagnostic history. It does not change the evidence in this plan.
     const { history: _history, ...inputs } = record;
     return sha256Json(inputs);

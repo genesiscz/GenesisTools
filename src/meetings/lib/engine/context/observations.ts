@@ -155,7 +155,7 @@ function restrictToParts(read: ScreenRecordRead, record: MeetingRecord, meeting:
     if (!parts) {
         return true;
     }
-    const zero = read.zeroMs;
+    const zero = read.clock.zeroMs;
     const clock = record.recording?.clock;
     if (!clock || Date.parse(clock.startedAt) !== zero || parts[0]?.firstLine !== 0 || parts[0].offsetMs !== 0) {
         return false;
@@ -190,7 +190,7 @@ function restrictToParts(read: ScreenRecordRead, record: MeetingRecord, meeting:
         }
         for (const span of read.spans) {
             const fromMs = Math.max(span.fromMs, zero + part.offsetMs);
-            const toMs = Math.min(span.toMs, zero + part.endSec * 1000);
+            const toMs = Math.min(span.toMs, read.clock.msAt(part.endSec));
             if (toMs > fromMs) {
                 bounded.push({ fromMs, toMs });
             }

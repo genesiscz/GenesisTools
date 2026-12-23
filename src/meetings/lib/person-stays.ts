@@ -1,3 +1,4 @@
+import { isRosterControl } from "@genesiscz/utils/meetings/people";
 import type { MeetingParticipant, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { activeSeatPeople } from "@genesiscz/utils/meetings/seats";
 import type { LineEvidence, SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
@@ -228,11 +229,13 @@ export function rosterPresence(
     durationSec: number,
     options?: { rederiveLeaves: boolean }
 ): Presence[] {
-    return personStays({ record, durationSec }).flatMap((person) =>
-        person.stays.map((stay) =>
-            presenceOf(person, options?.rederiveLeaves ? beforeInferredLeave(stay) : stay, durationSec)
-        )
-    );
+    return personStays({ record, durationSec })
+        .filter((person) => !isRosterControl(person.name))
+        .flatMap((person) =>
+            person.stays.map((stay) =>
+                presenceOf(person, options?.rederiveLeaves ? beforeInferredLeave(stay) : stay, durationSec)
+            )
+        );
 }
 
 /**

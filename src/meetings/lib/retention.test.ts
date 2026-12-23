@@ -41,6 +41,7 @@ import {
     resetDueFrameCheck,
     startDueFrameCompression,
 } from "./frame-compress";
+import { CALL_RUNS_FILE, CALL_SHAPE_FILE } from "./own-recording/call-shape";
 import { framesOnDisk } from "./recorder-shared";
 import { capturesToPrune, pruneCapturesDaily, trashWithRm } from "./retention";
 
@@ -118,6 +119,23 @@ describe("capture retention", () => {
         expect(capturesToPrune(store, { days: 30, now }).map((plan) => plan.meetingId)).not.toContain(
             "2026-09-03_10-00-text-only"
         );
+    });
+
+    test("the trees of the call window go with the pictures, and what the reader did stays", () => {
+        const store = fresh();
+        const old = "2026-09-01_10-00-old";
+        meetingWithCaptures(store, old, 60);
+        meetingWithCaptures(store, "2026-11-01_10-00-new", 2);
+
+        for (const id of [old, "2026-11-01_10-00-new"]) {
+            mkdirSync(join(store.folder(id), "evidence"), { recursive: true });
+            writeFileSync(join(store.folder(id), CALL_SHAPE_FILE), "{}");
+            writeFileSync(join(store.folder(id), CALL_RUNS_FILE), "{}");
+        }
+
+        expect(capturesToPrune(store, { days: 30, now }).map((plan) => [plan.meetingId, plan.paths])).toEqual([
+            [old, [join(store.folder(old), "frames"), join(store.folder(old), CALL_SHAPE_FILE)]],
+        ]);
     });
 
     test("recorded sound stays while audioRetentionDays is unset, and goes after its own newest file when set", () => {
@@ -258,6 +276,39 @@ test("retention leaves approval-required tracked files untouched", () => {
         expect(move).not.toHaveBeenCalled();
     } finally {
         move.mockRestore();
+    }
+});
+
+test("the daily pass moves a store path that no rule names, and keeps one that a rule asks about", () => {
+    const { target } = removal.planRemoval(
+        [import.meta.path],
+        removal.defaultRuleContext(removal.loadRmConfig(), removal.rmCallerFromRuntime(), process.cwd())
+    )[0]!;
+    const planned = (name: string, verdict: removal.RmPlanItem["verdict"]) => ({
+        target: { ...target, path: `/store/m1/${name}` },
+        verdict,
+    });
+    const plan = spyOn(removal, "planRemoval").mockReturnValue([
+        planned("frames", { kind: "ask", rule: "default", reason: "no rule allows it" }),
+        planned("recording.json", { kind: "allow", rule: "root", reason: "a trusted root" }),
+        planned("audio", { kind: "ask", rule: "git-tracked", reason: "tracked by git" }),
+        planned("cache", { kind: "ask", rule: "default", reason: "a live cache", stayInPlace: "a live cache" }),
+        planned("proxy.mp4", { kind: "deny", rule: "hard-deny", reason: "never" }),
+    ]);
+    const moved: string[] = [];
+    const move = spyOn(removal, "moveToTrash").mockImplementation((requests) => {
+        moved.push(...requests.map((request) => request.target.path));
+        return null;
+    });
+    const drain = spyOn(removal, "kickDrainer").mockImplementation(() => undefined);
+
+    try {
+        trashWithRm(["/store/m1"]);
+        expect(moved).toEqual(["/store/m1/frames", "/store/m1/recording.json"]);
+    } finally {
+        plan.mockRestore();
+        move.mockRestore();
+        drain.mockRestore();
     }
 });
 

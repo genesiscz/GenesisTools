@@ -279,6 +279,24 @@ function keep<P extends "evidence" | "clock">(
     return value;
 }
 
+/**
+ * Saves the meeting and returns it. No lines after a copy with lines means the source lost them (deleted or withheld in
+ * the app), not that nobody spoke, so the saved meeting stays and is returned, as `keep` does for the other parts.
+ */
+function keepLines(folder: string, ref: SourceCopyRef, meeting: SourceMeeting): SourceMeeting {
+    if (meeting.transcript.length === 0) {
+        const saved = readSourceCopy(folder, "meeting", ref)?.value;
+
+        if (saved?.transcript.length) {
+            log.info({ folder }, "the source has no lines now; the record's own copy is used");
+            return saved;
+        }
+    }
+
+    saveSourceCopy(folder, "meeting", ref, meeting);
+    return meeting;
+}
+
 /** The copy's token for `revision` when the source cannot answer one: the meeting and the clock it was read with. */
 function copyRevision(folder: string, ref: SourceCopyRef): string | undefined {
     const meeting = copyHeader(folder, "meeting", ref);
@@ -355,10 +373,7 @@ export function copyBackedSource(
                 "meeting",
                 id,
                 () => source.load(id, reach("meeting", id)),
-                (loaded) => {
-                    saveSourceCopy(folder, "meeting", refOf(id), loaded);
-                    return loaded;
-                }
+                (loaded) => keepLines(folder, refOf(id), loaded)
             );
 
             if (first && copyHeader(folder, "meeting", refOf(id))) {
@@ -480,6 +495,7 @@ export function copyOnlySource(
     return {
         id: sourceId,
         label: `${sourceId} (the record's copy)`,
+        facts: ["words", "channels", "speaking", "participants"],
         load: async (id) => {
             const saved = readSourceCopy(folder, "meeting", { sourceId, sourceMeetingId: id });
 

@@ -418,6 +418,20 @@ describe("PeopleDirectory.known", () => {
         ]);
     });
 
+    test("the owner is who recorded their own meetings, never a guest whose recording was imported", async () => {
+        const { store, book } = scratch([
+            meeting("m1", "2026-11-08T10:00:00Z", {
+                participants: [{ name: "Dana Example", self: true }, { name: "Alice Example" }],
+            }),
+            meeting("m2", "2026-11-09T10:00:00Z", {
+                participants: [{ name: "Alice Example", self: true }, { name: "Dana Example" }],
+                recordedBy: { owner: false, person: "Alice Example", from: "wisprflow" },
+            }),
+        ]);
+        const { people } = await peopleDirectory({ store, config: meetingsConfigSchema.parse({}), book }).known("");
+        expect(people.filter((person) => person.self).map((person) => person.name)).toEqual(["Dana Example"]);
+    });
+
     test("a source that throws is failed with its message, and the rest still answer", async () => {
         const { store, book } = rankedStore();
         const broken: PeopleSource = {

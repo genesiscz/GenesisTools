@@ -158,6 +158,21 @@ export function markMeetingSoundLoss(options: {
             excluded.push([muted, stoppedMs]);
         }
         excluded.sort(([a], [b]) => a - b);
+        const deviceReason = (from: number, to: number) => {
+            for (const change of changes) {
+                if (
+                    change.kind === "device" &&
+                    change.source === source &&
+                    change.reason &&
+                    change.atMs <= to &&
+                    change.untilMs >= from
+                ) {
+                    return change.reason;
+                }
+            }
+
+            return undefined;
+        };
         const reasonFor = (from: number, to: number, fallback: string) => {
             for (const change of changes) {
                 if (
@@ -166,9 +181,18 @@ export function markMeetingSoundLoss(options: {
                     change.atMs <= to &&
                     change.untilMs >= from
                 ) {
-                    return source === "mic" ? "microphone input changed" : "system output changed";
+                    // The levels name a change too, a moment earlier or later and without its cause.
+                    return (
+                        deviceReason(from, to) ??
+                        (source === "mic" ? "microphone input changed" : "system output changed")
+                    );
                 }
-                if (change.kind === "failure" && change.atMs >= from && change.atMs <= to) {
+                if (
+                    change.kind === "failure" &&
+                    (change.source ?? source) === source &&
+                    change.atMs >= from &&
+                    change.atMs <= to
+                ) {
                     return change.reason;
                 }
             }
@@ -227,7 +251,17 @@ export function markMeetingSoundLoss(options: {
         if (!options.sources.includes(source)) {
             continue;
         }
-        const failures = changes.filter((change) => change.kind === "failure");
+        const failures = changes.flatMap((change) => {
+            const hits =
+                change.kind === "failure" &&
+                (change.source === undefined ||
+                    (change.source === source &&
+                        // Another microphone took over: the sound went on.
+                        !changes.some(
+                            (later) => later.kind === "device" && later.source === source && later.untilMs > change.atMs
+                        )));
+            return hits ? [change] : [];
+        });
         const first = failures[0];
         const last = failures.at(-1);
         if (

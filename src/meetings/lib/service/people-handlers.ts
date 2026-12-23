@@ -21,6 +21,7 @@ import {
     renameVoiceOwner,
     voiceQuality,
     voiceSample,
+    voiceScopes,
 } from "../voices";
 import type { MeetingsParsedParams, MeetingsResult, VOICES_METHODS } from "./api";
 import { actorOfCall, guessAgain } from "./decision-handlers";
@@ -117,6 +118,7 @@ export function voicesHandlers(
         }
         return result;
     }
+    const configOf = async () => deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read();
     // A missing or ambiguous meeting answers with the typed refusal `meeting.show` gives (`meeting-not-found`,
     // `meeting-ref`), not with the voice library's plain error.
     const knownMeetings = (refs: readonly string[] | undefined) => {
@@ -153,6 +155,15 @@ export function voicesHandlers(
             }
 
             return result;
+        },
+        "voices.unknown": async ({ meeting }) => {
+            const { unknownVoices } = await import("../shared-voices/report");
+            const id = meeting === undefined ? undefined : recordOf(store, meeting).id;
+            return unknownVoices({ store, config: await configOf(), ...(id ? { meeting: id } : {}) });
+        },
+        "voices.apart": async (params) => {
+            const { tellApart } = await import("../shared-voices/report");
+            return tellApart({ store, config: await configOf(), ...params });
         },
         "voices.rename": async (p, context) => {
             const result = await renameVoiceOwner({ ...access, ...p, people: await directoryOf(store, deps) });
@@ -235,10 +246,8 @@ export function voicesHandlers(
             return result;
         },
         "voices.remove": async (params, context) => {
-            const predictionScope = (
-                await (deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read())
-            ).global.speakerLabels.voice.sampleScope;
-            const request = { ...access, ...params, predictionScope };
+            const config = () => deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read();
+            const request = { ...access, ...params, ...(await voiceScopes({ config })) };
             const result = params.preview ? planVoiceRemoval(request) : await removeVoice(request);
             if (!params.preview) {
                 if ("token" in result && typeof result.token === "string") {

@@ -57,7 +57,7 @@ export function captureSuggestionRevision({
     record: MeetingRecord;
     screen?: boolean;
     profileHistory?: boolean;
-    /** With `profileHistory`: the projects whose whole voices teach the guesses (`wholeVoicesTeach`). */
+    /** With `profileHistory`: the projects whose whole voices teach the guesses (`wholeVoiceTeachers`). */
     wholeVoices?: TeachesWholeVoices;
     /** False: the caller compares the settings by their values. */
     settings?: boolean;

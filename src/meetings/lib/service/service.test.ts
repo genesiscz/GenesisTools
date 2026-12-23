@@ -11,7 +11,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { runGuess } from "@app/meetings/lib/engine-jobs/guess";
 import { ENGINE_STEPS, ENGINE_WAIT_TEXT } from "@app/meetings/lib/engine-jobs/job";
+import { windowIsOpen } from "@app/meetings/lib/engine-jobs/open-window";
 import { CUT_OFF_TEXT, EngineJobStore } from "@app/meetings/lib/engine-jobs/store";
 import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { toRpcTable } from "@genesiscz/utils/api-descriptor";
@@ -59,6 +61,7 @@ import { ocrPath } from "../frame-index";
 import { joinedCopyRef } from "../joined-source";
 import { lookMeeting } from "../look";
 import { screenTextChanges } from "../look-screen";
+import { GUESS_LOST_NOTE } from "../lost-guesses";
 import { writeModelCall } from "../models/call-log";
 import { OpenedMeeting } from "../opened-meeting";
 import { confirmVoiceSample } from "../person-door";
@@ -69,6 +72,7 @@ import { errorText } from "../shared";
 import { saveSourceCopy } from "../source-copy";
 import type { LinkedSource } from "../sources";
 import { assignmentConflicts } from "../speaker-assign";
+import { runSuggest } from "../suggest-run";
 import { SUMMARY_FILE } from "../summary";
 import type { MeetingSummary } from "../summary-schema";
 import { engineStaysQuiet, isolatedRoutes, publicCall } from "../testing/public-drivers";
@@ -468,7 +472,7 @@ test("look suppresses a global name where a confirmed label is meaningless", asy
 test("screen look parses only the requested window and viable display baselines in capture order", async () => {
     const { store } = scratchStore();
     const record = store.read(REVIEW.id)!;
-    const timeline = CallTimeline.stored(record);
+    const timeline = CallTimeline.stored(record, store);
     const folder = store.folder(record.id);
     const file = ocrPath(folder);
     const row = (sec: number, text: string, displayId: number, failed?: string) =>
@@ -662,6 +666,7 @@ function fakeSource(): TranscriptSource {
 
     return {
         id: "wisprflow",
+        facts: ["words", "channels", "speaking", "participants", "sound", "live"],
         label: "Fake",
         load: async () => meeting,
         revision: async () => "rev-7",
@@ -949,7 +954,11 @@ test("P2 scoped voice selection pins legacy numbers, rolls back failed correctio
         expect(get("winter").map((s) => s.id)).toEqual(yIds);
         expect(get("spring").some((s) => s.id === xId)).toBe(false);
         for (const r of [x, y]) {
-            expect(store.read(r.id)!.items.map((i) => i.id)).toEqual(["i2", "i3"]);
+            expect(store.read(r.id)!.items.map((i) => [i.id, i.evidence?.note])).toEqual([
+                ["i1", GUESS_LOST_NOTE],
+                ["i2", undefined],
+                ["i3", undefined],
+            ]);
         }
         expect(await client.call("voices.undo", { token: removed.token! })).toMatchObject({
             status: "applied",
@@ -975,7 +984,7 @@ test("P2 scoped voice selection pins legacy numbers, rolls back failed correctio
     }
 });
 
-test("voice descriptors validate the shared handlers: lists and removal previews write nothing; removal retires suggested names", async () => {
+test("voice descriptors validate the shared handlers: lists and removal previews write nothing; removal opens suggested names", async () => {
     const { store, linkedSource } = scratchStore();
     const record = await store.create(
         { title: "Voices", start: "2026-11-01T10:00:00Z", createdBy: "new", project: "service-voice-fixture" },
@@ -1039,14 +1048,16 @@ test("voice descriptors validate the shared handlers: lists and removal previews
         table.call("voices.sample", { project: record.project, person: "Alice Example", sample: 0 }, context)
     ).rejects.toThrow();
     await table.call("voices.remove", { project: record.project, person: "Alice Example" }, context);
-    expect(new MeetingStore(store.storage).read(record.id)?.items).toEqual([]);
+    expect(new MeetingStore(store.storage).read(record.id)?.items).toMatchObject([
+        { id: "i1", status: "suggested", evidence: { note: GUESS_LOST_NOTE } },
+    ]);
     expect(readVoiceStore(record.project!).people["Alice Example"]).toBeUndefined();
     for (const name of ["voices.list", "voices.preview", "voices.sample"]) {
         expect(VOICES_METHODS.find((method) => method.name === name)?.effect).toBe("read");
     }
 });
 
-test("a voice move journals the suggestions it retires, closes a question left deciding nothing, and its undo puts both back", async () => {
+test("a voice move journals the suggestions it opens, leaves their questions open, and its undo puts them back", async () => {
     const { store, linkedSource } = scratchStore();
     const record = await store.create(
         { title: "Voices", start: "2026-11-01T10:00:00Z", createdBy: "new", project: "service-voice-journal-fixture" },
@@ -1081,7 +1092,7 @@ test("a voice move journals the suggestions it retires, closes a question left d
             range("i1", 1),
             range("i2", 11),
             range("i3", 21),
-            // i4 decides only retired suggestions; i5 also decides one that stays.
+            // i4 decides only suggestions of the moved voice; i5 also decides another one.
             asks("i4", ["i1", "i2"]),
             asks("i5", ["i3", "i6"]),
             { ...range("i6", 31), speaker: "Carol Example", rules: [MeetingRule.Attendance] },
@@ -1121,19 +1132,23 @@ test("a voice move journals the suggestions it retires, closes a question left d
     }
 
     expect(moved.affected.map((row) => row.item)).toEqual(["i1", "i2", "i3"]);
-    expect(items().map((item) => [item.id, item.status])).toEqual([
-        ["i4", "rejected"],
-        ["i5", "suggested"],
-        ["i6", "suggested"],
+    expect(items().map((item) => [item.id, item.status, item.evidence?.note])).toEqual([
+        ["i1", "suggested", GUESS_LOST_NOTE],
+        ["i2", "suggested", GUESS_LOST_NOTE],
+        ["i3", "suggested", GUESS_LOST_NOTE],
+        ["i4", "suggested", undefined],
+        ["i5", "suggested", undefined],
+        ["i6", "suggested", undefined],
     ]);
-    // No open question is left that decides nothing.
-    expect(
-        items().filter((item) => item.kind === "question" && item.status === "suggested" && !item.decides.length)
-    ).toEqual([]);
     const journal = new DecisionJournal({ store });
     const entry = journal.read(record.id).find((one) => one.token === moved.token);
-    expect(entry?.action).toEqual({ kind: "voice-correction", correction: moved.token, retired: ["i1", "i2", "i3"] });
-    expect(entry?.changes.map((change) => change.id).sort()).toEqual(["i1", "i2", "i3", "i4", "i5"]);
+    expect(entry?.action).toEqual({
+        kind: "voice-correction",
+        correction: moved.token,
+        retired: [],
+        reopened: ["i1", "i2", "i3"],
+    });
+    expect(entry?.changes.map((change) => change.id).sort()).toEqual(["i1", "i2", "i3"]);
 
     const undone = voicesUndo.result.parse(await table.call("voices.undo", { token: moved.token }, context));
     expect(undone).toMatchObject({ status: "applied", restored: [record.id] });
@@ -1705,6 +1720,7 @@ async function startService(
         dir?: string;
         watch?: MeetingsServiceOptions["watch"];
         deps?: Partial<MeetingsHandlerDeps>;
+        engine?: MeetingsServiceOptions["engine"];
         beatMs?: number;
     } = {}
 ) {
@@ -1720,6 +1736,7 @@ async function startService(
         idleMs: 0,
         code: CODE,
         watch: options.watch ?? false,
+        ...(options.engine ? { engine: options.engine } : {}),
         ...(options.beatMs === undefined ? {} : { beatMs: options.beatMs }),
         ...quietDeps,
         ...options.deps,
@@ -3540,6 +3557,76 @@ describe("the Meetings service's connections", () => {
         ]);
     });
 
+    test("a question that a window shows stays, also when the window opened in the middle of a run", async () => {
+        const dir = serviceDir();
+        const { store, record } = await makeCall({ scenario: ordinary });
+        const suggestedAt = NOW.toISOString();
+        const base = { label: "Speaker 2", fromSec: 10, status: "suggested", confidence: 0.4, rules: ["presence"] };
+        // An earlier run gave the asked line another guess, so this run closes the question.
+        const items = [
+            { ...base, id: "i1", kind: "speaker-range", toSec: 10, speaker: "Dana Oak", suggestedAt },
+            {
+                ...base,
+                id: "i2",
+                kind: "question",
+                about: "speaker",
+                question: "Is Dana Oak speaking here?",
+                why: "Two names fit.",
+                priority: 5,
+                toSec: 20,
+                candidates: ["Dana Oak", "Alice Example"],
+                decides: ["i1", "i4"],
+                suggestedAt,
+            },
+            {
+                ...base,
+                id: "i4",
+                kind: "speaker-range",
+                toSec: 10,
+                speaker: "Robin Vale",
+                status: "rejected",
+                evidence: { retired: "seat changed" },
+                suggestedAt,
+            },
+        ];
+
+        const run = async (duringTheRun: () => Promise<void>) => {
+            await store.update(record.id, { command: "test", change: "an open question" }, (current) => {
+                current.items = meetingRecordSchema.shape.items.parse(items);
+            });
+            await runGuess({
+                store,
+                meeting: record.id,
+                trigger: "recording-end",
+                windowOpen: () => windowIsOpen(dir),
+                own: async () => ({ lines: true, notes: [] }),
+                signal: new AbortController().signal,
+                tell: () => {},
+                suggest: async (options) => {
+                    await duringTheRun();
+                    return runSuggest({ ...options, rules: ["speakers", "evidence"] });
+                },
+            });
+            return store.read(record.id)?.items.find((item) => item.id === "i2")?.status;
+        };
+
+        const { service } = await startService({ dir });
+        const window = await SocketMeetingsClient.connect(service.entry, {
+            role: "window",
+            protocol: MEETINGS_PROTOCOL,
+        });
+        expect(await run(async () => {})).toBe("rejected");
+        expect(await run(async () => void (await window.subscribe({}, () => {})))).toBe("suggested");
+
+        window.close();
+
+        while (windowIsOpen(dir)) {
+            await Bun.sleep(5);
+        }
+
+        expect(await run(async () => {})).toBe("rejected");
+    });
+
     test("a second start in the folder answers the running service", async () => {
         const { dir, service } = await startService();
         const second = await startMeetingsService({ dir, idleMs: 0, code: CODE, rivalWaitMs: 500, watch: false });
@@ -4353,6 +4440,25 @@ async function captureExamples(): Promise<Example[]> {
     await ask(window, "meeting.summary.make", { meeting: "nope" });
     await ask(
         window,
+        "meeting.sources",
+        { meeting: REVIEW.id },
+        "What each source gave: the words' owner, how much each one covers, and one line for a closed block."
+    );
+    await ask(
+        window,
+        "meetings.sources.check",
+        { meeting: REVIEW.id },
+        "Whether our own call marks can be believed: this meeting has no recording of ours."
+    );
+    await ask(
+        window,
+        "meeting.transcribe.preview",
+        { meeting: REVIEW.id },
+        "What writing our own recording down would do; this meeting has none, and refusal says so."
+    );
+    await ask(window, "meeting.transcribe", { meeting: "nope" });
+    await ask(
+        window,
         "models.call",
         { meeting: REVIEW.id, id: "last" },
         "One call with its texts; a call whose log was off has none."
@@ -4562,6 +4668,13 @@ async function captureExamples(): Promise<Example[]> {
             "dryRun: read only; a library with no repeated line lists none."
         );
         await ask(window, "voices.recheck", {}, "without apply: read only; a library with no correction finds none.");
+        await ask(
+            window,
+            "voices.unknown",
+            {},
+            "read only; a store without an unknown voice of several meetings lists nobody."
+        );
+        await ask(window, "voices.apart", { voice: "abcdef123456" });
     } finally {
         env.testing.set("GENESIS_TOOLS_HOME", home);
     }
@@ -5419,7 +5532,10 @@ describe("recoverable meeting finish", () => {
             reports.push(report);
             throw new Error("comparison sink closed");
         };
+        const settle = spyOn(await import("../shared-voices/settle"), "settleSharedVoices");
         const first = await finishMeeting(params, { store, excerptTrial, onSelection });
+        expect(settle).toHaveBeenCalledTimes(1);
+        settle.mockRestore();
         expect(first.committed).toBeTrue();
         expect(calls).toBe(1);
         expect(reports[0]).toMatchObject({ status: "compared", selected: [] });

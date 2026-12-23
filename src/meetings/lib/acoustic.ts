@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { toFloat32AudioWindow } from "@genesiscz/utils/audio/converter";
+import { decimate } from "@genesiscz/utils/audio/decimate";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { correlateEcho, echoForRange, readEchoCache } from "@genesiscz/utils/meetings/echo";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
@@ -104,23 +105,6 @@ export async function voiceMeeting(
         });
     }
     return scoreVoice({ ...voice, samples: readVoiceSamples(file) });
-}
-
-/** Every `factor` samples averaged into one: a low-pass copy at a lower rate for the lag search. */
-export function decimate(samples: Float32Array, factor: number): Float32Array {
-    const out = new Float32Array(Math.floor(samples.length / factor));
-
-    for (let i = 0; i < out.length; i++) {
-        let sum = 0;
-
-        for (let j = 0; j < factor; j++) {
-            sum += samples[i * factor + j]!;
-        }
-
-        out[i] = sum / factor;
-    }
-
-    return out;
 }
 
 /** The recording as it was read: a change of size or time means its scores were measured on other audio. */

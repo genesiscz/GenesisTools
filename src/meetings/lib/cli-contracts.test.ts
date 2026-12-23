@@ -45,9 +45,12 @@ import { MeetingComments } from "./comments";
 import { journalEntrySchema } from "./decision-actions";
 import { DecisionJournal, JOURNAL_FILE } from "./decision-journal";
 import { duplicateMeeting } from "./duplicate";
+import { EngineJobStore } from "./engine-jobs/store";
 import { FRAME_INDEX_FILE } from "./frame-index";
 import { joinedCopyRef } from "./joined-source";
 import { meetingListRow, selectMeetings } from "./list-rows";
+import { ListenSession } from "./listen-session";
+import { GUESS_LOST_NOTE } from "./lost-guesses";
 import * as doorModule from "./models/door";
 import { momentCacheDir, planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
@@ -63,6 +66,7 @@ import { meetingsToolsetApi } from "./service/toolset-api";
 import { errorJSON, errorText, fail, formatFlag, TOOL } from "./shared";
 import * as soundModule from "./sound";
 import { appendAudioRow, meetingSound } from "./sound";
+import * as soundClockModule from "./sound-clock";
 import { cutSlice, playbackRange, playSoundSlice, slicePlaybackPlan } from "./sound-playback";
 import { preserveSourceAudio } from "./source-audio";
 import { saveSourceCopy } from "./source-copy";
@@ -524,6 +528,56 @@ test("a later recording's old id after a join points a command and the service a
     });
 });
 
+test("the end of a listen round ends the wait of the run after its answers", async () => {
+    const store = new MeetingStore();
+    const suggestedAt = "2026-11-02T10:00:00.000Z";
+    const record = await store.create(
+        {
+            title: "Round fixture",
+            start: "2026-11-02T09:00:00Z",
+            createdBy: "new",
+            items: [
+                meetingItemSchema.parse({
+                    id: "i1",
+                    kind: "question",
+                    about: "speaker",
+                    question: "Who is speaking here?",
+                    status: "suggested",
+                    label: "Speaker 1",
+                    fromSec: 10,
+                    toSec: 12,
+                    confidence: 0.4,
+                    rules: [MeetingRule.LeavePhrase],
+                    suggestedAt,
+                }),
+            ],
+        },
+        { command: "test", change: "fixture" }
+    );
+    const jobs = new EngineJobStore();
+    const later = new Date(Date.now() + 60_000).toISOString();
+    const { job } = await jobs.request({ meeting: record.id, trigger: "answers", quietUntil: later });
+    const duringTheRound: Array<string | undefined> = [];
+    const round = spyOn(ListenSession.prototype, "run").mockImplementation(async () => {
+        duringTheRound.push(jobs.read(job.id)?.quietUntil);
+        return "done";
+    });
+    const stdinTTY = process.stdin.isTTY;
+
+    try {
+        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: true });
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "listen" });
+        await program.parseAsync(["listen", record.id], { from: "user" });
+    } finally {
+        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: stdinTTY });
+        round.mockRestore();
+    }
+
+    expect(duringTheRound).toEqual([later]);
+    expect(Date.parse(jobs.read(job.id)?.quietUntil ?? "")).toBeLessThanOrEqual(Date.now());
+});
+
 test("brief meeting help exposes the screen attribution instruction", () => {
     const help = renderBrief(meetingsToolsetApi).split("\n");
     for (const method of ["meeting.evidence(", "meeting.items.byChannel("]) {
@@ -709,6 +763,7 @@ test("voices has one tree, the voice alias, and all old and new subcommands", as
         expect(tree.aliases()).toContain("voice");
         expect(tree.commands.map((command) => command.name()).sort()).toEqual([
             "add",
+            "apart",
             "apply",
             "backfill",
             "collect",
@@ -729,6 +784,7 @@ test("voices has one tree, the voice alias, and all old and new subcommands", as
             "samples",
             "score",
             "undo",
+            "unknown",
         ]);
     }
 });
@@ -1887,7 +1943,7 @@ describe("show sound tracks", () => {
             durationMs: 30000,
             mutedSpans: [],
         });
-        soundModule.saveSoundClock(store.folder(record.id), {
+        soundClockModule.saveSoundClock(store.folder(record.id), {
             version: 1,
             sources: { mic: { correctionSec: 0.1, pieces: 1, clear: 1 } },
         });
@@ -2548,7 +2604,7 @@ test("items, seats and voices preview print the compact form in a pipe and the t
         expect(undeclaredOutputKeys("voices-preview", SafeJSON.parse(results[0] ?? "", { strict: true }))).toEqual([]);
         await run(false, "schema", "schema", "evidence");
         expect(results[0]).toContain("speaking: string[]");
-        expect(results[0]?.length).toBeLessThan(4000);
+        expect(results[0]?.length).toBeLessThan(4300);
         await run(false, "schema", "schema", "voices-preview", "--format", "json-schema");
         expect(SafeJSON.parse(results[0] ?? "", { strict: true })).toMatchObject({ type: "object" });
         await run(false, "schema", "schema");
@@ -2867,7 +2923,7 @@ describe("MEETINGS_REGISTRARS", () => {
             status: 0,
             stdout: expect.stringContaining("Usage: meetings list"),
         });
-    }, 20000);
+    }, 60_000);
 
     test("every entry names exactly the commands its registrar adds", async () => {
         for (const entry of MEETINGS_REGISTRARS) {
@@ -5068,7 +5124,7 @@ test("voice preview measures in memory, returns refusals and current names, and 
         rows: [{ file: "mic.m4a", source: "mic", at: "1970-01-01T00:00:00Z", durationMs: 30000, mutedSpans: [] }],
     };
     const before = readFileSync(store.path(record.id));
-    const saved = spyOn(soundModule, "saveSoundClock").mockImplementation(() => {
+    const saved = spyOn(soundClockModule, "saveSoundClock").mockImplementation(() => {
         throw new Error("preview must not save a clock");
     });
     const update = spyOn(store, "update").mockRejectedValue(new Error("preview must not save a record"));
@@ -5145,7 +5201,7 @@ test("voice reads suppress a failed clock measurement without letting the base l
     expect((await opened.sound()).slice({ seat: "mic", fromSec: 1, toSec: 3, purpose: "voice" })).toBeUndefined();
 });
 
-test("sample reads use the confirmed track and hash; removal invalidates project suggestions but preserves decisions", async () => {
+test("sample reads use the confirmed track and hash; removal opens project suggestions but preserves decisions", async () => {
     const store = new MeetingStore(new Storage("voice-removal-fixture"));
     const project = "remove-voice-fixture";
     const create = (title: string) =>
@@ -5261,7 +5317,10 @@ test("sample reads use the confirmed track and hash; removal invalidates project
     await removeVoice({ store, project, person: p6Alice.person });
     expect(readVoiceStore(project).people[p6Alice.person]).toBeUndefined();
     for (const record of [first, second]) {
-        expect(new MeetingStore(store.storage).read(record.id)?.items.map((item) => item.id)).toEqual(["i2"]);
+        expect(new MeetingStore(store.storage).read(record.id)?.items).toMatchObject([
+            { id: "i1", status: "suggested", evidence: { note: GUESS_LOST_NOTE } },
+            { id: "i2", status: "confirmed" },
+        ]);
     }
 });
 

@@ -322,6 +322,7 @@ describe("adoptPolishedMarkdown", () => {
 function fakeSource(meeting: SourceMeeting): TranscriptSource {
     return {
         id: "wisprflow",
+        facts: ["words", "channels", "speaking", "participants", "sound", "live"],
         label: "Fake",
         load: async () => meeting,
         revision: async () => null,

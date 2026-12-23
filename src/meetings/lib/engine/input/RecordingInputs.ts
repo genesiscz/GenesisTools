@@ -265,9 +265,8 @@ export class RecordingInputs {
                 join(opened.store.folder(opened.record.id), "evidence", "energy.bin"),
                 evidence.audioPath
             );
-        const { sourceLayout } = (await opened.linked()).source;
         return energy && evidence
-            ? calibrateRange(energy, evidence.segments, { fromSec, toSec }, { sourceLayout })
+            ? calibrateRange(energy, evidence.segments, { fromSec, toSec }, await opened.calibrationOptions())
             : undefined;
     }
 

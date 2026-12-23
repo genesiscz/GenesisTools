@@ -107,5 +107,11 @@ export async function finishMeeting(params: FinishParams, context: FinishContext
         throw new Error(`A review requires three-pass mode; this finish runs ${describeMode(resolved)}.`);
     }
 
-    return runFinishIntent({ ...input, mode: runnable.data }, context);
+    const result = await runFinishIntent({ ...input, mode: runnable.data }, context);
+    const { settleSharedVoices } = await import("./shared-voices/settle");
+    await settleSharedVoices({
+        store: context.store,
+        config: await (context.config?.() ?? new MeetingsConfigStore().read()),
+    });
+    return result;
 }

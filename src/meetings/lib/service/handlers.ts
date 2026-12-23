@@ -14,7 +14,7 @@ import type { PeopleSource } from "@genesiscz/utils/meetings/people-directory";
 import { type MeetingRecord, MeetingStore, missingMeetingText, parseSourceRef } from "@genesiscz/utils/meetings/record";
 import { editMeetingPerson } from "@genesiscz/utils/meetings/room-people";
 import { meetingRuleSentences } from "@genesiscz/utils/meetings/rules";
-import { MEETING_SOURCE_IDS, type MeetingSourceId, type TranscriptSource } from "@genesiscz/utils/meetings/sources";
+import type { MeetingSourceId, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import type { VoiceProgress } from "@genesiscz/utils/meetings/voice";
 import type { voiceFrames } from "@genesiscz/utils/meetings/voice-features";
 import { RpcError, type RpcErrorOptions } from "@genesiscz/utils/rpc/errors";
@@ -29,12 +29,21 @@ import { meetingListRow, selectMeetings } from "../list-rows";
 import { listModelCalls, readModelCall } from "../models/call-log";
 import type { ModelDoorDeps } from "../models/door";
 import { OpenedMeeting } from "../opened-meeting";
+import type { Listener } from "../own-recording/listen";
+import type { OpenSpeechWriter } from "../own-recording/write-down";
 import { projectRequired } from "../project";
 import type { SuggestionReads } from "../project-suggestions";
 import { missingMeetingMessage, TOOL } from "../shared";
 import { recordSourceAudio } from "../source-audio";
 import type { LocalSourceAudioAccess } from "../source-audio-backfill";
-import { isMeetingSourceId, type LinkedSource, linkedSource, meetingSource, sourceRefOf } from "../sources";
+import {
+    isMeetingSourceId,
+    type LinkedSource,
+    linkedSource,
+    meetingSource,
+    providerSourceIds,
+    sourceRefOf,
+} from "../sources";
 import { LineSpeakers } from "../speaker-evidence";
 import { assessIndicator } from "../speaker-indicator";
 import { correctTranscript } from "../transcript-corrections";
@@ -114,6 +123,8 @@ export interface MeetingsHandlerDeps {
     localSourceAudio?: LocalSourceAudioAccess;
     /** The AI accounts and the model call of a summary; tests give fakes and reach no provider. */
     models?: Pick<ModelDoorDeps, "accounts" | "snapshots" | "call">;
+    /** Tests pass a fake model, so nothing is written down for real. */
+    ownWords?: { openWriter: OpenSpeechWriter; listener: Listener };
     /** Optional isolated cache/inference dependencies for word-timing generation tests. */
     wordTimings?: Pick<WordTimingGenerateDeps, "cache" | "modelFiles" | "infer">;
     /** The meetings store (a test passes a scratch one). */
@@ -338,6 +349,13 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         models: { ...deps.models, ...(deps.configStore ? { config: deps.configStore() } : {}) },
     });
 
+    const ownWordsInput = async ({ meeting, ...choice }: MeetingsParsedParams<"meeting.transcribe">) => {
+        const store = storeOf();
+        const record = recordOf(store, meeting);
+        const config = await (deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read());
+        return { opened: OpenedMeeting.of(store, record, deps.linkedSource?.(record), config), ...choice };
+    };
+
     return {
         hello: (params, context) => context.hello(params),
         "meetings.list": (params) => {
@@ -371,6 +389,58 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                     ...(context.signal ? { signal: context.signal } : {}),
                 });
             });
+        },
+        "meeting.sources": async ({ meeting }) => {
+            const store = storeOf();
+            const record = recordOf(store, meeting);
+            const { meetingSources } = await import("../source-report-read");
+            const config = await (deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read());
+            const linked = deps.linkedSource?.(record);
+            return meetingSources({ store, record, config, ...(linked ? { linked } : {}) });
+        },
+        "meetings.sources.check": async ({ meeting, since }) => {
+            const store = storeOf();
+            const { marksCheckReport } = await import("../own-recording/marks-check-read");
+            const config = await (deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read());
+            return marksCheckReport({
+                store,
+                config,
+                ...(meeting ? { record: recordOf(store, meeting) } : {}),
+                ...(since ? { since } : {}),
+                ...(deps.linkedSource ? { linkedOf: deps.linkedSource } : {}),
+            });
+        },
+        "meeting.transcribe.preview": async (params) => {
+            const { planOwnWords } = await import("../own-recording/words");
+            return planOwnWords(await ownWordsInput(params));
+        },
+        "meeting.transcribe": async (params, context) => {
+            const { transcribeOwnRecording } = await import("../own-recording/words");
+            const input = await ownWordsInput(params);
+            const { store, record } = input.opened;
+            const { use, transcript, model, readSec } = await withoutEngineJob(store, record.id, async () => {
+                context.progress?.({ label: "Finding the speech" });
+                return transcribeOwnRecording({
+                    ...input,
+                    ...deps.ownWords,
+                    ...(context.signal ? { signal: context.signal } : {}),
+                    onProgress: (doneSec, totalSec) =>
+                        context.progress?.({
+                            fraction: totalSec > 0 ? doneSec / totalSec : 1,
+                            label: `Writing down minute ${Math.ceil(doneSec / 60)} of ${Math.ceil(totalSec / 60)}`,
+                        }),
+                });
+            });
+
+            if (use === "lines") {
+                context.emit?.("meeting.changed", { meeting: record.id, parts: ["show", "speakers", "transcript"] });
+
+                if (record.end) {
+                    await requestAfterRecording(store, record.id);
+                }
+            }
+
+            return { meeting: record.id, use, lines: transcript.length, model, readSec: Math.round(readSec) };
         },
         "meeting.show": (params) => recordOf(storeOf(), params.ref),
         "meeting.seats.suggest": async (params) => {
@@ -548,7 +618,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
 
             const meetings: MeetingsResult<"meeting.sources.near">["meetings"] = [];
             const unavailable: string[] = [];
-            for (const id of MEETING_SOURCE_IDS) {
+            for (const id of providerSourceIds()) {
                 const source = await (deps.sources ?? meetingSource)(id);
                 const found = await source.meetingsBetween(range);
                 if (!found) {
@@ -873,6 +943,10 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             (await people()).voicesHandlers(storeOf(), deps)["voices.undo"](params, context),
         "voices.recheck": async (params, context) =>
             (await people()).voicesHandlers(storeOf(), deps)["voices.recheck"](params, context),
+        "voices.unknown": async (params, context) =>
+            (await people()).voicesHandlers(storeOf(), deps)["voices.unknown"](params, context),
+        "voices.apart": async (params, context) =>
+            (await people()).voicesHandlers(storeOf(), deps)["voices.apart"](params, context),
         "voices.rename": async (params, context) =>
             (await people()).voicesHandlers(storeOf(), deps)["voices.rename"](params, context),
         "voices.quality": async (params, context) =>

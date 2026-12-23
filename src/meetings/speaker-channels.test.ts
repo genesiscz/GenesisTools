@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { decimate } from "@genesiscz/utils/audio/decimate";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import type { AcousticShare } from "@genesiscz/utils/meetings/echo";
@@ -22,7 +23,6 @@ import { clusterVoices, lineVoices, measureVoice, voiceFrames } from "@genesiscz
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { type LineEvidence, lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
-import { decimate } from "./lib/acoustic";
 import { planByChannel } from "./lib/by-channel";
 import { callMutes, MutedCallLines } from "./lib/call-mutes";
 import { CallTimeline } from "./lib/call-timeline";
@@ -2174,7 +2174,7 @@ test("a confirmed line anchors only the channel that carries its voice", () => {
 test("attendance chat id is forwarded byte-for-byte through CallTimeline", async () => {
     const selected = spyOn(MEETING_PLATFORMS.teams, "attendance").mockResolvedValue({ presence: [], note: "fixture" });
     try {
-        await CallTimeline.stored(record).stays("teams", { id: "19:opaque+chat@thread.v2" });
+        await CallTimeline.stored(record, new MeetingStore()).stays("teams", { id: "19:opaque+chat@thread.v2" });
         expect(selected).toHaveBeenCalledWith(expect.objectContaining({ title: "Room", start: START }), {
             id: "19:opaque+chat@thread.v2",
         });

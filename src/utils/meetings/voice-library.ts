@@ -1482,10 +1482,11 @@ export function changeVoiceLearning(options: {
             });
             return { notRestored };
         };
-        return { changed, result: { results, rollback } };
+        return { changed, result: { results, rollback, removed, added: inserted.length } };
     }
     if (!options.add.length && !options.remove?.length) {
-        return { results: [], rollback: (): { notRestored: VoiceSample[] } => ({ notRestored: [] }) };
+        const rollback = (): { notRestored: VoiceSample[] } => ({ notRestored: [] });
+        return { results: [], rollback, removed: [], added: 0 };
     }
     if (options.dryRun) {
         const pending = reconcile(legacyProjects(), {});

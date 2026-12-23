@@ -56,12 +56,16 @@ export async function observeCall({
         config,
         format: "json",
         withSuggested,
+        // An item names its line by the source's index; a line cut into pieces moves every index after it.
+        sourceAddresses: true,
     });
     const rows = speakerRows(record, meeting.transcript, { confirmed: "heard" });
     const lines: SemanticLine[] = entries.map((entry, line) => {
         const range = record.items.findLast(
             (item) =>
-                item.kind === "speaker-range" && item.status !== "rejected" && item.evidence?.transcriptLine === line
+                item.kind === "speaker-range" &&
+                item.status !== "rejected" &&
+                item.evidence?.transcriptLine === (entry.sourceIndex ?? line)
         );
         const actor = range?.decision?.actor?.kind;
         const band = entry.band;
@@ -91,7 +95,7 @@ export async function observeCall({
                           : "provider"),
             choices: range?.kind === "speaker-range" ? (range.candidates ?? []) : [],
             score: entry.confidence ?? null,
-            polishName: rows[line]?.name ?? null,
+            polishName: rows[entry.sourceIndex ?? line]?.name ?? null,
             reviewOnly: range?.evidence?.reviewOnly === true,
             evidenceRefs: range ? [range.id] : [],
             permitsLearning: "unavailable",

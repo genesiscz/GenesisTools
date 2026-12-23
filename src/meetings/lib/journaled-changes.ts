@@ -28,7 +28,7 @@ export async function withSavedRecords(store: MeetingStore, meetings: Iterable<s
 }
 
 /**
- * Changes several meetings as one act that repairs the past: a backup first, then every record under its lock, then one
+ * Changes several meetings as one act: a backup first when the act repairs the past, then every record under its lock, then one
  * journal entry per changed meeting under one token, which `undoNoted` takes. `check` sees the locked records and
  * throws when they are not what the caller planned from.
  */
@@ -38,21 +38,24 @@ export async function writeNoted(options: {
     /** The command and what it does, for the history of each record. */
     command: string;
     change: string;
-    /** The end of the backup folder's name. */
-    backupName: string;
+    /** The end of the backup folder's name. Without it no backup is made: the journal entries alone undo the change. */
+    backupName?: string;
+    /** The token of the act that this follows; without it the change gets its own. */
+    token?: string;
     reason: string;
     actor?: DecisionActor;
     check: (records: ReadonlyMap<string, MeetingRecord>) => void;
     /** Mutates the record and says what it did. */
     mutate: (record: MeetingRecord, token: string) => NotedAction;
-}): Promise<{ token: string; backup: string }> {
+}): Promise<{ token: string; backup?: string; changed: string[] }> {
     const { store, meetings, command, change, reason } = options;
     // Loaded here: the decision journal imports modules that write through this one.
     const { DecisionJournal, callerActor, itemChanges } = await import("./decision-journal");
     const journal = new DecisionJournal({ store });
     const actor = options.actor ?? callerActor();
-    const token = randomUUID();
-    const backup = backupVoiceState({ store, meetings, name: options.backupName });
+    const token = options.token ?? randomUUID();
+    const backup = options.backupName && backupVoiceState({ store, meetings, name: options.backupName });
+    const changed: string[] = [];
     await store.withRecords({
         ids: meetings,
         fn: async (records, update) => {
@@ -70,12 +73,13 @@ export async function writeNoted(options: {
                 for (const { meeting, action, changes } of noted) {
                     if (changes.length > 0) {
                         journal.note({ meeting, token, action, actor, reason, changes });
+                        changed.push(meeting);
                     }
                 }
             });
         },
     });
-    return { token, backup };
+    return { token, changed, ...(backup ? { backup } : {}) };
 }
 
 /** The meetings whose journal holds an entry of this kind under this token. Reads only the journals that name it. */

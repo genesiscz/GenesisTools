@@ -20,6 +20,7 @@ import { extractMeetingContext, loadMeetingContext } from "./engine/context/obse
 import { compareVisualContext, type TargetedVisualCrop } from "./engine/context/visual-context";
 import type { OcrRow } from "./screen-boxes";
 import { noteFramesDir, screenNoteMarkdown, writeScreenNote } from "./screen-note";
+import { LineClock } from "./sound-clock";
 
 const root = mkdtempSync(join(tmpdir(), "gt-test-screen-note-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -64,7 +65,7 @@ describe("the screen note of a meeting", () => {
         const result = screenNoteMarkdown({
             record: { ...record, id: "yes" },
             rows: [],
-            zeroMs: ZERO_MS,
+            clock: new LineClock(ZERO_MS),
             links: new Map(),
             ocrPath: "ocr.jsonl",
             picturesLabel: "frames/",
@@ -85,7 +86,7 @@ describe("the screen note of a meeting", () => {
         const result = screenNoteMarkdown({
             record,
             rows,
-            zeroMs: zero,
+            clock: new LineClock(zero),
             links: new Map([["frames/one.jpg", "images/one.jpg"]]),
             ocrPath: "meeting/ocr.jsonl",
             picturesLabel: "images/",
@@ -372,7 +373,7 @@ it("uses fresh stored OCR as spelling evidence once per occurrence and never as 
         },
     };
     const { screenCaptureCoverage } = await import("./screen");
-    expect(screenCaptureCoverage({ record: partial, zeroMs: ZERO_MS }).displaySpans).toBeUndefined();
+    expect(screenCaptureCoverage({ record: partial, clock: new LineClock(ZERO_MS) }).displaySpans).toBeUndefined();
     const retained = await loadMeetingContext({ ...options, record: partial, mode: "stored-ocr" });
     expect(retained.screen).toMatchObject({ kind: "ready", frames: 3, unbound: 2 });
     expect([...new Set(retained.observations.ocr.map((observation) => observation.atSec))]).toEqual([10]);
@@ -512,7 +513,7 @@ describe("targeted visual context", () => {
             config: meetingsConfigSchema.parse({}),
             screen: {
                 folder: root,
-                zeroMs: ZERO_MS,
+                clock: new LineClock(ZERO_MS),
                 clockUncertaintySec: 0.05,
                 rows,
                 lines: rows,

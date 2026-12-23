@@ -280,12 +280,14 @@ function printCorrection(result: MeetingsResult<"voices.move">, json?: boolean) 
         process.exitCode = 1;
     } else if (!json) {
         const reopened = result.affected.filter((row) => row.confirmed).length;
+        const guesses = result.affected.length - reopened;
         out.println(
             [
                 `${result.status}: ${result.ids.join(", ")}`,
                 ...(reopened > 0
                     ? [`${reopened} names that agents confirmed from this voice are suggestions again.`]
                     : []),
+                ...(guesses > 0 ? [`${guesses} guesses stay open until a run compares their voice again.`] : []),
                 ...("restored" in result && result.restored ? [`Put back in ${result.restored.length} meetings.`] : []),
                 `Correction token: ${result.token}`,
             ].join("\n")
@@ -316,6 +318,27 @@ function printRecheck(result: MeetingsResult<"voices.recheck">): void {
     out.println(
         `They are suggestions again; the next guess run of a meeting decides them.\nBackup: ${result.backup}\nUndo: ${UNDO_COMMAND["voices.undo"](result.token)}`
     );
+}
+
+const UNKNOWN_STATE = { asks: "asks", waits: "waits for the other meeting", none: "asks nothing" } as const;
+
+/** `voices unknown`: one block for each person, with a line for each meeting and the command that plays the voice. */
+function printUnknown({ people, alone, setting }: MeetingsResult<"voices.unknown">): void {
+    for (const { seat, meetings, seconds, voices } of people) {
+        out.println(
+            `One unknown person ${seat === "mic" ? "at your microphone" : "on the call"}: ${meetings} meetings, ${formatClock(seconds)} of speech`
+        );
+        for (const { id, meeting, shownAs, seconds: spoken, atSec, question, state } of voices) {
+            const asks = question ? `${question} ${UNKNOWN_STATE[state]}` : UNKNOWN_STATE.none;
+            out.println(`  ${id}  ${meeting}: ${shownAs}, ${formatClock(spoken)}, ${asks}`);
+            out.println(`      ${toolCommand("meetings play", meeting, formatClock(atSec))}`);
+        }
+    }
+
+    const told = people.length === 0 ? "No unknown person speaks in several meetings." : "";
+    const rest = `${alone} more unknown ${alone === 1 ? "voice speaks" : "voices speak"} in one meeting each.`;
+    const each = setting === "each" ? "Every meeting asks for itself (meetings.voices.unknown is each)." : "";
+    out.println([told, rest, each].filter(Boolean).join(" "));
 }
 
 function guarded(work: () => Promise<void>): Promise<void> {
@@ -685,7 +708,7 @@ export function registerVoicesCommand(program: Command): void {
 
     voices
         .command("remove <person>")
-        .description("Forget selected samples and retire the affected suggestions")
+        .description("Forget selected samples and open the suggestions that rest on them again")
         .option("--project <name>", "project for the removal", oneSelection)
         .option("--all", "preview and confirm a bulk removal across projects")
         .option("--sample <id|number>", "remove one stable ID or project sample number", oneSelection)
@@ -815,6 +838,57 @@ export function registerVoicesCommand(program: Command): void {
                     return;
                 }
                 printRecheck(result);
+            })
+        );
+
+    scoped(voices.command("unknown"))
+        .description("The unknown people who speak in several meetings, where each one speaks, and which meeting asks")
+        .option("--json", "print the people, their voices with ids, and the state of each question")
+        .action((opts: VoiceOptions) =>
+            guarded(async () => {
+                const { meeting, project, json } = flags(opts);
+                if (project !== undefined) {
+                    throw new Error(
+                        "An unknown voice belongs to no project. Give --meeting, or nothing for all meetings."
+                    );
+                }
+
+                const result = await withMeetingsClient((c) => c.call("voices.unknown", meeting ? { meeting } : {}));
+                if (json) {
+                    out.result(SafeJSON.stringify(result));
+                    return;
+                }
+                printUnknown(result);
+            })
+        );
+
+    voices
+        .command("apart <voice> [others...]")
+        .description(
+            "Say that a voice of voices unknown is not the same person as in the other meetings (others: only as in these)"
+        )
+        .option("--undo", "take that back")
+        .option("--json", "print the voice, the others and how many statements changed")
+        .action((voice: string, others: string[], opts: VoiceOptions & { undo?: boolean }) =>
+            guarded(async () => {
+                const result = await withMeetingsClient((c) =>
+                    c.call("voices.apart", {
+                        voice,
+                        ...(others.length > 0 ? { from: others } : {}),
+                        ...(opts.undo ? { undo: true } : {}),
+                    })
+                );
+                if (flags(opts).json) {
+                    out.result(SafeJSON.stringify(result));
+                    return;
+                }
+
+                const list = result.from.join(", ");
+                out.println(
+                    opts.undo
+                        ? `${result.voice} and ${list} may be one person again.`
+                        : `${result.voice} is not the same person as ${list}.\nUndo: ${toolCommand("meetings voices apart", result.voice, ...result.from, "--undo")}`
+                );
             })
         );
 

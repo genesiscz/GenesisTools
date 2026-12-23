@@ -1,0 +1,545 @@
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { quotesFor, speechModelMatches } from "@genesiscz/utils/ai/catalog/speech";
+import { registerBuiltInPlugins } from "@genesiscz/utils/ai/providers/plugins";
+import { tryProviderPlugin } from "@genesiscz/utils/ai/providers/registry";
+import { taskModelDefault } from "@genesiscz/utils/ai/tasks/task-models";
+import { sha256Json } from "@genesiscz/utils/hash";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
+import { MEETING_UNCHANGED, type MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { LockTimeoutError, withFileLock } from "@genesiscz/utils/storage/file-lock";
+import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
+import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import { z } from "zod";
+import { CallTimeline } from "../call-timeline";
+import { COMMENTS_FILE, MeetingComments } from "../comments";
+import type { OpenedMeeting } from "../opened-meeting";
+import type { SoundPiece, SoundTrack } from "../sound";
+import { recordSourceAudio } from "../source-audio";
+import { sourceRefOf } from "../sources";
+import { measureOwnChannels, type OwnChannels, readOwnChannels } from "./channels";
+import { withoutEcho } from "./echo-words";
+import { OWN_TRANSCRIPT_FILE } from "./files";
+import { type Listener, SPEECH_RATE } from "./listen";
+import { recorderTracksOf } from "./recorder-tracks";
+import { ownWordsLanguage } from "./setting";
+import { TrackSound } from "./track-sound";
+import { writeTwoChannels } from "./two-channels";
+import type { OwnWordsMade, OwnWordsPlan } from "./words-schema";
+import { type OpenSpeechWriter, openModelWriter, type Said, saidSchema } from "./write-down";
+
+const { log } = logger.scoped("meetings-own-words");
+
+/**
+ * The words of our own tracks. Each track is written down alone, in its stretches of speech, so the side of a line is
+ * known and never guessed. Who speaks is not asked here: the lines have one label per side, and the engine separates and
+ * names the voices as in every meeting.
+ */
+
+const entrySchema = z.object({
+    id: z.string(),
+    startSec: z.number().nonnegative(),
+    speakerId: z.number(),
+    speaker: z.string(),
+    text: z.string().min(1),
+});
+const ownWordsSchema = z.object({
+    version: z.literal(1),
+    provider: z.string(),
+    model: z.string(),
+    language: z.string(),
+    madeAt: z.string(),
+    transcript: z.array(entrySchema),
+});
+
+export interface OwnWords {
+    transcript: TranscriptEntry[];
+    model: string;
+    madeAt: string;
+}
+
+/** The words made from our own tracks. Undefined when nobody made them, or when the file does not read. */
+export function readOwnWords(folder: string): OwnWords | undefined {
+    const path = join(folder, OWN_TRANSCRIPT_FILE);
+
+    if (!existsSync(path)) {
+        return undefined;
+    }
+
+    const saved = ownWordsSchema.safeParse(jsonIn(path));
+
+    if (!saved.success) {
+        log.warn({ path, issues: saved.error.issues.slice(0, 3) }, "the saved words of our own recording do not read");
+        return undefined;
+    }
+
+    const { transcript, model, madeAt } = saved.data;
+    return { transcript, model, madeAt };
+}
+
+function jsonIn(path: string): unknown {
+    try {
+        return SafeJSON.parse(readFileSync(path, "utf8"), { strict: true });
+    } catch (error) {
+        log.warn({ error, path }, "a file of our own recording is no JSON");
+        return undefined;
+    }
+}
+
+type Side = EvidenceSegment["channel"];
+/** The form of a label that names nobody (`isAnonymousSpeaker`), so no reader takes a side for a person. */
+const LABELS: Record<Side, { speakerId: number; speaker: string }> = {
+    mic: { speakerId: 1, speaker: "Speaker 1" },
+    system: { speakerId: 2, speaker: "Speaker 2" },
+};
+const TRACK_OF: Record<Side, SoundTrack["kind"]> = { mic: "mic-raw", system: "system" };
+
+/**
+ * `tools transcribe --local`: its default there is the best local model for a language other than English
+ * (`STATIC_TASK_MODELS`). A provider that costs money runs only when somebody names it.
+ */
+const LOCAL_PROVIDER = "local-hf";
+
+/** The model reads windows of 30 s, and at exactly 30 s its times collapse (`AILocalProvider`). */
+const CLIP_SEC = 28;
+/** Speech is found on frames, so a stretch gets this much more at each end, or its first sound is cut. */
+const EDGE_SEC = 0.2;
+/** Stretches of one clip keep their pause up to this length. A longer silence only costs time, and models invent words in it. */
+const PAUSE_SEC = 1;
+
+/** A stretch of a track, and where it lies in the clip that the model hears. */
+interface ClipPart {
+    fromSec: number;
+    toSec: number;
+    atSec: number;
+}
+
+export interface Clip {
+    side: Side;
+    parts: ClipPart[];
+    seconds: number;
+}
+
+/** The speech of one side in clips that the model hears whole. A stretch longer than a clip stays in one piece. */
+export function clipsOf(segments: readonly EvidenceSegment[], side: Side): Clip[] {
+    const clips: Clip[] = [];
+    let clip: Clip | undefined;
+
+    for (const segment of segments.filter(({ channel }) => channel === side)) {
+        const fromSec = Math.max(0, segment.startSec - EDGE_SEC);
+        const toSec = segment.endSec + EDGE_SEC;
+        const before = clip?.parts.at(-1);
+        const pause = before ? fromSec - before.toSec : 0;
+
+        if (clip && before && clip.seconds + pause + toSec - fromSec <= CLIP_SEC && pause <= 0) {
+            // The two edges meet: one stretch.
+            clip.seconds += toSec - before.toSec;
+            before.toSec = toSec;
+            continue;
+        }
+
+        const atSec: number = clip ? clip.seconds + Math.min(PAUSE_SEC, Math.max(0, pause)) : 0;
+
+        if (clip && atSec + toSec - fromSec <= CLIP_SEC) {
+            clip.parts.push({ fromSec, toSec, atSec });
+            clip.seconds = atSec + toSec - fromSec;
+        } else {
+            clip = { side, parts: [{ fromSec, toSec, atSec: 0 }], seconds: toSec - fromSec };
+            clips.push(clip);
+        }
+    }
+
+    return clips;
+}
+
+/** The transcript second of a second of the clip. In a pause between two stretches: the edge that is nearer. */
+function toTranscript(clip: Clip, sec: number): number {
+    let nearest = { distance: Number.POSITIVE_INFINITY, sec: 0 };
+
+    for (const { fromSec, toSec, atSec } of clip.parts) {
+        const at = Math.min(Math.max(sec, atSec), atSec + toSec - fromSec);
+        const distance = Math.abs(sec - at);
+
+        // On a tie the later stretch wins: a line starts with the speech after the pause.
+        if (distance <= nearest.distance) {
+            nearest = { distance, sec: fromSec + at - atSec };
+        }
+    }
+
+    return nearest.sec;
+}
+
+/** What the model hears of a clip, by file: another clock of the same files changes nothing, another file does. */
+function clipKey(options: { clip: Clip; track: TrackSound; model: string; language: string }): string {
+    const { clip, track, model, language } = options;
+    const place = (piece: SoundPiece, sec: number) => Math.round((sec - piece.zeroSec) * 1000);
+    return sha256Json([
+        1,
+        model,
+        language,
+        clip.parts.map(({ fromSec, toSec, atSec }) => [
+            Math.round(atSec * 1000),
+            track
+                .piecesIn(fromSec, toSec)
+                .map((piece) => [basename(piece.path), place(piece, fromSec), place(piece, toSec)]),
+        ]),
+    ]);
+}
+
+/** The finished clips of a run, so a run that a recording or a restart stopped goes on where it was. */
+const CLIPS_FILE = join("evidence", "own-words.json");
+const clipsSchema = z.object({ version: z.literal(1), clips: z.record(z.string(), z.array(saidSchema)) });
+
+function readClips(folder: string): Record<string, Said[]> {
+    const path = join(folder, CLIPS_FILE);
+    const saved = existsSync(path) ? clipsSchema.safeParse(jsonIn(path)) : undefined;
+    return saved?.success ? saved.data.clips : {};
+}
+
+function saveClips(folder: string, clips: Record<string, Said[]>): void {
+    atomicWriteFileSync(join(folder, CLIPS_FILE), SafeJSON.stringify({ version: 1, clips }));
+}
+
+function linesOf(clip: Clip, key: string, said: readonly Said[]) {
+    return said
+        .filter(({ text }) => /[\p{L}\p{N}]/u.test(text))
+        .map(({ text, fromSec, toSec }, index) => ({
+            // The id names the sound and the model, so a voice that was saved for a line never reads as another line's.
+            id: `own-${key.slice(0, 16)}-${index + 1}`,
+            startSec: Math.round(toTranscript(clip, fromSec) * 100) / 100,
+            endSec: toTranscript(clip, toSec),
+            side: clip.side,
+            text,
+        }));
+}
+
+/** Whether somebody decided or wrote something on the lines of the record. The lines must stay as they are for it. */
+function hasAnswers(record: MeetingRecord, folder: string): boolean {
+    const comments = join(folder, COMMENTS_FILE);
+    return (
+        record.items.some((item) => item.status !== "suggested") ||
+        (record.speakers.assignments?.length ?? 0) > 0 ||
+        Object.keys(record.speakers.labels).length > 0 ||
+        (existsSync(comments) && new MeetingComments(comments).list().length > 0)
+    );
+}
+
+function refusalOf(record: MeetingRecord, folder: string, tracks: readonly SoundTrack[]): string | undefined {
+    const status = record.recording?.status;
+
+    if (status === "recording" || status === "paused") {
+        return `${record.id} is being recorded now. Stop the recording first.`;
+    }
+
+    if (!tracks.some((track) => track.pieces.some((piece) => existsSync(piece.path)))) {
+        return `${record.id} has no sound of our own recorder.`;
+    }
+
+    return sourceRefOf(record)?.sourceId === "recorder" && hasAnswers(record, folder)
+        ? `Somebody already answered or commented on the lines of ${record.id}, and new words would move them. So they stay.`
+        : undefined;
+}
+
+export interface OwnWordsOptions {
+    opened: OpenedMeeting;
+    provider?: string;
+    model?: string;
+    /** A code such as `cs`, or `auto`. Without it: the setting, then the language of the meetings. */
+    language?: string;
+}
+
+async function inputsOf(options: OwnWordsOptions) {
+    const { opened } = options;
+    const { record, store } = opened;
+    const folder = store.folder(record.id);
+    const owner = sourceRefOf(record);
+    // Without another source the lines get the record's own clock, on which its items and frames are already.
+    const timeline =
+        owner && owner.sourceId !== "recorder" ? await opened.timeline() : CallTimeline.stored(record, store);
+    const tracks = recorderTracksOf(folder, timeline.zeroMs);
+    registerBuiltInPlugins();
+    const provider = options.provider ?? LOCAL_PROVIDER;
+    const plugin = tryProviderPlugin(provider);
+    const model = options.model ?? taskModelDefault(provider, "transcribe");
+
+    if (!plugin?.capabilities.has("transcribe") || !model) {
+        throw new Error(
+            `"${provider}" writes no speech down. \`tools transcribe --price-only <file>\` lists what does.`
+        );
+    }
+
+    return {
+        record,
+        store,
+        folder,
+        owner,
+        timeline,
+        tracks,
+        provider,
+        model,
+        remote: plugin.kind !== "local",
+        language: options.language ?? ownWordsLanguage(await opened.config()),
+    };
+}
+
+const secondsOf = (clips: readonly Clip[]) => clips.reduce((sum, clip) => sum + clip.seconds, 0);
+const allClips = ({ segments }: OwnChannels) => [...clipsOf(segments, "mic"), ...clipsOf(segments, "system")];
+
+/** What `transcribeOwnRecording` would do. It runs no model and writes nothing. */
+export async function planOwnWords(options: OwnWordsOptions): Promise<OwnWordsPlan> {
+    const { record, folder, owner, tracks, provider, model, remote, language } = await inputsOf(options);
+    const channels = readOwnChannels(folder, tracks);
+    const recorded = tracks.reduce((sum, { pieces }) => sum + pieces.reduce((all, one) => all + one.durationSec, 0), 0);
+    const seconds = Math.round(channels ? secondsOf(allClips(channels)) : recorded);
+    const quote = quotesFor(seconds, { provider, model }).find(
+        (row) => row.mode === "batch" && speechModelMatches(row, provider, model)
+    );
+    const words = owner?.sourceId === "recorder" ? readOwnWords(folder) : undefined;
+    const refusal = refusalOf(record, folder, tracks);
+    return {
+        meeting: record.id,
+        title: record.title,
+        provider,
+        model,
+        remote,
+        language,
+        seconds,
+        speechMeasured: channels !== undefined,
+        usd: remote ? (quote?.usd ?? null) : 0,
+        use: owner && owner.sourceId !== "recorder" ? "comparison" : "lines",
+        ...(words
+            ? {
+                  replaces: {
+                      model: words.model,
+                      madeAt: words.madeAt,
+                      lines: words.transcript.length,
+                      suggestions: record.items.length,
+                  },
+              }
+            : {}),
+        ...(refusal ? { refusal } : {}),
+    };
+}
+
+export type MadeOwnWords = OwnWords & Pick<OwnWordsMade, "use" | "readSec">;
+
+const LOCK_WAIT_MS = 2_000;
+
+/**
+ * Writes our own recording down. The words become the lines of the meeting when no other source owns them; else they are
+ * saved for comparison and change nothing. The first run also measures where the tracks have speech.
+ */
+export async function transcribeOwnRecording(
+    options: OwnWordsOptions & {
+        signal?: AbortSignal;
+        onProgress?: (doneSec: number, totalSec: number) => void;
+        /** Tests pass fakes, so no model runs. */
+        openWriter?: OpenSpeechWriter;
+        listener?: Listener;
+    }
+): Promise<MadeOwnWords> {
+    const inputs = await inputsOf(options);
+    const { record, folder, tracks } = inputs;
+    const refusal = refusalOf(record, folder, tracks);
+
+    if (refusal) {
+        throw new Error(refusal);
+    }
+
+    const lock = join(folder, `${CLIPS_FILE}.lock`);
+    mkdirSync(dirname(lock), { recursive: true });
+
+    try {
+        return await withFileLock(lock, () => writeDown(options, inputs), {
+            timeoutMs: LOCK_WAIT_MS,
+            ...(options.signal ? { signal: options.signal } : {}),
+        });
+    } catch (error) {
+        throw error instanceof LockTimeoutError
+            ? new Error(`Another run writes the recording of ${record.id} down now.`, { cause: error })
+            : error;
+    }
+}
+
+async function writeDown(
+    options: Parameters<typeof transcribeOwnRecording>[0],
+    inputs: Awaited<ReturnType<typeof inputsOf>>
+): Promise<MadeOwnWords> {
+    const { signal, onProgress, listener } = options;
+    const { record, folder, tracks, provider, model, language } = inputs;
+    const channels = await measureOwnChannels({
+        folder,
+        tracks,
+        ...(signal ? { signal } : {}),
+        ...(listener ? { listener } : {}),
+    });
+
+    if (!channels) {
+        throw new Error(
+            "The recording was not listened to: the local speech model is not installed, or no file decodes."
+        );
+    }
+
+    const clips = allClips(channels);
+    const totalSec = secondsOf(clips);
+    const saved = readClips(folder);
+    const sounds = new Map(
+        (["mic", "system"] as const).map((side) => [
+            side,
+            new TrackSound(tracks.find(({ kind }) => kind === TRACK_OF[side])?.pieces ?? [], signal),
+        ])
+    );
+    const writer = lazy(() =>
+        (options.openWriter ?? openModelWriter)({ provider, model, language, ...(signal ? { signal } : {}) })
+    );
+    const lines: ReturnType<typeof linesOf> = [];
+    let doneSec = 0;
+    let readSec = 0;
+
+    try {
+        for (const clip of clips) {
+            signal?.throwIfAborted();
+            const track = sounds.get(clip.side)!;
+            const key = clipKey({ clip, track, model: `${provider}/${model}`, language });
+            let said = saved[key];
+
+            if (!said) {
+                said = await writer.get().write(await clipSamples(clip, track));
+                saved[key] = said;
+                saveClips(folder, saved);
+                readSec += clip.seconds;
+            }
+
+            lines.push(...linesOf(clip, key, said));
+            doneSec += clip.seconds;
+            onProgress?.(doneSec, totalSec);
+        }
+    } finally {
+        writer.made()?.close();
+    }
+
+    const madeAt = new Date().toISOString();
+    const transcript = withoutEcho(lines)
+        .map(({ id, startSec, side, text }) => ({ id, startSec, ...LABELS[side], text }))
+        .sort((a, b) => a.startSec - b.startSec || a.speakerId - b.speakerId);
+    log.info(
+        {
+            meeting: record.id,
+            provider,
+            model,
+            lines: transcript.length,
+            echo: lines.length - transcript.length,
+            totalSec,
+            readSec,
+        },
+        "own recording written down"
+    );
+
+    if (transcript.length === 0) {
+        return { transcript, model, madeAt, use: "nothing", readSec };
+    }
+
+    const file = SafeJSON.stringify({ version: 1, provider, model, language, madeAt, transcript }, { strict: true });
+    const use = await publish({ inputs, file, lines: transcript.length, ...(signal ? { signal } : {}) });
+    return { transcript, model, madeAt, use, readSec };
+}
+
+async function clipSamples(clip: Clip, track: TrackSound): Promise<Float32Array> {
+    const samples = new Float32Array(Math.round(clip.seconds * SPEECH_RATE));
+
+    for (const { fromSec, toSec, atSec } of clip.parts) {
+        const offset = Math.round(atSec * SPEECH_RATE);
+        samples.set((await track.samples(fromSec, toSec)).subarray(0, samples.length - offset), offset);
+    }
+
+    return samples;
+}
+
+function lazy<T>(make: () => T) {
+    let value: T | undefined;
+    return {
+        get: () => {
+            value ??= make();
+            return value;
+        },
+        made: () => value,
+    };
+}
+
+/** Saves the words, and makes them the lines when no other source owns them at that moment. */
+async function publish(options: {
+    inputs: Awaited<ReturnType<typeof inputsOf>>;
+    file: string;
+    lines: number;
+    signal?: AbortSignal;
+}): Promise<OwnWordsPlan["use"]> {
+    const { inputs, file, signal } = options;
+    const { record, store, folder, tracks, timeline, model, owner } = inputs;
+    const path = join(folder, OWN_TRANSCRIPT_FILE);
+    const write = (text: string) => atomicWriteFileSync(path, text);
+
+    if (owner && owner.sourceId !== "recorder") {
+        write(file);
+        return "comparison";
+    }
+
+    // Before the record says that these are the lines, so the engine finds the sound of every line.
+    const audio =
+        recordSourceAudio(record) ??
+        (await writeTwoChannels({ folder, sourceMeetingId: record.id, tracks, ...(signal ? { signal } : {}) }));
+    const outcome: { use: OwnWordsPlan["use"] } = { use: "lines" };
+    let before: string | undefined;
+    await store.update(
+        record.id,
+        { command: "transcribe", change: `${options.lines} lines from our own recording (${model})` },
+        (next) => {
+            const now = sourceRefOf(next);
+
+            if (now && now.sourceId !== "recorder") {
+                outcome.use = "comparison";
+                return MEETING_UNCHANGED;
+            }
+
+            const refusal = refusalOf(next, folder, tracks);
+
+            if (refusal) {
+                throw new Error(refusal);
+            }
+
+            if (now) {
+                // Suggestions name lines that are gone; nobody decided one, or the words would have been refused.
+                next.items = [];
+            }
+
+            next.sources.recorder = { meetingId: next.id };
+            next.audio = { sources: { ...next.audio?.sources, recorder: audio } };
+
+            if (next.recording) {
+                // The screen text is read only when the clock is the one of the source that owns the lines.
+                next.recording.clock = { source: "recorder", startedAt: timeline.clock.startedAt };
+            }
+
+            // The layout was calibrated on the lines and the sound of before.
+            delete next.evidence?.channels;
+        },
+        {
+            write: () => {
+                before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+                write(file);
+            },
+            undo: () => {
+                if (before !== undefined) {
+                    write(before);
+                }
+            },
+        }
+    );
+
+    if (outcome.use === "comparison") {
+        write(file);
+    }
+
+    return outcome.use;
+}

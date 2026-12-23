@@ -2,6 +2,7 @@ import { formatBytes } from "@genesiscz/utils/format";
 import type { MeetingRecord, RecordingDisplaySpan } from "@genesiscz/utils/meetings/record";
 import { localTime } from "@genesiscz/utils/transcribe/render";
 import { z } from "zod";
+import type { LineClock } from "./sound-clock";
 
 /** One frame's line in a meeting's `ocr.jsonl`. */
 export const ocrLineSchema = z.object({
@@ -80,11 +81,11 @@ export interface ScreenCaptureCoverage {
  */
 export function screenCaptureCoverage(options: {
     record: MeetingRecord;
-    zeroMs: number;
+    clock: LineClock;
     nowMs?: number;
     live?: { startedAt: string; displaySpans?: RecordingDisplaySpan[] };
 }): ScreenCaptureCoverage {
-    const { record, zeroMs, live } = options;
+    const { record, clock, live } = options;
     const now = options.nowMs ?? Date.now();
     const liveStart = live ? Date.parse(live.startedAt) : undefined;
     const running = liveStart !== undefined && Number.isFinite(liveStart) && record.recording?.status === "recording";
@@ -96,15 +97,15 @@ export function screenCaptureCoverage(options: {
 
     if (
         !known ||
-        !Number.isFinite(zeroMs) ||
+        !Number.isFinite(clock.zeroMs) ||
         spans.some((span) => !valid(span) || (running && span.toMs === now && span.fromMs < liveStart!))
     ) {
         return {};
     }
 
     const onClock = (span: RecordedSpan): CaptureInterval => ({
-        fromSec: (span.fromMs - zeroMs) / 1000,
-        toSec: (span.toMs - zeroMs) / 1000,
+        fromSec: clock.secAt(span.fromMs),
+        toSec: clock.secAt(span.toMs),
     });
     const recordingSpans = spans.map(onClock);
     const rawDisplays = live?.displaySpans ?? record.recording?.displaySpans;

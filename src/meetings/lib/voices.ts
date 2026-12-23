@@ -5,7 +5,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { logger } from "@genesiscz/utils/logger";
-import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { type MeetingsConfig, MeetingsConfigStore, type VoiceGuessSource } from "@genesiscz/utils/meetings/config";
 import { samePerson } from "@genesiscz/utils/meetings/people";
 import { type KnownPerson, type PeopleDirectory, PeopleError } from "@genesiscz/utils/meetings/people-directory";
 import type { DecisionActor, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
@@ -16,7 +16,6 @@ import {
     toJoinedSec,
     voiceRootMeeting,
 } from "@genesiscz/utils/meetings/record";
-import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { roomSeatNames, seatIntervalsFor } from "@genesiscz/utils/meetings/seats";
 import type { VoiceProgress } from "@genesiscz/utils/meetings/voice";
 import {
@@ -33,6 +32,7 @@ import {
     readVoiceLibrary,
     refused,
     type SampleId,
+    sameLine,
     sourceForVoicePrint,
     type VoiceCorrection,
     type VoiceLibrarySnapshot,
@@ -45,14 +45,17 @@ import {
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import type { ItemChange } from "./decision-actions";
+import type { ItemChange, JournalEntry } from "./decision-actions";
 import { judgeSamples } from "./engine/learning/doubtful-samples";
+import { voiceGuessSource } from "./engine/learning/guess-sources";
 import { heardSamples } from "./engine/learning/heard-samples";
 import { samePerson as sameVoiceName } from "./engine/learning/heard-voice";
-import { answerLineHasSeveralVoices, otherLineCheck } from "./engine/learning/RecordingProfiles";
+import { answerLineHasSeveralVoices, otherLineCheck, RecordingProfiles } from "./engine/learning/RecordingProfiles";
 import { samePersonOwner } from "./engine/learning/voice-owners";
 import { resolveMode } from "./engine/modes/resolve";
+import { noteVoiceChange, VoiceRounds } from "./engine-jobs/voice-round";
 import { meetingsNoting, undoNoted, withSavedRecords, writeNoted } from "./journaled-changes";
+import { GUESS_LOST_NOTE, guessesOnSamples, openGuess } from "./lost-guesses";
 import { OpenedMeeting } from "./opened-meeting";
 import {
     type MeetingSound,
@@ -62,6 +65,7 @@ import {
     type Seat,
     type SoundSlice,
 } from "./sound";
+import { clockOfSample, readSoundClock } from "./sound-clock";
 import type { LinkedSource } from "./sources";
 import { proposeSpeakerLabels } from "./speaker-labels";
 import type { LineLabel } from "./speaker-labels/types";
@@ -168,6 +172,13 @@ function withJoinAliases(access: VoicesAccess, scope: VoiceScope): VoiceScope {
     const record = meetingAddress(access.store, scope.meeting)?.record;
     const aliases = record ? [...joinAliases(record).keys()] : [];
     return aliases.length > 0 ? { ...scope, meeting: record!.id, aliases } : scope;
+}
+
+/** The sound of a meeting as it lay when the sample was cut: our tracks can have moved since then. */
+async function soundOfSample(opened: OpenedMeeting, sample: SampleId): Promise<MeetingSound> {
+    const clock = readSoundClock(opened.store.folder(opened.record.id));
+    const cut = clockOfSample(clock, sample);
+    return cut === clock ? opened.sound() : meetingSound({ ...(await opened.soundInputs()), clock: cut });
 }
 
 /** Clock measurement belongs to an explicit writer; a preview keeps it in memory. */
@@ -347,7 +358,7 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
                 try {
                     const opened = openedMeetings.get(record.id) ?? openedOf(options, record);
                     openedMeetings.set(record.id, opened);
-                    available = !!(await opened.sound()).slice({ ...sample, purpose: "listen" });
+                    available = !!(await soundOfSample(opened, sample.id)).slice({ ...sample, purpose: "listen" });
                     // One time index per meeting: each sample visits only the lines around its interval.
                     let spoken = spokenIn.get(record.id);
                     if (!spoken) {
@@ -644,7 +655,7 @@ export async function voiceSample(
     const address = addressOf(options, saved.meeting);
     const record = address.record;
     const sample = onRecordClock(saved, address.offsetMs);
-    const sound = await openedOf(options, record).sound();
+    const sound = await soundOfSample(openedOf(options, record), saved.id);
     const slice = sound.slice({ ...sample, purpose: "listen" });
 
     if (!slice) {
@@ -660,59 +671,75 @@ export async function voiceSample(
 
 type Correction = ReturnType<typeof correctVoiceSample>;
 type Affected = { meeting: string; item: string; fromSec: number; toSec: number; confirmed?: true };
-type CorrectionOptions = VoicesAccess & {
-    planToken?: string;
-    preview?: boolean;
+/** The settings that say which samples a guess may count. A preview reads them once for the correction after it. */
+export interface VoiceScopes {
     predictionScope?: "all" | "project";
-    /** Who corrects, when the caller is not this process. */
-    actor?: DecisionActor;
-};
+    guessFrom?: VoiceGuessSource;
+}
+type CorrectionOptions = VoicesAccess &
+    VoiceScopes & {
+        planToken?: string;
+        preview?: boolean;
+        /** Who corrects, when the caller is not this process. */
+        actor?: DecisionActor;
+    };
 
-function impact(
-    records: Iterable<MeetingRecord>,
-    receipt: Correction,
-    scope: "all" | "project",
-    view: VoiceLibrarySnapshot
-) {
-    const changed = [...receipt.before, ...receipt.after];
+/** What decides which names of a meeting rest on samples: one reading for all meetings. */
+interface SampleReach {
+    scope: "all" | "project";
+    same: ReturnType<typeof samePersonOwner>;
+    guesses: Pick<Parameters<typeof guessesOnSamples>[1], "names" | "usable">;
+}
+
+function sampleReach(options: VoicesAccess & VoiceScopes, view: VoiceLibrarySnapshot): SampleReach {
     const directory = groupedOwners(view);
-    const lost = lostSamples(receipt);
-    const same = samePersonOwner(view);
+    let usable: ReadonlySet<SampleId> | undefined;
+    return {
+        scope: options.predictionScope ?? predictionScope(),
+        same: samePersonOwner(view),
+        guesses: {
+            names: (name, { owner }) =>
+                sameName(name, owner.name) || directory.select({ name }) === directory.binding(owner),
+            // Every meeting with samples is read for this, so it waits for a guess that depends on it. A caller that
+            // does not say what may teach gets the widest answer: then a correction opens a guess too many.
+            usable: ({ id }) => {
+                usable ??= new Set(
+                    RecordingProfiles.usable(options.store, options.guessFrom ?? "assignments").library.samples.map(
+                        (sample) => sample.id
+                    )
+                );
+                return usable.has(id);
+            },
+        },
+    };
+}
+
+/** The names that rest on the samples that a correction changes. A sample that somebody gains supported none of them. */
+function impact(records: Iterable<MeetingRecord>, receipt: Correction, reach: SampleReach): Affected[] {
+    return namesOnSamples(records, { changed: receipt.before, lost: lostSamples(receipt) }, reach);
+}
+
+/** `changed`: the samples whose guesses are open now. `lost`: those that their person does not have any more. */
+function namesOnSamples(
+    records: Iterable<MeetingRecord>,
+    { changed, lost }: { changed: readonly VoiceSample[]; lost: readonly LostSample[] },
+    reach: SampleReach
+): Affected[] {
+    const by = { lost, scope: reach.scope, same: reach.same };
     return Array.from(records)
         .flatMap((record) => {
             if (!record.project) {
                 return [];
             }
-            const reopened = reopenedIn(record, { lost, scope, same });
-            const bindings = changed.filter((s) => scope === "all" || s.project === record.project);
-            const retired = record.items.flatMap((item): Affected[] => {
-                if (
-                    item.kind !== "speaker-range" ||
-                    item.status !== "suggested" ||
-                    !item.rules.includes(MeetingRule.VoiceEmbedding) ||
-                    // It is open because of a correction, and the Undo of that one needs it in place.
-                    item.evidence?.note === SAMPLE_LOST_NOTE
-                ) {
-                    return [];
-                }
-                const next = item.evidence?.next;
-                const rival =
-                    next && typeof next === "object" && "person" in next && typeof next.person === "string"
-                        ? next.person
-                        : undefined;
-                const names = [item.speaker, rival, ...(item.candidates ?? [])];
-                const affected = bindings.some((s) =>
-                    names.some(
-                        (name) =>
-                            name &&
-                            (sameName(name, s.owner.name) || directory.select({ name }) === directory.binding(s.owner))
-                    )
-                );
-                return affected
-                    ? [{ meeting: record.id, item: item.id, fromSec: item.fromSec, toSec: item.toSec }]
-                    : [];
-            });
-            return [...retired, ...reopened];
+
+            const samples = changed.filter((s) => reach.scope === "all" || s.project === record.project);
+            const guesses = guessesOnSamples(record, { ...reach.guesses, samples }).flatMap((item): Affected[] =>
+                // It is open because of a correction, and the Undo of that one needs it in place.
+                item.evidence?.note === SAMPLE_LOST_NOTE || item.evidence?.note === GUESS_LOST_NOTE
+                    ? []
+                    : [{ meeting: record.id, item: item.id, fromSec: item.fromSec, toSec: item.toSec }]
+            );
+            return [...guesses, ...reopenedIn(record, by)];
         })
         .sort(byMeetingAndItem);
 }
@@ -740,8 +767,8 @@ function reopenedIn(
 
 function correctionPlan(options: CorrectionOptions, view: VoiceLibrarySnapshot, action: VoiceCorrection) {
     const receipt = previewVoiceCorrection(view.library, action);
-    const scope = options.predictionScope ?? predictionScope();
-    const affected = impact(options.store.list(), receipt, scope, view);
+    const reach = sampleReach(options, view);
+    const affected = impact(options.store.list(), receipt, reach);
     const ids = [...new Set([...receipt.before, ...receipt.after].map((s) => s.id))];
     const planToken = sha256Json([
         view.library.revision,
@@ -749,13 +776,10 @@ function correctionPlan(options: CorrectionOptions, view: VoiceLibrarySnapshot, 
         receipt.addedRefusals.map((r) => r.source),
         ids,
         affected,
-        scope,
+        reach.scope,
     ]);
-    return { receipt, affected, scope, ids, planToken };
+    return { receipt, affected, reach, ids, planToken };
 }
-
-/** Why a question was closed when a voice correction retired every suggestion it decided. */
-export const VOICE_CORRECTION_RETIREMENT = "a voice library correction retired every item it decides";
 
 function noteOpened(options: {
     journal: import("./decision-journal").DecisionJournal;
@@ -766,14 +790,9 @@ function noteOpened(options: {
 }): void {
     const { journal, token, actor, reason } = options;
 
-    for (const { meeting, changes, retired, reopened } of options.journaled) {
+    for (const { meeting, changes, reopened } of options.journaled) {
         if (changes.length > 0) {
-            const action = {
-                kind: "voice-correction" as const,
-                correction: token,
-                retired,
-                ...(reopened.length > 0 ? { reopened } : {}),
-            };
+            const action = { kind: "voice-correction" as const, correction: token, retired: [], reopened };
             journal.note({ meeting, token, action, actor, reason, changes });
         }
     }
@@ -782,39 +801,20 @@ function noteOpened(options: {
 interface JournaledMeeting {
     meeting: string;
     changes: ItemChange[];
-    retired: string[];
     reopened: string[];
 }
 
-/** Takes the affected suggestions out of one record, puts the affected confirms back to suggestions, and says what changed. */
-function openAgain(record: MeetingRecord, affected: readonly Affected[]): Omit<JournaledMeeting, "changes"> {
-    const own = affected.filter((row) => row.meeting === record.id);
-    const remove = new Set(own.filter((row) => !row.confirmed).map((row) => row.item));
-    const reopen = new Set(own.filter((row) => row.confirmed).map((row) => row.item));
-    record.items = record.items.filter((item) => !remove.has(item.id));
-
+/** Marks the affected guesses of one record as open and puts its affected confirms back to suggestions. */
+function openAgain(record: MeetingRecord, affected: readonly Affected[]): string[] {
+    const own = new Map(affected.flatMap((row) => (row.meeting === record.id ? [[row.item, row]] : [])));
     for (const item of record.items) {
-        if (item.kind === "speaker-range" && reopen.has(item.id)) {
-            reopenConfirm(item);
-            continue;
-        }
-
-        if (item.kind !== "question" || !item.decides.some((id) => remove.has(id))) {
-            continue;
-        }
-
-        item.decides = item.decides.filter((id) => !remove.has(id));
-
-        // A question that decides nothing any more is closed, not left open with no answer
-        // to give; the journal entry keeps it as it was, so the Undo opens it again.
-        if (item.decides.length === 0 && item.status === "suggested") {
-            item.status = "rejected";
-            item.decidedAt = new Date().toISOString();
-            item.evidence = { ...item.evidence, retired: VOICE_CORRECTION_RETIREMENT };
+        const row = item.kind === "speaker-range" ? own.get(item.id) : undefined;
+        if (item.kind === "speaker-range" && row) {
+            (row.confirmed ? reopenConfirm : openGuess)(item);
         }
     }
 
-    return { meeting: record.id, retired: [...remove], reopened: [...reopen] };
+    return [...own.keys()];
 }
 
 async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySnapshot, action: VoiceCorrection) {
@@ -837,18 +837,18 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
     await options.store.withRecords({
         ids: affected.map((row) => row.meeting),
         fn: async (records, update) => {
-            if (!isDeepStrictEqual(impact(records.values(), receipt, plan.scope, view), affected)) {
+            if (!isDeepStrictEqual(impact(records.values(), receipt, plan.reach), affected)) {
                 throw new Error("Stale voice proposal preview. Preview again.");
             }
             await withSavedRecords(options.store, records.keys(), async () => {
                 for (const [meeting] of records) {
                     await update(
                         meeting,
-                        { command: "voices correct", change: "retire affected voice suggestions" },
+                        { command: "voices correct", change: "open the guesses that rest on a changed voice sample" },
                         (record) => {
                             const before = structuredClone(record.items);
-                            const opened = openAgain(record, affected);
-                            journaled.push({ ...opened, changes: itemChanges(before, record.items) });
+                            const reopened = openAgain(record, affected);
+                            journaled.push({ meeting, reopened, changes: itemChanges(before, record.items) });
                         }
                     );
                 }
@@ -864,8 +864,8 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
     });
     const actor = options.actor ?? callerActor();
 
-    // One journal entry per meeting, under the correction's own token: the history names what went away, and
-    // `voices undo <token>` finds the entry to put it back.
+    // One journal entry per meeting, under the correction's own token: the history names what is open again,
+    // and `voices undo <token>` finds the entry to put it back.
     const reason = "a voice library correction changed whose samples these suggestions were made from";
     noteOpened({ journal, journaled, token: receipt.token, actor, reason });
 
@@ -884,7 +884,104 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
                   })
               ).restored
             : [];
+    await noteVoiceChange({
+        emptied: affected.map((row) => row.meeting),
+        restored,
+        ...(options.config ? { config: options.config } : {}),
+    });
     return { ...result, ...(restored.length > 0 ? { restored } : {}), status: "applied" as const };
+}
+
+/**
+ * A decision took voice samples back (the Undo of an answer, or another answer to the same question), or an Undo of that
+ * Undo brought them back. The names of other meetings follow, as after a correction of the library: what rests on a lost
+ * sample is open again, under the token of that decision, and its Undo puts it back. The meeting itself is left alone:
+ * no recording is compared with its own samples, and the run after its answers reads it anyway. Never throws, because
+ * the decision is saved.
+ */
+export async function followSamples(
+    options: Pick<VoicesAccess, "store" | "config"> & { entry: JournalEntry; removed: VoiceSample[]; added: number }
+): Promise<void> {
+    const { store, entry, removed, added } = options;
+    const kind = "voice-correction";
+    try {
+        const { DecisionJournal } = await import("./decision-journal");
+        const journal = new DecisionJournal({ store });
+        const undone = added > 0 && entry.action.kind === "revert" ? entry.action.token : undefined;
+        const noted = undone ? meetingsNoting({ store, journal, token: undone, kind }) : [];
+        const back = noted.filter((meeting) => meeting !== entry.meeting);
+        const { restored } =
+            undone && back.length > 0
+                ? await undoNoted({ journal, meetings: back, token: undone, kind, actor: entry.actor })
+                : { restored: [] };
+
+        const view = readVoiceLibrary();
+        const same = samePersonOwner(view);
+        // The new answer can teach the same line for the same person again.
+        const lost = removed.filter(
+            (sample) =>
+                !view.library.samples.some(
+                    (row) => sameLine(row.source, sample.source) && same(row.owner, sample.owner)
+                )
+        );
+        const opened = lost.length > 0 ? await openNames({ ...options, lost, view }) : [];
+        if (opened.length > 0 || restored.length > 0) {
+            log.info({ meeting: entry.meeting, opened: opened.length, restored: restored.length }, "names followed");
+            await noteVoiceChange({
+                meeting: entry.meeting,
+                at: entry.at,
+                emptied: opened,
+                restored,
+                ...(options.config ? { config: options.config } : {}),
+            });
+        }
+    } catch (error) {
+        log.warn(
+            { error, meeting: entry.meeting },
+            "the names that rest on a sample that was taken back stay as they are"
+        );
+    }
+}
+
+/** Opens the names of other meetings that rest on these samples. Returns the meetings that it changed. */
+async function openNames(options: {
+    store: MeetingStore;
+    config?: VoicesAccess["config"];
+    entry: JournalEntry;
+    lost: readonly VoiceSample[];
+    view: VoiceLibrarySnapshot;
+}): Promise<string[]> {
+    const { store, entry, lost, view } = options;
+    const rounds = new VoiceRounds();
+    const counted = new Map(lost.map((sample) => [sample.id, rounds.counted(sample)]));
+    const { guesses, ...rest } = sampleReach({ store, ...(await voiceScopes(options)) }, view);
+    // The library does not hold these samples any more, so nothing can check them again.
+    const reach = { ...rest, guesses: { ...guesses, usable: ({ id }: VoiceSample) => counted.get(id) !== false } };
+    const find = (records: MeetingRecord[]) =>
+        namesOnSamples(records, { changed: lost, lost: lost.map((sample) => ({ sample })) }, reach);
+    const affected = find(store.list().filter((record) => record.id !== entry.meeting));
+    if (affected.length === 0) {
+        return [];
+    }
+
+    const { changed } = await writeNoted({
+        store,
+        meetings: [...new Set(affected.map((row) => row.meeting))],
+        command: "voices follow",
+        change: "open the names that rest on a voice sample that was taken back",
+        reason: "the answer that gave a voice sample was taken back in another meeting",
+        token: entry.token,
+        actor: entry.actor,
+        // The names are looked for again in the locked record, so nothing here can be stale.
+        check: () => {},
+        mutate: (record, correction) => ({
+            kind: "voice-correction",
+            correction,
+            retired: [],
+            reopened: openAgain(record, find([record])),
+        }),
+    });
+    return changed;
 }
 
 /** A migrated attachment only proves a channel span. Pin a transcript address when both the original
@@ -909,7 +1006,7 @@ async function resolveCorrectionSource(access: VoicesAccess, sample: VoiceSample
         const lines = new TranscriptLines(meeting.transcript);
         const match = lines.at(sample.fromSec, (_line, i) => lines.end(i) === sample.toSec);
         if (match.kind === "found" && lines.entries[match.index]?.startSec === sample.fromSec) {
-            const slice = (await opened.sound()).slice({ ...sample, purpose: "listen" });
+            const slice = (await soundOfSample(opened, sample.id)).slice({ ...sample, purpose: "listen" });
             if (slice?.track === sample.track && (await sha256FileAsync(slice.path)) === sample.sourceSha) {
                 return sourceForVoicePrint(
                     sample,
@@ -937,8 +1034,13 @@ function correctionRefusal(error: unknown): { status: "stale" | "refused"; reaso
     return { status: reason.startsWith("Stale") ? "stale" : "refused", reason };
 }
 
-async function samplePredictionScope(options: VoicesAccess) {
-    return (await (options.config?.() ?? new MeetingsConfigStore().read())).global.speakerLabels.voice.sampleScope;
+/** `VoiceScopes` as the config says them. */
+export async function voiceScopes(options: Pick<VoicesAccess, "config">): Promise<Required<VoiceScopes>> {
+    const config = await (options.config?.() ?? new MeetingsConfigStore().read());
+    return {
+        predictionScope: config.global.speakerLabels.voice.sampleScope,
+        guessFrom: voiceGuessSource(config),
+    };
 }
 
 /** What `voices recheck` found, or did: the confirms of agents that rest on samples a correction took from a person. */
@@ -966,7 +1068,7 @@ export async function recheckVoiceConfirms(
     const view = readVoiceLibrary();
     const same = samePersonOwner(view);
     const lost = lostSoFar(view, same);
-    const by = { lost, scope: await samplePredictionScope(options), same };
+    const by = { lost, scope: (await voiceScopes(options)).predictionScope, same };
     const find = (records: Iterable<MeetingRecord>) =>
         Array.from(records)
             .flatMap((record) => reopenedIn(record, by))
@@ -1012,8 +1114,8 @@ export async function recheckVoiceConfirms(
             }
         },
         mutate: (record, correction) => {
-            const { retired, reopened } = openAgain(record, affected);
-            return { kind: "voice-correction", correction, retired, ...(reopened.length > 0 ? { reopened } : {}) };
+            const reopened = openAgain(record, affected);
+            return { kind: "voice-correction", correction, retired: [], reopened };
         },
     });
     return { status: "applied", ...found, token, backup };
@@ -1070,8 +1172,7 @@ export async function editVoice(options: CorrectionOptions & { action: VoiceCorr
         if ("id" in action && options.person && !view.library.receipts.some((r) => r.token === action.token)) {
             select(view, { person: options.person, id: action.id }, false);
         }
-        const predictionScope = await samplePredictionScope(options);
-        return await applyCorrection({ ...options, predictionScope }, view, action);
+        return await applyCorrection({ ...options, ...(await voiceScopes(options)) }, view, action);
     } catch (error) {
         return correctionRefusal(error);
     }
@@ -1180,9 +1281,8 @@ export async function renameVoiceOwner(
     }
 
     try {
-        const predictionScope = await samplePredictionScope(options);
         const action: VoiceCorrection = { kind: "rename", ids, to, ...(options.token ? { token: options.token } : {}) };
-        const result = await applyCorrection({ ...options, predictionScope }, view, action);
+        const result = await applyCorrection({ ...options, ...(await voiceScopes(options)) }, view, action);
         const undo =
             result.status === "applied" ? { undo: { method: "voices.undo" as const, token: result.token } } : {};
         return { ...result, mechanism: "rekey" as const, from, to, ...undo };
@@ -1192,7 +1292,7 @@ export async function renameVoiceOwner(
 }
 
 const removalPreviews = new WeakMap<Selection, string>();
-export function planVoiceRemoval(options: VoicesAccess & Selection & { predictionScope?: "all" | "project" }) {
+export function planVoiceRemoval(options: VoicesAccess & Selection & VoiceScopes) {
     const view = readVoiceLibrary();
     const selected = select(view, options, true);
     const ids = selected.map((s) => s.id);
@@ -1209,7 +1309,7 @@ export function planVoiceRemoval(options: VoicesAccess & Selection & { predictio
     };
 }
 
-export async function removeVoice(options: VoicesAccess & Selection & { predictionScope?: "all" | "project" }) {
+export async function removeVoice(options: VoicesAccess & Selection & VoiceScopes) {
     const view = readVoiceLibrary();
     const selected = select(view, options, true);
     const ids = selected.map((s) => s.id);
@@ -1335,6 +1435,11 @@ export async function addVoiceSample(
         },
     });
     const samples = results.filter((r) => r.status === "added").length;
+
+    if (samples > 0) {
+        await noteVoiceChange(options.config ? { config: options.config } : {});
+    }
+
     const skipped = results.flatMap((r) =>
         r.status === "refused" ? [r.reason] : r.status === "added" ? [] : [r.status]
     );

@@ -5,12 +5,14 @@ import { spawnToolDetached } from "@genesiscz/utils/cli";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { logger } from "@genesiscz/utils/logger";
 import { genesisAppLauncherPath } from "@genesiscz/utils/macos/genesis-app";
-import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { MeetingsConfigStore, preservesSourceAudio } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { MEETING_SOURCE_IDS, type MeetingSourceId } from "@genesiscz/utils/meetings/sources";
 import { claimPidFile, clearPidFile, inspectPidFile } from "@genesiscz/utils/process/pidfile";
 import { sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
 import { hasOpenAssignSteps } from "./assign";
 import { showRecordingGrantCard } from "./recording-preflight";
+import { meetingSource } from "./sources";
 import { hasPendingStartAlerts, lastStartFailure } from "./start-failures";
 import { hasRecordingToWatch, hasSourceAudioToWatch, watchedSourceId, watchLoop } from "./watch";
 
@@ -108,14 +110,18 @@ export function ensureWatcher(): Promise<"started" | "running" | "disabled"> {
 let inFlight: Promise<"started" | "running" | "disabled"> | undefined;
 
 /** Status reads any store. The autostart commands manage the configured store the watcher process opens. */
-export async function recordingAutostart(mode: "on" | "off" | "status" = "status", store = new MeetingStore()) {
+export async function recordingAutostart(
+    options: { mode?: "on" | "off" | "status"; source?: MeetingSourceId; store?: MeetingStore } = {}
+) {
+    const { mode = "status", source, store = new MeetingStore() } = options;
+
     if (mode !== "status" && resolve(store.root) !== resolve(new MeetingStore().root)) {
         throw new Error("Recording autostart can only change the configured meetings store.");
     }
 
     const configStore = new MeetingsConfigStore(store.storage);
     if (mode !== "status") {
-        await configStore.setAutoRecord(mode === "on");
+        await configStore.setAutoRecord(mode === "on", source);
     }
     const config = await configStore.read();
     const enabled = config.sources[watchedSourceId(config)].autoRecord.enabled;
@@ -126,7 +132,14 @@ export async function recordingAutostart(mode: "on" | "off" | "status" = "status
         await ensureWatcher();
     }
     const running = inspectPidFile(watcherPidPath(store)).status === "live";
-    return { enabled, running, lastFailure: lastStartFailure(store) };
+    const sources = await Promise.all(
+        MEETING_SOURCE_IDS.map(async (id) => ({
+            id,
+            label: (await meetingSource(id, store)).label,
+            enabled: config.sources[id].autoRecord.enabled,
+        }))
+    );
+    return { enabled, sources, running, lastFailure: lastStartFailure(store) };
 }
 
 async function startWatcher(): Promise<"started" | "running" | "disabled"> {
@@ -134,7 +147,7 @@ async function startWatcher(): Promise<"started" | "running" | "disabled"> {
 
     const store = new MeetingStore();
     if (
-        !Object.values(config.sources).some((source) => source.preserveAudio) &&
+        !MEETING_SOURCE_IDS.some((id) => preservesSourceAudio(config, id)) &&
         !config.sources[watchedSourceId(config)].autoRecord.enabled &&
         !hasOpenAssignSteps(store) &&
         !hasRecordingToWatch(store) &&

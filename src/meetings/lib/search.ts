@@ -19,7 +19,8 @@ import { correctTranscript } from "./transcript-corrections";
 
 const { log } = logger.scoped("meetings-search");
 
-function dateBound(flag: "since" | "until", value: string | undefined): Date | undefined {
+/** A date flag of a command: a day or an ISO time. */
+export function dateBound(flag: "since" | "until", value: string | undefined): Date | undefined {
     if (!value) {
         return undefined;
     }

@@ -9,8 +9,10 @@ import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { CHANNEL_LAYOUTS } from "@genesiscz/utils/meetings/energy";
 import { type MeetingLevelRow, MeetingLevels } from "@genesiscz/utils/meetings/levels";
 import { type MeetingStore, missingMeetingText } from "@genesiscz/utils/meetings/record";
+import type { MicrophoneChange } from "@genesiscz/utils/screen-recorder/microphone";
 import { NativeFrameRecorder } from "@genesiscz/utils/screen-recorder/native";
 import { z } from "zod";
+import { callAppBundleIds } from "./platforms";
 
 const levelFile = (folder: string) => join(folder, "evidence", "levels.jsonl");
 const channel = z.object({
@@ -69,22 +71,47 @@ export function savedMeetingLevels(store: MeetingStore, ref: string): MeetingLev
 
 export const monitorSeconds = z.number().int().min(1).max(60);
 
+/** Why the test does not hear a Bluetooth microphone that is the default input, or hears none at all. */
+function microphoneNote({ microphone, cause }: MicrophoneChange): string | undefined {
+    if (!microphone) {
+        return `No microphone is tested: ${cause ?? "none is here"}. A recording has none now either. To use one anyway, choose it by name for recordings.`;
+    }
+
+    return microphone.reason === "bluetooth-idle"
+        ? `This tests ${microphone.name}, as a recording does now: to open the Bluetooth microphone would switch the headphones to telephone sound.`
+        : undefined;
+}
+
 /** One bounded monitor, with no media files. Closing Settings or its stdin tears down the same native session. */
 export async function liveMeetingLevels(options: {
     seconds: number;
     signal?: AbortSignal;
     onRow?: (row: MeetingLevelRow) => void;
     onWarning?: (message: string) => void;
+    /** The recorder of a test; the native one by default. */
+    recorder?: Pick<NativeFrameRecorder, "monitorLevels">;
 }) {
     const seconds = monitorSeconds.parse(options.seconds);
     const config = await new MeetingsConfigStore().read();
     const levels = new MeetingLevels(config.global.speakerLabels.channels.minSeparation);
-    const recorder = new NativeFrameRecorder({ axTool: async (opts) => [await ensurePinnedBinaryAsync(opts)] });
+    const recorder =
+        options.recorder ?? new NativeFrameRecorder({ axTool: async (opts) => [await ensurePinnedBinaryAsync(opts)] });
+    const notes: string[] = [];
+    const audio = config.global.capture.recorders.native.audio;
     const failed = new AbortController();
     const signal = options.signal ? AbortSignal.any([options.signal, failed.signal]) : failed.signal;
     let lastUpdate = -Infinity;
     const session = await recorder.monitorLevels({
-        request: { sources: ["mic", "system"], micDeviceId: config.global.capture.recorders.native.audio.micDevice },
+        request: { sources: ["mic", "system"], micDeviceId: audio.micDevice },
+        // The same choice as a recording, so the test shows its microphone and never switches headphones to phone sound.
+        microphoneFollow: { mode: audio.follow, callApps: callAppBundleIds() },
+        onMicrophone: (change) => {
+            const note = microphoneNote(change);
+            if (note && !notes.includes(note)) {
+                notes.push(note);
+                options.onWarning?.(note);
+            }
+        },
         signal,
         onWarning: options.onWarning,
         onFailure: (error) => failed.abort(error),
@@ -98,7 +125,7 @@ export async function liveMeetingLevels(options: {
     });
     try {
         await abortableSleep(seconds * 1000, signal);
-        return { ...levels.snapshot(Date.now()), warnings: [...session.warnings] };
+        return { ...levels.snapshot(Date.now()), warnings: [...session.warnings, ...notes] };
     } finally {
         await session.stop();
     }

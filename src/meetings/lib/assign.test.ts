@@ -107,6 +107,7 @@ function setup(
     };
     const source: TranscriptSource = {
         id: "wisprflow",
+        facts: ["words", "channels", "speaking", "participants", "sound", "live"],
         label: "Fake",
         load: async () => meeting,
         revision: async () => null,
@@ -1026,6 +1027,7 @@ test("folder questions persist before posting and recover the same choices and i
             sourceMeetingId: "fixture",
             source: {
                 id: "wisprflow",
+                facts: ["words", "channels", "speaking", "participants", "sound", "live"],
                 label: "Fixture",
                 load: async () => {
                     throw new Error("unused");
@@ -1307,6 +1309,18 @@ describe("the values the project rules offer, and the people of a project's meet
             participants: [{ name: "Dan Example" }],
         }),
     ];
+
+    test("a guest whose recording was imported is still listed, and the owner in that meeting is not", () => {
+        const imported = meeting("m3", "2026-11-05T09:00:00.000Z", {
+            participants: [{ name: "Alice Example", self: true }, { name: "Owner Example" }],
+            recordedBy: { owner: false, person: "Alice Example", from: "wisprflow" },
+        });
+        const people = projectMeetingPeople({ records: [...records, imported], config, project: "shop" });
+        expect(people.map(({ name, meetings }) => [name, meetings])).toEqual([
+            ["Alice Example", 3],
+            ["Carol Example", 1],
+        ]);
+    });
 
     test("lists who is not paired yet, how often, and the last meeting; the owner and paired people are left out", () => {
         expect(projectMeetingPeople({ records, config, project: "shop" })).toEqual([

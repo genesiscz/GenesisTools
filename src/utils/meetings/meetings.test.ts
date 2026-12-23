@@ -218,7 +218,7 @@ describe("meetings config", () => {
         expect(languageSettings(config).ocr).toEqual(["cs-CZ", "en-US"]);
         expect(languageSettings(config, "sk").render.readAloudLabel).toBe("číta z");
         expect(recorderSettings(config.global.capture)).toEqual({
-            audio: { sources: ["mic", "system"], mode: "session" },
+            audio: { sources: ["mic", "system"], mode: "session", follow: "call" },
             neverCapture: {
                 action: "fallback",
                 quitApps: ["com.pointum.hazeover", "com.pointum.hazeover-setapp"],
@@ -1733,6 +1733,16 @@ describe("calibrateChannels", () => {
         expect(calibrateChannels(...passages({ mic: 40, call: 2, micLeft: 0, callLeft: 1 }), right).layout).toBe(
             "right-mic"
         );
+    });
+
+    test("the order in which our own code wrote the channels needs no passage to prove it", () => {
+        const short = passages({ mic: 1, call: 0 });
+        expect(calibrateChannels(...short, { sourceLayout: "left-mic" }).layout).toBe("unknown");
+        expect(calibrateChannels(...short, { writtenLayout: "left-mic" })).toMatchObject({
+            layout: "left-mic",
+            segments: { mic: 1, system: 0 },
+            reason: "our own recording was written in this order",
+        });
     });
 
     test("one side that is on the wrong channel, between the channels or too short leaves the order unknown", () => {

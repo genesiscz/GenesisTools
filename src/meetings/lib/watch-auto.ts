@@ -2,9 +2,13 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
-import { MEETING_SOURCE_IDS } from "@genesiscz/utils/meetings/sources";
+import { MEETING_SOURCE_IDS, type MeetingSourceId } from "@genesiscz/utils/meetings/sources";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
+import { providerSourceIds } from "./sources";
+
+/** How often the watcher looks at the running meetings of the sources it follows. */
+export const WATCH_INTERVAL_MS = 15_000;
 
 /** How long after a recorder stopped on its own (its capture failed) the watcher starts it again, while the meeting runs. */
 export const RETRY_AFTER_MS = 120_000;
@@ -20,10 +24,38 @@ const autoSchema = z.object({
     pauseNotifiedFor: z.string().optional(),
     /** When the watcher last started the recorder again after it stopped on its own. */
     retriedAt: z.string().optional(),
+    /**
+     * The same meeting as the other followed sources see it, so it is recorded once and ends when none of them sees
+     * it. `linked: false`: a provider's meeting that could not be linked to the record yet.
+     */
+    also: z
+        .array(
+            z.object({
+                sourceId: z.enum(MEETING_SOURCE_IDS),
+                sourceMeetingId: z.string(),
+                linked: z.boolean().optional(),
+            })
+        )
+        .optional(),
+    /** Since when a source that detects the call has not seen it (`LiveRecording.unseen`). */
+    unseenSince: z.string().optional(),
     /** The source ended the meeting: refresh the record from it (title, end, people) until then. */
     refreshUntil: z.string().optional(),
 });
 export type AutoRecording = z.infer<typeof autoSchema>;
+
+export interface SeenMeeting {
+    sourceId: MeetingSourceId;
+    sourceMeetingId: string;
+    linked?: boolean;
+}
+
+/** The meeting of an auto recording as each source names it, the one that started it first. */
+export function meetingsOf(auto: AutoRecording): [SeenMeeting, ...SeenMeeting[]] {
+    // A file from before the second source names none, and only a provider started recordings then.
+    const { sourceId = providerSourceIds()[0]!, sourceMeetingId } = auto;
+    return [{ sourceId, sourceMeetingId }, ...(auto.also ?? [])];
+}
 
 function autoPath(store: MeetingStore): string {
     return join(store.root, "watch-auto.json");

@@ -3,9 +3,13 @@ import { settingsReportSchema } from "../settings/report-schema";
 
 export const ENGINE_SETTING_KEYS = [
     "engine.afterRecording",
+    "sources.recorder.words.afterRecording",
     "engine.afterAnswers",
+    "engine.otherMeetings",
     "engine.onBattery",
     "engine.afterFinish",
+    "meetings.voices.witnesses",
+    "meetings.voices.unknown",
 ] as const;
 export type EngineSettingKey = (typeof ENGINE_SETTING_KEYS)[number];
 

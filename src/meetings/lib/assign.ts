@@ -23,7 +23,12 @@ import {
     proposeProjects,
     reasonText,
 } from "@genesiscz/utils/meetings/proposals";
-import { MEETING_UNCHANGED, type MeetingRecord, type MeetingStore } from "@genesiscz/utils/meetings/record";
+import {
+    MEETING_UNCHANGED,
+    type MeetingRecord,
+    type MeetingStore,
+    participantsForUser,
+} from "@genesiscz/utils/meetings/record";
 import type { MeetingSourceId, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
@@ -114,6 +119,7 @@ export async function viewProposals(store: MeetingStore, record: MeetingRecord, 
         linked?.source
     );
     const entries = mergeCalendarEntries(lookups.flatMap((lookup) => (lookup.ok ? [lookup.entries] : [])));
+    const participants = participantsForUser(record);
     const facts: MeetingFacts = {
         title: record.title,
         ...(linked ? { source: { id: linked.source.id, folders } } : {}),
@@ -122,9 +128,9 @@ export async function viewProposals(store: MeetingStore, record: MeetingRecord, 
             start: record.start,
             end: record.end,
             slackMin: config.global.assign.calendarSlackMin,
-            people: [...record.participants, ...(record.attendance?.people ?? [])],
+            people: [...participants, ...(record.attendance?.people ?? [])],
         }),
-        participants: record.participants.map((person) => ({ name: person.name, self: person.self })),
+        participants,
         recognised: recognisedPeople(record),
         text: spokenText(store, record),
         // Assignment ranking uses a bounded recent sample; never hydrate the whole archive for one detail view.

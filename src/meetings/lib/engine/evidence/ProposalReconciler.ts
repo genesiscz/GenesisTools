@@ -3,6 +3,7 @@ import { RangeStrength, rangeStrength } from "@genesiscz/utils/meetings/range-st
 import { type MeetingItem, meetingItemSchema, nextId } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { LOST_GUESS_RETIREMENT } from "../../lost-guesses";
 import type { NewItem } from "../../new-item";
 import { type NewQuestion, questionKey } from "../../questions";
 import { anchorScores, speakerScoresOf } from "../../speaker-scores";
@@ -124,7 +125,8 @@ export function confidentVoiceName(item: NewItem, applyAbove: number): boolean {
     );
 }
 
-function automated(item: MeetingItem) {
+/** A guess that only rules made. A later run may change it, and nothing else. */
+export function automated(item: MeetingItem) {
     return (
         item.rules.length > 0 &&
         !item.decision &&
@@ -134,7 +136,12 @@ function automated(item: MeetingItem) {
 }
 
 /** `evidence.retired` of a range that comes back when a later run finds it again. */
-const REVIVED: ReadonlySet<unknown> = new Set(["speaker-eligibility", CHANNEL_CUT_RETIREMENT, SOURCE_NAME_RETIREMENT]);
+const REVIVED: ReadonlySet<unknown> = new Set([
+    "speaker-eligibility",
+    CHANNEL_CUT_RETIREMENT,
+    SOURCE_NAME_RETIREMENT,
+    LOST_GUESS_RETIREMENT,
+]);
 
 /** One draft owns the existing addresses, new proposals and the IDs of their review targets.
  * Decisions remain addressable even when an automatic finding is withdrawn. */

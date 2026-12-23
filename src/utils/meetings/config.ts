@@ -8,6 +8,7 @@ import {
     NEVER_CAPTURE_ACTIONS,
 } from "@genesiscz/utils/screen-recorder/capture-blockers";
 import { AUDIO_SOURCES, OCR_REGIONS } from "@genesiscz/utils/screen-recorder/control";
+import { MICROPHONE_FOLLOWS } from "@genesiscz/utils/screen-recorder/microphone";
 import { FRAME_RECORDER_IDS, type FrameRecorderId, MAX_CAPTURE_SECONDS } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import {
@@ -112,6 +113,8 @@ export const ENGINE_AFTER_RECORDING = ["guess", "off"] as const;
 export const ENGINE_ON_BATTERY = ["wait", "run"] as const;
 /** What the engine does by itself after a person said who speaks: `guess` guesses the other lines again, `off` nothing. */
 export const ENGINE_AFTER_ANSWERS = ["guess", "off"] as const;
+/** What the engine does by itself in the other meetings of a person whose voice samples changed: `guess` or `off`. */
+export const ENGINE_OTHER_MEETINGS = ["guess", "off"] as const;
 /** What the engine does by itself after `finish` in automatic mode: `summary` asks a model for one, `off` does nothing. */
 export const ENGINE_AFTER_FINISH = ["off", "summary"] as const;
 
@@ -124,17 +127,39 @@ const engineRunSchema = z.object({
     afterRecording: z.string().trim().min(1).optional(),
     onBattery: z.string().trim().min(1).optional(),
     afterAnswers: z.string().trim().min(1).optional(),
+    otherMeetings: z.string().trim().min(1).optional(),
     afterFinish: z.string().trim().min(1).optional(),
 });
 
 /**
  * Whether a meeting's whole voices teach a voice guess in other meetings (`meetings.voices.wholeVoices`, a project's own
  * value in `projects.<name>.voices.wholeVoices`):
- * - `off`: never (the default, and the only behaviour before the key existed);
+ * - `off`: never;
  * - `answers`: the voice group that a person's answer names, 30 seconds of speech or more.
+ *
+ * Unset, only the answers teach one that nothing else carries on: in a meeting without a project, which saves no voice
+ * sample, and about a voice that several meetings have (`VOICE_UNKNOWN_ASKS`).
  */
 export const WHOLE_VOICE_SOURCES = ["off", "answers"] as const;
 export type WholeVoiceSource = (typeof WHOLE_VOICE_SOURCES)[number];
+
+/**
+ * What the facts of a meeting itself may do with a voice (`meetings.voices.witnesses`): who the call window marks, who was
+ * there, who sits at the microphone.
+ * - `off`: they name nobody. The call's display and the transcript's own names still give guesses that ask.
+ * - `name`: they name voices of their own meeting.
+ * - `teach`: such a voice also helps to guess in the other meetings.
+ */
+export const VOICE_WITNESS_USES = ["off", "name", "teach"] as const;
+export type VoiceWitnessUse = (typeof VOICE_WITNESS_USES)[number];
+
+/**
+ * How the meetings ask about one voice that nobody named and that speaks in several of them (`meetings.voices.unknown`):
+ * - `once`: one meeting asks, and the others wait for its answer.
+ * - `each`: every meeting asks for itself.
+ */
+export const VOICE_UNKNOWN_ASKS = ["once", "each"] as const;
+export type VoiceUnknownAsks = (typeof VOICE_UNKNOWN_ASKS)[number];
 
 const projectSchema = z.object({
     dictionary: dictionaryLevelSchema.optional(),
@@ -178,8 +203,15 @@ const nativeRecorderSchema = z.object({
              * `session`: one more native process, with 60-second sound files.
              */
             mode: z.enum(["pieces", "session"]).default("session"),
-            /** The microphone's device UID (`ax-tool audio-devices`); unset is the system default input. */
+            /** The microphone's device UID (`ax-tool audio-devices`), which wins while it is there; unset follows `follow`. */
             micDevice: z.string().optional(),
+            /**
+             * The microphone while the recording runs (`mode: session`). `call`: the one the call app has open, else the
+             * default input; `system`: the default input; `off`: the one of the start. A device that goes away is
+             * replaced in each case. A Bluetooth microphone that no other app uses is never opened, because that
+             * switches the headphones to the poor telephone sound.
+             */
+            follow: z.enum(MICROPHONE_FOLLOWS).default("call"),
         })
         .prefault({}),
     /**
@@ -212,6 +244,10 @@ const recordersSchema = z.object({
 /** Which notices a recording that keeps trying after failed captures posts (`capture.failureNotices`). */
 export const CAPTURE_FAILURE_NOTICES = ["failing-and-recovered", "failing", "off"] as const;
 export type CaptureFailureNotices = (typeof CAPTURE_FAILURE_NOTICES)[number];
+
+/** What a recording does when it hears the person at this Mac far quieter than before (`capture.quietMicrophone`). */
+export const QUIET_MICROPHONE_ACTIONS = ["notify", "store", "off"] as const;
+export type QuietMicrophoneAction = (typeof QUIET_MICROPHONE_ACTIONS)[number];
 
 const captureSchema = z.object({
     soundWithoutScreen: z.boolean().default(true),
@@ -308,6 +344,11 @@ const captureSchema = z.object({
      * `off` neither. A recording that stops (a refused permission) always says so.
      */
     failureNotices: z.enum(CAPTURE_FAILURE_NOTICES).default("failing-and-recovered"),
+    /**
+     * Speech at the microphone that stays 20 dB or more under its own usual level for two minutes: `notify` stores the
+     * span and posts one silent notification for a recording, `store` only stores it, `off` does not look.
+     */
+    quietMicrophone: z.enum(QUIET_MICROPHONE_ACTIONS).default("notify"),
     recorders: recordersSchema.prefault({}),
 });
 
@@ -316,7 +357,7 @@ const sourceBaseShape = {
     /** Per project, the source's folders that put a meeting in it (`sources.wisprflow.match.work.folders`). */
     match: z.record(projectNameSchema, z.object({ folders: strings })).default({}),
     suggest: z.object({ ignore: strings }).prefault({}),
-    /** Start a screen recording when the source starts recording a meeting. Off by default. */
+    /** Start a recording when the source sees a meeting run. Off by default. */
     autoRecord: z
         .object({
             enabled: z.boolean().default(false),
@@ -335,19 +376,66 @@ const sourceBaseShape = {
         .prefault({}),
 };
 
-/** Wispr Flow's block. Only Wispr has a live recording to follow so far, so it holds no keys beyond the shared ones. */
+/** Wispr Flow's block. */
 const wisprflowSourceSchema = z.object({
     ...sourceBaseShape,
     /** Preserve completed local source audio independently of screen capture. */
     preserveAudio: z.boolean().default(true),
 });
 
+/** The block of our own recorder as a source. Its sound is in the meeting folder already, so nothing preserves it. */
+const recorderSourceSchema = z.object({
+    ...sourceBaseShape,
+    /** While a recording runs, read who the call's window shows as speaking and who is muted. */
+    observe: z
+        .object({
+            enabled: z.boolean().default(true),
+            /** Milliseconds between two reads. */
+            everyMs: z.number().int().min(200).max(60_000).default(1000),
+            /**
+             * Keep a few trees of the call window with every text replaced, so a mark that was not read can be found
+             * after the call. No default here, as for `words` below; it is on (own-recording/setting.ts).
+             */
+            keepShape: z.boolean().optional(),
+        })
+        .prefault({}),
+    /**
+     * The transcript of a recording that no other source wrote down. No default is filled in here: a new default is
+     * another config for every review that waits for an answer, and starts it again. The defaults are in
+     * src/meetings/lib/own-recording/setting.ts. Text and no enum, as in `engineRunSchema`.
+     */
+    words: z
+        .object({
+            /** `when-missing` or `off`. */
+            afterRecording: z.string().trim().min(1).optional(),
+            /** What is spoken: a code such as `cs`, or `auto`. Absent: `global.language`. */
+            language: z
+                .string()
+                .regex(/^(?:[a-z]{2,3}|auto)$/)
+                .optional(),
+        })
+        .optional(),
+});
+
+/** What a recording without a transcript of another source gets by itself (`sources.recorder.words.afterRecording`). */
+export const OWN_WORDS_AFTER_RECORDING = ["when-missing", "off"] as const;
+
 /** One block per transcript source. A new source is one entry here (MEETING_SOURCE_IDS) and one implementation. */
 const sourcesSchema = z.object({
     wisprflow: wisprflowSourceSchema.prefault({}),
+    recorder: recorderSourceSchema.prefault({}),
 }) satisfies z.ZodType<Record<MeetingSourceId, object>>;
 
 export type SourceSettings = z.infer<typeof wisprflowSourceSchema>;
+
+/** Which source is asked first for a fact that several can give; the next ones fill only the gaps it leaves. */
+const sourcePreferenceSchema = z.array(z.enum(MEETING_SOURCE_IDS)).default(["wisprflow", "recorder"]);
+
+/** Whether a copy of the source's finished recording is kept in the meeting folder. */
+export function preservesSourceAudio(config: MeetingsConfig, source: MeetingSourceId): boolean {
+    const settings = config.sources[source];
+    return "preserveAudio" in settings && settings.preserveAudio;
+}
 
 /** The players `tools meetings play` can start at a time, in the order it tries them. */
 export const MEETING_PLAYERS = ["vlc", "ffplay"] as const;
@@ -946,7 +1034,11 @@ const storedConfigSchema = z
                          */
                         guessFrom: z.enum(VOICE_GUESS_SOURCES).default("answers"),
                         /** Whether an answer also teaches the whole voice it names, for guesses only. See `WHOLE_VOICE_SOURCES`. */
-                        wholeVoices: z.enum(WHOLE_VOICE_SOURCES).default("off"),
+                        wholeVoices: z.enum(WHOLE_VOICE_SOURCES).optional(),
+                        /** What the facts of a meeting may do with its voices, `teach` when unset. See `VOICE_WITNESS_USES`. */
+                        witnesses: z.enum(VOICE_WITNESS_USES).optional(),
+                        /** One question for a voice of several meetings, `once` when unset. See `VOICE_UNKNOWN_ASKS`. */
+                        unknown: z.enum(VOICE_UNKNOWN_ASKS).optional(),
                     })
                     .prefault({}),
             })
@@ -958,6 +1050,18 @@ const storedConfigSchema = z
                 language: z.string().trim().min(1).default("cs"),
                 capture: captureSchema.prefault({}),
                 playback: playbackSchema.prefault({}),
+                sources: z
+                    .object({
+                        prefer: z
+                            .object({
+                                /** Who was at the microphone and who was in the call, per stretch of speech. */
+                                channels: sourcePreferenceSchema,
+                                /** Whom the call's window showed as speaking or muted. */
+                                speaking: sourcePreferenceSchema,
+                            })
+                            .prefault({}),
+                    })
+                    .prefault({}),
                 summary: summarySchema.prefault({}),
                 suggest: z
                     .object({
@@ -1542,10 +1646,10 @@ export class MeetingsConfigStore {
         });
     }
 
-    /** Turns Wispr Flow's autostart on or off, keeping its other settings. */
-    async setAutoRecord(enabled: boolean): Promise<MeetingsConfig> {
+    /** Turns one source's autostart on or off, keeping its other settings. */
+    async setAutoRecord(enabled: boolean, source: MeetingSourceId = "wisprflow"): Promise<MeetingsConfig> {
         return this.update((raw) => {
-            objectAt(objectAt(objectAt(raw, "sources"), "wisprflow"), "autoRecord").enabled = enabled;
+            objectAt(objectAt(objectAt(raw, "sources"), source), "autoRecord").enabled = enabled;
         });
     }
 

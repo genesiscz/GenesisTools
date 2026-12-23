@@ -1,7 +1,7 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { MeetingsStateError } from "@genesiscz/utils/meetings/conflict";
-import type { JoinPart, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { type JoinPart, type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import {
     MEETING_SOURCE_IDS,
     type MeetingSourceId,
@@ -10,6 +10,8 @@ import {
 } from "@genesiscz/utils/meetings/sources";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { joinedCopyRef, type RecordingRef } from "./joined-source";
+import { hasOwnRecording } from "./own-recording/files";
+import { readOwnWords } from "./own-recording/words";
 import type { LocalSourceAudio } from "./source-audio-discovery";
 import {
     copyBackedSource,
@@ -27,11 +29,17 @@ const { log } = logger.scoped("meetings-sources");
 const MEETING_SOURCES: Record<
     MeetingSourceId,
     {
-        open: () => Promise<TranscriptSource>;
-        localTranscript: (sourceMeetingId: string) => Promise<TranscriptEntry[]>;
+        open: (store: MeetingStore) => Promise<TranscriptSource>;
+        localTranscript: (sourceMeetingId: string, store: MeetingStore) => Promise<TranscriptEntry[]>;
+        /**
+         * The source's own files are in the meeting folder: a read of it is always local and never old, and there is
+         * no sound of a provider to preserve.
+         */
+        inRecordFolder: boolean;
     }
 > = {
     wisprflow: {
+        inRecordFolder: false,
         // lint-rules-ignore: each meeting source brings its own reader, loaded on demand
         open: () => import("@app/wisprflow/lib/meeting-source").then((module) => module.wisprflowSource),
         localTranscript: async (sourceMeetingId) => {
@@ -40,12 +48,43 @@ const MEETING_SOURCES: Record<
             return (await loadMeeting(sourceMeetingId, { source: "local", transcript: true })).data.transcript;
         },
     },
+    recorder: {
+        inRecordFolder: true,
+        // lint-rules-ignore: each meeting source brings its own reader, loaded on demand
+        open: (store) => import("./own-recording/source").then((module) => module.ownRecordingSource(store)),
+        localTranscript: async (sourceMeetingId, store) => {
+            const words = readOwnWords(store.folder(sourceMeetingId));
+
+            if (!words) {
+                throw new Error(`The recording of ${sourceMeetingId} has no words yet.`);
+            }
+
+            return words.transcript;
+        },
+    },
 };
+
+/** Whether the source keeps its files in the meeting folder; false for a source this code does not know. */
+export function inRecordFolder(sourceId: string): boolean {
+    return isMeetingSourceId(sourceId) && MEETING_SOURCES[sourceId].inRecordFolder;
+}
 
 const LOCAL_SOURCE_AUDIO: Record<MeetingSourceId, () => Promise<LocalSourceAudio>> = {
     // lint-rules-ignore: each meeting source brings its own reader, loaded on demand
     wisprflow: () => import("@app/wisprflow/lib/source-audio").then((module) => module.wisprLocalAudio),
+    // Our tracks are in the meeting folder from the start, so a pass that copies a provider's sound finds none.
+    recorder: async () => ({
+        id: "recorder",
+        files: async () => [],
+        legacyFiles: async () => [],
+        load: async () => null,
+    }),
 };
+
+/** The sources that keep meetings of their own, which a person can link to a record. */
+export function providerSourceIds(): readonly MeetingSourceId[] {
+    return MEETING_SOURCE_IDS.filter((id) => !MEETING_SOURCES[id].inRecordFolder);
+}
 
 /** Local media only: never loads provider evidence or falls back to a remote service. */
 export async function localSourceAudio(id: string): Promise<LocalSourceAudio> {
@@ -59,12 +98,12 @@ export function isMeetingSourceId(value: string): value is MeetingSourceId {
     return (MEETING_SOURCE_IDS as readonly string[]).includes(value);
 }
 
-export async function meetingSource(id: string): Promise<TranscriptSource> {
+export async function meetingSource(id: string, store = new MeetingStore()): Promise<TranscriptSource> {
     if (!isMeetingSourceId(id)) {
         throw new Error(`Unknown source "${id}". Known: ${MEETING_SOURCE_IDS.join(", ")}`);
     }
 
-    const source = await MEETING_SOURCES[id].open();
+    const source = await MEETING_SOURCES[id].open(store);
     return {
         ...source,
         load: async (sourceMeetingId, options) => composedMeeting(await source.load(sourceMeetingId, options)),
@@ -89,13 +128,16 @@ export function composedMeeting(meeting: SourceMeeting): SourceMeeting {
     };
 }
 
-/** Which source a record's transcript comes from: the first source block that names a meeting of its own. */
+/** A source and the meeting it calls its own. */
 export interface SourceRef {
     sourceId: string;
     sourceMeetingId: string;
 }
 
-/** The record's linked source meeting, without loading the source; undefined when no source names one. */
+/**
+ * The source that owns the record's lines: the first source block that names a meeting of its own. Answers, guesses and
+ * questions are saved by line, so exactly one source owns them. Undefined when no source names one.
+ */
 export function sourceRefOf(record: MeetingRecord): SourceRef | undefined {
     for (const [sourceId, block] of Object.entries(record.sources)) {
         if (typeof block.meetingId === "string") {
@@ -106,13 +148,94 @@ export function sourceRefOf(record: MeetingRecord): SourceRef | undefined {
     return undefined;
 }
 
+/**
+ * Every source that knows this meeting. The first one owns the lines. Our own recording needs no block in the record:
+ * its files prove it (`ownRecording`). It comes last, unless its own words are the lines (then it has a block).
+ */
+export function sourceRefsOf(record: MeetingRecord, options: { ownRecording: boolean }): readonly SourceRef[] {
+    const owner = sourceRefOf(record);
+    // The blocks of a joined record are recordings on their own clocks; its joined copy holds what they said.
+    const blocks = record.join
+        ? owner
+            ? [owner]
+            : []
+        : Object.entries(record.sources).flatMap(([sourceId, block]) =>
+              typeof block.meetingId === "string" ? [{ sourceId, sourceMeetingId: block.meetingId }] : []
+          );
+    const listed = blocks.some((ref) => ref.sourceId === "recorder");
+    return options.ownRecording && !listed ? [...blocks, { sourceId: "recorder", sourceMeetingId: record.id }] : blocks;
+}
+
 export interface LinkedSource {
     source: TranscriptSource;
     sourceMeetingId: string;
 }
 
 /**
- * The first linked source that names a meeting of its own, with that meeting's id. Throws a message ready to print.
+ * Where the record keeps its copy of one source's answers: its own folder for the owner of the lines, a folder of its
+ * own for every other source, so a second source never writes over the lines.
+ */
+export function sourceCopyHolder(store: MeetingStore, record: MeetingRecord, ref: SourceRef): string {
+    const folder = store.folder(record.id);
+    const owner = sourceRefOf(record);
+    return !owner || (owner.sourceId === ref.sourceId && owner.sourceMeetingId === ref.sourceMeetingId)
+        ? folder
+        : recordingCopyFolder(folder, ref.sourceMeetingId);
+}
+
+/**
+ * The sources beside the owner of the lines. One that this code cannot open is logged and left out, because a meeting
+ * reads without it. `local` answers only from this Mac: the record's copy, or files in its folder.
+ */
+export async function otherSources(
+    record: MeetingRecord,
+    store: MeetingStore,
+    options: { saveCopy?: boolean; local?: boolean } = {}
+): Promise<readonly LinkedSource[]> {
+    const owner = sourceRefOf(record);
+    const refs = sourceRefsOf(record, { ownRecording: hasOwnRecording(store.folder(record.id)) });
+    const opened = await Promise.all(
+        (owner ? refs.slice(1) : refs).map(async (ref): Promise<LinkedSource[]> => {
+            const { sourceMeetingId } = ref;
+
+            try {
+                if (inRecordFolder(ref.sourceId)) {
+                    return [{ source: await meetingSource(ref.sourceId, store), sourceMeetingId }];
+                }
+
+                const folder = sourceCopyHolder(store, record, ref);
+
+                if (!options.local) {
+                    return [
+                        { source: await backedSource(ref, folder, { store, save: options.saveCopy }), sourceMeetingId },
+                    ];
+                }
+
+                const copy = isMeetingSourceId(ref.sourceId)
+                    ? copyOnlySource(ref.sourceId, folder, sourceMeetingId)
+                    : undefined;
+                return copy ? [{ source: copy, sourceMeetingId }] : [];
+            } catch (error) {
+                log.warn({ error, meeting: record.id, source: ref.sourceId }, "a second source cannot be opened");
+                return [];
+            }
+        })
+    );
+    return opened.flat();
+}
+
+/** Every source of the meeting, opened, the owner of the lines first. An owner that cannot be opened throws. */
+export async function linkedSources(
+    record: MeetingRecord,
+    store: MeetingStore,
+    options: { saveCopy?: boolean } = {}
+): Promise<readonly LinkedSource[]> {
+    const others = await otherSources(record, store, options);
+    return sourceRefOf(record) ? [await linkedSource(record, store, options), ...others] : others;
+}
+
+/**
+ * The source that owns the lines, with its meeting's id. Throws a message ready to print.
  * With the record's `store`, the source keeps the record's own copy of its answers (source-copy.ts) and answers from
  * that copy when it cannot read: its source code cannot be opened, or a read fails. `saveCopy: false` still answers from
  * the copy but never writes it (a probe).
@@ -145,7 +268,7 @@ export async function linkedSource(
     }
 
     return {
-        source: await backedSource(ref, store.folder(record.id), { save: options.saveCopy }),
+        source: await backedSource(ref, store.folder(record.id), { store, save: options.saveCopy }),
         sourceMeetingId: ref.sourceMeetingId,
     };
 }
@@ -160,6 +283,28 @@ export function savedMeetingSource(record: MeetingRecord, store: MeetingStore): 
     return source && { source, sourceMeetingId: ref.sourceMeetingId };
 }
 
+/**
+ * Brings the record's copy to what its source on this Mac says now, before a step that reads only the copy. A copy made
+ * right after a call holds the source's draft: 16 of 73 meetings kept one, with "Me" on every line, while the window
+ * showed the final speakers. A source that cannot answer from this Mac leaves the copy as it is, and so does a joined
+ * record, which owns its copy.
+ */
+export async function refreshSavedSource(record: MeetingRecord, store: MeetingStore): Promise<void> {
+    const saved = record.join ? undefined : savedMeetingSource(record, store);
+
+    if (!saved || inRecordFolder(saved.source.id)) {
+        return;
+    }
+
+    try {
+        const { source, sourceMeetingId } = await linkedSource(record, store);
+        await source.load(sourceMeetingId);
+        await Promise.all([source.evidence(sourceMeetingId), source.recordingClock(sourceMeetingId)]);
+    } catch (error) {
+        log.warn({ error, meeting: record.id }, "the saved source copy could not be brought up to date");
+    }
+}
+
 /** A saved answer always wins during local completion. No provider dictionary or live evidence calls. */
 export async function localCompletionSource(
     record: MeetingRecord,
@@ -167,6 +312,14 @@ export async function localCompletionSource(
     options: { requireCopy?: boolean } = {}
 ): Promise<LinkedSource> {
     const folder = store.folder(record.id);
+    const owner = record.join ? undefined : sourceRefOf(record);
+    if (owner && inRecordFolder(owner.sourceId)) {
+        // Its files are on this Mac and can be newer than the copy.
+        return {
+            source: await meetingSource(owner.sourceId, store),
+            sourceMeetingId: owner.sourceMeetingId,
+        };
+    }
     const saved = savedMeetingSource(record, store);
     if (saved) {
         // The provider declares the physical layout. Reading the declaration opens no provider data.
@@ -202,9 +355,13 @@ export async function localCompletionSource(
 }
 
 /** The source behind the copy kept in `folder`; the copy alone when the running code cannot open the source. */
-async function backedSource(ref: SourceRef, folder: string, options: { save?: boolean }): Promise<TranscriptSource> {
+async function backedSource(
+    ref: SourceRef,
+    folder: string,
+    options: { store: MeetingStore; save?: boolean }
+): Promise<TranscriptSource> {
     try {
-        return copyBackedSource(await meetingSource(ref.sourceId), folder, options);
+        return copyBackedSource(await meetingSource(ref.sourceId, options.store), folder, { save: options.save });
     } catch (error) {
         const copy = isMeetingSourceId(ref.sourceId)
             ? copyOnlySource(ref.sourceId, folder, ref.sourceMeetingId)
@@ -229,7 +386,7 @@ export function recordingSource(
     recording: RecordingRef,
     joinedId?: string
 ): Promise<TranscriptSource> {
-    return backedSource(recording, recordingCopyHolder(store, recording, joinedId), { save: false });
+    return backedSource(recording, recordingCopyHolder(store, recording, joinedId), { store, save: false });
 }
 
 /**
@@ -253,7 +410,7 @@ async function joinedRecordSource(record: MeetingRecord, store: MeetingStore | u
         throw uncopiedJoin(record, store);
     }
 
-    const base = await meetingSource(owned.ref.sourceId).catch((error: unknown) => {
+    const base = await meetingSource(owned.ref.sourceId, store).catch((error: unknown) => {
         log.warn({ error, meeting: record.id }, "the source cannot be opened; the joined record's own copy answers");
         return isMeetingSourceId(owned.ref.sourceId)
             ? copyOnlySource(owned.ref.sourceId, owned.folder, owned.ref.sourceMeetingId)
@@ -344,7 +501,9 @@ export async function localMeetingTranscript(record: MeetingRecord, store?: Meet
         throw new Error(`Unknown source "${ref.sourceId}". Known: ${MEETING_SOURCE_IDS.join(", ")}`);
     }
     try {
-        return composedTranscript(await MEETING_SOURCES[ref.sourceId].localTranscript(ref.sourceMeetingId));
+        return composedTranscript(
+            await MEETING_SOURCES[ref.sourceId].localTranscript(ref.sourceMeetingId, store ?? new MeetingStore())
+        );
     } catch (error) {
         const saved = store ? readSourceCopy(store.folder(record.id), "meeting", ref) : undefined;
 

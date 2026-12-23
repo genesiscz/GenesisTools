@@ -1,23 +1,40 @@
-import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
+import type { MeetingsConfig, VoiceWitnessUse } from "@genesiscz/utils/meetings/config";
 import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import { isRosterControl, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
-import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import { roomSeatNames } from "@genesiscz/utils/meetings/seats";
+import type { MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
-import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { LocalSpeech } from "../../local-speech";
 import type { OpenedMeeting } from "../../opened-meeting";
 import type { VoiceGroups } from "../../voice-names";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import type { GroupName } from "../identity/GroupNaming";
 import { nameGroupsByLibrary } from "../identity/LibraryNames";
+import { factVoices } from "../identity/witnesses/facts";
+import type { WitnessId } from "../identity/witnesses/registry";
+import { nameGroupsByTranscript, ownerLabelOf, transcriptPerson } from "../identity/witnesses/transcript";
+import { nameByFacts, type Said } from "../identity/witnesses/verdict";
+import type { Hearing } from "../input/RecordingObservations";
 import { modelWitness } from "./model";
 import { wordProfiles } from "./ProfileCache";
-import { type PossiblePeople, possiblePeople, speechOutputNames } from "./people";
+import { LISTED, type PossiblePeople, possiblePeople, speechOutputNames } from "./people";
 import { type NameVoicesInput, nameVoices } from "./VoiceNames";
 
-/** Who was in the meeting is written down: nobody else in the library competes for its voices. */
-const LISTED: ReadonlySet<PossiblePeople["from"]> = new Set(["seats", "attendance"]);
+/** The voices that neither the sound nor the microphone rule names. */
+function openVoices(groups: VoiceGroups, sound: readonly GroupName[], microphone: NameVoicesInput["microphone"]) {
+    const named = new Set(sound.flatMap((name) => (name.outcome === "unknown" ? [] : [name.group])));
+    return [...groups.voices].flatMap(([group, voice]) =>
+        named.has(group) || microphone?.get(group)?.name ? [] : [{ ...voice, group }]
+    );
+}
+
+/** One name for each voice, a later one instead of an open earlier one. */
+function joinSound(first: readonly GroupName[], later: readonly GroupName[]): GroupName[] {
+    const taken = new Set(later.map((name) => name.group));
+    return [...first.filter((name) => !taken.has(name.group)), ...later];
+}
 
 /**
  * The names all saved voices give the voices that nobody named yet. In a project with a list of its people the voice
@@ -39,12 +56,8 @@ function namesByLibrary(options: {
         return { names: [] };
     }
 
-    const named = new Set(options.sound.flatMap((name) => (name.outcome === "unknown" ? [] : [name.group])));
-    const open = [...options.groups.voices].flatMap(([group, voice]) =>
-        named.has(group) || microphone?.get(group)?.name ? [] : [{ ...voice, group }]
-    );
     const names = nameGroupsByLibrary({
-        groups: open,
+        groups: openVoices(options.groups, options.sound, microphone),
         view: library,
         ...(listed ? { listed: people.people.map((person) => person.name) } : {}),
         personName: options.personName,
@@ -70,6 +83,13 @@ export interface VoiceSearch {
     readonly numbers: number;
 }
 
+/** A voice whose person the facts of the meeting settle, so it can teach other meetings. */
+export interface WitnessedVoice {
+    readonly voice: string;
+    readonly person: string;
+    readonly witnesses: readonly WitnessId[];
+}
+
 /** Names the voices of one meeting: who may be in it, how those people talk, then both witnesses. */
 export async function nameMeetingVoices(options: {
     witness: NameVoicesInput["witness"];
@@ -90,9 +110,18 @@ export async function nameMeetingVoices(options: {
     library?: () => VoiceLibrarySnapshot | undefined;
     /** How each person talks in the other meetings, from a caller that names the voices more than once. */
     profiles?: () => ReturnType<typeof wordProfiles>;
+    /** What the facts of the meeting may do (`meetings.voices.witnesses`), and the facts themselves. */
+    witnesses?: {
+        readonly use: VoiceWitnessUse;
+        readonly hearings: readonly Hearing[];
+        readonly marks: MeetingEvidence["speaking"];
+        readonly mutedCarrySec?: number;
+        readonly stays?: readonly Presence[];
+        readonly sampled?: (person: string) => boolean;
+    };
     signal?: AbortSignal;
 }) {
-    const { opened, meeting, config } = options;
+    const { opened, meeting, config, witnesses } = options;
     const { record, store } = opened;
     const personName = meetingNamer(record, opened.peopleMerges);
     const devices = roomDeviceAccountKeys(opened.roomDevices);
@@ -127,9 +156,56 @@ export async function nameMeetingVoices(options: {
         excluded,
         personName,
     });
-    const taken = new Set(saved.map((name) => name.group));
-    const sound = [...heard.filter((name) => !taken.has(name.group)), ...saved];
-    const people = peopleWith(saved.flatMap((name) => name.person ?? []));
+    const matched = joinSound(heard, saved);
+    const labelPerson = transcriptPerson({
+        labels: record.speakers.labels,
+        selfName: options.selfName,
+        excluded,
+        personName,
+    });
+    let said: Said[] = [];
+    let sound: GroupName[];
+    if (witnesses && witnesses.use !== "off") {
+        const room = roomSeatNames(record.seats);
+        const isOwner = (name: string) => written.people.some((one) => one.self && sameName(one.name, name));
+        const heardFacts = nameByFacts({
+            facts: {
+                groups: options.groups,
+                voices: factVoices(options.groups, witnesses.hearings),
+                transcript: meeting.transcript,
+                marks: witnesses.marks,
+                mutedCarrySec: witnesses.mutedCarrySec,
+                stays: witnesses.stays,
+                ...(room.length > 0
+                    ? { room: room.map((name) => (excluded(name) ? undefined : personName(name))) }
+                    : {}),
+                people: written,
+                personOf: (name) => (excluded(name) ? undefined : personName(name)),
+                labelPerson,
+                isOwnerLabel: ownerLabelOf({
+                    labels: record.speakers.labels,
+                    selfName: options.selfName,
+                    personName,
+                }),
+            },
+            sound: matched,
+            // The microphone rule compared the owner's own voice there, and this one is not it.
+            usable: ({ voice, person }) => options.microphone?.get(voice)?.voice !== "other" || !isOwner(person),
+        });
+        said = heardFacts.said;
+        sound = heardFacts.names;
+    } else {
+        const called = nameGroupsByTranscript({
+            groups: options.groups,
+            transcript: meeting.transcript,
+            open: new Set(openVoices(options.groups, matched, options.microphone).map(({ group }) => group)),
+            personOf: labelPerson,
+        });
+        sound = joinSound(matched, called);
+    }
+
+    const called = sound.filter((name) => name.basis === "transcript");
+    const people = peopleWith([...saved, ...called].flatMap((name) => name.person ?? []));
     const profileOf = options.profiles?.() ?? wordProfiles({ store, record, personName });
     const result = await nameVoices({
         witness: options.witness,
@@ -144,6 +220,8 @@ export async function nameMeetingVoices(options: {
         sound,
         withoutAnswers: withCallNames(options.withoutAnswers ?? [], call),
         microphone: options.microphone,
+        said,
+        sampled: witnesses?.sampled,
         scope: {
             meeting: record.id,
             ...(record.project ? { project: record.project } : {}),
@@ -152,10 +230,21 @@ export async function nameMeetingVoices(options: {
         model: modelWitness,
     });
     const shown = [...result.names.voices.values()].map(({ name }) => name.person);
+    const taught = [...result.names.voices.values()].flatMap(({ voice, name, finding }): WitnessedVoice[] =>
+        finding.sound?.witnessed && name.person !== undefined && name.agreement !== "conflict"
+            ? [
+                  {
+                      voice,
+                      person: name.person,
+                      witnesses: (finding.facts ?? []).flatMap((fact) => (fact.says === "is" ? [fact.witness] : [])),
+                  },
+              ]
+            : []
+    );
     const search: VoiceSearch = {
         ...(compared ? { saved: compared } : {}),
         people: new Set(shown.filter((person) => person !== undefined)).size,
         numbers: shown.filter((person) => person === undefined).length,
     };
-    return { ...result, search };
+    return { ...result, search, taught };
 }

@@ -1,8 +1,14 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { type MeetingsConfig, MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import {
+    type MeetingsConfig,
+    MeetingsConfigStore,
+    meetingsConfigSchema,
+    preservesSourceAudio,
+} from "@genesiscz/utils/meetings/config";
 import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
+import { MEETING_SOURCE_IDS } from "@genesiscz/utils/meetings/sources";
 import { closestName } from "@genesiscz/utils/transclude/registry";
 import { z } from "zod";
 import { configEditSchema } from "./library-schema";
@@ -270,18 +276,19 @@ export async function applyConfigEdits(store: MeetingsConfigStore, edits: Config
             }
         }
     });
-    const preservationChanged = parsed.some(
-        ({ segments }) => segments[0] === "sources" && (segments.length < 3 || segments[2] === "preserveAudio")
+    const watcherChanged = parsed.some(
+        ({ segments: [top, , key] }) =>
+            top === "sources" && (key === undefined || key === "preserveAudio" || key === "autoRecord")
     );
     if (
-        preservationChanged &&
+        watcherChanged &&
         store.path === new MeetingsConfigStore().path &&
-        Object.values(config.sources).some((source) => source.preserveAudio)
+        MEETING_SOURCE_IDS.some((id) => preservesSourceAudio(config, id) || config.sources[id].autoRecord.enabled)
     ) {
         await (await import("./watcher"))
             .ensureWatcher()
             .catch((error: unknown) =>
-                logger.warn({ error }, "source audio preservation is enabled; watcher startup will retry at login")
+                logger.warn({ error }, "a source needs the watcher; its startup will retry at login")
             );
     }
     return config;

@@ -75,7 +75,10 @@ function list(opts: JsonFlag & { meeting?: string; active?: boolean }): void {
 
     for (const job of jobs) {
         out.println(`${job.id}  ${localTime(job.queuedAt).slice(0, 16)}  ${titleOf(store, job)}`);
-        out.println(`           ${describeJob(job)}`);
+
+        for (const line of job.reason ? [job.reason, describeJob(job)] : [describeJob(job)]) {
+            out.println(`           ${line}`);
+        }
 
         for (const note of job.result?.notes ?? []) {
             out.println(`           ${note}`);
@@ -100,6 +103,10 @@ function show(ref: string, opts: JsonFlag): void {
     out.println(`${job.id}  ${titleOf(store, job)} (${job.meeting})`);
     out.println(describeJob(job));
     out.println(`Asked for by ${asked} at ${localTime(job.queuedAt)}.`);
+
+    if (job.reason) {
+        out.println(job.reason);
+    }
 
     if (job.startedAt) {
         out.println(`Started at ${localTime(job.startedAt)}.`);
@@ -203,9 +210,11 @@ async function follow(ref: string, opts: JsonFlag): Promise<void> {
     process.exitCode = ended?.state === "done" ? 0 : 1;
 }
 
-async function start(ref: string, opts: JsonFlag & { follow?: boolean }): Promise<void> {
+async function start(ref: string, opts: JsonFlag & { follow?: boolean; onPower?: boolean }): Promise<void> {
     try {
-        const job = await withMeetingsClient((client) => client.call("jobs.start", { meeting: ref }));
+        const job = await withMeetingsClient((client) =>
+            client.call("jobs.start", { meeting: ref, onPower: opts.onPower })
+        );
 
         if (opts.follow) {
             await follow(job.id, opts);
@@ -290,7 +299,7 @@ export function registerJobsCommand(program: Command): void {
     const jobs = program
         .command("jobs")
         .description(
-            "What the engine does by itself after a recording: its jobs, why one waits, how far it is and what it said. It writes guesses and applies none (jobs settings shows when it does so)"
+            "What the engine does by itself after a recording, after answers and for a changed voice: its jobs, why one waits, how far it is and what it said. It writes guesses and applies none (jobs settings shows when it does so)"
         );
     const JOB_REF = "a job id, a unique start of it, or a meeting id for its newest job";
 
@@ -320,6 +329,7 @@ export function registerJobsCommand(program: Command): void {
         .argument("<meeting>", "a meeting id, a unique prefix, last, or wisprflow:<id>")
         .description("Let the engine guess for a meeting now, or join the job it has")
         .option("--follow", "follow the job until it ends")
+        .option("--on-power", "for many meetings at once: run only on power, and after every other job")
         .option("--json", "print the job as JSON")
         .action(start);
     jobs.command("cancel")
@@ -329,7 +339,7 @@ export function registerJobsCommand(program: Command): void {
         .action(cancel);
     jobs.command("settings")
         .description(
-            "What the engine does after a recording, after your answers, on battery and after a finish, and which level says so"
+            "What the engine does after a recording, when no other app wrote it down, after your answers, in other meetings, on battery and after a finish, whether facts of a meeting name voices, and which level says so"
         )
         .option("--project <name>", "the settings the meetings of this project run with")
         .option("--json", "print { project?, settings } as JSON")
@@ -337,7 +347,7 @@ export function registerJobsCommand(program: Command): void {
     jobs.command("set")
         .argument(
             "<key>",
-            "engine.afterRecording (guess, off), engine.afterAnswers (guess, off), engine.onBattery (wait, run) or engine.afterFinish (off, summary)"
+            "engine.afterRecording (guess, off), sources.recorder.words.afterRecording or ownWords (when-missing, off; for every project), engine.afterAnswers (guess, off), engine.otherMeetings (guess, off), engine.onBattery (wait, run), engine.afterFinish (off, summary) meetings.voices.witnesses or witnesses (teach, name, off; for every project) or meetings.voices.unknown or unknown (once, each; for every project)"
         )
         .argument("[value]", "the value to save")
         .description("Save one of these settings for every project, or for one")

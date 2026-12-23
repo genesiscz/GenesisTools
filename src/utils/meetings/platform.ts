@@ -1,4 +1,5 @@
 import type { Presence } from "@genesiscz/utils/transcribe/speakers";
+import type { CallObserver } from "./call-reading";
 
 /** The call platforms a meeting can run on. A new platform is an id here and one implementation in the tool. */
 export const MEETING_PLATFORM_IDS = ["teams", "facetime", "google-meet"] as const;
@@ -59,4 +60,6 @@ export interface MeetingPlatform {
     readonly attendanceSelection?: "id";
     /** Reads this platform's attendance export from a file; absent when the platform has no such export. */
     readonly attendanceFile?: AttendanceFileReader;
+    /** Reads the running call's window; null: this app shows no speaker that code can read (FaceTime). */
+    readonly observer: CallObserver | null;
 }

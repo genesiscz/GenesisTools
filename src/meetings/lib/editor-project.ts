@@ -11,6 +11,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { CallTimeline } from "./call-timeline";
 import { OpenedMeeting } from "./opened-meeting";
 import { writeMeetingRecordingManifest } from "./recording-manifest";
+import type { LineClock } from "./sound-clock";
 import { correctTranscript } from "./transcript-corrections";
 
 const { log } = logger.scoped("meetings-editor-project");
@@ -33,20 +34,20 @@ export interface CaptionSegment {
  */
 export function captionSegments(options: {
     entries: readonly TranscriptEntry[];
-    /** Wall-clock ms of transcript second 0. */
-    zeroMs: number;
+    /** The transcript's lines on the wall clock. */
+    clock: LineClock;
     /** Wall-clock ms of the movie's second 0. */
     startedMs: number;
     durationSec: number;
 }): CaptionSegment[] {
-    const offsetSec = (options.zeroMs - options.startedMs) / 1000;
+    const movieSec = (sec: number) => (options.clock.msAt(sec) - options.startedMs) / 1000;
     const timed = options.entries.filter((entry) => entry.startSec !== undefined && entry.text.trim());
     const segments: CaptionSegment[] = [];
 
     for (const [index, entry] of timed.entries()) {
-        const start = (entry.startSec ?? 0) + offsetSec;
+        const start = movieSec(entry.startSec ?? 0);
         const next = timed[index + 1]?.startSec;
-        const end = Math.min(start + MAX_LINE_SEC, next === undefined ? start + MAX_LINE_SEC : next + offsetSec);
+        const end = Math.min(start + MAX_LINE_SEC, next === undefined ? start + MAX_LINE_SEC : movieSec(next));
 
         if (end <= 0 || start >= options.durationSec) {
             continue;
@@ -112,7 +113,7 @@ export async function meetingEditorSource(
 
     const segments = captionSegments({
         entries,
-        zeroMs: (await CallTimeline.forRecord(record, store)).zeroMs,
+        clock: (await CallTimeline.forRecord(record, store)).lines,
         startedMs: Date.parse(manifest.startedAt),
         durationSec:
             framesDurationUs({ lastUs: lastMs * 1000, startedAt: manifest.startedAt, endedAt: manifest.endedAt }) /

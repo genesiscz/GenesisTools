@@ -9,6 +9,7 @@ import {
     type MeetingItem,
     type MeetingRecord,
     type MeetingStore,
+    meetingRecordSchema,
     SOURCE_COPY_FOLDER,
     toJoinedSec,
     voiceRootMeeting,
@@ -19,6 +20,7 @@ import {
     readVoiceLibrary,
     refused,
     type SampleId,
+    type VoiceLibrarySnapshot,
     type VoiceSample,
 } from "@genesiscz/utils/meetings/voice-library";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
@@ -26,20 +28,43 @@ import { recordPeople } from "../../listen-answers";
 import { copiedTranscript } from "../../sources";
 import { standingAssignment } from "../../speaker-assign";
 import { judgeSamples } from "./doubtful-samples";
-import { admitsGuess, isPersonOrigin } from "./guess-sources";
+import { admitsGuess, isPersonOrigin, type WholeVoiceTeachers } from "./guess-sources";
 import { heardSamples } from "./heard-samples";
 import { contradictingPerson, linesOfRange, samePerson, stretchLeavesLead } from "./heard-voice";
 import { learningMaterialDigest, provesCut, stretchOf } from "./material";
 import { type LearningProof, type LearningSupport, readLearningSnapshot, withWholeVoices } from "./profile-view";
 import { samePersonOwner, seatSpellings } from "./voice-owners";
-import { heardVoicesFile, wholeVoicesOf } from "./whole-voices";
+import { heardVoicesFile, NO_PROJECT, teachesAny, type WholeVoice, wholeVoicesOf } from "./whole-voices";
 
 function safeId(id: string) {
     return /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(id);
 }
 
-/** Whether the whole voices of a project teach guesses (`wholeVoicesTeach`). */
-export type TeachesWholeVoices = (project: string | undefined) => boolean;
+/** Which whole voices of a project teach guesses, and its meetings guess from (`wholeVoiceTeachers`). */
+export type TeachesWholeVoices = (project: string | undefined) => WholeVoiceTeachers;
+
+const NOBODY_TEACHES: WholeVoiceTeachers = { answers: false, facts: false };
+
+/** What a meeting of one project learns from the whole voices of a meeting of another: each side has to agree. */
+function taughtBy(there: WholeVoiceTeachers, here: WholeVoiceTeachers): WholeVoiceTeachers {
+    return {
+        answers: here.answers && there.answers,
+        facts: here.facts && there.facts,
+        stranded: here.stranded === true && there.stranded === true,
+    };
+}
+
+/** The whole voices of all meetings that a meeting of `project` may guess from. */
+function wholeVoicesFor(
+    store: MeetingStore,
+    project: string | undefined,
+    wholeVoices: TeachesWholeVoices
+): WholeVoice[] {
+    const here = wholeVoices(project);
+    return teachesAny(here)
+        ? store.list().flatMap((one) => wholeVoicesOf(store, one, taughtBy(wholeVoices(one.project), here)))
+        : [];
+}
 
 /** Read only existing decisions and their local receipts. No old audio is opened or reprocessed.
  * The actual matcher receives only the frozen profile subset. */
@@ -48,14 +73,12 @@ export class RecordingProfiles {
      * The files that `read` rests on, so that a run whose guesses come from them can see that one changed. With
      * `wholeVoices` (as `read` takes it) these are also the voices and the answers of every meeting that teaches one.
      */
-    static sources(store: MeetingStore, record: MeetingRecord, wholeVoices: TeachesWholeVoices = () => false) {
-        if (!record.project) {
-            return [];
-        }
-        const heard = wholeVoices(record.project)
+    static sources(store: MeetingStore, record: MeetingRecord, wholeVoices: TeachesWholeVoices = () => NOBODY_TEACHES) {
+        const here = wholeVoices(record.project);
+        const heard = teachesAny(here)
             ? store
                   .list()
-                  .filter((one) => one.id !== record.id && wholeVoices(one.project))
+                  .filter((one) => one.id !== record.id && teachesAny(taughtBy(wholeVoices(one.project), here)))
                   .map((one) => one.id)
                   .sort()
                   .flatMap((id) => [
@@ -88,15 +111,16 @@ export class RecordingProfiles {
 
     /**
      * `guessFrom`: what the guess tier may learn besides answers (`meetings.voices.guessFrom`, `voiceGuessSource`).
-     * `wholeVoices`: the projects whose whole voices teach guesses, and whose meetings guess from them
-     * (`meetings.voices.wholeVoices`, `wholeVoicesTeach`).
+     * `wholeVoices`: which whole voices of a project teach guesses, and its meetings guess from (`wholeVoiceTeachers`).
+     * `taught`: those voices, from a caller that read them already.
      */
     static read(
         store: MeetingStore,
         record: MeetingRecord,
         policy: LearningSupport["policy"],
         guessFrom: VoiceGuessSource = "answers",
-        wholeVoices: TeachesWholeVoices = () => false
+        wholeVoices: TeachesWholeVoices = () => NOBODY_TEACHES,
+        taught?: readonly WholeVoice[]
     ) {
         const { project } = record;
         if (!project) {
@@ -178,12 +202,7 @@ export class RecordingProfiles {
         }
 
         const usable = compared.filter((sample) => !withheld.has(sample.id));
-        const heard = wholeVoices(project)
-            ? store
-                  .list()
-                  .flatMap((one) => (wholeVoices(one.project) ? wholeVoicesOf(store, one) : []))
-                  .filter(({ sample }) => !refusal(sample))
-            : [];
+        const heard = (taught ?? wholeVoicesFor(store, project, wholeVoices)).filter(({ sample }) => !refusal(sample));
         const model = view.library.samples.length ? view.library.model : (heard[0]?.model ?? view.library.model);
         const voices = heard.flatMap((one) => (one.model === model ? [one.sample] : []));
         // The samples can doubt a whole voice. A whole voice never changes which samples count.
@@ -253,26 +272,54 @@ export class RecordingProfiles {
 
     /**
      * The guess tier with everybody in the library as a candidate, for a recording whose people nobody listed. The same
-     * checks run, and the strict tier of this read is dropped: a sample found this way can never apply a name.
+     * checks run, and the strict tier of this read is dropped: a sample found this way can never apply a name. The whole
+     * voices of other meetings are candidates too, where the setting of this meeting's project, or the general one
+     * without a project, says so.
      */
     static everybody(
         store: MeetingStore,
         record: MeetingRecord,
         policy: LearningSupport["policy"],
-        guessFrom: VoiceGuessSource = "answers"
+        guessFrom: VoiceGuessSource = "answers",
+        wholeVoices: TeachesWholeVoices = () => NOBODY_TEACHES
     ) {
-        const names = new Set(readVoiceLibrary().library.samples.map((sample) => sample.owner.name));
+        const taught = wholeVoicesFor(store, record.project, wholeVoices);
+        const names = new Set(
+            [...readVoiceLibrary().library.samples, ...taught.map(({ sample }) => sample)].map(
+                ({ owner }) => owner.name
+            )
+        );
         const listed: MeetingRecord = {
             ...record,
+            // Every sample is one of another project, so none reaches the strict tier.
             project: NO_PROJECT,
             participants: [...record.participants, ...[...names].map((name) => ({ name, from: [] }))],
         };
-        return this.read(store, listed, policy, guessFrom)?.guess;
+        return this.read(store, listed, policy, guessFrom, wholeVoices, taught)?.guess;
+    }
+
+    /**
+     * The library with only the samples that may support a guess somewhere, for a question about the library and not
+     * about one recording. A recording of these samples still leaves its own ones out. Whole voices are not in it.
+     */
+    static usable(store: MeetingStore, guessFrom: VoiceGuessSource = "answers"): VoiceLibrarySnapshot {
+        const now = new Date().toISOString();
+        const nobody = meetingRecordSchema.parse({
+            id: NO_PROJECT,
+            title: "",
+            start: now,
+            createdAt: now,
+            createdBy: "new",
+        });
+        const view = RecordingProfiles.everybody(store, nobody, "verified", guessFrom)?.voiceLibrary();
+        if (view) {
+            return view;
+        }
+
+        const empty = readVoiceLibrary();
+        return { ...empty, library: { ...empty.library, samples: [] } };
     }
 }
-
-/** No project has this name, so every sample is one of another project and none reaches the strict tier. */
-const NO_PROJECT = "no-project";
 
 /** Why the library offers a sample no proof for this meeting. The date and the project are checked last, so a
  * sample refused only for them says so. */

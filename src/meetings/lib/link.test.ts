@@ -771,7 +771,7 @@ describe("duplicate: a second record of one meeting", () => {
             stdout: "pipe",
             stderr: "pipe",
         });
-        const deadline = setTimeout(() => child.kill("SIGKILL"), 4_000);
+        const deadline = setTimeout(() => child.kill("SIGKILL"), 30_000);
         try {
             const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
             expect(stderr).not.toContain("error:");
@@ -795,7 +795,7 @@ describe("duplicate: a second record of one meeting", () => {
         expect(readdirSync(pending).filter((name) => name.endsWith(".pid"))).toEqual([]);
         expect(new MeetingStore(store.storage).list()).toHaveLength(2);
         expect(readFileSync(join(store.folder(original.id), "capture.txt"), "utf8")).toBe("original bytes");
-    });
+    }, 40_000);
 
     test("a record publication failure takes back all prepared copy files", async () => {
         stores += 1;

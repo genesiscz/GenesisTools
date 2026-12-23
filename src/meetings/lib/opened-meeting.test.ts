@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
@@ -23,6 +24,7 @@ import { faceTimePlatform } from "./platforms/facetime";
 import { showText } from "./show-text";
 import { preserveSourceAudio } from "./source-audio";
 import { copyBackedSource, copyOnlySource, ownedCopySource, readSourceCopy, saveSourceCopy } from "./source-copy";
+import { localCompletionSource, refreshSavedSource } from "./sources";
 import { speakerStatsRead } from "./window-reads";
 
 let stores = 0;
@@ -43,6 +45,7 @@ function fakeSource(options: { evidence?: MeetingEvidence | null; clock?: string
 
     return {
         id: "wisprflow",
+        facts: ["words", "channels", "speaking", "participants", "sound", "live"],
         label: "Fake",
         load: async () => meeting,
         revision: async () => null,
@@ -189,6 +192,28 @@ describe("OpenedMeeting", () => {
         expect(new MeetingStore(store.storage).read(record.id)?.evidence?.channels).toBeUndefined();
     });
 
+    test("the file of our own two tracks knows its microphone, however short the recording is", async () => {
+        const { store, record } = await newRecord();
+        const folder = store.folder(record.id);
+        mkdirSync(join(folder, "audio"), { recursive: true });
+        mkdirSync(join(folder, "evidence"), { recursive: true });
+        const layoutWith = async (name: string) => {
+            const path = join(folder, "audio", name);
+            writeFileSync(path, "fixture");
+            writeFileSync(join(folder, "evidence", "energy.bin"), Buffer.from(new Float32Array(200).fill(500).buffer));
+            const audio = { sourceMeetingId: "abc", path, sha256: "0".repeat(64), bytes: 7, savedAt: record.start };
+            const saved = await store.update(record.id, { command: "test", change: "sound" }, (next) => {
+                next.audio = { sources: { wisprflow: audio } };
+            });
+            const source = { ...fakeSource({ evidence: null }), sourceLayout: "left-mic" as const };
+            return (await OpenedMeeting.of(store, saved, { source, sourceMeetingId: "abc" }).energy()).calibration
+                ?.layout;
+        };
+
+        expect(await layoutWith("provider.ogg")).toBe("unknown");
+        expect(await layoutWith("two-channels-0123456789abcdef.ogg")).toBe("left-mic");
+    });
+
     test("a line reads its channel from segments on the clock of the sound", async () => {
         const { store, record } = await newRecord();
         const audioPath = join(store.folder(record.id), "planning.wav");
@@ -234,6 +259,22 @@ describe("OpenedMeeting", () => {
         expect(segmentsEndSec((await before.evidence())!.segments)).toBe(2386);
         expect(segmentsEndSec((await after.evidence())!.segments)).toBe(2400);
         expect(await share(before)).toBeLessThan(0.6);
+    });
+
+    test("a bot in the call and a control of the call app are nobody who was there", async () => {
+        const { store, record } = await newRecord({
+            participants: [{ name: "Has control of production tools", from: ["platform-roster"], firstSeenSec: 3 }],
+            attendance: {
+                from: "teams",
+                people: [
+                    { name: "alice@example.com", self: true, fromSec: 0, toSec: 60 },
+                    { name: "28:00000000-0000-4000-8000-000000000000", fromSec: 5, toSec: 60 },
+                ],
+            },
+        });
+        const opened = OpenedMeeting.of(store, record, { source: fakeSource(), sourceMeetingId: "abc" });
+
+        expect((await opened.presence())?.map(({ name }) => name)).toEqual(["alice@example.com"]);
     });
 
     test("reading the source, evidence, presence and energy never writes the record", async () => {
@@ -335,7 +376,7 @@ describe("OpenedMeeting", () => {
 describe("CallTimeline", () => {
     test("an open stay reaches the meeting end instead of the last departure", async () => {
         const { store, record } = await newRecord({ end: "2026-11-02T16:00:00.000Z" });
-        const saved = await CallTimeline.stored(record).store(
+        const saved = await CallTimeline.stored(record, store).store(
             store,
             {
                 note: "fixture",
@@ -361,7 +402,7 @@ describe("CallTimeline", () => {
                 },
             ],
         });
-        await CallTimeline.stored(record).store(
+        await CallTimeline.stored(record, store).store(
             store,
             {
                 note: "fixture",
@@ -378,10 +419,10 @@ describe("CallTimeline", () => {
     });
 
     test("second 0 is the source's clock, else what the recorder stored, else the record's start", async () => {
-        const { record } = await newRecord({
+        const { store, record } = await newRecord({
             recording: { clock: { source: "wisprflow", startedAt: "2026-11-02T15:00:02.000Z" } },
         });
-        const fromSource = await CallTimeline.ofSource(record, { source: fakeSource(), sourceMeetingId: "abc" });
+        const fromSource = await CallTimeline.ofSource(record, store, { source: fakeSource(), sourceMeetingId: "abc" });
 
         expect(fromSource.clock).toEqual({
             startedAt: "2026-11-02T15:00:05.000Z",
@@ -389,11 +430,11 @@ describe("CallTimeline", () => {
             source: "wisprflow",
         });
         expect(fromSource.secAt(Date.parse("2026-11-02T15:01:05.000Z"))).toBe(60);
-        expect(CallTimeline.stored(record).clock.from).toBe("recording");
+        expect(CallTimeline.stored(record, store).clock.from).toBe("recording");
 
         const { record: bare } = await newRecord();
-        expect(CallTimeline.stored(bare).clock).toEqual({ startedAt: bare.start, from: "record" });
-        const timeless = await CallTimeline.ofSource(bare, {
+        expect(CallTimeline.stored(bare, store).clock).toEqual({ startedAt: bare.start, from: "record" });
+        const timeless = await CallTimeline.ofSource(bare, store, {
             source: fakeSource({ clock: null }),
             sourceMeetingId: "abc",
         });
@@ -402,7 +443,7 @@ describe("CallTimeline", () => {
 
     test("stores stays once, with the user under their own name and sections derived", async () => {
         const { store, record } = await newRecord({ end: "2026-11-02T15:01:30.000Z" });
-        const timeline = CallTimeline.stored(record);
+        const timeline = CallTimeline.stored(record, store);
         const stored = await timeline.store(
             store,
             {
@@ -1463,7 +1504,7 @@ describe("the record's own copy of its source", () => {
     });
 
     test("a saved-source read requires a local copy and never inherits the provider word list", async () => {
-        const { savedMeetingSource, localCompletionSource } = await import("./sources");
+        const { savedMeetingSource } = await import("./sources");
         const { makeCall, ordinary } = await import("./testing/scenarios");
         const { store, record } = await newRecord();
         expect(savedMeetingSource(record, store)).toBeUndefined();
@@ -1485,11 +1526,47 @@ describe("the record's own copy of its source", () => {
             const reload = spyOn(CallTimeline, "forRecord").mockRejectedValue(new Error("reopened the provider"));
             try {
                 const read = await openScreenRecord(fixture.store, fixture.record, { opened, savedOnly: true });
-                expect(read?.zeroMs).toBe((await opened.timeline()).zeroMs);
+                expect(read?.clock.zeroMs).toBe((await opened.timeline()).zeroMs);
                 expect(reload).not.toHaveBeenCalled();
             } finally {
                 reload.mockRestore();
             }
+        }
+    });
+
+    test("a source that lost its lines never empties the copy", async () => {
+        const { store, record } = await newRecord();
+        const folder = store.folder(record.id);
+        const meeting = await copyBackedSource(fakeSource(), folder).load("abc");
+        const emptied: TranscriptSource = { ...fakeSource(), load: async () => ({ ...meeting, transcript: [] }) };
+        expect((await copyBackedSource(emptied, folder).load("abc")).transcript).toHaveLength(2);
+        expect(readSourceCopy(folder, "meeting", ref)?.value.transcript).toHaveLength(2);
+    });
+
+    test("a step that reads only the copy first takes the final lines the source wrote after a draft", async () => {
+        const { store, record } = await newRecord({ sources: { wisprflow: { meetingId: "abc" } } });
+        const folder = store.folder(record.id);
+        const final = await fakeSource().load("abc");
+        const line = { speaker: "Me", startSec: 0, text: "Ahoj. Čau." };
+        saveSourceCopy(folder, "meeting", ref, { ...final, draft: true, transcript: [line] });
+        const load = spyOn(wisprflowSource, "load").mockResolvedValue(final);
+        const evidence = spyOn(wisprflowSource, "evidence").mockResolvedValue(null);
+        const clock = spyOn(wisprflowSource, "recordingClock").mockResolvedValue(null);
+        const saved = async () => (await (await localCompletionSource(record, store)).source.load("abc")).transcript;
+
+        try {
+            expect(await saved()).toEqual([line]);
+            await refreshSavedSource(record, store);
+            expect(await saved()).toEqual(final.transcript);
+            // It stays on this Mac, and a source that cannot answer leaves the copy.
+            expect(load.mock.calls[0]?.[1]).toEqual({ remote: false });
+            load.mockRejectedValue(new Error("the app is gone"));
+            await refreshSavedSource(record, store);
+            expect(await saved()).toEqual(final.transcript);
+        } finally {
+            load.mockRestore();
+            evidence.mockRestore();
+            clock.mockRestore();
         }
     });
 

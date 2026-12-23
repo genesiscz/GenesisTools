@@ -13,6 +13,8 @@ import { z } from "zod";
 import { actorText } from "./decision-journal";
 import { guardedSpeakerReview, speakerReviewCandidate } from "./engine/evidence/attribution";
 import { contradictionOf } from "./engine/review/contradiction";
+import { voiceFindingOf } from "./engine/words/finding";
+import { factSentences, namedByFacts } from "./engine/words/why";
 import { itemWhat } from "./item-text";
 import { personPresent } from "./listen-answers";
 import { momentsInText } from "./moment-schema";
@@ -40,6 +42,7 @@ import type {
     RowVoice,
     TextPiece,
 } from "./review-row-schema";
+import { askedInAnother, askedInText } from "./shared-voices/evidence";
 import { speakerChoiceScores } from "./speaker-scores";
 
 export * from "./review-row-schema";
@@ -685,8 +688,22 @@ function partsOf(
         }
     }
     const reason = item.evidence?.reason;
+    const finding = item.kind === "speaker-range" ? voiceFindingOf(item.evidence) : undefined;
+    const facts = (finding?.facts ?? []).map((fact) => ({ ...fact, person: name(fact.person) }));
 
-    if (typeof reason === "string" && reason.trim()) {
+    if (facts.length > 0) {
+        parts.push({ kind: "reason", pieces: [{ text: factSentences(facts).join(" ") }] });
+    }
+
+    const elsewhere =
+        finding && item.status === "suggested" ? askedInAnother(record.items, item.evidence?.voiceGroup) : undefined;
+
+    if (elsewhere) {
+        parts.push({ kind: "reason", pieces: [{ text: askedInText(elsewhere, name) }] });
+    }
+
+    // A name that only the facts give sounds like no saved voice.
+    if (typeof reason === "string" && reason.trim() && !namedByFacts(finding)) {
         // A labeler's code reads as its sentence (U9); an agent's own words stay as they are.
         const sentence = labelerReasonSentence(reasonEvidence(item, reason, name));
         parts.push({ kind: "reason", pieces: sentence ? [{ text: sentence }] : textPieces(reason.trim()) });
@@ -814,7 +831,11 @@ function voiceOf(item: MeetingItem, samplesOf: VoiceSamplesOf): RowVoice | undef
     const next = nextVoiceSchema.safeParse(evidence.next);
     const speaker = suggestedSpeaker(item);
     const named =
-        speaker && evidence.labeler === "voice" && evidence.reason === "named" && typeof evidence.score === "number"
+        speaker &&
+        evidence.labeler === "voice" &&
+        evidence.reason === "named" &&
+        typeof evidence.score === "number" &&
+        !namedByFacts(voiceFindingOf(evidence))
             ? { person: speaker, score: evidence.score, ...(next.success ? { next: next.data } : {}) }
             : undefined;
     const support = voiceSupportSchema.safeParse(evidence.voiceSupport);

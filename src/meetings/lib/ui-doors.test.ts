@@ -49,6 +49,7 @@ import { meetingBadges, meetingsOverview } from "./overview";
 import { removeProject, renameProject, restoreProject } from "./project-admin";
 import { displayFocusSpans, screenTimeline } from "./screen-timeline";
 import { InProcessMeetingsClient } from "./service/client";
+import { saveSoundClock } from "./sound-clock";
 import { openMeetingsWindow, playInWindow, type WindowRequest, windowOpenArgs } from "./window";
 import { revisionsRead, revisionTokens } from "./window-reads";
 
@@ -521,6 +522,15 @@ describe("window revisions", () => {
 
         expect(added.timeline).not.toBe(framed.timeline);
 
+        const sources = { mic: { correctionSec: 0.1, pieces: 1, clear: 1 } };
+        saveSoundClock(folder, { version: 1, sources });
+        const plain = await revisionsRead({ store: meetings, record: created });
+        saveSoundClock(folder, { version: 1, sources: { mic: { ...sources.mic, clear: 2 } } });
+        expect((await revisionsRead({ store: meetings, record: created })).timeline).toBe(plain.timeline);
+        const step = { lostFrom: "2026-11-05T08:05:00.000Z", from: "2026-11-05T08:05:20.000Z", sources };
+        saveSoundClock(folder, { version: 1, sources, later: [step] });
+        expect((await revisionsRead({ store: meetings, record: created })).timeline).not.toBe(plain.timeline);
+
         const updated = await meetings.update(created.id, { command: "test", change: "label" }, (record) => {
             record.labels = ["demo"];
         });
@@ -890,6 +900,20 @@ describe("never-capture windows: status, cost, blockers and the setting", () => 
             relaunch: false,
         });
         await expect(setConfigValue(config, `${key}.action`, "kill")).rejects.toThrow();
+    });
+
+    test("a config from before the microphone settings gets their defaults, and config set changes them", async () => {
+        const old = meetingsConfigSchema.parse({
+            version: 3,
+            global: { capture: { recorders: { native: { audio: { sources: ["mic"] } } } } },
+        }).global.capture;
+        expect(old.recorders.native.audio).toEqual({ sources: ["mic"], mode: "session", follow: "call" });
+        expect(old.quietMicrophone).toBe("notify");
+        const { config } = stores();
+        await setConfigValue(config, "global.capture.recorders.native.audio.follow", "off");
+        const { capture } = (await setConfigValue(config, "global.capture.quietMicrophone", "store")).global;
+        expect([capture.recorders.native.audio.follow, capture.quietMicrophone]).toEqual(["off", "store"]);
+        await expect(setConfigValue(config, "global.capture.quietMicrophone", "loud")).rejects.toThrow();
     });
 
     test("the status line names the apps and displays, the frame and sound paths, and what was quit", () => {

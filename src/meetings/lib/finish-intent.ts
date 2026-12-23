@@ -25,7 +25,7 @@ import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { z } from "zod";
 import { loadMeetingContext } from "./engine/context/observations";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
-import { wholeVoicesTeach } from "./engine/learning/guess-sources";
+import { wholeVoiceTeachers } from "./engine/learning/guess-sources";
 import { keepHeardVoices } from "./engine/learning/whole-voices";
 import { MeetingEngine } from "./engine/MeetingEngine";
 import type { MeetingsMode } from "./engine/modes/catalog";
@@ -39,7 +39,7 @@ import { FINISH_MODES, type FinishContext, type FinishParams, type FinishResult 
 import { OpenedMeeting } from "./opened-meeting";
 import { automaticCorrectionRecord } from "./polish/automatic";
 import { errorText } from "./shared";
-import { localCompletionSource } from "./sources";
+import { localCompletionSource, otherSources, refreshSavedSource } from "./sources";
 import {
     applySuggestionChanges,
     StaleSuggestionError,
@@ -153,6 +153,7 @@ export function receiptMode(input: FinishParams, context: FinishContext): Finish
 
 /** `config` is passed by a second read of the same meeting, so what the config warns about is printed once. */
 async function sourceSnapshot(store: MeetingStore, record: MeetingRecord, known?: MeetingsConfig) {
+    await refreshSavedSource(record, store);
     const linked = await localCompletionSource(record, store);
     const { source } = linked;
     const words = await source.dictionary();
@@ -160,7 +161,10 @@ async function sourceSnapshot(store: MeetingStore, record: MeetingRecord, known?
     const opened = OpenedMeeting.of(
         store,
         record,
-        { ...linked, source: { ...source, dictionary: async () => words, recordingClock: async () => clock } },
+        [
+            { ...linked, source: { ...source, dictionary: async () => words, recordingClock: async () => clock } },
+            ...(await otherSources(record, store, { local: true, saveCopy: false })),
+        ],
         known
     );
     const meeting = await opened.meeting();
@@ -316,7 +320,7 @@ export async function runFinishIntent(
             record,
             screen: engine.observation.screen,
             profileHistory: engine.requiresProfileHistory,
-            wholeVoices: (project) => wholeVoicesTeach(settings, project),
+            wholeVoices: (project) => wholeVoiceTeachers(settings, project),
         });
         const source = await sourceSnapshot(store, record);
         const parentKey = review?.sourceRevision.split(".")[0] ?? key;

@@ -20,6 +20,7 @@ import {
 import { writeMeetingRecordingManifest } from "@app/meetings/lib/recording-manifest";
 import { withTimeout } from "@genesiscz/utils/async";
 import { MeetingLevels } from "@genesiscz/utils/meetings/levels";
+import { QuietMicrophone } from "@genesiscz/utils/meetings/quiet-microphone";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { AudioLevelBlock } from "@genesiscz/utils/screen-recorder/audio-levels";
 import { RPC_ERRORS } from "@genesiscz/utils/screen-recorder/control";
@@ -36,6 +37,7 @@ import { CaptureError } from "@genesiscz/utils/screen-recorder/types";
 import { collectRecord } from "./collect";
 import { appendMeetingLevels } from "./levels";
 import { startOcrWorker } from "./ocr-worker";
+import type { CallWindowReader, CallWindowReaderOptions } from "./own-recording/observe";
 import { claimRecorderPid, RecorderStateFile } from "./recorder-adapters";
 
 /** How long the stop waits for the sound left in the piece folders by default; each probed file has its own 2 s limit. */
@@ -46,7 +48,7 @@ const SALVAGE_DEADLINE_MS = 30_000;
  * controls are refused while it stops, each capture takes a settings change on its own, and the socket stays open a
  * moment for the stop answer. The meeting's own steps are the run's.
  */
-function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
+function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWindow?: CallWindowReader) {
     const { store, meetingId, deps, state } = run;
     return defineRecorderConfig<string[]>((recording) => {
         // No OCR here: each kept frame goes into the frame index, and the meeting's OCR worker reads it (ocr-worker.ts).
@@ -60,6 +62,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
         const salvageAbort = new AbortController();
         let began = false;
         const levels = run.capture.levels.enabled ? new MeetingLevels(minSeparation) : undefined;
+        const quiet = run.capture.quietMicrophone === "off" ? undefined : new QuietMicrophone();
         let previousLevels: AudioLevelBlock | undefined;
         let stopLevels: (() => void) | undefined;
 
@@ -82,6 +85,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
             settings: run.settings,
             audio: run.audio,
             audioMode: run.audioMode,
+            microphoneFollow: run.microphoneFollow,
             soundOnly: Boolean(state.withoutScreen),
             stopOnSignals: true,
             displays: run.displays,
@@ -125,31 +129,43 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
             },
             hooks: {
                 onAudioChange: (change) => run.noteSoundChange(change),
-                onAudioLevels: levels
-                    ? (block) => {
-                          if (previousLevels) {
-                              for (const [source, device] of [
-                                  ["mic", "input"],
-                                  ["system", "output"],
-                              ] as const) {
-                                  if (
-                                      previousLevels[device] &&
-                                      block[device] &&
-                                      previousLevels[device] !== block[device]
-                                  ) {
-                                      run.noteSoundChange({
-                                          kind: "device",
-                                          source,
-                                          atMs: previousLevels.atMs,
-                                          untilMs: block.atMs,
-                                      });
+                onMicrophone: (change) => run.noteMicrophone(change),
+                onAudioLevels:
+                    levels || quiet || callWindow
+                        ? (block) => {
+                              if (previousLevels) {
+                                  for (const [source, device] of [
+                                      ["mic", "input"],
+                                      ["system", "output"],
+                                  ] as const) {
+                                      if (
+                                          previousLevels[device] &&
+                                          block[device] &&
+                                          previousLevels[device] !== block[device]
+                                      ) {
+                                          run.noteSoundChange({
+                                              kind: "device",
+                                              source,
+                                              atMs: previousLevels.atMs,
+                                              untilMs: block.atMs,
+                                          });
+                                      }
                                   }
                               }
+                              previousLevels = block;
+                              levels?.observe(block);
+                              const { muted } = recording.audio;
+                              const span = quiet?.observe({
+                                  ...block,
+                                  mic: muted.mic ? null : block.mic,
+                                  system: muted.system ? null : block.system,
+                              });
+                              if (span) {
+                                  void run.noteQuiet(span);
+                              }
+                              callWindow?.noteLevels(block);
                           }
-                          previousLevels = block;
-                          levels.observe(block);
-                      }
-                    : undefined,
+                        : undefined,
                 onAudioSegment: (segment) => run.keptSound(segment),
                 onAudioWarning: (warning) => {
                     run.note(warning);
@@ -160,6 +176,9 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
                 },
                 onSoundPath: (sound) => {
                     state.sound = sound;
+                    if (sound.path === "pieces") {
+                        state.microphone = undefined;
+                    }
                     run.saveState();
                 },
                 onCaptureBlockers: (status) => run.noteCaptureBlockers(status),
@@ -167,6 +186,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
                     await run.begin(recording);
                     began = true;
                     await run.prepareNeverCapture();
+                    callWindow?.start();
                     if (levels) {
                         stopLevels = deps.scheduleLevels((atMs) => {
                             try {
@@ -186,6 +206,11 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
                 },
                 afterLoop: async () => {
                     stopLevels?.();
+                    callWindow?.stop();
+                    const lastQuiet = quiet?.end();
+                    if (lastQuiet) {
+                        await run.noteQuiet(lastQuiet);
+                    }
                     // Every end, a failed start after the quit too, starts the quit apps again.
                     await run.relaunchQuitApps();
                     if (!began) {
@@ -227,12 +252,14 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number) {
                     state.stopReason = "error";
                 },
                 onPaused: (at, cause) => {
+                    callWindow?.pause();
                     run.recordingRecord.closeSpan("paused", at, cause);
                     state.paused = true;
                     run.saveState();
                     run.recordingRecord.markStatus("paused");
                 },
                 onResumed: () => {
+                    callWindow?.resume();
                     run.recordingRecord.openSpan();
                     state.paused = false;
                     run.saveState();
@@ -389,13 +416,18 @@ async function saveFailedRun(store: MeetingStore, meetingId: string, err: unknow
         );
 }
 
+export interface MeetingRecorderOptions extends RunRecorderOptions {
+    /** Reads who speaks from the call window beside the recording; none without it. */
+    callWindow?: (run: Pick<CallWindowReaderOptions, "folder" | "onNote">) => CallWindowReader;
+}
+
 /**
  * The recorder process (`tools meetings record run`): captures the screen in pieces until a stop (a live recording
  * command, `record stop`, or a signal), converts each new frame to JPEG under the meeting's `frames/`, lists it in
  * `frames.jsonl`, and keeps the meeting's `recording` block. Pause and resume end and start a span. The OCR is a
  * second phase: the recorder starts the meeting's OCR worker (`tools meetings ocr --follow`) and never waits on it.
  */
-export async function runRecorder(options: RunRecorderOptions): Promise<RecorderState> {
+export async function runRecorder(options: MeetingRecorderOptions): Promise<RecorderState> {
     const { store, meetingId } = options;
     const capture = options.withoutScreen ? { ...options.capture, backend: "native" as const } : options.capture;
     const deps: RecorderDeps = { ...defaultDeps(capture), startOcr: startOcrWorker, ...options.deps };
@@ -410,7 +442,15 @@ export async function runRecorder(options: RunRecorderOptions): Promise<Recorder
     try {
         const initial = store.read(meetingId);
         const run = new MeetingRun({ ...options, deps, initial, stateFile });
-        const recording = new FrameRecording(meetingRecorderConfig(run, options.minSeparation));
+        const callWindow = options.callWindow?.({
+            folder: run.folder,
+            onNote: (text) => {
+                run.note(text);
+                run.state.warning = joinWarnings(run.notes);
+                run.saveState();
+            },
+        });
+        const recording = new FrameRecording(meetingRecorderConfig(run, options.minSeparation, callWindow));
         run.state.displaySpans = recording.displayBook.intervals;
         recording.open();
         await recording.finished;

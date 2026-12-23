@@ -6,12 +6,23 @@ import { z } from "zod";
 import { ANSWER_LOG_FILE, roundRunning } from "../answer-log";
 import { askWithVoices } from "../assign";
 import { KeptDetections, NOT_HEARD } from "../engine/diarization/KeptDetections";
+import { OWNER_NOT_ALONE } from "../engine/evidence/SharedMicrophone";
 import { isNotCompared, notCompared, unheardReason } from "../engine/input/RecordingInputs";
 import { MeetingEngine } from "../engine/MeetingEngine";
 import { resolveMode } from "../engine/modes/resolve";
+import { type OwnRecordingDone, type OwnRecordingStep, prepareOwnRecording } from "../own-recording/after-recording";
 import { StaleSuggestionError } from "../suggest";
 import { type RunSuggestOptions, runSuggest } from "../suggest-run";
-import { AUTOMATIC_TRIGGERS, ENGINE_STEP_ORDER, type EngineJobTrigger, type EngineStep } from "./job";
+import {
+    AUTOMATIC_TRIGGERS,
+    ENGINE_STEP_ORDER,
+    type EngineJobTrigger,
+    type EngineStep,
+    KEPT_VOICES_TRIGGERS,
+} from "./job";
+import { windowIsOpen } from "./open-window";
+import { requestForNamedVoices } from "./request";
+import { resolveEngineRun } from "./setting";
 
 const resultSchema = z.object({
     guesses: z.number(),
@@ -26,15 +37,14 @@ const resultSchema = z.object({
 export const guessEventSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("step"), step: z.enum(ENGINE_STEP_ORDER) }),
     z.object({ kind: z.literal("lines"), done: z.number(), total: z.number() }),
+    /** Seconds of speech of our own recording that are written down. */
+    z.object({ kind: z.literal("words"), done: z.number(), total: z.number() }),
     z.object({ kind: z.literal("note"), text: z.string() }),
     z.object({ kind: z.literal("result"), result: resultSchema }),
     z.object({ kind: z.literal("error"), text: z.string() }),
 ]);
 export type GuessEvent = z.output<typeof guessEventSchema>;
 export type GuessResult = z.output<typeof resultSchema>;
-
-/** The worker's last argument when a Meetings window is open. */
-export const WINDOW_OPEN = "window-open";
 
 /** What a meeting lacks for a full run, and what that costs. The run goes on without it. */
 export function missingNotes(record: Pick<MeetingRecord, "project" | "seats">): string[] {
@@ -57,12 +67,14 @@ export function unheardNotes(sounds: NonNullable<Awaited<ReturnType<typeof runSu
 
 /**
  * What the run lost of the sound, in the result and not only in the job's log: the voices nobody heard, then every other
- * reason why the voices were not compared. A sound that was not heard is in the warnings too, and is said once.
+ * reason why the voices were not compared, and seats that the sound proves wrong. A sound that was not heard is in the
+ * warnings too, and is said once.
  */
 function soundNotes(run: Pick<Awaited<ReturnType<typeof runSuggest>>, "warnings" | "unheard">): string[] {
     const unheard = run.unheard ?? [];
     const said = new Set(unheard.map((sound) => notCompared(unheardReason(sound))));
-    return [...unheardNotes(unheard), ...run.warnings.filter((text) => isNotCompared(text) && !said.has(text))];
+    const told = (text: string) => text === OWNER_NOT_ALONE || (isNotCompared(text) && !said.has(text));
+    return [...unheardNotes(unheard), ...run.warnings.filter(told)];
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -95,7 +107,7 @@ function counts(fresh: readonly MeetingItem[]): { guesses: number; questions: nu
     return { guesses: fresh.length - questions, questions };
 }
 
-/** Why a run after answers compared nothing, and what makes the next one work. */
+/** Why a run on the kept voices compared nothing, and what makes the next one work. */
 export function notKeptNote(meeting: string): string {
     return `The voices of this recording are not saved, so nothing was compared and no guess changed. A full run hears them once: ${toolCommand("meetings jobs start", meeting)}`;
 }
@@ -114,7 +126,11 @@ export function heldNote(held: number): string {
  * plans always wins; after the attempts of one `runSuggest` it tries once more, then the run fails. When a time limit
  * stopped the analysis of the sound, it listens once more too.
  *
- * The run after answers (ADR 0119) does less, because it must cost nothing: only the rules about speakers, from the
+ * Before all of that it writes down a recording that no source gave a transcript of (`prepareOwnRecording`). A run that
+ * nobody asked for by name ends there when the guesses after a recording are off.
+ *
+ * The run after answers (ADR 0119) and the one for a changed voice (ADR 0123) do less, because they must cost nothing: only
+ * the rules about speakers, from the
  * voices an earlier run kept, with no model. Without kept voices it changes nothing and says so. An automatic run also
  * leaves the open questions alone while a Meetings window or a listen round may show them.
  */
@@ -122,23 +138,41 @@ export async function runGuess(options: {
     store: MeetingStore;
     meeting: string;
     trigger?: EngineJobTrigger;
-    windowOpen?: boolean;
+    /** Whether a Meetings window is open, asked at the moment of the write. */
+    windowOpen?: () => boolean;
     signal: AbortSignal;
     tell: (event: GuessEvent) => void;
     suggest?: (options: RunSuggestOptions) => ReturnType<typeof runSuggest>;
+    own?: (options: OwnRecordingStep) => Promise<OwnRecordingDone>;
 }): Promise<GuessResult> {
     const { store, tell, signal, trigger = "recording-end" } = options;
-    const record = store.read(options.meeting);
+    const found = store.read(options.meeting);
 
-    if (!record) {
+    if (!found) {
         throw new Error("The meeting no longer exists.");
     }
 
-    const { mode } = resolveMode({ command: "finish", record, config: await new MeetingsConfigStore().read() });
-    const afterAnswers = trigger === "answers";
+    const config = await new MeetingsConfigStore().read();
+    const keptVoicesOnly = KEPT_VOICES_TRIGGERS.has(trigger);
+    const own: OwnRecordingDone = keptVoicesOnly
+        ? { lines: true, notes: [] }
+        : await (options.own ?? prepareOwnRecording)({
+              store,
+              record: found,
+              config,
+              signal,
+              onProgress: (done, total) => tell({ kind: "words", done, total }),
+          });
+
+    for (const text of own.notes) {
+        tell({ kind: "note", text });
+    }
+
+    const record = store.read(found.id) ?? found;
+    const { mode } = resolveMode({ command: "finish", record, config });
 
     if (
-        afterAnswers &&
+        keptVoicesOnly &&
         !(MeetingEngine.named(mode).needsRecording && KeptDetections.of(store.folder(record.id)).exists())
     ) {
         const text = notKeptNote(record.id);
@@ -146,11 +180,19 @@ export async function runGuess(options: {
         return { guesses: 0, questions: 0, mode, words: "off", calls: [], notes: [text] };
     }
 
-    const notes = afterAnswers ? [] : missingNotes(record);
-    const answerLog = join(store.folder(record.id), ANSWER_LOG_FILE);
-    const questionsInUse = () => options.windowOpen === true || roundRunning(answerLog);
+    const guesses =
+        !AUTOMATIC_TRIGGERS.has(trigger) || resolveEngineRun({ record, config }).afterRecording.value !== "off";
 
-    for (const text of notes) {
+    if (own.notes.length > 0 && !(own.lines && guesses)) {
+        return { guesses: 0, questions: 0, mode, words: "off", calls: [], notes: own.notes };
+    }
+
+    const notes = keptVoicesOnly ? [] : [...own.notes, ...missingNotes(record)];
+    const answerLog = join(store.folder(record.id), ANSWER_LOG_FILE);
+    const windowOpen = options.windowOpen ?? windowIsOpen;
+    const questionsInUse = () => windowOpen() || roundRunning(answerLog);
+
+    for (const text of notes.slice(own.notes.length)) {
         tell({ kind: "note", text });
     }
 
@@ -161,8 +203,8 @@ export async function runGuess(options: {
             record: store.read(record.id) ?? record,
             // No mode: every attempt reads the saved one, so an edit of the mode during the run counts.
             command: "finish",
-            rules: afterAnswers ? ["speakers", "evidence"] : ["speakers", "evidence", "terms"],
-            ...(afterAnswers ? { keptVoicesOnly: true } : {}),
+            rules: keptVoicesOnly ? ["speakers", "evidence"] : ["speakers", "evidence", "terms"],
+            ...(keptVoicesOnly ? { keptVoicesOnly } : {}),
             ...(AUTOMATIC_TRIGGERS.has(trigger) ? { questionsInUse } : {}),
             signal,
             onStep: (next) => {
@@ -209,10 +251,14 @@ export async function runGuess(options: {
         tell({ kind: "note", text });
     }
 
-    if (afterAnswers && run.unheard?.some(({ reason }) => reason === NOT_HEARD)) {
+    if (keptVoicesOnly && run.unheard?.some(({ reason }) => reason === NOT_HEARD)) {
         const text = notKeptNote(record.id);
         tell({ kind: "note", text });
         return { guesses: 0, questions: 0, mode: run.mode.mode, words: "off", calls: [], notes: [text] };
+    }
+
+    if (trigger === "recording-end" || trigger === "project-set") {
+        await requestForNamedVoices(store, record.id);
     }
 
     if (run.held) {
@@ -228,7 +274,7 @@ export async function runGuess(options: {
         notes.push(heard);
     }
 
-    if (!afterAnswers) {
+    if (!keptVoicesOnly) {
         await askWithVoices(store, record.id);
     }
 

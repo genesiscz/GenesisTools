@@ -19,7 +19,7 @@ export class StoredOcrReader implements ContextReader {
 
         const ref = sourceRefOf(input.record);
         if (
-            !Number.isFinite(read.zeroMs) ||
+            !Number.isFinite(read.clock.zeroMs) ||
             (read.clockUncertaintySec !== undefined &&
                 (!Number.isFinite(read.clockUncertaintySec) || read.clockUncertaintySec < 0)) ||
             (read.meetingId !== undefined && read.meetingId !== input.record.id) ||

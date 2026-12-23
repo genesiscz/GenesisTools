@@ -41,6 +41,10 @@
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
+            "meeting.sources",
+            "meetings.sources.check",
+            "meeting.transcribe.preview",
+            "meeting.transcribe",
             "meeting.wordTimings.generate",
             "meeting.revisions",
             "decision.plan",
@@ -121,6 +125,8 @@
             "voices.reject",
             "voices.undo",
             "voices.recheck",
+            "voices.unknown",
+            "voices.apart",
             "voices.rename",
             "voices.quality",
             "voice.backfill",
@@ -148,7 +154,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "f7f6693477c9"
+          "version": "ff55afb7c3f6"
         }
       }
     },
@@ -309,11 +315,11 @@
               "title": "Design review",
               "start": "2026-11-03T09:00:00.000Z",
               "project": "Atlas",
+              "speaker": "Alex Example",
+              "text": "The button moved to the right.",
               "fromSec": 9,
               "toSec": 14,
               "at": "00:09",
-              "speaker": "Alex Example",
-              "text": "The button moved to the right.",
               "play": "tools meetings play 2026-11-03-1000-design-review --at 00:09 --to 00:14"
             }
           ],
@@ -1517,6 +1523,10 @@
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
+            "meeting.sources",
+            "meetings.sources.check",
+            "meeting.transcribe.preview",
+            "meeting.transcribe",
             "meeting.wordTimings.generate",
             "meeting.revisions",
             "decision.plan",
@@ -1597,6 +1607,8 @@
             "voices.reject",
             "voices.undo",
             "voices.recheck",
+            "voices.unknown",
+            "voices.apart",
             "voices.rename",
             "voices.quality",
             "voice.backfill",
@@ -1624,7 +1636,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "f7f6693477c9"
+          "version": "ff55afb7c3f6"
         }
       }
     },
@@ -6492,12 +6504,180 @@
       }
     },
     {
+      "method": "meeting.sources",
+      "direction": "client→service",
+      "note": "What each source gave: the words' owner, how much each one covers, and one line for a closed block.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 108,
+        "method": "meeting.sources",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 108,
+        "result": {
+          "meeting": "2026-11-03-1000-design-review",
+          "lengthSec": 2700,
+          "sources": [
+            {
+              "id": "wisprflow",
+              "label": "Fake",
+              "ownsWords": true,
+              "facts": [
+                {
+                  "fact": "words",
+                  "label": "Words",
+                  "state": "whole",
+                  "count": 2,
+                  "coveredSec": 12,
+                  "text": "2 lines, from 00:02 to 00:14."
+                },
+                {
+                  "fact": "channels",
+                  "label": "Microphone or call",
+                  "state": "none",
+                  "text": "Not measured for this meeting."
+                },
+                {
+                  "fact": "speaking",
+                  "label": "Speaking marks",
+                  "state": "none",
+                  "text": "No call app is known for this meeting."
+                },
+                {
+                  "fact": "participants",
+                  "label": "People in the call",
+                  "state": "none",
+                  "text": "No call app is known for this meeting."
+                },
+                {
+                  "fact": "sound",
+                  "label": "Sound",
+                  "state": "whole",
+                  "coveredSec": 2700,
+                  "text": "The microphone and the call, for all 45 minutes."
+                }
+              ]
+            }
+          ],
+          "incomplete": [
+            "channels"
+          ],
+          "summary": "Words from Fake. Not complete: microphone or call."
+        }
+      }
+    },
+    {
+      "method": "meetings.sources.check",
+      "direction": "client→service",
+      "note": "Whether our own call marks can be believed: this meeting has no recording of ours.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 109,
+        "method": "meetings.sources.check",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 109,
+        "result": {
+          "summary": {
+            "recordings": 1,
+            "verdicts": {
+              "works": 0,
+              "gaps": 0,
+              "silent": 0,
+              "unread": 0,
+              "no-call": 1
+            },
+            "apps": [],
+            "failedReads": [],
+            "shapes": [],
+            "text": "1 recording: 1 without a call."
+          },
+          "checks": [
+            {
+              "meeting": "2026-11-03-1000-design-review",
+              "start": "2026-11-03T09:00:00.000Z",
+              "compared": [],
+              "failures": [],
+              "verdict": "no-call",
+              "text": "No call app used the microphone in this recording.",
+              "problems": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "meeting.transcribe.preview",
+      "direction": "client→service",
+      "note": "What writing our own recording down would do; this meeting has none, and refusal says so.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 110,
+        "method": "meeting.transcribe.preview",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 110,
+        "result": {
+          "meeting": "2026-11-03-1000-design-review",
+          "title": "Design review",
+          "provider": "local-hf",
+          "model": "onnx-community/whisper-large-v3-turbo",
+          "remote": false,
+          "language": "cs",
+          "seconds": 0,
+          "speechMeasured": false,
+          "usd": 0,
+          "use": "comparison",
+          "refusal": "2026-11-03-1000-design-review has no sound of our own recorder."
+        }
+      }
+    },
+    {
+      "method": "meeting.transcribe",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 111,
+        "method": "meeting.transcribe",
+        "params": {
+          "meeting": "nope"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 111,
+        "error": {
+          "code": 1100,
+          "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
+          "data": {
+            "code": "meeting-not-found"
+          },
+          "stack": "<stack>",
+          "issue": {
+            "tool": "meetings"
+          }
+        }
+      }
+    },
+    {
       "method": "models.call",
       "direction": "client→service",
       "note": "One call with its texts; a call whose log was off has none.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 108,
+        "id": 112,
         "method": "models.call",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6506,7 +6686,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 108,
+        "id": 112,
         "result": {
           "id": "20261102T140000-a1b2c3",
           "at": "2026-11-02T14:00:00.000Z",
@@ -6551,7 +6731,7 @@
       "note": "The page's Save rules: a project's source folders and title words in one write; expect names the value read.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 109,
+        "id": 113,
         "method": "config.edit",
         "params": {
           "edits": [
@@ -6573,7 +6753,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 109,
+        "id": 113,
         "result": [
           {
             "path": [
@@ -6608,7 +6788,7 @@
       "note": "Each recent meeting against the saved rules (now) and the draft being edited.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 110,
+        "id": 114,
         "method": "projects.preview",
         "params": {
           "draft": {
@@ -6623,7 +6803,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 110,
+        "id": 114,
         "result": [
           {
             "id": "2026-11-03-1400-retro",
@@ -6655,7 +6835,7 @@
       "note": "An entry in the project's dictionary.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 111,
+        "id": 115,
         "method": "dictionary.add",
         "params": {
           "entry": {
@@ -6668,7 +6848,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 111,
+        "id": 115,
         "result": {
           "entry": {
             "type": "fix",
@@ -6686,7 +6866,7 @@
       "note": "An Undo's add of an entry made again since: dictionary-exists, and it is left as it is.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 112,
+        "id": 116,
         "method": "dictionary.add",
         "params": {
           "entry": {
@@ -6700,7 +6880,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 112,
+        "id": 116,
         "error": {
           "code": 1100,
           "message": "Atlass is in the project Atlas dictionary already; it was left as it is",
@@ -6720,7 +6900,7 @@
       "note": "The global entries, then the project's, each with its level.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 113,
+        "id": 117,
         "method": "dictionary.show",
         "params": {
           "project": "Atlas"
@@ -6728,7 +6908,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 113,
+        "id": 117,
         "result": {
           "project": "Atlas",
           "abbrExpansion": "every",
@@ -6748,7 +6928,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 114,
+        "id": 118,
         "method": "dictionary.test",
         "params": {
           "phrase": "The Atlass page",
@@ -6757,7 +6937,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 114,
+        "id": 118,
         "result": {
           "phrase": "The Atlass page",
           "text": "The Atlas page",
@@ -6785,7 +6965,7 @@
       "note": "removed: false when it was not there.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 115,
+        "id": 119,
         "method": "dictionary.remove",
         "params": {
           "value": "Atlass",
@@ -6794,7 +6974,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 115,
+        "id": 119,
         "result": {
           "value": "Atlass",
           "level": "project Atlas",
@@ -6808,7 +6988,7 @@
       "note": "The pairings one calendar entry made; left: the person is no longer paired with the project.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 116,
+        "id": 120,
         "method": "projects.unpair",
         "params": {
           "entry": "cal-2041"
@@ -6816,7 +6996,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 116,
+        "id": 120,
         "result": {
           "removed": [
             {
@@ -6835,7 +7015,7 @@
       "note": "One person from one project: nothing when they were not paired.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 117,
+        "id": 121,
         "method": "projects.unpair",
         "params": {
           "project": "Atlas",
@@ -6847,7 +7027,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 117,
+        "id": 121,
         "result": {
           "removed": []
         }
@@ -6859,13 +7039,13 @@
       "note": "The values the rule fields offer: each source's folders, the Calendar app's calendars, words and labels in use.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 118,
+        "id": 122,
         "method": "projects.suggestions",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 118,
+        "id": 122,
         "result": {
           "folders": {
             "wisprflow": {
@@ -6899,7 +7079,7 @@
       "note": "The people of the project's meetings not paired with it yet.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 119,
+        "id": 123,
         "method": "projects.meetingPeople",
         "params": {
           "project": "Atlas"
@@ -6907,7 +7087,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 119,
+        "id": 123,
         "result": [
           {
             "name": "Alex Example",
@@ -6927,7 +7107,7 @@
       "note": "Pair one of them; a person not on a calendar entry is paired by hand, with the meeting in the note.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 120,
+        "id": 124,
         "method": "projects.pairFromMeetings",
         "params": {
           "project": "Atlas",
@@ -6940,7 +7120,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 120,
+        "id": 124,
         "result": {
           "project": "Atlas",
           "paired": [
@@ -6962,7 +7142,7 @@
       "note": "Its settings, pairings and meetings.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 121,
+        "id": 125,
         "method": "projects.rename",
         "params": {
           "from": "Atlas",
@@ -6971,7 +7151,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 121,
+        "id": 125,
         "result": {
           "from": "Atlas",
           "to": "Harbor",
@@ -6987,7 +7167,7 @@
       "note": "Refused while a meeting has it; unassign leaves the meeting without a project.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 122,
+        "id": 126,
         "method": "projects.remove",
         "params": {
           "name": "Harbor"
@@ -6995,7 +7175,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 122,
+        "id": 126,
         "error": {
           "code": 1100,
           "message": "1 meeting has the project Harbor: 2026-11-03-1000-design-review. Rename it instead, or remove it with --unassign to leave them without a project.",
@@ -7015,7 +7195,7 @@
       "note": "The backup keeps the removed settings.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 123,
+        "id": 127,
         "method": "projects.remove",
         "params": {
           "name": "Harbor",
@@ -7024,7 +7204,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 123,
+        "id": 127,
         "result": {
           "name": "Harbor",
           "unassigned": [
@@ -7304,6 +7484,10 @@
             "meeting.seats.suggest",
             "meeting.thresholds.preview",
             "meeting.transcript",
+            "meeting.sources",
+            "meetings.sources.check",
+            "meeting.transcribe.preview",
+            "meeting.transcribe",
             "meeting.wordTimings.generate",
             "meeting.revisions",
             "decision.plan",
@@ -7384,6 +7568,8 @@
             "voices.reject",
             "voices.undo",
             "voices.recheck",
+            "voices.unknown",
+            "voices.apart",
             "voices.rename",
             "voices.quality",
             "voice.backfill",
@@ -7411,7 +7597,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "f7f6693477c9"
+          "version": "ff55afb7c3f6"
         }
       }
     },
@@ -7509,7 +7695,7 @@
       "note": "Keep audio outside the temporary clip cache and publish its Context entry.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 124,
+        "id": 128,
         "method": "moment.save",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7523,7 +7709,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 124,
+        "id": 128,
         "result": {
           "entry": {
             "id": "c1",
@@ -7562,7 +7748,7 @@
       "note": "Each line's features per channel; a silent channel has no pitch.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 125,
+        "id": 129,
         "method": "meeting.voice",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -7570,7 +7756,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 125,
+        "id": 129,
         "result": [
           {
             "index": 0,
@@ -7619,7 +7805,7 @@
       "note": "Voices asked: each line also carries its cluster, with a speaker only when a confirmed line anchors it.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 126,
+        "id": 130,
         "method": "meeting.voice",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7628,7 +7814,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 126,
+        "id": 130,
         "result": [
           {
             "index": 0,
@@ -7685,7 +7871,7 @@
       "note": "No calibrated channels: unknown, with the reason and no metric.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 127,
+        "id": 131,
         "method": "acoustic.inspect",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7695,7 +7881,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 127,
+        "id": 131,
         "result": {
           "quality": "unknown",
           "reason": "channel layout is unknown"
@@ -7708,7 +7894,7 @@
       "note": "A sample under 1.5 seconds is an unknown voice, not a refusal.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 128,
+        "id": 132,
         "method": "voice.score",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7719,7 +7905,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 128,
+        "id": 132,
         "result": {
           "model": "unavailable",
           "quality": "unknown",
@@ -7734,7 +7920,7 @@
       "note": "The record with the person and the stay.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 129,
+        "id": 133,
         "method": "meeting.people.edit",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7746,7 +7932,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 129,
+        "id": 133,
         "result": {
           "version": 1,
           "id": "2026-11-03-1000-design-review",
@@ -7939,7 +8125,7 @@
       "note": "The record without the person.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 130,
+        "id": 134,
         "method": "meeting.people.edit",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7949,7 +8135,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 130,
+        "id": 134,
         "result": {
           "version": 1,
           "id": "2026-11-03-1000-design-review",
@@ -8109,7 +8295,7 @@
       "note": "The Undo of the removal: the block, its pairings and the meeting it left without a project come back.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 131,
+        "id": 135,
         "method": "projects.restore",
         "params": {
           "backup": "<home>/backups/meetings/2026-11-03-1000-project-Harbor-19.json"
@@ -8117,7 +8303,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 131,
+        "id": 135,
         "result": {
           "name": "Harbor",
           "meetings": [
@@ -8135,13 +8321,13 @@
       "note": "Every rule's sentence by its id, as a review row words an item's rules.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 132,
+        "id": 136,
         "method": "rules.names",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 132,
+        "id": 136,
         "result": {
           "names": {
             "platform-prehistory": "The name appears before the call first shows that person.",
@@ -8183,7 +8369,7 @@
       "note": "The source meetings near the record's start, nearest first; this one is linked to the record already.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 133,
+        "id": 137,
         "method": "meeting.sources.near",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -8191,7 +8377,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 133,
+        "id": 137,
         "result": {
           "meetings": [
             {
@@ -8216,7 +8402,7 @@
       "note": "A source meeting another record holds: refused, so two records never share one source meeting.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 134,
+        "id": 138,
         "method": "meeting.link",
         "params": {
           "meeting": "2026-11-03-1400-retro",
@@ -8225,7 +8411,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 134,
+        "id": 138,
         "error": {
           "code": 1100,
           "message": "wisprflow:wf-2041 is linked to 2026-11-03-1000-design-review already. Merge the two records instead: tools meetings merge 2026-11-03-1400-retro --into 2026-11-03-1000-design-review",
@@ -8244,7 +8430,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 135,
+        "id": 139,
         "method": "voice.backfill",
         "params": {
           "project": "Unassigned-fixture",
@@ -8253,7 +8439,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 135,
+        "id": 139,
         "result": {
           "dryRun": true,
           "rows": [],
@@ -8267,7 +8453,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 136,
+        "id": 140,
         "method": "meeting.seats.suggest",
         "params": {
           "meeting": "2026-11-03-1400-retro"
@@ -8275,7 +8461,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 136,
+        "id": 140,
         "result": {
           "meeting": "2026-11-03-1400-retro",
           "current": {
@@ -8354,7 +8540,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 137,
+        "id": 141,
         "method": "meeting.thresholds.preview",
         "params": {
           "meeting": "nope",
@@ -8363,7 +8549,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 137,
+        "id": 141,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -8382,7 +8568,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 138,
+        "id": 142,
         "method": "voices.move",
         "params": {
           "id": "vs_missing",
@@ -8393,7 +8579,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 138,
+        "id": 142,
         "result": {
           "status": "stale",
           "reason": "Stale voice sample selection."
@@ -8405,7 +8591,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 139,
+        "id": 143,
         "method": "voices.reject",
         "params": {
           "id": "vs_missing",
@@ -8414,7 +8600,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 139,
+        "id": 143,
         "result": {
           "status": "stale",
           "reason": "Stale voice sample selection."
@@ -8426,7 +8612,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 140,
+        "id": 144,
         "method": "voices.undo",
         "params": {
           "token": "missing"
@@ -8434,7 +8620,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 140,
+        "id": 144,
         "result": {
           "status": "refused",
           "reason": "Unknown voice correction token."
@@ -8447,7 +8633,7 @@
       "note": "dryRun: read only; a library with no repeated line lists none.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 141,
+        "id": 145,
         "method": "voices.dedupe",
         "params": {
           "dryRun": true
@@ -8455,7 +8641,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 141,
+        "id": 145,
         "result": {
           "dryRun": true,
           "rows": [],
@@ -8469,13 +8655,13 @@
       "note": "without apply: read only; a library with no correction finds none.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 142,
+        "id": 146,
         "method": "voices.recheck",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 142,
+        "id": 146,
         "result": {
           "status": "preview",
           "samples": 0,
@@ -8486,12 +8672,59 @@
       }
     },
     {
+      "method": "voices.unknown",
+      "direction": "client→service",
+      "note": "read only; a store without an unknown voice of several meetings lists nobody.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 147,
+        "method": "voices.unknown",
+        "params": {}
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 147,
+        "result": {
+          "setting": "once",
+          "people": [],
+          "alone": 0
+        }
+      }
+    },
+    {
+      "method": "voices.apart",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 148,
+        "method": "voices.apart",
+        "params": {
+          "voice": "abcdef123456"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 148,
+        "error": {
+          "code": 1100,
+          "message": "No unknown voice has the id abcdef123456.",
+          "data": {
+            "code": "failed"
+          },
+          "stack": "<stack>",
+          "issue": {
+            "tool": "meetings"
+          }
+        }
+      }
+    },
+    {
       "method": "voices.rename",
       "direction": "client→service",
       "note": "preview: read only. A target the people list knows becomes a people merge (undo people.unmerge); a new name re-keys the samples (undo voices.undo).",
       "request": {
         "jsonrpc": "2.0",
-        "id": 143,
+        "id": 149,
         "method": "voices.rename",
         "params": {
           "from": {
@@ -8505,7 +8738,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 143,
+        "id": 149,
         "result": {
           "status": "preview",
           "mechanism": "merge",
@@ -8527,7 +8760,7 @@
       "note": "without apply: read only; no old answer finds none.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 144,
+        "id": 150,
         "method": "items.recheck",
         "params": {
           "meeting": "2026-11-03-1400-retro"
@@ -8535,7 +8768,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 144,
+        "id": 150,
         "result": {
           "status": "preview",
           "items": [],
@@ -8557,7 +8790,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 145,
+        "id": 151,
         "method": "items.undoRecheck",
         "params": {
           "token": "missing"
@@ -8565,7 +8798,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 145,
+        "id": 151,
         "error": {
           "code": 1100,
           "message": "No recheck of answers has the token missing. `items recheck --apply` prints it.",
@@ -8584,7 +8817,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 146,
+        "id": 152,
         "method": "voices.quality",
         "params": {
           "project": "Atlas"
@@ -8592,7 +8825,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 146,
+        "id": 152,
         "result": {
           "learnt": []
         }
@@ -8603,7 +8836,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 148,
+        "id": 154,
         "method": "voices.jobs",
         "params": {
           "project": "Empty-fixture"
@@ -8611,7 +8844,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 148,
+        "id": 154,
         "result": []
       }
     },
@@ -8620,7 +8853,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 149,
+        "id": 155,
         "method": "voices.jobs.cancel",
         "params": {
           "id": "missing"
@@ -8628,7 +8861,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 149,
+        "id": 155,
         "result": null
       }
     },
@@ -8660,7 +8893,7 @@
       "note": "The engine writes the same items now: data.job is the running job.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 150,
+        "id": 156,
         "method": "meeting.finish",
         "params": {
           "ref": "2026-11-03-1000-design-review",
@@ -8669,7 +8902,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 150,
+        "id": 156,
         "error": {
           "code": 1100,
           "message": "The engine still works on this meeting. Step 1 of 5: Not started yet. Follow it: tools meetings jobs follow g0fixture Nothing was changed.",
@@ -8703,7 +8936,7 @@
       "note": "The meeting has an active job, so this joins it.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 151,
+        "id": 157,
         "method": "jobs.start",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -8711,7 +8944,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 151,
+        "id": 157,
         "result": {
           "id": "g0fixture",
           "kind": "guess",
@@ -8734,13 +8967,13 @@
       "note": "One job that waits, one that runs, one that failed and one that is done.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 153,
+        "id": 159,
         "method": "jobs.list",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 153,
+        "id": 159,
         "result": [
           {
             "id": "g3failed",
@@ -8820,7 +9053,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 154,
+        "id": 160,
         "method": "jobs.list",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -8828,7 +9061,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 154,
+        "id": 160,
         "result": [
           {
             "id": "g0fixture",
@@ -8862,7 +9095,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 155,
+        "id": 161,
         "method": "jobs.show",
         "params": {
           "id": "g0fixture"
@@ -8870,7 +9103,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 155,
+        "id": 161,
         "result": {
           "id": "g0fixture",
           "kind": "guess",
@@ -8903,7 +9136,7 @@
       "note": "after: only the lines behind that number.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 156,
+        "id": 162,
         "method": "jobs.log",
         "params": {
           "id": "g0fixture",
@@ -8912,7 +9145,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 156,
+        "id": 162,
         "result": [
           {
             "n": 3,
@@ -8927,7 +9160,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 157,
+        "id": 163,
         "method": "jobs.start",
         "params": {
           "meeting": "nope"
@@ -8935,7 +9168,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 157,
+        "id": 163,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -8954,7 +9187,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 158,
+        "id": 164,
         "method": "jobs.cancel",
         "params": {
           "id": "g1waiting"
@@ -8962,7 +9195,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 158,
+        "id": 164,
         "result": {
           "id": "g1waiting",
           "kind": "guess",
@@ -8986,7 +9219,7 @@
       "note": "An unknown id answers null; a finished job answers unchanged.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 159,
+        "id": 165,
         "method": "jobs.cancel",
         "params": {
           "id": "missing"
@@ -8994,7 +9227,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 159,
+        "id": 165,
         "result": null
       }
     },
@@ -9004,13 +9237,13 @@
       "note": "What the engine does by itself, with every word to show.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 160,
+        "id": 166,
         "method": "jobs.settings",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 160,
+        "id": 166,
         "result": {
           "settings": [
             {
@@ -9035,6 +9268,27 @@
               ]
             },
             {
+              "key": "sources.recorder.words.afterRecording",
+              "title": "A meeting that no other app wrote down",
+              "description": "What happens when only your own recording has the meeting.",
+              "value": "when-missing",
+              "from": "default",
+              "saved": {},
+              "fallback": "when-missing",
+              "choices": [
+                {
+                  "id": "when-missing",
+                  "title": "Write it down from my own recording",
+                  "description": "It waits 30 minutes for another app first. The model runs on this Mac: it is free, and no sound leaves the Mac."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The recording has no words and no guesses until you ask for them."
+                }
+              ]
+            },
+            {
               "key": "engine.afterAnswers",
               "title": "After your answers",
               "description": "What the engine does by itself after you say who speaks.",
@@ -9052,6 +9306,27 @@
                   "id": "off",
                   "title": "Do nothing",
                   "description": "The other lines keep their guess until you ask for a run."
+                }
+              ]
+            },
+            {
+              "key": "engine.otherMeetings",
+              "title": "In other meetings",
+              "description": "What the engine does by itself in other meetings when a voice sample of a person changes.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Guess again where a name would change",
+                  "description": "It starts ten minutes after your last answer or voice correction. It looks only at meetings whose voices are saved, and asks no model."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "Other meetings keep their guesses until you ask for a run."
                 }
               ]
             },
@@ -9096,6 +9371,53 @@
                   "description": "It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions."
                 }
               ]
+            },
+            {
+              "key": "meetings.voices.witnesses",
+              "title": "Names from the facts of a meeting",
+              "description": "Who the call marks as the speaker, who was muted or away, and who sat at your microphone say who a voice is.",
+              "value": "teach",
+              "from": "default",
+              "saved": {},
+              "fallback": "teach",
+              "choices": [
+                {
+                  "id": "teach",
+                  "title": "Name voices, and remember them",
+                  "description": "Such a voice also helps to guess in later meetings. It is never saved as a voice sample, and your answer replaces it."
+                },
+                {
+                  "id": "name",
+                  "title": "Name voices in the same meeting",
+                  "description": "Other meetings learn a voice only from your answers."
+                },
+                {
+                  "id": "off",
+                  "title": "Do not use them",
+                  "description": "Names come from saved voices, the words and your answers."
+                }
+              ]
+            },
+            {
+              "key": "meetings.voices.unknown",
+              "title": "An unknown voice in several meetings",
+              "description": "How often you are asked who a person is when nobody knows the voice yet.",
+              "value": "once",
+              "from": "default",
+              "saved": {},
+              "fallback": "once",
+              "choices": [
+                {
+                  "id": "once",
+                  "title": "Ask once",
+                  "description": "One meeting asks and says in how many meetings the voice speaks. Your answer gives the other meetings a guess."
+                },
+                {
+                  "id": "each",
+                  "title": "Ask in each meeting",
+                  "description": "Every meeting asks for itself."
+                }
+              ]
             }
           ]
         }
@@ -9106,7 +9428,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 161,
+        "id": 167,
         "method": "jobs.set",
         "params": {
           "key": "engine.onBattery",
@@ -9115,7 +9437,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 161,
+        "id": 167,
         "result": {
           "settings": [
             {
@@ -9140,6 +9462,27 @@
               ]
             },
             {
+              "key": "sources.recorder.words.afterRecording",
+              "title": "A meeting that no other app wrote down",
+              "description": "What happens when only your own recording has the meeting.",
+              "value": "when-missing",
+              "from": "default",
+              "saved": {},
+              "fallback": "when-missing",
+              "choices": [
+                {
+                  "id": "when-missing",
+                  "title": "Write it down from my own recording",
+                  "description": "It waits 30 minutes for another app first. The model runs on this Mac: it is free, and no sound leaves the Mac."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The recording has no words and no guesses until you ask for them."
+                }
+              ]
+            },
+            {
               "key": "engine.afterAnswers",
               "title": "After your answers",
               "description": "What the engine does by itself after you say who speaks.",
@@ -9157,6 +9500,27 @@
                   "id": "off",
                   "title": "Do nothing",
                   "description": "The other lines keep their guess until you ask for a run."
+                }
+              ]
+            },
+            {
+              "key": "engine.otherMeetings",
+              "title": "In other meetings",
+              "description": "What the engine does by itself in other meetings when a voice sample of a person changes.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Guess again where a name would change",
+                  "description": "It starts ten minutes after your last answer or voice correction. It looks only at meetings whose voices are saved, and asks no model."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "Other meetings keep their guesses until you ask for a run."
                 }
               ]
             },
@@ -9203,6 +9567,53 @@
                   "description": "It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions."
                 }
               ]
+            },
+            {
+              "key": "meetings.voices.witnesses",
+              "title": "Names from the facts of a meeting",
+              "description": "Who the call marks as the speaker, who was muted or away, and who sat at your microphone say who a voice is.",
+              "value": "teach",
+              "from": "default",
+              "saved": {},
+              "fallback": "teach",
+              "choices": [
+                {
+                  "id": "teach",
+                  "title": "Name voices, and remember them",
+                  "description": "Such a voice also helps to guess in later meetings. It is never saved as a voice sample, and your answer replaces it."
+                },
+                {
+                  "id": "name",
+                  "title": "Name voices in the same meeting",
+                  "description": "Other meetings learn a voice only from your answers."
+                },
+                {
+                  "id": "off",
+                  "title": "Do not use them",
+                  "description": "Names come from saved voices, the words and your answers."
+                }
+              ]
+            },
+            {
+              "key": "meetings.voices.unknown",
+              "title": "An unknown voice in several meetings",
+              "description": "How often you are asked who a person is when nobody knows the voice yet.",
+              "value": "once",
+              "from": "default",
+              "saved": {},
+              "fallback": "once",
+              "choices": [
+                {
+                  "id": "once",
+                  "title": "Ask once",
+                  "description": "One meeting asks and says in how many meetings the voice speaks. Your answer gives the other meetings a guess."
+                },
+                {
+                  "id": "each",
+                  "title": "Ask in each meeting",
+                  "description": "Every meeting asks for itself."
+                }
+              ]
             }
           ]
         }
@@ -9213,7 +9624,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 162,
+        "id": 168,
         "method": "jobs.set",
         "params": {
           "key": "engine.onBattery",
@@ -9222,7 +9633,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 162,
+        "id": 168,
         "result": {
           "settings": [
             {
@@ -9247,6 +9658,27 @@
               ]
             },
             {
+              "key": "sources.recorder.words.afterRecording",
+              "title": "A meeting that no other app wrote down",
+              "description": "What happens when only your own recording has the meeting.",
+              "value": "when-missing",
+              "from": "default",
+              "saved": {},
+              "fallback": "when-missing",
+              "choices": [
+                {
+                  "id": "when-missing",
+                  "title": "Write it down from my own recording",
+                  "description": "It waits 30 minutes for another app first. The model runs on this Mac: it is free, and no sound leaves the Mac."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The recording has no words and no guesses until you ask for them."
+                }
+              ]
+            },
+            {
               "key": "engine.afterAnswers",
               "title": "After your answers",
               "description": "What the engine does by itself after you say who speaks.",
@@ -9264,6 +9696,27 @@
                   "id": "off",
                   "title": "Do nothing",
                   "description": "The other lines keep their guess until you ask for a run."
+                }
+              ]
+            },
+            {
+              "key": "engine.otherMeetings",
+              "title": "In other meetings",
+              "description": "What the engine does by itself in other meetings when a voice sample of a person changes.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Guess again where a name would change",
+                  "description": "It starts ten minutes after your last answer or voice correction. It looks only at meetings whose voices are saved, and asks no model."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "Other meetings keep their guesses until you ask for a run."
                 }
               ]
             },
@@ -9308,6 +9761,53 @@
                   "description": "It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions."
                 }
               ]
+            },
+            {
+              "key": "meetings.voices.witnesses",
+              "title": "Names from the facts of a meeting",
+              "description": "Who the call marks as the speaker, who was muted or away, and who sat at your microphone say who a voice is.",
+              "value": "teach",
+              "from": "default",
+              "saved": {},
+              "fallback": "teach",
+              "choices": [
+                {
+                  "id": "teach",
+                  "title": "Name voices, and remember them",
+                  "description": "Such a voice also helps to guess in later meetings. It is never saved as a voice sample, and your answer replaces it."
+                },
+                {
+                  "id": "name",
+                  "title": "Name voices in the same meeting",
+                  "description": "Other meetings learn a voice only from your answers."
+                },
+                {
+                  "id": "off",
+                  "title": "Do not use them",
+                  "description": "Names come from saved voices, the words and your answers."
+                }
+              ]
+            },
+            {
+              "key": "meetings.voices.unknown",
+              "title": "An unknown voice in several meetings",
+              "description": "How often you are asked who a person is when nobody knows the voice yet.",
+              "value": "once",
+              "from": "default",
+              "saved": {},
+              "fallback": "once",
+              "choices": [
+                {
+                  "id": "once",
+                  "title": "Ask once",
+                  "description": "One meeting asks and says in how many meetings the voice speaks. Your answer gives the other meetings a guess."
+                },
+                {
+                  "id": "each",
+                  "title": "Ask in each meeting",
+                  "description": "Every meeting asks for itself."
+                }
+              ]
             }
           ]
         }
@@ -9343,7 +9843,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 163,
+        "id": 169,
         "method": "people.devices.decide",
         "params": {
           "action": "map",
@@ -9353,7 +9853,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 163,
+        "id": 169,
         "result": {
           "changed": true,
           "device": {
@@ -9369,13 +9869,13 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 164,
+        "id": 170,
         "method": "people.devices.list",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 164,
+        "id": 170,
         "result": {
           "devices": [
             {
@@ -9392,7 +9892,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 165,
+        "id": 171,
         "method": "meeting.finish",
         "params": {
           "ref": "nope",
@@ -9401,7 +9901,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 165,
+        "id": 171,
         "result": {
           "ref": "nope",
           "intent": "finish-fixture",
@@ -9420,7 +9920,7 @@
       "note": "A presence suggestion has no voice withdrawal.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 166,
+        "id": 172,
         "method": "voices.corrections",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -9428,7 +9928,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 166,
+        "id": 172,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "key": "40b970e6557560de6111c3b0036b6401568a59e4551ff4f876dcb1fbdafa5b37",
@@ -9444,7 +9944,7 @@
       "note": "An expired comparison cannot withdraw another suggestion.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 167,
+        "id": 173,
         "method": "voices.withdraw",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -9454,7 +9954,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 167,
+        "id": 173,
         "error": {
           "code": 1100,
           "message": "Stale or unknown correction. Compare this meeting again.",

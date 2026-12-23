@@ -36,7 +36,8 @@ import { type CaptureBlockersView, captureBlockersRead } from "./never-capture";
 import { OpenedMeeting } from "./opened-meeting";
 import { type MeetingsOverview, meetingsOverview } from "./overview";
 import type { ReviewRows } from "./review-row-schema";
-import { type LinkedSource, linkedSource, sourceRefOf } from "./sources";
+import { hasClockStep, readSoundClock, SOUND_CLOCK_FILE } from "./sound-clock";
+import { type LinkedSource, linkedSource, otherSources, sourceRefOf } from "./sources";
 import { type CorrectedTranscript, correctTranscript } from "./transcript-corrections";
 import { meetingWordTimingCache } from "./word-timings";
 
@@ -138,7 +139,18 @@ export async function revisionsRead(options: {
         try {
             // The source the transcript reads: a joined record's own copy, a single record's source behind its copy.
             const reader = linked ?? (await linkedSource(record, store, { saveCopy: false }));
-            source = await reader.source.revision(reader.sourceMeetingId);
+            const owner = await reader.source.revision(reader.sourceMeetingId);
+            const others = (
+                await Promise.all(
+                    (
+                        await otherSources(record, store, { saveCopy: false })
+                    ).map(async (other) => {
+                        const revision = await other.source.revision(other.sourceMeetingId);
+                        return revision === null ? [] : [`${other.source.id}:${revision}`];
+                    })
+                )
+            ).flat();
+            source = owner === null || others.length === 0 ? owner : [owner, ...others].join("\n");
         } catch (error) {
             log.debug({ error, meeting: record.id }, "the source gave no revision; the window reads it again");
             source = null;
@@ -159,6 +171,8 @@ export async function revisionsRead(options: {
         ...entries
             .filter((entry) => entry.isDirectory())
             .map((entry) => [entry.name, fileIdentity(join(folder, entry.name))]),
+        // A hole in the source's recording moves every picture after it.
+        ...(hasClockStep(readSoundClock(folder)) ? [fileIdentity(join(folder, SOUND_CLOCK_FILE))] : []),
     ];
     const evidenceFolder = join(folder, "evidence");
     // A folder removed since the listing above reads as empty, so a revision poll never throws on that race.

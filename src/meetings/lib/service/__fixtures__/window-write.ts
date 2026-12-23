@@ -38,6 +38,7 @@ function source(record: MeetingRecord): TranscriptSource {
     };
     return {
         id: "wisprflow",
+        facts: ["words", "channels", "speaking", "participants", "sound", "live"],
         label: "Practice transcript",
         load: async () => ({
             sourceMeetingId: record.id,

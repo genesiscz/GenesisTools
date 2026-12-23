@@ -5,7 +5,7 @@ import { execTool } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { type NotificationAction, sendNotification } from "@genesiscz/utils/macos/notifications";
-import { type MeetingsConfig, MeetingsConfigStore, type SourceSettings } from "@genesiscz/utils/meetings/config";
+import { type MeetingsConfig, MeetingsConfigStore, preservesSourceAudio } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord, MeetingStore, RecordingBlock } from "@genesiscz/utils/meetings/record";
 import { type LiveRecording, MEETING_SOURCE_IDS, type MeetingSourceId } from "@genesiscz/utils/meetings/sources";
 import { releaseLock, tryAcquireLock } from "@genesiscz/utils/storage/file-lock";
@@ -22,36 +22,41 @@ import { checkRecordingGrants, showRecordingGrantCard } from "./recording-prefli
 import { pruneCapturesDaily } from "./retention";
 import { preservedSourceAudio } from "./source-audio";
 import { discoverSourceAudio } from "./source-audio-discovery";
-import { liveSourceMeetingId, localSourceAudio, meetingSource, sourceRefOf } from "./sources";
+import { inRecordFolder, liveSourceMeetingId, localSourceAudio, meetingSource, sourceRefOf } from "./sources";
 import { deliverStartFailures, hasPendingStartAlerts, startFailureDelivery } from "./start-failures";
 import {
     type AutoRecording,
     clearAuto,
+    meetingsOf,
     RETRY_AFTER_MS,
     readAuto,
     readPendingRefreshes,
+    WATCH_INTERVAL_MS,
     writeAuto,
     writePendingRefreshes,
 } from "./watch-auto";
+import {
+    freshMeetings,
+    lookAtSources,
+    settledLooks,
+    stillRuns,
+    type WatchedSource,
+    withOtherSources,
+} from "./watch-looks";
 
 const { log } = logger.scoped("meetings-watch");
 
-/** How often the watcher looks at the source's live recording. One database query and one file stat. */
-export const WATCH_INTERVAL_MS = 15_000;
 /** How long after the source ended a meeting the watcher keeps refreshing the record from it (title, end, people). */
 export const REFRESH_FOR_MS = 10 * 60_000;
 const TOOL_TIMEOUT_MS = 120_000;
 
-export { RETRY_AFTER_MS };
+export { RETRY_AFTER_MS, WATCH_INTERVAL_MS };
 
-type AutoRecordSettings = SourceSettings["autoRecord"];
-
-/** The source the watcher follows: the first one in the registry with autoRecord on, else the first one. */
+/** The first source the watcher asks: the first one in the registry with autoRecord on, else the first one. */
 export function watchedSourceId(config: MeetingsConfig): MeetingSourceId {
     return MEETING_SOURCE_IDS.find((id) => config.sources[id].autoRecord.enabled) ?? MEETING_SOURCE_IDS[0];
 }
 
-/** What the watcher reads and does, so a test can replace each part. */
 /** A notification the watcher posts. A click must do something: the body opens `open`, a button runs its command. */
 export interface WatchNote {
     title: string;
@@ -61,17 +66,18 @@ export interface WatchNote {
     actions?: NotificationAction[];
 }
 
+/** What the watcher reads and does, so a test can replace each part. */
 export interface WatchDeps {
     /** Archives local completed media and keeps discovery alive independently of capture. */
     archiveAudio: () => Promise<boolean>;
-    /** The source the watcher follows (`watchedSourceId`), with the label its notifications use. */
-    source: () => Promise<{ id: MeetingSourceId; label: string }>;
-    /** That source's `sources.<id>.autoRecord`. */
-    settings: () => Promise<AutoRecordSettings>;
-    liveRecording: () => Promise<LiveRecording | null>;
+    /** The sources with autoRecord on, in the order of the registry. None: the autostart is off. */
+    sources: () => Promise<WatchedSource[]>;
+    liveRecording: (id: MeetingSourceId) => Promise<LiveRecording | null>;
     recorder: () => ReturnType<typeof readRecorderState>;
     /** The `recording` block of a meeting record. */
     recording: (meetingId: string) => RecordingBlock | undefined;
+    /** Links a provider's meeting to the recording that another source started. */
+    link: (meetingId: string, sourceRef: string) => Promise<unknown>;
     /** Links the source's meeting again, so its final title, end and people reach the record. */
     refresh: (meetingId: string, sourceRef: string) => Promise<MeetingRecord>;
     run: (args: string[]) => Promise<{ success: boolean; exitCode: number | null; stderr: string }>;
@@ -95,29 +101,35 @@ export interface WatchDeps {
 }
 
 function defaultDeps(store: MeetingStore): WatchDeps {
-    let watched: Promise<{ id: MeetingSourceId; settings: AutoRecordSettings; wantsMicrophone: boolean }> | undefined;
-    // One config read per look: every part of this look follows the same source.
-    const current = () =>
-        (watched ??= new MeetingsConfigStore().read().then((config) => {
-            const id = watchedSourceId(config);
-            const capture = config.global.capture;
-            return {
-                id,
-                settings: config.sources[id].autoRecord,
-                wantsMicrophone: capture.backend === "native" && capture.recorders.native.audio.sources.includes("mic"),
-            };
-        }));
+    let config: Promise<MeetingsConfig> | undefined;
+    // One config read per look: every part of this look follows the same sources.
+    const current = () => (config ??= new MeetingsConfigStore().read());
 
     return {
-        source: async () => {
-            const { id } = await current();
-            return { id, label: (await meetingSource(id)).label };
+        sources: async () => {
+            const { sources } = await current();
+            return Promise.all(
+                MEETING_SOURCE_IDS.filter((id) => sources[id].autoRecord.enabled).map(async (id) => ({
+                    id,
+                    label: (await meetingSource(id, store)).label,
+                    settings: sources[id].autoRecord,
+                }))
+            );
         },
         archiveAudio: () => archiveAvailableSourceAudio(store),
-        settings: async () => (await current()).settings,
-        liveRecording: async () => (await meetingSource((await current()).id)).liveRecording(),
+        liveRecording: async (id) => (await meetingSource(id, store)).liveRecording(),
         recorder: () => readRecorderState(store),
         recording: (meetingId) => store.read(meetingId)?.recording,
+        link: (meetingId, sourceRef) =>
+            linkSource({
+                store,
+                config: new MeetingsConfigStore(),
+                sourceRef,
+                meetingRef: meetingId,
+                command: "watch link",
+                createdBy: "autostart",
+                quiet: true,
+            }),
         refresh: async (meetingId, sourceRef) => {
             const result = await linkSource({
                 store,
@@ -149,7 +161,10 @@ function defaultDeps(store: MeetingStore): WatchDeps {
         grants: readLivePermissions,
         grantCard: showRecordingGrantCard,
         logStart: (fields) => log.info(fields, "live grants at recording start"),
-        wantsMicrophone: async () => (await current()).wantsMicrophone,
+        wantsMicrophone: async () => {
+            const { capture } = (await current()).global;
+            return capture.backend === "native" && capture.recorders.native.audio.sources.includes("mic");
+        },
         notify: async (note) => {
             try {
                 return (await sendNotification({ ...note, group: "meetings" })).confirmed;
@@ -169,14 +184,23 @@ function delivery(deps: WatchDeps) {
     };
 }
 
-async function startFromWatch(
-    store: MeetingStore,
-    deps: WatchDeps,
-    mode: "--meeting" | "--source",
-    ref: string,
-    title: string,
-    now: number
-) {
+/** What a start records: a meeting that exists, a provider's meeting, or a new one that the calendar names. */
+type StartTarget = { meeting: string } | { source: string } | { call: string };
+
+async function startFromWatch(options: {
+    store: MeetingStore;
+    deps: WatchDeps;
+    target: StartTarget;
+    title: string;
+    now: number;
+}) {
+    const { store, deps, target, title, now } = options;
+    const [ref, args] =
+        "meeting" in target
+            ? [target.meeting, ["--meeting", target.meeting]]
+            : "source" in target
+              ? [target.source, ["--source", target.source]]
+              : [target.call, []];
     const { live, error } = deps.grants();
     deps.logStart({
         meeting: ref,
@@ -187,7 +211,7 @@ async function startFromWatch(
         error,
     });
     const result = await deps
-        .run(["meetings", "record", "start", mode, ref, "--yes", "--from-watcher"])
+        .run(["meetings", "record", "start", ...args, "--yes", "--from-watcher"])
         .catch((err: unknown) => ({
             success: false,
             exitCode: null,
@@ -204,12 +228,18 @@ async function startFromWatch(
         : result.stderr.trim().split("\n").filter(Boolean).at(-1) ||
           `Recording start exited ${result.exitCode ?? "without a status"}.`;
     if (problem) {
-        const record = mode === "--meeting" ? store.read(ref) : undefined;
+        const record = "meeting" in target ? store.read(ref) : undefined;
         const source = record && sourceRefOf(record);
         const key = source ? `${source.sourceId}:${source.sourceMeetingId}` : ref;
         await deliverStartFailures(
             store,
-            { key, meeting: record?.title || title, problem, partial: result.success },
+            {
+                key,
+                meeting: record?.title || title,
+                problem,
+                partial: result.success,
+                ...("call" in target ? { startArgs: [] } : {}),
+            },
             delivery(deps),
             now
         ).catch((err: unknown) =>
@@ -232,10 +262,6 @@ export function hasRecordingToWatch(store: MeetingStore): boolean {
 
 export type WatchResult = "disabled" | "idle" | "started" | "stopped" | "recording" | "busy" | "failed";
 
-function isFresh(live: LiveRecording, withinSec: number, now: number): boolean {
-    return now - Date.parse(live.liveChangedAt) <= withinSec * 1000;
-}
-
 /** Resume only a recently active recorder; a reboot hours later must not restart an old recording. */
 export const RESUME_WITHIN_MS = 10 * 60_000;
 /** The least time between two starts of one interrupted recording, so a start that dies at once does not loop. */
@@ -251,11 +277,11 @@ const resumeTries = new Map<string, number>();
 async function resumeInterrupted(options: {
     store: MeetingStore;
     deps: WatchDeps;
-    live: LiveRecording | null;
-    autoRecordEnabled: boolean;
+    /** Whether the meeting of the auto recording still runs. */
+    meetingRuns: boolean;
     now: number;
 }): Promise<WatchResult | undefined> {
-    const { store, deps, live, autoRecordEnabled, now } = options;
+    const { store, deps, meetingRuns, now } = options;
     const { running, state } = deps.recorder();
 
     if (running || !state) {
@@ -271,7 +297,7 @@ async function resumeInterrupted(options: {
     const auto = readAuto(store);
     const ownAuto = auto?.meetingId === state.meetingId && auto.recorderStartedAt === state.startedAt;
     const lastActivity = deps.lastActivityAt(state.meetingId) ?? Date.parse(state.startedAt);
-    const endedMeeting = ownAuto && (!autoRecordEnabled || live?.sourceMeetingId !== auto.sourceMeetingId);
+    const endedMeeting = ownAuto && !meetingRuns;
 
     if (endedMeeting || now - lastActivity > RESUME_WITHIN_MS) {
         await deps.endInterrupted(state.meetingId, new Date(lastActivity).toISOString());
@@ -284,7 +310,8 @@ async function resumeInterrupted(options: {
     }
 
     resumeTries.set(state.meetingId, now);
-    const result = await startFromWatch(store, deps, "--meeting", state.meetingId, live?.title || state.meetingId, now);
+    const target = { meeting: state.meetingId };
+    const result = await startFromWatch({ store, deps, target, title: state.meetingId, now });
     log.info({ meeting: state.meetingId, exitCode: result.exitCode }, "interrupted recording started again");
     const restarted = result.success ? deps.recorder().state : undefined;
 
@@ -319,7 +346,8 @@ async function retryFailed(options: {
         return "idle";
     }
 
-    const result = await startFromWatch(store, deps, "--meeting", auto.meetingId, auto.meetingId, now);
+    const target = { meeting: auto.meetingId };
+    const result = await startFromWatch({ store, deps, target, title: auto.meetingId, now });
     log.info({ meeting: auto.meetingId, exitCode: result.exitCode }, "failed recording started again");
     const restarted = result.success ? deps.recorder().state : undefined;
     writeAuto(store, {
@@ -338,7 +366,6 @@ async function retryFailed(options: {
 async function refreshEnded(options: {
     store: MeetingStore;
     deps: WatchDeps;
-    sourceId: MeetingSourceId;
     auto: AutoRecording;
     now: number;
 }): Promise<boolean> {
@@ -349,7 +376,7 @@ async function refreshEnded(options: {
     }
 
     const record = await deps
-        .refresh(auto.meetingId, `${options.sourceId}:${auto.sourceMeetingId}`)
+        .refresh(auto.meetingId, `${meetingsOf(auto)[0].sourceId}:${auto.sourceMeetingId}`)
         .catch((err: unknown) => {
             log.warn({ err, meeting: auto.meetingId }, "refresh from the source failed");
             return undefined;
@@ -370,15 +397,47 @@ async function refreshEnded(options: {
     return false;
 }
 
+/**
+ * The meeting of an auto recording ended. The provider it is linked to gives its final facts for a while. A source whose
+ * files are in the meeting folder has none to give, and its next call can have the same id, so nothing is kept of it.
+ */
+async function endAuto(options: {
+    store: MeetingStore;
+    deps: WatchDeps;
+    auto: AutoRecording;
+    now: number;
+}): Promise<void> {
+    const { store, deps, now } = options;
+    const { also: _also, unseenSince: _unseenSince, ...auto } = options.auto;
+    const provider = meetingsOf(options.auto).find((one) => !inRecordFolder(one.sourceId) && one.linked !== false);
+
+    if (!provider || !auto.meetingId) {
+        clearAuto(store);
+        return;
+    }
+
+    const pending = {
+        ...auto,
+        sourceId: provider.sourceId,
+        sourceMeetingId: provider.sourceMeetingId,
+        refreshUntil: new Date(now + REFRESH_FOR_MS).toISOString(),
+    };
+    writeAuto(store, pending);
+    await refreshEnded({ store, deps, auto: pending, now });
+}
+
 /** Missing linked source media needs the watcher even when automatic screen capture is off. No provider I/O. */
 export function hasSourceAudioToWatch(store: MeetingStore): boolean {
-    return store.list().some((record) => sourceRefOf(record) !== undefined && !preservedSourceAudio(record));
+    return store.list().some((record) => {
+        const owner = sourceRefOf(record);
+        return owner !== undefined && !inRecordFolder(owner.sourceId) && !preservedSourceAudio(record);
+    });
 }
 
 /** Discover only local files. Missing historical files never trigger evidence parsing or warning spam. */
 export async function archiveAvailableSourceAudio(store: MeetingStore): Promise<boolean> {
     const config = await new MeetingsConfigStore().read();
-    const enabled = MEETING_SOURCE_IDS.filter((id) => config.sources[id].preserveAudio);
+    const enabled = MEETING_SOURCE_IDS.filter((id) => preservesSourceAudio(config, id));
     for (const id of enabled) {
         try {
             const source = await localSourceAudio(id);
@@ -449,9 +508,45 @@ async function archiveWithinBudget(
     }
 }
 
+/** Says once per pause that the meeting goes on while the screen is not recorded. */
+async function remindOfPause(options: {
+    store: MeetingStore;
+    deps: WatchDeps;
+    sources: readonly WatchedSource[];
+    auto: AutoRecording;
+    paused: boolean;
+    now: number;
+}): Promise<void> {
+    const { store, deps, sources, auto, paused, now } = options;
+    const [{ sourceId }] = meetingsOf(auto);
+    const source = sources.find((one) => one.id === sourceId);
+
+    if (!auto.meetingId || !paused || !source?.settings.notify) {
+        return;
+    }
+
+    const after = source.settings.pauseReminderSec ?? 120;
+    const pause = screenPauses(deps.recording(auto.meetingId), now).at(-1);
+
+    if (after <= 0 || !pause?.active || pause.seconds < after || auto.pauseNotifiedFor === pause.from) {
+        return;
+    }
+
+    const goesOn = inRecordFolder(source.id) ? "The call still runs." : `${source.label} is still recording.`;
+    const posted = await deps.notify({
+        title: "Screen recording is still paused",
+        message: `${pause.summary} ${goesOn} No new screenshots are being captured.`,
+        open: store.folder(auto.meetingId),
+    });
+
+    if (posted) {
+        writeAuto(store, { ...auto, pauseNotifiedFor: pause.from });
+    }
+}
+
 /**
- * One look: the watched source records and nothing else is recording, so start (and post a notification); the meeting of the
- * recording the watcher started has ended, so stop it. Silence never stops it: a listener who stays quiet is still in the
+ * One look: a followed source sees a meeting and nothing else is recording, so start (and post a notification); the
+ * meeting of the recording the watcher started has ended for every source that saw it, so stop it. Silence never stops it: a listener who stays quiet is still in the
  * meeting. A recording a person started is never stopped here.
  */
 
@@ -461,11 +556,12 @@ export async function watchOnce(
 ): Promise<WatchResult> {
     const deps: WatchDeps = { ...defaultDeps(store), ...options.deps };
     const now = options.now ?? Date.now();
-    const settings = await deps.settings();
+    const sources = await deps.sources();
+    const enabled = sources.length > 0;
     await checkRecordingGrants(store, {
-        enabled: settings.enabled,
-        cardEnabled: settings.permissionCard,
-        needsMic: settings.enabled && (await deps.wantsMicrophone()),
+        enabled,
+        cardEnabled: sources.some(({ settings }) => settings.permissionCard),
+        needsMic: enabled && (await deps.wantsMicrophone()),
         now,
         read: deps.grants,
         show: deps.grantCard,
@@ -479,7 +575,7 @@ export async function watchOnce(
         options.archiveBudgetMs ?? ARCHIVE_BUDGET_MS
     );
 
-    if (!settings.enabled) {
+    if (!enabled) {
         const recorder = deps.recorder();
         const auto = readAuto(store);
 
@@ -508,16 +604,15 @@ export async function watchOnce(
             clearAuto(store);
         }
 
-        const resumed = await resumeInterrupted({ store, deps, live: null, autoRecordEnabled: false, now });
+        const resumed = await resumeInterrupted({ store, deps, meetingRuns: false, now });
         return resumed ?? (audioPending ? "idle" : "disabled");
     }
 
-    const source = await deps.source();
     const pendingRefreshes = readPendingRefreshes(store);
     const remaining: AutoRecording[] = [];
 
     for (const pending of pendingRefreshes) {
-        const done = await refreshEnded({ store, deps, sourceId: pending.sourceId ?? source.id, auto: pending, now });
+        const done = await refreshEnded({ store, deps, auto: pending, now });
 
         if (!done) {
             remaining.push(pending);
@@ -528,13 +623,33 @@ export async function watchOnce(
         writePendingRefreshes(store, remaining);
     }
 
-    const live = await deps.liveRecording();
+    const looked = await lookAtSources(sources, deps.liveRecording);
     const recorder = deps.recorder();
     let auto = readAuto(store);
-    log.debug({ live, running: recorder.running, auto }, "watch tick");
+    const { looks, unseenSince } = settledLooks(looked, auto, now);
+
+    if (auto && auto.unseenSince !== unseenSince) {
+        auto = { ...auto, unseenSince };
+        writeAuto(store, auto);
+    }
+
+    const meetingRuns = auto !== undefined && stillRuns(auto, looks);
+    const fresh = freshMeetings(sources, looks, now);
+    log.debug({ looks: Object.fromEntries(looks), running: recorder.running, auto, meetingRuns }, "watch tick");
+
+    /** Saves what the other sources see of the same meeting. */
+    const noteSources = async (own: AutoRecording): Promise<AutoRecording> => {
+        const noted = await withOtherSources({ auto: own, fresh, link: deps.link });
+
+        if (noted !== own) {
+            writeAuto(store, noted);
+        }
+
+        return noted;
+    };
 
     if (!recorder.running) {
-        const resumed = await resumeInterrupted({ store, deps, live, autoRecordEnabled: true, now });
+        const resumed = await resumeInterrupted({ store, deps, meetingRuns, now });
 
         if (resumed) {
             return resumed;
@@ -542,13 +657,13 @@ export async function watchOnce(
     }
 
     if (!recorder.running && auto?.refreshUntil) {
-        await refreshEnded({ store, deps, sourceId: source.id, auto, now });
+        await refreshEnded({ store, deps, auto, now });
         auto = readAuto(store);
     }
 
     if (recorder.running) {
         if (
-            !auto ||
+            !auto?.meetingId ||
             auto.recorderStartedAt === undefined ||
             recorder.state?.meetingId !== auto.meetingId ||
             recorder.state?.startedAt !== auto.recorderStartedAt
@@ -556,31 +671,9 @@ export async function watchOnce(
             return "busy";
         }
 
-        const ended = !live || live.sourceMeetingId !== auto.sourceMeetingId;
-
-        if (!ended) {
-            if (
-                auto.meetingId &&
-                recorder.state?.paused &&
-                settings.notify &&
-                (auto.sourceId ?? source.id) === source.id
-            ) {
-                const after = settings.pauseReminderSec ?? 120;
-                const pause = screenPauses(deps.recording(auto.meetingId), now).at(-1);
-                if (
-                    after > 0 &&
-                    pause?.active &&
-                    pause.seconds >= after &&
-                    auto.pauseNotifiedFor !== pause.from &&
-                    (await deps.notify({
-                        title: "Screen recording is still paused",
-                        message: `${pause.summary} ${source.label} is still recording. No new screenshots are being captured.`,
-                        open: store.folder(auto.meetingId),
-                    }))
-                ) {
-                    writeAuto(store, { ...auto, pauseNotifiedFor: pause.from });
-                }
-            }
+        if (meetingRuns) {
+            auto = await noteSources(auto);
+            await remindOfPause({ store, deps, sources, auto, paused: recorder.state.paused === true, now });
             return "recording";
         }
 
@@ -589,9 +682,9 @@ export async function watchOnce(
             "record",
             "stop",
             "--meeting",
-            auto.meetingId!,
+            auto.meetingId,
             "--started-at",
-            auto.recorderStartedAt!,
+            auto.recorderStartedAt,
         ]);
         log.info({ meeting: auto.meetingId, exitCode: result.exitCode }, "auto recording stopped: its meeting ended");
 
@@ -600,56 +693,78 @@ export async function watchOnce(
             return "failed";
         }
 
-        // The meeting ended: its record is refreshed from the source for a while, so the ended meeting's text lands.
-        if (auto.meetingId) {
-            const pending = {
-                ...auto,
-                sourceId: source.id,
-                refreshUntil: new Date(now + REFRESH_FOR_MS).toISOString(),
-            };
-            writeAuto(store, pending);
-            await refreshEnded({ store, deps, sourceId: source.id, auto: pending, now });
-        } else {
-            clearAuto(store);
-        }
-
+        await endAuto({ store, deps, auto, now });
         return "stopped";
     }
 
-    if (auto?.meetingId && !auto.refreshUntil && live?.sourceMeetingId !== auto.sourceMeetingId) {
-        const pending = { ...auto, sourceId: source.id, refreshUntil: new Date(now + REFRESH_FOR_MS).toISOString() };
-        writeAuto(store, pending);
-        await refreshEnded({ store, deps, sourceId: source.id, auto: pending, now });
+    const same = (one: (typeof fresh)[number]) =>
+        auto !== undefined &&
+        meetingsOf(auto).some(
+            (seen) => seen.sourceId === one.source.id && seen.sourceMeetingId === one.live.sourceMeetingId
+        );
+
+    if (auto && !auto.refreshUntil) {
+        if (meetingRuns) {
+            // The recording ended before its meeting did, or never started.
+            const seenNow = fresh.some(same);
+            auto = await noteSources(auto);
+            return seenNow && auto.meetingId
+                ? await retryFailed({ store, deps, auto: { ...auto, meetingId: auto.meetingId }, now })
+                : "idle";
+        }
+
+        await endAuto({ store, deps, auto, now });
+        auto = readAuto(store);
     }
 
-    if (!live || !isFresh(live, settings.liveWithinSec, now)) {
+    const next = fresh[0];
+
+    if (!next) {
         return "idle";
     }
 
-    if (auto?.sourceMeetingId === live.sourceMeetingId) {
-        return auto.meetingId
-            ? await retryFailed({ store, deps, auto: { ...auto, meetingId: auto.meetingId }, now })
-            : "idle";
+    if (auto?.meetingId && same(next)) {
+        return await retryFailed({ store, deps, auto: { ...auto, meetingId: auto.meetingId }, now });
     }
 
-    const title = live.title.trim() || `${source.label} meeting since ${localTime(live.startedAt).slice(11)}`;
-    const result = await startFromWatch(store, deps, "--source", `${source.id}:${live.sourceMeetingId}`, title, now);
+    const { live, source } = next;
+    const { settings } = source;
+    const since = localTime(live.startedAt).slice(11);
+    const ownCall = inRecordFolder(source.id);
+    const sourceRef = `${source.id}:${live.sourceMeetingId}`;
+    let title = live.title.trim() || (ownCall ? `Call since ${since}` : `${source.label} meeting since ${since}`);
+    const result = await startFromWatch({
+        store,
+        deps,
+        // The files of such a source are the recording itself, so there is nothing to link. Its next call can have the
+        // same id, so an alert of this start is named by its time too.
+        target: ownCall ? { call: `${sourceRef}@${live.startedAt}` } : { source: sourceRef },
+        title,
+        now,
+    });
     log.info({ live, exitCode: result.exitCode, stderr: result.stderr.slice(-400) }, "auto recording start");
+    const seen = { sourceId: source.id, sourceMeetingId: live.sourceMeetingId, startedAt: new Date(now).toISOString() };
 
     if (!result.success) {
         // Remember the meeting, so a missing grant does not retry and notify every 15 s.
-        writeAuto(store, { sourceMeetingId: live.sourceMeetingId, startedAt: new Date(now).toISOString() });
+        writeAuto(store, seen);
+        await noteSources(seen);
         return "failed";
     }
 
     const startedRecorder = deps.recorder().state;
     const meetingId = startedRecorder?.meetingId;
-    writeAuto(store, {
-        sourceMeetingId: live.sourceMeetingId,
+    const started = {
+        ...seen,
         ...(meetingId ? { meetingId } : {}),
         ...(startedRecorder ? { recorderStartedAt: startedRecorder.startedAt } : {}),
-        startedAt: new Date(now).toISOString(),
-    });
+    };
+    writeAuto(store, started);
+    await noteSources(started);
+
+    if (ownCall && meetingId) {
+        title = store.read(meetingId)?.title || title;
+    }
 
     if (settings.notify && !result.partial) {
         await deps.notify({

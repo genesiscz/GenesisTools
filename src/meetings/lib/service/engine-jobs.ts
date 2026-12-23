@@ -8,7 +8,7 @@ import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { liveRecordingsDir } from "@genesiscz/utils/screen-recorder/live";
 import { ANSWER_LOG_FILE, roundRunning } from "../answer-log";
-import { type ExecuteGuess, executeGuess } from "../engine-jobs/execute";
+import { type ExecuteGuess, type ExecuteVoicePlan, executeGuess, executeVoicePlan } from "../engine-jobs/execute";
 import type { GuessEvent } from "../engine-jobs/guess";
 import {
     ENGINE_STEP_ORDER,
@@ -18,11 +18,14 @@ import {
     type EngineJobTrigger,
     type EngineWaitCode,
     isActive,
+    KEPT_VOICES_TRIGGERS,
     quietMs,
+    WAITS_OF_ALL,
 } from "../engine-jobs/job";
-import { type EngineJobFacts, jobReadiness } from "../engine-jobs/readiness";
+import { type EngineJobFacts, jobReadiness, roundReady } from "../engine-jobs/readiness";
 import { endAnswerWait, requestEngineJob } from "../engine-jobs/request";
 import { type EngineJobStore, type JobChange, WRITERS_FOLDER } from "../engine-jobs/store";
+import { roundQuietMs, type VoiceRound, VoiceRounds } from "../engine-jobs/voice-round";
 import { errorText } from "../shared";
 
 const { log } = logger.scoped("meetings-engine-jobs");
@@ -44,9 +47,10 @@ export interface MeetingEngineJobsOptions {
     /** Shared with voice learning, so the two never do heavy work at the same time. */
     lane: SerialLane;
     notify: (job: EngineJob) => void;
-    /** Whether a Meetings window is open, so an automatic run leaves the open questions alone. */
-    windowOpen?: () => boolean;
     execute?: ExecuteGuess;
+    /** The changes of voice samples that the other meetings have not heard of yet. */
+    rounds?: VoiceRounds;
+    plan?: ExecuteVoicePlan;
     now?: () => Date;
     /** False: no timer and no folder watch; a test calls `wake` itself. */
     watch?: false | { subscribe?: WatcherOptions["subscribe"] };
@@ -72,6 +76,11 @@ interface Run {
  */
 export class MeetingEngineJobs {
     private run?: Run;
+    /** The look for meetings that changed voices reach. It takes seconds and holds the lane like a run. */
+    private planning?: AbortController;
+    /** The last change of the round it looked at, so a round that cannot be closed is not looked at in a circle. */
+    private lookedAt?: string;
+    private readonly rounds: VoiceRounds;
     private looking?: Promise<void>;
     private again = false;
     private timer?: ReturnType<typeof setTimeout>;
@@ -82,11 +91,13 @@ export class MeetingEngineJobs {
     private readonly told = new Map<string, string>();
     private readonly subscriptions: WatcherSubscription[] = [];
 
-    constructor(private readonly options: MeetingEngineJobsOptions) {}
+    constructor(private readonly options: MeetingEngineJobsOptions) {
+        this.rounds = options.rounds ?? new VoiceRounds();
+    }
 
     /** A run is going on: the service must not exit, not even for changed code. */
     get busy(): boolean {
-        return this.run !== undefined;
+        return this.run !== undefined || this.planning !== undefined;
     }
 
     /** Whether the service stays for these jobs. A job that waits for hours does not keep it (see ADR 0087). */
@@ -113,6 +124,7 @@ export class MeetingEngineJobs {
         this.closed = true;
         clearTimeout(this.timer);
         this.run?.controller.abort(new Error("The meetings service stopped."));
+        this.planning?.abort(new Error("The meetings service stopped."));
 
         for (const subscription of this.subscriptions) {
             void subscription.unsubscribe();
@@ -138,7 +150,7 @@ export class MeetingEngineJobs {
 
     /** Every active run and look has ended; for a test and for a stop that waits. */
     async settled(): Promise<void> {
-        while (this.looking || this.run) {
+        while (this.looking || this.busy) {
             await (this.looking ?? this.options.lane.idle());
         }
     }
@@ -164,16 +176,38 @@ export class MeetingEngineJobs {
         clearTimeout(this.timer);
         const { jobs, facts, store } = this.options;
         const active = jobs.list({ active: true }).reverse();
+        const round = this.rounds.open();
         await this.checkRun();
-        const waiting = active.filter((job) => job.id !== this.run?.id && job.state !== "running");
+        const { others = [], voices = [] } = Object.groupBy(
+            active.filter((job) => job.id !== this.run?.id && job.state !== "running"),
+            (job) => (job.trigger === "voices" ? "voices" : "others")
+        );
+        // Every other job goes first, whoever came first: nobody waits for a run in a meeting that nobody opened.
+        const waiting = [...others, ...voices];
         const askedAt = (job: EngineJob) => Date.parse(job.quietUntil ?? job.queuedAt);
-        this.holdUntil = Math.max(0, ...waiting.map((job) => askedAt(job) + HOLD_WAITING_MS));
+        this.holdUntil = Math.max(
+            0,
+            ...waiting.map((job) => askedAt(job) + HOLD_WAITING_MS),
+            ...(round ? [Date.parse(round.last) + HOLD_WAITING_MS] : [])
+        );
 
-        if (waiting.length > 0) {
+        if (waiting.length > 0 || round) {
             const config = await this.options.config();
 
-            for (const job of waiting) {
-                const ready = await jobReadiness({ job, store, config, facts, now: this.now() });
+            // Seventy meetings started at once are one queue behind the others: the first job that can go on has the turn,
+            // and the ones after it are not looked at. The runs for a changed voice come after it, because a full run of
+            // the queue uses the new voice anyway.
+            const batch = others.filter((job) => job.onPower);
+            let allWait = false;
+
+            for (const job of [...others.filter((job) => !job.onPower), ...batch, ...voices]) {
+                if (job.onPower && (allWait || this.run || this.options.lane.busy)) {
+                    await this.waits(job, "other-job");
+                    continue;
+                }
+
+                const now = this.now();
+                const ready = await jobReadiness({ job, store, config, facts, now, voicesChanging: !!round });
 
                 if (this.closed) {
                     return;
@@ -182,24 +216,92 @@ export class MeetingEngineJobs {
                 if (ready.kind === "cancel") {
                     this.tell(await jobs.cancel(job.id, ready.text));
                 } else if (ready.kind === "wait") {
+                    allWait ||= job.onPower === true && WAITS_OF_ALL.has(ready.code);
                     await this.waits(job, ready.code);
-                } else if (this.run || this.options.lane.busy || jobs.heldOff(job.meeting)) {
+                } else if (jobs.heldOff(job.meeting)) {
+                    await this.waits(job, "other-job");
+                } else if (this.run || this.options.lane.busy) {
+                    this.yieldTo(job);
                     await this.waits(job, "other-job");
                 } else {
                     this.begin(job);
                 }
             }
+
+            if (
+                round &&
+                round.last !== this.lookedAt &&
+                !this.busy &&
+                !this.options.lane.busy &&
+                (await roundReady({ round, config, facts, now: this.now() })) &&
+                !this.closed
+            ) {
+                this.planRound(round);
+            }
         }
 
         if (this.run) {
             this.arm(LOOK_RUNNING_MS);
-        } else if (waiting.length > 0) {
+        } else if (waiting.length > 0 || round) {
             const now = this.now();
-            const quiet = waiting.map((job) => quietMs(job, now)).filter((ms) => ms > 0);
-            this.arm(Math.min(LOOK_WAITING_MS, ...quiet));
+            const quiet = [...waiting.map((job) => quietMs(job, now)), round ? roundQuietMs(round, now) : 0];
+            this.arm(Math.min(LOOK_WAITING_MS, ...quiet.filter((ms) => ms > 0)));
         } else if (this.unwatched) {
             this.arm(LOOK_WAITING_MS);
         }
+    }
+
+    /** A run for a changed voice stops for a job that somebody waits for. It wrote nothing yet. */
+    private yieldTo(job: EngineJob): void {
+        const { run } = this;
+
+        if (run?.trigger === "voices" && job.trigger !== "voices" && !run.controller.signal.aborted) {
+            run.requeue = {
+                code: "other-job",
+                line: "Another meeting goes first, so the engine stopped. It starts again after that.",
+            };
+            run.controller.abort(new Error(run.requeue.line));
+        }
+    }
+
+    /**
+     * The voices were quiet for long enough: asks for a run in each meeting where they change a name (ADR 0123). A look
+     * that fails ends the round and is not repeated. What it missed is still in the next one, because only a look that
+     * worked saves the samples it saw.
+     */
+    private planRound(round: VoiceRound): void {
+        const planning = new AbortController();
+        this.planning = planning;
+        this.lookedAt = round.last;
+        void this.options.lane
+            .run(async () => {
+                try {
+                    const plan = await (this.options.plan ?? executeVoicePlan)({ signal: planning.signal });
+
+                    for (const { meeting, reason } of plan.meetings) {
+                        const { store, jobs } = this.options;
+                        this.tell(
+                            (await requestEngineJob({ store, meeting, trigger: "voices", reason, jobs, launch: false }))
+                                .job
+                        );
+                    }
+
+                    await this.rounds.close(round, plan.usable);
+                } catch (error) {
+                    if (!this.closed) {
+                        log.warn(
+                            { error },
+                            "the meetings of a changed voice were not found; the next round looks again"
+                        );
+                        await this.rounds.close(round);
+                    }
+                }
+            })
+            .catch((error: unknown) => log.warn({ error }, "a round of changed voices could not end"))
+            .finally(() => {
+                this.planning = undefined;
+                void this.wake();
+            });
     }
 
     /** The last Meetings window closed: the waits after answers end, except in a meeting where a round still runs. */
@@ -219,15 +321,15 @@ export class MeetingEngineJobs {
         await this.wake();
     }
 
-    /** Why a run after answers has to start again: a newer answer, or somebody asked for the full run meanwhile. */
+    /** Why a run on the kept voices has to start again: a newer answer, or somebody asked for the full run meanwhile. */
     private overtaken(run: Run): Run["requeue"] {
-        const job = run.trigger === "answers" ? this.options.jobs.read(run.id) : undefined;
+        const job = KEPT_VOICES_TRIGGERS.has(run.trigger) ? this.options.jobs.read(run.id) : undefined;
 
         if (job?.state !== "running") {
             return undefined;
         }
 
-        if (job.trigger !== run.trigger) {
+        if (job.trigger !== run.trigger && job.trigger !== "answers") {
             return { line: "A full run was asked for meanwhile, so the engine starts again." };
         }
 
@@ -311,7 +413,13 @@ export class MeetingEngineJobs {
     private async followAnswers(job: EngineJob, run: Run): Promise<void> {
         const ended = this.options.jobs.read(job.id);
 
-        if (this.closed || run.trigger === "answers" || !ended || isActive(ended) || ended.state === "cancelled") {
+        if (
+            this.closed ||
+            KEPT_VOICES_TRIGGERS.has(run.trigger) ||
+            !ended ||
+            isActive(ended) ||
+            ended.state === "cancelled"
+        ) {
             return;
         }
 
@@ -362,7 +470,6 @@ export class MeetingEngineJobs {
             const result = await (this.options.execute ?? executeGuess)({
                 meeting: job.meeting,
                 trigger: job.trigger,
-                windowOpen: this.options.windowOpen?.() ?? false,
                 signal: run.controller.signal,
                 tell: steps.hear,
             });
@@ -404,7 +511,7 @@ export class MeetingEngineJobs {
     private async putBack(job: EngineJob, { code, line }: NonNullable<Run["requeue"]>): Promise<void> {
         await this.change(job.id, {
             set: {
-                state: "waiting",
+                state: code === "other-job" ? "queued" : "waiting",
                 waitsFor: code && { code, text: ENGINE_WAIT_TEXT[code] },
                 startedAt: undefined,
                 progress: { done: 0, total: ENGINE_STEP_ORDER.length, step: "Not started yet" },
@@ -433,6 +540,15 @@ export class MeetingEngineJobs {
                     save({ set: { progress: { done, total, step } }, line: `Step ${done + 1} of ${total}: ${step}.` });
                 } else if (event.kind === "note") {
                     save({ line: event.text });
+                } else if (event.kind === "words") {
+                    const now = Date.now();
+
+                    if (now - linesAt >= LINES_EVERY_MS || event.done >= event.total) {
+                        linesAt = now;
+                        const minutes = (sec: number) => Math.ceil(sec / 60);
+                        const step = `Writing our own recording down, minute ${minutes(event.done)} of ${minutes(event.total)}`;
+                        save({ set: { progress: { done: 0, total, step } } });
+                    }
                 } else if (event.kind === "lines") {
                     const now = Date.now();
 
@@ -508,8 +624,9 @@ export class MeetingEngineJobs {
                 void this.wake();
             }
         });
+        await watch(this.rounds.dir, () => void this.wake());
         await watch(liveRecordingsDir(), () => {
-            if (this.run || this.options.jobs.list({ active: true }).length > 0) {
+            if (this.busy || this.rounds.open() || this.options.jobs.list({ active: true }).length > 0) {
                 void this.wake();
             }
         });

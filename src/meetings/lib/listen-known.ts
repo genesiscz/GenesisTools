@@ -2,13 +2,14 @@ import { formatLocalDate } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { MeetingItem, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
-import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import type { DecisionAction, JournalEntry } from "./decision-actions";
 import { DecisionJournal } from "./decision-journal";
 import { contradictionOf } from "./engine/review/contradiction";
 import { type DecidedLine, itemLines, personKey } from "./listen-answers";
 import { NONE_OF_THESE, type QuestionItem } from "./questions";
+import { assignmentCovers } from "./speaker-assign";
 
 interface KnownSpeaker {
     name: string;
@@ -226,10 +227,8 @@ export class KnownSpeakerAnswers {
                         }
                         for (const assignment of assignments) {
                             if (
-                                assignment.label === line.speaker &&
                                 line.startSec !== undefined &&
-                                line.startSec >= assignment.fromSec - LINE_AT_TOLERANCE_SEC &&
-                                line.startSec <= assignment.toSec + LINE_AT_TOLERANCE_SEC
+                                assignmentCovers(assignment, { label: line.speaker, atSec: line.startSec, index })
                             ) {
                                 add(lines.keys[index]!, assignment.person);
                             }

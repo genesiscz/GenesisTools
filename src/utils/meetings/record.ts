@@ -4,6 +4,7 @@ import { callerRecordSchema } from "@genesiscz/utils/agent/identity/caller-recor
 import { env } from "@genesiscz/utils/env";
 import { parseJSON, SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { recordedMicrophoneSchema } from "@genesiscz/utils/screen-recorder/microphone";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { formatClock } from "@genesiscz/utils/transcribe/clock";
@@ -308,7 +309,8 @@ export const speakerAssignmentSchema = z.union([
         person: z.string().trim().min(1),
         email: z.string().trim().min(1).optional(),
         several: z.never().optional(),
-        transcriptLine: z.never().optional(),
+        /** The source line index of one line whose neighbour of the same label starts within half a second. */
+        transcriptLine: z.number().int().nonnegative().optional(),
     }),
     /** One line that several people speak, and nobody said who (ADR 0115). `transcriptLine`: its source line index. */
     assignmentBase.extend({
@@ -456,6 +458,16 @@ export type RecordingSpan = z.infer<typeof recordingSpanSchema>;
 export const recordingDisplaySpanSchema = recordingSpanSchema.extend({ displayId: z.number() }).strip();
 export type RecordingDisplaySpan = z.infer<typeof recordingDisplaySpanSchema>;
 
+const quietSpanSchema = z.object({
+    from: isoTime,
+    to: isoTime,
+    /** How far under the usual level the speech was, in dB. */
+    dropDb: z.number(),
+    /** The microphone, by name. */
+    microphone: z.string().optional(),
+});
+export type QuietSpan = z.infer<typeof quietSpanSchema>;
+
 /**
  * The screen recording of a meeting, owned by the recorder. Every key is optional and unknown keys stay, because records
  * written before this schema hold a subset of it (`display`, one index, instead of `displays`).
@@ -487,6 +499,10 @@ export const recordingBlockSchema = z
          */
         ocrWarning: z.string().optional(),
         clock: z.object({ source: z.string(), startedAt: isoTime }).optional(),
+        /** The microphones it recorded from: one row at each start and one for each change, over all its starts. */
+        microphones: z.array(recordedMicrophoneSchema.loose()).optional(),
+        /** Where the speech at the microphone was far under the microphone's own usual level (`capture.quietMicrophone`). */
+        quietSpans: z.array(quietSpanSchema).optional(),
         /** When the failure notice of the current failure episode was posted; cleared by a piece that recorded. */
         failureNotifiedAt: isoTime.optional(),
         /**
@@ -846,6 +862,20 @@ export type MeetingRecord = z.infer<typeof meetingRecordSchema>;
 export function selfMark(record: Pick<MeetingRecord, "recordedBy">): string {
     return record.recordedBy ? " (recorded the call)" : " (you)";
 }
+
+/**
+ * The participants with `self` on the user alone. In a meeting that somebody else recorded the mark is on the person at
+ * that microphone: right for the lines of the meeting, wrong for every question about who the user is.
+ */
+export function participantsForUser(
+    record: Pick<MeetingRecord, "participants" | "recordedBy">
+): Array<{ name: string; self?: true }> {
+    return record.participants.map(({ name, self }) => ({
+        name,
+        ...(self && !record.recordedBy ? { self: true as const } : {}),
+    }));
+}
+
 export type MeetingCalendar = z.infer<typeof calendarSchema>;
 export type MeetingParticipant = z.infer<typeof participantSchema>;
 export type MeetingContext = z.infer<typeof contextSchema>;

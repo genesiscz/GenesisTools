@@ -86,6 +86,22 @@ export function assignNeedsTranscript(action: AssignAction): boolean {
     );
 }
 
+/** Whether an action names a line by its time alone, so two lines can fit where the transcript is at hand. */
+export function assignNamesMoment(action: AssignAction): boolean {
+    return (action.stretches ?? []).some((stretch) => stretch.fromSec === stretch.toSec);
+}
+
+/** Why a time names no single line, with the name that each of the lines has. */
+function severalFit(lines: TranscriptLines, indexes: readonly number[], atSec: number): string {
+    const names = indexes.map((index) => {
+        const { startSec = atSec, speaker, text } = lines.entries[index]!;
+        const words = text.trim().split(/\s+/);
+        const shown = words.length > 5 ? `${words.slice(0, 5).join(" ")}…` : words.join(" ");
+        return `${formatClock(startSec)}#${index} ${speaker} "${shown}"`;
+    });
+    return `${indexes.length} lines start within half a second of ${formatClock(atSec)}, name one of them: ${names.join(", ")}`;
+}
+
 /** The labels with a line that starts inside the stretch (the line tolerance at both ends). */
 function labelsIn(transcript: readonly TranscriptEntry[], fromSec: number, toSec: number, label?: string): string[] {
     const labels = transcript.flatMap((line) =>
@@ -116,6 +132,25 @@ export function assignmentsOf(
         if (!assigned.some((known) => sameStretch(known, one))) {
             assigned.push(one);
         }
+    };
+    const lines = transcript ? new TranscriptLines([...transcript]) : undefined;
+    // One line. A neighbour of the same label within the tolerance would take the name too, so then the entry keeps the
+    // address of the line that was meant.
+    const addLine = (label: string, index: number, startSec: number) => {
+        if (person === undefined) {
+            push({ label, fromSec: startSec, toSec: startSec, several: true, transcriptLine: index });
+            return;
+        }
+
+        const crowded = lines?.at(startSec, (entry) => entry.speaker === label).kind === "ambiguous";
+        push({
+            label,
+            fromSec: startSec,
+            toSec: startSec,
+            person,
+            ...email,
+            ...(crowded ? { transcriptLine: index } : {}),
+        });
     };
     const add = (label: string, fromSec: number, toSec: number) => {
         if (person !== undefined) {
@@ -161,11 +196,26 @@ export function assignmentsOf(
         }
 
         for (const label of labels) {
-            add(label, stretch.fromSec, stretch.toSec);
+            const moment = person !== undefined && stretch.fromSec === stretch.toSec;
+            const fits = moment ? lines?.at(stretch.fromSec, (entry) => entry.speaker === label) : undefined;
+            if (fits?.kind !== "ambiguous") {
+                add(label, stretch.fromSec, stretch.toSec);
+                continue;
+            }
+
+            // A caller that read the line gives its own start, so an exact start says which one it means.
+            const [exact, more] = fits.indexes.filter((index) => lines?.entries[index]?.startSec === stretch.fromSec);
+            if (exact !== undefined && more === undefined) {
+                addLine(label, exact, stretch.fromSec);
+            } else {
+                skipped.push({
+                    id: where,
+                    reason: severalFit(lines!, fits.indexes, stretch.fromSec),
+                    needs: "nothing",
+                });
+            }
         }
     }
-
-    const lines = transcript ? new TranscriptLines([...transcript]) : undefined;
 
     for (const point of action.lines ?? []) {
         const found = lines?.resolve(point);
@@ -174,17 +224,14 @@ export function assignmentsOf(
         if (!line || line.startSec === undefined) {
             const reason =
                 found?.kind === "ambiguous"
-                    ? `${found.indexes.length} lines start at ${formatClock(point.atSec)}`
+                    ? severalFit(lines!, found.indexes, point.atSec)
                     : `no line starts at ${formatClock(point.atSec)}`;
             skipped.push({ id: `line ${formatClock(point.atSec)}`, reason, needs: "nothing" });
             continue;
         }
 
-        if (person === undefined && found?.kind === "found") {
-            const at = line.startSec;
-            push({ label: line.speaker, fromSec: at, toSec: at, several: true, transcriptLine: found.index });
-        } else {
-            add(line.speaker, line.startSec, line.startSec);
+        if (found?.kind === "found") {
+            addLine(line.speaker, found.index, line.startSec);
         }
     }
 
@@ -222,7 +269,12 @@ export function putAssignments(
         const index = next.findIndex((known) => sameStretch(known, one));
         const known = index >= 0 ? next[index] : undefined;
 
-        if (known && known.person === one.person && known.email === one.email) {
+        if (
+            known &&
+            known.person === one.person &&
+            known.email === one.email &&
+            known.transcriptLine === one.transcriptLine
+        ) {
             // The latest act wins in the transcript (`at`): a later assignment that gave part of this stretch to
             // someone else is undone by giving the stretch again, so the entry becomes the latest act once more.
             if (overriddenSince(next, known) || adopts?.(known)) {
@@ -283,6 +335,9 @@ export function overriddenSince(assignments: readonly SpeakerAssignment[], known
             other.label === known.label &&
             other.at > known.at &&
             (other.person !== known.person || other.email !== known.email) &&
+            (other.transcriptLine === undefined ||
+                known.transcriptLine === undefined ||
+                other.transcriptLine === known.transcriptLine) &&
             other.fromSec - LINE_AT_TOLERANCE_SEC <= known.toSec + LINE_AT_TOLERANCE_SEC &&
             known.fromSec - LINE_AT_TOLERANCE_SEC <= other.toSec + LINE_AT_TOLERANCE_SEC
     );
@@ -464,23 +519,17 @@ export function assignmentReach(options: {
     assigned: readonly SpeakerAssignment[];
 }): AssignReachStretch[] {
     const { record, transcript, assigned } = options;
-    const covered = (line: TranscriptEntry) =>
-        assigned.some(
-            (one) =>
-                one.label === line.speaker &&
-                line.startSec !== undefined &&
-                line.startSec >= one.fromSec - LINE_AT_TOLERANCE_SEC &&
-                line.startSec <= one.toSec + LINE_AT_TOLERANCE_SEC
-        );
+    const covered = ({ speaker: label, startSec: atSec }: TranscriptEntry, index: number) =>
+        atSec !== undefined && assigned.some((one) => assignmentCovers(one, { label, atSec, index }));
     const linesOf = (label: string, fromSec: number, toSec: number) =>
         transcript.filter(
-            (line) =>
+            (line, index) =>
                 line.speaker === label &&
                 line.text.trim() &&
                 line.startSec !== undefined &&
                 line.startSec >= fromSec &&
                 line.startSec <= toSec &&
-                !covered(line)
+                !covered(line, index)
         ).length;
     const reach: AssignReachStretch[] = [];
     const offer = (stretch: AssignReachStretch, person: string) => {
