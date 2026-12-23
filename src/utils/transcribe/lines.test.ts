@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyCorrections } from "./apply";
+import { lineEvidence, spokenSpan, withSpokenParts } from "./evidence";
 import { heardIn, LINE_AT_TOLERANCE_SEC, TranscriptLines } from "./lines";
 import type { TranscriptEntry } from "./types";
 
@@ -181,5 +182,70 @@ describe("a line that says where it ends", () => {
         const lines = new TranscriptLines(entries);
         expect(lines.end(0)).toBe(155);
         expect(lines.end(1)).toBe(659.273);
+    });
+});
+
+describe("a line before a long pause", () => {
+    const entries = [
+        line("Alice Example", 10, "Ada to pošle."),
+        line("Bob Example", 40, "Dobře, díky."),
+        line("Alice Example", 42, "Konec."),
+    ];
+    const segments = [
+        { startSec: 9.7, endSec: 10.1 },
+        { startSec: 10.4, endSec: 11 },
+        { startSec: 11.2, endSec: 12.5 },
+        { startSec: 40.3, endSec: 42.1 },
+    ];
+
+    test("is spoken where its source heard words, not until the next line starts", () => {
+        // The first segment only reaches 0.1 s into the line: it is the end of the line before.
+        expect(spokenSpan(segments, { fromSec: 10, toSec: 40 })).toEqual({ fromSec: 10.4, toSec: 12.5 });
+        expect(spokenSpan(segments, { fromSec: 40, toSec: 42 })).toEqual({ fromSec: 40.3, toSec: 42 });
+        expect(spokenSpan(segments, { fromSec: 42, toSec: 47 })).toBeUndefined();
+
+        const lines = new TranscriptLines(withSpokenParts(entries, segments));
+        expect(lines.end(0)).toBe(40);
+        expect([0, 1, 2].map((index) => lines.spoken(index))).toEqual([
+            { fromSec: 10.4, toSec: 12.5 },
+            { fromSec: 40.3, toSec: 42 },
+            { fromSec: 42, toSec: 47 },
+        ]);
+    });
+
+    test("a word of it is looked for in its words, not in the pause", () => {
+        const range = { heard: "pošle", fromSec: 10, toSec: 20 };
+        const spot = (of: TranscriptEntry[]) => {
+            const lines = new TranscriptLines(of);
+            return lines.spotSec(lines.heardLine(range)!)!;
+        };
+
+        expect(spot(entries)).toBeGreaterThan(20);
+        expect(spot(withSpokenParts(entries, segments))).toBeCloseTo(10.4 + (7 / 13) * 2.1, 5);
+    });
+
+    test("is measured for its channel where its words are, and a line without segments over its whole span", () => {
+        const asked: Array<[number, number]> = [];
+        const share = (from: number, to: number) => {
+            asked.push([from, to]);
+            return 1;
+        };
+        const found = lineEvidence(
+            entries,
+            { segments: segments.map((segment) => ({ ...segment, channel: "mic" as const })), speaking: [] },
+            undefined,
+            share
+        );
+
+        expect(asked).toEqual([
+            [10.4, 12.5],
+            [40.3, 42],
+            [42, 47],
+        ]);
+        expect(found.map(({ spoken }) => spoken)).toEqual([
+            { fromSec: 10.4, toSec: 12.5 },
+            { fromSec: 40.3, toSec: 42 },
+            undefined,
+        ]);
     });
 });

@@ -93,6 +93,8 @@ export interface LineEvidence {
     index: number;
     startSec: number;
     endSec: number;
+    /** Where the source heard the line's words (`spokenSpan`). The sound outside it is a pause or somebody else. */
+    spoken?: { fromSec: number; toSec: number };
     label: string;
     /** The line's own text: taken from its entry, never looked up by time (two lines can start in one second). */
     text: string;
@@ -155,6 +157,62 @@ function echoScore(segments: EvidenceSegment[]): number | undefined {
     }
 
     return best;
+}
+
+/** A segment that only reaches this far into a line belongs to its neighbour: sources time lines in whole seconds. */
+const EDGE_SEC = 0.2;
+
+/**
+ * The part of a line in which the source heard words: from the start of its first segment to the end of its last one. A
+ * line ends where the next one starts, so a short sentence before a long pause holds the whole pause. Undefined when the
+ * source kept no segment in it.
+ */
+export function spokenSpan<T extends { fromSec: number; toSec: number }>(
+    segments: readonly Pick<EvidenceSegment, "startSec" | "endSec">[],
+    { fromSec, toSec }: T
+): { fromSec: number; toSec: number } | undefined {
+    let from = Infinity;
+    let to = -Infinity;
+
+    for (const { startSec, endSec } of segments) {
+        if (startSec < toSec - EDGE_SEC && endSec > fromSec + EDGE_SEC) {
+            from = Math.min(from, startSec);
+            to = Math.max(to, endSec);
+        }
+    }
+
+    const span = { fromSec: Math.max(fromSec, from), toSec: Math.min(toSec, to) };
+    return span.toSec > span.fromSec ? span : undefined;
+}
+
+/** The lines with the part in which their source heard words, for a clip that must not play the pause after them. */
+export function withSpokenParts(
+    entries: readonly TranscriptEntry[],
+    segments: readonly Pick<EvidenceSegment, "startSec" | "endSec">[]
+): TranscriptEntry[] {
+    const lines = new TranscriptLines(entries);
+    const sorted = [...segments].sort((a, b) => a.startSec - b.startSec);
+    let first = 0;
+
+    return entries.map((entry, index) => {
+        const span = lines.span(index);
+        if (!span) {
+            return entry;
+        }
+
+        // Lines of one second or an earlier one can follow, so only segments that ended a minute ago are left behind.
+        while (first < sorted.length && sorted[first]!.endSec < span.fromSec - 60) {
+            first++;
+        }
+
+        const near: typeof sorted = [];
+        for (let at = first; at < sorted.length && sorted[at]!.startSec < span.toSec; at++) {
+            near.push(sorted[at]!);
+        }
+
+        const spoken = spokenSpan(near, span);
+        return spoken ? { ...entry, spoken } : entry;
+    });
 }
 
 function timedLines(entries: TranscriptEntry[], window?: { fromSec: number; toSec: number }) {
@@ -235,13 +293,16 @@ export function lineEvidence(
     const mutedDuring = muteIntervals(evidence.speaking, evidence.mutedCarrySec ?? DEFAULT_MUTED_CARRY_SEC);
     return timedLines(entries, options.window).map(({ entry, span, index }) => {
         const startSec = entry.startSec!;
-        const { fromSec, toSec: endSec } = span;
+        const { toSec: endSec } = span;
+        const spoken = entry.spoken ?? spokenSpan(evidence.segments, span);
+        const { fromSec, toSec } = spoken ?? span;
         const { overlap, touching, total, micShare } = channelOverlap(evidence.segments, span);
         const echo = echoScore(touching);
-        const energyMic = energyMicShare?.(fromSec, endSec);
-        const energyMicRaw = energyMicShare?.raw?.(fromSec, endSec);
-        const acoustic = energyMicShare?.acoustic?.(fromSec, endSec);
-        const voice = energyMicShare?.voice?.(fromSec, endSec);
+        const energyMic = energyMicShare?.(fromSec, toSec);
+        const energyMicRaw = energyMicShare?.raw?.(fromSec, toSec);
+        const acoustic = energyMicShare?.acoustic?.(fromSec, toSec);
+        // A saved match is keyed by the whole line.
+        const voice = energyMicShare?.voice?.(span.fromSec, endSec);
 
         const ranked = [...overlap.entries()].sort((a, b) => b[1].sec - a[1].sec);
         const tie = ranked.length > 1 && total > 0 && (ranked[0]![1].sec - ranked[1]![1].sec) / total < TIE_SHARE;
@@ -283,6 +344,7 @@ export function lineEvidence(
             index,
             startSec,
             endSec,
+            ...(spoken ? { spoken } : {}),
             label: entry.speaker,
             text: entry.text,
             ...(micShare !== undefined ? { micShare } : {}),

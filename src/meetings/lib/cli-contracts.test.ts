@@ -1545,7 +1545,8 @@ test("default play chooses the line seat's best track and source setting is resp
         expect(await playbackRange({ opened, atSec: 15, fromSec: 15, toSec: 20 })).toMatchObject([
             { track: "mic-raw", fileFromSec: 5, fileToSec: 10 },
         ]);
-        expect(measured.mock.calls).toEqual([[15, 40]]);
+        // The words end at 20 s. The pause until the next line says nothing of who spoke.
+        expect(measured.mock.calls).toEqual([[15, 20]]);
         const second = { ...base.rows[0]!, file: "mic-2.m4a", at: "1970-01-01T00:00:40Z" };
         sound.mockResolvedValue(
             meetingSound({ ...base, source: undefined, rows: [...base.rows, second], tracks: "best" })
