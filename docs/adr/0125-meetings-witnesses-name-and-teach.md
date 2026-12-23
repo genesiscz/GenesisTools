@@ -138,3 +138,15 @@ one speaker, and it asks nothing. So an answer made the engine less sure. Two re
 
 **A fact that names the same person raises the number of an answered voice**, by decision 3. It adds nothing else: the
 voice still teaches through its answers. A fact for somebody else changes nothing, as before.
+
+## A call of two needs one voice of the call, and no lasting one at the microphone (2026-12-23 09:22)
+
+`call-of-two` asked for exactly one lasting voice at the microphone. Since a line is also judged by its own sound
+([0129](0129-meetings-a-line-is-judged-by-its-own-sound.md)), a doubtful line proves no voice, so a microphone voice with
+few lines may no longer last. One real call of two lost its fact that way: the microphone held two voices of 79 and 57
+seconds, and neither lasted any more. The call had taught the voice of the other person to a second meeting, and 245
+lines there lost their name.
+
+**The witness now needs somebody who speaks for 30 seconds at the microphone, and at most one voice that lasts there.** Without
+any speech at the microphone the owner can be the voice of the call. Two lasting voices there are one person more than
+the list holds. On the 65 meetings with kept voices this brings the lost fact back and adds no other.
