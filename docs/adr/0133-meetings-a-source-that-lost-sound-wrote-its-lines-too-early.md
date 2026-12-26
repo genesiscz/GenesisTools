@@ -28,16 +28,18 @@ channel, and our own microphone.
 3. **A line of a few words moves when its words fit there better than at its own time.** A line that fits nowhere stays.
 4. **The transcript is in the order of its times again.** Nothing else is sorted: without such a stretch the lines are
    the same array.
-5. **The items and the lines move together.** An item names its lines by a time and a line number, and both change, also
+5. **A live line that the final text holds is not added at the end** (`standingLines`). At least three lines must stand
+   there at one distance, because people repeat themselves.
+6. **The items and the lines move together.** An item names its lines by a time and a line number, and both change, also
    for a line that keeps its time. So the record's own copy keeps the old times (`SourceMeeting.heldLineShifts`) until
    `repairLines` moves the copy, the items, the assignments, the decision journal and the answers in one change, after a
    backup of the folder. A finish does it first, before it names a line. `meetings audio lines <meeting> --apply` does only this.
-6. **A decision stays on its words.** A range that named lines which now stand apart becomes one item for each line. An
+7. **A decision stays on its words.** A range that named lines which now stand apart becomes one item for each line. An
    answer on the second copy of a line goes to the final line. A guess there goes away.
-7. **The sound moves with the lines.** The record gets a new file with the rest of the channel at the time of the
+8. **The sound moves with the lines.** The record gets a new file with the rest of the channel at the time of the
    recording and silence where the sound is lost (`PreservedSourceAudio.placed`). The source's file stays beside it. So every
    reader of the sound has one clock, and none needs to know about the loss.
-8. **The report on the sources says it**: how many lines stood too early, and from when to when a side has no sound.
+9. **The report on the sources says it**: how many lines stood too early, and from when to when a side has no sound.
    Without a move, a side that is filled with zeros for a minute or more counts as missing when the live lines have 20 words a
    minute of it there.
 

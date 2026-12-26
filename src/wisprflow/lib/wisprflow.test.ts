@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HOST, LOSS, shortFile } from "@app/meetings/lib/testing/short-file";
+import { GUEST, HOST, LOSS, shortFile } from "@app/meetings/lib/testing/short-file";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as removal from "@genesiscz/utils/rm";
@@ -601,6 +601,18 @@ describe("finalTranscript", () => {
         const { refined } = shortFile(-LOSS.shiftSec);
 
         expect(finalTranscript(refined, live, [self]).shifts).toEqual([]);
+    });
+
+    test("a tail that the final text holds at another time is not added, also when too few lines prove a move", () => {
+        const { refined, live } = shortFile();
+        const few = [...refined.filter(({ speaker }) => speaker === HOST).slice(-8), entry(GUEST, 700, "so long")];
+        const { transcript, gap } = completeTranscript(few, live, [self]);
+
+        // The live lines from 820 on repeat the last eight final ones, and the ones before it are new.
+        expect(transcript.slice(few.length).map(({ startSec }) => startSec)).toEqual(
+            Array.from({ length: 12 }, (_, index) => 700 + index * 10)
+        );
+        expect(gap?.appendedLines).toBe(12);
     });
 });
 
