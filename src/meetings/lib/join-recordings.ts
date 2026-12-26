@@ -1086,6 +1086,8 @@ export interface JoinRepairResult {
      * never among them. A dry run judges them only on a record that keeps its own copy of the joined transcript.
      */
     retirements?: { restored: string[]; stayed: string[] };
+    /** A dry run on a record without that copy: how many such ranges the real run judges after it wrote the copy. */
+    retirementsLater?: number;
     backup?: string;
 }
 
@@ -1229,9 +1231,8 @@ export async function repairJoin(request: JoinRepairRequest): Promise<JoinRepair
                       },
                   }
                 : found;
-            const retirements = reads
-                ? undefined
-                : await judgedAgain(judged, staleRetirements(judged, { linesPending: placed !== undefined }));
+            const stale = staleRetirements(judged, { linesPending: placed !== undefined });
+            const retirements = reads ? undefined : await judgedAgain(judged, stale);
             return {
                 meeting: found.id,
                 dryRun,
@@ -1241,6 +1242,7 @@ export async function repairJoin(request: JoinRepairRequest): Promise<JoinRepair
                 ...(placed ? { lines: linesOf(placed) } : {}),
                 ...(journal.moved > 0 ? { journal: linesOf(journal) } : {}),
                 ...(retirements ? { retirements } : {}),
+                ...(reads && stale.length > 0 ? { retirementsLater: stale.length } : {}),
             };
         }
     }

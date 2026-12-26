@@ -470,6 +470,11 @@ async function joinRepairCommand(ref: string, opts: { dryRun?: boolean; json?: b
         );
     }
 
+    if (result.retirementsLater) {
+        ui.ok(
+            `Would judge again on their own line ${result.retirementsLater} ranges a naming pass set aside by a stale line address, after the transcript is copied; which of them come back is known only then.`
+        );
+    }
     if (result.backup) {
         ui.dim(`  backup and restore steps: ${result.backup}/README.md`);
     }
