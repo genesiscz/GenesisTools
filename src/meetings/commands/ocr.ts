@@ -4,11 +4,19 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
 import { languageSettings, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { yieldAtLeast } from "@genesiscz/utils/process/priority";
 import type { Command } from "commander";
 import { meetingOcrSettings, runOcrWorker } from "../lib/ocr-worker";
 import { fail, TOOL, unknownMeetingText } from "../lib/shared";
 
 const { log } = logger.scoped("meetings-ocr-cmd");
+
+/**
+ * The niceness of the worker that reads along with a recording; its OCR helper inherits it. The call and the
+ * recorder go first. Not background QoS (`taskpolicy -b`): on 12 saved frames that took twice the CPU and gave other
+ * text in two of three runs, while niceness 10 gave the same text for the same CPU.
+ */
+const FOLLOW_NICE = 10;
 
 interface OcrOptions {
     follow?: boolean;
@@ -61,6 +69,10 @@ async function ocr(ref: string, opts: OcrOptions): Promise<void> {
     if (opts.rereadEmptySince !== undefined && !since) {
         fail(`--reread-empty-since ${opts.rereadEmptySince} is no time: give 15:56 (that day, local) or a full date.`);
         return;
+    }
+
+    if (opts.follow) {
+        yieldAtLeast(FOLLOW_NICE);
     }
 
     try {

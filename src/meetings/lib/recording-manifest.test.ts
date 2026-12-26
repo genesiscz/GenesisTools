@@ -11,6 +11,7 @@ import { out } from "@genesiscz/utils/logger";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { writePidFile } from "@genesiscz/utils/process/pidfile";
+import * as priority from "@genesiscz/utils/process/priority";
 import { readFrameFolder } from "@genesiscz/utils/recording-editor/source";
 import { RecordingHandle } from "@genesiscz/utils/repl/toolsets/recorder";
 import type { RecorderSettings } from "@genesiscz/utils/screen-recorder/control";
@@ -22,7 +23,7 @@ import { NativeFrameRecorder } from "@genesiscz/utils/screen-recorder/native";
 import type { CaptureRequest, CaptureResult } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { Command } from "commander";
-import { parseRereadSince } from "../commands/ocr";
+import { parseRereadSince, registerOcrCommand } from "../commands/ocr";
 import { registerRecordCommands } from "../commands/record";
 import { CallTimeline } from "./call-timeline";
 import { loadMeetingContext } from "./engine/context/observations";
@@ -1101,6 +1102,29 @@ describe("the frame index and the OCR worker (two phases)", () => {
         };
         return engine;
     }
+
+    it("reads along with a recording at a lower priority, and at the normal one when asked by hand", async () => {
+        const record = await new MeetingStore().create(
+            { title: "OCR priority", start: "2026-11-11T14:00:00.000Z", createdBy: "record" },
+            { command: "test", change: "fixture" }
+        );
+        const yields = spyOn(priority, "yieldAtLeast").mockImplementation(() => undefined);
+        const result = spyOn(out, "result").mockImplementation(() => undefined);
+
+        try {
+            for (const flags of [[], ["--follow"]]) {
+                const program = new Command();
+                registerOcrCommand(program);
+                await program.parseAsync(["ocr", record.id, "--json", ...flags], { from: "user" });
+                expect(yields.mock.calls).toEqual(flags.length > 0 ? [[10]] : []);
+            }
+
+            expect(result).toHaveBeenCalledTimes(2);
+        } finally {
+            yields.mockRestore();
+            result.mockRestore();
+        }
+    });
 
     function rows(dir: string): OcrRow[] {
         return readFileSync(join(dir, "ocr.jsonl"), "utf8")
