@@ -415,6 +415,14 @@ export function correctionsOf(
                 (rangeLine(range) === undefined || line === undefined || rangeLine(range) === line)
         );
 
+        // The strongest range answers, and a name that is only its guess stays one, as on the range's own line: another
+        // range that names the same person plainly makes it plain.
+        const backed = (range: (typeof covering)[number] | undefined) => {
+            const guess = range && "guess" in range ? range.guess : undefined;
+            const plain = covering.some((one) => one.speaker === range?.speaker && !("guess" in one));
+            return range && { speaker: range.speaker, ...(guess === undefined || plain ? {} : { guess }) };
+        };
+
         // With no line of its own, a correction takes an addressed range only when the addressed ranges at that second
         // agree (an older record's join has no address); when two lines there belong to different people, only an
         // unaddressed range answers, else the label stays.
@@ -422,11 +430,11 @@ export function correctionsOf(
             const addressed = new Set(covering.filter((range) => rangeLine(range) !== undefined).map((r) => r.speaker));
 
             if (addressed.size > 1) {
-                return covering.findLast((range) => rangeLine(range) === undefined)?.speaker;
+                return backed(covering.findLast((range) => rangeLine(range) === undefined));
             }
         }
 
-        return covering.at(-1)?.speaker;
+        return backed(covering.at(-1));
     };
 
     return {
@@ -452,7 +460,7 @@ export function correctionsOf(
                           ...address(item),
                           item: item.id,
                           ...(item.speaker
-                              ? { speaker: voiceAt(item.speaker, item.atSec, lineOf(item)) ?? item.speaker }
+                              ? (voiceAt(item.speaker, item.atSec, lineOf(item)) ?? { speaker: item.speaker })
                               : {}),
                           ...(item.joined ? { joined: item.joined } : {}),
                       },
@@ -770,14 +778,15 @@ export function correctTranscript(options: {
                 // suggestion, so a reader that draws the suggested name (the window's chip) draws the assigned person,
                 // as every transcript format does.
                 band = "confirmed";
+            } else if (entry.guess) {
+                // Also where a join gave the line a guessed voice and the range on the line names somebody else.
+                band = "guess";
             } else if (proposal?.status === "confirmed") {
                 band = "confirmed";
             } else if (proposal) {
                 // A coincident provider name can stay visible below threshold. Only a
                 // range that actually supplied the name counts as automatic support.
-                if (entry.guess) {
-                    band = "guess";
-                } else if (
+                if (
                     named.has(rawEntry) &&
                     // Another correction (a join, an assignment) can name the line while this range stays unused.
                     (!proposal.speaker ||
@@ -818,7 +827,7 @@ export function correctTranscript(options: {
                 ...(proposal && !assigned
                     ? {
                           ...(confidence === undefined || linkedGuess ? {} : { confidence }),
-                          ...((guess ?? suggested) ? { suggestedSpeaker: guess ?? suggested } : {}),
+                          ...(suggested && guess === undefined ? { suggestedSpeaker: suggested } : {}),
                           ...(band === "guess" && (linkedGuess || needsSpeakerReview(proposal))
                               ? { speakerReviewOnly: true }
                               : {}),
@@ -833,6 +842,7 @@ export function correctTranscript(options: {
                               : {}),
                       }
                     : {}),
+                ...(guess === undefined || assigned ? {} : { suggestedSpeaker: guess }),
                 ...(band ? { band, guess: band === "guess" } : proposal ? { guess: false } : {}),
             };
             // A line cut at its voice turns shows each piece as a guess of its own voice, with that voice's percentage.

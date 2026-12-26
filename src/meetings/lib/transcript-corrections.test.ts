@@ -83,6 +83,87 @@ describe("the corrections pipeline", () => {
         expect(composed.participants.map((person) => person.name)).toEqual([label]);
     });
 
+    test("a join shows a voice that is only a guess with its percentage, and an assignment or a sure range plainly", () => {
+        const joined = (over: object, extra: object = {}, more: ReturnType<typeof item>[] = []) => {
+            const record = meetingRecordSchema.parse({
+                ...base,
+                speakers: { ...base.speakers, labels: {}, ...extra },
+                items: [
+                    item({ id: "i1", kind: "join", atSec: 10, joined: "dotáhnu", speaker: "Carol Example" }),
+                    item({
+                        id: "i2",
+                        kind: "speaker-range",
+                        status: "suggested",
+                        label: "Carol Example",
+                        fromSec: 10,
+                        toSec: 10,
+                        speaker: "Alice Example",
+                        confidence: 0.4,
+                        rules: [MeetingRule.Agent],
+                        ...over,
+                    }),
+                    ...more,
+                ],
+            });
+            const { entries, guesses } = correctTranscript({
+                record,
+                transcript: transcript.slice(0, 2),
+                config,
+                format: "json",
+                dictionary: false,
+                withSuggested: true,
+            });
+            return { line: entries[0], rest: entries[1]?.speaker, guesses };
+        };
+
+        const guess = joined({});
+        expect(guess.line).toMatchObject({
+            text: "Jak to dotáhnu",
+            speaker: "[Alice Example: 40 %]",
+            suggestedSpeaker: "Alice Example",
+            band: "guess",
+            guess: true,
+            confidence: 0.4,
+        });
+        expect(guess.line?.authority).toBeUndefined();
+        expect(guess.rest).toBe("[Alice Example: 40 %]");
+        expect(guess.guesses).toEqual([{ name: "Alice Example", lines: 2 }]);
+        // A guess for the person whom the label of the word names leaves the plain name.
+        expect(joined({ speaker: "Carol Example" }).line?.speaker).toBe("Carol Example");
+        expect(joined({ confidence: 0.9 }).line?.speaker).toBe("Alice Example");
+        // A sure finding for the same person makes the agent's guess plain, on the joined line as on its own.
+        const voice = item({
+            id: "i3",
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Carol Example",
+            fromSec: 10,
+            toSec: 10,
+            speaker: "Alice Example",
+            confidence: 0.9,
+            rules: [MeetingRule.VoiceEmbedding],
+        });
+        expect(joined({}, {}, [voice])).toMatchObject({ line: { speaker: "Alice Example" }, rest: "Alice Example" });
+        const assigned = joined(
+            {},
+            {
+                assignments: [
+                    {
+                        id: "a1",
+                        label: "Carol Example",
+                        fromSec: 10,
+                        toSec: 10,
+                        person: "Bob Example",
+                        at: "2026-11-03T10:00:00.000Z",
+                    },
+                ],
+            }
+        );
+        expect(assigned.line).toMatchObject({ speaker: "Bob Example" });
+        expect(assigned.line?.guess).not.toBe(true);
+        expect(assigned.line?.confidence).toBeUndefined();
+    });
+
     test.each([
         ["Speaker 5", 0, "Alice Example", "Carol Example"],
         ["Carol Example", 10, "Alice Example", "Alice Example"],

@@ -40,9 +40,9 @@ export interface TranscriptCorrections {
     refused?: Array<{ label: string; fromSec: number; toSec: number; line?: number; people: string[] }>;
     /**
      * The line starting at `atSec` (at index `line` of the source transcript, when known) lost its first word to the
-     * line before; `speaker` says the voice of that line.
+     * line before; `speaker` says the voice of that line, and `guess` is its confidence when that is only a guess.
      */
-    joins?: Array<{ atSec: number; line?: number; speaker?: string; joined?: string; item?: string }>;
+    joins?: Array<{ atSec: number; line?: number; speaker?: string; guess?: number; joined?: string; item?: string }>;
     terms?: Array<TermFix & { line?: number; lines?: Array<{ atSec: number; line?: number }>; item?: string }>;
     /** Marks on one passage of one line: a meaning after it, or the document text it reads aloud. */
     marks?: TranscriptMark[];
@@ -352,6 +352,8 @@ export function applyCorrections(entries: TranscriptEntry[], corrections: Transc
               )
             : undefined;
     const voiced = new Map<TranscriptEntry, string | undefined>();
+    /** The confidence of a voice that a join gave its line only as a guess; the last join of the line says it. */
+    const joinGuess = new Map<TranscriptEntry, number>();
     const ranged = new Set<TranscriptEntry>();
     /** The range item that set each line's voice last; a later range over the same line takes it over. */
     const rangeOwner = new Map<TranscriptEntry, string>();
@@ -434,6 +436,12 @@ export function applyCorrections(entries: TranscriptEntry[], corrections: Transc
             voiced.set(before, join.item);
         }
 
+        if (join.speaker && join.guess !== undefined) {
+            joinGuess.set(before, join.guess);
+        } else {
+            joinGuess.delete(before);
+        }
+
         line.text = rest;
         counts.joins += 1;
 
@@ -461,6 +469,14 @@ export function applyCorrections(entries: TranscriptEntry[], corrections: Transc
 
         if (!doubted) {
             plainNames.set(line, new Set([(corrections.labels?.[label] ?? label).normalize("NFC")]));
+        }
+    }
+
+    // An assignment below takes the line over, as it does for a line that a range names.
+    for (const line of lines) {
+        const guess = joinGuess.get(line);
+        if (guess !== undefined && !carries(line, line.speaker)) {
+            rangeGuess.set(line, guess);
         }
     }
 
@@ -556,6 +572,10 @@ export function applyCorrections(entries: TranscriptEntry[], corrections: Transc
         guessed.set(line, line.speaker);
         line.speaker = guessMarker(line.speaker, confidence);
         line.guess = true;
+        // No range of its own says how sure the name of a joined line is.
+        if (voiced.has(line)) {
+            line.confidence = confidence;
+        }
     }
 
     const refusedLabels = new Map(
@@ -743,7 +763,7 @@ export function applyCorrections(entries: TranscriptEntry[], corrections: Transc
     }
 
     // The dictionary writes a changed line anew, line for line, so the named lines are followed through it.
-    let named = new Set<TranscriptEntry>([...[...ranged].filter((line) => !rangeGuess.has(line)), ...voiced.keys()]);
+    let named = new Set<TranscriptEntry>([...ranged, ...voiced.keys()].filter((line) => !rangeGuess.has(line)));
     let sources = new Map(
         lines.flatMap((line): Array<[TranscriptEntry, number]> => {
             const index = indexOf.get(line);
