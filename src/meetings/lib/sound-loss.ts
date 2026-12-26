@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseJSON, SafeJSON } from "@genesiscz/utils/json";
 import type { RecordingSpan } from "@genesiscz/utils/meetings/record";
-import type { AudioCaptureChange } from "@genesiscz/utils/screen-recorder/audio-session";
+import { type AudioCaptureChange, cutAtHandover } from "@genesiscz/utils/screen-recorder/audio-session";
 import { AUDIO_SOURCES, type AudioSource } from "@genesiscz/utils/screen-recorder/control";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
@@ -107,6 +107,7 @@ export function markMeetingSoundLoss(options: {
         lines.pop();
     }
     const savedLoss: Record<AudioSource, Interval[]> = { mic: [], system: [] };
+    let dirty = false;
     const entries = lines.flatMap((line, lineNumber) => {
         // Keep damaged lines and other writers' fields byte for byte.
         const raw = parseJSON<unknown>(line);
@@ -121,8 +122,25 @@ export function markMeetingSoundLoss(options: {
             }
             return [];
         }
-        const row = parsed.data;
+        let row = parsed.data;
         const from = audioRowZeroMs(row);
+        const belongs = files.has(row.file) || (recoverFrom !== undefined && from + row.durationMs > recoverFrom);
+        // `normal` is a file of the continuous sound. A salvaged file can be one too, so only an earlier start tells.
+        if (belongs && row.kept !== "normal" && !row.clockGuess && !row.durationGuess) {
+            const cut = cutAtHandover(row, {
+                source: row.source,
+                fromMs: from,
+                changes:
+                    row.kept === undefined
+                        ? changes
+                        : changes.filter((change) => change.kind === "handover" && from < change.atMs),
+            });
+            if (cut !== row) {
+                row = cut;
+                lines[lineNumber] = SafeJSON.stringify(row);
+                dirty = true;
+            }
+        }
         const end = from + row.durationMs;
         if (
             !Number.isFinite(end) ||
@@ -140,7 +158,6 @@ export function markMeetingSoundLoss(options: {
             paused.push([Date.parse(span.to), next ? Date.parse(next.from) : stoppedMs]);
         }
     }
-    let dirty = false;
     for (const source of AUDIO_SOURCES) {
         const excluded = [...paused, ...savedLoss[source]];
         let muted: number | undefined;
@@ -156,6 +173,22 @@ export function markMeetingSoundLoss(options: {
         }
         if (muted !== undefined) {
             excluded.push([muted, stoppedMs]);
+        }
+        for (const change of changes) {
+            // The tap took over while nothing played: silence until its first file, unless it failed before that.
+            if (change.kind === "handover" && change.source === source && change.quiet) {
+                const ends = [
+                    ...entries.flatMap((one) =>
+                        one.row.source === source && one.from > change.untilMs ? [one.from] : []
+                    ),
+                    ...changes.flatMap((one) =>
+                        one.kind === "failure" && (one.source ?? source) === source && one.atMs > change.untilMs
+                            ? [one.atMs]
+                            : []
+                    ),
+                ];
+                excluded.push([change.atMs, Math.min(stoppedMs, ...ends)]);
+            }
         }
         excluded.sort(([a], [b]) => a - b);
         const deviceReason = (from: number, to: number) => {

@@ -664,7 +664,7 @@ every match to be on the same side.
 
 The sound is continuous in 60-second files (`global.capture.recorders.native.audio.mode` `session`, the default);
 `pieces` records it inside the screen pieces, where sound between two pieces can be missing, and `record status`
-explains a fall back.
+explains a fall back. The recorder tries the continuous sound again by itself and says when it is back.
 
 The recorder's microphone follows the call (`global.capture.recorders.native.audio.follow`: `call`, `system`, `off`).
 Before you explain a far or missing voice, read which microphone was used: `sources <meeting>` (REPL

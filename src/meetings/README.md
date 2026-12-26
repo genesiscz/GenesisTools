@@ -874,7 +874,9 @@ only) or `off`. A microphone that is quiet from the start is not found. The reas
 
 Set `capture.recorders.native.audio.mode` to `pieces` to save the fallback choice. In this mode one screen
 capture per piece records the sound. The recorder also falls back to pieces if the sound session cannot
-start, or if it fails again within a minute of a restart. Both modes keep their `.m4a` files in `audio/`.
+start, or if it fails again within a minute of a restart. It then tries the session again after 1, 2, 5 and every 10
+minutes while the pieces record on, and changes back once the session hears every source
+([ADR 0137](../../docs/adr/0137-meetings-the-continuous-sound-proves-itself-before-it-takes-over.md)). Both modes keep their `.m4a` files in `audio/`.
 With `pieces` the microphone does not follow the call.
 In `audio.jsonl`, `mutedSpans` marks intentional mutes and `lostSpans` marks gaps in the captured samples.
 
