@@ -3,7 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync, isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
-import { createGit } from "./core";
+import { createGit, NotInRepositoryError } from "./core";
 
 /**
  * Per-repository policy file, `genesis-tools.config.json`, shared by every
@@ -134,7 +134,11 @@ export async function repoConfigPaths(cwd: string): Promise<RepoConfigPaths> {
         layout = await createGit({ cwd }).layout();
     } catch (err) {
         logger.debug({ err, cwd }, "repo-config: not a repository");
-        throw new Error(`Not in a git repository: ${cwd}`);
+
+        const message = `Not in a git repository: ${cwd}`;
+        throw err instanceof NotInRepositoryError
+            ? new NotInRepositoryError(message, { cause: err })
+            : new Error(message, { cause: err });
     }
 
     const { repoRoot, commonDir } = layout;

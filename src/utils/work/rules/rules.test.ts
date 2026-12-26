@@ -230,6 +230,20 @@ describe("the config file", () => {
         expect(bug.layers.map((l) => l.layer)).toEqual(["default", "config.global", "config.project"]);
         expect(loaded.rules.field("idea", "cost").value.level).toBe("optional");
     });
+
+    test("a folder in no git repository has no repository layer, and its other layers still count", async () => {
+        writeFileSync(
+            configPath,
+            SafeJSON.stringify({
+                version: 1,
+                projects: { App: { rules: { types: { bug: { fields: { cost: { level: "required" } } } } } } },
+            })
+        );
+        const loaded = await loadWorkRules({ project: "App", repoRoot: dir, configPath });
+        expect(loaded.sources.map((source) => source.layer)).toEqual(["config.project"]);
+        expect(loaded.rules.field("bug", "cost").value.level).toBe("required");
+        expect(loaded.problems).toEqual([]);
+    });
 });
 
 describe("the write rules", () => {
