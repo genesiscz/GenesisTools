@@ -7,6 +7,7 @@ import { mergeShowQuery, parseShowQuery } from "@app/ms-teams/lib/query";
 import { resolveConversation } from "@app/ms-teams/lib/resolve-chat";
 import type { TeamsCache } from "@app/ms-teams/lib/store";
 import type { AttendanceRow, MeetingAttendance } from "@app/ms-teams/lib/types";
+import { endWithOutcome } from "@genesiscz/utils/cli/failures/watch";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { out } from "@genesiscz/utils/logger";
@@ -93,7 +94,7 @@ function printCandidates(response: AttendanceCandidates, json?: boolean): void {
         }
     }
 
-    process.exitCode = 1;
+    endWithOutcome(1);
 }
 
 export function registerMeetingsCommand(program: Command): void {

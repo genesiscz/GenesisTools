@@ -763,6 +763,43 @@ describe("a run whose status reader went away", () => {
     });
 });
 
+describe("a run that ends with an outcome", () => {
+    const failuresOf = (lines: string[]) => {
+        const home = mkdtempSync(join(tmpdir(), "gt-failures-outcome-"));
+        const startedAt = new Date();
+        const child = Bun.spawnSync(
+            [
+                process.execPath,
+                "-e",
+                [
+                    `import { endWithOutcome, noteToolError, watchToolRun } from "${join(import.meta.dir, "watch.ts")}";`,
+                    `watchToolRun({ tool: "fixture", argv: ["run"], caller: () => null });`,
+                    ...lines,
+                ].join("\n"),
+            ],
+            { env: { ...process.env, GENESIS_TOOLS_HOME: home, TZ: TEST_ZONE }, stderr: "ignore", timeout: 20_000 }
+        );
+        const failures = readFailures({
+            fromDay: formatLocalDate(startedAt),
+            toDay: formatLocalDate(new Date()),
+            dir: join(home, ".genesis-tools", "logs"),
+        });
+
+        return { exitCode: child.exitCode, kinds: [...failures].map((failure) => failure.kind) };
+    };
+
+    it("keeps its exit code and records no failure, but a thrown error or another code still counts", () => {
+        // `ms-teams meetings attendance` exits 1 for "no such call": 97 such answers read as failures on 2026-12-26.
+        expect(failuresOf(["endWithOutcome(1);"])).toEqual({ exitCode: 1, kinds: [] });
+        expect(failuresOf(["process.exitCode = 1;"])).toEqual({ exitCode: 1, kinds: ["exit"] });
+        expect(failuresOf(["endWithOutcome(1);", "process.exitCode = 2;"])).toEqual({ exitCode: 2, kinds: ["exit"] });
+        expect(failuresOf(["endWithOutcome(1);", 'noteToolError(new Error("x"));'])).toEqual({
+            exitCode: 1,
+            kinds: ["error"],
+        });
+    });
+});
+
 describe("a tool that handles its own interrupt under the tools wrapper", () => {
     it("records the wrapper's run id, hides it from child tools, and the wrapper adds no second record", () => {
         const home = mkdtempSync(join(tmpdir(), "gt-failures-runid-"));

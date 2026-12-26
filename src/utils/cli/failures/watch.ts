@@ -680,6 +680,19 @@ export function noteUsageError(message: string): void {
     }
 }
 
+/**
+ * Ends the run with a non-zero exit code that is an answer, not a failure ("no such call", "held on battery"), so the
+ * failures log skips it. For a code that means an answer in one command only; a code that means one in the whole tool
+ * is `RunToolOpts.outcomeExitCodes`. A thrown error or a crash still counts.
+ */
+export function endWithOutcome(exitCode: number): void {
+    process.exitCode = exitCode;
+
+    if (run) {
+        run.outcomeExitCodes = [...run.outcomeExitCodes, exitCode];
+    }
+}
+
 /** The action threw and runTool printed it. */
 export function noteToolError(error: unknown): void {
     if (run) {
