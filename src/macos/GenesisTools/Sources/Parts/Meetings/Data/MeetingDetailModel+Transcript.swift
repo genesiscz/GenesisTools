@@ -206,9 +206,12 @@ extension MeetingDetailModel {
             let item = record.value?.items.first { $0.id == id }
             let atLine = Self.atLine([row], items: item.map { [$0] }, applyAbove: applyAbove)
             if itemsFilter.rows([row], atLine: atLine, applyAbove: applyAbove).isEmpty { itemsFilter = .all }
+            let group = defaults.string(forKey: ItemsTab.questionGroupKey) ?? "all"
+            if group != "all", group != (row.group ?? "rules") { defaults.removeObject(forKey: ItemsTab.questionGroupKey) }
         } else {
             // The requested meeting's rows may still be loading.
             itemsFilter = .all
+            defaults.removeObject(forKey: ItemsTab.questionGroupKey)
         }
         if tab != .items { show(.items) }
         let setting = MeetingsPreferences.Rows.decided

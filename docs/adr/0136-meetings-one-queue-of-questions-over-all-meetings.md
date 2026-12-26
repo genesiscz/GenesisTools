@@ -53,4 +53,22 @@ the voice already had that name as its guess. The names were not judged by ear, 
 
 - A question about one line with a hard name stands at the end, also when that line matters. `listen <meeting>` still asks it.
 - A person goes from meeting to meeting, so each question first says its meeting, its project and its reach.
-- The Meetings window does not show the queue.
+- The Meetings window did not show the queue at first; see the addition below.
+
+## Addition 2026-12-26: the window shows the queue
+
+The service answers `questions.queue`, and the Meetings window lists it under "Open questions": the questions of all
+meetings, and under a project the ones that reach a meeting of that project. The command, the REPL and the service read
+it through one function (`readQuestionQueue`).
+
+1. **The window opens a question, it does not ask it.** A click shows the meeting at that question, where the controls
+   that exist play and answer it. The list stays beside it. A second answer control would be a second way to save.
+2. **The words are not the ones of this record.** The window says "Names 214 lines in 3 meetings". The tooltip says that
+   only the heard lines get the name and that the others show it as a guess (point 3 of the decision).
+3. **The window has no fallback to the command.** Without a service it says so, with "Try again".
+4. **A change marks the list as old, and one reading answers all changes before it.** A reading goes through every
+   meeting (0.5 seconds for 250 questions), so it waits 0.5 seconds while the list is on screen, 5 seconds when only the
+   number is, and for the window while nobody can see it.
+5. **The place is a row, not an offset.** The first row on screen stays there while rows above it leave. When it got its
+   answer, or moved more than 10 places in the order, the row that took its place holds the list.
+6. **A project that no meeting has is a state** (`no-project-meetings`), so the window shows no open question for it.

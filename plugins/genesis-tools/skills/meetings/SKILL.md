@@ -407,7 +407,8 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    When the user has time for questions and named no meeting, give them `tools meetings listen --queue`: the open speaker
    questions of every meeting, the one whose answer reaches the most lines first. `tools meetings queue --json` (REPL:
    `await meetings.queue({ project, limit })`) reads that list. Its `settles` counts the lines that an answer reaches, and
-   only the played ones become confirmed. You cannot answer `--queue` yourself: it refuses an agent.
+   only the played ones become confirmed. You cannot answer `--queue` yourself: it refuses an agent. In the Meetings
+   window the same list is "Open questions" in the sidebar (⌘4), where a click opens the meeting at that question.
    To relay an answer the user gives in chat: `tools meetings listen <meeting> --item Q12 --answer "<text>"` (REPL:
    `meeting.items.answer({ question: "Q12", answer, reason })`). When the reply has a `check`, show its message and
    choices to the user and send the choice that the user picks; never choose yourself. A relayed answer (`listen --answer`, or
