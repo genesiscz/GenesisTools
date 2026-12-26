@@ -387,7 +387,18 @@ extension MeetingDetailModel {
         } else {
             refreshAfterDecision()
         }
-        autoplayNext(after: row)
+        if let check = result.check { ask(check, about: row) } else { autoplayNext(after: row) }
+    }
+
+    /// The question a saved answer leaves, over the pane until it is answered or closed: closing it keeps what was saved.
+    /// The next row does not play meanwhile, because its question would come over this one.
+    private func ask(_ check: AnswerCheck, about row: ReviewRow) {
+        notices.push(StackedNotice(text: check.message, tone: .warning, actions: check.choices.map { choice in
+            .init(choice.label, symbol: "checkmark.circle") { [weak self] _ in
+                guard let self else { return }
+                if let action = choice.action { apply(row, action, reason: nil) } else { autoplayNext(after: row) }
+            }
+        }, lasting: .untilDismissed))
     }
 
     /// Apply only this decision's changes to the latest values. Older services and command replies keep the read path.
