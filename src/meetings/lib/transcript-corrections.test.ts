@@ -770,7 +770,12 @@ test("an agent's range under the threshold wins its line as a guess; the user's 
     const overBob = several(sure("Bob Example"), stated);
     expect(overBob.entries[3]).toMatchObject({ speaker: "[Alice Example: 40 %]", guess: true });
     expect(overBob.guesses).toEqual([{ name: "Alice Example", lines: 1 }]);
-    expect(several(sure("Alice Example"), stated).entries[3]).toMatchObject({ speaker: "Alice Example", guess: false });
+    // The number of a plain name is that of the finding that makes it plain, never the weaker one.
+    expect(several(sure("Alice Example"), stated).entries[3]).toMatchObject({
+        speaker: "Alice Example",
+        guess: false,
+        confidence: 0.9,
+    });
 });
 
 test("a guess under the threshold for the person a line's label names keeps the plain name; one for another person is a guess", () => {
@@ -818,6 +823,7 @@ test("a guess under the threshold for the person a line's label names keeps the 
     }
 
     expect(shown([range("Carol Example")])[2]?.band).toBeUndefined();
+    expect(shown([range("Carol Example", { rules: [MeetingRule.Agent] })])[2]).not.toHaveProperty("confidence");
 
     // A rename names the label's lines as the label does.
     const renamed = shown([range("Alice Example", { label: "Speaker 2", atSec: 30 })], {

@@ -498,6 +498,8 @@ export function correctionsOf(
     };
 }
 
+type RangeItem = Extract<MeetingItem, { kind: "speaker-range" }>;
+
 /** What the transcript of a meeting is after its corrections, and what became of each item it applied. */
 export interface CorrectedTranscript extends Omit<CorrectionsApplied, "named" | "guessed" | "sources"> {
     /** The people the lines are attributed to after the corrections, with their line counts, most lines first. */
@@ -601,6 +603,26 @@ export function correctTranscript(options: {
     const guessedAs = new Map<TranscriptEntry, string>();
     // Who stands behind the name of each line a decision or a rename gave; the others show the source's own label.
     const namedBy = new Map<TranscriptEntry, NameAuthority>();
+    const isGuess = (item: MeetingItem) =>
+        showsAsGuess(item, options.applyAbove ?? config.global.suggest.applyAbove, {
+            fused: config.global.speakerLabels.fusion.mode === "independent",
+        });
+    /**
+     * The confidence of a name that shows plainly. Where the strongest range is itself only a guess, another finding for
+     * the same person made the name plain, and its number is the one to show. The source's own label has none.
+     */
+    const plainConfidence = (proposal: RangeItem | undefined, others: readonly RangeItem[]) =>
+        proposal?.speaker && isGuess(proposal)
+            ? strongestRange(
+                  others.filter(
+                      (one) =>
+                          one.speaker &&
+                          sameName(nameOf(one.speaker), nameOf(proposal.speaker!)) &&
+                          !needsSpeakerReview(one) &&
+                          !isGuess(one)
+                  )
+              )?.confidence
+            : proposal?.confidence;
     const refused = refusedNames(record, nameOf);
     const repeated = options.withSuggested ? repeatedLabelScores(record, transcript) : undefined;
     const applied = {
@@ -685,7 +707,6 @@ export function correctTranscript(options: {
                     )
             );
             const proposal = strongestRange(proposals);
-            const confidence = proposal?.confidence;
             const assigned = assignment !== undefined;
             // A reviewed point may overlap an earlier, higher-scoring automatic range.
             // Keep the hold on the exact address even when that other range wins the normal ranking.
@@ -740,7 +761,6 @@ export function correctTranscript(options: {
                 !needsSpeakerReview(proposal) &&
                 proposal.speaker &&
                 namedByVoice(proposal);
-            const score = typeof proposal?.evidence?.score === "number" ? proposal.evidence.score : confidence;
             let band: TranscriptEntry["band"];
 
             if (isUnclearMarker(entry.speaker, unclearLabel)) {
@@ -768,6 +788,8 @@ export function correctTranscript(options: {
                 }
             }
 
+            const confidence = band === "applied" ? plainConfidence(proposal, proposals) : proposal?.confidence;
+            const score = typeof proposal?.evidence?.score === "number" ? proposal.evidence.score : confidence;
             // A linked reading can show a different name from the undecided range.
             // Never give it that range's confidence or promote it through a display threshold.
             const guess = guessed.get(rawEntry)?.normalize("NFC");
