@@ -1597,6 +1597,80 @@ describe("one speaker per line in every view", () => {
         expect(command.entries.find((entry) => entry.startSec === 10)?.speaker).toBe("Dana Example");
     });
 
+    test("a name that a person took off a line stays off it, whatever else gives it, and off no other line", () => {
+        const lines = [...said, line("Petr Novák", 40, "Ano."), line("Petr Novák", 50, "Ne.")];
+        const range = (id: string, fromSec: number, extra: Record<string, unknown> = {}) =>
+            item({
+                id,
+                kind: "speaker-range",
+                status: "suggested",
+                label: "Speaker 5",
+                fromSec,
+                toSec: fromSec,
+                speaker: "Petr Novák",
+                confidence: 0.95,
+                rules: [MeetingRule.VoiceEmbedding],
+                ...extra,
+            });
+        const decided = (action: string, kind: string, extra: Record<string, unknown> = {}) => ({
+            status: "rejected",
+            decidedAt: at,
+            decision: { token: "t1", previous: { status: "suggested" }, actor: { kind }, entry: { action, ...extra } },
+        });
+        const wide = range("i1", 0, { toSec: 20, confidence: 0.9 });
+        const names = (items: MeetingItem[], withSuggested = true) => {
+            const record = meetingRecordSchema.parse({ ...base, participants: [{ name: "Petr Novák" }], items });
+            const { entries } = correctTranscript({ record, transcript: lines, config, format: "json", withSuggested });
+            const facts = lineSpeakerFacts(record, { fromSec: 0, toSec: 60 });
+            for (const [index, entry] of entries.entries()) {
+                const { suggested } = facts({ index, label: lines[index]!.speaker, startSec: lines[index]!.startSec! });
+                expect(entry.band === "confirmed" ? undefined : entry.suggestedSpeaker).toBe(suggested?.speaker);
+            }
+            return entries.map((entry) => entry.speaker);
+        };
+        const name = "Petr Novák";
+        const rest = ["Speaker 2", name, name];
+
+        expect(names([wide, range("i2", 10)])).toEqual([name, name, name, ...rest]);
+        const refused = range("i2", 10, decided("reject", "window"));
+        const off = [name, "Speaker 5", name, ...rest];
+        expect(names([wide, refused])).toEqual(off);
+        // The next run finds him there again by another way.
+        expect(names([wide, refused, range("i3", 10, { rules: [MeetingRule.Voice] })])).toEqual(off);
+        // Another person's guess stands there, and a name that somebody confirmed stands above the refusal.
+        const other = range("i3", 10, { speaker: "Dana Example", confidence: 0.4 });
+        expect(names([wide, refused, other])[1]).toBe("[Dana Example: 40 %]");
+        expect(names([wide, refused, range("i3", 10, { status: "confirmed" })])[1]).toBe("Petr Novák");
+
+        // "None of these" takes everybody off whom the question offered.
+        const asked = item({
+            id: "i4",
+            kind: "question",
+            about: "speaker",
+            fromSec: 10,
+            toSec: 14,
+            question: "Who is it?",
+            choices: ["Petr Novák", "Dana Example"],
+            decides: ["i2"],
+            answer: "none of these",
+            priority: 3,
+        });
+        const none = range("i2", 10, decided("answer", "window", { question: "i4" }));
+        expect(names([wide, none, asked, other])).toEqual(off);
+
+        // The source itself wrote the name.
+        const label = range("i2", 40, { label: "Petr Novák", ...decided("reject", "cli") });
+        expect(names([label], false).slice(3)).toEqual(["Speaker 2", "[nejasné: not Petr Novák]", "Petr Novák"]);
+
+        // An agent that takes back its own finding, and a question that was cut into parts, say nothing of the person.
+        for (const [action, kind] of [
+            ["reject", "agent"],
+            ["split", "window"],
+        ] as const) {
+            expect(names([wide, range("i2", 10, decided(action, kind))])[1]).toBe(name);
+        }
+    });
+
     test("a people-book merge shows the merged name on a label, a confirmed range, a guess and a suggestion", () => {
         const merges = [
             { token: "m1", people: [{ name: "ann.old@example.com" }, { name: "Ann Lee" }], name: "Ann Lee", at },

@@ -13,7 +13,8 @@
  *   of another owner moves to the person first.
  * - `several`: the line says that several voices speak on it and shows no name (`assign` with `several`), and its
  *   sample is refused for everybody.
- * - `someone-else`: the sample is refused for its owner. The line keeps its name, and the command lists it.
+ * - `someone-else`: the line gets "not this person" for every name that it shows or would show next, with or without a
+ *   saved sample, and its sample is refused for its owner. A name that a person decided stays, and the command lists it.
  * - `cannot-tell`: nothing.
  * An answer that the store holds already changes nothing, so a run that stopped can be started again. A line that now
  * shows another name than such an answer is listed and left as it is: a later decision gave it that name.
@@ -37,9 +38,13 @@ import { MeetingStore, SEVERAL_VOICES } from "@genesiscz/utils/meetings/record";
 import type { SampleId, VoiceOwner } from "@genesiscz/utils/meetings/voice-library";
 import { shellQuote } from "@genesiscz/utils/shell/quote";
 import { z } from "zod";
+import type { DecisionAction } from "../../../../src/meetings/lib/decision-actions";
 import { callerActor } from "../../../../src/meetings/lib/decision-journal";
 import { samePerson } from "../../../../src/meetings/lib/engine/learning/heard-voice";
+import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
+import { type LineRefusals, lineRefusals } from "../../../../src/meetings/lib/refused-names";
 import { type MeetingsClient, withMeetingsClient } from "../../../../src/meetings/lib/service/client";
+import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { backupVoiceState } from "../../../../src/meetings/lib/voice-backup";
 import { SEVERAL, SOMEONE_ELSE } from "./ledger";
 
@@ -132,7 +137,7 @@ async function apply(client: MeetingsClient, answers: readonly Answer[], write: 
     const ownerOf = (name: string): VoiceOwner => owners.find((one) => same(one.name, name)) ?? { name };
     const corrections: Correction[] = [];
     const namings = new Map<string, Naming>();
-    const keptNames: Answer[] = [];
+    const someoneElse = new Map<string, number[]>();
     let known = 0;
     const nameLine = (answer: Answer, person: string | undefined, heard: SampleId[]) => {
         const key = `${answer.meeting}\n${person ?? SEVERAL}`;
@@ -158,8 +163,8 @@ async function apply(client: MeetingsClient, answers: readonly Answer[], write: 
 
             if (answer.answer === SEVERAL) {
                 nameLine(answer, undefined, []);
-            } else if (saved.length > 0) {
-                keptNames.push(answer);
+            } else {
+                someoneElse.set(answer.meeting, [...(someoneElse.get(answer.meeting) ?? []), answer.line]);
             }
             continue;
         }
@@ -222,6 +227,25 @@ async function apply(client: MeetingsClient, answers: readonly Answer[], write: 
         );
     }
 
+    const refusals = new Map<string, LineRefusals>();
+    for (const [meeting, lines] of someoneElse) {
+        const record = store.read(meeting);
+        if (!record) {
+            throw new Error(`No meeting ${meeting}`);
+        }
+
+        const opened = OpenedMeeting.of(store, record, await localCompletionSource(record, store));
+        const plan = lineRefusals(record, (await opened.meeting()).transcript, lines);
+        refusals.set(meeting, plan);
+        const names = plan.items.length + plan.findings.length;
+        out.println(`${meeting}: "not this person" for ${names} names on ${lines.length} lines`);
+        overruled.push(
+            ...plan.decided.map(
+                ({ line, name }) => `${meeting} line ${line}: you heard someone else, ${name} is decided`
+            )
+        );
+    }
+
     for (const text of overruled) {
         out.println(`NOT CHANGED ${text}`);
     }
@@ -277,13 +301,29 @@ async function apply(client: MeetingsClient, answers: readonly Answer[], write: 
         failed.push(...result.skipped.map((skip) => `${meeting}, ${named(naming)}: ${skip.reason}`));
     }
 
+    for (const [meeting, { items, findings }] of refusals) {
+        const decide = async (action: DecisionAction) => {
+            const result = await client.call("decision.apply", {
+                meeting,
+                action,
+                reason: "I heard somebody else on a listening page",
+            });
+            if (result.entry) {
+                done(`tools meetings reopen ${meeting} --token ${result.entry.token}`);
+            }
+            failed.push(...result.skipped.map((skip) => `${meeting}, not this person: ${skip.reason}`));
+            return result.entry?.changes.flatMap(({ id, before }) => (before ? [] : [id])) ?? [];
+        };
+        const added = findings.length > 0 ? await decide({ kind: "add", findings, allowDuplicates: true }) : [];
+        if (items.length + added.length > 0) {
+            await decide({ kind: "reject", items: [...items, ...added] });
+        }
+    }
+
     for (const text of failed) {
         out.println(`NOT DONE ${text}`);
     }
 
-    for (const { meeting, from, answer } of keptNames) {
-        out.println(`The line keeps its name: ${meeting} ${from}s (you heard: ${answer})`);
-    }
     out.println(SafeJSON.stringify({ before: counted(samples), after: counted(await list()), notDone: failed.length }));
     out.println(`Backup and undo: ${backup}`);
 }

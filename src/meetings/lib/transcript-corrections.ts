@@ -46,6 +46,7 @@ import { relatedReadings } from "./engine/review/RecurringReview";
 import { repeatedLabelScores } from "./engine/review/RepeatedLabelReview";
 import { voiceFindingOf } from "./engine/words/finding";
 import { openQuestions } from "./questions";
+import { type RefusedNames, refusedNames, refusedOnLine } from "./refused-names";
 import { standingAssignment } from "./speaker-assign";
 import { needsSpeakerReview } from "./speaker-scores";
 import { diagnoseTermAddress } from "./term-address";
@@ -375,10 +376,12 @@ export function correctionsOf(
                       item: item.id,
                       ...rangeAddress(item),
                       ...guessOf(item),
+                      ...(item.status === "suggested" ? { refusable: true } : {}),
                   },
               ]
             : []
     );
+    const refused = shownRefusals(record, name);
     const assignmentRanges = assignments.map((assignment) => ({
         label: assignment.label,
         fromSec: assignment.fromSec - LINE_AT_TOLERANCE_SEC,
@@ -431,6 +434,7 @@ export function correctionsOf(
             ),
         },
         // The removal's own line address, so two identical lines at one second are told apart, never both refused.
+        ...(refused.length > 0 ? { refused } : {}),
         removals: used.flatMap((item) =>
             item.kind === "removal"
                 ? [{ item: item.id, fromSec: item.fromSec, toSec: item.toSec, heard: item.heard, ...address(item) }]
@@ -488,8 +492,18 @@ export function correctionsOf(
             ? {}
             : { dictionary: resolveDictionary(config, { project: record.project, meeting: record.dictionary }) }),
         notes: opts.format === "md" ? "sup" : "inline",
-        ...(passages.length > 0 ? { unclear: { label: languageSettings(config).render.unclearLabel, passages } } : {}),
+        ...(passages.length > 0 || refused.length > 0
+            ? { unclear: { label: languageSettings(config).render.unclearLabel, passages } }
+            : {}),
     };
+}
+
+/** The refused names of a record, each also as the meeting shows it now (a rename, a merge). */
+function shownRefusals(record: MeetingRecord, name: (name: string) => string): RefusedNames[] {
+    return refusedNames(record).map((one) => ({
+        ...one,
+        people: [...new Set(one.people.flatMap((person) => [person, name(person)]))],
+    }));
 }
 
 /** What the transcript of a meeting is after its corrections, and what became of each item it applied. */
@@ -595,6 +609,7 @@ export function correctTranscript(options: {
     const guessedAs = new Map<TranscriptEntry, string>();
     // Who stands behind the name of each line a decision or a rename gave; the others show the source's own label.
     const namedBy = new Map<TranscriptEntry, NameAuthority>();
+    const refused = shownRefusals(record, nameOf);
     const repeated = options.withSuggested ? repeatedLabelScores(record, transcript) : undefined;
     const applied = {
         ...corrected,
@@ -667,7 +682,15 @@ export function correctTranscript(options: {
                 return [{ ...decided, speaker, band: "open", guess: false, voices }];
             }
             const proposals = speakerRanges.filter(
-                (item) => item.status !== "rejected" && covers(item, { atSec, sourceIndex })
+                (item) =>
+                    item.status !== "rejected" &&
+                    covers(item, { atSec, sourceIndex }) &&
+                    !(
+                        item.status === "suggested" &&
+                        item.speaker &&
+                        atSec !== undefined &&
+                        refusedOnLine(refused, { label: item.label, atSec, index: sourceIndex }, item.speaker)
+                    )
             );
             const proposal = strongestRange(proposals);
             const confidence = proposal?.confidence;
