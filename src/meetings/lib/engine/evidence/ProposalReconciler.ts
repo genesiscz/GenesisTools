@@ -163,9 +163,16 @@ export function confidentVoiceName(item: NewItem, applyAbove: number): boolean {
     );
 }
 
-/** `evidence.retired` of a range that comes back when a later run finds it again. */
+/**
+ * `evidence.retired` of a range that comes back when a later run finds it again. The finding brings its own rules,
+ * confidence and evidence, so nothing of the reason that set the range aside comes back with it. Without this a
+ * finding for the same person on the line has no place to stand: the range that holds its key is closed.
+ */
 const REVIVED: ReadonlySet<unknown> = new Set([
     "speaker-eligibility",
+    "calibrated-seat",
+    "independent-voice",
+    "not-the-seat-person",
     CHANNEL_CUT_RETIREMENT,
     SOURCE_NAME_RETIREMENT,
     LOST_GUESS_RETIREMENT,
