@@ -185,6 +185,15 @@ export function namedByVoice(item: Pick<MeetingItem, "status" | "rules">): boole
 }
 
 /**
+ * What the voice comparison measured for the name of a range. Undefined when a voice only agreed with a range that
+ * another rule made: that range's confidence is no voice score, and neither is the gate a voice range passed.
+ */
+export function voiceScoreOf(item: Pick<MeetingItem, "evidence">): number | undefined {
+    const score = item.evidence?.score;
+    return typeof score === "number" ? score : undefined;
+}
+
+/**
  * Whether the range that names a line shows its name as a guess (`[Name: 60 %]`): an agent's stated range or a rule's
  * range under the apply threshold. A confirmed range and one built on the user's answer show the name plainly at any
  * confidence, because the user decided it; an agent's confidence is its own doubt, and a plain name would hide it.

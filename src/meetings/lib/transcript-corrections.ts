@@ -11,6 +11,7 @@ import {
     showsAsGuess,
     strongestFirst,
     strongestRange,
+    voiceScoreOf,
     weakestFirst,
 } from "@genesiscz/utils/meetings/range-strength";
 import {
@@ -610,10 +611,11 @@ export function correctTranscript(options: {
             fused: config.global.speakerLabels.fusion.mode === "independent",
         });
     /**
-     * The confidence of a name that shows plainly. Where the strongest range is itself only a guess, another finding for
-     * the same person made the name plain, and its number is the one to show. The source's own label has none.
+     * The range behind a name that shows plainly. Where the strongest range is itself only a guess, another finding for
+     * the same person made the name plain, so its number and its source are the ones to show. The source's own label has
+     * no range.
      */
-    const plainConfidence = (proposal: RangeItem | undefined, others: readonly RangeItem[]) =>
+    const plainRange = (proposal: RangeItem | undefined, others: readonly RangeItem[]) =>
         proposal?.speaker && isGuess(proposal)
             ? strongestRange(
                   others.filter(
@@ -623,8 +625,11 @@ export function correctTranscript(options: {
                           !needsSpeakerReview(one) &&
                           !isGuess(one)
                   )
-              )?.confidence
-            : proposal?.confidence;
+              )
+            : proposal;
+    // The name that a line has from its source label alone, after the renames.
+    const labelNames = (label: string, person: string) =>
+        sameName(nameOf(corrections.labels?.[label] ?? label), nameOf(person));
     const refused = refusedNames(record, nameOf);
     const repeated = options.withSuggested ? repeatedLabelScores(record, transcript) : undefined;
     const applied = {
@@ -756,13 +761,6 @@ export function correctTranscript(options: {
                     },
                 ];
             }
-            const voiceName =
-                (options.withSuggested || options.include?.includes(proposal?.id ?? "")) &&
-                !assigned &&
-                proposal?.status === "suggested" &&
-                !needsSpeakerReview(proposal) &&
-                proposal.speaker &&
-                namedByVoice(proposal);
             let band: TranscriptEntry["band"];
 
             if (isUnclearMarker(entry.speaker, unclearLabel)) {
@@ -790,13 +788,25 @@ export function correctTranscript(options: {
                 }
             }
 
-            const confidence = band === "applied" ? plainConfidence(proposal, proposals) : proposal?.confidence;
-            const score = typeof proposal?.evidence?.score === "number" ? proposal.evidence.score : confidence;
+            const naming = band === "applied" ? plainRange(proposal, proposals) : proposal;
+            const confidence = naming?.confidence;
             // A linked reading can show a different name from the undecided range.
             // Never give it that range's confidence or promote it through a display threshold.
             const guess = guessed.get(rawEntry)?.normalize("NFC");
             const suggested = proposal?.speaker && nameOf(proposal.speaker).normalize("NFC");
             const linkedGuess = guess !== undefined && guess !== suggested;
+            // The voice is the source of a name only where its range supplied it. A plain name that the line's own label
+            // already gives came from the label, and the voice only agrees with it.
+            const voiceName =
+                (band === "guess" || band === "applied") &&
+                (options.withSuggested || options.include?.includes(naming?.id ?? "")) &&
+                !assigned &&
+                naming?.status === "suggested" &&
+                !needsSpeakerReview(naming) &&
+                naming.speaker &&
+                namedByVoice(naming) &&
+                !(band === "applied" && labelNames(naming.label, naming.speaker));
+            const nameScore = voiceName ? voiceScoreOf(naming) : undefined;
             const line: TranscriptEntry = {
                 ...entry,
                 // A mark (`[unclear: …]`, `[Name: 60 %]`) was built from names already resolved; a plain name is
@@ -818,7 +828,7 @@ export function correctTranscript(options: {
                           ...(voiceName && !linkedGuess
                               ? {
                                     nameSource: "voice" as const,
-                                    ...(score === undefined ? {} : { nameScore: score }),
+                                    ...(nameScore === undefined ? {} : { nameScore }),
                                 }
                               : {}),
                       }

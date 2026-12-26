@@ -9248,7 +9248,7 @@ test("canonical matched call embeddings feed speaker rules without asking, while
         model: "fixture-model",
         quality: "matched" as const,
         person: "Bob Example",
-        candidates: [{ person: "Bob Example", score: 0.8 }],
+        candidates: [{ person: "Bob Example", score: 0.71 }],
         reason: "cosine and margin passed",
     };
     const run = ({
@@ -9307,6 +9307,8 @@ test("canonical matched call embeddings feed speaker rules without asking, while
             speaker: "Bob Example",
             confidence: 0.8,
             rules: [MeetingRule.VoiceEmbedding],
+            // The measured match beside the gate, so no reader takes the gate for the voice score.
+            evidence: expect.objectContaining({ decisionGate: "cosine and margin", score: 0.71 }),
         })
     );
     expect(matched.filter((item) => item.kind === "question")).toHaveLength(0);
