@@ -240,7 +240,7 @@ struct MeetingDetailView: View {
             // title line and this line (window audit, change 1). The people strip under it, a seats button and a constant
             // "Suggested agent findings: not applied" took three more rows and were cut at the right edge.
             WrapLayout(spacing: 8, lineSpacing: 8) {
-                Text(verbatim: whenLine(overview)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                Text(verbatim: Self.whenLine(overview, record: record)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                 if let overview { MeetingBadgesView(meeting: overview, open: { detail.show($0) }) }
                 if let reason = record?.recording?.stopReason, reason == "failed" || reason == "error" {
                     Badge("Recording failed", color: KitPalette.removed, symbol: "exclamationmark.triangle")
@@ -296,8 +296,9 @@ struct MeetingDetailView: View {
         }
     }
 
-    private func whenLine(_ meeting: OverviewMeeting?) -> String {
-        guard let meeting else { return "" }
+    /// A meeting older than the list's days (an open question opens one) has its time from its own record.
+    static func whenLine(_ meeting: OverviewMeeting?, record: MeetingRecordView?) -> String {
+        guard let meeting else { return record.map { MeetingsFormat.dayTime($0.start) } ?? "" }
         return [MeetingsFormat.dayTitle(meeting.day), MeetingsFormat.time(meeting.start), MeetingsFormat.length(meeting.durationSec)]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
