@@ -145,6 +145,10 @@ saved mode, else `automatic`. It adds suggested items and applies none. The job 
 Mac is on battery, and until the transcript is there. A recording that starts during a run stops the run, and the job
 starts again after it. `tools meetings jobs` lists the jobs, `jobs follow <job>` prints one live.
 
+The engine hears the voices of a recording of up to eight hours. Of a longer one it hears the first eight, and the job
+says from which time on the names come without the sound. When the service dies during a run, the job starts again by
+itself, once.
+
 `show`, `items`, `rows`, `transcript`, `summary`, `speakers stats`, `export`, `overview` and `polish build` print one line on
 stderr while a job of the meeting waits or runs, and put `job` into their `--json` (a list keeps its shape, and the job
 goes to stderr as JSON). `suggest`, `finish`, `voices apply` and `items by-channel` write the same items, so they refuse

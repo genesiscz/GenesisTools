@@ -2006,16 +2006,16 @@ describe("isolated playback echo and speaker enrolment", () => {
         }
     );
     test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
-        "a recording longer than the bound is refused before anything is decoded",
+        "a recording longer than the bound gives its first part, so a run over it goes on",
         async () => {
             const root = mkdtempSync(join(tmpdir(), "echo-bound-"));
             const input = join(root, "long.wav"),
                 cachePath = join(root, "echo.json");
             stereoWav(input);
 
-            await expect(collectEcho({ audioPath: input, cachePath, layout: "left-mic", maxSec: 1 })).rejects.toThrow(
-                "audio bound of 1 seconds"
-            );
+            const cache = await collectEcho({ audioPath: input, cachePath, layout: "left-mic", maxSec: 1 });
+            expect(cache?.blocks).toHaveLength(1);
+            expect(echoForRange(cache!, 1, 2)).toBeUndefined();
             expect(fs.readdirSync(root).filter((name) => name.endsWith(".s16"))).toEqual([]);
         }
     );

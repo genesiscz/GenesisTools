@@ -82,29 +82,32 @@ export class AudioDecodeStalledError extends Error {
 }
 
 /**
- * One physical channel at the container origin. Refuse an over-budget file instead of truncating it. The limit is on
- * the silence of the decoder and not on its whole time: on a busy Mac a track of two hours is slow, not stuck.
+ * One physical channel at the container origin. An over-budget file is refused, and never truncated unless the caller
+ * asks for its start (`longer: "cut"`), because then the caller has to say what is missing. The limit is on the silence
+ * of the decoder and not on its whole time: on a busy Mac a track of two hours is slow, not stuck.
  */
 export async function toFloat32AudioTrack(
     inputPath: string,
     options: {
         channel: 0 | 1;
         maxSec: number;
+        longer?: "refuse" | "cut";
         signal?: AbortSignal;
         stallMs?: number;
     }
 ): Promise<Float32Array> {
-    if (
-        !Number.isSafeInteger(options.maxSec) ||
-        options.maxSec < 1 ||
-        options.maxSec > 10800 ||
-        ![0, 1].includes(options.channel)
-    ) {
+    if (!Number.isSafeInteger(options.maxSec) || options.maxSec < 1 || ![0, 1].includes(options.channel)) {
         throw new RangeError("Invalid channel or duration budget");
     }
     return decodeFloat32(
         inputPath,
-        { channel: options.channel, signal: options.signal, decoderThreads: 1, stallMs: options.stallMs ?? 180_000 },
+        {
+            channel: options.channel,
+            signal: options.signal,
+            decoderThreads: 1,
+            stallMs: options.stallMs ?? 180_000,
+            cut: options.longer === "cut",
+        },
         options.maxSec,
         1
     );
@@ -120,6 +123,8 @@ async function decodeFloat32(
         timeoutMs?: number;
         /** Instead of `timeoutMs`: the longest wait for the next sound. */
         stallMs?: number;
+        /** End at `duration`. Without it a longer file is read one second further, so it is seen and refused. */
+        cut?: boolean;
     },
     duration: number,
     tracks: number
@@ -150,7 +155,7 @@ async function decodeFloat32(
             "-map",
             "[out]",
             "-t",
-            String(duration + (options.fromSec === undefined ? 1 : 0)),
+            String(duration + (options.fromSec === undefined && !options.cut ? 1 : 0)),
             "-ar",
             "16000",
             "-ac",

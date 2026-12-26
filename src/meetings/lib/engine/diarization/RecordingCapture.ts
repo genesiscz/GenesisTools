@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { PhysicalAddress } from "../signal/VerifiedPcm";
 import type { Detection } from "./Diarizer";
 import { globalLocalVoices, globalRule } from "./GlobalVoices";
+import { answerLimits } from "./native-protocol";
 import { recordingGrid } from "./RecordingTurns";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -13,9 +14,9 @@ export const detectionSchema = z.strictObject({
     turns: z
         .array(span.extend({ group: z.string().regex(/^\d+$/) }))
         .min(1)
-        .max(10000),
+        .max(answerLimits.turns),
     overlap: z.literal("unknown"),
-    overlapWarnings: z.array(span).max(5000).optional(),
+    overlapWarnings: z.array(span).max(answerLimits.warnings).optional(),
     voices: z
         .array(
             z.strictObject({
