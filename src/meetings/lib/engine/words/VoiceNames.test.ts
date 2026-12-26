@@ -3,7 +3,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
-import { type MeetingItem, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import {
+    type MeetingItem,
+    MeetingStore,
+    meetingItemSchema,
+    meetingRecordSchema,
+} from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
 import { Storage } from "@genesiscz/utils/storage/storage";
@@ -2093,6 +2098,63 @@ describe("suggestions from whole voices", () => {
                 expect(how === "heard" ? person : how).toEqual(how === "heard" ? TOMAS : 60);
             }
         });
+    });
+
+    test("a name that a person took off one line is not given to that line again, by any way that finds it", async () => {
+        const before = (await planned({})).items;
+        const on = (items: MeetingItem[], line: number) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" && item.status !== "rejected" && item.evidence?.transcriptLine === line
+                    ? [item.speaker]
+                    : []
+            );
+        const named = before.find(
+            (item) => item.kind === "speaker-range" && item.status === "suggested" && item.speaker !== undefined
+        );
+        const line = Number(named?.evidence?.transcriptLine);
+        const person = named?.kind === "speaker-range" ? named.speaker : undefined;
+        expect(on(before, line)).toEqual([person]);
+
+        // The question about the line offered him, and somebody took none of its people. The range that it refused had
+        // another name, so only "none of these" keeps him away.
+        const item = { status: "rejected", rules: [], suggestedAt: START, decidedAt: START };
+        const asked = {
+            ...item,
+            id: "i900",
+            kind: "question",
+            status: "confirmed",
+            about: "speaker",
+            fromSec: line * 10,
+            toSec: line * 10 + 8,
+            question: "Who is it?",
+            choices: ["Zita Example", person],
+            decides: ["i901"],
+            priority: 3,
+            answer: "none of these",
+        };
+        const range = {
+            ...item,
+            id: "i901",
+            kind: "speaker-range",
+            label: "Speaker",
+            fromSec: line * 10,
+            toSec: line * 10,
+            speaker: "Zita Example",
+            evidence: { transcriptLine: line },
+            decision: {
+                token: "refused",
+                previous: { status: "suggested" },
+                actor: { kind: "window" },
+                entry: { action: "answer", question: "i900" },
+            },
+        };
+        const refused = [asked, range].map((one) => meetingItemSchema.parse(one));
+        const after = (await planned({ items: refused })).items;
+        expect(on(after, line)).toEqual([]);
+        const others = before.filter((item) => item.id !== named?.id && item.kind === "speaker-range");
+        for (const { evidence } of others) {
+            expect(on(after, Number(evidence?.transcriptLine))).toEqual(on(before, Number(evidence?.transcriptLine)));
+        }
     });
 
     describe("lines that an earlier answer gave to another person", () => {

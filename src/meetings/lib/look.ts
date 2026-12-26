@@ -22,6 +22,7 @@ import { itemMomentSpot } from "./moment";
 import { meetingTimeRangeSchema } from "./moment-schema";
 import { OpenedMeeting } from "./opened-meeting";
 import { openQuestions } from "./questions";
+import { refusedNames, refusedOnLine } from "./refused-names";
 import { standingAssignment } from "./speaker-assign";
 import { inStretch, unlabeledStretches } from "./unlabeled";
 
@@ -82,6 +83,7 @@ export function lineSpeakerFacts(record: MeetingRecord, window: { fromSec: numbe
             item.fromSec <= window.toSec
     );
     const unlabeled = unlabeledStretches(record.items).filter((item) => item.status === "confirmed");
+    const refused = refusedNames(record);
     return (line: Pick<LineEvidence, "index" | "label" | "startSec">) => {
         const covering = ranges.filter(
             (item) =>
@@ -96,7 +98,17 @@ export function lineSpeakerFacts(record: MeetingRecord, window: { fromSec: numbe
         return {
             covering,
             suggested: strongestRange(
-                covering.filter((item) => item.status === "suggested" && item.speaker && !guardedSpeakerReview(item))
+                covering.filter(
+                    (item) =>
+                        item.status === "suggested" &&
+                        item.speaker &&
+                        !guardedSpeakerReview(item) &&
+                        !refusedOnLine(
+                            refused,
+                            { label: line.label, atSec: line.startSec, index: line.index },
+                            item.speaker
+                        )
+                )
             ),
             confirmed,
             assigned: standingAssignment(record.speakers.assignments, {

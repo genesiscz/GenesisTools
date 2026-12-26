@@ -7781,6 +7781,76 @@ test("a forty-line question leads, and its answer names the part that plays and 
     });
 });
 
+test("somebody else on a line takes off every name that the line shows or would show next, and Undo gives them back", async () => {
+    const { lineRefusals } = await import("./refused-names");
+    const transcript = ["Voice", "Voice", "Voice", "Bob Example", "Voice", "Voice"].map((speaker, index) => ({
+        startSec: index * 10,
+        speaker,
+        text: "We will prepare the design document.",
+    }));
+    const fx = await fixture(
+        [
+            speakerRange("i1", 0, { toSec: 20, speaker: "Alice Example", confidence: 0.5 }),
+            speakerRange("i2", 10, { speaker: "Alice Example", confidence: 0.95 }),
+            speakerRange("i3", 10, { speaker: "Bob Example", confidence: 0.4 }),
+            speakerRange("i4", 40, { speaker: "Alice Example", confidence: 0.9 }),
+            speakerRange("i5", 50, { speaker: "Alice Example", status: "confirmed", rules: [MeetingRule.User] }),
+        ],
+        {},
+        { participants: ["Alice Example", "Bob Example"].map((name) => ({ name, from: ["hand"] })) }
+    );
+    const decide = async (question: string) => {
+        const { entry } = await fx.journal.apply({
+            meeting: fx.meeting.id,
+            actor: person,
+            action: { kind: "confirm", items: [question] },
+        });
+        return entry;
+    };
+    await fx.store.update(fx.meeting.id, { command: "test", change: "open" }, (record) => {
+        record.items.find((item) => item.id === "i5")!.status = "suggested";
+    });
+    await decide("i5");
+    const read = () => fx.store.read(fx.meeting.id)!;
+    const shown = () =>
+        correctTranscript({
+            record: read(),
+            transcript,
+            config: meetingsConfigSchema.parse({}),
+            format: "json",
+            withSuggested: true,
+        }).entries.map((entry) => entry.suggestedSpeaker ?? entry.speaker);
+    const before = shown();
+    expect(before.map((name) => name.split(" ")[0])).toEqual(["Alice", "Alice", "Alice", "Bob", "Alice", "Alice"]);
+
+    // Line 0 has only the wide range, line 1 three guesses, line 3 the source's own name; a person decided line 5.
+    const plan = lineRefusals(read(), transcript, [0, 1, 3, 5]);
+    expect(plan.items).toEqual(["i2", "i3"]);
+    expect(
+        plan.findings.map((finding) => [
+            finding.kind === "speaker-range" && finding.speaker,
+            "line" in finding && finding.line,
+        ])
+    ).toEqual([
+        ["Alice Example", 0],
+        ["Bob Example", 3],
+    ]);
+    expect(plan.decided).toEqual([{ line: 5, name: "Alice Example" }]);
+
+    const apply = (action: DecisionAction) => fx.journal.apply({ meeting: fx.meeting.id, actor: person, action });
+    const added = await apply({ kind: "add", findings: plan.findings, allowDuplicates: true });
+    const ids = added.entry!.changes.map((change) => change.id);
+    const refusal = await apply({ kind: "reject", items: [...plan.items, ...ids] });
+    expect(refusal.skipped).toEqual([]);
+    expect(shown()).toEqual(["Voice", "Voice", before[2]!, "[nejasné: not Bob Example]", before[4]!, before[5]!]);
+    expect(lineRefusals(read(), transcript, [0, 1, 3])).toEqual({ items: [], findings: [], decided: [] });
+
+    for (const { entry } of [refusal, added]) {
+        await fx.journal.revert({ meeting: fx.meeting.id, actor: person, token: entry!.token });
+    }
+    expect(shown()).toEqual(before);
+});
+
 describe("an answer names the lines that its clip plays", () => {
     const voice = Array.from({ length: 9 }, (_, index) => ({
         startSec: index * 10,

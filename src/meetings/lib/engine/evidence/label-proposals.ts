@@ -12,6 +12,7 @@ import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { NewItem } from "../../new-item";
 import type { RangeItem } from "../../questions";
+import { refusedNames, refusedOnLine } from "../../refused-names";
 import { speakerLabelRule } from "../../speaker-labels";
 import { ATTENDANCE_CONFIDENCE } from "../../speaker-labels/seat";
 import type { LineLabel } from "../../speaker-labels/types";
@@ -333,11 +334,19 @@ export function labeledItems(options: {
         people.some((name) => sameName(name, speaker)) &&
         !open.some((item) => item.label === speaker && item.fromSec <= at && item.toSec >= at);
 
-    // Whom a person took off the voice of a line, nobody gives that line to, on whatever it rests.
+    // Whom a person took off a line or off its voice, nobody gives that line to, on whatever it rests.
     const refusedOn = new Map(
         options.labels.flatMap(({ index, refused }) => (refused ? [[index, refused] as const] : []))
     );
-    const refusedAt = (index: number, name: string) => !!refusedOn.get(index)?.some((one) => sameName(one, name));
+    const refusedLines = refusedNames(record);
+    const refusedAt = (index: number, name: string) => {
+        const line = meeting.transcript[index];
+        return (
+            !!refusedOn.get(index)?.some((one) => sameName(one, name)) ||
+            (line?.startSec !== undefined &&
+                refusedOnLine(refusedLines, { label: line.speaker, atSec: line.startSec, index }, name))
+        );
+    };
 
     for (const label of [...options.labels].sort((a, b) => a.index - b.index)) {
         const refused = (name: string) => refusedAt(label.index, name);
@@ -447,7 +456,7 @@ export function labeledItems(options: {
             continue;
         }
 
-        if (!label.person) {
+        if (!label.person || refused(label.person)) {
             continue;
         }
 
