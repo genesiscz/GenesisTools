@@ -21,19 +21,20 @@ describe("detectDevice", () => {
 
 describe("resolvePipelineDevice", () => {
     /**
-     * The forced-CPU rule. transformers.js's onnxruntime-node binding registers
-     * only "cpu" on macOS, so passing it the "coreml" that `detectDevice` picks
-     * throws "Unsupported device: 'coreml'". CoreML is still reachable — through
-     * the darwinkit runtime, not through transformers.js. If this ever returns
-     * "coreml" on darwin, every local pipeline load breaks.
+     * transformers.js takes "coreml" on a Mac and leaves the work to the CPU. The vectors of an index come from the CPU,
+     * and stay comparable only when every later one does too. So on a Mac only speech goes to the GPU.
      */
-    test("never hands transformers.js a device it cannot register", async () => {
-        const device = await resolvePipelineDevice();
+    test("only a speech model runs on the GPU of a Mac", async () => {
+        const [embedding, speech] = await Promise.all(
+            ["feature-extraction", "automatic-speech-recognition"].map(resolvePipelineDevice)
+        );
 
-        expect(device).not.toBe("coreml");
+        expect([embedding, speech]).not.toContain("coreml");
 
         if (process.platform === "darwin") {
-            expect(device).toBe("cpu");
+            expect(embedding).toBe("cpu");
+            // Without the installed runtime nothing says that it can use the GPU.
+            expect(["webgpu", "cpu"]).toContain(speech!);
         }
     });
 });
