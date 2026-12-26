@@ -4,7 +4,8 @@ import { MeetingRule } from "./rules";
 /**
  * How strongly a speaker range states its name, whatever its age. A person's confirmation outranks a range built on
  * the user's answer (its rules include the user's rule), that outranks a range an agent stated (`items add`), and that
- * outranks a rule's automatic finding (the seat, the voice).
+ * outranks a rule's automatic finding (the seat, the voice). One automatic finding can still take a line from a stated
+ * range: a speakers pass sets the range aside when the whole voice is sure of somebody else (ADR 0132).
  */
 export enum RangeStrength {
     Automatic = 0,
