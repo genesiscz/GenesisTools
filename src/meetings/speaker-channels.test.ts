@@ -130,6 +130,12 @@ describe("seat suggestions", () => {
         const storage = new Storage(`seats-merge-${process.pid}`);
         const merge = await new PeopleBook({ storage }).merge({ people: [{ name: address }, { name }], name });
         const samePerson = mergeMatcher([merge]);
+        // The call shows one word, the voice library another order: only the merged name joins the two.
+        const short = { ...merge, people: [{ name }, { name: "Alicia" }] satisfies typeof merge.people };
+        const library = `${name.split(" ").toReversed().join(", ")} (QT)`;
+        expect(mergeMatcher([merge, short])("Alicia", library)).toBe(true);
+        expect(mergeMatcher([merge, short])("Alicia", address)).toBe(true);
+        expect(mergeMatcher([merge, short])("Alicia", "Bob Example")).toBe(false);
         const typed = suggestSeats({ record: meeting, ranges: [], lines: [], room: [name], samePerson });
         expect(typed.seats.room).toEqual([name]);
         expect(typed.people.map((row) => [row.name, row.seat, row.reason])).toEqual([

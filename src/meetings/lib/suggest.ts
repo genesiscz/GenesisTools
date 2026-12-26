@@ -828,6 +828,7 @@ function buildSuggestions(
                 meeting: options.meeting,
                 applyAbove: options.applyAbove,
                 fusion: options.fusion,
+                samePerson: options.samePerson,
                 sourceDoubts:
                     options.voiceNames &&
                     sourceDoubts({
