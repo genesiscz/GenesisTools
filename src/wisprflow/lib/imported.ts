@@ -11,7 +11,8 @@ import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import { finalTranscript, parseLive, withoutWordLoops } from "./live";
-import type { Meeting } from "./types";
+import { type ListFilter, rowLimit } from "./local";
+import type { Meeting, MeetingSummary } from "./types";
 
 const { log } = logger.scoped("wisprflow-imported");
 
@@ -196,13 +197,85 @@ export function readImportedExport(id: string, root: string = importedStoreRoot(
     return parsed;
 }
 
+/** The meetings of the import store that match the filter, newest first, read as `listLocalMeetings` reads the app's. */
+export function listImportedMeetings(filter: ListFilter, root: string = importedStoreRoot()): MeetingSummary[] {
+    if (!existsSync(root)) {
+        return [];
+    }
+
+    const since = filter.since ? Date.parse(filter.since) : Number.NEGATIVE_INFINITY;
+    const until = filter.until ? Date.parse(filter.until) : Number.POSITIVE_INFINITY;
+    const query = filter.query?.toLowerCase();
+    const folder = filter.folder?.toLowerCase();
+    const meetings = readdirSync(root).flatMap((id): ImportedHead[] => {
+        try {
+            const meeting = importedMeetingHead(id, root);
+            return meeting ? [meeting] : [];
+        } catch (error) {
+            log.warn({ error, id }, "an imported export does not read; the list goes on without it");
+            return [];
+        }
+    });
+
+    return meetings
+        .filter((meeting) => {
+            const start = Date.parse(meeting.start);
+            return (
+                start >= since &&
+                start < until &&
+                (!folder || meeting.folders.some(({ name }) => name.toLowerCase().includes(folder))) &&
+                (!query ||
+                    [meeting.title, meeting.summary, meeting.notes].some((text) => text.toLowerCase().includes(query)))
+            );
+        })
+        .sort((a, b) => Date.parse(b.start) - Date.parse(a.start))
+        .slice(0, rowLimit(filter.limit))
+        .map(({ id, title, start, end, modifiedAt, hasTranscript, shareLink, folders, excerpt }) => ({
+            id,
+            title,
+            start,
+            end,
+            modifiedAt,
+            hasTranscript,
+            shareLink,
+            folders,
+            excerpt,
+            imported: true,
+        }));
+}
+
+/** What the export of an imported meeting says beside its lines. */
+export type ImportedHead = Omit<Meeting, "transcript" | "transcriptGap" | "lineShifts">;
+
+/**
+ * The imported meeting without its lines, for a list and for the owner of a recording: it reads neither the live lines
+ * nor repairs the transcript, which is most of the cost of {@link readImportedExport}.
+ */
+export function importedMeetingHead(id: string, root: string = importedStoreRoot()): ImportedHead | undefined {
+    const folder = importedMeetingFolder(id, root);
+
+    if (!folder) {
+        return undefined;
+    }
+
+    const path = join(folder, MEETING_FILE);
+    const cached = parsedExports.get(path, fileIdentity(path));
+    const {
+        transcript: _,
+        transcriptGap: __,
+        lineShifts: ___,
+        ...head
+    } = (cached ?? parseExport(readFileSync(path, "utf8"), path)).meeting;
+    return structuredClone(head);
+}
+
 /** The recording user of an imported meeting: its participant marked as self on the recording Mac. */
-export function importedSelfName(meeting: Meeting): string | undefined {
+export function importedSelfName(meeting: Pick<Meeting, "participants">): string | undefined {
     return meeting.participants.find((person) => person.isSelf)?.name;
 }
 
 /** Who recorded an imported meeting: someone at another Mac, named when the export marks its self. */
-export function importedRecordedBy(meeting: Meeting): { owner: false; person?: string } {
+export function importedRecordedBy(meeting: Pick<Meeting, "participants">): { owner: false; person?: string } {
     const person = importedSelfName(meeting);
     return { owner: false, ...(person ? { person } : {}) };
 }

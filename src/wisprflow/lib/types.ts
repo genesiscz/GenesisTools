@@ -22,6 +22,8 @@ export interface MeetingSummary {
     shareLink?: string;
     folders: Folder[];
     excerpt?: string;
+    /** In a list: the meeting is an export imported from another Mac (`meetings import`). */
+    imported?: true;
 }
 
 export interface Meeting extends MeetingSummary {
