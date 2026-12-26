@@ -34,7 +34,12 @@ export class AILocalProvider
 {
     readonly type = "local-hf" as const;
     readonly dimensions = 384;
-    private runtime = new TransformersJsRuntime();
+    private readonly runtime: TransformersJsRuntime;
+
+    /** A benchmark passes a runtime that starts the model another way. */
+    constructor(options: { runtime?: TransformersJsRuntime } = {}) {
+        this.runtime = options.runtime ?? new TransformersJsRuntime();
+    }
     private langDetector: LanguageDetector | null = null;
 
     async isAvailable(): Promise<boolean> {

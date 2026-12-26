@@ -47,6 +47,9 @@ re-deriving how it was produced.
 - [`pre-push/`](pre-push/) — `pushed-tip.ts`: what the pre-push hook pays to check the pushed commit in a kept clone
   instead of the files on disk (`--arms setup`: the clean-checkout test, a worktree, a new clone and a moved clone;
   `--arms typecheck`: the typecheck in the clone against the same in a checkout).
+- [`transcribe/`](transcribe/) — `speech-runtime.ts`: what half a minute of speech costs with the local Whisper model, by
+  how its ONNX session is started (the GPU, CoreML, thread counts, with and without the busy wait). One fresh process per
+  arm, and the text of each clip is the check value.
 - [`placeholder-check/`](placeholder-check/) — `scan.ts`: one `scripts/ci/placeholder-check.sh` run on this checkout with the
   developer's needle list, the folded scan against one pattern per needle. It fails when the two reports differ.
 - [`hub/`](hub/) — `big-session.ts`: what one very large session costs the hub. It answers the calls a selection
