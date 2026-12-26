@@ -1161,7 +1161,7 @@ export const show = defineMethod({
     result: z.unknown(),
     resultName: "ShowOutput",
     effect: "read",
-    doc: `Return what ${toolCommand("meetings", "show")} <meeting> --json prints: the whole record with voice (readiness), screenPauses lostSound (seconds of recorder sound lost per source, { mic?, system? }) and olderExports (exported and polished files written before a speaker's name last changed: { path, at, speakersChangedAt, missing? }). A field with nothing to say is absent.`,
+    doc: `Return what ${toolCommand("meetings", "show")} <meeting> --json prints: the whole record with voice (readiness), screenPauses, lostSound (seconds of recorder sound lost per source, { mic?, system? }) and olderExports (exported and polished files written before a speaker's name last changed: { path, at, speakersChangedAt, missing? }). A field with nothing to say is absent.`,
 });
 export const voiceReadiness = defineMethod({
     name: "voiceReadiness",
