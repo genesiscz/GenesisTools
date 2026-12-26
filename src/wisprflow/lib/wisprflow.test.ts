@@ -594,6 +594,11 @@ describe("finalTranscript", () => {
 
         expect(transcript).toBe(asSaid);
         expect(shifts).toEqual([]);
+
+        const loop = { ...asSaid[0]!, text: `${"Ne, ".repeat(11)}to nejde.` };
+        const cut = finalTranscript([loop, ...asSaid.slice(1)], live, [self]).transcript;
+        expect(cut[0]?.text).toBe("Ne, Ne, Ne, to nejde.");
+        expect(cut.slice(1)).toEqual(asSaid.slice(1));
     });
 
     test("words of the recorder that stand before their line move nothing: lost sound only makes a clock run early", () => {

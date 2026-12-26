@@ -193,9 +193,12 @@ export function finalTranscript(
 ): { transcript: TranscriptEntry[]; gap?: TranscriptGap; shifts: LineShift[] } {
     const { transcript, shifts } = placeLines(refined, liveSegments(live));
     const complete = completeTranscript(transcript, live, participants);
+    const loops = complete.transcript.some((entry) => cutWordLoops(entry.text) !== entry.text);
     return {
         ...complete,
-        transcript: complete.transcript.map((entry) => ({ ...entry, text: cutWordLoops(entry.text) })),
+        ...(loops
+            ? { transcript: complete.transcript.map((entry) => ({ ...entry, text: cutWordLoops(entry.text) })) }
+            : {}),
         shifts,
     };
 }
