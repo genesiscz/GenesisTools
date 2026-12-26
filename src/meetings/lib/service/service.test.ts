@@ -5,6 +5,7 @@ import {
     mkdtempSync,
     readFileSync,
     realpathSync,
+    statSync,
     symlinkSync,
     utimesSync,
     writeFileSync,
@@ -31,6 +32,7 @@ import { ContactsPeopleSource } from "@genesiscz/utils/meetings/people-contacts"
 import { MEETING_FILE, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
+import { embedVoice } from "@genesiscz/utils/meetings/voice";
 import {
     insertVoiceSample,
     type LibraryV2,
@@ -708,6 +710,8 @@ function scratchStore(): {
     linkedSource: (record: { id: string }) => LinkedSource | undefined;
     /** REVIEW's source: a test counts its loads. */
     source: TranscriptSource;
+    /** The linked source of each meeting; a test adds one for a meeting of its own. */
+    links: Map<string, LinkedSource>;
 } {
     stores += 1;
     const store = new MeetingStore(new Storage(`meetings-service-${process.pid}-${stores}`));
@@ -719,12 +723,8 @@ function scratchStore(): {
     }
 
     const source = fakeSource();
-    return {
-        store,
-        config,
-        source,
-        linkedSource: (record) => (record.id === REVIEW.id ? { source, sourceMeetingId: "wf-2041" } : undefined),
-    };
+    const links = new Map<string, LinkedSource>([[REVIEW.id, { source, sourceMeetingId: "wf-2041" }]]);
+    return { store, config, source, links, linkedSource: (record) => links.get(record.id) };
 }
 
 test("J7 offers a room device only for distinct roster joins and persists the owner's answer", async () => {
@@ -1737,7 +1737,7 @@ async function startService(
         beatMs?: number;
     } = {}
 ) {
-    const { store, config, linkedSource, source } = scratchStore();
+    const { store, config, linkedSource, links, source } = scratchStore();
     const dir = options.dir ?? serviceDir();
     const start = await startMeetingsService({
         dir,
@@ -1760,7 +1760,7 @@ async function startService(
     }
 
     closing.push(() => start.service.stop("test end"));
-    return { dir, store, config, source, service: start.service };
+    return { dir, store, config, source, links, service: start.service };
 }
 
 interface Adapter {
@@ -3976,8 +3976,9 @@ async function captureExamples(): Promise<Example[]> {
     const model = join(timingRoot, "model.onnx");
     writeFileSync(model, "fixture-model");
     const modelFiles = [wordTimingFile(model)];
-    const { service, store, config } = await startService({
+    const { service, store, config, links } = await startService({
         deps: {
+            acousticEars: FIXTURE_EARS,
             freeCores: async () => ({ performanceCores: 12, idleCores: 2.6 }),
             voiceFrames: async () => FIXTURE_VOICE_FRAMES,
             wordTimings: {
@@ -4820,7 +4821,143 @@ async function captureExamples(): Promise<Example[]> {
         { meeting: REVIEW.id, item: "i1", key: "0".repeat(64) },
         "An expired comparison cannot withdraw another suggestion."
     );
+    // A meeting of its own, so its calibrated channels change no other example.
+    const meeting = seedTwoSides(store, links);
+    await ask(
+        window,
+        "acoustic.collect",
+        { meeting },
+        "Both channels are calibrated, and the echo of the call is known."
+    );
+    await ask(window, "acoustic.inspect", { meeting, fromSec: 0, toSec: 4 });
+    await ask(window, "acoustic.clip", { meeting, fromSec: 0, toSec: 1 }, "Three tracks, cut beside the evidence.");
+    await ask(
+        window,
+        "voice.enroll",
+        { meeting, fromSec: 100, toSec: 103, channel: 1, person: "Sky Example", confirmed: true },
+        "The saved voice matches itself."
+    );
+    await ask(window, "voice.score", { meeting, fromSec: 0, toSec: 3, channel: 0 }, "The other side is nobody saved.");
+    await ask(window, "voice.collect", { meeting });
+    await ask(
+        agent,
+        "decision.apply",
+        { meeting, action: { kind: "answer", question: "i2", answer: "Zita" } },
+        "One word of nobody known stays a comment, and `check` asks back who it is."
+    );
     return examples;
+}
+
+/** The sound of `seedTwoSides` without ffmpeg or a model: a wave on each channel, and one voice for each channel. */
+const FIXTURE_EARS: acoustic.AcousticEars = {
+    // Square waves of a quarter: every sum is exact, so the reply has the same digits on each platform.
+    window: async (_path, { fromSec, toSec, channel }) =>
+        Float32Array.from({ length: Math.round((toSec - fromSec) * 16_000) }, (_, index) =>
+            Math.floor(index / (channel === 0 ? 64 : 128)) % 2 ? 0.25 : -0.25
+        ),
+    embed: async ({ channel, ...rest }) =>
+        // The real function refuses a sample that is too short before it decodes anything.
+        rest.toSec - rest.fromSec < 1.5
+            ? embedVoice({ channel, ...rest })
+            : { model: "fixture-voice", embedding: channel === 0 ? [1, 0] : [0, 1] },
+    embedLines: async ({ audioPath, spans, channels }) =>
+        spans.map(({ index, fromSec, toSec }) => ({
+            index,
+            channels: channels.map(({ channel, track }) => ({
+                source: { audioPath, size: 0, mtimeMs: 0 },
+                channel,
+                fromSec,
+                toSec,
+                track,
+                quality: "ready" as const,
+                model: "fixture-voice",
+                embedding: channel === 0 ? [1, 0] : [0, 1],
+            })),
+        })),
+};
+
+/**
+ * A meeting whose two channels are told apart: the microphone speaks on the left for 100 seconds, then the call on the
+ * right. The energy and the echo are in its caches, so nothing decodes the recording.
+ */
+function seedTwoSides(store: MeetingStore, links: Map<string, LinkedSource>): string {
+    const id = "2026-11-03-1600-two-sides";
+    const folder = join(store.folder(id), "evidence");
+    mkdirSync(folder, { recursive: true });
+    const asked = { status: "suggested", fromSec: 100, toSec: 100, rules: [], suggestedAt: NOW.toISOString() };
+    const items = [
+        { ...asked, id: "i1", kind: "speaker-range", label: "Speaker 2" },
+        {
+            ...asked,
+            id: "i2",
+            kind: "question",
+            about: "speaker",
+            question: "Who speaks?",
+            choices: ["Dana Example"],
+            decides: ["i1"],
+        },
+    ];
+    writeFileSync(
+        store.path(id),
+        SafeJSON.stringify({ ...RETRO, id, title: "Two sides", start: "2026-11-03T15:00:00.000Z", items }, null, 2)
+    );
+    const segments = Array.from({ length: 40 }, (_, index) => ({
+        startSec: index * 5,
+        endSec: index * 5 + 4,
+        channel: index < 20 ? ("mic" as const) : ("system" as const),
+    }));
+    const base = fakeSource();
+    const source: TranscriptSource = {
+        ...base,
+        load: async (...input) => ({
+            ...(await base.load(...input))!,
+            sourceMeetingId: "wf-3000",
+            title: "Two sides",
+            transcript: [
+                {
+                    id: "l1",
+                    startSec: 0,
+                    speakerId: 1,
+                    speaker: "Dana Example",
+                    text: "Let us start with the checkout.",
+                },
+                { id: "l2", startSec: 100, speakerId: 2, speaker: "Speaker 2", text: "The button moved to the right." },
+            ],
+        }),
+        evidence: async () => ({ audioPath: RECORDING, segments, speaking: [], files: [] }),
+    };
+    links.set(id, { source, sourceMeetingId: "wf-3000" });
+    const blocks = 200 * 10;
+    const loud = (from: number) =>
+        Array.from({ length: blocks }, (_, block) =>
+            block >= from && block < from + 1000 && block % 50 < 40 ? 2000 : 80
+        );
+    writeFileSync(join(folder, "energy.bin"), Buffer.from(Float32Array.from([...loud(0), ...loud(1000)]).buffer));
+    const { size, mtimeMs } = statSync(RECORDING);
+    const quiet = {
+        correlation: 0.1,
+        echoOfCall: 0,
+        lagMs: 0,
+        gain: 0,
+        rawMicRms: 0.2,
+        callRms: 0.01,
+        cleanMicRms: 0.2,
+    };
+    writeFileSync(
+        join(folder, "echo.json"),
+        SafeJSON.stringify({
+            version: 2,
+            source: SafeJSON.stringify([RECORDING, size, mtimeMs]),
+            layout: "left-mic",
+            blocks: Array.from({ length: 200 }, () => ({
+                ...quiet,
+                rawMicShare: 1,
+                cleanMicShare: 1,
+                quality: "linear-estimate",
+            })),
+        })
+    );
+    return id;
 }
 
 /** Voice frames of the fixture's recording, as ffmpeg would decode them: the left channel speaks low for the first
@@ -4898,7 +5035,12 @@ function normalized(examples: Example[]): unknown {
                 '"$1":"<meetings>/$2"'
             )
             // The built-in sounds are host-dependent; keep the fixture's wire type a boolean.
-            .replace(/("file":"\/System\/Library\/Sounds\/[^"]+","available":)(?:true|false)/g, "$1true"),
+            .replace(/("file":"\/System\/Library\/Sounds\/[^"]+","available":)(?:true|false)/g, "$1true")
+            .replace(
+                /"(rawMic|isolatedCall|cleanMic)":"[^"]*\/(2026-11-03-1600-two-sides\/evidence\/acoustic-clips\/[^"/]*?)-([0-9a-z]+)-(raw-mic|call|clean-estimate)\.wav"/g,
+                (_, track, clip, key: string, kind) =>
+                    `"${track}":"<meetings>/${clip}-${recordingKey(key)}-${kind}.wav"`
+            ),
         { strict: true }
     );
 }

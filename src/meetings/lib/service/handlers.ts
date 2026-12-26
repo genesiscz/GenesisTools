@@ -151,6 +151,8 @@ export interface MeetingsHandlerDeps {
     probe?: typeof probeAudio;
     /** Decodes a recording's voice frames for `meeting.voice` (tests pass a table); ffmpeg by default. */
     voiceFrames?: typeof voiceFrames;
+    /** What hears the sound of the acoustic methods (tests pass an invented one); ffmpeg and the voice model by default. */
+    acousticEars?: import("../acoustic").AcousticEars;
     /** Whether ffmpeg can cut here (tests answer); `Bun.which("ffmpeg")` by default. */
     hasFfmpeg?: () => boolean;
     /** Makes a tone preview (tests pass a fake); ffmpeg by default. */
@@ -338,7 +340,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
     const acousticTarget = (meeting: string) => {
         const store = storeOf();
         recordOf(store, meeting);
-        return { store, linkedSource: deps.linkedSource };
+        return { store, linkedSource: deps.linkedSource, ears: deps.acousticEars };
     };
 
     const summaryInput = async (store: MeetingStore, record: MeetingRecord) => ({

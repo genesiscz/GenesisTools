@@ -26,7 +26,18 @@ export interface AcousticTarget {
     store: MeetingStore;
     meeting: string;
     linkedSource?: (record: MeetingRecord) => LinkedSource | undefined;
+    /** What hears the sound (tests pass an invented one); ffmpeg and the local voice model by default. */
+    ears?: AcousticEars;
 }
+
+/** The parts of an acoustic call that need ffmpeg or the voice model: everything else of it runs without them. */
+export interface AcousticEars {
+    window: typeof toFloat32AudioWindow;
+    embed: typeof embedVoice;
+    embedLines: typeof embedVoiceLines;
+}
+
+const LOCAL_EARS: AcousticEars = { window: toFloat32AudioWindow, embed: embedVoice, embedLines: embedVoiceLines };
 
 export async function acousticMeeting(target: AcousticTarget) {
     const { store, meeting } = target;
@@ -69,7 +80,7 @@ export async function voiceMeeting(
     let voice: Awaited<ReturnType<typeof embedVoice>>;
     try {
         const worker = await voicePassSettings();
-        voice = await embedVoice({
+        voice = await (options.ears ?? LOCAL_EARS).embed({
             audioPath,
             workerPrefix: worker.prefix,
             clearBackground: worker.clearBackground,
@@ -126,9 +137,10 @@ export async function acousticClip(options: AcousticTarget & { fromSec: number; 
     }
     const channel = layout === "left-mic" ? 0 : 1;
     const span = { fromSec: options.fromSec, toSec: options.toSec };
+    const { window } = options.ears ?? LOCAL_EARS;
     const [mic, call] = await Promise.all([
-        toFloat32AudioWindow(audioPath, { ...span, channel }),
-        toFloat32AudioWindow(audioPath, { ...span, channel: channel === 0 ? 1 : 0 }),
+        window(audioPath, { ...span, channel }),
+        window(audioPath, { ...span, channel: channel === 0 ? 1 : 0 }),
     ]);
     // The lag and gain come from a 2 kHz copy, as the cache collector measures them: the exhaustive search at 16 kHz
     // took about 476 million sample steps for a minute, on the service's one thread.
@@ -212,7 +224,7 @@ export async function collectVoiceEvidence(target: AcousticTarget) {
     const worker = await voicePassSettings();
     for (const [channel, spans] of groups) {
         spans.sort((a, b) => a.fromSec - b.fromSec);
-        const embeddings = await embedVoiceLines({
+        const embeddings = await (target.ears ?? LOCAL_EARS).embedLines({
             audioPath,
             workerPrefix: worker.prefix,
             clearBackground: worker.clearBackground,
