@@ -46,6 +46,7 @@ function round(overrides: Partial<AlertRound> = {}): AlertRound {
         samples: [],
         baselines: [],
         runs: [],
+        streaks: [],
         previousRoundAt: null,
         lastEvaluatedAt: null,
         events: [],
@@ -427,7 +428,7 @@ describe("rules over the stores", () => {
         const runs = new PollRunsStore(limits.connection());
         const held = snapshot(10, { error: "429", blocked: { until: minutes(30).toISOString(), failures: 2 } });
         runs.recordRound([{ snapshot: held, source: null }], NOW);
-        const health = config({ rules: { health: { channels: ["inbox"] } } });
+        const health = config({ rules: { health: { channels: ["inbox"], failingMinutes: 0 } } });
         const built = buildAlertRound({
             db: limits.connection(),
             snapshots: [held],
@@ -458,6 +459,70 @@ describe("rules over the stores", () => {
         expect(
             (await runAlertEngine({ round: again, config: health, store, channels })).filter((a) => a.rule === "health")
         ).toEqual([]);
+    });
+
+    /** Records one poll of `polled` at `at`, runs the health rule on it, and names the account alerts that fired. */
+    async function healthPoll(polled: AccountUsageSnapshot, at: Date, failingMinutes = 0): Promise<string[]> {
+        const runs = new PollRunsStore(limits.connection());
+        const health = config({ rules: { health: { failingMinutes } } });
+        const previousRoundAt = runs.lastRoundAt();
+        runs.recordRound([{ snapshot: polled, source: null }], at);
+        const built = buildAlertRound({
+            db: limits.connection(),
+            snapshots: [polled],
+            now: at,
+            previousRoundAt,
+            config: health,
+            budgets: EMPTY_BUDGETS,
+        });
+        const fired = await runAlertEngine({ round: built, config: health, store, channels, only: ["health"] });
+
+        return fired.filter((alert) => alert.accountId !== null).map((alert) => alert.title);
+    }
+
+    test("health: a streak ends only with a good reading, not with a poll gap or another kind of failure", async () => {
+        const held = snapshot(10, { error: "429", blocked: { until: minutes(30).toISOString(), failures: 2 } });
+        const failed = snapshot(10, { error: "429" });
+
+        expect(await healthPoll(snapshot(10), minutes(-2))).toEqual([]);
+        expect(await healthPoll(held, NOW)).toEqual(["Usage polling paused"]);
+        expect(await healthPoll(failed, minutes(1))).toEqual([]);
+        expect(await healthPoll(held, minutes(2))).toEqual([]);
+        // The Mac slept for two days: longer than the runs a round reads.
+        expect(await healthPoll(held, minutes(2 * 24 * 60))).toEqual([]);
+
+        expect(await healthPoll(snapshot(10), minutes(2 * 24 * 60 + 1))).toEqual([]);
+        expect(await healthPoll(held, minutes(2 * 24 * 60 + 2))).toEqual(["Usage polling paused"]);
+        expect(await healthPoll(held, minutes(2 * 24 * 60 + 3))).toEqual([]);
+    });
+
+    test("health: a pause alerts only after failingMinutes without a fresh reading", async () => {
+        const held = snapshot(10, { error: "timeout", blocked: { until: minutes(5).toISOString(), failures: 2 } });
+
+        expect(await healthPoll(snapshot(10), minutes(-1), 60)).toEqual([]);
+        expect(await healthPoll(held, NOW, 60)).toEqual([]);
+        expect(await healthPoll(snapshot(10), minutes(20), 60)).toEqual([]);
+        expect(await healthPoll(held, minutes(50), 60)).toEqual([]);
+        expect(await healthPoll(held, minutes(109), 60)).toEqual([]);
+        expect(await healthPoll(held, minutes(110), 60)).toEqual(["Usage polling paused"]);
+    });
+
+    test("health: an account its organization refuses alerts as refused, also while the poll gate holds it", async () => {
+        const refused = snapshot(10, { error: "403", auth: { orgBlocked: true } });
+        const gated = { ...refused, blocked: { until: minutes(30).toISOString(), failures: 9 } };
+
+        expect(await healthPoll(gated, NOW)).toEqual(["Account refused by its organization"]);
+        expect(await healthPoll(refused, minutes(1))).toEqual([]);
+        expect(await healthPoll(gated, minutes(2))).toEqual([]);
+    });
+
+    test("health: a login expiry that moves by milliseconds alerts once, and a new expiry alerts again", async () => {
+        const expiring = (ms: number) =>
+            snapshot(10, { auth: { refreshExpiresAt: new Date(minutes(3 * 24 * 60).getTime() + ms).toISOString() } });
+
+        expect(await healthPoll(expiring(0), NOW)).toEqual(["A login runs out soon"]);
+        expect(await healthPoll(expiring(38), minutes(1))).toEqual([]);
+        expect(await healthPoll(expiring(24 * 3_600_000), minutes(2))).toEqual(["A login runs out soon"]);
     });
 
     test("rate-limited: three answers in ten minutes alert, and the cooldown is named", () => {

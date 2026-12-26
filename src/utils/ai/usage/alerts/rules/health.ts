@@ -1,9 +1,9 @@
 import type { AccountUsageSnapshot } from "@genesiscz/utils/ai/providers/account-features";
-import { pollOutcomeOf } from "@genesiscz/utils/ai/usage/poll-runs/store";
+import { type AccountStreak, pollOutcomeOf } from "@genesiscz/utils/ai/usage/poll-runs/store";
 import { spendBucketKey } from "@genesiscz/utils/ai/usage/series-keys";
 import { ALERT_RULE_DEFAULTS } from "../config";
-import { refireOnNewInstant } from "../refire";
-import type { AlertCandidate, AlertRound, AlertRuleSettings, UsageAlertRule } from "../types";
+import { refireOnNewInstant, sameResetCycle } from "../refire";
+import type { AlertCandidate, AlertRound, AlertRuleSettings, StoredAlert, UsageAlertRule } from "../types";
 
 const DAY_MS = 86_400_000;
 
@@ -11,16 +11,47 @@ function clock(iso: string): string {
     return new Date(iso).toTimeString().slice(0, 5);
 }
 
-/** Where the account's current outcome started: the latest run's start, so one streak alerts once. */
-function streakStart(round: AlertRound, snapshot: AccountUsageSnapshot): string {
-    const runs = round.runs.filter((run) => run.provider === snapshot.provider && run.accountId === snapshot.accountId);
-    return runs.at(-1)?.from ?? snapshot.fetchedAt;
+type RefireCheck = (previous: StoredAlert, next: AlertCandidate) => boolean;
+
+/** What is wrong with one account; part of the alert's dedupe key. */
+type AccountProblem = "backoff" | "blocked" | "needs-login" | "refresh-expiry";
+
+function streakOf(round: AlertRound, snapshot: AccountUsageSnapshot): AccountStreak | undefined {
+    return round.streaks.find(
+        (streak) => streak.provider === snapshot.provider && streak.accountId === snapshot.accountId
+    );
+}
+
+function hasFailedFor(streak: AccountStreak | undefined, minutes: number, now: Date): boolean {
+    const since = streak?.failingSince ?? null;
+    return since !== null && now.getTime() - Date.parse(since) >= minutes * 60_000;
+}
+
+/** A failure streak alerts once: it fires again only when the account gave a fresh reading after the last alert. */
+const refireAfterRecovery: RefireCheck = (previous, next) =>
+    next.cycle !== null && Date.parse(next.cycle) > Date.parse(previous.firedAt);
+
+const ACCOUNT_REFIRE: Record<AccountProblem, RefireCheck> = {
+    backoff: refireAfterRecovery,
+    blocked: refireAfterRecovery,
+    "needs-login": refireAfterRecovery,
+    // The provider moves the expiry by milliseconds between two readings.
+    "refresh-expiry": (previous, next) => !sameResetCycle(previous.cycle, next.cycle),
+};
+
+function accountKeyPrefix(what: string): string {
+    return `health:${what}:`;
+}
+
+function refireCheckFor(dedupeKey: string): RefireCheck {
+    const found = Object.entries(ACCOUNT_REFIRE).find(([what]) => dedupeKey.startsWith(accountKeyPrefix(what)));
+    return found?.[1] ?? refireOnNewInstant;
 }
 
 function accountCandidate(
     snapshot: AccountUsageSnapshot,
     fields: Pick<AlertCandidate, "cycle" | "level" | "title" | "message"> & {
-        what: string;
+        what: AccountProblem;
         payload?: Record<string, unknown>;
     }
 ): AlertCandidate {
@@ -31,7 +62,7 @@ function accountCandidate(
         accountName: snapshot.accountName,
         windowKind: null,
         windowKey: null,
-        dedupeKey: `health:${fields.what}:${snapshot.provider}:${snapshot.accountId}`,
+        dedupeKey: `${accountKeyPrefix(fields.what)}${snapshot.provider}:${snapshot.accountId}`,
         cycle: fields.cycle,
         severity: fields.level === "critical" ? 2 : 1,
         level: fields.level,
@@ -76,12 +107,22 @@ function accountProblems(round: AlertRound, settings: AlertRuleSettings["health"
 
     for (const snapshot of round.snapshots) {
         const outcome = pollOutcomeOf(snapshot);
+        const streak = streakOf(round, snapshot);
+        // The fresh reading that ended the previous streak, so a new streak is a new cycle.
+        const cycle = streak?.lastOkAt ?? null;
+        // The gate holds a refused account too, so its outcome alternates between the two; the refusal is the cause.
+        const refused = outcome === "blocked" || (outcome === "backoff" && snapshot.auth?.orgBlocked === true);
 
-        if (outcome === "backoff" && snapshot.blocked) {
+        if (
+            outcome === "backoff" &&
+            snapshot.blocked &&
+            !refused &&
+            hasFailedFor(streak, settings.failingMinutes, round.now)
+        ) {
             candidates.push(
                 accountCandidate(snapshot, {
                     what: "backoff",
-                    cycle: streakStart(round, snapshot),
+                    cycle,
                     level: "warning",
                     title: "Usage polling paused",
                     message: `${snapshot.accountName}: polling paused until ${clock(snapshot.blocked.until)} after ${snapshot.blocked.failures} failures (${snapshot.error ?? "no reason"}).`,
@@ -90,11 +131,11 @@ function accountProblems(round: AlertRound, settings: AlertRuleSettings["health"
             );
         }
 
-        if (outcome === "blocked") {
+        if (refused) {
             candidates.push(
                 accountCandidate(snapshot, {
                     what: "blocked",
-                    cycle: streakStart(round, snapshot),
+                    cycle,
                     level: "critical",
                     title: "Account refused by its organization",
                     message: `${snapshot.accountName}: the provider refuses the account at the organization level (${snapshot.error ?? "403"}).`,
@@ -106,7 +147,7 @@ function accountProblems(round: AlertRound, settings: AlertRuleSettings["health"
             candidates.push(
                 accountCandidate(snapshot, {
                     what: "needs-login",
-                    cycle: streakStart(round, snapshot),
+                    cycle,
                     level: "warning",
                     title: "Account needs a login",
                     message: `${snapshot.accountName}: no credential to poll with. Run: ${snapshot.needsLogin.remedy}`,
@@ -176,7 +217,7 @@ function probesRefused(round: AlertRound): AlertCandidate[] {
 /**
  * Proposal 8's watchdog: the poller missed a span (the daemon was down or the Mac slept), an account is held back by
  * the poll gate, refused by its organization, has no credential, or its refresh grant runs out soon, or the probe
- * budget refused a probe. Each streak alerts once: its cycle is the streak's start.
+ * budget refused a probe. A failure streak of an account alerts once and ends with the account's next fresh reading.
  */
 export const healthRule: UsageAlertRule<"health"> = {
     id: "health",
@@ -186,5 +227,7 @@ export const healthRule: UsageAlertRule<"health"> = {
     evaluate(round, settings: AlertRuleSettings["health"]) {
         return [...pollerDown(round, settings), ...accountProblems(round, settings), ...probesRefused(round)];
     },
-    refire: refireOnNewInstant,
+    refire(previous, next) {
+        return refireCheckFor(next.dedupeKey)(previous, next);
+    },
 };

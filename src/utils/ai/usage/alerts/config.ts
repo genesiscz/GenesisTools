@@ -45,7 +45,7 @@ export const ALERT_RULE_DEFAULTS: AlertRuleSettings = {
         activeMinutes: 30,
     },
     "limit-state-change": { enabled: true, channels: ["inbox"] },
-    health: { enabled: true, channels: [], downMinutes: 10, refreshExpiryDays: 7 },
+    health: { enabled: true, channels: [], downMinutes: 10, failingMinutes: 60, refreshExpiryDays: 7 },
     "rate-limited": { enabled: true, channels: ["inbox"], count: 3, windowMinutes: 10 },
     budget: {
         enabled: true,
