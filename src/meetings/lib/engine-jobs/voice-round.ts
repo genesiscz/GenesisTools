@@ -45,6 +45,8 @@ const stateSchema = z.object({
     version: z.literal(1),
     /** The usable samples when the engine looked last. The difference to those of today is what changed. */
     usable: z.array(usableRowSchema).optional(),
+    /** Samples that counted at an earlier look and at none since, with the time of the first look without them. */
+    stopped: z.record(z.string(), z.string()).optional(),
     round: roundSchema.optional(),
     /** Meetings of a closed round that lost guesses and got no run yet. The next round takes them over. */
     emptied: z.array(z.string()).optional(),
@@ -96,6 +98,13 @@ export function changedAfter({ meetings }: VoiceRound, meeting: string): boolean
     return own === undefined || Object.entries(meetings).some(([other, at]) => other !== meeting && at > own);
 }
 
+/** The samples that counted at some look and not at this one. One that counts again is off the list. */
+function stoppedBy({ usable = [], stopped = {} }: State, now: readonly UsableRow[], at: string): State["stopped"] {
+    const counts = new Set<string>(now.map((row) => row.id));
+    const all = { ...Object.fromEntries(usable.map((row) => [row.id, at])), ...stopped };
+    return Object.fromEntries(Object.entries(all).filter(([id]) => !counts.has(id)));
+}
+
 /**
  * The changes of voice samples that no other meeting has heard of yet: `<genesis-tools>/meetings-cache/voice-round/`.
  * It is a file, because the terminal, the window's service and the daemon all change voices or look at them.
@@ -134,6 +143,18 @@ export class VoiceRounds {
             !usable ||
             usable.some((row) => row.id === id) ||
             (round !== undefined && Date.parse(confirmedAt) >= Date.parse(round.since))
+        );
+    }
+
+    /**
+     * Whether the guesses of a meeting can rest on a sample that the engine counted: it did at the last look, or the
+     * meeting compared its voices last (`comparedAt`) before the first look that left the sample out.
+     */
+    supported(id: VoiceSample["id"], comparedAt: string | undefined, { usable, stopped } = this.read()): boolean {
+        const left = stopped?.[id];
+        return (
+            usable?.some((row) => row.id === id) === true ||
+            (left !== undefined && (comparedAt === undefined || Date.parse(comparedAt) < Date.parse(left)))
         );
     }
 
@@ -183,9 +204,11 @@ export class VoiceRounds {
             const emptied = added ? [] : [...new Set([...(state.emptied ?? []), ...unqueued])];
             const waiting = [...(unread ?? (added ?? state.round)?.unread ?? state.unread ?? [])];
             const left = waiting.length > 0 ? waiting : undefined;
+            const stopped = usable ? stoppedBy(state, usable, new Date().toISOString()) : state.stopped;
             return {
                 version: 1,
                 ...((usable ?? state.usable) ? { usable: usable ?? state.usable } : {}),
+                ...(stopped && Object.keys(stopped).length > 0 ? { stopped } : {}),
                 ...(added ? { round: { ...added, unread: left } } : {}),
                 ...(emptied.length > 0 ? { emptied } : {}),
                 ...(!added && left ? { unread: left } : {}),
