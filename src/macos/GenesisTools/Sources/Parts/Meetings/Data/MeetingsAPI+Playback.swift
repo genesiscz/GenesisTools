@@ -325,6 +325,7 @@ extension MeetingsAPI {
             let height: Double
             let lineCount: Int
             var focusedDisplayId: Int? = nil
+            var inPause: Bool? = nil
         }
 
         struct Result: Decodable, Equatable {

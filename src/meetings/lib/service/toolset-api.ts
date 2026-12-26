@@ -969,7 +969,7 @@ export const screenTimelineMethod = defineMethod({
     params: z.object({ all: z.boolean().optional() }).strict(),
     result: z.unknown(),
     resultName:
-        "{ displays, focusSpans?, frames: { file, path, meetingSec, displayId, focusedDisplayId?, changed: OcrBox[] }[] }",
+        "{ displays, focusSpans?, frames: { file, path, meetingSec, inPause?, displayId, focusedDisplayId?, changed: OcrBox[] }[] }",
     effect: "read",
     doc: "Every frame in time order with changed OCR lines (all: every line too), the focused display when recorded, and its focusSpans. Older recordings have no focus history.",
 });

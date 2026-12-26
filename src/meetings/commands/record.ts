@@ -494,7 +494,7 @@ async function timeline(store: MeetingStore, record: MeetingRecord, opts: Screen
 
         for (const frame of view.frames) {
             out.println(
-                `${formatClock(frame.meetingSec)}  d${frame.displayId ?? "?"}  ${frame.file}${frame.pending ? "  (OCR pending)" : ""}`
+                `${frame.inPause ? "in a pause" : formatClock(frame.meetingSec)}  d${frame.displayId ?? "?"}  ${frame.file}${frame.pending ? "  (OCR pending)" : ""}`
             );
 
             for (const line of frame.lines ?? frame.changed) {
