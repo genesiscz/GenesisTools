@@ -3501,8 +3501,8 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         const read = await meetings.projects.mode({ project: "repl-mode" });
         expect(read).toMatchObject({
             project: "repl-mode",
-            commands: { suggest: "legacy", finish: "automatic" },
-            defaults: { suggest: "legacy", finish: "automatic" },
+            commands: { suggest: "automatic", finish: "automatic" },
+            defaults: { suggest: "automatic", finish: "automatic" },
         });
         expect(read.mode).toBeUndefined();
         // The same choices the window's picker lists: every saved name with its title and sentence.
@@ -3527,7 +3527,10 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         expect(store.read(record.id)?.history.at(-1)).toMatchObject({ command: "mode", change: "mode three-pass" });
         expect((await meeting.mode({ clear: true })).saved).toEqual({ project: "automatic" });
         const cleared = await meetings.projects.mode({ project: "repl-mode", clear: true });
-        expect(cleared).toMatchObject({ project: "repl-mode", commands: { suggest: "legacy", finish: "automatic" } });
+        expect(cleared).toMatchObject({
+            project: "repl-mode",
+            commands: { suggest: "automatic", finish: "automatic" },
+        });
         expect(cleared.mode).toBeUndefined();
 
         const api = new MeetingsToolset().api;
