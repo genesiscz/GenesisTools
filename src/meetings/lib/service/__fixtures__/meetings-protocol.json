@@ -6636,6 +6636,7 @@
           "model": "onnx-community/whisper-large-v3-turbo",
           "remote": false,
           "language": "cs",
+          "languageFromSound": true,
           "seconds": 0,
           "speechMeasured": false,
           "usd": 0,

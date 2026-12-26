@@ -40,7 +40,7 @@ function planRows(plan: OwnWordsPlan): string[] {
         : `At most ${minutes(plan.seconds)} minutes of sound (where somebody speaks is measured first)`;
     const rows = [
         `Writes down our own recording of "${escapeTerminalControls(plan.title || plan.meeting)}".`,
-        `${sound}, language ${plan.language}, with ${plan.provider} ${plan.model}: ${priceText(plan)}.`,
+        `${sound}, language ${plan.language}${plan.languageFromSound ? " unless the sound shows another one" : ""}, with ${plan.provider} ${plan.model}: ${priceText(plan)}.`,
         plan.use === "lines"
             ? "The words become the transcript of the meeting."
             : "Another source owns the lines, so the words are only kept for comparison.",
@@ -173,7 +173,10 @@ export function registerTranscribeCommand(program: Command): void {
         .description("Write our own recorder's sound down: the transcript of a recording that no other source has")
         .option("--provider [provider]", "who writes it down; default: the local model, which is free")
         .option("--model <model>", "a model of that provider")
-        .option("--language <code>", "what is spoken (cs, en, auto); default: the language of the meetings")
+        .option(
+            "--language <code>",
+            "what is spoken (cs, en), or auto for each clip alone; default: the saved language, else the one that the recording sounds like"
+        )
         .option("--dry-run", "print the model, the minutes and the price, and run nothing")
         .option("-y, --yes", "with a provider that costs money: send the sound without the question")
         .option("--json", "print { meeting, use, lines, model, readSec, notes? }, or the plan with --dry-run, as JSON")

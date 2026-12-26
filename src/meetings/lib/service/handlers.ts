@@ -415,7 +415,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             return planOwnWords(await ownWordsInput(params));
         },
         "meeting.transcribe": async (params, context) => {
-            const { notesOf, transcribeOwnRecording } = await import("../own-recording/words");
+            const { transcribeOwnRecording } = await import("../own-recording/words");
             const input = await ownWordsInput(params);
             const { store, record } = input.opened;
             const made = await withoutEngineJob(store, record.id, async () => {
@@ -433,8 +433,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 });
             });
 
-            const { use, transcript, model, readSec } = made;
-            const notes = notesOf(made);
+            const { use, transcript, model, readSec, notes } = made;
 
             if (use === "lines") {
                 context.emit?.("meeting.changed", { meeting: record.id, parts: ["show", "speakers", "transcript"] });

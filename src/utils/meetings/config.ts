@@ -408,7 +408,10 @@ const recorderSourceSchema = z.object({
         .object({
             /** `when-missing` or `off`. */
             afterRecording: z.string().trim().min(1).optional(),
-            /** What is spoken: a code such as `cs`, or `auto`. Absent: `global.language`. */
+            /**
+             * What is spoken: a code such as `cs`, or `auto` for each clip alone. Absent: `global.language` when the file
+             * names it, else what several clips of the recording sound like (own-recording/language.ts).
+             */
             language: z
                 .string()
                 .regex(/^(?:[a-z]{2,3}|auto)$/)

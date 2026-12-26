@@ -1040,8 +1040,13 @@ words, once. It waits for power and for a running recording like every engine jo
 
 - `sources.recorder.words.afterRecording`: `when-missing` (default) or `off`. Change it in Settings → Meetings → Engine, or
   with `tools meetings jobs set ownWords off`.
-- `sources.recorder.words.language`: a code such as `cs`, or `auto`. Without it, `global.language`. Change it with
-  `tools meetings config set sources.recorder.words.language '"cs"'`.
+- `sources.recorder.words.language`: a code such as `cs`, or `auto` (the model decides each piece alone). Without it, a
+  `global.language` that your settings file names. Change it with
+  `tools meetings config set sources.recorder.words.language '"cs"'`, or for one run with `--language`.
+- When no setting names a language, the sound decides. The model hears up to six stretches of speech on each side. A
+  side that mixes languages is cut where the language changes. The words are Czech when the stretches do not show a
+  language clearly. The transcript, the job and `--json` (`notes`) say when the words are not in the usual language. Only
+  a local model can hear the language; a provider that costs money uses `global.language`.
 
 A source that is linked later does not replace our lines, so no answer on them is lost. Its readings fill what our own
 recording does not know ([ADR 0114](../../docs/adr/0114-meetings-a-list-of-sources.md)).
