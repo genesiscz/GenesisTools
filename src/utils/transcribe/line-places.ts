@@ -42,6 +42,8 @@ const MIN_SHARE = 0.4;
 const WORD_SEC = 0.35;
 /** The time around a known place in which the words of a line are looked for. */
 const REACH_SEC = { before: 3, after: 5 };
+/** So many live lines must repeat the final text at one distance before it counts as a repeat. */
+const MIN_REPEATS = 3;
 
 interface TimedText {
     startSec: number;
@@ -368,4 +370,30 @@ function inTimeOrder(lines: readonly TranscriptEntry[]): TranscriptEntry[] {
         })
         .sort((a, b) => a.at - b.at || a.index - b.index)
         .map(({ entry }) => entry);
+}
+
+/**
+ * Which of `said` already stand in `lines`, by their index. One line alone proves nothing, because people repeat
+ * themselves: at least `MIN_REPEATS` lines must stand there at one distance, and then a short line at that distance
+ * counts too.
+ */
+export function standingLines(
+    lines: readonly Pick<TranscriptEntry, "startSec" | "text">[],
+    said: readonly TimedText[]
+): Set<number> {
+    const clock = new WordClock(
+        lines.flatMap(({ startSec, text }) => (startSec === undefined ? [] : [{ startSec, text }]))
+    );
+    const asked = said.map(({ text, startSec }) => ({ words: spokenWords(text), startSec }));
+    const offsets = asked.flatMap(({ words, startSec }) =>
+        words.length < MIN_WORDS ? [] : clock.places(words, startSec).map(({ offsetSec }) => offsetSec)
+    );
+    const steady = offsets.filter(
+        (offset) => offsets.filter((other) => Math.abs(other - offset) <= SAME_SEC).length >= MIN_REPEATS
+    );
+    return new Set(
+        asked.flatMap(({ words, startSec }, index) =>
+            steady.some((offset) => clock.shareAt(words, startSec + offset) >= MIN_SHARE) ? [index] : []
+        )
+    );
 }

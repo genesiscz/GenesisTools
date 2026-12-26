@@ -1,6 +1,6 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
-import { type LineShift, placeLines } from "@genesiscz/utils/transcribe/line-places";
+import { type LineShift, placeLines, standingLines } from "@genesiscz/utils/transcribe/line-places";
 import { speakerLabel } from "@genesiscz/utils/transcribe/speakers";
 import type { Participant, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import type { TranscriptGap } from "./types";
@@ -113,7 +113,8 @@ function repeatsRefined(line: LiveLine, refinedWords: string[], refinedEndSec: n
  * The app sometimes stops refining a long meeting part-way (seen: refined ends at 13:18 of a 189 minute
  * recording) and never resumes. When the live lines run past the refined ones, the unrefined live
  * lines after the refined end are appended, and the gap is reported instead of truncating silently.
- * A tail of fewer than MIN_UNREFINED_WORDS words is trailing noise, not a gap, and is left out.
+ * A tail of fewer than MIN_UNREFINED_WORDS words is trailing noise, not a gap, and is left out. So is a live line that
+ * the refined text already holds at another time: a refined text on a wrong clock ends early without stopping early.
  */
 export function completeTranscript(
     refined: TranscriptEntry[],
@@ -148,7 +149,12 @@ export function completeTranscript(
         ? Math.floor((lastRepeated.endRecordingMs ?? lastRepeated.startRecordingMs!) / 1000)
         : lastStartSec;
 
-    const unrefined = after.slice(repeated);
+    const rest = after.slice(repeated);
+    const standing = standingLines(
+        refined,
+        rest.map((line) => ({ text: line.text!, startSec: line.startRecordingMs! / 1000 }))
+    );
+    const unrefined = rest.filter((_, index) => !standing.has(index));
     const unrefinedWords = unrefined.reduce((total, line) => total + words(line.text ?? "").length, 0);
 
     if (lastRefined && (liveUntilSec - refinedUntilSec <= GAP_TOLERANCE_SEC || unrefinedWords < MIN_UNREFINED_WORDS)) {
