@@ -438,6 +438,18 @@ extension MeetingsTimelineTests {
         let dock = try XCTUnwrap(FrameProbe.frames["meetings.dock"])
         let stack = try XCTUnwrap(FrameProbe.frames["notice-stack"])
         XCTAssertLessThanOrEqual(stack.maxY, dock.minY + 1, "the stack sits above the dock: \(stack) over \(dock)")
+
+        // The voices of a project are a page of their own: its notices stand above the same dock.
+        let itemKey = "notice-stack-item:The sample was removed"
+        window.go(.projectVoices("Orchard"))
+        window.notices.push(StackedNotice(text: "The sample was removed", lasting: .untilDismissed))
+        try await until("the voices page draws the dock and the notice") {
+            FrameProbe.frames[itemKey] != nil
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let voicesDock = try XCTUnwrap(FrameProbe.frames["meetings.dock"])
+        let voicesStack = try XCTUnwrap(FrameProbe.frames[itemKey])
+        XCTAssertLessThanOrEqual(voicesStack.maxY, voicesDock.minY + 1, "\(voicesStack) over \(voicesDock)")
     }
 
     private func makePlayer(_ defaults: UserDefaults, timeline: TimelineDockModel? = nil) -> MomentPlayer {
