@@ -3,6 +3,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { calendarAround } from "@genesiscz/utils/meetings/calendar";
 import { DISPLAY_POLICIES, type DisplayPolicy, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, MeetingStore, missingMeetingText } from "@genesiscz/utils/meetings/record";
+import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import { AUDIO_SOURCES, type AudioSource } from "@genesiscz/utils/screen-recorder/control";
 import { localTime } from "@genesiscz/utils/transcribe/render";
 import { ensureScreenRecording } from "./grants";
@@ -35,8 +36,15 @@ export function parseDisplayPolicy(raw: string): DisplayPolicy | undefined {
     return /^\d+$/.test(raw) && Number.isInteger(index) ? index : undefined;
 }
 const WAIT_STEP_MS = 500;
+/** On a busy Mac a recorder reported after more than 30 s; the wait ends sooner when its process does. */
+const START_WAIT_MS = 75_000;
+const STOP_LATE_MS = 10_000;
 
-export async function waitForRecorder(check: () => boolean, timeoutMs: number): Promise<boolean> {
+export async function waitForRecorder(
+    check: () => boolean,
+    timeoutMs: number,
+    alive: () => boolean = () => true
+): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
 
     while (Date.now() < deadline) {
@@ -44,10 +52,46 @@ export async function waitForRecorder(check: () => boolean, timeoutMs: number): 
             return true;
         }
 
+        if (!alive()) {
+            break;
+        }
+
         await Bun.sleep(Math.min(WAIT_STEP_MS, deadline - Date.now()));
     }
 
     return check();
+}
+
+/**
+ * Waits until the recorder with this pid reports. One that never does is stopped, so a start that is said to have
+ * failed does not record.
+ */
+export async function recorderReports(options: {
+    pid: number;
+    reported: () => boolean;
+    timeoutMs: number;
+}): Promise<void> {
+    const { pid, reported, timeoutMs } = options;
+    const alive = () => isProcessAlive(pid);
+
+    if (await waitForRecorder(reported, timeoutMs, alive)) {
+        return;
+    }
+
+    if (!alive()) {
+        throw new Error("The recorder ended before it reported.");
+    }
+
+    try {
+        // pid-verified: spawned here moments ago as the leader of its own detached group.
+        process.kill(-pid, "SIGTERM");
+    } catch (err) {
+        log.debug({ err, pid }, "the late recorder had already ended");
+    }
+
+    const ended = await waitForRecorder(() => !alive(), STOP_LATE_MS);
+    log.warn({ pid, ended }, "stopped a recorder that did not report");
+    throw new Error(`The recorder did not report within ${timeoutMs / 1000} s, so it was stopped.`);
 }
 
 /** The meeting to record: named, built from a source, or new (with the calendar event around now). */
@@ -169,26 +213,29 @@ export async function startMeetingRecording(opts: StartOptions, store = new Meet
             ...(withoutScreen ? ["--without-screen", grant.message ?? "Screen Recording is unavailable"] : []),
             ...(display !== undefined ? ["--display", String(display)] : []),
             ...(audio.length > 0 ? ["--audio", audio.join(",")] : []),
+            ...(opts.fromWatcher ? ["--from-watcher"] : []),
         ]);
         log.info({ meeting: record.id, pid, identity }, "recorder started");
-        const waitMs = withoutScreen ? 60_000 : 15_000;
-        const reported = await waitForRecorder(() => {
-            if (recorderAcknowledged({ current: readRecorderState(store), meetingId: record.id, startedAfter })) {
-                return true;
-            }
-            const saved = store.read(record.id)?.recording;
-            if (
-                saved?.stoppedAt &&
-                Date.parse(saved.stoppedAt) >= startedAfter &&
-                (saved.stopReason === "error" || saved.stopReason === "failed")
-            ) {
-                throw new Error(saved.warning ?? "The recorder stopped during startup.");
-            }
-            return false;
-        }, waitMs);
-        if (!reported) {
-            throw new Error(`The recorder did not report within ${waitMs / 1000} s.`);
-        }
+        await recorderReports({
+            pid,
+            timeoutMs: START_WAIT_MS,
+            reported: () => {
+                if (recorderAcknowledged({ current: readRecorderState(store), meetingId: record.id, startedAfter })) {
+                    return true;
+                }
+
+                const saved = store.read(record.id)?.recording;
+                if (
+                    saved?.stoppedAt &&
+                    Date.parse(saved.stoppedAt) >= startedAfter &&
+                    (saved.stopReason === "error" || saved.stopReason === "failed")
+                ) {
+                    throw new Error(saved.warning ?? "The recorder stopped during startup.");
+                }
+
+                return false;
+            },
+        });
         const active = readRecorderState(store).state;
         if (withoutScreen) {
             partial = active?.warning ?? grant.message ?? "Screen frames omitted.";

@@ -73,10 +73,16 @@ export function meetingLiveId(meetingId: string): string {
     return liveRecordingId("meeting", meetingId);
 }
 
+/** Who started a recording. Only the watcher's own recordings end with their call. */
+export const RECORDING_STARTERS = ["person", "watcher"] as const;
+export type RecordingStarter = (typeof RECORDING_STARTERS)[number];
+
 const recorderStateSchema = z.object({
     meetingId: z.string(),
     pid: z.number(),
     startedAt: z.string(),
+    /** Absent in a state from before 2026-12-26. */
+    startedBy: z.enum(RECORDING_STARTERS).optional(),
     /** The display policy (an index for a recorder from before the policies). */
     display: displayPolicySchema,
     backend: z.string().optional(),
@@ -258,6 +264,10 @@ export interface RunRecorderOptions {
     ocrLanguages?: string[];
     /** The live grant read that ruled out frames for this run. */
     withoutScreen?: string;
+    /** `person` when omitted. */
+    startedBy?: RecordingStarter;
+    /** Seconds until a pause of a person's recording is said once; zero or omitted: never. The watcher says it for its own. */
+    pauseReminderSec?: number;
     /** Overrides `capture.displays`. */
     display?: DisplayPolicy;
     /** Overrides `capture.recorders.<backend>.audio.sources`. */

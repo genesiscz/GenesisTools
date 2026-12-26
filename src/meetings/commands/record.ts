@@ -48,6 +48,7 @@ import { screenTimeline } from "../lib/screen-timeline";
 import { type SetSettingsFlags, settingsPatchFromFlags } from "../lib/settings-flags";
 import { errorText, fail, TOOL, unknownMeetingText } from "../lib/shared";
 import { LineClock } from "../lib/sound-clock";
+import { PAUSE_REMINDER_SEC } from "../lib/watch-auto";
 import { captureCostRead, windowJson } from "../lib/window-reads";
 
 const { log } = logger.scoped("meetings-record-cmd");
@@ -428,18 +429,20 @@ async function status(opts: { json?: boolean }): Promise<void> {
 
 async function runCommand(
     id: string,
-    opts: { display?: string; audio?: string; withoutScreen?: string }
+    opts: { display?: string; audio?: string; withoutScreen?: string; fromWatcher?: boolean }
 ): Promise<void> {
     const store = new MeetingStore();
 
     try {
         const config = await new MeetingsConfigStore().read();
         const display = opts.display === undefined ? undefined : parseDisplayPolicy(opts.display);
-        const { observe } = config.sources.recorder;
+        const { observe, autoRecord } = config.sources.recorder;
         await runRecorder({
             store,
             meetingId: id,
             withoutScreen: opts.withoutScreen,
+            startedBy: opts.fromWatcher ? "watcher" : "person",
+            pauseReminderSec: autoRecord.notify ? (autoRecord.pauseReminderSec ?? PAUSE_REMINDER_SEC) : 0,
             display,
             capture: config.global.capture,
             minSeparation: config.global.speakerLabels.channels.minSeparation,
@@ -883,6 +886,7 @@ export function registerRecordCommands(program: Command): void {
         .option("--display <which>", "all, follow-focus, main or a screen index")
         .option("--audio <sources>", "mic, system or mic,system")
         .option("--without-screen <reason>", "capture audio only and save why frames were omitted")
+        .option("--from-watcher", "the watcher started it, so it ends with its call")
         .description("The recorder process itself; record start runs it")
         .action(runCommand);
 

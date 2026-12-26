@@ -13,6 +13,9 @@ export const WATCH_INTERVAL_MS = 15_000;
 /** How long after a recorder stopped on its own (its capture failed) the watcher starts it again, while the meeting runs. */
 export const RETRY_AFTER_MS = 120_000;
 
+/** How long a recording stays paused before it is said once, when the settings name no other time. */
+export const PAUSE_REMINDER_SEC = 120;
+
 /** The recording the watcher started, so it stops only its own. */
 const autoSchema = z.object({
     sourceMeetingId: z.string(),
