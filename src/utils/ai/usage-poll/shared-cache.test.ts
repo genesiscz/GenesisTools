@@ -538,6 +538,21 @@ describe("SNAPSHOT_OPS", () => {
         expect(result[0].limits).toHaveLength(1);
     });
 
+    test("a cache that cannot be written still answers with the fetched reading", async () => {
+        const get = makeGet("openai-sub", {
+            ...storeDeps(new Map(), async () => [snapshot("openai-sub", "work", 44)]),
+            putCache: () => {
+                throw new Error("ENOSPC: no space left on device, write");
+            },
+        });
+
+        const returned = await get({ force: true });
+
+        expect(returned.map((row) => [row.accountName, row.limits[0]?.percentUsed, row.stale])).toEqual([
+            ["work", 44, undefined],
+        ]);
+    });
+
     test("a lock failure degrades to the cached payload, marked stale", async () => {
         const cachedAt = Date.now() - 90_000;
         const store: CacheStore = new Map();

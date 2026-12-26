@@ -914,9 +914,20 @@ export function buildMonitorReport(options: BuildMonitorOptions): MonitorReport 
     let recentFiles = 0;
     let dirty = false;
     // A run the caller kills (the popup gives it 15 s) keeps what it parsed, so the next one does not start over.
+    let saveFailed = false;
     const save = (): void => {
-        atomicWriteFileSync(cachePath(storage), SafeJSON.stringify(cache, { strict: true }));
         dirty = false;
+
+        try {
+            atomicWriteFileSync(cachePath(storage), SafeJSON.stringify(cache, { strict: true }));
+        } catch (err) {
+            // The cache only spares the next run a parse, so a full disk must not cost this run its answer.
+            if (!saveFailed) {
+                logger.warn({ err }, "ai-spend monitor: the cache was not saved; the next run parses again");
+            }
+
+            saveFailed = true;
+        }
     };
     let savedAt = performance.now();
     const checkpoint = (): void => {

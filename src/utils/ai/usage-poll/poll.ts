@@ -133,9 +133,14 @@ export async function pollAccounts(opts: PollAccountsOptions = {}): Promise<Acco
     // merges per provider, so a call that polled one provider never drops the others. A
     // FILTERED round also merges inside its own slice, under the same lock: doing it out
     // here against a pre-lock read let two same-provider rounds overwrite each other.
-    await prof.measureAsync("poll.write-snapshots", () =>
-        writeSnapshotsCache(byProvider, latestFetchedAt(out), { mergeAccounts: opts.accountFilter !== undefined })
-    );
+    try {
+        await prof.measureAsync("poll.write-snapshots", () =>
+            writeSnapshotsCache(byProvider, latestFetchedAt(out), { mergeAccounts: opts.accountFilter !== undefined })
+        );
+    } catch (err) {
+        // The readings are in hand; a full disk or a held lock costs the other readers this round, not the caller.
+        logger.warn({ err }, "[usage] all-provider snapshots cache not written; returning the readings anyway");
+    }
 
     return out;
 }

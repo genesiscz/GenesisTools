@@ -108,6 +108,16 @@ describe("monitor report", () => {
         utimesSync(oldFile, old, old);
     });
 
+    test("a cache that cannot be written costs the next run a parse, never this run its report", () => {
+        const storage = new Storage("ai-spend-unwritable");
+        // A folder where the cache file belongs: the rename over it fails, as every write does on a full disk.
+        mkdirSync(join(storage.getCacheDir(), "monitor-cache.json", "occupied"), { recursive: true });
+        const options = { home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0, checkpointMs: 0 };
+
+        expect(buildMonitorReport(options).today.cost).toBeCloseTo(3.48, 5);
+        expect(buildMonitorReport(options).parsedFiles).toBe(3);
+    });
+
     test("pins today/week numbers, skips the old file, recurses both roots", () => {
         const opened: string[] = [];
         const report = buildMonitorReport({
