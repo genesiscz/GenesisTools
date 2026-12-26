@@ -7806,7 +7806,7 @@ test("audio processing kills expired children and names the affected audio", asy
         ).rejects.toThrow(clip);
         expect(spawn.mock.calls[0]?.[1]).toMatchObject({ timeout: 60_000, killSignal: "SIGKILL" });
         await expect(channelEnergy("fixture.wav", join(store.root, "energy.bin"))).rejects.toThrow("fixture.wav");
-        expect(spawn.mock.calls[1]?.[1]).toMatchObject({ timeout: 300_000, killSignal: "SIGKILL" });
+        expect(spawn.mock.calls[1]?.[1]).toMatchObject({ timeout: 30 * 60_000, killSignal: "SIGKILL" });
     } finally {
         spawn.mockRestore();
         which.mockRestore();

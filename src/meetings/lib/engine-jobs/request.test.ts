@@ -46,7 +46,7 @@ test("a jobs folder that does not read never fails the project that was just sav
     expect(await requestAfterProject(store, "planning", { jobs })).toBeUndefined();
 });
 
-test("a request whose running job dies under it gets a new job", async () => {
+test("a request whose running job dies under it joins its second run, and gets a new job after that", async () => {
     let alive = true;
     let reads = 0;
     const jobs = new EngineJobStore({
@@ -61,6 +61,14 @@ test("a request whose running job dies under it gets a new job", async () => {
         joined: true,
     });
 
+    alive = false;
+    expect(await jobs.request({ meeting: "planning", trigger: "agent" })).toMatchObject({
+        job: { id: first.job.id, state: "waiting" },
+        joined: true,
+    });
+
+    alive = true;
+    await jobs.change(first.job.id, { set: { state: "running" } });
     alive = false;
     const next = await jobs.request({ meeting: "planning", trigger: "agent" });
     expect(next).toMatchObject({ job: { state: "waiting" }, joined: false });
