@@ -404,6 +404,10 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    then carry `"type": "answer"`), and the window names you as the listener while the command runs. Read each comment
    after acknowledging it with `tools meetings comments read <meeting> <id>`. If the user withdrew it first, skip it.
    `tools meetings rows <meeting> --json` shows the questions as the window does.
+   When the user has time for questions and named no meeting, give them `tools meetings listen --queue`: the open speaker
+   questions of every meeting, the one whose answer reaches the most lines first. `tools meetings queue --json` (REPL:
+   `await meetings.queue({ project, limit })`) reads that list. Its `settles` counts the lines that an answer reaches, and
+   only the played ones become confirmed. You cannot answer `--queue` yourself: it refuses an agent.
    To relay an answer the user gives in chat: `tools meetings listen <meeting> --item Q12 --answer "<text>"` (REPL:
    `meeting.items.answer({ question: "Q12", answer, reason })`). When the reply has a `check`, show its message and
    choices to the user and send the choice that the user picks; never choose yourself. A relayed answer (`listen --answer`, or

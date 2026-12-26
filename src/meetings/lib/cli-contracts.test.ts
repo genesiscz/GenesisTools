@@ -57,6 +57,7 @@ import { momentCacheDir, planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
 import { MEETING_OUTPUT_NAMES, undeclaredOutputKeys } from "./output-types";
 import { choosePlayer, PLAYERS, pastTheEnd, playbackPlan } from "./players";
+import { questionQueueSchema } from "./queue/schema";
 import { type MeetingSearchResult, meetingSearchResultSchema } from "./search-schema";
 import { decisionReachSchema, meetingFinish, voicesList, voicesMove, voicesRemove, voicesRename } from "./service/api";
 import { InProcessMeetingsClient, openMeetingsClient } from "./service/client";
@@ -6055,5 +6056,75 @@ test("finish publishes a partial document when an action owner remains unresolve
         expect(store.read(record.id)?.items.find((item) => item.id === "i90")?.status).toBe("suggested");
     } finally {
         client.close();
+    }
+});
+
+test("queue prints the open speaker questions, and listen --queue refuses an agent and every flag about one meeting", async () => {
+    const at = "2026-11-02T10:00:00Z";
+    const base = { status: "suggested" as const, rules: [], suggestedAt: at };
+    const store = new MeetingStore();
+    const meeting = await store.create(
+        {
+            title: "Quay\u001b[2J review",
+            project: "queue-fixture",
+            createdBy: "new",
+            start: at,
+            items: [
+                { ...base, id: "i1", kind: "speaker-range", label: "Voice", fromSec: 65, toSec: 65 },
+                {
+                    ...base,
+                    id: "i2",
+                    kind: "question",
+                    question: "Who speaks?",
+                    about: "speaker",
+                    choices: ["Alice Example"],
+                    decides: ["i1"],
+                    fromSec: 65,
+                    toSec: 70,
+                },
+            ],
+        },
+        { command: "test", change: "fixture" }
+    );
+    const before = store.read(meeting.id);
+    const journal = await import("./decision-journal");
+    const caller = spyOn(journal, "callerActor").mockReturnValue({ kind: "agent", harness: "fixture", session: "q" });
+    const result = spyOn(out, "result").mockImplementation(() => {});
+    const printed = spyOn(out, "println").mockImplementation(() => {});
+    const refused = spyOn(ui, "err").mockImplementation(() => {});
+    const run = async (...argv: string[]) => {
+        process.exitCode = 0;
+        refused.mockClear();
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: argv[0]! });
+        await program.parseAsync(argv, { from: "user" });
+        return { code: process.exitCode, said: refused.mock.calls.map(([text]) => String(text)).join("\n") };
+    };
+    try {
+        expect((await run("queue", "--project", "queue-fixture", "--json")).code).toBe(0);
+        const queue = questionQueueSchema.parse(SafeJSON.parse(String(result.mock.calls.at(-1)![0]), { strict: true }));
+        expect(queue.questions.map(({ key, label, settles }) => [key, label, settles])).toEqual([
+            [`${meeting.id}/i2`, "Q1", 1],
+        ]);
+        await run("queue", "--project", "queue-fixture");
+        const table = String(printed.mock.calls.at(-1)![0]);
+        expect(table).toContain("01:05");
+        expect(table).toContain("\\u001b[2J");
+        expect(await run("queue", "--all", "--project", "queue-fixture")).toMatchObject({ code: 1 });
+        expect((await run("queue", "--limit", "0")).said).toContain("not a count of questions");
+
+        expect((await run("listen", "--queue")).said).toContain("Only a person can say what they heard");
+        const answered = await run("listen", "--queue", "--item", "Q1", "--answer", "Alice Example");
+        expect(answered).toMatchObject({ code: 1, said: expect.stringContaining("listen <meeting> --item") });
+        expect((await run("listen", "--queue", "--clip-out", "clips")).said).toContain("--clip-out");
+        expect((await run("listen", meeting.id, "--queue")).said).toContain("--queue asks across meetings");
+        expect((await run("listen", meeting.id, "--limit", "3")).said).toContain("go with --queue");
+        expect((await run("listen")).said).toContain("listen --queue");
+        expect(store.read(meeting.id)).toEqual(before);
+    } finally {
+        for (const spy of [caller, result, printed, refused]) {
+            spy.mockRestore();
+        }
+        process.exitCode = 0;
     }
 });

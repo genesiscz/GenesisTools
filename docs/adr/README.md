@@ -194,6 +194,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0131 | [A run asks its own questions afresh, and an agreeing agent does not own a finding](0131-meetings-a-run-asks-its-own-questions-afresh.md) | Accepted | 2026-12-26 | 168 of 237 open speaker questions came from older runs, a voice whose question a run had closed was never asked again, and an agreeing agent froze 1,370 lines at 69 % |
 | 0132 | [A sure voice outranks an older guess of an agent](0132-meetings-a-sure-voice-outranks-an-older-guess-of-an-agent.md) | Accepted | 2026-12-26 | Where an old open guess of an agent and the engine named different people, the ears gave the engine right on 40 lines and the agent on 7, and the agent always won |
 | 0133 | [Lines that a source wrote on the clock of a short sound file go back to when they were said](0133-meetings-a-source-that-lost-sound-wrote-its-lines-too-early.md) | Accepted | 2026-12-26 | The app lost 19 minutes of the microphone during a dictation, so 339 lines of the owner stood 19 minutes too early and the last ones a second time under "Me" |
+| 0136 | [One queue asks the open speaker questions of all meetings, the widest answer first](0136-meetings-one-queue-of-questions-over-all-meetings.md) | Accepted | 2026-12-26 | 59 meetings held 247 open speaker questions, 25 of them were about 4,402 of the 6,155 open lines, and nothing said which meeting to open first |
 
 ## Live computer use
 

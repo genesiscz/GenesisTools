@@ -44,7 +44,8 @@ function factsApart(a: VoiceFinding, b: VoiceFinding): boolean {
     );
 }
 
-function isCopy(store: MeetingStore, record: MeetingRecord): boolean {
+/** Whether a record is the copy of another recording, which exists to compare two ways of work. */
+export function isCopy(store: MeetingStore, record: MeetingRecord): boolean {
     try {
         return voiceRootMeeting(store, record) !== record.id;
     } catch (error) {

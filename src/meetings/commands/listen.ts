@@ -10,7 +10,6 @@ import {
     LISTEN_PLAYERS,
     type ListenPads,
     listenPads,
-    type MeetingsConfig,
     MeetingsConfigStore,
     resolveDictionary,
 } from "@genesiscz/utils/meetings/config";
@@ -27,6 +26,7 @@ import {
 import { type ChoiceRow, choiceChip, choiceSelect, heardMark } from "@genesiscz/utils/prompts/clack/choice-select";
 import { searchSelect } from "@genesiscz/utils/prompts/clack/search-select";
 import * as p from "@genesiscz/utils/prompts/p";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import type { Command } from "commander";
@@ -52,13 +52,8 @@ import {
 } from "../lib/listen-clips";
 import { listenQuestionFindings, roundQuestionIds, selectedQuestionIds } from "../lib/listen-input";
 import { clipProgress } from "../lib/listen-quality";
-import {
-    type AskedQuestion,
-    type ListenAdapter,
-    type ListenOutcome,
-    ListenSession,
-    type SessionNote,
-} from "../lib/listen-session";
+import { meetingRound, runRound } from "../lib/listen-round";
+import type { AskedQuestion, ListenAdapter, ListenOutcome, SessionNote } from "../lib/listen-session";
 import { GivenAnswerAdapter } from "../lib/listen-session-answer";
 import { type AudioSpan, OpenedMeeting, onFileClock, onRecordClock } from "../lib/opened-meeting";
 import { answerVocabulary, DICTIONARY_CHOICES } from "../lib/question-answers";
@@ -74,6 +69,9 @@ import {
     questionView,
     withinListenThreshold,
 } from "../lib/questions";
+import type { DeciderId, DeciderMeeting, QuestionDecider } from "../lib/queue/decider";
+import { answerQueue } from "../lib/queue/run";
+import { queueLimit } from "../lib/queue/schema";
 import { speakerAnswerScores } from "../lib/review-rows";
 import { openMeetingsClient } from "../lib/service/client";
 import { fail, TOOL, unknownMeetingText } from "../lib/shared";
@@ -535,6 +533,9 @@ function checkCommands(meeting: string, item: string, check: AnswerCheck): Array
 }
 
 interface ListenOptions {
+    queue?: boolean;
+    project?: string;
+    limit?: string;
     questions?: string;
     item?: string;
     answer?: string;
@@ -859,12 +860,8 @@ class TerminalAdapter implements ListenAdapter {
     }
 }
 
-interface AdapterContext {
-    store: MeetingStore;
-    meeting: MeetingRecord;
-    opened: OpenedMeeting;
+interface AdapterContext extends DeciderMeeting {
     opts: ListenOptions;
-    settings: MeetingsConfig;
 }
 
 /**
@@ -891,46 +888,142 @@ const ADAPTERS: Record<"terminal" | "answer", (context: AdapterContext) => Promi
         );
         return { adapter, budget: 1, joinRunningRound: true, actor: callerActor() };
     },
-    terminal: async ({ store, meeting, opened, settings }) => {
-        const listen = settings.global.playback.listen;
-        const adapter = new TerminalAdapter({
-            store,
-            meeting,
-            listen,
-            playback: async () => {
-                const pads = await askedPads(new MeetingsConfigStore());
-                if (!pads) {
-                    return undefined;
-                }
-                const player = clipPlayer(listen.player, LISTEN_PLAYERS);
-                if (!player) {
-                    throw new Error(`No player found (${LISTEN_PLAYERS.join(", ")}).`);
-                }
-                const dictionary = resolveDictionary(settings, {
-                    project: meeting.project,
-                    meeting: meeting.dictionary,
-                });
-                return {
-                    audioAt: (fromSec: number, toSec: number) => opened.audioAt(fromSec, toSec),
-                    player,
-                    vocabulary: answerVocabulary(
-                        meeting,
-                        dictionary.entries.map((entry) => entry.value),
-                        await meetingPeopleNames({ store, config: settings, meeting: meeting.id })
-                    ),
-                    transcript: new TranscriptLines(await opened.spokenLines()),
-                    clips: {
-                        ...(await clipSettings(listen, pads)),
-                        ...(await wordTimedClips({ store, record: meeting, opened })),
-                    },
-                };
-            },
-        });
-        return { adapter, budget: listen.roundCap, actor: { kind: "listen" } };
+    terminal: async (context) => ({
+        adapter: terminalAdapter(context),
+        budget: context.settings.global.playback.listen.roundCap,
+        actor: { kind: "listen" },
+    }),
+};
+
+/** The person in this terminal, for the questions of one meeting. */
+function terminalAdapter({ store, meeting, opened, settings }: DeciderMeeting): TerminalAdapter {
+    const listen = settings.global.playback.listen;
+    return new TerminalAdapter({
+        store,
+        meeting,
+        listen,
+        playback: async () => {
+            const pads = await askedPads(new MeetingsConfigStore());
+            if (!pads) {
+                return undefined;
+            }
+            const player = clipPlayer(listen.player, LISTEN_PLAYERS);
+            if (!player) {
+                throw new Error(`No player found (${LISTEN_PLAYERS.join(", ")}).`);
+            }
+            const dictionary = resolveDictionary(settings, {
+                project: meeting.project,
+                meeting: meeting.dictionary,
+            });
+            return {
+                audioAt: (fromSec: number, toSec: number) => opened.audioAt(fromSec, toSec),
+                player,
+                vocabulary: answerVocabulary(
+                    meeting,
+                    dictionary.entries.map((entry) => entry.value),
+                    await meetingPeopleNames({ store, config: settings, meeting: meeting.id })
+                ),
+                transcript: new TranscriptLines(await opened.spokenLines()),
+                clips: {
+                    ...(await clipSettings(listen, pads)),
+                    ...(await wordTimedClips({ store, record: meeting, opened })),
+                },
+            };
+        },
+    });
+}
+
+/** Who can answer the queue (`listen --queue`). A model's row goes here, with `authority: "agent"`. */
+const DECIDERS: Record<DeciderId, QuestionDecider> = {
+    human: {
+        id: "human",
+        authority: "person",
+        answers: async (context) => terminalAdapter(context),
+        present: ({ title, project, settles, meetings }, { position, total }) => {
+            const where = `${title}${project ? ` (${project})` : ""}`;
+            const reach = meetings.length > 1 ? ` in ${meetings.length} meetings` : "";
+            const lines = `${settles} open ${settles === 1 ? "line" : "lines"}${reach}`;
+            ui.info(escapeTerminalControls(`${position}/${total} · ${where} · your answer reaches ${lines}`));
+        },
     },
 };
 
-async function listen(ref: string, opts: ListenOptions): Promise<void> {
+/** The flags of `listen` that say how the queue is asked; every other one is about one meeting. */
+const QUEUE_FLAGS: ReadonlySet<string> = new Set<keyof ListenOptions>([
+    "queue",
+    "project",
+    "limit",
+    "applyAbove",
+    "reason",
+    "askKnown",
+]);
+
+/** `listen --queue`: the most valuable open questions of every meeting, one after another. */
+async function listenQueue(ref: string | undefined, opts: ListenOptions, applyAbove?: number): Promise<void> {
+    if (ref) {
+        fail(`--queue asks across meetings; leave out ${ref}, or leave out --queue to answer that meeting only.`);
+        return;
+    }
+
+    if (opts.answer !== undefined || opts.item) {
+        const command = ["listen", "<meeting>", "--item", "<Q12>", "--answer", "<answer>"];
+        fail(
+            `--queue has no --item and no --answer: its order changes with each answer, so an answer names its meeting. ${suggestCommand(TOOL, { replaceCommand: ["queue"] })} prints both; then: ${suggestCommand(TOOL, { replaceCommand: command })}`
+        );
+        return;
+    }
+
+    const other = Object.entries(opts).flatMap(([flag, value]) =>
+        value === undefined || QUEUE_FLAGS.has(flag) ? [] : [flag]
+    );
+
+    if (other.length) {
+        const flags = other.map((flag) => `--${flag.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`);
+        fail(`${flags.join(", ")}: these need one meeting, so they do not go with --queue.`);
+        return;
+    }
+
+    try {
+        const limit = queueLimit(opts.limit);
+        const settings = await new MeetingsConfigStore().read();
+        const result = await answerQueue({
+            store: new MeetingStore(),
+            settings,
+            decider: DECIDERS.human,
+            ...(limit === undefined ? {} : { limit }),
+            ...(opts.project ? { project: opts.project } : {}),
+            applyAbove: applyAbove ?? settings.global.suggest.applyAbove,
+            ...(opts.reason ? { reason: opts.reason } : {}),
+            askKnown: opts.askKnown,
+        });
+        const skipped = result.skipped ? `, ${result.skipped} skipped` : "";
+        const where = result.meetings.length ? ` in ${result.meetings.length} meetings` : "";
+        ui.ok(
+            `${result.decided} decided${skipped}${where}. ${result.open} questions wait in the queue: ${suggestCommand(TOOL, { replaceCommand: ["queue"] })}`
+        );
+    } catch (error) {
+        fail(error);
+    }
+}
+
+async function listen(ref: string | undefined, opts: ListenOptions): Promise<void> {
+    const applyAbove = opts.applyAbove === undefined ? undefined : Number(opts.applyAbove) / 100;
+    if (applyAbove !== undefined && (!Number.isFinite(applyAbove) || applyAbove < 0 || applyAbove > 1)) {
+        fail("--apply-above must be a percentage between 0 and 100");
+        return;
+    }
+    if (opts.queue) {
+        await listenQueue(ref, opts, applyAbove);
+        return;
+    }
+    if (!ref) {
+        fail(`Name a meeting (its id, a unique prefix or last), or ask across meetings: ${TOOL} listen --queue`);
+        return;
+    }
+    if (opts.project !== undefined || opts.limit !== undefined) {
+        fail("--project and --limit go with --queue.");
+        return;
+    }
     if (opts.spelling && (!opts.answer?.trim() || !opts.item || opts.clipOut)) {
         fail("--spelling needs a term --item and an explicit --answer.");
         return;
@@ -959,11 +1052,6 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
         return;
     }
 
-    const applyAbove = opts.applyAbove === undefined ? undefined : Number(opts.applyAbove) / 100;
-    if (applyAbove !== undefined && (!Number.isFinite(applyAbove) || applyAbove < 0 || applyAbove > 1)) {
-        fail("--apply-above must be a percentage between 0 and 100");
-        return;
-    }
     if (opts.enrolVoices) {
         // Through the Meetings service when one runs, so an open window hears the change.
         const client = await openMeetingsClient({ role: "cli" });
@@ -1365,16 +1453,15 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
         // The round decides through the Meetings service when one runs (the window hears each answer as it lands),
         // else in this process: the person in this terminal as `listen`, an `--answer` as whoever runs it.
         const client = await openMeetingsClient({ role: opts.answer === undefined ? "listen" : "cli" });
-        const session = new ListenSession({
+        const session = meetingRound({
             store,
             meeting,
-            logPath: join(store.folder(meeting.id), ANSWER_LOG_FILE),
+            opened,
+            settings,
             adapter: chosen.adapter,
             ...(itemId ? { only: itemId } : {}),
             budget: opts.spotCheck ? Number(opts.spotCheck) : chosen.budget,
             ...(selected ? { selected } : {}),
-            minPriority: settings.global.playback.listen.minPriority,
-            longestClipSec: settings.global.playback.listen.longestClipSec,
             applyAbove: threshold,
             ...(chosen.joinRunningRound ? { joinRunningRound: true } : {}),
             actor: chosen.actor,
@@ -1384,22 +1471,10 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                 apply: (request) => client.call("decision.apply", request),
                 revert: (request) => client.call("decision.revert", request),
             },
-            split: {
-                transcript: async (record) =>
-                    (await (record.id === opened.record.id ? opened : OpenedMeeting.of(store, record)).meeting())
-                        .transcript,
-                micShare: async () => (await opened.energy()).share,
-                segments: async () => (await opened.evidence())?.segments ?? [],
-            },
         });
-        // Ctrl-C outside a prompt (while a clip is cut) ends the process; the exit handler still closes the round.
-        const onExit = (): void => session.end("aborted");
-        const onSigint = (): void => process.exit(130);
-        process.once("exit", onExit);
-        process.once("SIGINT", onSigint);
 
         try {
-            await session.run();
+            await runRound(session);
 
             // One `--answer` of several is no round: the wait after it joins them into one run.
             if (opts.answer === undefined) {
@@ -1422,8 +1497,6 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                 ui.info(`Spot check: known ${share(result.known)} · asked ${share(result.asked)}`);
             }
         } finally {
-            process.off("exit", onExit);
-            process.off("SIGINT", onSigint);
             client.close();
         }
 
@@ -1478,10 +1551,16 @@ function wordOutcome(meeting: MeetingRecord, answered: QuestionItem, entry: Jour
 export function registerListenCommand(program: Command): void {
     program
         .command("listen")
-        .argument("<meeting>", "meeting id, a unique prefix, last, or wisprflow:<id>")
+        .argument("[meeting]", "meeting id, a unique prefix, last, or wisprflow:<id>; left out with --queue")
         .description(
             "Answer the open questions by ear, one at a time: each range is cut, played, and its answer decides its items"
         )
+        .option(
+            "--queue",
+            "the open speaker questions of every meeting, the one whose answer reaches the most lines first (`queue` prints them)"
+        )
+        .option("--project <name>", "with --queue: only questions whose answer reaches a meeting of this project")
+        .option("--limit <n>", "with --queue: ask at most this many (default: playback.listen.roundCap)")
         .option("--item <Q12|id>", "only this question: its number as listen shows it (Q12), or its item id")
         .option(
             "--questions <file|Q12,Q13|->",
