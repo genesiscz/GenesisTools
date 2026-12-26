@@ -263,6 +263,8 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    channel and review-only flag. The first source transcript line is 0.
 
    - Run `tools meetings seats <meeting>` or `await meetings.seats({ meeting })` and read the reasons. Someone listed in the call may have sat in the room.
+     Somebody seen speaking on the call with their own microphone on is suggested on the call. Somebody who was never seen
+     speaking stays unsure, with the two commands that seat them.
      Run `tools meetings seats <meeting> --apply` or `await meetings.applySeats({ meeting })` to save the suggestion when seats are missing. Ask where anyone
      marked unsure sat. Use `--room` and `--remote` for corrections. Use `--replace` to change saved seats.
      Both REPL calls also accept timed entries, e.g. `room: [{ name, fromSec: 30, toSec: 90 }]`. Supply the person's
@@ -594,7 +596,7 @@ A quality outlier flags a clip to listen to. The owner decides whether it needs 
 | Owner's decision | CLI command (after `tools meetings`) | REPL call (await the result) |
 | --- | --- | --- |
 | The speaker is Lark Fen. | `voices move "$person" --sample "$id" --to "Lark Fen" --json` | `meetings.voices.move({ id, person, to: { name: "Lark Fen" } })` |
-| Two owners are one person. | `voices merge "$person" "Lark Fen <lark@example.com>" --yes --json` (the same as `voices rename`) | `meetings.voices.rename({ from, to })` |
+| Two owners are one person (`mergeHints` of `voices --json` lists such pairs, `maybe: true` when one is a single word). | `voices merge "$person" "Lark Fen <lark@example.com>" --yes --json` (the same as `voices rename`) | `meetings.voices.rename({ from, to })` |
 | This is the wrong person. | `voices reject "$person" --sample "$id" --reason wrong-person --json` | `meetings.voices.reject({ id, person, reason: "wrong-person" })` |
 | Preview forgetting the clip. | `voices remove "$person" --sample "$id" --preview --json` | `meetings.voices.remove({ id, person, preview: true })` |
 | Apply that preview. | `voices remove "$person" --sample "$id" --plan-token "$planToken" --json` | `meetings.voices.remove({ id, person, planToken })` |
