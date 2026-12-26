@@ -10,7 +10,6 @@ import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import {
     AUTOMATIC_TRIGGERS,
-    ENGINE_STEP_ORDER,
     type EngineJob,
     type EngineJobLine,
     type EngineJobTrigger,
@@ -18,6 +17,7 @@ import {
     engineJobSchema,
     isActive,
     KEPT_VOICES_TRIGGERS,
+    NOT_STARTED,
 } from "./job";
 
 const { log } = logger.scoped("meetings-engine-jobs");
@@ -39,6 +39,10 @@ const KEEP_FINISHED = 50;
 const LOCK_WAIT_MS = 10_000;
 
 export const CUT_OFF_TEXT = "The engine stopped before it finished, because its service ended. You can start it again.";
+export const CUT_OFF_ONCE_TEXT =
+    "The engine stopped before it finished, because its service ended. It starts again by itself, once.";
+/** So often a job starts again after its service died. More would repeat a job that kills the service without an end. */
+const CUT_OFF_RETRIES = 1;
 
 const jobFileSchema = z.object({
     version: z.literal(1),
@@ -98,8 +102,8 @@ function runnerAlive(runner: PidRecord): boolean {
 /**
  * The engine's queue on disk. Every process reads it without the service, and every change takes one lock, so a
  * request of the recorder, a cancel of the CLI and the service's own steps never lose each other. A finished job
- * never changes again. A read writes nothing: a running job whose process is gone reads as failed, and the next
- * change saves it so.
+ * never changes again. A read writes nothing: a running job whose process is gone reads as waiting the first time and as
+ * failed after that (`CUT_OFF_RETRIES`), and the next change saves it so.
  */
 export class EngineJobStore {
     readonly dir: string;
@@ -195,7 +199,7 @@ export class EngineJobStore {
                     ...(again ? {} : { line: `Asked for again by ${ASKED_BY[input.trigger]}. This job answers both.` }),
                 });
 
-                // Without one, the process that ran the job ended a moment ago and the job is failed now.
+                // Without one, the process that ran the job ended a moment ago for the second time and the job is failed now.
                 if (job) {
                     return { job, joined: true };
                 }
@@ -210,7 +214,7 @@ export class EngineJobStore {
                 trigger: input.trigger,
                 ...(input.reason ? { reason: input.reason } : {}),
                 state: "waiting",
-                progress: { done: 0, total: ENGINE_STEP_ORDER.length, step: "Not started yet" },
+                progress: NOT_STARTED,
                 queuedAt: at,
                 ...(input.quietUntil ? { quietUntil: input.quietUntil } : {}),
                 ...(input.onPower ? { onPower: true } : {}),
@@ -283,7 +287,7 @@ export class EngineJobStore {
         );
     }
 
-    /** Saves every run whose process is gone as failed, and answers them. */
+    /** Saves every run whose process is gone as waiting again, or as failed, and answers them. */
     async settleCutOff(): Promise<EngineJob[]> {
         if (!existsSync(this.dir)) {
             return [];
@@ -411,7 +415,7 @@ export class EngineJobStore {
         return undefined;
     }
 
-    /** The file as it is true now: a running job whose process is gone has failed. */
+    /** The file as it is true now: a running job whose process is gone waits again, and the second time it has failed. */
     private settled(file: JobFile): JobFile {
         const { runner } = file;
 
@@ -419,9 +423,27 @@ export class EngineJobStore {
             return file;
         }
 
+        const { startedAt, ...job } = file.job;
+        const cutOff = (job.cutOff ?? 0) + 1;
+
+        if (cutOff <= CUT_OFF_RETRIES) {
+            return {
+                version: 1,
+                job: { ...job, cutOff, state: "waiting", progress: NOT_STARTED },
+                log: [...file.log, this.line(file.log, CUT_OFF_ONCE_TEXT)],
+            };
+        }
+
         return {
             version: 1,
-            job: { ...file.job, state: "failed", error: CUT_OFF_TEXT, endedAt: this.now().toISOString() },
+            job: {
+                ...job,
+                ...(startedAt ? { startedAt } : {}),
+                cutOff,
+                state: "failed",
+                error: CUT_OFF_TEXT,
+                endedAt: this.now().toISOString(),
+            },
             log: [...file.log, this.line(file.log, CUT_OFF_TEXT)],
         };
     }

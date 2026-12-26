@@ -52,7 +52,7 @@ import {
     saysWhoSpeaks,
 } from "../engine-jobs/request";
 import { engineSettings, parseEngineSettingKey, resolveEngineRun, setEngineSetting } from "../engine-jobs/setting";
-import { CUT_OFF_TEXT, EngineJobStore } from "../engine-jobs/store";
+import { CUT_OFF_ONCE_TEXT, CUT_OFF_TEXT, EngineJobStore } from "../engine-jobs/store";
 import { type ChangedVoice, planVoiceRound, reasonText } from "../engine-jobs/voice-plan";
 import { changedAfter, noteVoiceChange, QUIET_ROUND_MS, type UsableRow, VoiceRounds } from "../engine-jobs/voice-round";
 import { createEngineWaker } from "../engine-jobs/wake";
@@ -988,12 +988,46 @@ describe("the daemon's check for a job that outlived the service", () => {
 });
 
 describe("a restart", () => {
-    test("continues a waiting job and marks a cut-off run as failed with the reason", async () => {
+    test("starts a cut-off run again by itself, once, and a second death of the service ends it", async () => {
+        const is = { alive: true };
+        const jobs = new EngineJobStore({ alive: () => is.alive });
+        const { create, engine, runs, running } = await rig({ jobs });
+        const { job } = await jobs.request({ meeting: (await create("Cut off")).id, trigger: "recording-end" });
+        await jobs.change(job.id, { set: { state: "running", startedAt: "2026-03-02T10:00:00Z" } });
+        const path = jobs.path(job.id);
+        const before = readFileSync(path, "utf8");
+
+        // The Mac restarts. A reader sees at once that the job waits, and writes nothing.
+        is.alive = false;
+        expect(jobs.read(job.id)).toMatchObject({ state: "waiting", cutOff: 1, progress: { done: 0 } });
+        expect(jobs.read(job.id)?.startedAt).toBeUndefined();
+        expect(texts(jobs, job.id).at(-1)).toBe(CUT_OFF_ONCE_TEXT);
+        expect(readFileSync(path, "utf8")).toBe(before);
+
+        await engine.start();
+        is.alive = true;
+        await running(1);
+        expect(runs[0]!.meeting).toBe(job.meeting);
+        expect(jobs.read(job.id)).toMatchObject({ state: "running", cutOff: 1 });
+        engine.stop();
+        await engine.settled();
+
+        // The next service finds it dead again: perhaps the run itself kills the service.
+        is.alive = false;
+        const next = await rig({ jobs });
+        await next.engine.start();
+        await next.engine.settled();
+        expect(next.runs).toHaveLength(0);
+        expect(jobs.read(job.id)).toMatchObject({ state: "failed", cutOff: 2, error: CUT_OFF_TEXT });
+        expect(texts(jobs, job.id).at(-1)).toBe(CUT_OFF_TEXT);
+    });
+
+    test("continues a waiting job and leaves a job that was cut off twice as failed", async () => {
         const dead = { alive: () => false };
         const jobs = new EngineJobStore(dead);
         const { create, engine, runs, running } = await rig({ jobs });
         const cut = await jobs.request({ meeting: (await create("Cut off")).id, trigger: "recording-end" });
-        await jobs.change(cut.job.id, { set: { state: "running" } });
+        await jobs.change(cut.job.id, { set: { state: "running", cutOff: 1 } });
         const waits = await jobs.request({ meeting: (await create("Waits")).id, trigger: "recording-end" });
         const path = jobs.path(cut.job.id);
         const before = readFileSync(path, "utf8");
@@ -1021,7 +1055,7 @@ describe("a restart", () => {
         await engine.settled();
         expect(runs[0]!.stopped).toBe(true);
         expect(jobs.read(job.id)?.state).toBe("running");
-        expect(new EngineJobStore({ alive: () => false }).read(job.id)?.state).toBe("failed");
+        expect(new EngineJobStore({ alive: () => false }).read(job.id)).toMatchObject({ state: "waiting", cutOff: 1 });
     });
 
     test("a file of another shape is left out and the rest still reads", async () => {
