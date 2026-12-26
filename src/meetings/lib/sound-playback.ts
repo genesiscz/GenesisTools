@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { toFloat32AudioWindow } from "@genesiscz/utils/audio/converter";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { LISTEN_PLAYERS, MEETING_PLAYERS, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
@@ -145,7 +146,45 @@ export async function trackClip(options: {
         };
     }
     await cutSlice({ slice: first, next, path: audioPath });
-    return { ...details, cut: true as const, path: audioPath };
+    const quiet = await quietStart(track, first);
+    return { ...details, cut: true as const, path: audioPath, ...(quiet ? { quiet } : {}) };
+}
+
+/** How much of the start of a play is measured, and what counts as silent there. */
+const QUIET = { windowSec: 10, blockSec: 0.1, dbfs: -50, loudShare: 0.05 } as const;
+
+/**
+ * Says that a play starts almost silent: under 5 % of its first ten seconds are louder than -50 dBFS. A person who chose
+ * the other side's track hears nothing then and cannot tell it from a broken player. Undefined when there is sound, and
+ * when the sound could not be measured (it still plays).
+ */
+export async function quietStart(track: TrackKind, part: PlayPart): Promise<string | undefined> {
+    const toSec = Math.min(part.fileToSec, part.fileFromSec + QUIET.windowSec);
+
+    try {
+        const samples = await toFloat32AudioWindow(part.path, {
+            ...(part.channel === undefined ? {} : { channel: part.channel }),
+            fromSec: part.fileFromSec,
+            toSec,
+        });
+        const size = Math.round(QUIET.blockSec * 16_000);
+        const limit = 10 ** (QUIET.dbfs / 20);
+        let blocks = 0;
+        let loud = 0;
+
+        for (let from = 0; from + size <= samples.length; from += size) {
+            const block = samples.subarray(from, from + size);
+            blocks += 1;
+            loud += Math.sqrt(block.reduce((sum, value) => sum + value * value, 0) / size) > limit ? 1 : 0;
+        }
+
+        return blocks > 0 && loud < blocks * QUIET.loudShare
+            ? `${track} is almost silent for the first ${Math.round(toSec - part.fileFromSec)} s of this play. Another --track may hold the sound.`
+            : undefined;
+    } catch (error) {
+        log.debug({ error, path: part.path }, "the start of a play was not measured");
+        return undefined;
+    }
 }
 
 function playPart(slice: PlayPart): PlayPart {
@@ -469,7 +508,11 @@ type DryCut = Omit<SlicePlaybackPlan, "cut" | "audioPath" | "cutParts"> & {
     plannedCut: { audioPath: string; cutParts: number };
 };
 
-export type MeetingPlay = SoundSlice & { fromSec: number } & ((SlicePlaybackPlan & { pid?: number }) | DryCut);
+export type MeetingPlay = SoundSlice & {
+    fromSec: number;
+    /** Set when the play started almost silent (`quietStart`), with what to do. */
+    quiet?: string;
+} & ((SlicePlaybackPlan & { pid?: number }) | DryCut);
 
 /**
  * The one core of `tools meetings play <meeting> <time>` (and `--to` with `--track`) and of the REPL's `meetings.play`:
@@ -513,6 +556,10 @@ export async function playMeetingSound(options: {
         const { audioPath, cutParts, ...dry } = plan;
         return { ...slice, ...dry, fromSec, cut: false, plannedCut: { audioPath, cutParts: cutParts ?? 1 } };
     }
-    const pid = options.start ? await startPlaybackPlan(plan) : undefined;
-    return { ...slice, ...plan, fromSec, ...(pid === undefined ? {} : { pid }) };
+    if (!options.start) {
+        return { ...slice, ...plan, fromSec };
+    }
+
+    const [pid, quiet] = await Promise.all([startPlaybackPlan(plan), quietStart(slice.track, slice)]);
+    return { ...slice, ...plan, fromSec, pid, ...(quiet ? { quiet } : {}) };
 }
