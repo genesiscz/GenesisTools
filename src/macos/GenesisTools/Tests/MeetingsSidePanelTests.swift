@@ -423,3 +423,67 @@ final class MeetingsSidePanelTests: XCTestCase {
         }
     }
 }
+
+// MARK: The config keys of the settings pages
+
+extension MeetingsSidePanelTests {
+    private func raw(_ json: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)) }
+
+    private func catalog(_ raw: JSONValue) -> [SidePanelSection] {
+        [MeetingsConfigCatalog.files(raw), MeetingsConfigCatalog.callWindow(raw), MeetingsConfigCatalog.neverCapture(raw),
+         MeetingsConfigCatalog.language(raw, known: ["cs", "en"]), MeetingsConfigCatalog.labelers(raw),
+         MeetingsConfigCatalog.learning(raw), MeetingsConfigCatalog.wordSuggestions(raw), MeetingsConfigCatalog.listening(raw)]
+    }
+
+    /// The schema's defaults, read from the file that owns them: a card at its defaults equals what the engine does.
+    func testTheConfigCardsShowTheSchemasDefaults() throws {
+        let empty = try raw("{}")
+        XCTAssertTrue(catalog(empty).allSatisfy(\.isDefault))
+        let rows = catalog(empty).flatMap(\.rows)
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count, "a key has one row")
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("utils/meetings/config.ts"), encoding: .utf8)
+        for row in rows {
+            guard case .engine(let path) = row.store else { return XCTFail("\(row.title) is no config key") }
+            let key = try XCTUnwrap(path.split(separator: ".").last)
+            XCTAssertTrue(source.contains("\(key):"), "config.ts has no key \(path)")
+        }
+    }
+
+    func testAConfigCardReadsWhatTheFileHoldsAndSurvivesWrongValues() throws {
+        let saved = try raw(#"""
+        {"global":{"capture":{"pieceSec":90,"frameCompression":{"enabled":false},
+          "recorders":{"native":{"audio":{"sources":["system"]},"neverCapture":{"action":"quit","relaunch":false,"quitApps":["com.example.dimmer"]}}}}}}
+        """#)
+        let files = MeetingsConfigCatalog.files(saved).rows
+        XCTAssertEqual(files.map(\.value), [.text("system"), .number(90), .flag(false), .number(400), .number(60)])
+        XCTAssertEqual(files.map { $0.requires?.words }, [nil, nil, nil, "Off while the pictures keep their size.",
+                                                          "Off while the pictures keep their size."])
+        XCTAssertEqual(MeetingsConfigCatalog.neverCapture(saved).rows.map(\.value), [.text("quit"), .flag(false)])
+        XCTAssertTrue(MeetingsConfigCatalog.quitsApps(saved))
+        XCTAssertEqual(MeetingsConfigCatalog.neverCaptureApps(saved), ["com.example.dimmer"])
+        XCTAssertEqual(NeverCaptureAppsCard.adding(["com.example.dimmer", "com.example.other"], to: ["com.example.dimmer"]),
+                       ["com.example.dimmer", "com.example.other"])
+        XCTAssertEqual(NeverCaptureAppsCard.removing("com.example.dimmer", from: ["com.example.dimmer"]), [])
+
+        let wrong = try raw(#"{"global":{"capture":{"pieceSec":1e300,"recorders":{"native":{"audio":{"sources":[]},"neverCapture":{"action":"later"}}}}}}"#)
+        let odd = MeetingsConfigCatalog.files(wrong).rows
+        XCTAssertEqual(try odd.required(1).value, .number(180), "clamped, not a trap")
+        XCTAssertEqual(try odd.required(0).choices.last?.title, "No sound", "an empty list shows as it is")
+        XCTAssertEqual(try MeetingsConfigCatalog.neverCapture(wrong).rows.required(0).choices.last?.title, "later", "a newer value stays")
+    }
+
+    func testTheConfigCardsDrawTheirRows() throws {
+        let raw = try raw(#"{"global":{"capture":{"recorders":{"native":{"neverCapture":{"action":"quit"}}}}}}"#)
+        for section in catalog(raw) {
+            let card = MeetingsCatalogCard(section: section, change: { _, _ in }, reset: { _ in }).environment(\.nativeSettingsTheme, .graphite)
+            let text = try MeetingQuestionPicture.text(card, name: "settings-\(section.id)", native: true, width: 700)
+            // The recognition misreads a word now and then: one title may be missing, a card that draws nothing fails.
+            let missing = section.rows.map(\.title).filter { !text.localizedCaseInsensitiveContains($0) }
+            XCTAssertLessThanOrEqual(missing.count, 1, "\(section.id) misses \(missing): \(text)")
+        }
+        let apps = NeverCaptureAppsCard(apps: ["com.example.dimmer"]) { _ in }.environment(\.nativeSettingsTheme, .graphite)
+        let text = try MeetingQuestionPicture.text(apps, name: "settings-neverCaptureApps", native: true, width: 700)
+        XCTAssertTrue(text.contains("dimmer") || text.contains("Add an app"), text)
+    }
+}
