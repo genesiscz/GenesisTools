@@ -121,6 +121,8 @@ interface PendingFrame {
     kept?: boolean;
 }
 
+const FRAME_JPEG_QUALITY = 0.75;
+
 /** When a piece's frames are written under `frames/`: as the piece ends, or all at the stop. */
 export const FRAME_FLUSHES = ["finish", "piece"] as const;
 export type FrameFlush = (typeof FRAME_FLUSHES)[number];
@@ -204,6 +206,9 @@ export class LibraryRecording extends FrameRecording<number> {
                     heartbeatSec: now.heartbeatSec || undefined,
                     ...(excludedWindows.length ? { excludeWindowIds: [...excludedWindows] } : {}),
                     ...(options.keepOverlays ? { keepOverlays: true } : {}),
+                    ...(options.frames?.format === "jpeg"
+                        ? { frameJpegQuality: options.frames.jpegQuality ?? FRAME_JPEG_QUALITY }
+                        : {}),
                 }),
                 failures: {
                     max: 3,
@@ -285,7 +290,9 @@ export class LibraryRecording extends FrameRecording<number> {
             folder,
             naming: frames.naming ?? "elapsed",
             format:
-                frames.format === "jpeg" ? { kind: "jpeg", quality: frames.jpegQuality ?? 0.75 } : { kind: "original" },
+                frames.format === "jpeg"
+                    ? { kind: "jpeg", quality: frames.jpegQuality ?? FRAME_JPEG_QUALITY }
+                    : { kind: "original" },
             convert: options.deps?.convert,
             ocr: {
                 settings: () => this.settings.ocr,

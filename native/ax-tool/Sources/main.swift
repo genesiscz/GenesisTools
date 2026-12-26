@@ -100,6 +100,7 @@ if args.count < 2 || args[1] == "--help" || args[1] == "-h" {
                       screen mode: [--display-id ID] (wins over --screen-index) | [--follow-focus] (switches live to the
                       display the pointer or the focused window moved to, whichever moved last; checked every 250 ms)
                       [--max-long-side PX] [--quiet-ms MS] [--heartbeat-sec S] [--max-frames N] [--max-mb N]
+                      [--frame-jpeg Q] kept frames are keep-NNNN.jpg of quality Q (0.01 to 1) instead of PNGs
                       frames carry displayId and motionBoxes [[x,y,w,h]]; an early stop prints the frames with
                       endedEarly display-removed|stream-error|stopped; errors carry code display-missing|no-permission|
                       invalid-argument|failed

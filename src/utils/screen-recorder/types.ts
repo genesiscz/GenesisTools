@@ -78,6 +78,8 @@ export interface CaptureRequest {
     quietMs?: number;
     maxFrames?: number;
     maxMb?: number;
+    /** 0 to 1: the client keeps JPEGs. A recorder that can writes its frames so; from any other they are PNGs. */
+    frameJpegQuality?: number;
     /** Where the frames go; the recorder creates it. */
     outDir: string;
     /** Called while the capture runs, by a recorder that can (`supports.liveControl`). */

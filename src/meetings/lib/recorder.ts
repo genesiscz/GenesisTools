@@ -98,7 +98,11 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                 sec: deps.pieceSec,
                 // Older native tools use one piece for sound; a continuous session records it beside every piece.
                 audioOwnership: "single",
-                request: (now) => ({ ...run.nativeKeys, heartbeatSec: now.heartbeatSec }),
+                request: (now) => ({
+                    ...run.nativeKeys,
+                    heartbeatSec: now.heartbeatSec,
+                    frameJpegQuality: run.capture.jpegQuality,
+                }),
                 failures: {
                     max: MAX_FAILURES,
                     pauseMs: deps.failurePauseMs,
