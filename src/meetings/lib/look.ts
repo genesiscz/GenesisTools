@@ -209,6 +209,10 @@ export async function lookMeeting(store: MeetingStore, input: z.input<typeof mee
         ...names(line),
         micShare:
             layout === "unknown" ? "layout unknown" : (line.energyMic ?? line.energyMicRaw ?? line.micShare ?? null),
+        // Before the echo of a recording is measured, its microphone also counts the call from the loudspeakers.
+        ...(layout !== "unknown" && line.energyMic === undefined && line.energyMicRaw !== undefined
+            ? { micShareRaw: true as const }
+            : {}),
     }));
     const transcript = new TranscriptLines(entries);
     // A heard word may fall inside even if its source line began before the window.
