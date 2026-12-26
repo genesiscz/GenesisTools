@@ -453,6 +453,10 @@ extension MeetingsPreferences {
             key: "meetings.window.autoHideSidebar", defaultValue: true, choices: [true, false],
             title: "Hide the sidebar in a narrow window",
             detail: "Below 1150 pt wide the sidebar steps aside and comes back when the window widens. Off: only the toolbar button shows or hides it.")
+        static let openQuestions = MeetingsWindowSetting(
+            key: "meetings.window.openQuestions", defaultValue: true, choices: [true, false],
+            title: "Open questions in the sidebar",
+            detail: "The questions of all meetings about who speaks, with their number. Off: View → Open Questions (⌘4) still shows them.")
         /// 700, not the first pick of 560: 560 is the window's smallest height (`MeetingsFace.minimumSize`), so the dock
         /// never folded at any size, and at 600 pt the full dock (about 330 pt) left about 90 pt of rows.
         static let collapseHeight = MeetingsWindowSetting(

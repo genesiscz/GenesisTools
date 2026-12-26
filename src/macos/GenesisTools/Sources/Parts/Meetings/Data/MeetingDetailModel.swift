@@ -123,6 +123,8 @@ final class MeetingDetailModel {
     var itemsFilter: ItemsFilter = .all
     /// The keyboard's row.
     var selectedRow: String?
+    /// A key outside the Items tab chose the row: the list takes the keyboard once, so the number keys answer it.
+    var rowTakesKeyboard = false
     /// The row whose editor is open (a spelling, a person, a typed answer, a reason).
     var editingRow: String?
     /// What was typed in a row's editor, by row id (R10, R11, G4): it survives a re-read, a fold and a decision made

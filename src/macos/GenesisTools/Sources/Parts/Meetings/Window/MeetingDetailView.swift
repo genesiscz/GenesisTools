@@ -551,6 +551,8 @@ struct NoTranscriptSource {
 struct LoadablePane<Value: Equatable, Content: View>: View {
     let state: Loadable<Value>
     let reading: String
+    /// What did not load, before the reason ("The open questions did not load"); nil where the reason names it.
+    var what: String? = nil
     let retry: () -> Void
     var noSource: NoTranscriptSource? = nil
     @ViewBuilder let content: (Value) -> Content
@@ -576,7 +578,7 @@ struct LoadablePane<Value: Equatable, Content: View>: View {
     private var pane: some View {
         VStack(spacing: 0) {
             if let failure = state.failure {
-                failure.inline(form: state.value == nil ? .pane : .compact, retry: retry).padding(12)
+                failure.inline(what, form: state.value == nil ? .pane : .compact, retry: retry).padding(12)
             }
             if let value = state.value {
                 content(value)

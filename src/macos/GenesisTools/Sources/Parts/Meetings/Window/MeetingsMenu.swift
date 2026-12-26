@@ -40,6 +40,8 @@ enum MeetingsMenu {
         all.target = target
         let contacts = view.addItem(withTitle: "People", action: #selector(MeetingsMenuTarget.showContacts(_:)), keyEquivalent: "3")
         contacts.target = target
+        let questions = view.addItem(withTitle: "Open Questions", action: #selector(MeetingsMenuTarget.showQuestions(_:)), keyEquivalent: "4")
+        questions.target = target
         view.addItem(.separator())
         // The toolbar's toggle answers ⌥⌘I too; the item names what a press does (validateMenuItem).
         let panel = view.addItem(withTitle: "Show Settings Panel", action: #selector(MeetingsMenuTarget.toggleSidePanel(_:)), keyEquivalent: "i")
@@ -239,6 +241,7 @@ final class MeetingsMenuTarget: NSObject, NSMenuItemValidation {
     @objc func showNeeds(_ sender: Any?) { model?.go(.needs) }
     @objc func showAll(_ sender: Any?) { model?.go(.all) }
     @objc func showContacts(_ sender: Any?) { model?.go(.contacts) }
+    @objc func showQuestions(_ sender: Any?) { model?.showQuestions(takesKeyboard: true) }
     @objc func toggleSidePanel(_ sender: Any?) { model?.sidePanelOpen.toggle() }
 
     /// The selected meeting in a window of its own (⇧⌘N), a copy of it (⌘D), and its title in edit (`renamingMeetingID`).

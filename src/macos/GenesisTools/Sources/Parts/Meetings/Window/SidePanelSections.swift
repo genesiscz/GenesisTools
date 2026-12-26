@@ -404,6 +404,7 @@ enum SidePanelCatalog {
                 .requiring(Panes.screenBesidePlayback.key, [.flag(true)], "Off while the screen is not beside the sound."),
             row(Panes.transcriptPane, value: Panes.transcriptPane.value(defaults)),
             row(Panes.autoHideSidebar, value: Panes.autoHideSidebar.value(defaults)),
+            row(Panes.openQuestions, value: Panes.openQuestions.value(defaults)),
             row(Panes.engineResult, value: Panes.engineResult.value(defaults)),
             row(Panes.summaryLines, value: Panes.summaryLines.value(defaults)),
             row(Panes.sourcesOpen, value: Panes.sourcesOpen.value(defaults)),
