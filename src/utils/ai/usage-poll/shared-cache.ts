@@ -261,11 +261,16 @@ export function __makeSharedUsage<T>(deps: SharedUsageDeps<T>) {
                 );
                 const fetchedAt = Date.now();
                 const cacheable = cacheableSet(ops, fresh, previous, opts.accountFilter);
-                await deps.putCache(cacheKey, {
-                    fetchedAt,
-                    accounts: cacheable,
-                    accountFetchedAt: stampAccounts(ops, fresh, cacheable, previous, fetchedAt),
-                });
+
+                try {
+                    await deps.putCache(cacheKey, {
+                        fetchedAt,
+                        accounts: cacheable,
+                        accountFetchedAt: stampAccounts(ops, fresh, cacheable, previous, fetchedAt),
+                    });
+                } catch (err) {
+                    logger.warn({ err }, "usage cache write failed; returning fetched usage anyway");
+                }
 
                 if (deps.recordHistory) {
                     try {
