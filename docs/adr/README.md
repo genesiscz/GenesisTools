@@ -192,6 +192,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0129 | [A line is also judged by the sound of its own words](0129-meetings-a-line-is-judged-by-its-own-sound.md) | Accepted | 2026-12-23 | A line lasted until the next one starts, so 39 % of the time of all lines was silence, and a short sentence inside a long talk had the other person's name at 91 % |
 | 0130 | [A voice that holds two people is taken apart by the sound of its turns](0130-meetings-a-voice-of-two-people-is-taken-apart.md) | Accepted | 2026-12-23 | 22 of 155 long voices fall into two halves, and eight of the ten that people had judged hold two people |
 | 0131 | [A run asks its own questions afresh, and an agreeing agent does not own a finding](0131-meetings-a-run-asks-its-own-questions-afresh.md) | Accepted | 2026-12-26 | 168 of 237 open speaker questions came from older runs, a voice whose question a run had closed was never asked again, and an agreeing agent froze 1,370 lines at 69 % |
+| 0132 | [A sure voice outranks an older guess of an agent](0132-meetings-a-sure-voice-outranks-an-older-guess-of-an-agent.md) | Accepted | 2026-12-26 | Where an old open guess of an agent and the engine named different people, the ears gave the engine right on 40 lines and the agent on 7, and the agent always won |
 
 ## Live computer use
 

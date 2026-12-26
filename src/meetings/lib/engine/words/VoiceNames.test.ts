@@ -1488,6 +1488,82 @@ describe("suggestions from whole voices", () => {
         expect(released.rules).not.toContain("agent");
     });
 
+    test("a surer voice takes a line from an older open guess of an agent, and from nobody who knew better", async () => {
+        const { OUTHEARD_RETIREMENT } = await import("../evidence/label-proposals");
+        const LATER = "2026-03-03T09:00:00Z";
+        const stated = (line: number, more: Record<string, unknown> = {}) => ({
+            id: "i900",
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: START,
+            label: meeting.transcript[line]!.speaker,
+            fromSec: meeting.transcript[line]!.startSec,
+            toSec: meeting.transcript[line]!.startSec,
+            speaker: ALICE,
+            confidence: 0.6,
+            rules: ["agent"],
+            evidence: { transcriptLine: line, reason: "the words fit her" },
+            ...more,
+        });
+        const namesOn = (items: readonly MeetingItem[], line: number) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" && item.status === "suggested" && item.evidence?.transcriptLine === line
+                    ? [item.speaker]
+                    : []
+            );
+        // Both witnesses name C1, which speaks line 1.
+        const taken = await planned({ items: [stated(1)] });
+        expect(namesOn(taken.items, 1)).toEqual([TOMAS]);
+        expect(statesOf(taken.items, ["i900"])).toEqual([["rejected", OUTHEARD_RETIREMENT]]);
+        expect((await planned({ items: taken.items })).items).toEqual(taken.items);
+        // The witnesses disagree about C2 on line 3, so the agent that was surer keeps it.
+        const kept = await planned({ items: [stated(3, { speaker: OWNER, confidence: 0.9 })] });
+        expect(namesOn(kept.items, 3)).toEqual([OWNER]);
+        // The agent could read the name of the voice and disagreed.
+        const first = await planned();
+        const knew = await planned({ items: [...first.items, stated(1, { suggestedAt: LATER })] });
+        expect(statesOf(knew.items, ["i900"])).toEqual([["suggested", undefined]]);
+        // The user's own word is no guess.
+        const told = await planned({ items: [stated(1, { rules: ["agent", "user"] })] });
+        expect(namesOn(told.items, 1)).toEqual([ALICE]);
+    });
+
+    test("an agent's guess about a stretch loses only the lines that a surer voice names", async () => {
+        const label = meeting.transcript[1]!.speaker;
+        const transcript = meeting.transcript.map((entry) => ({ ...entry, speaker: label }));
+        const stretch = {
+            id: "i900",
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: START,
+            label,
+            fromSec: 10,
+            toSec: 30,
+            speaker: OWNER,
+            confidence: 0.9,
+            rules: ["agent"],
+        };
+        // Line 1 is C1 and line 2 is R1, both sure. Line 3 is C2, whose witnesses disagree.
+        const { items } = await planned({ items: [stretch], transcript });
+        const shown = (line: number) =>
+            items.filter(
+                (item) =>
+                    item.kind === "speaker-range" &&
+                    item.status === "suggested" &&
+                    item.fromSec <= line * 10 &&
+                    line * 10 <= item.toSec
+            );
+        expect(shown(1).map((item) => item.kind === "speaker-range" && item.speaker)).toEqual([TOMAS]);
+        expect(shown(2).map((item) => item.kind === "speaker-range" && item.speaker)).toEqual([OWNER]);
+        expect(shown(3)).toContainEqual(
+            expect.objectContaining({
+                speaker: OWNER,
+                rules: ["agent"],
+                evidence: expect.objectContaining({ statedAt: START }),
+            })
+        );
+    });
+
     test("a guess goes away when a later run hears that side again without its voice, and comes back with the voice", async () => {
         const line = (index: number, side: "call" | "mic"): Hearing => ({
             index,

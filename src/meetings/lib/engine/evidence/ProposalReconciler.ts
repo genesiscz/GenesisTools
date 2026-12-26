@@ -58,6 +58,12 @@ export function itemKey(item: NewItem | MeetingItem): string {
  * (a one-second range with a line address names only that line). A rule's pass may agree with them, never replace them (`rangeStrength`).
  */
 export function statedNames(items: readonly MeetingItem[]) {
+    const at = statedRanges(items);
+    return (...line: Parameters<typeof at>): string[] => at(...line).flatMap(({ speaker }) => speaker ?? []);
+}
+
+/** The ranges behind `statedNames`. One that a run set aside meanwhile no longer names its lines. */
+export function statedRanges(items: readonly MeetingItem[]) {
     const byLabel = new Map<string, Array<Extract<MeetingItem, { kind: "speaker-range" }>>>();
 
     for (const item of items) {
@@ -77,17 +83,16 @@ export function statedNames(items: readonly MeetingItem[]) {
         }
     }
 
-    return (label: string, at: number, index: number | undefined): string[] =>
-        (byLabel.get(label) ?? []).flatMap((item) =>
-            item.speaker &&
-            item.fromSec <= at &&
-            at <= item.toSec &&
-            (item.fromSec !== item.toSec ||
-                index === undefined ||
-                typeof item.evidence?.transcriptLine !== "number" ||
-                item.evidence.transcriptLine === index)
-                ? [item.speaker]
-                : []
+    return (label: string, at: number, index: number | undefined) =>
+        (byLabel.get(label) ?? []).filter(
+            (item) =>
+                item.status === "suggested" &&
+                item.fromSec <= at &&
+                at <= item.toSec &&
+                (item.fromSec !== item.toSec ||
+                    index === undefined ||
+                    typeof item.evidence?.transcriptLine !== "number" ||
+                    item.evidence.transcriptLine === index)
         );
 }
 
