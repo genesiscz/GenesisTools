@@ -126,6 +126,7 @@ export function buildAlertRound(input: {
     budgets: UsageBudgets;
 }): AlertRound {
     const { db, now } = input;
+    const pollRuns = new PollRunsStore(db);
     const nowMs = now.getTime();
     let samples: AlertRound["samples"] = [];
     let baselines: AlertRound["baselines"] = [];
@@ -147,7 +148,8 @@ export function buildAlertRound(input: {
         now,
         snapshots: input.snapshots,
         samples,
-        runs: new PollRunsStore(db).runsBetween({ from: new Date(nowMs - RUN_LOOKBACK_MS), to: now }),
+        runs: pollRuns.runsBetween({ from: new Date(nowMs - RUN_LOOKBACK_MS), to: now }),
+        streaks: pollRuns.streaks(input.snapshots),
         previousRoundAt: input.previousRoundAt,
         lastEvaluatedAt,
         events: new UsageEventsStore(db)

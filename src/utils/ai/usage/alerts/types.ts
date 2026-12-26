@@ -3,7 +3,7 @@ import type { UsageBudgets } from "@genesiscz/utils/ai/usage/budgets/budgets";
 import type { UsageEventRow } from "@genesiscz/utils/ai/usage/events/store";
 import type { ForecastWindowKind } from "@genesiscz/utils/ai/usage/forecast/forecast";
 import type { UsageSample } from "@genesiscz/utils/ai/usage/forecast/samples";
-import type { PollRun } from "@genesiscz/utils/ai/usage/poll-runs/store";
+import type { AccountStreak, PollRun } from "@genesiscz/utils/ai/usage/poll-runs/store";
 
 /**
  * The alert engine's shapes (design 2026-11-01, step U7, proposal 7). A rule says WHAT is worth an alert; the engine
@@ -25,7 +25,12 @@ export interface AlertRuleSettings {
     /** A window appeared or disappeared (an account lost or regained its 5-hour limit). */
     "limit-state-change": RuleSettingsBase;
     /** The poller missed a span, an account was held back or refused, or a credential runs out soon. */
-    health: RuleSettingsBase & { downMinutes: number; refreshExpiryDays: number };
+    health: RuleSettingsBase & {
+        downMinutes: number;
+        /** A paused account alerts after this long without a fresh reading; a shorter failure heals by itself. */
+        failingMinutes: number;
+        refreshExpiryDays: number;
+    };
     /** Several rate-limit answers for one account within a few minutes. */
     "rate-limited": RuleSettingsBase & { count: number; windowMinutes: number };
     /**
@@ -145,6 +150,8 @@ export interface AlertRound {
     baselines: readonly UsageSample[];
     /** Poll runs of the last day, this round's included. */
     runs: readonly PollRun[];
+    /** Each account's streak of polls without a fresh reading, also when it is older than `runs`. */
+    streaks: readonly AccountStreak[];
     /** The end of the last round recorded before this one; null before the first. */
     previousRoundAt: string | null;
     /**

@@ -714,7 +714,8 @@ file holds the Claude, Codex and Grok history index; never delete it as a cache.
   - `threshold`: `session` `[80]`, `weekly` `[20, 40, 60, 80]`.
   - `predicted-exhaust`: `leadMinutes` `{ session: 45, weekly: 720, scoped: 360 }`, `requireActive` true,
     `activeMinutes` 30.
-  - `health`: `downMinutes` 10, `refreshExpiryDays` 7.
+  - `health`: `downMinutes` 10, `failingMinutes` 60 (how long an account's polls fail before "Usage polling paused"),
+    `refreshExpiryDays` 7.
   - `rate-limited`: `count` 3, `windowMinutes` 10.
   - `budget`: `overPaceFactor` 1.2, `useItHours` 6, `useItMinLeftPct` 40, `useItBudgetedOnly` true.
 

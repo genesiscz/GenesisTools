@@ -84,8 +84,21 @@ interface RunSqlRow {
     polls: number;
 }
 
+interface StreakSqlRow {
+    last_ok: string | null;
+    failing_since: string | null;
+}
+
 interface LastRoundRow {
     last: string | null;
+}
+
+/** How an account's polls go, however long ago the last fresh reading was. */
+export interface AccountStreak extends RunAccount {
+    /** ISO UTC: the end of the newest `ok` run. Null when the store has none. */
+    lastOkAt: string | null;
+    /** ISO UTC: the first poll after it that gave no fresh reading. Null while the polls succeed. */
+    failingSince: string | null;
 }
 
 export interface RoundEntry {
@@ -248,6 +261,40 @@ export class PollRunsStore {
                 .all(...params) as RunSqlRow[];
 
             return rows.map(mapRun);
+        } catch (err) {
+            if (isMissingTable(err)) {
+                return [];
+            }
+
+            throw err;
+        }
+    }
+
+    /**
+     * Each account's streak of polls without a fresh reading. A run's own start is no mark for it: a sleep of the Mac
+     * and a change between two kinds of failure both start a new run in the same streak.
+     */
+    streaks(accounts: readonly RunAccount[]): AccountStreak[] {
+        try {
+            const streak = this.db.prepare(
+                `SELECT ok.at AS last_ok,
+                        (SELECT MIN(from_ts) FROM usage_poll_runs
+                          WHERE provider = ok.provider AND account_id = ok.account_id AND outcome <> 'ok'
+                            AND from_ts >= COALESCE(ok.at, '')) AS failing_since
+                 FROM (SELECT ? AS provider, ? AS account_id,
+                              (SELECT MAX(to_ts) FROM usage_poll_runs
+                                WHERE provider = ? AND account_id = ? AND outcome = 'ok') AS at) ok`
+            );
+
+            return accounts.map(({ provider, accountId }) => {
+                const row = streak.get(provider, accountId, provider, accountId) as StreakSqlRow | null;
+                return {
+                    provider,
+                    accountId,
+                    lastOkAt: row?.last_ok ?? null,
+                    failingSince: row?.failing_since ?? null,
+                };
+            });
         } catch (err) {
             if (isMissingTable(err)) {
                 return [];

@@ -62,6 +62,7 @@ export function thresholdAlerts(
                 samples: [],
                 baselines: [],
                 runs: [],
+                streaks: [],
                 previousRoundAt: null,
                 lastEvaluatedAt: null,
                 events: [],

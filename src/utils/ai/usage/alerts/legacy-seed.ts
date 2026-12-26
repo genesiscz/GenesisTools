@@ -30,6 +30,7 @@ export function seedThresholdAlerts(input: {
         samples: [],
         baselines: [],
         runs: [],
+        streaks: [],
         previousRoundAt: null,
         lastEvaluatedAt: null,
         events: [],
