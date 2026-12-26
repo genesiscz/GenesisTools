@@ -2185,6 +2185,77 @@ final class ManualDeadlineClock: @unchecked Sendable {
 // MARK: Every reply, the sheet of an assignment and the question after an answer
 
 extension MeetingsServiceTests {
+    /// Every method the window has a type for.
+    private static let windowMethods: [any MeetingsServiceMethod.Type] = [
+        MeetingsAPI.AcousticClip.self, MeetingsAPI.AcousticCollect.self, MeetingsAPI.AcousticInspect.self,
+        MeetingsAPI.CommentList.self, MeetingsAPI.CommentRead.self, MeetingsAPI.CommentSend.self, MeetingsAPI.CommentStage.self,
+        MeetingsAPI.CommentUnstage.self, MeetingsAPI.CommentWithdraw.self, MeetingsAPI.ConfigEdit.self,
+        MeetingsAPI.ConfigRead.self, MeetingsAPI.ConfigSet.self, MeetingsAPI.ConfigShowRead.self, MeetingsAPI.ConfigUnset.self,
+        MeetingsAPI.DecideRoomDevice.self, MeetingsAPI.DecisionApply.self, MeetingsAPI.DecisionPlan.self,
+        MeetingsAPI.DecisionRevert.self, MeetingsAPI.DictionaryAdd.self, MeetingsAPI.DictionaryRemove.self,
+        MeetingsAPI.DictionaryShowEntries.self, MeetingsAPI.DictionaryTest.self, MeetingsAPI.Hello.self,
+        MeetingsAPI.JobsCancel.self, MeetingsAPI.JobsList.self, MeetingsAPI.JobsLog.self, MeetingsAPI.JobsSet.self,
+        MeetingsAPI.JobsSettings.self, MeetingsAPI.JobsStart.self, MeetingsAPI.JournalRead.self, MeetingsAPI.List.self,
+        MeetingsAPI.ListRecords.self, MeetingsAPI.ListenPrepare.self, MeetingsAPI.MeetingAudio.self,
+        MeetingsAPI.MeetingLink.self, MeetingsAPI.MeetingMode.self, MeetingsAPI.MeetingPeopleEdit.self,
+        MeetingsAPI.MeetingRows.self, MeetingsAPI.MeetingScreen.self, MeetingsAPI.MeetingSourcesNear.self,
+        MeetingsAPI.MeetingSpeakers.self, MeetingsAPI.MeetingSuggest.self, MeetingsAPI.MeetingTimeline.self,
+        MeetingsAPI.MeetingWaveform.self, MeetingsAPI.ModelsCall.self, MeetingsAPI.ModelsCalls.self, MeetingsAPI.ModelsSet.self,
+        MeetingsAPI.ModelsSettings.self, MeetingsAPI.MomentClipCut.self, MeetingsAPI.MomentPlan.self,
+        MeetingsAPI.MomentSave.self, MeetingsAPI.Overview.self, MeetingsAPI.PeopleAdd.self, MeetingsAPI.PeopleHide.self,
+        MeetingsAPI.PeopleKnown.self, MeetingsAPI.PeopleMeetings.self, MeetingsAPI.PeopleMerge.self,
+        MeetingsAPI.PeoplePlanMerge.self, MeetingsAPI.PeopleUnmerge.self, MeetingsAPI.PersonDecisionPlan.self,
+        MeetingsAPI.ProjectsAdd.self, MeetingsAPI.ProjectsLabels.self, MeetingsAPI.ProjectsMeetingPeople.self,
+        MeetingsAPI.ProjectsMode.self, MeetingsAPI.ProjectsPairFromMeetings.self, MeetingsAPI.ProjectsPreview.self,
+        MeetingsAPI.ProjectsRemove.self, MeetingsAPI.ProjectsRename.self, MeetingsAPI.ProjectsRestore.self,
+        MeetingsAPI.ProjectsSuggestions.self, MeetingsAPI.ProjectsUnpair.self, MeetingsAPI.Revisions.self,
+        MeetingsAPI.RoomDevices.self, MeetingsAPI.RuleNames.self, MeetingsAPI.SeatsSuggest.self, MeetingsAPI.Show.self,
+        MeetingsAPI.Sources.self, MeetingsAPI.SpeakerStatsRead.self, MeetingsAPI.Subscribe.self, MeetingsAPI.Summary.self,
+        MeetingsAPI.SummaryMake.self, MeetingsAPI.SummaryPreviewed.self, MeetingsAPI.ThresholdPreview.self,
+        MeetingsAPI.TonePresets.self, MeetingsAPI.TonePreview.self, MeetingsAPI.Transcript.self, MeetingsAPI.Voice.self,
+        MeetingsAPI.VoiceCollect.self, MeetingsAPI.VoiceEnrol.self, MeetingsAPI.VoiceEnroll.self, MeetingsAPI.VoicePrepare.self,
+        MeetingsAPI.VoiceScore.self, MeetingsAPI.VoicesApply.self, MeetingsAPI.VoicesJobs.self,
+        MeetingsAPI.VoicesJobsCancel.self, MeetingsAPI.VoicesList.self, MeetingsAPI.VoicesMove.self,
+        MeetingsAPI.VoicesPreview.self, MeetingsAPI.VoicesReject.self, MeetingsAPI.VoicesRemove.self,
+        MeetingsAPI.VoicesRename.self, MeetingsAPI.VoicesSample.self, MeetingsAPI.VoicesUndo.self,
+        MeetingsAPI.VoicesWorkers.self, MeetingsAPI.WordTimings.self,
+    ]
+
+    /// Methods for the terminal and agents. A method the service adds belongs into one of the two lists.
+    private static let methodsWithoutAWindow: Set<String> = [
+        "items.recheck", "items.undoRecheck", "jobs.show", "meeting.finish", "meeting.transcribe", "meeting.transcribe.preview",
+        "meetings.search", "meetings.sources.check", "sourceAudio.apply", "sourceAudio.plan", "voice.backfill", "voices.apart",
+        "voices.corrections", "voices.dedupe", "voices.quality", "voices.recheck", "voices.unknown", "voices.withdraw",
+        "unsubscribe",
+    ]
+
+    /// nil when the type reads the reply, else why not.
+    private static func refusal<M: MeetingsServiceMethod>(_ method: M.Type, _ result: Any) -> String? {
+        do {
+            _ = try MeetingsService.decode(M.Result.self, result)
+            return nil
+        } catch {
+            return "\(M.self): \(error)"
+        }
+    }
+
+    func testTheWindowDecodesEveryReplyTheServiceSends() throws {
+        let hello = try MeetingsService.decode(MeetingsAPI.Hello.Result.self, try MeetingsFixture.helloResult())
+        let known = Set(Self.windowMethods.map { $0.name })
+        XCTAssertEqual(Set(hello.methods).subtracting(known), Self.methodsWithoutAWindow, "a method in neither list")
+        XCTAssertEqual(known.subtracting(hello.methods).subtracting(["hello"]), [], "the service does not answer it")
+        var replies = 0
+        for example in try MeetingsFixture.examples() {
+            guard let name = example["method"] as? String, let result = (example["reply"] as? [String: Any])?["result"] else { continue }
+            // Two types can share a method: `meetings.list` answers with rows or with whole records, by its params.
+            let refusals = Self.windowMethods.filter { $0.name == name }.map { Self.refusal($0, result) }
+            guard !refusals.isEmpty else { continue }
+            XCTAssertTrue(refusals.contains(nil), "\(name): \(example["note"] as? String ?? "") \(refusals.compactMap { $0 })")
+            replies += 1
+        }
+        XCTAssertGreaterThan(replies, 100, "the fixture holds a reply for most methods")
+    }
+
     /// A reply written after the window hung up. Without the flag on the listener the write ends the whole run with
     /// SIGPIPE, because the flag cannot be set on a socket whose other side is gone.
     func testAReplyToAWindowThatIsGoneDoesNotEndTheProcess() throws {
