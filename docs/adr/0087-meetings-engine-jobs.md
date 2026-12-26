@@ -44,8 +44,9 @@ its progress and its log, and for commands that say when they depend on it.
    minutes under load and a worker is stopped after 30. The cost: a run takes fast cores that nobody else uses.
 8. **A person's edit wins.** `StaleSuggestionError` leads to one more try, then the job fails and says it wrote nothing.
    Nothing starts a failed job again by itself.
-9. **A restart** continues a waiting job. A run whose process is gone reads as `failed` with the reason in every
-   reader, before anyone writes it down.
+9. **A restart** continues a waiting job. A run whose process is gone reads as `waiting` the first time and as `failed`
+   the second time, with the reason, in every reader, before anyone writes it down. (Until 2026-12-26 it failed the
+   first time. See "A service that died during a run".)
 10. **One table names the dependent commands** (`src/meetings/lib/engine-jobs/gate-table.ts`), and the command wiring
     applies it (`src/meetings/registrars.ts`). A reader prints one line on stderr and puts `job` into its `--json`; a
     command whose `--json` is a list keeps that shape and prints the job as JSON on stderr. A writer refuses with
@@ -72,3 +73,15 @@ its progress and its log, and for commands that say when they depend on it.
 - `words` in a job's result is `off` until the word witness joins the run.
 - A store outside the normal home gets its job but starts no service by itself, so tests and probes stay quiet.
 - The wait reason `project` is reserved and unused: a meeting without a project runs.
+
+## A service that died during a run (2026-12-26 05:14)
+
+Point 9 failed such a job at once, and nothing started it again. The service also dies for reasons that have nothing to
+do with the job: a restart of the Mac, an update, a crash. The meeting then had no guesses until a person looked.
+
+- The job goes back into the queue and starts from its first step, once. `cutOff` in the job counts the dead services. The
+  second time it fails with the reason and the command, because a job that takes the service with it would loop.
+- It waits like every job: for a recording, for power, for the transcript. The daemon starts the service for it (point 4).
+- A run writes only at its end (point 6), so the second run finds nothing half written. The kept voices and the finished
+  pieces of our own words are used again.
+- A run that fails for its own reason is still not repeated.

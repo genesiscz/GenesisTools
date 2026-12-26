@@ -49,6 +49,9 @@ export const ENGINE_WAIT_TEXT: Record<EngineWaitCode, string> = {
     "other-job": "It waits until the job before it ends.",
 };
 
+/** The progress of a job that has to start from its first step. */
+export const NOT_STARTED = { done: 0, total: ENGINE_STEP_ORDER.length, step: "Not started yet" };
+
 const count = z.number().int().nonnegative();
 export const engineJobSchema = z.object({
     id: z.string(),
@@ -68,6 +71,8 @@ export const engineJobSchema = z.object({
     /** An automatic run starts no earlier: each new answer about a speaker moves it (ADR 0119). */
     quietUntil: z.string().optional(),
     startedAt: z.string().optional(),
+    /** How often the service died during the run. Once is repeated; a job that takes the service with it is not. */
+    cutOff: count.optional(),
     endedAt: z.string().optional(),
     result: z
         .object({

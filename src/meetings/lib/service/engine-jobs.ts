@@ -19,6 +19,7 @@ import {
     type EngineWaitCode,
     isActive,
     KEPT_VOICES_TRIGGERS,
+    NOT_STARTED,
     quietMs,
     WAITS_OF_ALL,
 } from "../engine-jobs/job";
@@ -111,10 +112,13 @@ export class MeetingEngineJobs {
         return this.busy || this.now().getTime() < this.holdUntil;
     }
 
-    /** Saves what a dead service left as failed, then takes up the waiting jobs. */
+    /** Puts a run that a dead service left back into the queue, once, then takes up the waiting jobs. */
     async start(): Promise<void> {
         for (const job of await this.options.jobs.settleCutOff()) {
-            log.warn({ job: job.id, meeting: job.meeting }, "an engine run was cut off; it is marked as failed");
+            log.warn(
+                { job: job.id, meeting: job.meeting, cutOff: job.cutOff, state: job.state },
+                "the service of an engine run died; the run waits again, or it failed"
+            );
             this.tell(job);
         }
 
@@ -545,7 +549,7 @@ export class MeetingEngineJobs {
                 state: code === "other-job" ? "queued" : "waiting",
                 waitsFor: code && { code, text: ENGINE_WAIT_TEXT[code] },
                 startedAt: undefined,
-                progress: { done: 0, total: ENGINE_STEP_ORDER.length, step: "Not started yet" },
+                progress: NOT_STARTED,
             },
             line,
         });
