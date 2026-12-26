@@ -176,7 +176,7 @@ const REVIVED: ReadonlySet<unknown> = new Set([
  * A voice name that an agent refused when one comparison with saved samples had given it. The name of the whole voice
  * is newer evidence, so that refusal does not bind it. A refusal by a person does, and one of a whole voice.
  */
-function refusedOneComparison(item: MeetingItem): boolean {
+export function refusedOneComparison(item: MeetingItem | NewItem): boolean {
     return (
         item.kind === "speaker-range" &&
         item.status === "rejected" &&
@@ -184,6 +184,19 @@ function refusedOneComparison(item: MeetingItem): boolean {
         item.evidence?.witnesses === undefined &&
         item.rules.length > 0 &&
         item.rules.every((rule) => VOICE_RULES.has(rule))
+    );
+}
+
+/**
+ * Whether `item` is a piece of a range that an agent stated, and an agent refused a rule's guess of the same name on
+ * that line. The range named the line all the same, so its piece does too.
+ */
+function refusedBesideStated(item: NewItem, refused: MeetingItem): boolean {
+    return (
+        typeof item.evidence?.statedAt === "string" &&
+        rangeStrength(item) === RangeStrength.Stated &&
+        refused.status === "rejected" &&
+        refused.decision?.actor?.kind === "agent"
     );
 }
 
@@ -391,7 +404,9 @@ export class ProposalReconciler {
         const known = this.prior.get(key);
         // The refused name stays as it is, and the new finding stands beside it.
         const outdated =
-            known !== undefined && voiceFindingOf(item.evidence) !== undefined && refusedOneComparison(known);
+            known !== undefined &&
+            ((voiceFindingOf(item.evidence) !== undefined && refusedOneComparison(known)) ||
+                refusedBesideStated(item, known));
         const exact = outdated ? undefined : known;
         const renamed = this.replaceableVoice(item, exact, applyAbove);
         const prior =
