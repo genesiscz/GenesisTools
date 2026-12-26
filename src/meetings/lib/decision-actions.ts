@@ -41,6 +41,64 @@ const setFieldsAction = z.object({
     unlabel: z.array(z.string().min(1)).optional(),
 });
 
+/** The answer to a question, by a name, a word, prose (which stays a comment) or "none of these". */
+export const answerActionSchema = z.object({
+    kind: z.literal("answer"),
+    question: itemRef,
+    answer: z.string(),
+    /** Listen replayed a named speaker from these human decisions. The revisions fence a concurrent edit. */
+    knownAnswer: z
+        .object({
+            meeting: z.string().min(1),
+            date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            revision: z.number().int().nonnegative(),
+            source: z
+                .object({ id: z.string().regex(/^[A-Za-z0-9][\w.-]*$/), revision: z.number().int().nonnegative() })
+                .optional(),
+        })
+        .optional(),
+    comment: z.string().optional(),
+    segments: z
+        .array(z.object({ fromWord: z.number().int().nonnegative(), speaker: z.string().min(1) }))
+        .min(1)
+        .max(64)
+        .optional(),
+    /**
+     * The word indexes (zero based, on the answered line) where the next named voice starts, for an answer that
+     * names several people in order ("A, then B" with [5]: B speaks from the sixth word). The command line's
+     * `listen --answer … --split-at-word <n>`; `segments` says the same with a name on each part.
+     */
+    splitAtWords: z.array(z.number().int().positive()).min(1).max(63).optional(),
+    /**
+     * `leave`: the questions that look alike stay open (the window's "Only this question", R22). The default
+     * settles them with the same answer, as `listen` does.
+     */
+    lookAlikes: z.enum(["settle", "leave"]).optional(),
+    /**
+     * Items this answer must not change: targets of the question or look-alike questions struck in the window's
+     * "This also affects" sheet. A struck target leaves the question (it no longer decides it) and stays as it
+     * was, as does a struck look-alike question. Either leaves the transaction, so an Undo never touches it.
+     */
+    except: z.array(itemRef).optional(),
+    /**
+     * The token of this question's earlier answer that this one replaces (the window's "change the answer"): the
+     * earlier entry is undone and this answer made in one entry, so its Undo brings the earlier answer back.
+     */
+    replaces: z.string().min(1).optional(),
+    /**
+     * A question about a word only. `add`: the answer goes into the meeting's project dictionary in this decision
+     * (a person's choice; refused for an agent). `none`: it does not, and nothing asks. Absent: when the word is
+     * heard often enough, a dictionary question waits on the record for a person (the owner's answer to M5).
+     */
+    learn: z.enum(["add", "none"]).optional(),
+    /**
+     * A one-word name in the answer ("Petr") is a new person. Without it such an answer stays a comment, and the
+     * reply asks who it is (`check`), because one word can be a known person or no name at all.
+     */
+    newPerson: z.literal(true).optional(),
+});
+export type AnswerAction = z.infer<typeof answerActionSchema>;
+
 /** One decision a person, an agent or a rule makes on a meeting. Item references take an id (`i42`) or `Q12`. */
 export const DECISION_ACTION_OPTIONS = [
     z.object({
@@ -81,56 +139,7 @@ export const DECISION_ACTION_OPTIONS = [
         text: z.string().trim().min(1),
         expectedText: z.string().optional(),
     }),
-    z.object({
-        kind: z.literal("answer"),
-        question: itemRef,
-        answer: z.string(),
-        /** Listen replayed a named speaker from these human decisions. The revisions fence a concurrent edit. */
-        knownAnswer: z
-            .object({
-                meeting: z.string().min(1),
-                date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-                revision: z.number().int().nonnegative(),
-                source: z
-                    .object({ id: z.string().regex(/^[A-Za-z0-9][\w.-]*$/), revision: z.number().int().nonnegative() })
-                    .optional(),
-            })
-            .optional(),
-        comment: z.string().optional(),
-        segments: z
-            .array(z.object({ fromWord: z.number().int().nonnegative(), speaker: z.string().min(1) }))
-            .min(1)
-            .max(64)
-            .optional(),
-        /**
-         * The word indexes (zero based, on the answered line) where the next named voice starts, for an answer that
-         * names several people in order ("A, then B" with [5]: B speaks from the sixth word). The command line's
-         * `listen --answer … --split-at-word <n>`; `segments` says the same with a name on each part.
-         */
-        splitAtWords: z.array(z.number().int().positive()).min(1).max(63).optional(),
-        /**
-         * `leave`: the questions that look alike stay open (the window's "Only this question", R22). The default
-         * settles them with the same answer, as `listen` does.
-         */
-        lookAlikes: z.enum(["settle", "leave"]).optional(),
-        /**
-         * Items this answer must not change: targets of the question or look-alike questions struck in the window's
-         * "This also affects" sheet. A struck target leaves the question (it no longer decides it) and stays as it
-         * was, as does a struck look-alike question. Either leaves the transaction, so an Undo never touches it.
-         */
-        except: z.array(itemRef).optional(),
-        /**
-         * The token of this question's earlier answer that this one replaces (the window's "change the answer"): the
-         * earlier entry is undone and this answer made in one entry, so its Undo brings the earlier answer back.
-         */
-        replaces: z.string().min(1).optional(),
-        /**
-         * A question about a word only. `add`: the answer goes into the meeting's project dictionary in this decision
-         * (a person's choice; refused for an agent). `none`: it does not, and nothing asks. Absent: when the word is
-         * heard often enough, a dictionary question waits on the record for a person (the owner's answer to M5).
-         */
-        learn: z.enum(["add", "none"]).optional(),
-    }),
+    answerActionSchema,
     z.object({ kind: z.literal("skip"), question: itemRef }),
     /** "Several voices": the question is cut into one question per line and voice. */
     z.object({ kind: z.literal("split"), question: itemRef }),
@@ -421,10 +430,25 @@ export type JournalEntry = z.infer<typeof journalEntrySchema>;
 /** An entry as `read` lists it: `revertedBy` names the later entry that gave back every item it decided. */
 export type JournalReadEntry = JournalEntry & { revertedBy?: string };
 
+/**
+ * What a saved answer leaves to ask back, once: a short question and its choices. A choice with an `action` is made by
+ * sending that action as a decision; the choice without one keeps what was saved, so nothing has to be sent for it.
+ * `as-suggested`: the comment agrees with the suggestion, and the answer picks something else. `new-person`: the answer
+ * is a one-word name of nobody known, so it stayed a comment.
+ */
+export const answerCheckSchema = z.object({
+    kind: z.enum(["as-suggested", "new-person"]),
+    message: z.string(),
+    choices: z.array(z.object({ label: z.string(), action: answerActionSchema.optional() })).min(2),
+});
+export type AnswerCheck = z.infer<typeof answerCheckSchema>;
+
 /** What a decision did: its saved entry, or none when it changed nothing; and what it left, with the reason. */
 export interface Decided {
     entry?: JournalEntry;
     skipped: DecisionSkip[];
     /** Notes the action wrote besides its skips (an added finding's transcript anchor that did not match). */
     warnings?: string[];
+    /** What the saved answer leaves to ask back, once: the client shows it and sends the picked choice's action. */
+    check?: AnswerCheck;
 }

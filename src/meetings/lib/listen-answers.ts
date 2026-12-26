@@ -232,6 +232,19 @@ function isFullName(text: string): boolean {
     );
 }
 
+/** One word that can be a name: "Petr", and not "Unclear" or "Me". "Music" passes, so nothing is named without a question. */
+function isOneName(text: string): boolean {
+    const [word, ...rest] = foldWords(text);
+    return (
+        /^\p{Lu}[\p{L}\p{M}'’-]*\p{L}$/u.test(text) &&
+        word !== undefined &&
+        rest.length === 0 &&
+        !NO_NAME_WORDS.has(word) &&
+        !SELF_WORDS.has(word) &&
+        !ANSWER_GLUE.has(word)
+    );
+}
+
 /** Between two names of an answer: "Alice, then Bob", "Alice + Bob", "Alice and Bob". */
 const NAME_JOIN = /\s*,\s*(?:then|potom|pak)\s+|\s+(?:then|potom|pak|and|a)\s+|\s*[+,]\s*/u;
 
@@ -239,7 +252,12 @@ const NAME_JOIN = /\s*,\s*(?:then|potom|pak)\s+|\s+(?:then|potom|pak|and|a)\s+|\
  * What an answer says that names not only people whom the meeting knows: several people, "I cannot tell", or full names,
  * alone or joined with others. `known` gives the known person of one name.
  */
-export function statedAnswer(answer: string, known: (name: string) => string | undefined): StatedAnswer | undefined {
+export function statedAnswer(
+    answer: string,
+    known: (name: string) => string | undefined,
+    /** A person said that a one-word name is a new person, so it needs no last name. */
+    options: { newPerson?: boolean } = {}
+): StatedAnswer | undefined {
     const text = answer.trim().replace(/[.!]+$/u, "");
     const folded = foldWords(text).join(" ");
     if (SEVERAL_ANSWERS.has(folded)) {
@@ -250,10 +268,32 @@ export function statedAnswer(answer: string, known: (name: string) => string | u
         return { kind: "cannot-tell" };
     }
 
-    const people = text.split(NAME_JOIN).map((name) => known(name) ?? (isFullName(name) ? name : undefined));
+    const people = text
+        .split(NAME_JOIN)
+        .map((name) => known(name) ?? (isFullName(name) || (options.newPerson && isOneName(name)) ? name : undefined));
     return people.every((name) => name !== undefined)
         ? { kind: "people", people: [...new Set(people.map((name) => name.replace(/\s+/g, " ")))] }
         : undefined;
+}
+
+/**
+ * The names of an answer in which at least one is a single word of nobody known, each with whether it is `unknown`.
+ * Undefined for every other answer: a name that is known or full needs no question, and prose is no name.
+ */
+export function onePartNames(
+    answer: string,
+    known: (name: string) => string | undefined
+): Array<{ name: string; unknown: boolean }> | undefined {
+    const text = answer.trim().replace(/[.!]+$/u, "");
+
+    if (statedAnswer(text, known) || !statedAnswer(text, known, { newPerson: true })) {
+        return undefined;
+    }
+
+    return text.split(NAME_JOIN).map((part) => {
+        const name = known(part);
+        return { name: name ?? part, unknown: name === undefined && !isFullName(part) };
+    });
 }
 
 /** The user's own words for themselves, which name `self` in a person answer. */
@@ -265,7 +305,7 @@ const ANSWER_GLUE_WORDS =
 const ANSWER_GLUE = new Set(ANSWER_GLUE_WORDS.split(" "));
 
 /** A name's words, folded for matching, without a parenthesised note. */
-function nameTokens(name: string): string[] {
+export function nameTokens(name: string): string[] {
     return foldWords(name.replace(/\([^)]*\)/g, ""));
 }
 

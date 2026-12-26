@@ -33,7 +33,7 @@ import { dictionaryEntrySchema } from "@genesiscz/utils/transcribe/dictionary";
 import type { SpeakerHint, SpeakerLeave } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
 import { commentListenerSchema, meetingCommentSchema } from "../comment-schema";
-import { decisionActionSchema, journalEntrySchema, skipSchema } from "../decision-actions";
+import { answerCheckSchema, decisionActionSchema, journalEntrySchema, skipSchema } from "../decision-actions";
 import { meetingModeReportSchema, projectModeReportSchema } from "../engine/modes/report-schema";
 import { voiceReportSchema } from "../engine/words/report";
 import { engineJobLineSchema, engineJobSchema } from "../engine-jobs/job";
@@ -420,6 +420,8 @@ const decidedSchema = z.object({
     skipped: z.array(skipSchema),
     /** Notes besides the skips: an added finding whose transcript anchor did not match. */
     warnings: z.array(z.string()).optional(),
+    /** What a saved answer leaves to ask back, once: show it, and send the picked choice's action. */
+    check: answerCheckSchema.optional(),
 });
 
 /** What a planned decision reaches beyond the items it names (`DecisionReach`, decision-journal.ts). */
@@ -519,8 +521,8 @@ const decisionApply = defineMethod({
         confirmedBy: z.object({ request: z.string().min(1) }).optional(),
     }),
     result: decidedSchema.extend({ rows: reviewRowsPatchSchema.optional() }),
-    resultName: "{ entry?, skipped, warnings?, rows? }",
-    doc: "Makes one decision through the decision journal, as the connection's hello names the actor (window, listen, an agent and its session, or a command), and tells the subscribers `decision.applied` with the entry. Returns changed review rows from the locked before and after snapshots, including indirect choice changes; before values protect later client updates. Older services omit rows and clients reread. Refused when an item is unknown (`failed`) or, with onDecided: refuse, decided already (`already-decided`).",
+    resultName: "{ entry?, skipped, warnings?, check?, rows? }",
+    doc: "Makes one decision through the decision journal, as the connection's hello names the actor (window, listen, an agent and its session, or a command), and tells the subscribers `decision.applied` with the entry. Returns changed review rows from the locked before and after snapshots, including indirect choice changes; before values protect later client updates. Older services omit rows and clients reread. `check` asks back once about an answer that is saved: its comment agrees with the suggestion and the answer does not, or a one-word name is nobody known and stayed a comment. Show its message and choices to the person, and send the action of the picked choice; a choice without one needs nothing. Refused when an item is unknown (`failed`) or, with onDecided: refuse, decided already (`already-decided`).",
     effect: "reversible",
 });
 

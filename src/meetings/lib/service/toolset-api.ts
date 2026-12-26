@@ -1,5 +1,5 @@
 import { meetingCommentSchema } from "@app/meetings/lib/comment-schema";
-import { unsetSpeakerFields } from "@app/meetings/lib/decision-actions";
+import { answerActionSchema, unsetSpeakerFields } from "@app/meetings/lib/decision-actions";
 import { FINDING_KINDS, findingSchema } from "@app/meetings/lib/findings";
 import { lineDecisionSchema } from "@app/meetings/lib/from-decisions";
 import { matchDraftSchema } from "@app/meetings/lib/match-preview";
@@ -498,6 +498,20 @@ export const reject = defineMethod({
         "Reject items by id, or every suggested item at or above minConfidence: they are never suggested again. `token` undoes it with items.reopen. `reason` is kept in the decision journal (quote the user's words when you relay them, then meetings.confirmRelayed). CLI twin: " +
         toolCommand("meetings reject") +
         " <meeting> <items...> --reason <text> [--relayed] --json.",
+});
+export const answer = defineMethod({
+    name: "items.answer",
+    params: answerActionSchema
+        .pick({ question: true, answer: true, comment: true, newPerson: true, splitAtWords: true, replaces: true })
+        .extend({ reason: z.string().min(1).optional() })
+        .strict(),
+    result: z.unknown(),
+    resultName: "{ entry?, skipped, warnings?, check? }",
+    effect: "reversible",
+    doc:
+        'Answer one question by its id or number ("Q12"), to relay what the user said in chat: a name of the choices, a full name, "A, then B", "several people", "I cannot tell" or "none of these". Other text stays a comment and the question stays open. It is your answer until the user confirms it (meetings.confirmRelayed). `check` asks back once: show its message and choices to the user, never choose yourself, then pass the picked action\'s answer, newPerson and replaces here. `entry.token` undoes it with items.reopen. CLI twin: ' +
+        toolCommand("meetings listen") +
+        " <meeting> --item Q12 --answer <text> [--new-person] [--replaces <token>] --json.",
 });
 export const reopen = defineMethod({
     name: "items.reopen",
@@ -1533,6 +1547,7 @@ export const meetingsToolsetApi = defineApi({
                 preview,
                 confirm,
                 reject,
+                answer,
                 reopen,
                 speakers,
                 rename,

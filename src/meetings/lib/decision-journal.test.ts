@@ -8142,6 +8142,104 @@ describe("an answer names the lines that its clip plays", () => {
         expect(question(prose)).toMatchObject({ status: "suggested", comment: "not Zita Example, it is a recording" });
     });
 
+    test("a one-word name of nobody known is offered as a new person, or as the known people of that name", async () => {
+        const question = (fx: Awaited<ReturnType<typeof long>>) => fx.read().items.find((item) => item.id === "i3");
+        const send = async (fx: Awaited<ReturnType<typeof long>>, action: DecisionAction) =>
+            fx.journal().apply({ meeting: fx.fx.meeting.id, actor: person, action });
+        const asked = async (answer: string) => {
+            const fx = await long();
+            const { check, entry } = await send(fx, { kind: "answer", question: "i3", answer });
+            return { fx, check, entry };
+        };
+
+        const zita = await asked("Zita");
+        expect(question(zita.fx)).toMatchObject({ status: "suggested", comment: "Zita" });
+        expect(zita.check).toMatchObject({ kind: "new-person", message: expect.stringContaining("Add Zita") });
+        expect(zita.check?.choices.map((choice) => [choice.label, choice.action !== undefined])).toEqual([
+            ["Add Zita as a new person", true],
+            ["Keep it as a comment", false],
+        ]);
+        const { check: again, entry } = await send(zita.fx, zita.check!.choices[0]!.action!);
+        expect(again).toBeUndefined();
+        expect(question(zita.fx)).toMatchObject({ status: "confirmed", answer: "Zita" });
+        // The name is the answer now, so it is no comment any more.
+        expect(question(zita.fx)).not.toHaveProperty("comment");
+        await zita.fx.journal().revert({ meeting: zita.fx.fx.meeting.id, actor: person, token: entry!.token });
+        expect(question(zita.fx)).toMatchObject({ status: "suggested", comment: "Zita" });
+
+        // One word that is part of a known name asks which one it is.
+        const alice = await asked("Alice");
+        expect(alice.check?.choices.map((choice) => choice.label)).toEqual([
+            "Alice Example",
+            "Add Alice as a new person",
+            "Keep it as a comment",
+        ]);
+        await send(alice.fx, alice.check!.choices[0]!.action!);
+        expect(question(alice.fx)).toMatchObject({ status: "confirmed", answer: "Alice Example" });
+
+        const both = await asked("Bob Example, then Zita");
+        await send(both.fx, both.check!.choices[0]!.action!);
+        expect(question(both.fx)).toMatchObject({ status: "confirmed", answer: "Bob Example + Zita" });
+
+        for (const text of [
+            "Zita Example",
+            "unclear",
+            "Unclear",
+            "Me",
+            "several people",
+            "zita maybe",
+            "Bob Example",
+        ]) {
+            expect([text, (await asked(text)).check]).toEqual([text, undefined]);
+        }
+    });
+
+    test('a comment that says "as suggested" with another answer asks once which one is meant', async () => {
+        const question = (fx: Awaited<ReturnType<typeof long>>) => fx.read().items.find((item) => item.id === "i3");
+        const send = async (fx: Awaited<ReturnType<typeof long>>, action: DecisionAction) =>
+            fx.journal().apply({ meeting: fx.fx.meeting.id, actor: person, action });
+        const answer = (text: string, comment?: string): DecisionAction => ({
+            kind: "answer",
+            question: "i3",
+            answer: text,
+            ...(comment ? { comment } : {}),
+        });
+        const proposed = { proposed: { answer: "Alice Example" } };
+
+        // The comment came first, on its own: it decided nothing, and the next answer picks somebody else.
+        const fx = await long(proposed);
+        expect((await send(fx, answer("", "exactly as you suggested"))).check).toBeUndefined();
+        const { check, entry } = await send(fx, answer("Bob Example"));
+        expect(question(fx)).toMatchObject({ status: "confirmed", answer: "Bob Example" });
+        expect(check).toMatchObject({ kind: "as-suggested" });
+        expect(check?.choices.map((choice) => choice.label)).toEqual([
+            "Alice Example (the suggestion)",
+            "Bob Example (the answer)",
+        ]);
+        expect(check?.choices[0]?.action).toMatchObject({ answer: "Alice Example", replaces: entry!.token });
+        expect(check?.choices[1]?.action).toBeUndefined();
+        const meant = await send(fx, check!.choices[0]!.action!);
+        expect(meant.check).toBeUndefined();
+        expect(question(fx)).toMatchObject({ status: "confirmed", answer: "Alice Example" });
+        // A later change of the answer is a decision of its own, so the old comment asks nothing again.
+        const later = { ...answer("Bob Example"), replaces: meant.entry!.token } as DecisionAction;
+        expect((await send(fx, later)).check).toBeUndefined();
+
+        // Without a proposal of an agent the suggestion is the engine's own: Bob Example, 45 %.
+        const engine = await long();
+        expect((await send(engine, answer("Alice Example", "přesně jak navrhuješ"))).check?.choices[0]?.label).toBe(
+            "Bob Example (the suggestion)"
+        );
+
+        for (const [text, comment] of [
+            ["Alice Example", "as suggested"],
+            ["Bob Example", "not as suggested"],
+            ["Bob Example", "sure"],
+        ] as const) {
+            expect((await send(await long(proposed), answer(text, comment))).check).toBeUndefined();
+        }
+    });
+
     test("a clip outside the decided lines decides nothing", async () => {
         const { answer, read } = await long({ decides: ["i2"] });
         const before = read();

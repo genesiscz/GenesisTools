@@ -10,6 +10,7 @@ import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
+import { engineSuggestion, termValue } from "./answer-checks";
 import { actorText } from "./decision-journal";
 import { guardedSpeakerReview, speakerReviewCandidate } from "./engine/evidence/attribution";
 import { contradictionOf } from "./engine/review/contradiction";
@@ -287,11 +288,6 @@ export function shownConfidence(item: MeetingItem): number | undefined {
         : item.confidence;
 }
 
-/** The proposed answer of a term: its spelling, else the document line it reads aloud, else what it means. */
-function termValue(item: TermItem): string | undefined {
-    return item.proposed ?? item.quote?.text ?? item.meaning;
-}
-
 /** The best candidate of a term that is neither its suggestion nor its heard words (GLOSSARY.md "presumed"). */
 function presumedOf(term: TermItem, suggested: string | undefined) {
     const taken = new Set([suggested?.toLowerCase(), term.heard.toLowerCase()]);
@@ -410,14 +406,7 @@ function questionChoices(record: MeetingRecord, question: QuestionItem): RowChoi
     const range = decided.find(
         (item): item is Extract<MeetingItem, { kind: "speaker-range" }> => item.kind === "speaker-range"
     );
-    const suggested =
-        question.about === "speaker"
-            ? range && !guardedSpeakerReview(range)
-                ? range.speaker
-                : undefined
-            : term
-              ? termValue(term)
-              : undefined;
+    const suggested = engineSuggestion(record, question);
     const scores = term ? candidateScores(term) : [];
     const speakerScores =
         question.about === "speaker"
