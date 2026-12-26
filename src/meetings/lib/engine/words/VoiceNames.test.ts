@@ -1349,6 +1349,54 @@ describe("suggestions from whole voices", () => {
         expect(aboutC3(later)).toMatchObject({ status: "rejected" });
     });
 
+    test("a clip with several people asks about the voice once more, with another clip, and then stays silent", async () => {
+        const first = await planned();
+        const about = first.questions.find((question) => question.evidence?.voiceGroup === "C3")!;
+        const startOf = (index: number) => meeting.transcript[index]!.startSec!;
+        const lineOf = (items: MeetingItem[], { clip }: typeof about) => {
+            const index = meeting.transcript.findIndex((entry) => entry.startSec === clip!.fromSec);
+            return { index, range: items.find((item) => item.evidence?.transcriptLine === index)!.id };
+        };
+        // What the answer "several people" writes: it closes the question, and says so of the line that was played.
+        const answered = (items: MeetingItem[], question: typeof about, before: unknown[] = []) => {
+            const { index } = lineOf(items, question);
+            const at = startOf(index);
+            return {
+                items: items.map((item) =>
+                    item.id === question.id ? { ...item, status: "rejected", decidedAt: START } : item
+                ),
+                assignments: [
+                    ...before,
+                    {
+                        id: `a${before.length + 1}`,
+                        label: meeting.transcript[index]!.speaker,
+                        fromSec: at,
+                        toSec: at,
+                        several: true,
+                        transcriptLine: index,
+                        at: START,
+                    },
+                ],
+            };
+        };
+        const openOf = ({ questions }: typeof first) =>
+            questions.filter((one) => one.evidence?.voiceGroup === "C3" && one.status === "suggested");
+        const said = answered(first.items, about);
+        const second = await planned(said);
+        const [again, ...more] = openOf(second);
+        expect(more).toEqual([]);
+        expect(again!.question).toStartWith(
+            "You said that several people speak in the last clip of this voice. This is another clip."
+        );
+        expect(again!.clip!.fromSec).not.toBe(about.clip!.fromSec);
+        expect(again!.decides).not.toContain(lineOf(first.items, about).range);
+        // A run before the answer keeps the question as it is.
+        expect(openOf(await planned({ ...said, items: second.items }))).toEqual([again!]);
+        expect(openOf(await planned(answered(second.items, again!, said.assignments)))).toEqual([]);
+        // Somebody who skipped the question said nothing of the clip, so nobody is asked again.
+        expect(openOf(await planned({ items: said.items }))).toEqual([]);
+    });
+
     test("a voice whose lines a person named asks once too, when that taught no sound of the person", async () => {
         const named = byFacts({ basis: "answered", confidence: 0.97 }, []);
         const about = aboutC3(await planned({ ...named, sampled: () => false }))!;
