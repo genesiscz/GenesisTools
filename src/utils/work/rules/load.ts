@@ -4,7 +4,8 @@
  */
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { loadRepoConfig } from "@genesiscz/utils/git/repo-config";
+import { NotInRepositoryError } from "@genesiscz/utils/git/core";
+import { type LoadedRepoConfig, loadRepoConfig } from "@genesiscz/utils/git/repo-config";
 import { logger } from "@genesiscz/utils/logger";
 import { type Diagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
 import { type DocumentUpdate, jsonDocument, prettyJson } from "@genesiscz/utils/storage/locked-document";
@@ -166,6 +167,20 @@ export async function loadRulesForItems<T extends { item: Item }>(batch: readonl
     return new Map(await Promise.all(projects));
 }
 
+/** The repository's own config, or null when the folder is in no repository: that layer is optional, the call is not. */
+async function repoConfigOf(root: string): Promise<LoadedRepoConfig | null> {
+    try {
+        return await loadRepoConfig(root);
+    } catch (error) {
+        if (!(error instanceof NotInRepositoryError)) {
+            throw error;
+        }
+
+        log.debug({ root }, "no repository layer: the folder is in no git repository");
+        return null;
+    }
+}
+
 /** Every layer for one project. `repoRoot` is the checkout whose `genesis-tools.config.json` holds the repo layer. */
 export async function loadWorkRules({
     project,
@@ -187,10 +202,10 @@ export async function loadWorkRules({
     const root = repoRoot ?? own?.roots?.find(existingCheckout) ?? itemRoots?.find(existingCheckout);
 
     if (root) {
-        const repo = await loadRepoConfig(root);
-        const section = repo.config.work;
+        const repo = await repoConfigOf(root);
+        const section = repo?.config.work;
 
-        if (section !== undefined) {
+        if (repo && section !== undefined) {
             const decoded: Decoded<RepoWorkSection | null> = decodeWith(
                 section,
                 `${repo.path ?? "the repository config"} (section work)`,

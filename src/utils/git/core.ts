@@ -36,6 +36,11 @@ export class BaseNotFoundError extends Error {
     }
 }
 
+/** Git itself said that the folder is in no repository; any other failure to read the layout is a plain error. */
+export class NotInRepositoryError extends Error {
+    override name = "NotInRepositoryError";
+}
+
 export function createGit(options?: GitOptions) {
     const executor = new Executor({
         prefix: "git",
@@ -620,10 +625,18 @@ export function createGit(options?: GitOptions) {
          * than returning a relative path, so the error names the requirement.
          */
         async layout(): Promise<{ repoRoot: string; commonDir: string }> {
-            const res = await executor.execOrThrow(
+            const res = await executor.exec(
                 ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
-                "Not in a git repository (or git is older than 2.31, which lacks --path-format)"
+                { env: { LC_ALL: "C" } }
             );
+
+            if (!res.success) {
+                const message = "Not in a git repository (or git is older than 2.31, which lacks --path-format)";
+                throw /not a git repository/i.test(res.stderr)
+                    ? new NotInRepositoryError(message)
+                    : new Error(message, { cause: res.stderr });
+            }
+
             const [repoRoot, commonDir] = res.stdout.split("\n").map((l) => l.trim());
             return { repoRoot, commonDir };
         },
