@@ -22,7 +22,10 @@ export interface NamedVoice {
     readonly seconds: number;
     /** What the voice is called when nothing decided in this meeting counts, and whether that name is sure. */
     readonly withoutAnswers?: { readonly name: JoinedName; readonly sure: boolean };
-    /** Only the facts of the meeting name the person, and no saved voice is theirs yet: one answer gives the first. */
+    /**
+     * The facts of the meeting name the person, or lines that somebody named here do, and no saved voice is theirs yet:
+     * one answer gives the first.
+     */
     readonly firstSample?: boolean;
 }
 
@@ -170,11 +173,14 @@ export async function nameVoices(
         const shownAs = name.person === undefined ? `Person ${++unnamed}` : undefined;
         const own = heard.get(voice);
         const candidates = [own?.person, said.get(voice)?.person];
-        const first =
-            own?.witnessed === true &&
-            FACT_BASES.has(own.basis) &&
-            name.agreement === "voice-only" &&
-            input.sampled?.(own.person!) === false;
+        const byFacts = own?.witnessed === true && FACT_BASES.has(own.basis) && name.agreement === "voice-only";
+        // A name that a person gave to single lines names the voice here, and may have taught no sound at all.
+        const byAnswers =
+            own?.basis === "answered" &&
+            own.person !== undefined &&
+            name.person !== undefined &&
+            sameName(own.person, name.person);
+        const first = (byFacts || byAnswers) && input.sampled?.(own!.person!) === false;
         voices.set(voice, {
             voice,
             name,

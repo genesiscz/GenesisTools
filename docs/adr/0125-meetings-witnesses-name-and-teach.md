@@ -150,3 +150,10 @@ lines there lost their name.
 **The witness now needs somebody who speaks for 30 seconds at the microphone, and at most one voice that lasts there.** Without
 any speech at the microphone the owner can be the voice of the call. Two lasting voices there are one person more than
 the list holds. On the 65 meetings with kept voices this brings the lost fact back and adds no other.
+
+## Update 2026-12-26 04:43: lines that somebody named also ask for a first sample
+
+A voice asked for the first sample of its person only when the facts of the meeting name it. A name that a person gave to
+single lines names the whole voice too, but it may teach no sound: an assignment teaches none by default (ADR 0079). One
+colleague stood on 1,882 lines of nine meetings, named by hand in five of them, and no later meeting could recognise that
+voice. Such a voice now asks once as well, under the same two limits: a minute of speech, and a clean clip to teach.

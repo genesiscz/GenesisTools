@@ -1296,6 +1296,17 @@ describe("suggestions from whole voices", () => {
         expect(aboutC3(later)).toMatchObject({ status: "rejected" });
     });
 
+    test("a voice whose lines a person named asks once too, when that taught no sound of the person", async () => {
+        const named = byFacts({ basis: "answered", confidence: 0.97 }, []);
+        const about = aboutC3(await planned({ ...named, sampled: () => false }))!;
+        expect(about.question).toBe(
+            `One voice speaks 4 lines. Lines of this voice are named ${ALICE}. The words do not say who it is. Who is it?`
+        );
+        expect(about.choices[0]).toBe(ALICE);
+        expect(about.evidence?.cleanWindow).toMatchObject({ key: "clean" });
+        expect(aboutC3(await planned({ ...named, sampled: () => true }))).toBeUndefined();
+    });
+
     test("a question says each fact, and shows both people when two facts disagree", async () => {
         const guess = byFacts({ basis: "call-of-two", confidence: 0.75 }, [
             { witness: "call-of-two", person: ALICE, says: "is", seconds: 40 },
