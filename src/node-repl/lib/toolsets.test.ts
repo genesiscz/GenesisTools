@@ -2246,27 +2246,39 @@ describe("recorder and editor toolsets", () => {
     test("native preparation is excluded from the recording deadline and frame offsets", async () => {
         const root = mkdtempSync(join(tmpdir(), "gt-rec-ready-"));
         const recorder = new FakeRecorder();
-        let readyAt = 0;
-        const preparation = Bun.sleep(150).then(() => {
-            readyAt = Date.now();
-        });
-        recorder.available = async () => {
-            await preparation;
-            return { ok: true };
+        const captured = Promise.withResolvers<number>();
+        const capture = recorder.capture.bind(recorder);
+        recorder.capture = (request, signal) => {
+            captured.resolve(request.durationSec);
+            return capture(request, signal);
         };
-        const recording = await startRecording({
-            recorder,
-            folder: join(root, "rec"),
-            liveDir: join(root, "live"),
-            maxDurationSec: 0.5,
-        });
-        expect(recording.startedAt.getTime()).toBeGreaterThanOrEqual(readyAt);
-        expect(await waitForPath(join(recording.folder, "recording.json"), { timeoutMs: 3_000 })).toBe(true);
-        // Counted from the start of the preparation, the deadline would end the recording 350 ms after it was ready.
-        expect(Date.now() - readyAt).toBeGreaterThan(450);
-        const manifest = readRecordingManifest(recording.folder)!;
-        expect(manifest.frames.length).toBeGreaterThan(0);
-        expect(manifest.frames[0].atMs).toBeLessThan(150);
+        // The preparation takes 30 s on the clock and no time to wait for, so a loaded Mac changes nothing.
+        const PREPARATION_MS = 30_000;
+        const realNow = Date.now.bind(Date);
+        let offsetMs = 0;
+        const clock = spyOn(Date, "now").mockImplementation(() => realNow() + offsetMs);
+        try {
+            const calledAt = Date.now();
+            recorder.available = async () => {
+                offsetMs = PREPARATION_MS;
+                return { ok: true };
+            };
+            const recording = await startRecording({
+                recorder,
+                folder: join(root, "rec"),
+                liveDir: join(root, "live"),
+                maxDurationSec: 60,
+            });
+            expect(recording.startedAt.getTime()).toBeGreaterThanOrEqual(calledAt + PREPARATION_MS);
+            // The first piece gets the time left to the deadline: at most 30 s if the preparation counted.
+            expect(await captured.promise).toBeGreaterThan(PREPARATION_MS / 1000);
+            await recording.stop();
+            const manifest = readRecordingManifest(recording.folder)!;
+            expect(manifest.frames.length).toBeGreaterThan(0);
+            expect(manifest.frames[0].atMs).toBeLessThan(PREPARATION_MS);
+        } finally {
+            clock.mockRestore();
+        }
     });
 
     test("parent startup expires at every async stage and late completion starts no capture", async () => {
