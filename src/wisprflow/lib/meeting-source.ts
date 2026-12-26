@@ -9,6 +9,7 @@ import {
     importedMeetingRevision,
     importedRecordedBy,
     importedSelfName,
+    listImportedMeetings,
     readImportedExport,
 } from "./imported";
 import {
@@ -279,20 +280,27 @@ export const wisprflowSource: TranscriptSource = {
     },
 
     async meetingsBetween(range) {
-        // The app's local copy lists meetings without a network call; the MCP is not asked for a picker.
-        if (!localAvailable()) {
+        // The app's local copy and the imported exports list meetings without a network call; the MCP is not asked for a
+        // picker.
+        const filter = { since: range.from.toISOString(), until: range.to.toISOString(), limit: 50 };
+        const own = localAvailable() ? listLocalMeetings(filter) : undefined;
+        const listed = new Set(own?.map((meeting) => meeting.id));
+        const imported = listImportedMeetings(filter).filter((meeting) => !listed.has(meeting.id));
+
+        if (!own && !imported.length) {
             return null;
         }
 
-        return listLocalMeetings({ since: range.from.toISOString(), until: range.to.toISOString(), limit: 50 }).map(
-            (meeting) => ({
+        return [...(own ?? []), ...imported]
+            .sort((a, b) => Date.parse(b.start) - Date.parse(a.start))
+            .map((meeting) => ({
                 sourceMeetingId: meeting.id,
                 title: meeting.title,
                 start: meeting.start,
                 ...(meeting.end ? { end: meeting.end } : {}),
                 hasTranscript: meeting.hasTranscript,
-            })
-        );
+                ...(meeting.imported ? { imported: true as const } : {}),
+            }));
     },
 
     async meetingFolders(sourceMeetingId) {

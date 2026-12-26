@@ -38,7 +38,7 @@ import * as source from "./source";
 import { loadMeeting } from "./source";
 import { audioFilesIn, localAudioMeeting, wisprAudioAccess } from "./source-audio";
 import { fillMentions, resolveSpeakers, UNNAMED_PERSON } from "./speakers";
-import type { Meeting } from "./types";
+import type { Meeting, MeetingSummary } from "./types";
 
 function entry(speaker: string, startSec: number, text: string): TranscriptEntry {
     return { speaker, startSec, text };

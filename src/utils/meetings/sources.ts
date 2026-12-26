@@ -182,6 +182,8 @@ export interface SourceMeetingSummary {
     start: string;
     end?: string;
     hasTranscript: boolean;
+    /** Somebody else recorded it on another Mac: a person may link it, but no recording of this Mac waits for it. */
+    imported?: true;
 }
 
 /** A source's folder write capability: none yet, with the evidence and the step the owner takes instead. */
