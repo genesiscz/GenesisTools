@@ -2279,4 +2279,53 @@ extension MeetingsServiceTests {
         }
         usleep(50_000)
     }
+
+    /// One assignment gives the chosen stretch only. The other stretches of the voice wait in the sheet, unticked, and a
+    /// person's earlier answer is named before anything is saved.
+    func testAnAssignmentAsksAboutOtherStretchesAndGivesOnlyTheChosenOne() async throws {
+        try writeServiceEntry()
+        let stretches: [[String: Any]] = [
+            ["label": "Speaker 2", "fromSec": 40, "toSec": 55, "lines": 3, "why": "present-set"],
+            ["label": "Speaker 2", "fromSec": 90, "toSec": 131, "lines": 8, "why": "hint-range", "answered": 2],
+        ]
+        let warning = "Alice Example answered 00:12 as Robin Example"
+        fake.answers["decision.plan"] = ["result": ["skipped": [] as [Any], "warnings": [warning],
+                                                    "reach": ["items": [] as [Any], "dictionary": [] as [Any], "stretches": stretches]]]
+        fake.answers["decision.apply"] = ["result": ["skipped": [["id": "i1", "reason": "practice"]]]]
+        let service = makeService()
+        defer { service.disconnect() }
+        let suite = "meetings.assign.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let window = MeetingsWindowModel(defaults: defaults, service: service, loadDetail: { _ in })
+        window.select(Self.design)
+        let detail = try XCTUnwrap(window.detail)
+        let stretch = DecisionAction.Stretch(label: "Speaker 2", fromSec: 9, toSec: 21.5)
+        detail.startAssign(stretch, to: "Dana Example", email: nil)
+        let pending = try await WindowWriteControls.until("the sheet") { window.people.pendingAssign }
+        XCTAssertEqual(fake.count("decision.apply"), 0, "nothing is saved before the sheet is answered")
+        XCTAssertEqual(pending.more.count, 2)
+        XCTAssertEqual(pending.conflicts, [warning])
+
+        XCTAssertEqual(AssignReachSheet.stretches(pending, chosen: []), [stretch], "the default button gives one stretch")
+        XCTAssertEqual(AssignReachSheet.giveTitle(pending, chosen: 0), "Just this")
+        let ticked = AssignReachSheet.stretches(pending, chosen: [try pending.more.required(1).id])
+        XCTAssertEqual(ticked.map(\.fromSec), [9, 90])
+        XCTAssertEqual(AssignReachSheet.giveTitle(pending, chosen: 1), "Give 2 stretches")
+        let alone = PendingAssign(meeting: Self.design, person: "Dana Example", email: nil, stretch: stretch, more: [], conflicts: [warning])
+        XCTAssertEqual(AssignReachSheet.giveTitle(alone, chosen: 0), "Give it anyway")
+
+        let shown = try MeetingQuestionPicture.text(AssignReachSheet(pending: pending, window: window), name: "assign-sheet", native: true)
+        for words in ["answered 00:12", "8 lines", "2 stretches", "Just this"] { XCTAssertTrue(shown.contains(words), shown) }
+        let host = WindowWriteControls.host(AssignReachSheet(pending: pending, window: window), width: 420, height: 380)
+        defer { host.orderOut(nil); host.close() }
+        let button = try XCTUnwrap(try WindowWriteControls.picture(host, containing: "Just this", whole: true))
+        try WindowWriteControls.click(button, in: host)
+        let sent = try await WindowWriteControls.until("the save") {
+            fake.received.first { $0["method"] as? String == "decision.apply" }?["params"] as? [String: Any]
+        }
+        let action = try MeetingsService.decode(DecisionAction.self, try XCTUnwrap(sent["action"]))
+        XCTAssertEqual(action.stretches, [stretch])
+        XCTAssertNil(window.people.pendingAssign, "the sheet closes")
+    }
 }

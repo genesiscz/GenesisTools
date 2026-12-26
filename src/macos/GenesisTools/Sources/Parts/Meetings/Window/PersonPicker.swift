@@ -598,11 +598,16 @@ struct AssignReachSheet: View {
         }
     }
 
-    private func give() {
-        let extra = pending.more.filter { chosen.contains($0.id) }
+    /// What the button saves: the stretch the user chose, and the others only when their box is ticked.
+    static func stretches(_ pending: PendingAssign, chosen: Set<String>) -> [DecisionAction.Stretch] {
+        [pending.stretch] + pending.more.filter { chosen.contains($0.id) }
             .map { DecisionAction.Stretch(label: $0.label, fromSec: $0.fromSec, toSec: $0.toSec) }
+    }
+
+    private func give() {
+        let stretches = Self.stretches(pending, chosen: chosen)
         window.people.pendingAssign = nil
         guard let detail = window.detail, detail.id == pending.meeting else { return }
-        detail.assign([pending.stretch] + extra, to: pending.person, email: pending.email)
+        detail.assign(stretches, to: pending.person, email: pending.email)
     }
 }
