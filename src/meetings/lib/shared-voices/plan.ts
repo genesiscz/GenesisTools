@@ -24,6 +24,22 @@ function canAsk(item: QuestionItem | undefined): item is QuestionItem {
 const teaches = ({ item }: GroupMember) => Number(Boolean(item?.evidence?.cleanWindow));
 
 /**
+ * The question of a group that asks: the one that asks already, then one with a clean clip, then the voice with the most
+ * speech.
+ */
+export function askerOf<M extends GroupMember & { readonly item: QuestionItem }>(open: readonly M[]): M | undefined {
+    const asks = ({ item }: M) => Number(item.status === "suggested" && sharedVoiceOf(item) !== undefined);
+    return open.toSorted(
+        (a, b) =>
+            asks(b) - asks(a) ||
+            teaches(b) - teaches(a) ||
+            b.seconds - a.seconds ||
+            a.meeting.localeCompare(b.meeting) ||
+            a.voice.localeCompare(b.voice)
+    )[0];
+}
+
+/**
  * Which question of one group asks, and what the others wait for. The question that asks already goes on, so a new
  * meeting never moves it. Without one it is the voice with a clean clip and the most speech. A question that somebody
  * skipped or answered "somebody else" was a decision about its own meeting, and the next one asks.
@@ -73,16 +89,7 @@ export function planGroup(
         }
     }
 
-    const asks = ({ item }: { item: QuestionItem }) =>
-        Number(item.status === "suggested" && sharedVoiceOf(item) !== undefined);
-    const [asker] = open.toSorted(
-        (a, b) =>
-            asks(b) - asks(a) ||
-            teaches(b) - teaches(a) ||
-            b.seconds - a.seconds ||
-            a.meeting.localeCompare(b.meeting) ||
-            a.voice.localeCompare(b.voice)
-    );
+    const asker = askerOf(open);
     for (const { item, meeting } of open) {
         const own = asker?.item === item;
         // The name that an answer gave here goes when the answer goes, and only a run takes it away.

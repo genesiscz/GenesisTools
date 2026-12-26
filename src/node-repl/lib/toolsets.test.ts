@@ -16,6 +16,7 @@ import type { ModelSettingsReport } from "@app/meetings/lib/models/report-schema
 import { MODEL_SETTING_KEYS } from "@app/meetings/lib/models/setting-keys";
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
 import { PLAYERS } from "@app/meetings/lib/players";
+import type { QuestionQueue } from "@app/meetings/lib/queue/schema";
 import * as rawEvidenceModule from "@app/meetings/lib/raw-evidence";
 import { meetingLiveId } from "@app/meetings/lib/recorder-shared";
 import { measureRoomCall } from "@app/meetings/lib/room-call-metrics";
@@ -304,6 +305,7 @@ type VoiceDoors = {
 
 /** The meetings toolset's global, as the meetings tests call it. */
 interface MeetingsHandle {
+    queue(input?: unknown): Promise<QuestionQueue>;
     models: {
         settings(input?: unknown): Promise<ModelSettingsReport>;
         set(input: unknown): Promise<ModelSettingsReport>;
@@ -484,6 +486,8 @@ describe("toolset method names", () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.polish.build")).toContain("meetings polish build");
         expect(describeMethod([api], "meetings.search")).toContain("meetings search");
+        expect(describeMethod([api], "meetings.queue")).toContain("meetings queue");
+        expect(api.methods.find((method) => method.name === "queue")?.effect).toBe("read");
         for (const name of ["summary", "summaryPreview", "summaryMake"]) {
             expect(describeMethod([api], `meetings.${name}`)).toContain("meetings summary");
         }
@@ -689,12 +693,15 @@ describe("toolset method names", () => {
             );
             const meetings = await loadMeetings();
             const { items } = await meetings.open(record.id);
+            const { questions, total } = await meetings.queue();
+            expect([total.questions, questions[0]?.meeting, questions[0]?.question]).toEqual([1, record.id, "i1"]);
             const { check } = await items.answer({ question: "Q1", answer: "Zita", reason: "the user said Zita" });
             const [added] = check!.choices;
             expect(added).toMatchObject({ label: "Add Zita as a new person", action: { newPerson: true } });
             const { question, answer, newPerson, replaces } = added!.action!;
             await items.answer({ question, answer, newPerson, replaces });
             expect(store.read(record.id)?.items[1]).toMatchObject({ status: "confirmed", answer: "Zita" });
+            expect((await meetings.queue()).total.questions).toBe(0);
         });
     });
 

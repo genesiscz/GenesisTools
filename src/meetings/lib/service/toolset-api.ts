@@ -28,6 +28,7 @@ import { z } from "zod";
 import { lineRepairSchema } from "../line-repair-schema";
 import { meetingTimeRangeSchema } from "../moment-schema";
 import { callWindowOptionsSchema } from "../own-recording/call-window-report";
+import { QUEUE_LIMIT, questionQueueSchema } from "../queue/schema";
 import { soundRecheckSchema } from "../sound-recheck";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
@@ -125,6 +126,13 @@ export const search = defineMethod({
     name: "search",
     positional: ["words"],
     doc: `Find what was said, across meetings: meetings.search(["release", "friday"]) or {words, project?, person?, since?, until?, limit?, copies?}. Every word must be in one line; case and accents do not count. Each hit has the meeting, its time, the corrected speaker and line, and the command that plays it; a line that its source gave no time has no at, fromSec, toSec and play. CLI twin: ${toolCommand("meetings", "search")} <words...>.`,
+});
+export const queue = defineMethod({
+    name: "queue",
+    params: z.object({ project: z.string().min(1).optional(), limit: z.number().int().min(1).optional() }).strict(),
+    result: questionQueueSchema,
+    effect: "read",
+    doc: `The open speaker questions of every meeting (or of one project), the one whose answer reaches the most open lines first: { total: { questions, settles, meetings }, questions: [{ key, meeting, title, question, label, text, choices, suggested?, confidence?, fromSec, toSec, settles, meetings }] }, ${QUEUE_LIMIT} questions unless limit says more. A voice that speaks in several meetings is one question, and its meetings lists them. It writes nothing. Only a person who hears the clip answers: give the user ${toolCommand("meetings", "listen")} --queue. An answer that the user gave in chat goes to meetings.open(meeting).items.answer. CLI twin: ${toolCommand("meetings", "queue")} [--project <p>] --json.`,
 });
 export const summary = defineMethod({
     ...meetingSummaryRead,
@@ -1468,6 +1476,7 @@ export const meetingsToolsetApi = defineApi({
         ...Object.values(jobsMethods),
         list,
         search,
+        queue,
         summary,
         summaryPreview,
         summaryMake,
