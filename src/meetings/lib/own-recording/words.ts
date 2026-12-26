@@ -41,6 +41,7 @@ import {
     type OpenSpeechWriter,
     openModelWriter,
     type Said,
+    SpeechOfflineError,
     type SpeechWriter,
     saidSchema,
 } from "./write-down";
@@ -594,6 +595,10 @@ async function writeDown(
             doneSec += clip.seconds;
             onProgress?.(doneSec, totalSec);
         }
+    } catch (error) {
+        throw error instanceof SpeechOfflineError
+            ? new Error(`${error.message} ${startAgain(record.id)}`, { cause: error })
+            : error;
     } finally {
         reader.close();
     }
@@ -647,6 +652,8 @@ async function writeDown(
     return { ...made(), use };
 }
 
+const startAgain = (meeting: string) => `Then start it again: ${toolCommand("meetings", "transcribe", meeting)}`;
+
 /**
  * Where our tracks have speech. A file that the decoder refuses twice goes to `unread`: once can be a busy Mac. Any other
  * reason to hear nothing ends the run and says what to do.
@@ -655,7 +662,7 @@ async function speechOf(
     options: Omit<Parameters<typeof measureOwnChannels>[0], "onUnread"> & { unread: UnreadFiles; meeting: string }
 ): Promise<OwnChannels> {
     const { unread, meeting, ...measure } = options;
-    const again = `Then start it again: ${toolCommand("meetings", "transcribe", meeting)}`;
+    const again = startAgain(meeting);
     const listener = options.listener ?? new FrameModelListener();
 
     if (!Bun.which("ffmpeg")) {

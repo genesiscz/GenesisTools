@@ -5,6 +5,7 @@ import { taskModelDefault } from "@genesiscz/utils/ai/tasks/task-models";
 import { pcm16, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { splitLines } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { TRANSPORT_ERROR_CODES } from "@genesiscz/utils/net/transport-codes";
 import type { z } from "zod";
 import type { LanguageShares } from "./language";
 import { SPEECH_RATE } from "./listen";
@@ -54,6 +55,17 @@ async function installedModel(): Promise<string | undefined> {
     return model && models.isDownloaded(model) ? model : undefined;
 }
 
+/** The request got no answer. The code can be on a cause: the libraries wrap what `fetch` throws. */
+function isOffline(error: unknown): boolean {
+    for (let at = error; at instanceof Error; at = at.cause) {
+        if ("code" in at && typeof at.code === "string" && TRANSPORT_ERROR_CODES.has(at.code)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 async function main(provider: string, model: string): Promise<void> {
     // The model itself prints its warnings to stdout in places; the reader skips what is no answer.
     const transcriber = await Transcriber.create({ provider, model });
@@ -99,7 +111,7 @@ if (import.meta.main) {
         await main(provider, model);
         process.exit(0);
     } catch (error) {
-        answer({ error: error instanceof Error ? error.message : String(error) });
+        answer({ error: error instanceof Error ? error.message : String(error), offline: isOffline(error) });
         process.exit(1);
     }
 }
