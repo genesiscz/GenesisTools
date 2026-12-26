@@ -266,7 +266,9 @@ async function listPeople(opts: VoiceOptions) {
     for (const hint of result.mergeHints) {
         const [a, b] = hint.owners.map(ownerLabel);
         ui.info(
-            `${a} and ${b} are one person in the people list, but their voice samples are apart. Join them: ${hint.command}`
+            hint.maybe
+                ? `${a} and ${b} can be one person: no other listed person has that name. If they are, join them: ${hint.command}`
+                : `${a} and ${b} look like one person, but their voice samples are apart. Join them: ${hint.command}`
         );
     }
 }

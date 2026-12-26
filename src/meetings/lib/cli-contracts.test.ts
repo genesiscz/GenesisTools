@@ -4832,6 +4832,25 @@ describe("P3 voice library CLI", () => {
         expect(new MeetingStore().read(y.id)?.items[0]?.status).toBe("confirmed");
     });
 
+    test("the listing hints every pair of names that can be one person, and lists no name that is no person", async () => {
+        const { x } = await fixture();
+        const guest = `${visitor} Guest`;
+        await new MeetingStore().update(x.id, { command: "test", change: "roster" }, (record) => {
+            const names = [guest, "Heron", "Lark Heron", "Moss Crane", "Reed Crane", "Crane", `${visitor},Heron`];
+            for (const name of [...names, "Has control of production tools"]) {
+                record.participants.push({ name, from: ["fixture"] });
+            }
+        });
+        const { mergeHints, people } = await listing("--all");
+        const pairs = mergeHints.map(({ owners, maybe }) => [...owners.map(({ name }) => name).sort(), maybe]);
+        // Two people share the surname Crane, so the word alone names neither of them.
+        expect(pairs.sort()).toEqual([
+            ["Heron", "Lark Heron", true],
+            [visitor, guest, undefined],
+        ]);
+        expect(people.filter(({ person: name }) => /control|,/u.test(name))).toEqual([]);
+    });
+
     test("rename joins a known spelling by a people merge, re-keys to a new name with no refusal, each undo restores, and the listing hints the merge", async () => {
         const contacts = spyOn(ContactsPeopleSource.prototype, "people").mockResolvedValue({ state: "ok", people: [] });
         try {

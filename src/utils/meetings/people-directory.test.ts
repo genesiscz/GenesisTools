@@ -227,6 +227,19 @@ describe("PeopleDirectory.known", () => {
         await expect(directory.meetings("Nobody Else")).rejects.toMatchObject({ code: "unknown-person" });
     });
 
+    test("a text of the call window and two names in one are no people, and a name in the order of a list is one", async () => {
+        const names = ["Dana Example", "Has control of production tools", "Dana Example,Evie", "Example, Finn"];
+        const { store, book } = scratch([
+            meeting("m1", "2026-11-02T10:00:00Z", {
+                participants: names.map((name) => ({ name, from: ["platform-roster"] })),
+                speakers: { labels: { S1: "Has control of production tools" } },
+            }),
+        ]);
+        const directory = peopleDirectory({ store, config, book, contacts: new ContactsPeopleSource(contacts([])) });
+        const { people } = await directory.known("", { limit: 20 });
+        expect(people.map((one) => one.name).sort()).toEqual(["Dana Example", "Example, Finn", "Ivo Example"]);
+    });
+
     test("ranks the people present at the moment, then the meeting's, then other meetings, Contacts, own entries", async () => {
         const { store, book } = rankedStore();
         await book.add({ name: "Hana Example" });

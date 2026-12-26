@@ -1306,7 +1306,7 @@ export const voiceLibraryMethods = {
     }),
     list: defineMethod({
         ...voicesList,
-        doc: `Return people, confirmed samples, learnt voices, conflicts and mergeHints (two owners that look like one person, with the command that merges them) in the requested scope, as in ${toolCommand("meetings voices")} [--project <p> | --meeting <id> | --all] --json.`,
+        doc: `Return people, confirmed samples, learnt voices, conflicts and mergeHints (two owners that look like one person, with the command that merges them; maybe: true when one is a single word that only the other name has) in the requested scope, as in ${toolCommand("meetings voices")} [--project <p> | --meeting <id> | --all] --json.`,
     }),
     sample: defineMethod({
         ...voicesSample,

@@ -6,7 +6,7 @@ import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore, type VoiceGuessSource } from "@genesiscz/utils/meetings/config";
-import { samePerson } from "@genesiscz/utils/meetings/people";
+import { isRosterControl, joinsTwoPeople, nameKey, samePerson } from "@genesiscz/utils/meetings/people";
 import { type KnownPerson, type PeopleDirectory, PeopleError } from "@genesiscz/utils/meetings/people-directory";
 import type { DecisionActor, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import {
@@ -71,6 +71,7 @@ import type { LinkedSource } from "./sources";
 import { proposeSpeakerLabels } from "./speaker-labels";
 import type { LineLabel } from "./speaker-labels/types";
 import { embedSeatLines, voiceProgressForMeeting, voiceSignalForMeeting } from "./speaker-labels/voice";
+import { directoryMatcher } from "./speaker-scores";
 import { runSuggest } from "./suggest-run";
 import { correctTranscript } from "./transcript-corrections";
 import {
@@ -405,6 +406,10 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
             ...(record.seats?.remote.map((p) => p.name) ?? []),
         ]);
         for (const name of names) {
+            if (isRosterControl(name) || joinsTwoPeople(name, [...names])) {
+                continue;
+            }
+
             if (options.person && !sameName(options.person, name)) {
                 continue;
             }
@@ -436,19 +441,47 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
 }
 
 /**
- * Two listed owners that the people list joins by its name key (`samePerson`: one of them has no address) while no
- * people merge joins their voice samples. Samples follow an explicit merge only, so the listing names that merge.
+ * Two listed owners that look like one person while no people merge joins their voice samples: their names have the
+ * same words (`directoryMatcher`), or one is a single word ("Example") that only the other one has (`maybe`). Two
+ * addresses are two people. Samples follow an explicit merge only, so the listing names that merge.
  */
 function voiceMergeHints(people: readonly VoicePersonRow[]) {
     const ref = (owner: VoiceOwner) => owner.email ?? owner.name;
-    return people.flatMap((a, index) =>
-        people
-            .slice(index + 1)
-            .filter((b) => samePerson(a.owner, b.owner))
-            .map((b) => ({
-                owners: [a.owner, b.owner] as [VoiceOwner, VoiceOwner],
-                command: toolCommand("meetings people merge", ref(a.owner), ref(b.owner), "--yes"),
-            }))
+    const same = directoryMatcher(people.map(({ owner }) => ({ ...owner, aliases: [] })));
+    const words = new Map(people.map(({ owner }) => [owner, nameKey(owner.name).split(" ")]));
+    /** The people with this one word in their name are one person, so the word can only mean them. */
+    const onlyOneHas = (word: string, own: VoiceOwner) => {
+        const others = people.filter(({ owner }) => owner !== own && words.get(owner)!.includes(word));
+        return others.every(({ owner }) => same(owner.name, others[0]!.owner.name));
+    };
+    const alike = (a: VoiceOwner, b: VoiceOwner): { maybe?: true } | undefined => {
+        if (a.email && b.email && a.email.toLowerCase() !== b.email.toLowerCase()) {
+            return undefined;
+        }
+
+        if (samePerson(a, b) || same(a.name, b.name)) {
+            return {};
+        }
+
+        const [short, long] = words.get(a)!.length === 1 ? [a, b] : [b, a];
+        const [word, ...rest] = words.get(short)!;
+        return word && !rest.length && words.get(long)!.includes(word) && onlyOneHas(word, short)
+            ? { maybe: true }
+            : undefined;
+    };
+    return people.flatMap(({ owner: a }, index) =>
+        people.slice(index + 1).flatMap(({ owner: b }) => {
+            const found = alike(a, b);
+            return found
+                ? [
+                      {
+                          owners: [a, b] as [VoiceOwner, VoiceOwner],
+                          command: toolCommand("meetings people merge", ref(a), ref(b), "--yes"),
+                          ...found,
+                      },
+                  ]
+                : [];
+        })
     );
 }
 

@@ -3,7 +3,15 @@ import { meetingsPeopleCommand } from "@genesiscz/utils/genesis-tools/tools/syst
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig } from "./config";
-import { mappedRoomDevices, nameKey, type PersonRef, roomDeviceAccountKeys, rosterAccountKey } from "./people";
+import {
+    isRosterControl,
+    joinsTwoPeople,
+    mappedRoomDevices,
+    nameKey,
+    type PersonRef,
+    roomDeviceAccountKeys,
+    rosterAccountKey,
+} from "./people";
 import { type AddedPerson, PeopleBook, type PeopleMerge, type PersonRefValue } from "./people-book";
 import { type MeetingRecord, type MeetingStore, participantsForUser } from "./record";
 
@@ -401,10 +409,11 @@ function byRank(a: KnownPerson, b: KnownPerson): number {
 /** The people one meeting record names, one per person (participants, attendance, calendar, renames, assignments). */
 export function peopleOfMeeting(record: MeetingRecord, options: { calendar: boolean }): SourcePerson[] {
     const people: Array<SourcePerson & { appearance: MeetingAppearance }> = [];
+    const known = record.participants.map((person) => person.name);
     const sighting = (ref: PersonRef, role: MeetingRole, extra: Partial<MeetingAppearance> = {}) => {
         const name = ref.name.trim();
 
-        if (!name) {
+        if (!name || isRosterControl(name) || joinsTwoPeople(name, known)) {
             return;
         }
 
@@ -416,13 +425,13 @@ export function peopleOfMeeting(record: MeetingRecord, options: { calendar: bool
             present: extra.present ?? [],
             labels: extra.labels ?? [],
         };
-        const known = people.find((person) => {
+        const listed = people.find((person) => {
             const identity = newIdentity();
             absorb(identity, "meetings", person);
             return matches(identity, ref);
         });
 
-        if (!known) {
+        if (!listed) {
             people.push({
                 name,
                 ...(ref.email ? { email: ref.email } : {}),
@@ -432,11 +441,11 @@ export function peopleOfMeeting(record: MeetingRecord, options: { calendar: bool
             return;
         }
 
-        known.email ??= ref.email;
-        known.self ||= ref.self;
-        const merged = new Map([[record.id, known.appearance]]);
+        listed.email ??= ref.email;
+        listed.self ||= ref.self;
+        const merged = new Map([[record.id, listed.appearance]]);
         mergeAppearance(merged, appearance);
-        known.appearance = merged.get(record.id) ?? known.appearance;
+        listed.appearance = merged.get(record.id) ?? listed.appearance;
     };
 
     for (const person of participantsForUser(record)) {
