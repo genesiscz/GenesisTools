@@ -132,6 +132,8 @@ export class MeetingRun {
     private microphoneDropped = false;
     private lastMicrophone?: string;
     private quietNoticePosted: boolean;
+    private readonly pauseReminderSec: number;
+    private pauseReminder: ReturnType<typeof setTimeout> | undefined;
     /** The apps this run quit at its start, started again at its end. */
     private readonly quitForRecording: CaptureBlocker[] = [];
 
@@ -189,6 +191,7 @@ export class MeetingRun {
             this.microphoneFollow = { mode: audioConfig.follow, callApps: callAppBundleIds() };
         }
         this.quietNoticePosted = Boolean(initial?.recording?.quietSpans?.length);
+        this.pauseReminderSec = options.pauseReminderSec ?? 0;
         const policy = options.display ?? capture.displays;
         if (!options.withoutScreen) {
             mkdirSync(this.framesDir, { recursive: true });
@@ -197,6 +200,7 @@ export class MeetingRun {
             meetingId,
             pid: process.pid,
             startedAt: new Date().toISOString(),
+            startedBy: options.startedBy ?? "person",
             display: policy,
             backend: deps.recorder.id,
             ...(options.withoutScreen
@@ -535,6 +539,27 @@ export class MeetingRun {
         if (this.capture.quietMicrophone === "notify") {
             await this.deps.notify({ ...quietMicrophoneText(span), open: this.folder });
         }
+    }
+
+    /** Says once per pause that nothing is recorded; the resume or the end of the recording takes it back. */
+    pauseStarts(): void {
+        this.pauseEnds();
+
+        if (this.pauseReminderSec <= 0 || this.state.startedBy === "watcher") {
+            return;
+        }
+
+        this.pauseReminder = setTimeout(() => {
+            void this.deps.notify({
+                title: "The recording is still paused",
+                message: `No sound and no screenshots are recorded. Go on with ${toolCommand("meetings", "record", "resume")}.`,
+                open: this.folder,
+            });
+        }, this.pauseReminderSec * 1000);
+    }
+
+    pauseEnds(): void {
+        clearTimeout(this.pauseReminder);
     }
 
     /** Keep control and stop times until the sound from this run has been recovered and indexed. */

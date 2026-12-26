@@ -130,6 +130,7 @@ import {
     questionRank,
 } from "./lib/questions";
 import { compactEvidence, rawMeeting } from "./lib/raw";
+import { recorderReports } from "./lib/record-start";
 import { runRecorder } from "./lib/recorder";
 import { RecordingRecord } from "./lib/recorder-adapters";
 import {
@@ -1883,6 +1884,32 @@ test("record start chooses frames only on a positive live grant and preserves th
     });
 });
 
+describe("recorderReports", () => {
+    const child = (code: string) =>
+        Bun.spawn([process.execPath, "-e", code], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
+
+    test("a recorder that never reports is stopped, so a failed start does not record", async () => {
+        const proc = child("setInterval(() => {}, 1000)");
+
+        await expect(recorderReports({ pid: proc.pid, reported: () => false, timeoutMs: 300 })).rejects.toThrow(
+            "so it was stopped"
+        );
+        await proc.exited;
+        expect(proc.signalCode).toBe("SIGTERM");
+    });
+
+    test("a recorder that ended is not waited for", async () => {
+        const proc = child("process.exit(3)");
+        await proc.exited;
+        const from = Date.now();
+
+        await expect(recorderReports({ pid: proc.pid, reported: () => false, timeoutMs: 60_000 })).rejects.toThrow(
+            "ended before it reported"
+        );
+        expect(Date.now() - from).toBeLessThan(5_000);
+    });
+});
+
 describe("watchOnce", () => {
     const settings = { enabled: true, liveWithinSec: 30, notify: true, permissionCard: true };
     const now = Date.parse("2026-11-02T15:10:00.000Z");
@@ -2496,7 +2523,7 @@ describe("watchOnce", () => {
         expect(h.posted).toEqual([]);
         await once(now);
         await once(now + 15000);
-        expect(h.notes).toEqual(["Screen recording is still paused"]);
+        expect(h.notes).toEqual(["The recording is still paused"]);
         expect(h.posted[0]?.message).toContain("agent");
         expect(h.posted[0]?.open).toBe(h.store.folder("m1"));
         expect(h.runs).toEqual([]);
@@ -2536,6 +2563,79 @@ describe("watchOnce", () => {
         h.deps.sources = async () => [wispr()];
         await once(now + 180000);
         expect(h.notes).toHaveLength(2);
+    });
+
+    test("a recorder that reports after its start was given up is taken over and ends with its call", async () => {
+        let onAir: typeof live | null = live;
+        let running = false;
+        const h = harness({
+            liveRecording: async () => onAir,
+            recorder: () =>
+                running
+                    ? {
+                          running: true,
+                          state: {
+                              meetingId: "m-late",
+                              pid: 1,
+                              startedAt: live.startedAt,
+                              startedBy: "watcher",
+                              display: 1,
+                              frames: 0,
+                              bytes: 0,
+                          },
+                      }
+                    : { running: false },
+        });
+        h.deps.run = async (args) => {
+            h.runs.push(args);
+            running = args[2] === "start";
+            return running
+                ? { success: false, exitCode: 1, stderr: "The recorder did not report in time." }
+                : { success: true, exitCode: 0, stderr: "" };
+        };
+        const at = (sec: number) => {
+            if (onAir) {
+                onAir = { ...live, liveChangedAt: new Date(now + sec * 1000).toISOString() };
+            }
+
+            return watchOnce(h.store, { deps: h.deps, now: now + sec * 1000 });
+        };
+
+        expect(await at(0)).toBe("failed");
+        expect(await at(15)).toBe("recording");
+        expect(h.notes).toContain("The recording runs after all");
+        onAir = null;
+        expect(await at(60)).toBe("stopped");
+        expect(h.runs.at(-1)).toEqual([
+            "meetings",
+            "record",
+            "stop",
+            "--meeting",
+            "m-late",
+            "--started-at",
+            live.startedAt,
+        ]);
+    });
+
+    test("a recorder that a person started after a failed start is not taken over", async () => {
+        const h = harness({
+            recorder: () => ({
+                running: true,
+                state: {
+                    meetingId: "m-own",
+                    pid: 1,
+                    startedAt: live.startedAt,
+                    startedBy: "person",
+                    display: 1,
+                    frames: 0,
+                    bytes: 0,
+                },
+            }),
+        });
+        writeAuto(h.store, { sourceId: "wisprflow", sourceMeetingId: live.sourceMeetingId, startedAt: live.startedAt });
+
+        expect(await watchOnce(h.store, { deps: h.deps, now })).toBe("busy");
+        expect(h.runs).toEqual([]);
     });
 
     test("a fresh Wispr recording starts one screen recording and a notification, then keeps it", async () => {
@@ -5056,6 +5156,8 @@ describe("the meetings recorder loop", () => {
         audio?: boolean;
         /** The recorded sources (`audio: true` records the microphone). */
         audioSources?: Array<"mic" | "system">;
+        startedBy?: "person" | "watcher";
+        pauseReminderSec?: number;
         /** False: the recorder records one display at a time. */
         parallel?: boolean;
         /** The wait after a failed piece (0 by default). */
@@ -5146,6 +5248,8 @@ describe("the meetings recorder loop", () => {
         const { state, rejected } = await runRecorder({
             store,
             meetingId: created.id,
+            startedBy: options.startedBy,
+            pauseReminderSec: options.pauseReminderSec,
             capture: options.neverCapture
                 ? {
                       ...capture,
@@ -5975,6 +6079,24 @@ describe("the meetings recorder loop", () => {
         expect(run.saved?.recording?.spans?.[0]?.pauseCause).toBe("agent");
         expect(run.saved?.recording?.spans?.map((span) => span.stopReason)).toEqual(["paused", "requested"]);
         expect(readdirSync(join(run.folder, "frames"))).toHaveLength(2);
+    });
+
+    test.each([
+        ["person", ["The recording is still paused"]],
+        ["watcher", []],
+    ] as const)("a recording that a %s started says a long pause once", async (startedBy, notes) => {
+        const run = await recordWith({
+            displays: [[builtIn]],
+            steps: ["frames", "hang", "frames", "hang"],
+            startedBy,
+            pauseReminderSec: 0.05,
+            actions: [
+                async (call) => [await call("pause"), await Bun.sleep(200), await call("resume"), await Bun.sleep(100)],
+            ],
+        });
+
+        expect(run.notes.map((note) => note.title)).toEqual([...notes]);
+        expect(run.notes.every((note) => note.message.includes("No sound"))).toBe(true);
     });
 
     test("marker.add: the record keeps each marker as it is added, recording.json lists them at their movie time, and a pause or a stop refuses one", async () => {

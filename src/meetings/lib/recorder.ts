@@ -207,6 +207,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                     }
                 },
                 afterLoop: async () => {
+                    run.pauseEnds();
                     stopLevels?.();
                     callWindow?.stop();
                     const lastQuiet = quiet?.end();
@@ -259,8 +260,10 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                     state.paused = true;
                     run.saveState();
                     run.recordingRecord.markStatus("paused");
+                    run.pauseStarts();
                 },
                 onResumed: () => {
+                    run.pauseEnds();
                     callWindow?.resume();
                     run.recordingRecord.openSpan();
                     state.paused = false;
