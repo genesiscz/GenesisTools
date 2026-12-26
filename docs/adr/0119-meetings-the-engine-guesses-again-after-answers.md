@@ -74,3 +74,18 @@ Point 6 repairs it for the automatic runs. A run that a person starts still refr
 - With an open window a question whose answer became clear stays open until a later run without the window, or until
   the user answers it.
 - With `words.witness: model`, a name that the model gave can change to what the rules say.
+
+## An answer that was taken back leaves no trace (2026-12-26 04:16)
+
+An answer, its run, the Undo and the next run left 107 of 242 lines of one meeting different from two runs without an
+answer (16 lines differ from the start in both plain runs). Three things of the first run stayed:
+
+1. **Undo took a lent guess back field by field.** The run had raised "Alice 67 %" to 95 %, for reasons that belong to
+   Alice. The Undo put "Bob" back and kept the 95 %. A guess is one value now: the name, the percentage, the rules and the
+   evidence go back together, and so does a piece that the answer cut from a range.
+2. **A guess with a second reason counted as an independent finding in the next run**, for or against the new name. The run
+   reads every reason again, so an earlier guess of a whole voice says nothing any more.
+3. **A guess of an earlier run kept the name of the source from standing.** It is set aside when the run of today does not
+   doubt that name.
+
+On the same meeting 0 lines differ now.

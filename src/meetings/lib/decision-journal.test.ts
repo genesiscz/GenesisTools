@@ -7855,6 +7855,28 @@ describe("an answer names the lines that its clip plays", () => {
         expect(read().items).toEqual(before.items);
     });
 
+    test("Undo takes back the whole guess that an answer lent a line, also after a run changed what it rests on", async () => {
+        const { fx, journal, answer, read } = await long({
+            evidence: { reason: "voice-names", witnesses: { state: "voice-only", people: "voices" } },
+        });
+        const before = read();
+        const { entry } = await answer("Alice Example");
+        expect(read().items.find((item) => item.id === "i2")).toMatchObject({ speaker: "Alice Example" });
+
+        // The run after the answer finds a second reason for the lent name, and writes every open range again.
+        await fx.store.update(fx.meeting.id, { command: "test", change: "a run of the engine" }, (record) => {
+            for (const item of record.items) {
+                if (item.kind === "speaker-range" && item.status === "suggested") {
+                    item.confidence = 0.95;
+                    item.rules = ["voice-embedding", "E1"];
+                    item.evidence = { reason: "named", labeler: "voice" };
+                }
+            }
+        });
+        await journal().revert({ meeting: fx.meeting.id, actor: person, token: entry!.token });
+        expect(read().items.find((item) => item.id === "i2")).toEqual(before.items.find((item) => item.id === "i2"));
+    });
+
     test("none of these refuses only what was played, and a longer clip names more", async () => {
         const refused = await long();
         await refused.answer("none of these");

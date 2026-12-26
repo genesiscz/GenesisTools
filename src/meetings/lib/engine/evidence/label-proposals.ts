@@ -20,9 +20,10 @@ import { voiceTurnAsks } from "../../voice-turn-retirement";
 import { hearsEvery } from "../../voice-turns";
 import { CHANNEL_CUT_RETIREMENT, CHANNEL_PLACEMENT, channelCutLine, retireStaleCuts } from "../identity/ChannelCuts";
 import { SURE_CONFIDENCE } from "../identity/GroupNaming";
-import { rulesOfFinding } from "./automated";
-import { confidentVoiceName, ownVoiceName, statedNames, statedRanges } from "./ProposalReconciler";
-import { retireStaleDoubts, type SourceDoubt, sourceDoubtLine } from "./SourceNames";
+import { voiceFindingOf } from "../words/finding";
+import { automated, rulesOfFinding } from "./automated";
+import { confidentVoiceName, ownVoiceName, statedNames, statedRanges, VOICE_RULES } from "./ProposalReconciler";
+import { retireStaleDoubts, SOURCE_NAME_RETIREMENT, type SourceDoubt, sourceDoubtLine } from "./SourceNames";
 import { type FusionSettings, type LegacyAgreement, ledRival } from "./SpeakerAgreement";
 
 type Transcript = SourceMeeting["transcript"];
@@ -217,6 +218,32 @@ export function inOneSpelling(label: LineLabel, nameOf: (name: string) => string
     };
 }
 
+/**
+ * A guess that a whole voice gave its line in an earlier run, and that nobody decided. This run names the voice again, so
+ * the old guess is no second finding: it speaks neither for nor against the new name, nor against the source's own.
+ */
+function earlierVoiceGuess(item: NewItem | MeetingItem): boolean {
+    return (
+        item.kind === "speaker-range" &&
+        item.fromSec === item.toSec &&
+        item.status !== "confirmed" &&
+        "id" in item &&
+        automated(item) &&
+        !item.decidedAt &&
+        voiceFindingOf(item.evidence) !== undefined
+    );
+}
+
+/** Takes from such a guess the rules that agreed with it: this run hears them again, and they may name another person. */
+function forgetAgreement(items: readonly MeetingItem[]): void {
+    for (const item of items) {
+        const own = item.rules.filter((rule) => VOICE_RULES.has(rule));
+        if (own.length > 0 && own.length < item.rules.length && earlierVoiceGuess(item)) {
+            item.rules = own;
+        }
+    }
+}
+
 /** Reconcile line proposals here, where the old rules already meet; labelers never create or save items. */
 export function labeledItems(options: {
     agreement: LegacyAgreement;
@@ -236,6 +263,12 @@ export function labeledItems(options: {
     reopenOverheard(record.items, options.labels, meeting.transcript);
     retireStaleCuts(record.items, options.labels);
     const doubts = options.sourceDoubts;
+    // Only a run that names whole voices makes their guesses again.
+    const voicesNamed = options.labels.some((label) => label.witnesses !== undefined);
+    if (voicesNamed) {
+        forgetAgreement(record.items);
+    }
+
     if (doubts) {
         retireStaleDoubts(record.items, doubts);
     }
@@ -292,7 +325,8 @@ export function labeledItems(options: {
         (item): item is Extract<NewItem, { kind: "speaker-range" | "label" }> =>
             (item.kind === "speaker-range" || item.kind === "label") &&
             item.status !== "rejected" &&
-            sourceDoubtLine(item) === undefined
+            sourceDoubtLine(item) === undefined &&
+            !(voicesNamed && earlierVoiceGuess(item))
     );
     const sourceNames = (speaker: string, at: number) =>
         people.some((name) => sameName(name, speaker)) &&
@@ -682,6 +716,36 @@ export function labeledItems(options: {
                 sourceDoubt: reason,
             },
         });
+    }
+
+    // What an earlier run said of a voice goes when the source's own name stands again on the line, and when the line has
+    // the guess of this run already under the name it takes now.
+    for (const item of voicesNamed ? record.items : []) {
+        const line = item.evidence?.transcriptLine;
+        const entry = typeof line === "number" ? meeting.transcript[line] : undefined;
+        if (typeof line !== "number" || entry?.startSec === undefined || !earlierVoiceGuess(item)) {
+            continue;
+        }
+
+        const now = proposed.get(line);
+        const twin =
+            item.kind === "speaker-range" &&
+            item.speaker === undefined &&
+            now?.kind === "speaker-range" &&
+            now.speaker !== undefined &&
+            (storedByLabel.get(entry.speaker) ?? []).some(
+                (one) =>
+                    one.kind === "speaker-range" &&
+                    one.evidence?.transcriptLine === line &&
+                    one.speaker === now.speaker &&
+                    earlierVoiceGuess(one)
+            );
+        const settledBySource =
+            voiceFindingOf(now?.evidence) === undefined && sourceNames(entry.speaker, entry.startSec);
+        if (item.status === "suggested" && (twin || settledBySource)) {
+            item.status = "rejected";
+            item.evidence = { ...item.evidence, retired: SOURCE_NAME_RETIREMENT };
+        }
     }
 
     const independent = [...proposed].filter(

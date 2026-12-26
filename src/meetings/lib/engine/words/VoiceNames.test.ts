@@ -1910,6 +1910,48 @@ describe("suggestions from whole voices", () => {
         expect(about(back)).toBeUndefined();
     });
 
+    test("what an earlier run said of a voice speaks neither against its new name nor against the source's", async () => {
+        const first = await planned();
+        const ranges = (items: typeof first.items, voice: string) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" && item.evidence?.voiceGroup === voice && item.status === "suggested"
+                    ? [item]
+                    : []
+            );
+        // The call window agreed with the old name then, so the guess carries that rule too.
+        const agreed = structuredClone(first.items);
+        for (const item of ranges(agreed, "C2")) {
+            expect(item.speaker).toBe(ALICE);
+            item.rules = [...item.rules, "E1"];
+            item.confidence = 0.95;
+        }
+
+        const renamed = await planned({
+            items: agreed,
+            sound: HEARD.map((one) => (one.group === "C2" ? sound("C2", TOMAS, { basis: "answered" }) : one)),
+        });
+        expect(ranges(renamed.items, "C2").map(({ speaker, rules }) => [speaker, rules])).toEqual(
+            Array(2).fill([TOMAS, ["voice-embedding"]])
+        );
+        expect(renamed.items.filter((item) => item.evidence?.labelConflict)).toEqual([]);
+
+        // The voice was a number in the run before. Now it has the name that the source writes on its lines.
+        const transcript = meeting.transcript.map((entry, index) =>
+            groups.lines.get(index) === "C3" ? { ...entry, speaker: ALICE } : entry
+        );
+        const numbered = structuredClone(first.items);
+        for (const item of ranges(numbered, "C3")) {
+            expect(item.speaker).toBeUndefined();
+            item.label = ALICE;
+        }
+
+        const named = HEARD.map((one) => (one.group === "C3" ? sound("C3", ALICE, { confidence: 0.95 }) : one));
+        const fresh = await planned({ transcript, sound: named });
+        const again = await planned({ transcript, sound: named, items: numbered });
+        expect(ranges(fresh.items, "C3")).toEqual([]);
+        expect(ranges(again.items, "C3")).toEqual([]);
+    });
+
     describe("lines that an earlier answer gave to another person", () => {
         const LATER = "2026-03-03T09:00:00Z";
         const TOMAS_ALONE = sound("C1", TOMAS, { confidence: 0.95 });

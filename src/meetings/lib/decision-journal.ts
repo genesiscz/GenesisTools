@@ -20,6 +20,7 @@ import {
 } from "@genesiscz/utils/meetings/config";
 import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
 import { appendCorrections, type Correction, teachesDictionary } from "@genesiscz/utils/meetings/corrections";
+import { RangeStrength, rangeStrength } from "@genesiscz/utils/meetings/range-strength";
 import {
     type AgentActor,
     type DecisionActor,
@@ -400,7 +401,40 @@ export function itemChanges(before: MeetingItem[], after: MeetingItem[]): ItemCh
     return [...changed, ...removed];
 }
 
+/** What a guess says and what it rests on. A run writes these together, so an Undo takes them back together. */
+const GUESS_FIELDS = ["speaker", "candidates", "confidence", "rules", "evidence", "voices", "segments"] as const;
+
+/**
+ * Whether an action lent a line its name as a guess, and only runs of the engine changed that guess since. The new
+ * confidence and rules then belong to the lent name, and must not stay under the name from before.
+ */
+function lentGuess(item: MeetingItem, before: MeetingItem, after: MeetingItem | undefined): boolean {
+    return (
+        item.kind === "speaker-range" &&
+        before.kind === "speaker-range" &&
+        after?.kind === "speaker-range" &&
+        [item, before, after].every((one) => one.status === "suggested" && !one.decision) &&
+        rangeStrength(item) === RangeStrength.Automatic &&
+        item.speaker === after.speaker
+    );
+}
+
 function revertFields(item: MeetingItem, before: MeetingItem, after: MeetingItem | undefined): MeetingItem {
+    if (lentGuess(item, before, after)) {
+        const guess: Record<string, unknown> = { ...item };
+        const was: Record<string, unknown> = before;
+
+        for (const field of GUESS_FIELDS) {
+            delete guess[field];
+
+            if (was[field] !== undefined) {
+                guess[field] = was[field];
+            }
+        }
+
+        return meetingItemSchema.parse(guess);
+    }
+
     const next: Record<string, unknown> = { ...item };
     const was: Record<string, unknown> = before;
     const changed: Record<string, unknown> = after ?? {};
@@ -421,6 +455,17 @@ function revertFields(item: MeetingItem, before: MeetingItem, after: MeetingItem
     return meetingItemSchema.parse(next);
 }
 
+/** A piece that an answer cut from a range, and that only runs of the engine changed since. The range takes it back. */
+function lentPiece(item: MeetingItem, made: MeetingItem | undefined): boolean {
+    return (
+        item.kind === "speaker-range" &&
+        made?.kind === "speaker-range" &&
+        made.evidence?.notPlayedBy !== undefined &&
+        [item, made].every((one) => one.status === "suggested" && !one.decision) &&
+        rangeStrength(item) === RangeStrength.Automatic
+    );
+}
+
 /**
  * The inverse of `changes`: each field a decision set goes back to its value before, an item it made goes away (unless
  * changed since), and an item it removed comes back. Items and fields changed by anyone else since (an `items add`
@@ -436,7 +481,7 @@ export function revertChanges(items: MeetingItem[], changes: ItemChange[]): Meet
         }
 
         if (!change.before) {
-            return same(item, change.after) ? [] : [item];
+            return same(item, change.after) || lentPiece(item, change.after) ? [] : [item];
         }
 
         return [revertFields(item, change.before, change.after)];
