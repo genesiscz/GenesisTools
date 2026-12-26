@@ -36,7 +36,7 @@ import {
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock, type TranscriptFormat } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
+import { foldWord, termFixPattern } from "@genesiscz/utils/transcribe/terms";
 import type { NameAuthority, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
 import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
@@ -96,6 +96,8 @@ function unclearPassages(
         item.kind === "term" &&
         item.proposed !== undefined &&
         !item.rules.includes(MeetingRule.UnknownWord) &&
+        // Another accent or another case is the same word to a reader, so the word keeps its line readable.
+        foldWord(item.heard) !== foldWord(item.proposed) &&
         unaskedLow(item)
             ? [
                   {
