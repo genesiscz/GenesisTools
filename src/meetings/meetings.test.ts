@@ -4012,7 +4012,7 @@ describe("several voices", () => {
         expect(draft.items[0]).not.toHaveProperty("segments");
     });
 
-    test("a second several-voices answer never takes the first line's joined name for a third person", () => {
+    test("a several-voices answer never takes an earlier line's joined name for one more person", () => {
         const range = (id: string, at: number) => ({
             id,
             kind: "speaker-range" as const,
@@ -4036,20 +4036,34 @@ describe("several voices", () => {
             rules: [],
             suggestedAt: now,
         });
+        // 25 such lines in one meeting: a joined name that counted as one more person doubled the next answer, so the
+        // names grew to 2^19 parts, the stack overflowed and the reply passed the size limit of the service.
+        const at = Array.from({ length: 25 }, (_, index) => index * 10);
         const draft = meetingRecordSchema.parse({
             ...record,
-            items: [range("i1", 0), question("i2", 0, "i1"), range("i3", 10), question("i4", 10, "i3")],
+            items: at.flatMap((sec) => [range(`i${sec + 1}`, sec), question(`i${sec + 2}`, sec, `i${sec + 1}`)]),
         });
-        const transcript = [line("Speaker 1", 0, "First part here."), line("Speaker 1", 10, "Second part here.")];
+        const transcript = at.map((sec) => line("Speaker 1", sec, "First part here."));
 
-        answerQuestion(draft, "i2", { answer: "Alice Example + Bob Example", now, transcript });
-        expect(recordPeople(draft)).not.toContain("Alice Example + Bob Example");
-        answerQuestion(draft, "i4", { answer: "Alice Example + Bob Example", now, transcript });
+        for (const sec of at) {
+            answerQuestion(draft, `i${sec + 2}`, {
+                answer: "Alice Example + Bob Example",
+                segments: [
+                    { fromWord: 0, speaker: "Alice Example" },
+                    { fromWord: 1, speaker: "Bob Example" },
+                ],
+                now,
+                transcript,
+            });
+            expect(recordPeople(draft)).not.toContain("Alice Example + Bob Example");
+        }
 
-        expect(draft.items[2]).toMatchObject({
-            speaker: "Alice Example + Bob Example",
-            voices: ["Alice Example", "Bob Example"],
-        });
+        for (const item of draft.items.filter((one) => one.kind === "speaker-range")) {
+            expect(item).toMatchObject({
+                speaker: "Alice Example + Bob Example",
+                voices: ["Alice Example", "Bob Example"],
+            });
+        }
     });
 });
 
