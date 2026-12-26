@@ -9,7 +9,15 @@ import type { VerifiedPcm } from "../signal/VerifiedPcm";
 import { type Detection, type Diarizer, detectLimitMs, type TurnRequest } from "./Diarizer";
 import { globalLocalVoices, globalRule } from "./GlobalVoices";
 import { NOT_HEARD } from "./KeptDetections";
-import { frameModelDigest, groupingMethod, linksWindows, sampleLimit, segments, settings } from "./native-protocol";
+import {
+    answerLimits,
+    frameModelDigest,
+    groupingMethod,
+    linksWindows,
+    sampleLimit,
+    segments,
+    settings,
+} from "./native-protocol";
 import { recordingGrid } from "./RecordingTurns";
 import { capturedTurns, type TurnResult } from "./turns";
 
@@ -19,7 +27,7 @@ const receipt = z.object({
     grouping: groupingMethod,
     origin: z.number().int().nonnegative(),
     nativeDigest: digest,
-    clipped: z.number().int().nonnegative().max(10000),
+    clipped: z.number().int().nonnegative().max(answerLimits.turns),
     frames: z
         .object({
             runtime: z.string().min(1),
@@ -27,7 +35,7 @@ const receipt = z.object({
             encodedSamples: z.number().int().nonnegative().optional(),
             warnings: z
                 .array(z.object({ fromSample: z.number().int().nonnegative(), toSample: z.number().int().positive() }))
-                .max(5000),
+                .max(answerLimits.warnings),
         })
         .optional(),
     voices: z
@@ -216,7 +224,7 @@ export class SherpaDiarizer implements Diarizer {
                     return { kind: "cancelled", reason: signal?.aborted ? "aborted" : "deadline", child };
                 }
 
-                if (exit !== 0 || !wire || wire.length > 1024 * 1024) {
+                if (exit !== 0 || !wire || wire.length > answerLimits.bytes) {
                     return { kind: "unavailable", reason: stage, child };
                 }
 

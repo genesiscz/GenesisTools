@@ -6,7 +6,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
 import { CONTAINER_CLOCK_FILTER } from "../audio/converter";
-import type { ChannelLayout } from "./energy";
+import { type ChannelLayout, DOWNMIX_LIMIT_MS } from "./energy";
 import type { VoiceMatch } from "./voice";
 
 const { log } = logger.scoped("meetings-echo");
@@ -171,13 +171,12 @@ export async function collectEcho(options: {
     audioPath: string;
     cachePath: string;
     layout: ChannelLayout;
-    /** The longest recording read, in seconds; eight hours unless a caller narrows it. */
+    /** Of a longer recording only this much is read, from its start, and nothing is known of the rest. Eight hours. */
     maxSec?: number;
     signal?: AbortSignal;
 }): Promise<EchoCache | undefined> {
     options.signal?.throwIfAborted();
     const maxSec = options.maxSec ?? ECHO_MAX_SEC;
-    const bound = `Echo collection exceeds the audio bound of ${maxSec} seconds (eight hours unless narrowed)`;
     if (options.layout === "unknown") {
         return undefined;
     }
@@ -194,7 +193,7 @@ export async function collectEcho(options: {
             "-select_streams",
             "a:0",
             "-show_entries",
-            "stream=channels:format=duration",
+            "stream=channels",
             "-of",
             "json",
             options.audioPath,
@@ -213,15 +212,10 @@ export async function collectEcho(options: {
     const parsedProbe = z
         .object({
             streams: z.array(z.object({ channels: z.number() })),
-            format: z.object({ duration: z.union([z.string(), z.number()]).optional() }).optional(),
         })
         .parse(SafeJSON.parse(metadata));
     if (parsedProbe.streams[0]?.channels !== 2) {
         return undefined;
-    }
-    // The bound is checked before anything is decoded, so an oversized recording never fills the temporary folder.
-    if (Number(parsedProbe.format?.duration ?? 0) > maxSec) {
-        throw new Error(bound);
     }
     mkdirSync(dirname(options.cachePath), { recursive: true });
     const pcm = join(dirname(options.cachePath), `echo-${randomUUID()}.s16`);
@@ -243,15 +237,19 @@ export async function collectEcho(options: {
                 "2",
                 "-ar",
                 "2000",
-                // A duration the probe could not read is still bounded: one second past the bound is decoded at
-                // most, and the block count below refuses it.
+                // Also bounds the temporary file of a recording whose length the probe could not read.
                 "-t",
-                String(maxSec + 1),
+                String(maxSec),
                 "-f",
                 "s16le",
                 pcm,
             ],
-            { stdout: "ignore", stderr: "pipe", signal: options.signal, timeout: 300_000 }
+            {
+                stdout: "ignore",
+                stderr: "pipe",
+                signal: options.signal,
+                timeout: DOWNMIX_LIMIT_MS,
+            }
         );
         const [error, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
         options.signal?.throwIfAborted();
@@ -266,9 +264,6 @@ export async function collectEcho(options: {
                 const read = readSync(fd, window, 0, window.length, null);
                 if (read === 0) {
                     break;
-                }
-                if (blocks.length >= maxSec) {
-                    throw new Error(bound);
                 }
                 const n = Math.floor(read / 4),
                     mic = new Float32Array(n),

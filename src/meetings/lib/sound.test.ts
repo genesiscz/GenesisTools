@@ -3084,6 +3084,8 @@ test.skipIf(!Bun.which("ffmpeg"))(
                 ])
             ).rejects.toThrow("clock");
             await expect(converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 1 })).rejects.toThrow("budget");
+            const start = await converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 1, longer: "cut" });
+            expect(start).toEqual(left.slice(0, DECODE_RATE));
             await expect(converter.toFloat32AudioWindow(path, { channel: 0, fromSec: 0, toSec: 61 })).rejects.toThrow(
                 "60 seconds"
             );

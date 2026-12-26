@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import type { MeetingItem, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { z } from "zod";
 import { ANSWER_LOG_FILE, roundRunning } from "../answer-log";
 import { askWithVoices } from "../assign";
@@ -57,8 +58,9 @@ export function missingNotes(record: Pick<MeetingRecord, "project" | "seats">): 
 
 /** What the engine could not hear. Without this the job ends as done, and nobody sees why the lines have no names. */
 export function unheardNotes(sounds: NonNullable<Awaited<ReturnType<typeof runSuggest>>["unheard"]>): string[] {
-    const notes = sounds.map(({ side, reason }) => {
-        const where = side === "mic" ? "at the microphone" : side === "call" ? "on the call" : "in the recording";
+    const notes = sounds.map(({ side, reason, fromSec }) => {
+        const part = side === "mic" ? "at the microphone" : side === "call" ? "on the call" : "in the recording";
+        const where = fromSec === undefined ? part : `${part} after ${formatClock(fromSec)}`;
         const why = reason === "deadline" ? "it took too long" : reason;
         return `The voices ${where} were not heard (${why}), so the names there come without the sound.`;
     });

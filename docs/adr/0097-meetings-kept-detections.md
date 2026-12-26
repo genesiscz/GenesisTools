@@ -42,3 +42,26 @@ load 40 to 80):
 - **The machine-wide cache folder.** Voice vectors belong to one meeting and must go when it is deleted.
 - **`RecordingCapture` as the file.** It is the strict transport between two sandboxes of a benchmark: a missing row is an
   error there, and here it is the normal first run.
+
+## A recording may be eight hours long (2026-12-26 05:27)
+
+A recording over three hours had no voices at all, and so no guesses: every sound above the limit was refused, also the
+part below it. No measurement and no decision stood behind the three hours. They came with the first bounds of the worker.
+
+One track of real speech, joined from several recordings, with the `global` grouping and the CAM++ voices (M4 Max, load
+50 to 190):
+
+- **2.97 hours:** 93 s of CPU, 1.9 GB in the worker, 1,923 turns.
+- **5.3 hours:** 139 s (132 s of CPU), 3.5 GB in the worker, 4.0 GB in the run that holds the sound, 3,438 turns.
+- **8 hours:** 190 s (182 s of CPU), 4.1 GB and 7.1 GB, 5,255 turns. The time limit for this length is 3,120 s.
+
+So the time grows with the length and not with its square, and the limit is now eight hours for each file. The bounds of
+the worker's answer grew with it (40,000 turns, 20,000 warnings, 8 MB), because the liveliest real hour had 1,486 turns.
+
+- **Of a longer recording the first eight hours are heard**, and the job says from which time on nothing was. A refusal
+  would lose the part that can be heard. A Mac with little memory was not measured: the run needs about 1.4 GB for each
+  hour of the recording.
+- The echo of the loudspeakers has the same bound and now also reads the first part. It threw before, and that ended the
+  whole run. The loudness of the two channels has no bound on the length.
+- **Rejected: hear a long recording in parts and join the voices.** It needs a new rule for who is who across the parts,
+  and of all recordings so far only one, of about 11 hours, is longer than the limit.

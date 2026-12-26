@@ -22,6 +22,7 @@ import {
     voiceLineKeys,
 } from "@genesiscz/utils/meetings/voice-library";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import * as audio from "./audio";
 import { CallTimeline } from "./call-timeline";
 import { journalEntrySchema } from "./decision-actions";
 import { duplicateMeeting } from "./duplicate";
@@ -34,6 +35,7 @@ import { samplers, sampleVoiceWindows } from "./engine/sampling/registry";
 import type { VoiceSamplingInput } from "./engine/sampling/VoiceSampler";
 import { fitPieceClock } from "./engine/signal/clock";
 import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
+import { unheardNotes } from "./engine-jobs/guess";
 import { OpenedMeeting } from "./opened-meeting";
 import { readSeatVoiceHints } from "./seat-voice";
 import { InProcessMeetingsClient } from "./service/client";
@@ -1585,6 +1587,23 @@ withFfprobe("a line whose recorder and sound disagree is heard at its sound, wit
     const slow = await RecordingInputs.prepare(request).finally(() => decode.mockRestore());
     // A decoder without time is no changed file: the note of the job says that it took too long.
     expect(slow.report.unheard).toEqual([{ reason: "deadline" }]);
+
+    // A recording longer than the limit is heard from its start, and the job says from where on it is not.
+    const lengthOf = async (hours: number) => {
+        const probe = spyOn(audio, "probeAudio").mockResolvedValue({
+            channels: 2,
+            tracks: 1,
+            durationSec: hours * 3600,
+        });
+        return (await RecordingInputs.prepare(request).finally(() => probe.mockRestore())).report;
+    };
+    const fiveHours = await lengthOf(5);
+    expect(fiveHours).toMatchObject({ unheard: [], hearings: [{ index: 0 }] });
+    const tenHours = await lengthOf(10);
+    expect(tenHours).toMatchObject({ unheard: [{ fromSec: 8 * 3600 }], hearings: [{ index: 0 }] });
+    expect(unheardNotes(tenHours.unheard)).toEqual([
+        "The voices in the recording after 8:00:00 were not heard (the engine hears the first 8 hours of a recording, and this one is longer), so the names there come without the sound.",
+    ]);
     expect(heard.report.hearings.map((row) => row.index)).toEqual([0]);
     const voiceOfLine = heard.report.hearings[0]!.main!;
     expect(heard.report.energyHearings).toMatchObject([

@@ -6,9 +6,6 @@ import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { probeAudio } from "../../audio";
 import { defineMeetingPart } from "../modes/defineMeetingPart";
 
-/** Maximum duration of one continuous physical track in the local engine. */
-export const MAX_RECORDING_SEC = 3 * 60 * 60;
-
 type Input = Parameters<typeof readEchoCache>[0];
 
 export interface ChannelEvidence {
@@ -36,12 +33,8 @@ class MeasuredChannels extends RecordedChannels {
             return;
         }
         const probe = await probeAudio(audioPath, { signal });
-        if (
-            probe.channels !== 2 ||
-            probe.tracks !== 1 ||
-            !(probe.durationSec > 0) ||
-            probe.durationSec > MAX_RECORDING_SEC
-        ) {
+        // No limit on the length: ffmpeg reduces the sound to loudness, and nothing holds it whole.
+        if (probe.channels !== 2 || probe.tracks !== 1 || !(probe.durationSec > 0)) {
             return;
         }
         const verify = async () => {

@@ -5,6 +5,7 @@ import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { acousticDigest, pcmDigest } from "../signal/VerifiedPcm";
 import {
+    answerLimits,
     boundNativeTail,
     frameModelDigest,
     groupingMethod,
@@ -155,7 +156,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         embeddingDigest,
         pcmDigest: digest,
     });
-    if (wire.length > 1024 * 1024) {
+    if (wire.length > answerLimits.bytes) {
         throw new Error("Oversized diarizer result");
     }
 
