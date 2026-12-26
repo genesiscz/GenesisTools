@@ -883,6 +883,27 @@ test("an addressed term does not move to another line at the same time", () => {
     expect(result.outcomes).toContainEqual(expect.objectContaining({ item: "i1", status: "not-found" }));
 });
 
+test("an unsure fix that changes only an accent or a case leaves the word readable, another word gets its mark", () => {
+    const low = (id: string, heard: string, proposed: string) =>
+        item({ id, kind: "term", heard, proposed, confidence: 0.65, status: "suggested", atSec: 5 });
+    const record = meetingRecordSchema.parse({
+        id: "accents",
+        title: "Practice",
+        start: "2026-11-02T09:00:00.000Z",
+        createdAt: "2026-11-02T09:00:00.000Z",
+        createdBy: "new",
+        items: [low("i1", "Zoe", "Zoé"), low("i2", "opus", "Opus"), low("i3", "redakt", "Redux")],
+    });
+    const { entries } = correctTranscript({
+        record,
+        transcript: [line("Dana Example", 5, "Zoe zkusila opus a redakt.")],
+        config,
+        format: "json",
+        withSuggested: true,
+    });
+    expect(entries[0]?.text).toBe('Zoe zkusila opus a [nejasné: "redakt"; 1) Redux 65 %].');
+});
+
 test("a join after blank lines still reports a missing predecessor", () => {
     const result = applyCorrections([line("Voice", 0, ""), line("Voice", 5, "suffix")], {
         joins: [{ item: "i1", atSec: 5 }],
