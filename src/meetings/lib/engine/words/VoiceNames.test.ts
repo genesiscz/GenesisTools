@@ -1596,6 +1596,14 @@ describe("suggestions from whole voices", () => {
         }
 
         const refused = { status: "rejected", speaker: TOMAS, ...voice, rules: ["voice-embedding"] };
+        // Somebody heard the line and said that it is not Tomáš, so his voice opens nothing on it.
+        const heard = decided("window", refused);
+        const { token, ...rest } = heard.decision;
+        const byEar = { ...heard, id: "i901", decision: { token, entry: { action: "reject" }, ...rest } };
+        const kept = await planned({
+            items: [decided("agent", { status: "confirmed", speaker: ALICE, ...seat }), byEar],
+        });
+        expect(kept.items.find(({ id }) => id === "i900")?.status).toBe("confirmed");
         const agent = await planned({ items: [decided("agent", refused)] });
         expect(shown(agent.items)).toEqual([TOMAS]);
         expect(shown((await planned({ items: agent.items })).items)).toEqual([TOMAS]);

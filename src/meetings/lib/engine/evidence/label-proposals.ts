@@ -132,7 +132,13 @@ export const OVERHEARD_NOTE = "an agent confirmed this name, and a sure voice na
  * Opens the names again that only an agent confirmed, on lines where the whole voice is sure of somebody else. Such a
  * confirm is a guess (ADR 0118): nobody heard the line. A confirm that is newer than the name of the voice stands.
  */
-function reopenOverheard(items: readonly MeetingItem[], labels: readonly LineLabel[], transcript: Transcript): void {
+function reopenOverheard(input: {
+    items: readonly MeetingItem[];
+    labels: readonly LineLabel[];
+    transcript: Transcript;
+    refusedAt: (index: number, name: string) => boolean;
+}): void {
+    const { items, labels, transcript, refusedAt } = input;
     const confirmed = new Map<string, RangeItem[]>();
     const known = new Map<string, RangeItem[]>();
 
@@ -159,6 +165,10 @@ function reopenOverheard(items: readonly MeetingItem[], labels: readonly LineLab
         const entry = transcript[label.index];
 
         if (!entry || !person || label.witnesses === undefined || label.turns || (score ?? 0) < SURE_CONFIDENCE) {
+            continue;
+        }
+
+        if (refusedAt(label.index, person)) {
             continue;
         }
 
@@ -261,8 +271,22 @@ export function labeledItems(options: {
     const fuses = (options.fusion?.mode ?? DEFAULT_SPEAKER_FUSION) === "independent";
     const voiceMargin = options.fusion?.voiceMargin ?? DEFAULT_FUSION_VOICE_MARGIN;
     const { record, meeting } = options;
+    // Whom a person took off a line or off its voice, nobody gives that line to, on whatever it rests.
+    const refusedOn = new Map(
+        options.labels.flatMap(({ index, refused }) => (refused ? [[index, refused] as const] : []))
+    );
+    const refusedLines = refusedNames(record);
+    const refusedAt = (index: number, name: string) => {
+        const line = meeting.transcript[index];
+        return (
+            !!refusedOn.get(index)?.some((one) => sameName(one, name)) ||
+            (line?.startSec !== undefined &&
+                refusedOnLine(refusedLines, { label: line.speaker, atSec: line.startSec, index }, name))
+        );
+    };
+
     restoreOutheard(record.items);
-    reopenOverheard(record.items, options.labels, meeting.transcript);
+    reopenOverheard({ items: record.items, labels: options.labels, transcript: meeting.transcript, refusedAt });
     retireStaleCuts(record.items, options.labels);
     const doubts = options.sourceDoubts;
     // Only a run that names whole voices makes their guesses again.
@@ -333,20 +357,6 @@ export function labeledItems(options: {
     const sourceNames = (speaker: string, at: number) =>
         people.some((name) => sameName(name, speaker)) &&
         !open.some((item) => item.label === speaker && item.fromSec <= at && item.toSec >= at);
-
-    // Whom a person took off a line or off its voice, nobody gives that line to, on whatever it rests.
-    const refusedOn = new Map(
-        options.labels.flatMap(({ index, refused }) => (refused ? [[index, refused] as const] : []))
-    );
-    const refusedLines = refusedNames(record);
-    const refusedAt = (index: number, name: string) => {
-        const line = meeting.transcript[index];
-        return (
-            !!refusedOn.get(index)?.some((one) => sameName(one, name)) ||
-            (line?.startSec !== undefined &&
-                refusedOnLine(refusedLines, { label: line.speaker, atSec: line.startSec, index }, name))
-        );
-    };
 
     for (const label of [...options.labels].sort((a, b) => a.index - b.index)) {
         const refused = (name: string) => refusedAt(label.index, name);
