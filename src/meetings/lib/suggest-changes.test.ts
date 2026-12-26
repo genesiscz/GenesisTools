@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MEETINGS_CONFIG_VERSION, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
@@ -10,7 +10,6 @@ import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check";
-import { MutedCallLines } from "./call-mutes";
 import { taughtSpellings } from "./dictionary-suggest";
 import { labeledItems } from "./engine/evidence/label-proposals";
 import { SOURCE_NAME_RETIREMENT, sourceDoubts } from "./engine/evidence/SourceNames";
@@ -702,7 +701,7 @@ describe("callers read line eligibility when it is given", () => {
     };
     const words = "Tak to bychom měli, ten export dat do nového systému připravíme do konce příštího týdne.";
     // A strong call line that Bob's call stay covers: line eligibility offers him.
-    const callLine = (muted?: string[]): LineEvidence => ({
+    const callLine = (): LineEvidence => ({
         index: 0,
         startSec: 120,
         endSec: 126,
@@ -710,7 +709,6 @@ describe("callers read line eligibility when it is given", () => {
         text: words,
         micShare: 0.1,
         speaking: {},
-        ...(muted ? { muted } : {}),
     });
     const record = (items: unknown[] = []) =>
         meetingRecordSchema.parse({
@@ -744,13 +742,12 @@ describe("callers read line eligibility when it is given", () => {
         suggestedAt: at,
     };
     const transcript = [{ speaker: "Speaker 5", startSec: 120, text: words }];
-    // The fallback inputs say Bob left before 120 s and was muted on the call through the line.
+    // The presence window says that Bob came after 120 s.
     const presence = [{ name: "Bob Example", fromSec: 150, toSec: 200 }];
-    const callMutes = new MutedCallLines([callLine(["Bob Example"])]);
 
-    test("a speaker question offers the eligible person the presence window and the mute index rule out", () => {
+    test("a speaker question offers the eligible person the presence window rules out", () => {
         const item = record([range]).items[0]!;
-        const fallback = { listenBelow: 0.6, transcript, points: [], presence, callMutes };
+        const fallback = { listenBelow: 0.6, transcript, points: [], presence };
         expect(questionFor(item, fallback)).toBeUndefined();
         expect(questionFor(item, { ...fallback, speakers: speakers() })).toMatchObject({
             about: "speaker",
@@ -948,22 +945,18 @@ describe("callers read line eligibility when it is given", () => {
         expect(question?.evidence).toMatchObject({ reason: "not-the-seat-person", seatPerson: "Alice Example" });
     });
 
-    test("a spot check keeps the eligible person the mute index rules out", () => {
-        const prepare = (withSpeakers: boolean) => {
+    test("a spot check offers whom the line's eligibility offers", () => {
+        const prepare = (allowed: string[]) => {
             // A spot check samples lines whose speaker confidence is between 0.5 and 0.7.
             const target = record([{ ...range, confidence: 0.6 }]);
-            const ids = addQualityQuestions({
-                record: target,
-                entries: transcript,
-                spotCheck: 1,
-                callMutes,
-                ...(withSpeakers ? { speakers: speakers(target) } : {}),
-            });
+            const eligible = speakers(target);
+            spyOn(eligible, "choices").mockReturnValue(allowed);
+            const ids = addQualityQuestions({ record: target, entries: transcript, spotCheck: 1, speakers: eligible });
             const question = target.items.find((item) => item.id === ids[0]);
             return question?.kind === "question" ? question.choices : undefined;
         };
-        expect(prepare(false)).not.toContain("Bob Example");
-        expect(prepare(true)).toContain("Bob Example");
+        expect(prepare(["Carol Example"])).toEqual(["Carol Example"]);
+        expect(prepare(["Bob Example", "Carol Example"])).toContain("Bob Example");
     });
 });
 

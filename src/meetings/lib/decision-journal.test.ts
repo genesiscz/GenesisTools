@@ -61,7 +61,6 @@ import type { SpeakerHint } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { ANSWER_LOG_FILE, appendAnswerEvent, readAnswerEvents, subscribeAnswers } from "./answer-log";
 import { recheckAnswers, undoAnswerRecheck } from "./answer-recheck";
-import { MutedCallLines } from "./call-mutes";
 import type { DecisionAction } from "./decision-actions";
 import {
     actorOf,
@@ -78,7 +77,14 @@ import {
 import type { HeardLine } from "./engine/learning/heard-voice";
 import { CONTRADICTED_ANSWER } from "./engine/review/contradiction";
 import { VoiceRounds } from "./engine-jobs/voice-round";
-import { decidedLines, parsePersonAnswer, personKey, personPresent, statedAnswer } from "./listen-answers";
+import {
+    decidedLines,
+    parsePersonAnswer,
+    personKey,
+    personPresent,
+    presentInQuestion,
+    statedAnswer,
+} from "./listen-answers";
 import { KnownSpeakerAnswers } from "./listen-known";
 import {
     addQualityQuestions,
@@ -7022,11 +7028,23 @@ describe("workshop listen contracts", () => {
         prepared.confidence = 0.6;
         expect(addQualityQuestions({ record, entries, spotCheck: 20 })).toEqual([prepared.id]);
         expect(prepared).toMatchObject({ priority: 2.5, confidence: 0.6 });
-        const mutes = new MutedCallLines([]);
-        spyOn(mutes, "forIndices").mockReturnValue(["Alice Example"]);
-        expect(addQualityQuestions({ record, entries, spotCheck: 20, callMutes: mutes })).toEqual([prepared.id]);
+        const speakers = new LineSpeakers({
+            record,
+            meeting: {
+                sourceMeetingId: "quality",
+                title: "Quality",
+                start: now,
+                participants: [],
+                speakers: [],
+                folders: [],
+                transcript: [],
+            },
+            lines: [],
+        });
+        spyOn(speakers, "choices").mockReturnValue(["Bob Example"]);
+        expect(addQualityQuestions({ record, entries, spotCheck: 20, speakers })).toEqual([prepared.id]);
         expect(prepared.choices).not.toContain("Alice Example");
-        // A later pass without that mute evidence offers the name again.
+        // A later pass whose line evidence no longer rules the person out offers the name again.
         expect(addQualityQuestions({ record, entries, spotCheck: 20 })).toEqual([prepared.id]);
         expect(prepared.choices).toContain("Alice Example");
         const parts = splitVoiceStretch(
@@ -7306,6 +7324,41 @@ test("a resolved departure is vetoed by later valid speech, and silence needs ob
     // Imported attendance does not override a hand-corrected stay, as it does not in personStays.
     record.attendance = { from: "teams", people: [{ name: "Bob Example", fromSec: 0, toSec: 900 }] };
     expect(personPresent(record, "Bob Example", 100)).toBe(false);
+    // A question about a whole voice offers a person who came after the first line of that voice, and nobody who was
+    // away at each of its lines and at its clip.
+    const later = meetingRecord("later", {
+        participants: [
+            { name: "Bob Example", from: ["user"], stays: [{ fromSec: 200, toSec: 400, source: "hand" }] },
+            { name: "Carol Example", from: ["user"], stays: [{ fromSec: 500, source: "hand" }] },
+        ],
+        items: [speakerRange("i1", 10), speakerRange("i2", 300)],
+    });
+    const asked = (more: object = {}) => {
+        const question = meetingItemSchema.parse({
+            id: "i3",
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            question: "Who is this voice?",
+            choices: ["Bob Example", "Carol Example"],
+            fromSec: 10,
+            toSec: 310,
+            decides: ["i1", "i2"],
+            rules: [],
+            suggestedAt: now,
+            ...more,
+        });
+        if (question.kind !== "question") {
+            throw new Error("The fixture is a question");
+        }
+        const row = reviewRow(later, question).choices.flatMap(({ value }) =>
+            question.choices.includes(value) ? [value] : []
+        );
+        return { present: question.choices.filter(presentInQuestion(later, question)), row };
+    };
+    expect(asked()).toEqual({ present: ["Bob Example"], row: ["Bob Example"] });
+    expect(asked({ decides: ["i1"] }).present).toEqual([]);
+    expect(asked({ decides: ["i1"], clip: { fromSec: 600, toSec: 605 } }).present).toEqual(["Carol Example"]);
     expect(personStays({ record, durationSec: 900 })[0]!.stays).toEqual([
         { fromSec: 0, toSec: 40, source: "hand", leaveSource: "hand", confidence: 1 },
     ]);
@@ -7674,6 +7727,16 @@ test("items-add accepts a shared evidence group and an answer names only the ran
     expect(fx.item("i2")).toMatchObject({ status: "suggested", speaker: "Bob Example", confidence: 0.55 });
 });
 
+const sharedMeeting: SourceMeeting = {
+    sourceMeetingId: "shared-eligibility",
+    title: "Shared",
+    start: now,
+    participants: [],
+    speakers: [],
+    folders: [],
+    transcript: [],
+};
+
 test("shared-call unknown ranges retain remote candidates only inside their stays and never name a person", () => {
     const record = meetingRecord("shared", {
         participants: [
@@ -7681,11 +7744,11 @@ test("shared-call unknown ranges retain remote candidates only inside their stay
             {
                 name: "Carol Example",
                 firstSeenSec: 600,
-                stays: [{ fromSec: 600, toSec: 2400, source: "hand", confidence: 1 }],
+                stays: [{ fromSec: 600, toSec: 2500, source: "hand", confidence: 1 }],
                 from: ["user"],
             },
         ],
-        seats: { room: [], remote: [{ name: "Bob Example" }, { name: "Carol Example", fromSec: 600, toSec: 2400 }] },
+        seats: { room: [], remote: [{ name: "Bob Example" }, { name: "Carol Example", fromSec: 600, toSec: 2500 }] },
     });
     const lines = lineEvidence(
         [
@@ -7694,7 +7757,11 @@ test("shared-call unknown ranges retain remote candidates only inside their stay
         ],
         { speaking: [], segments: [{ startSec: 0, endSec: 3000, channel: "system", liveName: "Bob Example" }] }
     );
-    const ranges = uncertainSharedCallRanges({ record, lines });
+    const ranges = uncertainSharedCallRanges({
+        record,
+        lines,
+        speakers: new LineSpeakers({ record, meeting: sharedMeeting, lines }),
+    });
     expect(ranges).toHaveLength(1);
     expect(ranges[0]).toMatchObject({
         fromSec: 700,
@@ -7717,17 +7784,11 @@ test("shared-call unknown ranges judge the call side from the line's eligibility
         speaking: [],
         segments: [{ startSec: 0, endSec: 3000, channel: "system", liveName: "Bob Example" }],
     });
-    expect(uncertainSharedCallRanges({ record, lines })).toHaveLength(1);
+    const meeting = sharedMeeting;
+    expect(
+        uncertainSharedCallRanges({ record, lines, speakers: new LineSpeakers({ record, meeting, lines }) })
+    ).toHaveLength(1);
     // The eligibility read the same line as a microphone line, so the strong call check fails on its channel.
-    const meeting: SourceMeeting = {
-        sourceMeetingId: "shared-eligibility",
-        title: "Shared",
-        start: now,
-        participants: [],
-        speakers: [],
-        folders: [],
-        transcript: [],
-    };
     const speakers = new LineSpeakers({ record, meeting, lines: lines.map((line) => ({ ...line, micShare: 0.9 })) });
     expect(uncertainSharedCallRanges({ record, lines, speakers })).toEqual([]);
 
@@ -7747,7 +7808,13 @@ test("shared-call unknown ranges judge the call side from the line's eligibility
             seats: { room: [], remote: remote.map((name) => ({ name })) },
         });
     const three = twin(["Bob Example", "Bob Example Guest", "Carol Example"]);
-    expect(uncertainSharedCallRanges({ record: three, lines })[0]?.candidates).toHaveLength(3);
+    expect(
+        uncertainSharedCallRanges({
+            record: three,
+            lines,
+            speakers: new LineSpeakers({ record: three, meeting, lines }),
+        })[0]?.candidates
+    ).toHaveLength(3);
     expect(
         uncertainSharedCallRanges({
             record: three,

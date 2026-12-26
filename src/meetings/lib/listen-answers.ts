@@ -5,6 +5,7 @@ import type { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
 import { contradictionOf } from "./engine/review/contradiction";
 import { storedPresentAt } from "./person-stays";
+import { itemsNamed } from "./questions";
 
 export interface DecidedLine {
     index: number;
@@ -365,10 +366,7 @@ export function typedChoice(
     }
 
     const people = new Map<string, string>();
-    for (const name of [
-        ...question.choices,
-        ...recordPeople(record).filter((n) => personPresent(record, n, question.fromSec)),
-    ]) {
+    for (const name of [...question.choices, ...recordPeople(record).filter(presentInQuestion(record, question))]) {
         const tokens = nameTokens(name);
         if (tokens[0] === wanted || tokens.at(-1) === wanted) {
             const key = personKey(name);
@@ -405,4 +403,23 @@ export function sentenceSegments(text: string, people: string[]): VoiceSegment[]
  */
 export function personPresent(record: MeetingRecord, name: string, sec: number): boolean {
     return storedPresentAt(record, name, sec);
+}
+
+/**
+ * Whether a person was in the call at a line that a speaker question decides, or at the clip that it plays. A question
+ * about a whole voice reaches over the meeting, so the time of its first line says nothing about a person who came
+ * later. Every reader that offers or accepts a name for a question asks here.
+ */
+export function presentInQuestion(
+    record: MeetingRecord,
+    question: Extract<MeetingItem, { kind: "question" }>
+): (name: string) => boolean {
+    const moments = new Set([
+        question.fromSec,
+        ...(question.clip ? [question.clip.fromSec] : []),
+        ...itemsNamed(record, question.decides).flatMap((item) =>
+            item.kind === "speaker-range" ? [item.fromSec] : []
+        ),
+    ]);
+    return (name) => [...moments].some((sec) => personPresent(record, name, sec));
 }

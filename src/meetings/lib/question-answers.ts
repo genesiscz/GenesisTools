@@ -28,7 +28,7 @@ import { aboutVoice } from "./engine/review/WholeVoiceQuestions";
 import {
     parsePersonAnswer,
     personKey,
-    personPresent,
+    presentInQuestion,
     recordPeople,
     sentenceSegments,
     statedAnswer,
@@ -807,9 +807,9 @@ function answerSeveral(
  */
 /** Whom an answer to a question can name without a question back: its choices and the people who were there. */
 export function answerPeople(record: MeetingRecord, question: QuestionItem, more: readonly string[] = []): string[] {
+    const present = presentInQuestion(record, question);
     return [...question.choices, ...recordPeople(record), ...more].filter(
-        (name) =>
-            question.choices.some((choice) => sameName(choice, name)) || personPresent(record, name, question.fromSec)
+        (name) => question.choices.some((choice) => sameName(choice, name)) || present(name)
     );
 }
 
