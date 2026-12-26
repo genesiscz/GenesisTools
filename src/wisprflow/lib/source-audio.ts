@@ -9,7 +9,7 @@ import type {
     LocalSourceAudio,
     SourceMeeting,
 } from "@genesiscz/utils/meetings/sources";
-import { importedMeetingFolder, importedRecordedBy, importedStoreRoot, readImportedExport } from "./imported";
+import { importedMeetingFolder, importedMeetingHead, importedRecordedBy, importedStoreRoot } from "./imported";
 import { toIso, WISPR_DIR } from "./local";
 
 const { log } = logger.scoped("wisprflow-source-audio");
@@ -150,7 +150,7 @@ async function holdsAudio(folder: string): Promise<boolean> {
  * so a record the audio discovery makes first does not call that person "you".
  */
 function importedMeeting(id: string, root: string): SourceMeeting | null {
-    const meeting = readImportedExport(id, root)?.meeting;
+    const meeting = importedMeetingHead(id, root);
 
     if (!meeting) {
         return null;
@@ -183,21 +183,17 @@ export function wisprAudioAccess(options: { dir: string; importedRoot?: () => st
         },
         legacyFiles: (meetingsRoot) => audioFilesIn(join(dirname(meetingsRoot), "meetings-audio-archive")),
         load: async (id) => {
-            const imported = importedMeeting(id, importedRoot());
             const importedFolder = importedMeetingFolder(id, importedRoot());
 
             // files() lists the import's recording only when the app has no audio of its own, so the metadata follows
-            // that choice: an app row without audio must not label the imported recording as this Mac's.
-            if (
-                imported &&
-                importedFolder &&
+            // that choice: an app row without audio must not label the imported recording as this Mac's. The export's
+            // meeting.json holds the whole transcript, so it is parsed only when it answers.
+            const fromImport =
+                importedFolder !== undefined &&
                 (await holdsAudio(importedFolder)) &&
-                !(await holdsAudio(join(dir, "meetings", id)))
-            ) {
-                return imported;
-            }
+                !(await holdsAudio(join(dir, "meetings", id)));
 
-            return (await appMeeting(dir, id)) ?? imported;
+            return (fromImport ? null : await appMeeting(dir, id)) ?? importedMeeting(id, importedRoot());
         },
     };
 }
