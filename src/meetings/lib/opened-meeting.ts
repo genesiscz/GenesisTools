@@ -250,10 +250,14 @@ export class OpenedMeeting {
     private soundInputsOnce?: Promise<SoundInputs>;
     /** A platform's attendance per choice (spec and id): one read serves the statistics and the evidence alike. */
     private readonly attendanceOnce = new Map<string, Promise<LoadedPresence>>();
+    /** Whether a read also refreshes the record's own copy of its sources: only for a command that changes the record. */
+    private saveCopy = false;
     /** Opens the source on the first read: the record's linked source, or one recording's own (`recordingReading`). */
-    private openLinked: () => Promise<LinkedSource> = () => linkedSource(this.current, this.store);
+    private openLinked: () => Promise<LinkedSource> = () =>
+        linkedSource(this.current, this.store, { saveCopy: this.saveCopy });
     /** Opens the sources beside the owner of the lines; a recording of a joined record has none of its own. */
-    private openOthers: () => Promise<readonly LinkedSource[]> = () => otherSources(this.current, this.store);
+    private openOthers: () => Promise<readonly LinkedSource[]> = () =>
+        otherSources(this.current, this.store, { saveCopy: this.saveCopy });
 
     private constructor(
         readonly store: MeetingStore,
@@ -272,7 +276,7 @@ export class OpenedMeeting {
     }
 
     /**
-     * Opens a record. `linked` replaces the source that owns the lines (a fake source in tests); a list replaces every
+     * Opens a record to read it: nothing that is read changes a file of the record. `linked` replaces the source that owns the lines (a fake source in tests); a list replaces every
      * source, the owner of the lines first (the finish, which reads only from this Mac).
      */
     static of(
@@ -288,9 +292,20 @@ export class OpenedMeeting {
         return opened;
     }
 
+    /**
+     * Opens a record for a command that changes it. What its sources answer also refreshes the record's own copy
+     * (`source-copy.ts`), so the copy holds the lines that the change is about.
+     */
+    static forChange(...options: Parameters<typeof OpenedMeeting.of>): OpenedMeeting {
+        const opened = OpenedMeeting.of(...options);
+        opened.saveCopy = true;
+        return opened;
+    }
+
     /** The same reading under other settings: the source, the evidence and the levels it holds stay read. */
     withConfig(config: MeetingsConfig): OpenedMeeting {
         const next = OpenedMeeting.of(this.store, this.current, undefined, config);
+        next.saveCopy = this.saveCopy;
         next.linkedOnce = this.linkedOnce;
         next.meetingOnce = this.meetingOnce;
         next.evidenceOnce = this.evidenceOnce;
@@ -301,6 +316,7 @@ export class OpenedMeeting {
     /** The same reading for a meeting whose seats say something else. What is read of the source and its sound stays. */
     withSeats(seats: MeetingRecord["seats"]): OpenedMeeting {
         const next = OpenedMeeting.of(this.store, { ...this.current, seats });
+        next.saveCopy = this.saveCopy;
         next.configOnce = this.configOnce;
         next.linkedOnce = this.linkedOnce;
         next.meetingOnce = this.meetingOnce;

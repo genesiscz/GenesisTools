@@ -1581,6 +1581,39 @@ describe("the record's own copy of its source", () => {
         }
     });
 
+    test("a read leaves the copy as it is, and a command that changes the meeting brings it up to date", async () => {
+        const { store, record } = await newRecord({ sources: { wisprflow: { meetingId: "abc" } } });
+        const folder = store.folder(record.id);
+        const final = await fakeSource().load("abc");
+        const draft = [{ speaker: "Me", startSec: 0, text: "Ahoj. Čau." }];
+        saveSourceCopy(folder, "meeting", ref, { ...final, draft: true, transcript: draft });
+        const load = spyOn(wisprflowSource, "load").mockResolvedValue(final);
+        const evidence = spyOn(wisprflowSource, "evidence").mockResolvedValue(null);
+        const clock = spyOn(wisprflowSource, "recordingClock").mockResolvedValue(null);
+        const copied = () => readSourceCopy(folder, "meeting", ref)?.value.transcript;
+
+        try {
+            const read = OpenedMeeting.of(store, record);
+            // The reader gets the final lines, and so does the same reading under other settings or seats.
+            expect((await read.meeting()).transcript).toEqual(final.transcript);
+            await read.evidence();
+            await OpenedMeeting.of(store, record)
+                .withSeats({ room: ["Alice Example"], remote: [] })
+                .meeting();
+            expect(copied()).toEqual(draft);
+            expect(readSourceCopy(folder, "clock", ref)).toBeUndefined();
+
+            await OpenedMeeting.forChange(store, record)
+                .withSeats({ room: ["Alice Example"], remote: [] })
+                .meeting();
+            expect(copied()).toEqual(final.transcript);
+        } finally {
+            load.mockRestore();
+            evidence.mockRestore();
+            clock.mockRestore();
+        }
+    });
+
     test("a record that owns its copy answers every meeting read from it, whatever id is asked", async () => {
         const { store, record } = await newRecord();
         const folder = store.folder(record.id);

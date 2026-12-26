@@ -370,8 +370,8 @@ function copyRevision(folder: string, ref: SourceCopyRef): string | undefined {
  * 2026-11-20). The first read that saves the meeting also saves the evidence and the clock while the source may still
  * go remote, so a record made before this copy existed keeps all three parts.
  *
- * `save: false` answers from the copy when the source cannot, but writes nothing (a probe that must not change the
- * record).
+ * `save: false` answers from the copy when the source cannot, but writes nothing. Every read of a record uses it
+ * (`OpenedMeeting.of`); a command that changes the record refreshes the copy (`OpenedMeeting.forChange`).
  */
 export function copyBackedSource(
     source: TranscriptSource,

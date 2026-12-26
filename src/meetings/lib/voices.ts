@@ -1455,7 +1455,9 @@ export async function addVoiceSample(
         throw new Error("Choose a project before adding a voice sample.");
     }
 
-    const opened = await voiceReadMeeting(openedOf(options, record));
+    const opened = await voiceReadMeeting(
+        OpenedMeeting.forChange(options.store, record, options.linkedSource?.(record))
+    );
     const meeting = await opened.meeting();
     const root = voiceRootMeeting(options.store, record);
     const keys = voiceLineKeys(meeting);

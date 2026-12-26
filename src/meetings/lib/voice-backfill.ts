@@ -197,7 +197,8 @@ async function prepareDecisions(
         !hasHeardVoices(access.store, record.id) &&
         journal.read(record.id).some(teachesWholeVoice);
     if (active.length || lacksVoices) {
-        const opened = OpenedMeeting.of(access.store, record, access.linkedSource?.(record), await access.config?.());
+        const open = dryRun ? OpenedMeeting.of : OpenedMeeting.forChange;
+        const opened = open(access.store, record, access.linkedSource?.(record), await access.config?.());
         try {
             const byEar = active.some(({ entry, saved }) => entry.action.kind === "assign" && !saved?.length);
             const heard =
