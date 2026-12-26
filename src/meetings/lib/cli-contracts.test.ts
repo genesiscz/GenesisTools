@@ -6120,6 +6120,10 @@ test("queue prints the open speaker questions, and listen --queue refuses an age
         expect((await run("listen", meeting.id, "--queue")).said).toContain("--queue asks across meetings");
         expect((await run("listen", meeting.id, "--limit", "3")).said).toContain("go with --queue");
         expect((await run("listen")).said).toContain("listen --queue");
+        const terminal = spyOn(await import("@genesiscz/utils/cli"), "isInteractive").mockReturnValue(true);
+        const round = await run("listen", meeting.id);
+        terminal.mockRestore();
+        expect(round).toMatchObject({ code: 1, said: expect.stringContaining("cannot answer a listening round") });
         expect(store.read(meeting.id)).toEqual(before);
     } finally {
         for (const spy of [caller, result, printed, refused]) {

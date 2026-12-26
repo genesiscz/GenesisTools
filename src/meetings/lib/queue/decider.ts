@@ -45,22 +45,24 @@ export function deciderActor(decider: Pick<QuestionDecider, "authority">, caller
     return caller.kind === "agent" ? caller : { kind: "agent", harness: "unknown", session: null };
 }
 
-/** Why this caller cannot answer through the decider, or undefined. */
+/** Why this caller cannot answer through the decider, or undefined. `meeting`: a round of one meeting, not the queue. */
 export function deciderRefusal(
     decider: Pick<QuestionDecider, "authority">,
-    caller: DecisionActor
+    caller: DecisionActor,
+    meeting?: string
 ): AgentInstructions | undefined {
     if (decider.authority !== "person" || caller.kind !== "agent") {
         return undefined;
     }
 
-    const queue = suggestCommand(TOOL, { replaceCommand: ["listen", "--queue"] });
+    const round = suggestCommand(TOOL, { replaceCommand: ["listen", meeting ?? "--queue"] });
+    const read = meeting ? ["items", meeting, "--kind", "question"] : ["queue", "--json"];
     const answer = suggestCommand(TOOL, {
-        replaceCommand: ["listen", "<meeting>", "--item", "<Q12>", "--answer", "<answer>"],
+        replaceCommand: ["listen", meeting ?? "<meeting>", "--item", "<Q12>", "--answer", "<answer>"],
     });
     return {
         severity: "error",
         stop: true,
-        text: `Only a person can say what they heard, so an agent cannot answer the queue. Nothing was asked and nothing was saved. The user answers it in their own terminal: ${queue}\nRead the queue with: ${suggestCommand(TOOL, { replaceCommand: ["queue", "--json"] })}\nTo save an answer that the user gave you in chat: ${answer}`,
+        text: `Only a person can say what they heard, so an agent cannot answer ${meeting ? "a listening round" : "the queue"}. Nothing was asked and nothing was saved. The user answers it in their own terminal: ${round}\nRead the questions with: ${suggestCommand(TOOL, { replaceCommand: read })}\nTo save an answer that the user gave you in chat: ${answer}`,
     };
 }
