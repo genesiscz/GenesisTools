@@ -47,5 +47,7 @@ export const ownWordsMadeSchema = z.object({
     model: z.string(),
     /** Seconds of speech that the model read in this run; the rest was saved from an earlier one. */
     readSec: z.number(),
+    /** What a reader of the lines has to know, in sentences: sound that could not be read. */
+    notes: z.array(z.string()).optional(),
 });
 export type OwnWordsMade = z.infer<typeof ownWordsMadeSchema>;

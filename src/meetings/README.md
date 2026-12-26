@@ -1029,6 +1029,8 @@ tools meetings transcribe last
   was busy with other work (2026-12-22).
 - A run that stopped goes on where it was: the finished pieces are in `evidence/own-words.json`.
 - Lines with an answer, a name or a comment on them are never replaced by a new run.
+- A sound file that cannot be read costs only its own words. The transcript, `--json` (`notes`) and the job say which side
+  and which time are missing. When the file is back, `tools meetings transcribe` adds its words.
 - The two tracks are also saved as one file in `audio/` (`two-channels-*.ogg`), because the voice comparison reads that
   shape. `audioRetentionDays` removes it together with the tracks.
 

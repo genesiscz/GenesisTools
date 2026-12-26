@@ -300,7 +300,7 @@ export const meetingTranscribeMake = defineMethod({
     name: "meeting.transcribe",
     params: ownWordsParamsSchema,
     result: ownWordsMadeSchema,
-    resultName: "{ meeting, use, lines, model, readSec }",
+    resultName: "{ meeting, use, lines, model, readSec, notes? }",
     doc: "Write our own recorder's sound down with the local model: a recording without another source gets its transcript, and then the engine's job. It takes minutes. A run that stopped goes on where it was. Name a provider that is not local only when the user asked for it: the sound goes to a server and can cost money. Lines with answers on them are never replaced. CLI twin: meetings transcribe.",
     effect: "destructive",
     mcp: { openWorld: true },
@@ -363,8 +363,10 @@ const transcript = defineMethod({
         wordTimings: wordTimingMetadataSchema.optional(),
         /** Why each anonymous voice shows its name: the state, what the sound and the words say, and the lines. */
         voices: z.array(voiceReportSchema).optional(),
+        /** What the lines lack, in sentences: sound of our own recording that could not be read. */
+        notes: z.array(z.string()).optional(),
     }),
-    resultName: "{ meeting, entries: { id?, startSec?, speakerId?, speaker, text }[], voices? }",
+    resultName: "{ meeting, entries: { id?, startSec?, speakerId?, speaker, text }[], voices?, notes? }",
     doc: "The corrected transcript, as `transcript <meeting> --format json` prints it. voices says why each anonymous voice shows its name. A meeting without a transcript source: `no-transcript-source`.",
     effect: "read",
 });

@@ -155,6 +155,10 @@ async function transcribe(ref: string, opts: TranscribeOptions): Promise<void> {
                 out.result(made);
             } else {
                 ui.ok(madeText(made));
+
+                for (const note of made.notes ?? []) {
+                    ui.warn(note);
+                }
             }
         });
     } catch (error) {
@@ -172,6 +176,6 @@ export function registerTranscribeCommand(program: Command): void {
         .option("--language <code>", "what is spoken (cs, en, auto); default: the language of the meetings")
         .option("--dry-run", "print the model, the minutes and the price, and run nothing")
         .option("-y, --yes", "with a provider that costs money: send the sound without the question")
-        .option("--json", "print { meeting, use, lines, model, readSec }, or the plan with --dry-run, as JSON")
+        .option("--json", "print { meeting, use, lines, model, readSec, notes? }, or the plan with --dry-run, as JSON")
         .action(transcribe);
 }

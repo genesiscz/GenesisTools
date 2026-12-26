@@ -35,6 +35,7 @@ import { type MatchDraft, matchDraftSchema } from "./match-preview";
 import { type CaptureBlockersView, captureBlockersRead } from "./never-capture";
 import { OpenedMeeting } from "./opened-meeting";
 import { type MeetingsOverview, meetingsOverview } from "./overview";
+import { lineNotes } from "./own-recording/words";
 import type { ReviewRows } from "./review-row-schema";
 import { hasClockStep, readSoundClock, SOUND_CLOCK_FILE } from "./sound-clock";
 import { inRecordFolder, type LinkedSource, linkedSource, otherSources, sourceRefOf } from "./sources";
@@ -386,6 +387,8 @@ export async function correctedTranscriptRead(options: {
     markdown?: ReturnType<typeof transcriptMarkdown>;
     applied: CorrectedTranscript;
     config: MeetingsConfig;
+    /** What the lines lack, in sentences (`lineNotes`). */
+    notes: string[];
 }> {
     const { store, record, format, flags, linked } = options;
     const opened = options.opened ?? OpenedMeeting.of(store, record, linked);
@@ -401,6 +404,7 @@ export async function correctedTranscriptRead(options: {
         config.global.suggest.applyAbove = threshold;
     }
     const deciders = new DecisionJournal({ store }).nameDeciders(record);
+    const notes = lineNotes(store, record);
     const markdown =
         format === "md"
             ? transcriptMarkdown({
@@ -412,6 +416,7 @@ export async function correctedTranscriptRead(options: {
                   ...(flags.dictionary !== undefined ? { dictionary: flags.dictionary } : {}),
                   merges,
                   deciders,
+                  notes,
                   frontmatter: flags.frontmatter !== false,
                   timestamps: flags.timestamps === true,
                   playLinks: flags.playLinks === true,
@@ -420,7 +425,7 @@ export async function correctedTranscriptRead(options: {
     const applied =
         markdown?.applied ??
         correctTranscript({ ...flags, record, transcript: meeting.transcript, config, format, merges, deciders });
-    return { ...(markdown ? { markdown } : {}), applied, config };
+    return { ...(markdown ? { markdown } : {}), applied, config, notes };
 }
 
 /** `meetings transcript <id> --format json`: the corrected lines. */
