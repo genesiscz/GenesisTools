@@ -1,4 +1,5 @@
 import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { endWithOutcome } from "@genesiscz/utils/cli/failures/watch";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
@@ -316,7 +317,7 @@ export function registerBatteryCommand(program: Command): void {
             }
 
             if (!verdict.run) {
-                process.exitCode = HELD_EXIT_CODE;
+                endWithOutcome(HELD_EXIT_CODE);
             }
         });
 
