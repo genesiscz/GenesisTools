@@ -325,6 +325,110 @@ export function placeLines(
     return { transcript: inTimeOrder(placed), shifts: shifts.sort((a, b) => a.fromSec - b.fromSec) };
 }
 
+/** The segments that a new connection put off their clock, and by how much they moved. */
+export interface ReconnectShift {
+    fromSec: number;
+    toSec: number;
+    channel: Channel;
+    /** Seconds added to the first and to the last of them, on the recorder's own times. */
+    shiftSec: number;
+    toShiftSec: number;
+    segments: number;
+}
+
+/** The sound before a new connection is looked at for this long. */
+const BEFORE_RECONNECT_SEC = 180;
+/** So many segments must have their words elsewhere before any segment moves. */
+const MIN_PLACED = 3;
+
+/**
+ * Puts the segments just before a new connection back to when they were said. A recorder that loses sound stamps its
+ * segments too early, more so with each piece, and a new connection puts its clock right again. The last minute before
+ * it is off by an amount that no other segment shares, so the energy of the channels cannot find it. The final text can:
+ * the words of these segments stand in it at the right time.
+ *
+ * `segments` are on the recorder's own times and `placed` the same ones as far as the energy moved them, in the same
+ * order. Only the last segments of a connection move, from the first one whose words stand later, and only when at least
+ * three of them have their words in the text, later and later. Without that the answer is `placed` itself.
+ */
+export function placeBeforeReconnects<
+    T extends Pick<EvidenceSegment, "startSec" | "endSec" | "channel" | "text" | "connection">,
+>(
+    segments: readonly T[],
+    placed: readonly T[],
+    lines: readonly Pick<TranscriptEntry, "startSec" | "text">[]
+): { segments: readonly T[]; shifts: ReconnectShift[] } {
+    const moved = [...placed];
+    const shifts: ReconnectShift[] = [];
+    let clock: WordClock | undefined;
+
+    for (const channel of ["mic", "system"] as const) {
+        const own = segments.flatMap((segment, index) => (segment.channel === channel ? [{ segment, index }] : []));
+
+        for (const [at, { segment, index }] of own.entries()) {
+            const before = own[at - 1];
+
+            if (!before || (segment.connection ?? 0) <= (before.segment.connection ?? 0)) {
+                continue;
+            }
+
+            clock ??= new WordClock(
+                lines.flatMap(({ text, startSec }) => (startSec === undefined ? [] : [{ text, startSec }]))
+            );
+            // The new connection is on the right clock, and what was said before it ended before it.
+            const limitSec = placed[index]!.startSec;
+            const last = own
+                .slice(0, at)
+                .filter((one) => one.segment.startSec >= before.segment.startSec - BEFORE_RECONNECT_SEC)
+                .map((one) => ({ ...one, shiftSec: shiftOf(clock!, one.segment, limitSec) }));
+            const isLate = (one: (typeof last)[number]) =>
+                one.shiftSec !== undefined &&
+                one.segment.startSec + one.shiftSec - placed[one.index]!.startSec > SAME_SEC;
+            const standing = last.findLastIndex((one) => one.shiftSec !== undefined && !isLate(one));
+            const run = last.slice(last.findIndex((one, i) => i > standing && isLate(one)));
+            const found = run.flatMap(({ shiftSec }) => shiftSec ?? []);
+            const grows = found.every((shiftSec, i) => i === 0 || shiftSec >= found[i - 1]! - SAME_SEC);
+
+            if (!last.some((one, i) => i > standing && isLate(one)) || found.length < MIN_PLACED || !grows) {
+                continue;
+            }
+
+            let shiftSec = found[0]!;
+
+            for (const one of run) {
+                shiftSec = Math.max(shiftSec, one.shiftSec ?? shiftSec);
+                const { startSec, endSec } = one.segment;
+                moved[one.index] = { ...placed[one.index]!, startSec: startSec + shiftSec, endSec: endSec + shiftSec };
+            }
+
+            shifts.push({
+                fromSec: run[0]!.segment.startSec,
+                toSec: run.at(-1)!.segment.startSec,
+                channel,
+                shiftSec: Math.round(found[0]!),
+                toShiftSec: Math.round(shiftSec),
+                segments: run.length,
+            });
+        }
+    }
+
+    return shifts.length ? { segments: moved, shifts } : { segments: placed, shifts };
+}
+
+/** How much later than its own time the words of a segment stand in the final text, when they stand in one place. */
+function shiftOf(clock: WordClock, segment: Pick<EvidenceSegment, "startSec" | "text">, limitSec: number) {
+    const words = spokenWords(segment.text ?? "");
+
+    if (words.length < MIN_WORDS) {
+        return undefined;
+    }
+
+    const places = clock
+        .places(words, segment.startSec)
+        .filter(({ offsetSec }) => offsetSec > -SAME_SEC && segment.startSec + offsetSec < limitSec);
+    return places.length === 1 ? places[0]!.offsetSec : undefined;
+}
+
 /** The stretch in which a line was said, when its words fit there better than at its own time. */
 function placeOf(options: {
     words: readonly string[];

@@ -489,10 +489,17 @@ export class OpenedMeeting {
                 })
             );
             return evidence?.audioPath && evidence.segments.length
-                ? alignedEvidence(this.store, this.current, evidence, await this.calibrationOptions())
+                ? alignedEvidence(this.store, this.current, evidence, await this.calibrationOptions(), {
+                      lines: await this.linesForReconnects(evidence),
+                  })
                 : evidence;
         });
         return this.ownerEvidenceOnce;
+    }
+
+    /** The source's lines, read only for a recording whose recorder connected to its recognizer again. */
+    private async linesForReconnects(evidence: MeetingEvidence): Promise<SourceMeeting["transcript"]> {
+        return evidence.segments.some(({ connection }) => connection) ? (await this.meeting()).transcript : [];
     }
 
     async calibrationOptions(): Promise<ChannelCalibrationOptions> {
@@ -775,7 +782,8 @@ export class OpenedMeeting {
             return;
         }
         const options = await this.calibrationOptions();
-        const aligned = alignedEvidence(this.store, this.current, evidence, options, measured);
+        const lines = await this.linesForReconnects(evidence);
+        const aligned = alignedEvidence(this.store, this.current, evidence, options, { measured, lines });
         const combined = await this.combined(aligned);
         const energy = await energyMicShareFor(this.store, this.current, combined, options, measured);
         signal?.throwIfAborted();
