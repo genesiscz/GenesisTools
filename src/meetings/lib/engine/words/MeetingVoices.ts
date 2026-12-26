@@ -147,16 +147,14 @@ export async function nameMeetingVoices(options: {
     const written = peopleWith();
     const { voices: answered, same = sameName } = options.answered ?? {};
     const refused = refusedFor(answered, same);
-    const heardFrom = (names: readonly GroupName[]) =>
-        withAnsweredVoices(names, answered, { same, ownRule: (voice) => options.microphone?.has(voice) ?? false });
     const call = nameGroupsByCall({
         groups: options.groups,
         lines: options.measured,
         selfName: options.selfName,
         personName,
     }).filter(({ group, person }) => person !== undefined && !excluded(person) && !refused(group, person));
-    const heard = heardFrom(withCallNames(options.sound, call));
-    const { compared, names: saved } = namesByLibrary({
+    const heard = withCallNames(options.sound, call);
+    const library = namesByLibrary({
         project: record.project,
         people: written,
         groups: options.groups,
@@ -166,10 +164,13 @@ export async function nameMeetingVoices(options: {
         excluded,
         personName,
     });
-    const matched = joinSound(
-        heard,
-        saved.filter(({ group, person }) => !refused(group, person))
-    );
+    const saved = library.names.filter(({ group, person }) => !refused(group, person));
+    // The answers come after every comparison: an answered voice is compared too, so an answer that agrees with a saved
+    // voice keeps the higher of the two percentages.
+    const matched = withAnsweredVoices(joinSound(heard, saved), answered, {
+        same,
+        ownRule: (voice) => options.microphone?.has(voice) ?? false,
+    });
     const labelPerson = transcriptPerson({
         labels: record.speakers.labels,
         selfName: options.selfName,
@@ -259,7 +260,7 @@ export async function nameMeetingVoices(options: {
             : []
     );
     const search: VoiceSearch = {
-        ...(compared ? { saved: compared } : {}),
+        ...(library.compared ? { saved: library.compared } : {}),
         people: new Set(shown.filter((person) => person !== undefined)).size,
         numbers: shown.filter((person) => person === undefined).length,
     };

@@ -569,6 +569,8 @@ function keepPlayedLines(
         voice?: string;
         /** Whom the voice is not, when the question asks about a voice and the answer takes nobody that it offered. */
         nobodyOf?: readonly string[];
+        /** A person's name as the meeting shows it: a guess can hold a name from before a rename or a merge. */
+        nameOf: (name: string) => string;
     }
 ): void {
     const { longestClipSec } = options;
@@ -604,6 +606,7 @@ function keepPlayedLines(
         now: options.now,
         ...(options.voice ? { voice: options.voice } : {}),
         ...(options.nobodyOf ? { nobodyOf: options.nobodyOf } : {}),
+        nameOf: options.nameOf,
         guessOf: (range) => range,
     });
 }
@@ -626,13 +629,16 @@ export function cutToPlayed(options: {
     voice?: string;
     /** Whom the voice is not, when the answer about it takes nobody that the question offered. */
     nobodyOf?: readonly string[];
+    nameOf?: (name: string) => string;
     guessOf: (range: RangeItem) => RangeItem | undefined;
 }): void {
-    const { record, question, lines, voice, nobodyOf } = options;
+    const { record, question, lines, voice, nobodyOf, nameOf = (name: string) => name } = options;
+    const isPerson = (range: RangeItem, name: string) =>
+        range.speaker !== undefined && sameName(nameOf(range.speaker), nameOf(name));
     const asOpen = (range: RangeItem): RangeItem => {
         range.evidence = { ...range.evidence, notPlayedBy: question.id };
 
-        if (range.status === "suggested" && nobodyOf?.some((name) => range.speaker && sameName(name, range.speaker))) {
+        if (range.status === "suggested" && nobodyOf?.some((name) => isPerson(range, name))) {
             // Nobody heard this line, so it is not refused: it only loses the guess. The next run gives it a number.
             delete range.speaker;
             delete range.confidence;
@@ -644,7 +650,7 @@ export function cutToPlayed(options: {
         if (voice && range.status === "suggested") {
             const lent = answeredShare(options.heard, options.heard);
             // An answer that agrees with the guess never makes it less certain.
-            const agrees = range.speaker !== undefined && sameName(range.speaker, voice);
+            const agrees = isPerson(range, voice);
             const confidence = agrees ? Math.max(lent, range.confidence ?? 0) : lent;
             const scores = speakerScoresOf(range);
             if (!agrees) {
@@ -960,6 +966,7 @@ export function answerQuestion(
             now: options.now,
             ...(oneVoice ? { voice: answer } : {}),
             ...(none && wholeVoice ? { nobodyOf: question.choices } : {}),
+            nameOf,
         });
     }
 

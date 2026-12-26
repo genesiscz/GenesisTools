@@ -13,6 +13,7 @@ import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { OpenedMeeting } from "../../opened-meeting";
 import { answerQuestion } from "../../question-answers";
 import type { QuestionItem } from "../../questions";
@@ -26,7 +27,7 @@ import { applySuggestionChanges, type SuggestInputs } from "../../suggest";
 import { correctTranscript } from "../../transcript-corrections";
 import type { VoiceGroups } from "../../voice-names";
 import { OWNER_VOICE_CONFIDENCE } from "../evidence/SharedMicrophone";
-import { answeredVoices } from "../identity/AnsweredVoices";
+import { type AnsweredVoice, answeredVoices } from "../identity/AnsweredVoices";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import { type GroupName, groupBand } from "../identity/GroupNaming";
 import { CHANNEL_CONFIDENCE, type LentVoice } from "../identity/MainVoice";
@@ -888,6 +889,7 @@ describe("saved voices without a project", () => {
             view?: VoiceLibrarySnapshot;
             measured?: LineEvidence[];
             witnesses?: Parameters<typeof nameMeetingVoices>[0]["witnesses"];
+            answered?: AnsweredVoice;
         } = {}
     ) => {
         const { names, search, taught } = await nameMeetingVoices({
@@ -927,6 +929,7 @@ describe("saved voices without a project", () => {
             selfName: OWNER,
             library: () => options.view ?? library,
             witnesses: options.witnesses,
+            ...(options.answered ? { answered: { voices: new Map([["C1", options.answered]]), same: sameName } } : {}),
         });
         const people: Record<string, string | undefined> = Object.fromEntries(
             [...names.voices].map(([id, { name: one }]) => [id, one.person])
@@ -941,6 +944,19 @@ describe("saved voices without a project", () => {
         expect([...names.people].sort()).toEqual([ALICE, OWNER].sort());
         // The people paired with a project do not hide a voice of somebody else.
         expect((await heard({ project: "shop" })).people.C1).toBe(ALICE);
+    });
+
+    test("an answer that agrees with a saved voice keeps its percentage, and one that disagrees keeps its own", async () => {
+        const c1 = async (answered?: AnsweredVoice) => (await heard({}, { answered })).names.voices.get("C1")!.name;
+        const { confidence } = await c1();
+        expect(confidence).toBeGreaterThan(0.8);
+        const answer = { confidence: 0.67, whole: true, refused: [] };
+        expect(await c1({ ...answer, person: ALICE })).toMatchObject({ person: ALICE, confidence });
+        expect(await c1({ ...answer, person: TOMAS, refused: [ALICE] })).toMatchObject({
+            person: TOMAS,
+            confidence: 0.67,
+        });
+        expect((await c1({ ...answer, refused: [ALICE] })).person).toBeUndefined();
     });
 
     test("another voice at a microphone without seats takes the name of its saved voice, or the source's name", async () => {

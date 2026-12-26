@@ -7983,6 +7983,27 @@ describe("an answer names the lines that its clip plays", () => {
         expect(read().items.find((item) => item.id === "i2")).toEqual(before.items.find((item) => item.id === "i2"));
     });
 
+    test("an answer that agrees with a guess under the person's older name does not lower it", async () => {
+        const { answerQuestion } = await import("./question-answers");
+        const { read } = await long({
+            evidence: { reason: "voice-names", witnesses: { state: "voice-only", people: "voices" } },
+        });
+        const record = read();
+        for (const item of record.items) {
+            if (item.kind === "speaker-range") {
+                item.confidence = 0.96;
+            }
+        }
+        answerQuestion(record, "i3", {
+            answer: "Rob Novak",
+            transcript: voice,
+            now,
+            name: (name) => (name === "Bob Example" ? "Rob Novak" : name),
+        });
+        const guesses = record.items.filter((item) => item.kind === "speaker-range" && item.status === "suggested");
+        expect(guesses.map((item) => item.confidence)).toEqual([0.96, 0.96, 0.96]);
+    });
+
     test("none of these refuses only what was played, and a longer clip names more", async () => {
         const refused = await long();
         await refused.answer("none of these");

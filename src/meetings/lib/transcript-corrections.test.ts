@@ -1662,6 +1662,23 @@ describe("one speaker per line in every view", () => {
         const label = range("i2", 40, { label: "Petr Novák", ...decided("reject", "cli") });
         expect(names([label], false).slice(3)).toEqual(["Speaker 2", "[nejasné: not Petr Novák]", "Petr Novák"]);
 
+        // The refusal holds under the person's present name too.
+        const merge: PeopleMerge = {
+            token: "m1",
+            people: [{ name: "Petr Novák" }, { name: "Petr New" }],
+            name: "Petr New",
+            at,
+        };
+        const merged = correctTranscript({
+            record: meetingRecordSchema.parse({ ...base, items: [refused, range("i3", 10, { speaker: "Petr New" })] }),
+            transcript: lines,
+            config,
+            format: "json",
+            withSuggested: true,
+            merges: [merge],
+        });
+        expect(merged.entries[1]!.speaker).toBe("Speaker 5");
+
         // An agent that takes back its own finding, and a question that was cut into parts, say nothing of the person.
         for (const [action, kind] of [
             ["reject", "agent"],
