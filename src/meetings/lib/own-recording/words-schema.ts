@@ -23,6 +23,8 @@ export const ownWordsPlanSchema = z.object({
     /** The sound goes to a server, and the run can cost money. */
     remote: z.boolean(),
     language: z.string(),
+    /** Nobody set a language: the sound can show another one than `language`. */
+    languageFromSound: z.boolean().optional(),
     /** Seconds of sound for the model: the speech, or all of the tracks while the speech is not measured. */
     seconds: z.number(),
     speechMeasured: z.boolean(),
@@ -47,7 +49,7 @@ export const ownWordsMadeSchema = z.object({
     model: z.string(),
     /** Seconds of speech that the model read in this run; the rest was saved from an earlier one. */
     readSec: z.number(),
-    /** What a reader of the lines has to know, in sentences: sound that could not be read. */
+    /** What a reader of the lines has to know, in sentences: sound that could not be read, and a language that the sound showed. */
     notes: z.array(z.string()).optional(),
 });
 export type OwnWordsMade = z.infer<typeof ownWordsMadeSchema>;

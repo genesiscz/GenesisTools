@@ -7,7 +7,7 @@ import { measureOwnChannels } from "./channels";
 import { saveMarksCheck } from "./marks-check-read";
 import { recorderTracksOf } from "./recorder-tracks";
 import { wantsOwnWords } from "./setting";
-import { type MadeOwnWords, notesOf, transcribeOwnRecording } from "./words";
+import { type MadeOwnWords, transcribeOwnRecording } from "./words";
 
 const { log } = logger.scoped("meetings-own-recording");
 
@@ -51,7 +51,7 @@ async function prepared(options: PrepareOptions): Promise<OwnRecordingDone> {
 
     if (wantsOwnWords(store, record, config)) {
         const made = await (options.transcribe ?? transcribeOwnRecording)({ opened, signal, onProgress });
-        return { lines: made.use !== "nothing", notes: [madeNote(made), ...notesOf(made)] };
+        return { lines: made.use !== "nothing", notes: [madeNote(made), ...made.notes] };
     }
 
     if (!sourceRefOf(record)) {

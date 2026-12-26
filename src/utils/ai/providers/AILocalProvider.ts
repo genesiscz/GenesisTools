@@ -2,7 +2,12 @@ import { toFloat32Audio } from "@genesiscz/utils/audio/converter";
 import { logger } from "@genesiscz/utils/logger";
 import { importStorePackage } from "@genesiscz/utils/package-store";
 import { Stopwatch } from "@genesiscz/utils/Stopwatch";
-import { createLanguageDetector, type LanguageDetector } from "../LanguageDetector";
+import {
+    createLanguageDetector,
+    type LanguageDetector,
+    type LanguageShare,
+    whisperLanguageShares,
+} from "../LanguageDetector";
 import { type PipelineInstance, TransformersJsRuntime } from "../local/runtimes/transformers-js";
 import { getDefaultModel } from "../ModelManager";
 import type {
@@ -212,6 +217,15 @@ export class AILocalProvider
         }));
 
         return { text: result.text, language, duration: durationSec, segments };
+    }
+
+    /**
+     * What the speech model itself hears as the language of a sound of 16 kHz (its first 30 seconds), the likeliest
+     * first. Empty when the model knows one language only.
+     */
+    async languages(audio: Float32Array, model: string): Promise<LanguageShare[]> {
+        const { model: whisper, processor } = await this.getPipeline("automatic-speech-recognition", model);
+        return whisper && processor ? whisperLanguageShares({ model: whisper, processor }, audio) : [];
     }
 
     async translate(text: string, options: TranslateOptions): Promise<TranslationResult> {

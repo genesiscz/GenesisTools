@@ -4,6 +4,7 @@ import { aiConfigCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { logger } from "@genesiscz/utils/logger";
 import { importStorePackage, isStorePackageInstalled } from "@genesiscz/utils/package-store";
 import { ensureHuggingFaceTransformers } from "../../../ensure-hf";
+import type { LoadedWhisper } from "../../../LanguageDetector";
 import { suppressConsoleWarnings } from "../../../suppress-warnings";
 import type { HfDownloadProgress, OnProgress } from "../../../types";
 import { resolveDevice, resolveSpeechDevice } from "../../device";
@@ -15,6 +16,9 @@ export type PipelineInstance = {
     (input: unknown, options?: Record<string, unknown>): Promise<unknown>;
     dispose(): Promise<void>;
     tokenizer: unknown;
+    /** Of a speech pipeline: what `whisperLanguageShares` reads. */
+    model?: LoadedWhisper["model"];
+    processor?: LoadedWhisper["processor"];
 };
 
 /** The `pipeline()` call itself, injectable so the failure paths are testable without ONNX. */

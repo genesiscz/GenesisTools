@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { MeetingEvidence } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
@@ -20,6 +20,7 @@ import { measureOwnChannels, readOwnChannels } from "./channels";
 import { ECHO_CELL_SEC, ECHO_RATE, echoShares } from "./echo-path";
 import { withoutEcho } from "./echo-words";
 import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "./files";
+import { inLanguages, type LanguageShares, languageOfStretch, languagesOfSides } from "./language";
 import { FrameModelListener, type Listener, SPEECH_RATE, type Stretch } from "./listen";
 import { appendCallReading } from "./readings";
 import { ownRecordingSource } from "./source";
@@ -368,6 +369,7 @@ function toneWriter(options: { failsAt?: number } = {}) {
                     return [{ text: hz > 400 ? "call" : "room", fromSec: index / 10, toSec: end / 10 }];
                 });
             },
+            languages: async () => ({}),
             close: () => {
                 seen.closed += 1;
             },
@@ -482,24 +484,83 @@ describe("an echo that only the words show", () => {
 
 test("a speech model that reads nothing is stopped, also while its first clip still waits to be written", async () => {
     const writer = openModelWriter(
-        { provider: "none", model: "none", language: "auto" },
+        { provider: "none", model: "none" },
         { command: [process.execPath, "-e", "setInterval(() => {}, 1000)"], firstClipMs: 500 }
     );
 
     try {
-        await expect(writer.write(new Float32Array(60 * 16_000))).rejects.toThrow("stopped");
+        await expect(writer.write(new Float32Array(60 * 16_000), "auto")).rejects.toThrow("stopped");
     } finally {
         writer.close();
     }
 });
 
+describe("the language of a recording", () => {
+    const clips = (side: "mic" | "system", ...shares: LanguageShares[]) => shares.map((one) => ({ side, shares: one }));
+    const cs = { cs: 0.97, en: 0.02 };
+    const en = { en: 0.96, cs: 0.02 };
+    const sk = { sk: 0.98, cs: 0.01 };
+
+    test("one stretch that sounds English or Slovak changes nothing in a Czech recording", () => {
+        // Shares as measured on real Czech recordings.
+        const mic = clips("mic", { en: 0.91, cs: 0.05 }, { en: 0.49, cs: 0.46 }, { cs: 0.65, en: 0.32 }, cs, cs, cs);
+        const call = clips("system", { cs: 0.82, pl: 0.1 }, cs, cs, { sk: 0.85, cs: 0.13 }, cs, cs);
+        expect(languagesOfSides([...mic, ...call], "cs")).toEqual({ mic: ["cs"], system: ["cs"] });
+        expect(languagesOfSides([], "cs")).toEqual({ mic: ["cs"], system: ["cs"] });
+    });
+
+    test("each side has its own language, and one without enough speech takes that of the recording", () => {
+        const sides = [...clips("mic", cs, cs, cs), ...clips("system", sk, sk, sk, sk, sk, sk)];
+        expect(languagesOfSides(sides, "cs")).toEqual({ mic: ["cs"], system: ["sk"] });
+        expect(languagesOfSides(clips("system", en, en), "cs")).toEqual({ mic: ["en"], system: ["en"] });
+        expect(languagesOfSides(clips("system", en), "cs").system).toEqual(["en"]);
+        expect(languagesOfSides(clips("system", { en: 0.6, cs: 0.4 }), "cs").system).toEqual(["cs"]);
+    });
+
+    test("a side that mixes languages gives each stretch its own, and a short one that of its neighbour", async () => {
+        const { mic } = languagesOfSides(clips("mic", cs, en, cs, en, en, cs), "cs");
+        expect(mic.toSorted()).toEqual(["cs", "en"]);
+        expect(languageOfStretch(en, mic, "cs")).toBe("en");
+        // One stretch that sounds most like the usual language is enough to look at each one.
+        const shared = clips("mic", { cs: 0.71, sk: 0.27 }, sk, sk, sk, sk, sk);
+        expect(languagesOfSides(shared, "cs").mic).toEqual(["sk", "cs"]);
+        // Not clear enough: the usual one.
+        expect(languageOfStretch({ en: 0.56, cs: 0.42 }, mic, "cs")).toBe("cs");
+        expect(languageOfStretch({ en: 0.5, sk: 0.4 }, ["en", "sk"], "cs")).toBe("en");
+
+        const channel = "mic" as const;
+        const segments = [
+            { startSec: 0, endSec: 8, channel },
+            { startSec: 9, endSec: 10, channel },
+            { startSec: 30, endSec: 31, channel },
+            { startSec: 32, endSec: 40, channel },
+            { startSec: 41, endSec: 48, channel },
+        ];
+        const heard: number[] = [];
+        const runs = await inLanguages({
+            segments,
+            languages: mic,
+            usual: "cs",
+            hear: async ({ startSec }) => {
+                heard.push(startSec);
+                return startSec < 30 ? cs : en;
+            },
+        });
+        expect(heard).toEqual([0, 32, 41]);
+        expect(runs).toEqual([
+            { language: "cs", segments: segments.slice(0, 2) },
+            { language: "en", segments: segments.slice(2) },
+        ]);
+    });
+});
+
 let stores = 0;
 
 test("a speech model that cannot start says why, also when it is gone before it read the clip", async () => {
-    const writer = openModelWriter({ provider: "no-such-provider", model: "none", language: "auto" });
+    const writer = openModelWriter({ provider: "no-such-provider", model: "none" });
 
     try {
-        await expect(writer.write(new Float32Array(60 * 16_000))).rejects.toThrow(/no-such-provider/);
+        await expect(writer.write(new Float32Array(60 * 16_000), "auto")).rejects.toThrow(/no-such-provider/);
     } finally {
         writer.close();
     }
@@ -658,7 +719,7 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
         const { transcript } = await transcribeOwnRecording({
             opened: opened(),
             listener: new ToneListener(),
-            openWriter: () => ({ write, close: () => undefined }),
+            openWriter: () => ({ write, languages: async () => ({}), close: () => undefined }),
         });
         expect(transcript.map(({ speaker }) => speaker)).toEqual(["Speaker 2"]);
     });
@@ -677,6 +738,7 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
             listener: new ToneListener(),
             openWriter: () => ({
                 write: async (samples) => [{ text, fromSec: 0, toSec: samples.length / SPEECH_RATE }],
+                languages: async () => ({}),
                 close: () => undefined,
             }),
         });
@@ -847,6 +909,70 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
         expect(new UnreadFiles().add("mic.wav", new Error("Audio window decode stopped by SIGKILL"))).toBe(false);
     });
 
+    test("without a saved language the sound of several stretches chooses it, and a set one always wins", async () => {
+        const long = () =>
+            tones(
+                100,
+                [0, 30, 60].map((at) => [at + 1, at + 21, ROOM_HZ, 0.3] as const)
+            );
+        const { store, id, folder, opened } = await recorded({ mic: long() });
+        const written: string[] = [];
+        const asked: number[] = [];
+        const heard = (shares: LanguageShares): OpenSpeechWriter => {
+            return () => ({
+                write: async (_samples, language) => {
+                    written.push(language);
+                    return [{ text: "Some words.", fromSec: 0, toSec: 3 }];
+                },
+                languages: async (samples) => {
+                    asked.push(samples.length);
+                    return shares;
+                },
+                close: () => undefined,
+            });
+        };
+        const run = (openWriter: OpenSpeechWriter, language?: string) =>
+            transcribeOwnRecording({
+                opened: opened(),
+                listener: new ToneListener(),
+                openWriter,
+                ...(language ? { language } : {}),
+            });
+        const { notes } = await run(heard({ en: 0.98, cs: 0.01 }));
+        expect(written).toEqual(["en", "en", "en"]);
+        expect(asked).toHaveLength(3);
+        expect(notes).toEqual([expect.stringContaining("sounds like English")]);
+        expect(notes[0]).toContain(`meetings transcribe ${id} --language cs`);
+        expect(SafeJSON.parse(readFileSync(join(folder, OWN_TRANSCRIPT_FILE), "utf8"))).toMatchObject({
+            language: "en",
+        });
+        expect(await planOwnWords({ opened: opened() })).toMatchObject({ language: "cs", languageFromSound: true });
+
+        // What was heard is saved, so a run that goes on keeps its language.
+        await run(heard({ cs: 1 }));
+        expect({ written: written.length, asked: asked.length }).toEqual({ written: 3, asked: 3 });
+
+        await run(heard({ en: 1 }), "de");
+        const saved = new MeetingsConfigStore();
+        await saved.update((raw) => {
+            raw.global = { language: "cs" };
+        });
+
+        try {
+            const set = await run(heard({ en: 1 }));
+            expect(set.notes).toEqual([]);
+            expect(written.slice(3)).toEqual(["de", "de", "de", "cs", "cs", "cs"]);
+            expect(asked).toHaveLength(3);
+            expect((await planOwnWords({ opened: opened() })).languageFromSound).toBeUndefined();
+        } finally {
+            await saved.update((raw) => {
+                delete raw.global;
+            });
+        }
+
+        expect(store.read(id)?.sources.recorder).toEqual({ meetingId: id });
+    });
+
     test("a run that stopped goes on with the clips that are left, and changes nothing before its end", async () => {
         const { store, id, folder, opened, run } = await recorded({ mic: mic(), call: call() });
         const before = readFileSync(store.path(id), "utf8");
@@ -871,6 +997,7 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
             language: "en",
             openWriter: () => ({
                 write: async () => [{ text: "Other words.", fromSec: 0, toSec: 1 }],
+                languages: async () => ({}),
                 close: () => undefined,
             }),
         });
@@ -903,7 +1030,15 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
                 ...(segments ? { linked: { ...all.other, source: { ...all.other.source, evidence } } } : {}),
                 transcribe: async () => {
                     asked.push("words");
-                    return { transcript: [], model: "fake", madeAt: START, use: "nothing", readSec: 0, unread: [] };
+                    return {
+                        transcript: [],
+                        model: "fake",
+                        madeAt: START,
+                        use: "nothing",
+                        readSec: 0,
+                        unread: [],
+                        notes: [],
+                    };
                 },
                 measure: async ({ tracks }) => {
                     asked.push(`channels of ${tracks.length}`);
