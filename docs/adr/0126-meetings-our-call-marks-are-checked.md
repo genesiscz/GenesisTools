@@ -58,3 +58,13 @@ the sound does not prove each mark. Only a second source compares the names.
 - A class name that holds a word of a message, and no word of code, is masked. A mark with such a name is found by its
   place in the tree and not by its name.
 - A process without a bundle id is taken for a command line tool, so a call in a terminal program reads as `no-call`.
+
+## The time between two calls is not a gap (added 2026-12-26 05:59)
+
+The reader writes no row while it looks for a call. So a break between two calls in one recording looked the same as a
+call that nobody read, and the check said that the window was read for a part of the time only.
+
+The run of the reader now keeps the stretches of looks at which no app that can hold a call used a microphone
+(`noCall` in `call-window-runs.json`). The check leaves those seconds out, unless the Mac played speech in them: an
+app can give the microphone back while a call still runs. A run from before has no such list, and its time without a row
+stays not read.

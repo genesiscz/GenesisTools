@@ -8,7 +8,7 @@ import type { AudioLevelBlock } from "@genesiscz/utils/screen-recorder/audio-lev
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
 import { placedNodes } from "../platforms/call-nodes";
-import type { AudioInput, CallWindowPort, WindowTree } from "./call-window";
+import { type AudioInput, type CallWindowPort, canHoldCall, type WindowTree } from "./call-window";
 import { TreeMask } from "./tree-mask";
 
 const { log } = logger.scoped("meetings-call-shape");
@@ -99,6 +99,11 @@ const runSchema = z.object({
             looks: z.number(),
         })
     ),
+    /**
+     * From the first to the last of the looks in a row at which no app that can hold a call used a microphone, in Unix
+     * seconds: no call ran. Absent in a run from before 2026-12-26, which says nothing about it.
+     */
+    noCall: z.array(z.tuple([z.number(), z.number()])).optional(),
     /** One character for each second from `fromSec` (Unix time): 0 to 9 loud blocks, or - when nothing was measured. */
     sound: z.object({ fromSec: z.number(), call: z.string(), mic: z.string() }).optional(),
 });
@@ -204,6 +209,8 @@ export class CallShapeKeeper {
     private readonly lastOf = new Map<Moment, number>();
     private readonly microphone = new Map<string, CallRun["microphone"][number]>();
     private readonly failures: CallRun["failures"] = {};
+    private readonly noCall: Array<[from: number, to: number]> = [];
+    private lastLookAt?: number;
     private readonly startedAt: string;
     private reader?: CallRun["reader"];
     private platform?: MeetingPlatformId;
@@ -234,8 +241,9 @@ export class CallShapeKeeper {
     }
 
     /** A look that found no call: the apps that use a microphone say why, when one of them holds a call after all. */
-    noteLook(inputs: readonly AudioInput[]): void {
+    noteLook(inputs: readonly AudioInput[], at: number): void {
         this.looks += 1;
+        this.noteNoCall(inputs, at);
 
         for (const [key, one] of new Map(inputs.map((input) => [input.appBundleId ?? input.app ?? "", input]))) {
             const { app, bundleId, appBundleId } = one;
@@ -249,13 +257,35 @@ export class CallShapeKeeper {
         }
     }
 
+    /** Only looks in a row make a stretch: a read, a pause or a failed look between two of them can hide a call. */
+    private noteNoCall(inputs: readonly AudioInput[], at: number): void {
+        const isFree = !inputs.some(canHoldCall);
+        const open = this.lastLookAt !== undefined && at - this.lastLookAt <= 2 * this.options.lookEveryMs;
+        this.lastLookAt = isFree ? at : undefined;
+
+        if (!isFree) {
+            return;
+        }
+
+        const second = Math.floor(at / 1000);
+        const last = this.noCall.at(-1);
+
+        if (open && last) {
+            last[1] = second;
+        } else {
+            this.noCall.push([second, second]);
+        }
+    }
+
     noteFailure(code: string, text: string): void {
+        this.lastLookAt = undefined;
         this.failures[code] = { times: (this.failures[code]?.times ?? 0) + 1, text: text.slice(0, 300) };
     }
 
     /** One reading of the call's app. `facts` null: no window of it shows a call. */
     noteRead(input: { at: number; platform: MeetingPlatformId; facts: CallFacts | null; tree: WindowTree }): void {
         const { at, platform, facts, tree } = input;
+        this.lastLookAt = undefined;
         const isHeard = this.loudBlocks >= LOUD_BLOCKS;
         const loudMs = this.loudBlocks * LEVEL_BLOCK_MS;
         this.loudBlocks = 0;
@@ -377,6 +407,7 @@ export class CallShapeKeeper {
             lookEveryMs: this.options.lookEveryMs,
             failures: this.failures,
             microphone: [...this.microphone.values()],
+            noCall: this.noCall,
             ...(sound ? { sound } : {}),
         };
         this.write(CALL_RUNS_FILE, `${SafeJSON.stringify({ version: 1, runs: [...this.earlier.runs, run] })}\n`);

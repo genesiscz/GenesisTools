@@ -185,7 +185,7 @@ export class CallWindowReader {
             this.call = await firstCall(this.port, callApps(inputs));
 
             if (!this.call) {
-                this.kept.noteLook(inputs);
+                this.kept.noteLook(inputs, at);
                 this.failures = 0;
                 this.nextAt = at + SEARCH_MS;
                 return undefined;

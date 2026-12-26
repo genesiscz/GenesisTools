@@ -2,7 +2,7 @@ import type { CallReading } from "@genesiscz/utils/meetings/call-reading";
 import type { MeetingPlatformId } from "@genesiscz/utils/meetings/platform";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { CallRun } from "./call-shape";
-import { platformsOfApp } from "./call-window";
+import { canHoldCall, platformsOfApp } from "./call-window";
 import type { ComparedMarks, FailedRead, MarksCheck, MarksNumbers, MarksProblem } from "./marks-check-schema";
 import { SELF_TILE } from "./people";
 import { LONE_ROW_MS, LONGEST_GAP_MS, personNames } from "./readings";
@@ -64,22 +64,6 @@ const LIMITS = {
     sameMuteShare: 0.9,
 } as const;
 
-/**
- * Apps that listen and hold no call: dictation, note takers and recorders. A name that is missing here gives an
- * `unread` that names the app, so the error is seen; the other way round a call would be lost in silence.
- */
-const NO_CALL_APPS: ReadonlySet<string> = new Set([
-    "com.electron.wispr-flow",
-    "com.genesiscz.genesistools",
-    "com.apple.CoreSpeech",
-    "com.apple.VoiceMemos",
-    "com.apple.QuickTimePlayerX",
-    "com.apple.systempreferences",
-    "com.apple.Siri",
-    "com.superduper.superwhisper",
-    "com.obsproject.obs-studio",
-    "pl.maketheweb.cleanshotx",
-]);
 /** An app that uses the microphone for less than this is a test sound or a voice message. */
 const MIN_CALL_MS = 60_000;
 
@@ -126,18 +110,23 @@ export function markedSeconds(readings: readonly CallReading[]): Map<number, Mar
 
 /**
  * The marks with each recorded second between the first and the last of them that has no row: the reader writes none
- * while it looks for a call, and that time was not read. A pause has no sound, so it adds nothing.
+ * while it looks for a call, and that time was not read. A pause of the recording has no sound, so it adds nothing, and
+ * neither does the time between two calls in which no app that can hold a call used a microphone (`CallRun.noCall`).
  */
 function withUnreadSeconds(
     marks: Map<number, MarkedSecond>,
-    sound: MarksCheckInput["sound"]
+    { sound, runs }: Pick<MarksCheckInput, "sound" | "runs">
 ): Map<number, MarkedSecond> {
+    const breaks = runs.flatMap((run) => run.noCall ?? []);
     const all = new Map(marks);
     const first = Math.min(...marks.keys());
     const last = Math.max(...marks.keys());
 
-    for (const second of sound?.seconds.keys() ?? []) {
-        if (second > first && second < last && !all.has(second)) {
+    for (const [second, heard] of sound?.seconds ?? []) {
+        // Speech from the Mac can be a call in an app that gave the microphone back, so it counts as not read.
+        const inBreak = !heard.call && breaks.some(([from, to]) => second >= from && second <= to);
+
+        if (second > first && second < last && !inBreak && !all.has(second)) {
             all.set(second, { speaking: null, muted: null });
         }
     }
@@ -394,8 +383,7 @@ function unknownApp(runs: readonly CallRun[]): { name: string; isWatched: boolea
 
     for (const { microphone, lookEveryMs } of runs) {
         for (const { app, bundleId, ownBundleId, looks } of microphone) {
-            // A process without a bundle is a command line tool: our own recorder is one.
-            if (!ownBundleId || !bundleId || NO_CALL_APPS.has(bundleId) || NO_CALL_APPS.has(ownBundleId)) {
+            if (!bundleId || !canHoldCall({ appBundleId: bundleId, bundleId: ownBundleId })) {
                 continue;
             }
 
@@ -540,7 +528,7 @@ export function checkMarks(input: MarksCheckInput): CheckedMarks {
         };
     }
 
-    const { numbers, everMarked } = measured(input, withUnreadSeconds(marks, sound));
+    const { numbers, everMarked } = measured(input, withUnreadSeconds(marks, { sound, runs }));
     const ourPeople = input.readings.flatMap((row) => personNames(row.people ?? []));
     const comparisons = input.others.map((other) => compared(marks, ourPeople, other));
     const found = { ...base, numbers, compared: comparisons };
