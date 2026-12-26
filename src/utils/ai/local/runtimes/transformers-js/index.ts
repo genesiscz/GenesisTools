@@ -84,10 +84,10 @@ function closeAtExit(): void {
  */
 function withCpuBehind(gpu: PipelineInstance, onCpu: (error: unknown) => Promise<PipelineInstance>): PipelineInstance {
     let cpu: Promise<PipelineInstance> | undefined;
-    const run = async (input: unknown, options?: Record<string, unknown>) => {
+    const run = async <T>(work: (pipe: PipelineInstance) => Promise<T>): Promise<T> => {
         if (!cpu) {
             try {
-                return await gpu(input, options);
+                return await work(gpu);
             } catch (error) {
                 if (!RUN_FAILURE.test(messageOf(error))) {
                     throw error;
@@ -97,15 +97,29 @@ function withCpuBehind(gpu: PipelineInstance, onCpu: (error: unknown) => Promise
             }
         }
 
-        return (await cpu)(input, options);
+        return work(await cpu);
     };
 
     if (openOnGpu.size === 0 && !process.listeners("exit").includes(closeAtExit)) {
         process.once("exit", closeAtExit);
     }
 
-    const pipe: PipelineInstance = Object.assign(run, {
-        tokenizer: gpu.tokenizer,
+    const { model, processor, tokenizer } = gpu;
+    const ask = (input: unknown, options?: Record<string, unknown>) => run((pipe) => pipe(input, options));
+    const pipe: PipelineInstance = Object.assign(ask, {
+        tokenizer,
+        ...(processor ? { processor } : {}),
+        // One step of the model itself names the language of a sound.
+        ...(model
+            ? {
+                  model: Object.assign(
+                      (inputs: Record<string, unknown>) => run((pipe) => (pipe.model ?? model)(inputs)),
+                      {
+                          generation_config: model.generation_config,
+                      }
+                  ),
+              }
+            : {}),
         dispose: async () => {
             openOnGpu.delete(pipe);
             await Promise.all([gpu.dispose(), cpu?.then((other) => other.dispose())]);
