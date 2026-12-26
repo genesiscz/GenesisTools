@@ -1,6 +1,6 @@
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { agentInstructionsResult } from "@genesiscz/utils/ai/agent-instructions";
+import { AgentInstructionsError, agentInstructionsResult } from "@genesiscz/utils/ai/agent-instructions";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { ui } from "@genesiscz/utils/cli/ui";
@@ -69,7 +69,7 @@ import {
     questionView,
     withinListenThreshold,
 } from "../lib/questions";
-import type { DeciderId, DeciderMeeting, QuestionDecider } from "../lib/queue/decider";
+import { type DeciderId, type DeciderMeeting, deciderRefusal, type QuestionDecider } from "../lib/queue/decider";
 import { answerQueue } from "../lib/queue/run";
 import { queueLimit } from "../lib/queue/schema";
 import { speakerAnswerScores } from "../lib/review-rows";
@@ -888,11 +888,22 @@ const ADAPTERS: Record<"terminal" | "answer", (context: AdapterContext) => Promi
         );
         return { adapter, budget: 1, joinRunningRound: true, actor: callerActor() };
     },
-    terminal: async (context) => ({
-        adapter: terminalAdapter(context),
-        budget: context.settings.global.playback.listen.roundCap,
-        actor: { kind: "listen" },
-    }),
+    terminal: async (context) => {
+        const refusal = isInteractive()
+            ? deciderRefusal({ authority: "person" }, callerActor(), context.meeting.id)
+            : undefined;
+
+        if (refusal) {
+            fail(new AgentInstructionsError(refusal));
+            return undefined;
+        }
+
+        return {
+            adapter: terminalAdapter(context),
+            budget: context.settings.global.playback.listen.roundCap,
+            actor: { kind: "listen" },
+        };
+    },
 };
 
 /** The person in this terminal, for the questions of one meeting. */
