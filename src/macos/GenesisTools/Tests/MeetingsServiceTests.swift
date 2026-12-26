@@ -73,6 +73,11 @@ final class FakeMeetingsService: @unchecked Sendable {
     func start() throws {
         unlink(path)
         listener = socket(AF_UNIX, SOCK_STREAM, 0)
+        // On the listener, so every accepted socket has it from its first moment: a reply written after the window hung up
+        // fails with EPIPE instead of ending the whole test process with SIGPIPE. On the accepted socket the call fails with
+        // EINVAL when the window is gone already, and the next write then killed the run.
+        var noSigpipe: Int32 = 1
+        setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -144,10 +149,6 @@ final class FakeMeetingsService: @unchecked Sendable {
                 return
             }
             connection = next
-            // A reply written after the window hung up (a test ended while a read was in flight) fails with EPIPE
-            // instead of killing the whole test process with SIGPIPE, as the window's own client does.
-            var noSigpipe: Int32 = 1
-            setsockopt(next, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
             accepted += 1
             condition.unlock()
             read(next)
@@ -2178,5 +2179,33 @@ final class ManualDeadlineClock: @unchecked Sendable {
             return ready.map(\.fire)
         }
         for fire in due { fire() }
+    }
+}
+
+// MARK: Every reply, the sheet of an assignment and the question after an answer
+
+extension MeetingsServiceTests {
+    /// A reply written after the window hung up. Without the flag on the listener the write ends the whole run with
+    /// SIGPIPE, because the flag cannot be set on a socket whose other side is gone.
+    func testAReplyToAWindowThatIsGoneDoesNotEndTheProcess() throws {
+        for sent in 1...18 {
+            let client = socket(AF_UNIX, SOCK_STREAM, 0)
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(fake.path.utf8)) }
+            let joined = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(client, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            XCTAssertEqual(joined, 0)
+            // A request, and gone before its answer: the fake still reads the line and writes the reply to nobody.
+            let request = Array(#"{"jsonrpc":"2.0","id":1,"method":"hello"}"#.utf8) + [10]
+            XCTAssertEqual(write(client, request, request.count), request.count)
+            close(client)
+            // Three at a time: the listener holds four that wait.
+            guard sent % 3 == 0 else { continue }
+            for _ in 0..<300 where fake.count("hello") < sent { usleep(10_000) }
+            XCTAssertEqual(fake.count("hello"), sent, "every request was read, so every reply was written")
+        }
+        usleep(50_000)
     }
 }
