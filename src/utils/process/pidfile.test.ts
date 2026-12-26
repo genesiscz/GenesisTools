@@ -33,6 +33,7 @@ import {
     closeStartGate,
     passStartGate,
     releaseStartGate,
+    type StartGateTurn,
     startGatePath,
     stopPassedChild,
 } from "./start-gate";
@@ -425,40 +426,32 @@ describe("start gate", () => {
         rmSync(dir, { recursive: true, force: true });
     });
 
-    /** A fake recorder: after `arriveMs` it passes the gate, and `startMs` later its entry shows in `live`. */
-    function fakeRecorder(gate: string, live: string[], opts: { arriveMs: number; startMs?: number }) {
-        const seen: { turn?: string } = {};
-        const done = (async () => {
-            await Bun.sleep(opts.arriveMs);
-            const turn = await passStartGate(gate);
-            seen.turn = turn.status;
-
-            if (turn.status === "passed" && opts.startMs !== undefined) {
-                await Bun.sleep(opts.startMs);
-                live.push("recording");
-            }
-        })();
-        return { seen, done };
-    }
-
-    const timings = { timeoutMs: 80, graceMs: 120, pollMs: 5 };
+    // The order of the steps comes from awaits and from the calls of `find`, never from two timers that race: on a
+    // loaded Mac a sleep of 40 ms outlived the grace of 120 ms. A limit of 10 s is never waited for in full.
+    const polling = { timeoutMs: 10_000, graceMs: 10_000, pollMs: 5 };
 
     test("a recorder that starts in time is the answer and holds the gate until it ends", async () => {
         const gate = startGatePath(dir);
         const live: string[] = [];
         const stops: Array<number | null> = [];
-        const child = fakeRecorder(gate, live, { arriveMs: 5, startMs: 5 });
+        let turn: Promise<StartGateTurn> | undefined;
         const outcome = await awaitStart({
             gate,
-            find: () => live[0],
+            find: () => {
+                // The recorder arrives at the first look, and its entry shows once it has passed the gate.
+                turn ??= passStartGate(gate).then((passed) => {
+                    live.push("recording");
+                    return passed;
+                });
+                return live[0];
+            },
             stop: (pid) => {
                 stops.push(pid);
             },
-            ...timings,
+            ...polling,
         });
-        await child.done;
         expect(outcome).toEqual({ status: "started", value: "recording", late: false });
-        expect(child.seen.turn).toBe("passed");
+        expect((await turn)?.status).toBe("passed");
         expect(stops).toEqual([]);
         expect(existsSync(gate)).toBe(true);
         releaseStartGate(gate);
@@ -467,40 +460,45 @@ describe("start gate", () => {
 
     test("a recorder that arrives after the timeout finds the start cancelled and records nothing", async () => {
         const gate = startGatePath(dir);
-        const live: string[] = [];
-        const child = fakeRecorder(gate, live, { arriveMs: 150, startMs: 0 });
-        const outcome = await awaitStart({ gate, find: () => live[0], stop: () => {}, ...timings });
+        const outcome = await awaitStart({ gate, find: () => undefined, stop: () => {}, ...polling, timeoutMs: 0 });
         expect(outcome).toEqual({ status: "cancelled" });
-        await child.done;
-        expect(child.seen.turn).toBe("cancelled");
-        expect(live).toEqual([]);
+        expect(await passStartGate(gate)).toEqual({ status: "cancelled" });
         // The late recorder was the last to read the gate, so it removes it.
         expect(existsSync(gate)).toBe(false);
     });
 
     test("a recorder past the gate when the wait ends still reaches its owner within the grace", async () => {
         const gate = startGatePath(dir);
-        const live: string[] = [];
-        const child = fakeRecorder(gate, live, { arriveMs: 70, startMs: 40 });
-        const outcome = await awaitStart({ gate, find: () => live[0], stop: () => {}, ...timings });
-        await child.done;
+        expect(await passStartGate(gate)).toEqual({ status: "passed" });
+        let looks = 0;
+        const outcome = await awaitStart({
+            gate,
+            // With no time to wait, the first look is the whole wait: the entry shows only after the gate was read.
+            find: () => {
+                looks += 1;
+                return looks > 1 ? "recording" : undefined;
+            },
+            stop: () => {},
+            ...polling,
+            timeoutMs: 0,
+        });
         expect(outcome).toEqual({ status: "started", value: "recording", late: true });
     });
 
     test("a recorder past the gate that never starts is stopped by its pid", async () => {
         const gate = startGatePath(dir);
-        const live: string[] = [];
         const stops: Array<number | null> = [];
-        const child = fakeRecorder(gate, live, { arriveMs: 5 });
+        expect(await passStartGate(gate)).toEqual({ status: "passed" });
         const outcome = await awaitStart({
             gate,
-            find: () => live[0],
+            find: () => undefined,
             stop: (pid) => {
                 stops.push(pid);
             },
-            ...timings,
+            ...polling,
+            timeoutMs: 0,
+            graceMs: 10,
         });
-        await child.done;
         // The fake recorder runs in this process, so the pid the gate holds is this one.
         expect(outcome).toEqual({ status: "stopped", pid: process.pid });
         expect(stops).toEqual([process.pid]);
