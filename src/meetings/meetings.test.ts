@@ -2557,6 +2557,15 @@ describe("watchOnce", () => {
             now: new Date(now),
         });
         expect(view.meetings[0]?.screenPause).toMatchObject({ active: true, from: to, seconds: 180, cause: "agent" });
+        const { showJson } = await import("./lib/show-json");
+        const clock = spyOn(Date, "now").mockReturnValue(now);
+        try {
+            expect(showJson(saved, h.store).screenPauses).toMatchObject([
+                { active: true, from: to, seconds: 180, cause: "agent" },
+            ]);
+        } finally {
+            clock.mockRestore();
+        }
         const { screenPauses } = await import("./lib/recording-pauses");
         expect(
             screenPauses(

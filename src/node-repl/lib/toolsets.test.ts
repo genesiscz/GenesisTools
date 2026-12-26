@@ -115,6 +115,7 @@ import {
     settingsPatchOf,
 } from "@genesiscz/utils/repl/toolsets/recorder";
 import {
+    type PauseOptions,
     RecorderControl,
     type RecorderMethod,
     type RecorderSettings,
@@ -4522,13 +4523,15 @@ describe("the CLI doors of a frames recording and of the live OCR settings take 
 });
 
 test("waitFor bounds a stalled subscription without closing concurrent waits or control calls", async () => {
+    const pauses: unknown[] = [];
     class Control extends RecorderControl {
         readonly kind = "meeting";
         readonly methods = ["status", "pause", "resume", "stop"] as const;
         async status() {
             return { kind: this.kind, title: "Fixture", state: "recording" as const, displays: [], frames: 1 };
         }
-        async pause() {
+        async pause(options?: PauseOptions) {
+            pauses.push(options);
             return { state: "paused" as const };
         }
         async resume() {
@@ -4563,6 +4566,8 @@ test("waitFor bounds a stalled subscription without closing concurrent waits or 
         pending.resolve();
         await expect(longer).resolves.toMatchObject({ state: "recording" });
         await expect(handle.pause()).resolves.toMatchObject({ state: "paused" });
+        // The recording keeps who paused it, so a script must not read as an unnamed control.
+        expect(pauses).toEqual([{ requestedBy: expect.stringMatching(/^(agent|cli)$/) }]);
     } finally {
         pending.resolve();
         subscribe.mockRestore();
