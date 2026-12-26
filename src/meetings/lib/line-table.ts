@@ -84,12 +84,16 @@ function initials(name: string): string {
  * with a leave source: a goodbye, the attendance list, a hand edit), so the legend never says "remote 00:01–end" of a
  * person whose stays end at 49:36 (2026-11-25, the P6 pack of the 25.11 call).
  */
-function seatOf(seats: MeetingSeats | undefined, name: string, leftAtSec: number | undefined): string | undefined {
+function seatOf(
+    seats: MeetingSeats | undefined,
+    names: readonly string[],
+    leftAtSec: number | undefined
+): string | undefined {
     const held: string[] = [];
     for (const side of ["room", "remote"] as const) {
         for (const row of seats?.[side] ?? []) {
             const seat = seatSpan(row);
-            if (!sameName(seat.name, name)) {
+            if (!names.some((name) => sameName(seat.name, name))) {
                 continue;
             }
 
@@ -119,13 +123,30 @@ class Legend {
         people: readonly string[],
         private readonly labels: Readonly<Record<string, string>>
     ) {
+        // `items from-decisions` reads the code of every name back, so a merged person's other codes stay taken.
         for (const [name, code] of personInitials(people)) {
-            this.add(name, code);
+            const person = this.personOf(name);
+            const isListed = person !== name && people.some((other) => sameName(other, person));
+
+            if (isListed || this.entries.some((entry) => sameName(entry.name, person))) {
+                this.taken.add(code.toLowerCase());
+            } else {
+                this.add(person, code);
+            }
         }
 
         for (const name of people) {
             this.taken.add(name.toLowerCase());
         }
+    }
+
+    /** The code of a person whom the indicator or a voice names. A source label is no person: it keeps its own code. */
+    personCode(name: string): string {
+        return this.code(this.personOf(name));
+    }
+
+    private personOf(name: string): string {
+        return this.raw.people.find((person) => person.name !== name && person.aliases?.includes(name))?.name ?? name;
     }
 
     code(name: string): string {
@@ -145,9 +166,10 @@ class Legend {
     }
 
     private add(name: string, code: string): void {
-        const stays = this.raw.people.find((person) => sameName(person.name, name))?.stays ?? [];
-        const last = stays.at(-1);
-        const seat = seatOf(this.raw.meeting.seats, name, last?.leaveSource ? last.toSec : undefined);
+        const person = this.raw.people.find((one) => sameName(one.name, name));
+        const last = person?.stays.at(-1);
+        const names = [name, ...(person?.aliases ?? [])];
+        const seat = seatOf(this.raw.meeting.seats, names, last?.leaveSource ? last.toSec : undefined);
         const self = this.raw.people.some((person) => person.self && sameName(person.name, name));
         const named = Object.hasOwn(this.labels, name) ? this.labels[name] : undefined;
         this.entries.push({
@@ -189,15 +211,17 @@ export function lineTable(options: {
     const byIndex = new Map((verdicts ?? []).map((verdict) => [verdict.index, verdict]));
     const rows = raw.lines.map((line): LineTableRow => {
         const verdict = byIndex.get(line.index);
-        const voice = !verdict ? "-" : verdict.person ? scored(legend.code(verdict.person), verdict.score) : "?";
+        const voice = !verdict ? "-" : verdict.person ? scored(legend.personCode(verdict.person), verdict.score) : "?";
         return {
             idx: line.index,
             t: formatClock(line.fromSec),
             label: legend.code(line.label),
             mic: line.channel.micShare === null ? "" : String(Math.round(line.channel.micShare * 100)),
-            spk: line.speakingUnknown ? "?" : line.speaking.map((name) => legend.code(name)).join("+"),
+            spk: line.speakingUnknown
+                ? "?"
+                : [...new Set(line.speaking.map((name) => legend.personCode(name)))].join("+"),
             voice,
-            next: verdict?.next ? scored(legend.code(verdict.next.person), verdict.next.score) : "",
+            next: verdict?.next ? scored(legend.personCode(verdict.next.person), verdict.next.score) : "",
             text: line.text,
         };
     });

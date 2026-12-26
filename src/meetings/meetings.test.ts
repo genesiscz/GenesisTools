@@ -23,6 +23,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { voiceRuns } from "@genesiscz/utils/meetings/energy";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { MEETING_PLATFORM_IDS } from "@genesiscz/utils/meetings/platform";
 import {
     type MeetingItem,
@@ -8880,6 +8881,47 @@ test("the line table keeps two lines of one second in transcript order, each wit
     expect(table.legend.filter((entry) => entry.code !== "S2").map((entry) => [entry.name, entry.code])).toEqual([
         ...personInitials(decisionPeople(seated)),
     ]);
+});
+
+test("the evidence and the line table show a merged person once, under the name of the merge", () => {
+    const seated = meetingRecordSchema.parse({
+        ...record,
+        participants: [
+            { name: "Alice Example", self: true, from: [] },
+            { name: "robin.old", from: ["platform-roster"], stays: [{ fromSec: 0, source: "platform-roster" }] },
+            { name: "Robin Example", from: ["calendar"] },
+        ],
+        seats: { room: ["Alice Example"], remote: ["robin.old"] },
+    });
+    const read = (merges: PeopleMerge[]) => {
+        const raw = rawMeeting({
+            record: seated,
+            meeting: { ...meeting, transcript: [line("Speaker 2", 61, "Hello.", 1)] },
+            evidence: { segments: [], speaking: [{ tSec: 61, speaking: ["robin.old"] }], files: [] },
+            points: [],
+            merges,
+        });
+        const verdicts = [{ index: 0, person: "Robin Example", score: 0.71 }];
+        const [row] = lineTable({ raw, people: decisionPeople(seated), verdicts }).rows;
+        const names = raw.people.map((person) => person.name);
+        return { raw, row, names, legend: lineTable({ raw, people: decisionPeople(seated) }).legend };
+    };
+    expect(read([]).names).toContain("robin.old");
+    const { raw, row, names, legend } = read([
+        {
+            token: "m1",
+            name: "Robin Example",
+            people: [{ name: "robin.old" }, { name: "Robin Example" }],
+            at: "2026-11-01T10:00:00Z",
+        },
+    ]);
+    expect(names).not.toContain("robin.old");
+    const robin = raw.people.find((person) => person.name === "Robin Example");
+    expect(robin?.aliases).toEqual(["robin.old"]);
+    expect(robin?.stays).toHaveLength(1);
+    const entry = legend.find((one) => one.name === "Robin Example");
+    expect(entry?.seat).toStartWith("remote");
+    expect(row).toMatchObject({ spk: entry?.code, voice: `${entry?.code}71` });
 });
 
 test("a seat saved with no end stops at the person's recorded leave in the legend, and without a leave it stays open", () => {

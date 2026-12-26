@@ -343,6 +343,7 @@ export async function readSpeakers(
         callSilent: await opened.silentCallSpans(),
         presence: await opened.presence(params.attendance),
         points: [],
+        merges: opened.peopleMerges,
         localSpeech: localSpeechDuring({ start: meeting.start, end: meeting.end }),
     });
     const summary = [
