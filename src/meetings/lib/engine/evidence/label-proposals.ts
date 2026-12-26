@@ -25,6 +25,8 @@ import { confidentVoiceName, ownVoiceName, statedNames, statedRanges } from "./P
 import { retireStaleDoubts, type SourceDoubt, sourceDoubtLine } from "./SourceNames";
 import { type FusionSettings, type LegacyAgreement, ledRival } from "./SpeakerAgreement";
 
+type Transcript = SourceMeeting["transcript"];
+
 /** The people of a line's voice segments, each once, in the order they first speak. */
 function turnVoices(segments: ReadonlyArray<{ person: string }>): string[] {
     return segments
@@ -120,6 +122,66 @@ function surerThanGuess(label: LineLabel, guess: RangeItem): boolean {
     );
 }
 
+/** `evidence.note` of a name that only an agent had confirmed, open again because the voice names somebody else. */
+export const OVERHEARD_NOTE = "an agent confirmed this name, and a sure voice names somebody else";
+
+/**
+ * Opens the names again that only an agent confirmed, on lines where the whole voice is sure of somebody else. Such a
+ * confirm is a guess (ADR 0118): nobody heard the line. A confirm that is newer than the name of the voice stands.
+ */
+function reopenOverheard(items: readonly MeetingItem[], labels: readonly LineLabel[], transcript: Transcript): void {
+    const confirmed = new Map<string, RangeItem[]>();
+    const known = new Map<string, RangeItem[]>();
+
+    for (const item of items) {
+        if (item.kind !== "speaker-range" || !item.speaker || item.fromSec !== item.toSec) {
+            continue;
+        }
+
+        const onLine = `${item.label}|${item.fromSec}`;
+
+        if (
+            item.status === "confirmed" &&
+            item.decision?.actor?.kind === "agent" &&
+            !item.rules.includes(MeetingRule.User)
+        ) {
+            confirmed.set(onLine, [...(confirmed.get(onLine) ?? []), item]);
+        } else if (item.evidence?.witnesses !== undefined) {
+            known.set(onLine, [...(known.get(onLine) ?? []), item]);
+        }
+    }
+
+    for (const label of labels) {
+        const { person, score } = label;
+        const entry = transcript[label.index];
+
+        if (!entry || !person || label.witnesses === undefined || label.turns || (score ?? 0) < SURE_CONFIDENCE) {
+            continue;
+        }
+
+        const onLine = `${entry.speaker}|${entry.startSec}`;
+
+        for (const item of confirmed.get(onLine) ?? []) {
+            const line = item.evidence?.transcriptLine;
+            const other = !sameName(item.speaker!, person) && (typeof line !== "number" || line === label.index);
+            const knew = known
+                .get(onLine)
+                ?.some((one) => sameName(one.speaker!, person) && one.suggestedAt < (item.decidedAt ?? ""));
+
+            if (!other || knew) {
+                continue;
+            }
+
+            const made = rulesOfFinding(item.rules);
+            item.status = "suggested";
+            item.rules = made.length > 0 ? made : item.rules;
+            item.evidence = { ...item.evidence, reviewOnly: true, note: OVERHEARD_NOTE };
+            delete item.decision;
+            delete item.decidedAt;
+        }
+    }
+}
+
 /** An agent's guess about one line that an earlier run set aside takes part again, so this run judges it anew. */
 function restoreOutheard(items: readonly MeetingItem[]): void {
     for (const item of items) {
@@ -170,6 +232,8 @@ export function labeledItems(options: {
     const fuses = (options.fusion?.mode ?? DEFAULT_SPEAKER_FUSION) === "independent";
     const voiceMargin = options.fusion?.voiceMargin ?? DEFAULT_FUSION_VOICE_MARGIN;
     const { record, meeting } = options;
+    restoreOutheard(record.items);
+    reopenOverheard(record.items, options.labels, meeting.transcript);
     retireStaleCuts(record.items, options.labels);
     const doubts = options.sourceDoubts;
     if (doubts) {
@@ -195,7 +259,6 @@ export function labeledItems(options: {
     const byLabel = <T extends { label: string }>(items: readonly T[]) => Map.groupBy(items, (item) => item.label);
     const ranges = (items: readonly NewItem[]) => byLabel(items.filter((item) => item.kind === "speaker-range"));
     const confirmed = ranges(record.items.filter((item) => item.status === "confirmed"));
-    restoreOutheard(record.items);
     const statedAt = statedNames(record.items);
     const guessesAt = statedRanges(record.items);
     const outheard = new Set<NewItem>();

@@ -1539,6 +1539,50 @@ describe("suggestions from whole voices", () => {
         expect(namesOn(told.items, 1)).toEqual([ALICE]);
     });
 
+    test("what an agent confirmed or refused without hearing it gives way to a sure voice, and what a person did stays", async () => {
+        const decided = (kind: "agent" | "window", more: Record<string, unknown>) => ({
+            id: "i900",
+            kind: "speaker-range",
+            suggestedAt: START,
+            decidedAt: START,
+            label: meeting.transcript[1]!.speaker,
+            fromSec: 10,
+            toSec: 10,
+            confidence: 0.95,
+            decision: {
+                token: "t",
+                previous: { status: "suggested" },
+                actor: kind === "agent" ? { kind, harness: "claude-code", session: "s" } : { kind },
+            },
+            ...more,
+        });
+        const shown = (items: readonly MeetingItem[]) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" && item.status !== "rejected" && item.fromSec === 10 ? [item.speaker] : []
+            );
+        // Both witnesses name Tomáš on line 1.
+        const seat = { rules: ["RA"], evidence: { transcriptLine: 1, labeler: "seat", reason: "seat-of-one" } };
+        const voice = {
+            rules: ["voice-embedding", "agent"],
+            evidence: { transcriptLine: 1, labeler: "voice", reason: "named" },
+        };
+        const stated = { rules: ["agent"], evidence: { reason: "the words fit her" } };
+
+        for (const made of [seat, voice, stated]) {
+            const confirmed = { status: "confirmed", speaker: ALICE, ...made };
+            expect(shown((await planned({ items: [decided("agent", confirmed)] })).items)).toEqual([TOMAS]);
+            expect(shown((await planned({ items: [decided("window", confirmed)] })).items)).toEqual([ALICE]);
+            const same = await planned({ items: [decided("agent", { ...confirmed, speaker: TOMAS })] });
+            expect(same.items.find(({ id }) => id === "i900")?.status).toBe("confirmed");
+        }
+
+        const refused = { status: "rejected", speaker: TOMAS, ...voice, rules: ["voice-embedding"] };
+        const agent = await planned({ items: [decided("agent", refused)] });
+        expect(shown(agent.items)).toEqual([TOMAS]);
+        expect(shown((await planned({ items: agent.items })).items)).toEqual([TOMAS]);
+        expect(shown((await planned({ items: [decided("window", refused)] })).items)).toEqual([]);
+    });
+
     test("an agent's guess about a stretch loses only the lines that a surer voice names", async () => {
         const label = meeting.transcript[1]!.speaker;
         const transcript = meeting.transcript.map((entry) => ({ ...entry, speaker: label }));

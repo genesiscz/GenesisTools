@@ -26,6 +26,20 @@ the agent was. On the judged lines this rule gives 38 disagreements to the voice
 - The range about one line is set aside (`OUTHEARD_RETIREMENT`), and each run judges it anew. A range about a stretch is
   cut: its other lines keep the agent's name, with the age of the range (`evidence.statedAt`).
 
+## What an agent confirmed or refused without hearing it (added 2026-12-26 04:55)
+
+An agent's confirm is a guess too when nobody heard the line (ADR 0118). 2,469 ranges in 23 meetings carry such a
+confirm, most of them bulk confirms of what the voice library said in November. On judged lines the agent was right on 44
+and wrong on 16; a blind run of the engine was right on 59 of the 60. An agent's refusal has the same age: 515 voice names
+of one comparison with one sample were refused, and that refusal then blocked the name of the whole voice for ever.
+
+- A one-line name that only an agent confirmed is open again (`OVERHEARD_NOTE`) when the whole voice is sure of somebody
+  else. The voice then takes the line by the rule above. The confirm stands when the voice agrees or is not sure, and when
+  it is newer than the name of the whole voice, because the agent could read that name.
+- An agent's refusal of a voice name binds only names of the same evidence. The name of the whole voice stands beside it,
+  and the refused range keeps its decision.
+- What a person confirmed, refused or answered is not touched.
+
 ## Rejected
 
 - **A third strength between the two in `RangeStrength`.** Every reader would have to know which voice is sure, and two

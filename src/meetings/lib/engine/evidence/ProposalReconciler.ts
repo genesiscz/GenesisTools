@@ -172,6 +172,21 @@ const REVIVED: ReadonlySet<unknown> = new Set([
     GONE_VOICE_RETIREMENT,
 ]);
 
+/**
+ * A voice name that an agent refused when one comparison with saved samples had given it. The name of the whole voice
+ * is newer evidence, so that refusal does not bind it. A refusal by a person does, and one of a whole voice.
+ */
+function refusedOneComparison(item: MeetingItem): boolean {
+    return (
+        item.kind === "speaker-range" &&
+        item.status === "rejected" &&
+        item.decision?.actor?.kind === "agent" &&
+        item.evidence?.witnesses === undefined &&
+        item.rules.length > 0 &&
+        item.rules.every((rule) => VOICE_RULES.has(rule))
+    );
+}
+
 /** One draft owns the existing addresses, new proposals and the IDs of their review targets.
  * Decisions remain addressable even when an automatic finding is withdrawn. */
 export class ProposalReconciler {
@@ -373,11 +388,16 @@ export class ProposalReconciler {
             }
         }
         const key = this.key(item);
-        const renamed = this.replaceableVoice(item, this.prior.get(key), applyAbove);
+        const known = this.prior.get(key);
+        // The refused name stays as it is, and the new finding stands beside it.
+        const outdated =
+            known !== undefined && voiceFindingOf(item.evidence) !== undefined && refusedOneComparison(known);
+        const exact = outdated ? undefined : known;
+        const renamed = this.replaceableVoice(item, exact, applyAbove);
         const prior =
             renamed ??
-            this.prior.get(key) ??
-            this.prior.get(namedKey) ??
+            exact ??
+            (outdated ? undefined : this.prior.get(namedKey)) ??
             (item.kind === "speaker-range" && item.evidence?.reviewOnly && item.speaker
                 ? this.prior.get(this.key({ ...item, speaker: undefined }))
                 : undefined);
@@ -456,7 +476,7 @@ export class ProposalReconciler {
             return;
         }
         if (
-            this.known.has(key) ||
+            (this.known.has(key) && !outdated) ||
             (this.ties?.size && key !== itemKey(item) && this.known.has(itemKey(item))) ||
             (item.kind === "removal" && this.known.has(`removal|${item.fromSec}|${item.heard}`))
         ) {
