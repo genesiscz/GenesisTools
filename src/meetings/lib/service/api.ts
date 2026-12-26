@@ -1872,10 +1872,14 @@ const voiceRemovalSchema = z.object({
 });
 
 /**
- * Two listed owners that the people list joins by its name key (one of them has no address) while no people merge
- * joins their voice samples. `command` is the merge that joins them.
+ * Two listed owners whose names have the same words while no people merge joins their voice samples. `command` is the
+ * merge that joins them. `maybe`: one of them is a single word that only the other one's name has.
  */
-const voiceMergeHintSchema = z.object({ owners: z.tuple([ownerSchema, ownerSchema]), command: z.string() });
+const voiceMergeHintSchema = z.object({
+    owners: z.tuple([ownerSchema, ownerSchema]),
+    command: z.string(),
+    maybe: z.literal(true).optional(),
+});
 export const voicesList = defineMethod({
     name: "voices.list",
     params: voiceBrowseSchema,

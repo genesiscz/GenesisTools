@@ -60,7 +60,10 @@ describe("the corrections pipeline", () => {
             sourceMeetingId: "w1",
             title: "Planning",
             start: "2026-11-02T15:00:00.000Z",
-            participants: [{ name: label.normalize("NFD"), from: ["wisprflow"] }],
+            participants: [label.normalize("NFD"), "Has control of production tools"].map((name) => ({
+                name,
+                from: ["wisprflow"],
+            })),
             speakers: [{ speakerId: 1, name: label.normalize("NFD"), origin: "platform" }],
             transcript: [line(label.normalize("NFD"), 0, "Ahoj."), line(label.normalize("NFD"), 10, "Jak se máš?")],
             folders: [],
@@ -76,7 +79,8 @@ describe("the corrections pipeline", () => {
         expect(correct(source).outcomes).toContainEqual(expect.objectContaining({ item: "i1", status: "not-found" }));
         expect(correct(composed).entries.map((entry) => entry.speaker)).toEqual(["Carol Example", "Carol Example"]);
         expect(composed.speakers[0]?.name).toBe(label);
-        expect(composed.participants[0]?.name).toBe(label);
+        // A control of the call window is nobody, whichever source lists it.
+        expect(composed.participants.map((person) => person.name)).toEqual([label]);
     });
 
     test.each([

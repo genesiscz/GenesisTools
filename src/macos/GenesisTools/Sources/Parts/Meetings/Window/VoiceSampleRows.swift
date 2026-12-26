@@ -568,7 +568,7 @@ struct VoiceSampleRows: View {
             ForEach(group.sameAs, id: \.self) { other in
                 Button("Same person as \(other.name)…") { model.preview(.rename(from: group.owner, to: other)) }
                     .buttonStyle(.genHoverPlain()).disabled(model.busy)
-                    .instantTooltip("The people list already joins these names. Join their voice samples too; Undo splits them again.")
+                    .instantTooltip("These look like two names of one person. Join their voice samples; Undo splits them again.")
                     .accessibilityIdentifier("meetings.voices.sameAs")
             }
             Button("Rename or join with another person…") { startRename(group) }

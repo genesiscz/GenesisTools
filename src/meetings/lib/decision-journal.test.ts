@@ -542,6 +542,22 @@ describe("speaker answers and their project voice prints", () => {
         expect(fx.journal.read(meeting)).toHaveLength(3);
     });
 
+    test("a seat takes one person: a text of the call window or two joined names are refused, and a saved one can stay", async () => {
+        const fx = await fixture([]);
+        const meeting = fx.meeting.id;
+        const seat = (...room: string[]) =>
+            fx.journal.apply({ meeting, actor: person, action: { kind: "set", seats: { room, remote: [] } } });
+        await expect(seat("Has control of production tools")).rejects.toThrow("no person");
+        await expect(seat("Alice Example", "Alice Example,Bea")).rejects.toThrow("more than one person");
+        expect(fx.store.read(meeting)?.seats).toBeUndefined();
+        await seat("Alice Example", "Example, Bea", "Carol Example, Ph.D.");
+        await fx.store.update(meeting, { command: "test", change: "an old record" }, (record) => {
+            record.seats = { room: ["Alice Example,Bea"], remote: [] };
+        });
+        await seat("Alice Example,Bea", "Alice Example");
+        expect(fx.store.read(meeting)?.seats?.room).toEqual(["Alice Example,Bea", "Alice Example"]);
+    });
+
     test("E9 aliases, seats, and an explicit rejection never supply a substitute speaker", async () => {
         const { authorityAt } = await import("./engine/learning/authority");
         const fx = await fixture([

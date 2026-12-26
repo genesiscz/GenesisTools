@@ -1471,7 +1471,7 @@ tools meetings voices rename "alice.example" --to "Example Alice (QT)"
 tools meetings voices rename "alice.example" --to "Example Alice (QT)" --yes
 ```
 
-The voice library joins two owner names only through an explicit people merge, even when the people list already shows them as one person by name. When two listed owners are such a pair, `voices` and `voices samples` print the merge that joins them, and `--json` carries it in `mergeHints[]` (`owners` and `command`). `people merge` accepts two spellings that the people list joins by name and keeps them as typed, so the voice library groups their samples.
+The voice library joins two owner names only through an explicit people merge, even when the people list already shows them as one person by name. When the names of two listed owners have the same words, or one is a single word that only the other name has (`maybe: true` in the JSON), `voices` and `voices samples` print the merge that joins them, and `--json` carries it in `mergeHints[]` (`owners` and `command`). `people merge` accepts two spellings that the people list joins by name and keeps them as typed, so the voice library groups their samples.
 
 `voices backfill` cuts no sample from a line whose voice other answers, or lines named by ear, give to another person. A
 range that was decided before the engine wrote its voice into the record says nothing by itself, so for a meeting with

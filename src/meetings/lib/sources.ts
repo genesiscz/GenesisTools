@@ -1,6 +1,7 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { MeetingsStateError } from "@genesiscz/utils/meetings/conflict";
+import { isRosterControl } from "@genesiscz/utils/meetings/people";
 import { type JoinPart, type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import {
     MEETING_SOURCE_IDS,
@@ -120,13 +121,16 @@ export async function liveSourceMeetingId(id: MeetingSourceId): Promise<string |
 }
 
 /**
- * The meeting with its speaker labels and names composed (NFC). The CLI composes its arguments (`src/meetings/index.ts`),
+ * The meeting as every source gives it: no control or bot of the call window among its people, and its speaker labels
+ * and names composed (NFC). The CLI composes its arguments (`src/meetings/index.ts`),
  * so a label typed or answered in the window matches a source label only when the source's is composed too.
  */
 export function composedMeeting(meeting: SourceMeeting): SourceMeeting {
     return {
         ...meeting,
-        participants: meeting.participants.map((person) => ({ ...person, name: person.name.normalize("NFC") })),
+        participants: meeting.participants.flatMap((person) =>
+            isRosterControl(person.name) ? [] : [{ ...person, name: person.name.normalize("NFC") }]
+        ),
         speakers: meeting.speakers.map((speaker) => ({ ...speaker, name: speaker.name.normalize("NFC") })),
         transcript: composedTranscript(meeting.transcript),
     };

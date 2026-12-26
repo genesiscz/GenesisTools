@@ -20,6 +20,7 @@ import {
 } from "@genesiscz/utils/meetings/config";
 import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
 import { appendCorrections, type Correction, teachesDictionary } from "@genesiscz/utils/meetings/corrections";
+import { isRosterControl, joinsTwoPeople } from "@genesiscz/utils/meetings/people";
 import { RangeStrength, rangeStrength } from "@genesiscz/utils/meetings/range-strength";
 import {
     type AgentActor,
@@ -36,7 +37,7 @@ import {
     type SpellingReach,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule, meetingRuleNames } from "@genesiscz/utils/meetings/rules";
-import { seatsFingerprint } from "@genesiscz/utils/meetings/seats";
+import { type MeetingSeats, remoteSeatNames, roomSeatNames, seatsFingerprint } from "@genesiscz/utils/meetings/seats";
 import {
     idSchema,
     ownerKey,
@@ -981,6 +982,27 @@ function termFixesOf(findings: Finding[]): TermFix[] {
     });
 }
 
+/** A seat is one person. A name that the record already has in a seat stays, so its other seats can still be edited. */
+function refuseNoPerson(record: MeetingRecord, seats: MeetingSeats | undefined): void {
+    const namesOf = (one: MeetingSeats | undefined) => [
+        ...roomSeatNames(one),
+        ...remoteSeatNames(one),
+        ...(one?.microphones ?? []).flatMap((group) => group.people),
+    ];
+    const names = namesOf(seats);
+    const known = [...names, ...record.participants.map((person) => person.name)];
+    const saved = new Set(namesOf(record.seats));
+    const wrong = names.find((name) => !saved.has(name) && (isRosterControl(name) || joinsTwoPeople(name, known)));
+
+    if (wrong !== undefined) {
+        throw new Error(
+            isRosterControl(wrong)
+                ? `"${wrong}" is a text of the call window and no person. Choose a person for the seat.`
+                : `"${wrong}" names more than one person. Give each person a seat of their own.`
+        );
+    }
+}
+
 const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
     confirm: { mutate: (record, action, context) => decideAgain(record, "confirmed", action, context) },
     reject: { mutate: (record, action, context) => decideAgain(record, "rejected", action, context) },
@@ -1387,6 +1409,7 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                     `Seats are already set. To replace them: ${toolCommand("meetings seats", record.id, "--replace")}`
                 );
             }
+            refuseNoPerson(record, action.seats);
             const labels = action.labels ?? [];
             const unlabel = action.unlabel ?? [];
             const removed = new Set(unlabel.map((label) => label.toLowerCase()));
