@@ -160,6 +160,15 @@ final class MeetingsOpenQuestionsTests: XCTestCase {
         XCTAssertEqual(model.questions.selected[nil], "m4/i9")
     }
 
+    /// Its header named no day, because only a meeting of the list's days is in the overview.
+    func testAMeetingOlderThanTheListSaysWhenItWas() throws {
+        let json = #"{"id":"m1","title":"Roadmap","labels":[],"start":"2026-03-02T13:00:00.000Z","items":[],"context":[],"speakers":{"labels":{}},"sources":{},"participants":[]}"#
+        let record = try JSONDecoder().decode(MeetingRecordView.self, from: Data(json.utf8))
+        XCTAssertEqual(MeetingDetailView.whenLine(nil, record: record), MeetingsFormat.dayTime(record.start))
+        XCTAssertTrue(MeetingDetailView.whenLine(nil, record: record).contains("Mar"))
+        XCTAssertEqual(MeetingDetailView.whenLine(nil, record: nil), "")
+    }
+
     /// A question group chosen in the Items tab hid the row, so the click showed a list without it.
     func testAnOpenedQuestionIsNotHiddenByTheChosenGroup() throws {
         let model = try window { $0.set("spot-check", forKey: ItemsTab.questionGroupKey) }
