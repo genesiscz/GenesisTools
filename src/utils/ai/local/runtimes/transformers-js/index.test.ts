@@ -60,7 +60,13 @@ describe("a speech model on the GPU", () => {
 
                     return device;
                 };
-                return Object.assign(run, { tokenizer: {}, dispose: async () => void released.push(device) });
+                const step = async () => ({ logits: { data: [await run()].map((on) => (on === "cpu" ? 1 : 2)) } });
+                return Object.assign(run, {
+                    tokenizer: {},
+                    model: Object.assign(step, { generation_config: { decoder_start_token_id: 1 } }),
+                    processor: async () => ({}),
+                    dispose: async () => void released.push(device),
+                });
             },
         });
         return { runtime, devices, released };
@@ -84,6 +90,16 @@ describe("a speech model on the GPU", () => {
         const none = onGpu({ load: "Failed to get a WebGPU adapter." });
         expect(await (await none.runtime.getPipeline(speech, model))("one")).toBe("cpu");
         expect(none.devices).toEqual(["webgpu", "cpu"]);
+    });
+
+    test("gives the model itself too, which hears the language, and with the CPU behind it", async () => {
+        const step = async (failure: Parameters<typeof onGpu>[0]) => {
+            const pipe = await onGpu(failure).runtime.getPipeline(speech, model);
+            expect(pipe.processor).toBeDefined();
+            expect(pipe.model?.generation_config).toEqual({ decoder_start_token_id: 1 });
+            return (await pipe.model?.({}))?.logits.data[0];
+        };
+        expect([await step({}), await step({ run: "WebGPU device lost" })]).toEqual([2, 1]);
     });
 
     test("an error of the caller is not the GPU's, and starts no second run", async () => {
