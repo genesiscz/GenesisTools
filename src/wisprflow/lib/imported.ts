@@ -382,6 +382,41 @@ export async function importExport(options: { folder: string; force?: boolean })
     });
 }
 
+export interface RemovedImport {
+    meetingId: string;
+    title: string;
+    folder: string;
+}
+
+/**
+ * Moves one import out of the store, into the trash of `tools rm`. It takes the import's lock, so an import of the same
+ * meeting that runs at the moment is finished first. Only a meeting of this store can be named: the app's own
+ * recordings live elsewhere and are never touched.
+ */
+export async function removeImport(id: string): Promise<RemovedImport> {
+    const root = importedStoreRoot();
+    const absent = () => new Error(`meeting ${id} is not an imported export; 'meetings list' shows the imported ones`);
+
+    if (!importedMeetingFolder(id, root)) {
+        throw absent();
+    }
+
+    return withFileLock(
+        join(root, `.${id}.lock`),
+        async () => {
+            const folder = importedMeetingFolder(id, root);
+
+            if (!folder) {
+                throw absent();
+            }
+
+            const title = readImportedExport(id, root)?.meeting.title ?? id;
+            trash(folder, "wisprflow-import-removed");
+            return { meetingId: id, title, folder };
+        },
+        { timeoutMs: 60_000 }
+    );
+}
 function importLocked(options: { folder: string; force?: boolean }, exported: ImportedExport): ImportResult {
     const id = exported.meeting.id;
     const sources = new Map<string, string>();

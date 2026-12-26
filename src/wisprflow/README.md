@@ -58,6 +58,8 @@ stderr, so stdout holds only the result. `--source auto|local|mcp` picks the sou
   flags are in "Transcript output" below.
 - `meetings export <meetings...> --dir <dir>`: one sub-folder per meeting with `Summary.md`, `Transcript.md` and
   `meeting.json`. `--dir` is required. `--only <files>` (a comma list of `summary`, `transcript`, `json`; default all three), `--confirm`, `--timestamps`, `--first-names`, `--source`.
+- `meetings import-remove <id>`: moves one import into the trash of `tools rm`. The app's own recordings are never
+  touched, and a meeting that `tools meetings` made from the import keeps its own copy.
 - `meetings import <folder>`: copies a meeting that was recorded on another Mac and another Wispr Flow account into
   this tool's import store, `~/.genesis-tools/wisprflow/imported/<meeting id>/`. After that, the commands that take
   one meeting by its id (`meetings show`, `transcript`, `export`) and `tools meetings` (`--source wisprflow:<id>`)
