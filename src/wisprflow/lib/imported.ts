@@ -10,7 +10,7 @@ import { loadRmConfig, moveToTrash, resolveTarget, rmCallerFromRuntime } from "@
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
-import { finalTranscript, parseLive } from "./live";
+import { finalTranscript, parseLive, withoutWordLoops } from "./live";
 import type { Meeting } from "./types";
 
 const { log } = logger.scoped("wisprflow-imported");
@@ -128,13 +128,18 @@ function parseExport(raw: string, path: string): ImportedExport {
     return parsed.data;
 }
 
-/** An export of before 2026-12-26 can hold refined lines on the clock of a short sound file (`finalTranscript`). */
-function withPlacedLines(exported: ImportedExport, folder: string): ImportedExport {
-    const { meeting } = exported;
-    const livePath = join(folder, "live.ndjson");
+/**
+ * The export with what this version repairs in a transcript (`finalTranscript`): an export of before 2026-12-26, or of
+ * a Mac with an older version, can hold refined lines on the clock of a short sound file, and words in a loop.
+ */
+function repaired(exported: ImportedExport, folder: string): ImportedExport {
+    const placed = withPlacedLines(exported.meeting, join(folder, "live.ndjson"));
+    return { ...exported, meeting: { ...placed, transcript: withoutWordLoops(placed.transcript) } };
+}
 
+function withPlacedLines(meeting: Meeting, livePath: string): Meeting {
     if (meeting.lineShifts || !existsSync(livePath)) {
-        return exported;
+        return meeting;
     }
 
     try {
@@ -142,12 +147,10 @@ function withPlacedLines(exported: ImportedExport, folder: string): ImportedExpo
         const refined = meeting.transcript.slice(0, meeting.transcript.length - appended);
         const live = parseLive(readFileSync(livePath, "utf8"));
         const { transcript, gap, shifts } = finalTranscript(refined, live, meeting.participants);
-        return shifts.length
-            ? { ...exported, meeting: { ...meeting, transcript, transcriptGap: gap, lineShifts: shifts } }
-            : exported;
+        return shifts.length ? { ...meeting, transcript, transcriptGap: gap, lineShifts: shifts } : meeting;
     } catch (err) {
         log.warn({ err, livePath }, "live transcript unreadable, the export's lines keep their times");
-        return exported;
+        return meeting;
     }
 }
 
@@ -184,7 +187,7 @@ export function readImportedExport(id: string, root: string = importedStoreRoot(
         return structuredClone(cached);
     }
 
-    const parsed = withPlacedLines(parseExport(readFileSync(path, "utf8"), path), folder);
+    const parsed = repaired(parseExport(readFileSync(path, "utf8"), path), folder);
 
     if (identity) {
         parsedExports.set(path, identity, structuredClone(parsed));

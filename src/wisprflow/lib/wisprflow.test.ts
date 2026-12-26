@@ -26,7 +26,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { Command } from "commander";
 import { registerMeetingsCommand } from "../commands/meetings";
 import { parseObservations, parseRoster, participantName, readEvidence } from "./evidence";
-import { ImportConflictError, importExport, importedMeetingFolder } from "./imported";
+import { ImportConflictError, importExport, importedMeetingFolder, readImportedExport } from "./imported";
 import { completeTranscript, finalTranscript, parseLive } from "./live";
 import * as local from "./local";
 import * as mcp from "./mcp";
@@ -1246,7 +1246,10 @@ describe("an export imported from another Mac", () => {
     });
 
     /** An export folder as `meetings export` writes it, with the raw Wispr files in `wispr-raw/`. */
-    function exportFolder(title = "Fixture sync"): string {
+    function exportFolder(
+        title = "Fixture sync",
+        more: { meeting?: Partial<Meeting>; calendar?: unknown } = {}
+    ): string {
         const folder = mkdtempSync(join(tmpdir(), "wispr-export-"));
         const meeting: Meeting = {
             id: meetingId,
@@ -1262,8 +1265,12 @@ describe("an export imported from another Mac", () => {
                 { speakerId: 2, name: "Bob Example", origin: "llm" },
             ],
             transcript: [entry("Alice Example", 1, "Hello Bob."), entry("Bob Example", 3, "Hi Alice.")],
+            ...more.meeting,
         };
-        writeFileSync(join(folder, "meeting.json"), SafeJSON.stringify({ source: "local", meeting, calendar: null }));
+        writeFileSync(
+            join(folder, "meeting.json"),
+            SafeJSON.stringify({ source: "local", meeting, calendar: more.calendar ?? null })
+        );
         writeFileSync(join(folder, "Summary.md"), "# Fixture sync\n");
         writeFileSync(join(folder, "Transcript.md"), "# Fixture sync\n");
         writeFileSync(join(folder, "upload.ogg"), "ogg");
@@ -1446,6 +1453,81 @@ describe("an export imported from another Mac", () => {
             await expect(importExport({ folder: linkedMeeting, force: true })).rejects.toThrow("has no meeting.json");
         } finally {
             rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
+    test("a word loop is cut in an import with no known clock shift, and in one that has its shifts already", async () => {
+        const loop = `Bob, ${"ne, ".repeat(12)}to nejde.`;
+        const transcript = [entry("Alice Example", 1, loop), entry("Bob Example", 3, "Hi Alice.")];
+
+        for (const lineShifts of [undefined, [{ channel: "mic", fromSec: 0, toSec: 1, shiftSec: 1, lines: 1 }]]) {
+            const folder = exportFolder("Fixture sync, loop", { meeting: { transcript } });
+            await importExport({ folder, force: true });
+            const stored = join(importedMeetingFolder(meetingId)!, "meeting.json");
+            const saved = SafeJSON.parse(readFileSync(stored, "utf8"), { strict: true });
+            writeFileSync(stored, SafeJSON.stringify({ ...saved, meeting: { ...saved.meeting, lineShifts } }));
+            expect(readImportedExport(meetingId)?.meeting.transcript.map((line) => line.text)).toEqual([
+                "Bob, ne, ne, ne, to nejde.",
+                "Hi Alice.",
+            ]);
+        }
+    });
+
+    test("the list and the picker show an import once, and show takes its calendar event from the export", async () => {
+        await importExport({
+            folder: exportFolder("Fixture sync, listed", {
+                calendar: { from: "wisprflow", title: "Fixture event", attendees: ["Carol Example"] },
+            }),
+            force: true,
+        });
+        const row = (id: string, start: string): MeetingSummary => ({
+            id,
+            title: "Own meeting",
+            start,
+            hasTranscript: true,
+            folders: [],
+        });
+        const own = [row("own-1", "2026-11-03T09:00:00.000Z"), row("own-2", "2026-11-01T09:00:00.000Z")];
+        const available = spyOn(local, "localAvailable").mockReturnValue(true);
+        const listed = spyOn(local, "listLocalMeetings").mockReturnValue(own);
+        const calendar = spyOn(local, "listLocalCalendar").mockReturnValue([]);
+        const missing = spyOn(local, "getLocalMeeting").mockReturnValue(undefined);
+        const result = spyOn(out, "result").mockImplementation(() => undefined);
+        const print = spyOn(out, "print").mockImplementation(() => undefined);
+        const run = async (...args: string[]) => {
+            const program = new Command().exitOverride();
+            registerMeetingsCommand(program);
+            await program.parseAsync(["meetings", ...args], { from: "user" });
+        };
+        const ids = async (...args: string[]) => {
+            await run("list", "--json", ...args);
+            const answer = SafeJSON.parse(String(result.mock.lastCall?.[0]), { strict: true });
+            return answer.meetings.map((one: MeetingSummary) => (one.imported ? `${one.id} imported` : one.id));
+        };
+
+        try {
+            expect(await ids()).toEqual(["own-1", `${meetingId} imported`, "own-2"]);
+            expect(await ids("--limit", "1")).toEqual(["own-1"]);
+            expect(await ids("nothing like it")).toEqual(["own-1", "own-2"]);
+            expect(await ids("--until", "2026-11-02T09:00:00.000Z")).toEqual(["own-1", "own-2"]);
+
+            const range = { from: new Date("2026-11-01T00:00:00Z"), to: new Date("2026-11-04T00:00:00Z") };
+            expect((await wisprflowSource.meetingsBetween(range))?.map((one) => one.imported)).toEqual([
+                undefined,
+                true,
+                undefined,
+            ]);
+            // A meeting that the app holds too is the app's.
+            listed.mockReturnValue([row(meetingId, "2026-11-02T09:00:00.000Z")]);
+            expect(await ids()).toEqual([meetingId]);
+
+            await run("show", meetingId);
+            expect(String(print.mock.lastCall?.[0])).toContain("Carol Example");
+            expect(calendar).not.toHaveBeenCalled();
+        } finally {
+            for (const spy of [available, listed, calendar, missing, result, print]) {
+                spy.mockRestore();
+            }
         }
     });
 

@@ -193,14 +193,14 @@ export function finalTranscript(
 ): { transcript: TranscriptEntry[]; gap?: TranscriptGap; shifts: LineShift[] } {
     const { transcript, shifts } = placeLines(refined, liveSegments(live));
     const complete = completeTranscript(transcript, live, participants);
-    const loops = complete.transcript.some((entry) => cutWordLoops(entry.text) !== entry.text);
-    return {
-        ...complete,
-        ...(loops
-            ? { transcript: complete.transcript.map((entry) => ({ ...entry, text: cutWordLoops(entry.text) })) }
-            : {}),
-        shifts,
-    };
+    return { ...complete, transcript: withoutWordLoops(complete.transcript), shifts };
+}
+
+/** The lines with each word loop of the speech model cut; the same array when there is none. */
+export function withoutWordLoops(transcript: TranscriptEntry[]): TranscriptEntry[] {
+    return transcript.some((entry) => cutWordLoops(entry.text) !== entry.text)
+        ? transcript.map((entry) => ({ ...entry, text: cutWordLoops(entry.text) }))
+        : transcript;
 }
 
 /** The live lines that say when and on which channel they were heard. */
