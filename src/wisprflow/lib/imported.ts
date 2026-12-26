@@ -120,7 +120,7 @@ export function importedStoreRoot(): string {
 }
 
 function parseExport(raw: string, path: string): ImportedExport {
-    const parsed = exportSchema.safeParse(SafeJSON.parse(raw));
+    const parsed = exportSchema.safeParse(SafeJSON.parse(raw, { strict: true }));
 
     if (!parsed.success) {
         throw new Error(`${path} is not a Wispr Flow meeting export: ${z.prettifyError(parsed.error)}`);
