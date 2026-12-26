@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -8,7 +8,7 @@ import { Button } from "./button/button";
 import { Combobox } from "./combobox/combobox";
 import { FilterToolbar } from "./filter-toolbar/filter-toolbar";
 import { Progress } from "./progress/progress";
-import { htmlToMarkdown, linkFromDraft, markdownToHtml } from "./rich-text-editor/rich-text-editor";
+import { htmlToMarkdown, linkFromDraft, markdownToHtml, sanitizeHtml } from "./rich-text-editor/rich-text-editor";
 import { SearchField } from "./search-field/search-field";
 import { Timeline } from "./timeline/timeline";
 
@@ -30,6 +30,7 @@ function install() {
         document: win.document,
         navigator: win.navigator,
         Node: win.Node,
+        DOMParser: win.DOMParser,
         Element: win.Element,
         HTMLElement: win.HTMLElement,
         getComputedStyle: win.getComputedStyle.bind(win),
@@ -98,6 +99,89 @@ describe("arc kit review fixes", () => {
         expect(htmlToMarkdown(markdownToHtml("one\\\ntwo"))).toBe("one\\\ntwo");
         const fenced = "````\n```\ninner\n```\n````";
         expect(htmlToMarkdown(markdownToHtml(fenced))).toBe(fenced);
+    });
+
+    it("gives typed Markdown characters back as typed after a save and a reopen", () => {
+        const win = install();
+        const typed = [
+            "*not italic* and _not either_",
+            "**not bold** ~~kept~~",
+            "a `tick` pair",
+            "# not a heading",
+            "- not a list",
+            "+ nor this",
+            "1. not numbered",
+            "> not a quote",
+            "---",
+            "``` not a fence",
+            "[not](https://example.com)",
+            "__init__",
+            "back\\*slash",
+            "ends with \\",
+        ];
+        for (const text of typed) {
+            const paragraph = win.document.createElement("p");
+            paragraph.textContent = text;
+            const saved = htmlToMarkdown(paragraph.outerHTML);
+            const reopened = win.document.createElement("div");
+            reopened.innerHTML = markdownToHtml(saved);
+            expect(reopened.innerHTML).toBe(paragraph.outerHTML);
+            expect(htmlToMarkdown(reopened.innerHTML)).toBe(saved);
+        }
+    });
+
+    it("escapes only what would change, so ordinary text is saved as typed", () => {
+        install();
+        for (const text of [
+            "2 * 3 = 6, see snake_case_name (v1.2) - done #4",
+            "C:\\temp\\new and a > b",
+            "# Title\n\n- one\n- two\n\n> quote",
+            "**bold** and _italic_ with `code`",
+        ]) {
+            expect(htmlToMarkdown(markdownToHtml(text))).toBe(text);
+        }
+
+        expect(htmlToMarkdown("<p># one</p>")).toBe("\\# one");
+        expect(htmlToMarkdown("<p>*a*</p>")).toBe("*a\\*");
+    });
+
+    it("writes a long paragraph of Markdown characters without judging every backslash, and it still reads back", () => {
+        const win = install();
+        const paragraph = win.document.createElement("p");
+        paragraph.textContent = "snake_case_name 2 * 3 [x] *star* `tick` ~~no~~ ".repeat(400).trim();
+        const html = paragraph.outerHTML;
+        const split = spyOn(String.prototype, "split");
+        const saved = htmlToMarkdown(html);
+        // One conversion splits the text into lines once, so the count of those calls is the count of conversions.
+        const conversions = split.mock.calls.filter(([separator]) => String(separator) === "\n").length;
+        split.mockRestore();
+        expect(conversions).toBeLessThan(12);
+        const reopened = win.document.createElement("div");
+        reopened.innerHTML = markdownToHtml(saved);
+        expect(reopened.innerHTML).toBe(html);
+    });
+
+    it("keeps inline code that holds backticks", () => {
+        const win = install();
+        for (const code of ["a `b` c", "`", "x``y", "plain"]) {
+            const paragraph = win.document.createElement("p");
+            const element = paragraph.appendChild(win.document.createElement("code"));
+            element.textContent = code;
+            const reopened = win.document.createElement("div");
+            reopened.innerHTML = markdownToHtml(htmlToMarkdown(paragraph.outerHTML));
+            expect(reopened.innerHTML).toBe(paragraph.outerHTML);
+        }
+    });
+
+    it("keeps one line per DIV of pasted HTML", () => {
+        install();
+        expect(sanitizeHtml("<div>first</div><div>second</div>")).toBe("<p>first</p><p>second</p>");
+        expect(sanitizeHtml("<div><div>first</div><div><br></div><div>second</div></div>")).toBe(
+            "<p>first</p><p><br></p><p>second</p>"
+        );
+        expect(sanitizeHtml("<ul><li><div>first</div><div>second</div></li></ul>")).toBe(
+            "<ul><li>first<br>second</li></ul>"
+        );
     });
 
     it("offers no clear button on a disabled or read-only search field", () => {

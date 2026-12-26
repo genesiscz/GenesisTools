@@ -1266,7 +1266,7 @@ async function main(nameArg: string | undefined, opts: StartOptions, passthrough
         // TOOLS_CLAUDE_ACCOUNT lets the statusline (a child of claude) show
         // which account this session was launched as.
         launchEnv = {
-            ...process.env,
+            ...env.getProcessEnv(),
             [accountEnvVar("claude")]: account.name,
             TOOLS_CLAUDE_AUTH: "keychain",
         };
@@ -1312,7 +1312,6 @@ async function main(nameArg: string | undefined, opts: StartOptions, passthrough
                     oauthToken: longLivedToken,
                     // The lead's own values, so a teammate starts Code Mode exactly when its lead does.
                     oauthScopes: launchEnv.CLAUDE_CODE_OAUTH_SCOPES,
-                    subscriptionType: launchEnv.CLAUDE_CODE_SUBSCRIPTION_TYPE,
                     fableModel: FABLE_MODEL_ID,
                     customModelOption: FABLE_MODEL_OPTION,
                     customModelOptionName: FABLE_MODEL_OPTION_NAME,

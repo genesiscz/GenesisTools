@@ -25,8 +25,8 @@ export function guessesOnSamples(
     record: MeetingRecord,
     options: {
         samples: readonly VoiceSample[];
-        /** Whether a guess may count this sample at all. Asked only for a guess that depends on the answer. */
-        usable: (sample: VoiceSample) => boolean;
+        /** Whether a guess of this record may count this sample at all. Asked only for a guess that depends on it. */
+        usable: (sample: VoiceSample, record: MeetingRecord) => boolean;
         names: (name: string, sample: VoiceSample) => boolean;
     }
 ): RangeItem[] {
@@ -51,7 +51,7 @@ export function guessesOnSamples(
         return samples.some(
             (sample) =>
                 names.some((name) => options.names(name, sample)) &&
-                (!comparedWithCheckedSamples(item) || (sample.meeting !== record.id && options.usable(sample)))
+                (!comparedWithCheckedSamples(item) || (sample.meeting !== record.id && options.usable(sample, record)))
         );
     });
 }

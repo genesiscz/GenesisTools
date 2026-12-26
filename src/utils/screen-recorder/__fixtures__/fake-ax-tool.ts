@@ -9,8 +9,11 @@
  * `--fixture-until-stop-dies` exits at the rotate without a result, as a process whose stream failed does;
  * `--fixture-until-stop-hangs` never answers a rotate, as a process whose stream stalled does, and stops at SIGINT;
  * `--fixture-until-stop-refuses` answers a rotate with ax-tool's refusal, and the open piece goes on.
+ * `--fixture-sound-returns` fails the first sound session at its start and records with the next one, all sound on the
+ * real clock; `-late` also ends the second before its first sample, `-quiet` gives no system sound through the tap,
+ * `-deaf` the same while the pieces' levels hear something.
  */
-import { appendFileSync, existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
@@ -42,7 +45,8 @@ if (args[0] === "--help") {
     }
 
     process.stdout.write(
-        "capture: [--display-id ID] [--follow-focus] [--max-long-side PX] [--control-stdin] mute/unmute | set-mic | set-fps | set-threshold | set-max-long-side\n  [--audio system,mic] [--mic-device UID] [--audio-sidecar]\n  ax-tool audio-devices\n" +
+        `capture: ${fixtureMode === "--fixture-no-frame-jpeg" ? "" : "[--frame-jpeg Q] "}` +
+            "[--display-id ID] [--follow-focus] [--max-long-side PX] [--control-stdin] mute/unmute | set-mic | set-fps | set-threshold | set-max-long-side\n  [--audio system,mic] [--mic-device UID] [--audio-sidecar]\n  ax-tool audio-devices\n" +
             (fixtureMode === "--fixture-no-audio-session"
                 ? ""
                 : `  ax-tool audio-record --sources mic,system --segment-sec 60 [--without-screen] [--prefer-tap]${fixtureMode === "--fixture-no-mic-follow" ? "" : " [--mic-follow call]"} [--monitor] [--levels]\n`) +
@@ -130,6 +134,89 @@ if (args[0] === "audio-record" && args.includes("--monitor")) {
     process.stdin.once("end", () => process.exit(0));
     await new Promise<void>((resolve) => process.once("SIGTERM", () => resolve()));
     process.exit(0);
+}
+const soundReturns = fixtureMode?.startsWith("--fixture-sound-returns") ? fixtureMode : undefined;
+if (args[0] === "audio-record" && soundReturns) {
+    const starts = join(outDir, "..", "..", "sound-starts");
+    appendFileSync(starts, "x");
+    const start = readFileSync(starts, "utf8").length;
+    const fails = start === 1 || (start === 2 && soundReturns.endsWith("-late"));
+    const tap = args.includes("--prefer-tap");
+    const sources = (value("--sources") ?? "").split(",");
+    const muted = Object.fromEntries(
+        sources.map((source) => [source, (value("--muted") ?? "").split(",").includes(source)])
+    );
+    const open = new Map<string, { file: string; startedAt: number }>();
+    let sequence = 0;
+    let paused = args.includes("--paused");
+    const openFiles = () => {
+        for (const source of sources) {
+            if (paused || open.has(source) || (tap && source === "system" && /-(quiet|deaf)$/.test(soundReturns))) {
+                continue;
+            }
+
+            sequence += 1;
+            const file = `audio-${String(sequence).padStart(6, "0")}-${source}.m4a`;
+            const startedAt = Date.now();
+            open.set(source, { file, startedAt });
+            writeFileSync(join(outDir, file), "invented sound");
+            print({ event: "segment-started", file, source, zeroAt: new Date(startedAt).toISOString() });
+        }
+    };
+    const closeFiles = () => {
+        for (const [source, { file, startedAt }] of open) {
+            const at = new Date(startedAt).toISOString();
+            const durationMs = Date.now() - startedAt;
+            print({ file, source, at, zeroAt: at, durationMs, mutedSpans: [], kept: "normal" });
+        }
+
+        open.clear();
+    };
+    const state = () => print({ event: "state", state: paused ? "paused" : "recording", sources, muted }, "stderr");
+
+    if (start === 1) {
+        print({ event: "error", message: "the sound service did not answer" }, "stderr");
+    } else {
+        print({ event: "audio-path", path: tap ? "tap" : "stream" }, "stderr");
+        state();
+
+        if (fails) {
+            print({ event: "error", message: "the sound stream ended" }, "stderr");
+        } else {
+            // The microphone opens a moment after the system sound, so the two files start at different times.
+            setTimeout(openFiles, 50);
+        }
+    }
+
+    const stop = () => {
+        closeFiles();
+        process.exit(fails ? 1 : 0);
+    };
+    process.stdin.on("data", (chunk) => {
+        for (const line of chunk.toString().split("\n").filter(Boolean)) {
+            const command = commandSchema.parse(SafeJSON.parse(line, { strict: true }));
+
+            if (command.cmd === "stop") {
+                stop();
+            } else if (command.cmd === "mute" || command.cmd === "unmute") {
+                muted[command.source ?? "mic"] = command.cmd === "mute";
+                state();
+            } else if (command.cmd === "pause" || command.cmd === "resume") {
+                paused = command.cmd === "pause";
+
+                if (paused) {
+                    closeFiles();
+                } else {
+                    openFiles();
+                }
+
+                state();
+            }
+        }
+    });
+    process.stdin.on("end", stop);
+    process.on("SIGINT", stop);
+    await new Promise(() => undefined);
 }
 if (args[0] === "audio-record") {
     mkdirSync(outDir, { recursive: true });
@@ -357,11 +444,11 @@ let frames: Array<Record<string, unknown>> = [];
 let pieceDir = outDir;
 let finished = false;
 const latePng = fixtureMode?.match(/^--fixture-late-png(-old)?=(\d+)$/);
-const capturedAt = latePng ? Number(latePng[2]) : undefined;
+const capturedAt = latePng ? Number(latePng[2]) : soundReturns ? Date.now() : undefined;
 mkdirSync(outDir, { recursive: true });
 
 const keep = (sample: { reason: string; timestampMs?: number; changePercent?: number }) => {
-    const file = `keep-${String(frames.length + 1).padStart(4, "0")}.png`;
+    const file = `keep-${String(frames.length + 1).padStart(4, "0")}.${args.includes("--frame-jpeg") ? "jpg" : "png"}`;
     const path = join(pieceDir, file);
     writeFileSync(path, "png");
     const frame = {
@@ -397,7 +484,8 @@ const pieceResult = (cancelled: boolean) => {
                   return {
                       source,
                       path,
-                      durationMs: 1000,
+                      durationMs: soundReturns && capturedAt ? Date.now() - capturedAt : 1000,
+                      ...(soundReturns ? { startMs: 0 } : {}),
                       mutedSpans: [],
                       ...(fixtureMode === "--fixture-audio-loss" ? { lostSpans: [[100, 750]] } : {}),
                   };
@@ -447,7 +535,15 @@ if (fixtureMode === "--fixture-screen-changes") {
     if (fixtureMode === "--fixture-audio-session-restart-fails") {
         writeFileSync(frameReady, "");
     }
-    if (capturedAt !== undefined) {
+    if (soundReturns === "--fixture-sound-returns-deaf") {
+        // The pieces' own meter, every 100 ms as ax-tool sends it.
+        setInterval(
+            () =>
+                print({ event: "levels", atMs: Date.now(), mic: 0, system: 0.2, input: null, output: null }, "stderr"),
+            100
+        );
+    }
+    if (latePng && capturedAt !== undefined) {
         const landed = new Date(capturedAt + 800);
         utimesSync(firstPng, landed, landed);
     }

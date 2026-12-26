@@ -11,7 +11,11 @@ import {
     channelEnergy,
     type SilentCallSpan,
 } from "@genesiscz/utils/meetings/energy";
-import { participantNamer, unifyParticipants } from "@genesiscz/utils/meetings/participant-names";
+import {
+    participantNamer,
+    unifyParticipants,
+    withoutRosterControls,
+} from "@genesiscz/utils/meetings/participant-names";
 import {
     type DeviceDecision,
     isRosterControl,
@@ -24,6 +28,7 @@ import {
     JOIN_SOUND_MERGED,
     type JoinPart,
     MEETING_UNCHANGED,
+    type MeetingParticipant,
     type MeetingRecord,
     MeetingStore,
 } from "@genesiscz/utils/meetings/record";
@@ -49,8 +54,9 @@ import {
 import type { ChannelEvidence } from "./engine/signal/ChannelEvidence";
 import { combinedEvidence, type SourceEvidence } from "./evidence-sources";
 import { clockMove, movedValue, toJoinedSec, toPartSec } from "./join-clock";
+import { ownerOfRecordings } from "./own-recording/people";
 import { writtenLayoutOf } from "./own-recording/two-channels";
-import { personStays, presenceOf, rosterPresence, speechAfter } from "./person-stays";
+import { leaveHolds, personStays, presenceOf, rosterPresence } from "./person-stays";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./platforms";
 import { missingProjectWarning } from "./project";
 import { loadMeetingSound, type MeetingSound, readSoundInputs, type SoundInputs } from "./sound";
@@ -250,10 +256,14 @@ export class OpenedMeeting {
     private soundInputsOnce?: Promise<SoundInputs>;
     /** A platform's attendance per choice (spec and id): one read serves the statistics and the evidence alike. */
     private readonly attendanceOnce = new Map<string, Promise<LoadedPresence>>();
+    /** Whether a read also refreshes the record's own copy of its sources: only for a command that changes the record. */
+    private saveCopy = false;
     /** Opens the source on the first read: the record's linked source, or one recording's own (`recordingReading`). */
-    private openLinked: () => Promise<LinkedSource> = () => linkedSource(this.current, this.store);
+    private openLinked: () => Promise<LinkedSource> = () =>
+        linkedSource(this.current, this.store, { saveCopy: this.saveCopy });
     /** Opens the sources beside the owner of the lines; a recording of a joined record has none of its own. */
-    private openOthers: () => Promise<readonly LinkedSource[]> = () => otherSources(this.current, this.store);
+    private openOthers: () => Promise<readonly LinkedSource[]> = () =>
+        otherSources(this.current, this.store, { saveCopy: this.saveCopy });
 
     private constructor(
         readonly store: MeetingStore,
@@ -272,7 +282,7 @@ export class OpenedMeeting {
     }
 
     /**
-     * Opens a record. `linked` replaces the source that owns the lines (a fake source in tests); a list replaces every
+     * Opens a record to read it: nothing that is read changes a file of the record. `linked` replaces the source that owns the lines (a fake source in tests); a list replaces every
      * source, the owner of the lines first (the finish, which reads only from this Mac).
      */
     static of(
@@ -288,9 +298,20 @@ export class OpenedMeeting {
         return opened;
     }
 
+    /**
+     * Opens a record for a command that changes it. What its sources answer also refreshes the record's own copy
+     * (`source-copy.ts`), so the copy holds the lines that the change is about.
+     */
+    static forChange(...options: Parameters<typeof OpenedMeeting.of>): OpenedMeeting {
+        const opened = OpenedMeeting.of(...options);
+        opened.saveCopy = true;
+        return opened;
+    }
+
     /** The same reading under other settings: the source, the evidence and the levels it holds stay read. */
     withConfig(config: MeetingsConfig): OpenedMeeting {
         const next = OpenedMeeting.of(this.store, this.current, undefined, config);
+        next.saveCopy = this.saveCopy;
         next.linkedOnce = this.linkedOnce;
         next.meetingOnce = this.meetingOnce;
         next.evidenceOnce = this.evidenceOnce;
@@ -301,6 +322,7 @@ export class OpenedMeeting {
     /** The same reading for a meeting whose seats say something else. What is read of the source and its sound stays. */
     withSeats(seats: MeetingRecord["seats"]): OpenedMeeting {
         const next = OpenedMeeting.of(this.store, { ...this.current, seats });
+        next.saveCopy = this.saveCopy;
         next.configOnce = this.configOnce;
         next.linkedOnce = this.linkedOnce;
         next.meetingOnce = this.meetingOnce;
@@ -473,10 +495,17 @@ export class OpenedMeeting {
                 })
             );
             return evidence?.audioPath && evidence.segments.length
-                ? alignedEvidence(this.store, this.current, evidence, await this.calibrationOptions())
+                ? alignedEvidence(this.store, this.current, evidence, await this.calibrationOptions(), {
+                      lines: await this.linesForReconnects(evidence),
+                  })
                 : evidence;
         });
         return this.ownerEvidenceOnce;
+    }
+
+    /** The source's lines, read only for a recording whose recorder connected to its recognizer again. */
+    private async linesForReconnects(evidence: MeetingEvidence): Promise<SourceMeeting["transcript"]> {
+        return evidence.segments.some(({ connection }) => connection) ? (await this.meeting()).transcript : [];
     }
 
     async calibrationOptions(): Promise<ChannelCalibrationOptions> {
@@ -588,6 +617,7 @@ export class OpenedMeeting {
                 lines,
                 speaking: evidence.speaking,
                 matchedVoices,
+                sureVoices: matchedCallVoices(record, lines, undefined, { sure: true }),
                 departures,
                 silenceMinutes,
                 callSilent: record.evidence?.channels?.callSilent,
@@ -615,6 +645,7 @@ export class OpenedMeeting {
         }
         const lines = lineEvidence(meeting.transcript, evidence, presence, (await this.energy()).share);
         const matchedVoices = matchedCallVoices(this.current, lines);
+        const sureVoices = matchedCallVoices(this.current, lines, undefined, { sure: true });
         const departures = identifiedDepartures({
             devices: this.roomDevices,
             record: this.current,
@@ -641,13 +672,12 @@ export class OpenedMeeting {
                     event.name === stay.name &&
                     event.atSec >= stay.fromSec &&
                     event.atSec < stay.toSec &&
-                    !speechAfter({
+                    leaveHolds(event, {
                         record: this.current,
-                        name: stay.name,
-                        after: event.atSec + 5,
                         lines,
                         speaking: evidence.speaking,
                         matchedVoices,
+                        sureVoices,
                     })
             );
             return departure ? { ...stay, toSec: departure.atSec } : stay;
@@ -758,7 +788,8 @@ export class OpenedMeeting {
             return;
         }
         const options = await this.calibrationOptions();
-        const aligned = alignedEvidence(this.store, this.current, evidence, options, measured);
+        const lines = await this.linesForReconnects(evidence);
+        const aligned = alignedEvidence(this.store, this.current, evidence, options, { measured, lines });
         const combined = await this.combined(aligned);
         const energy = await energyMicShareFor(this.store, this.current, combined, options, measured);
         signal?.throwIfAborted();
@@ -1164,7 +1195,8 @@ export class OpenedMeeting {
     /**
      * One participant per person, saved: the roster named the recording user by the account while the call was live,
      * and the source's own label names the user; a calendar lists a person by the email beside the roster's name. The
-     * person keeps the name, the other names become aliases, and the seats follow. True when the record changed.
+     * person keeps the name, the other names become aliases, and the seats follow. A control of the call window that an
+     * older record holds as the user becomes the user (`withoutRosterControls`). True when the record changed.
      */
     async joinParticipantNames(): Promise<boolean> {
         const selfLabel = (await this.evidence())?.selfName;
@@ -1173,7 +1205,17 @@ export class OpenedMeeting {
             .then((meeting) => meeting.speakers.map((speaker) => speaker.name))
             .catch(() => []);
 
-        if (!unifyParticipants(this.current.participants, selfLabel, labels)) {
+        const owner = this.current.participants.some((person) => isRosterControl(person.name))
+            ? selfLabel && !isRosterControl(selfLabel)
+                ? selfLabel
+                : ownerOfRecordings(this.store)
+            : undefined;
+        const joinedNames = (participants: readonly MeetingParticipant[]) => {
+            const people = withoutRosterControls(participants, owner);
+            return unifyParticipants(people ?? participants, selfLabel, labels) ?? people;
+        };
+
+        if (!joinedNames(this.current.participants)) {
             return false;
         }
 
@@ -1182,7 +1224,7 @@ export class OpenedMeeting {
             this.current.id,
             { command: "collect", change: "join the names of one person into one participant" },
             (next) => {
-                const unified = unifyParticipants(next.participants, selfLabel, labels);
+                const unified = joinedNames(next.participants);
 
                 if (!unified) {
                     return MEETING_UNCHANGED;
@@ -1193,7 +1235,9 @@ export class OpenedMeeting {
                 const personName = participantNamer(unified);
 
                 if (next.seats) {
-                    next.seats = renameSeats(next.seats, personName);
+                    next.seats = renameSeats(next.seats, (name) =>
+                        owner && isRosterControl(name) ? owner : personName(name)
+                    );
                 }
             }
         );

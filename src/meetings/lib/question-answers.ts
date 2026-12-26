@@ -6,6 +6,7 @@ import {
     type MeetingItem,
     type MeetingRecord,
     meetingItemSchema,
+    microphoneOwner,
     nextId,
     VOICE_JOIN,
 } from "@genesiscz/utils/meetings/record";
@@ -18,12 +19,20 @@ import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
+import { VOICE_RULES } from "./engine/evidence/ProposalReconciler";
 import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
 import { answeredShare } from "./engine/identity/GroupAnchors";
 import { linesOfRange } from "./engine/learning/heard-voice";
 import { type Contradiction, contradictionOf, settleContradiction } from "./engine/review/contradiction";
 import { aboutVoice } from "./engine/review/WholeVoiceQuestions";
-import { parsePersonAnswer, personPresent, recordPeople, sentenceSegments } from "./listen-answers";
+import {
+    parsePersonAnswer,
+    personKey,
+    presentInQuestion,
+    recordPeople,
+    sentenceSegments,
+    statedAnswer,
+} from "./listen-answers";
 import { DEFAULT_LONGEST_CLIP_SEC, type PlayedPart, playedEnough, playedPart } from "./played-part";
 import {
     heardKey,
@@ -39,6 +48,7 @@ import {
     TERM_CLIP_SEC,
     wordPriority,
 } from "./questions";
+import { putAssignments } from "./speaker-assign";
 import { anchorScores, speakerScoresOf } from "./speaker-scores";
 import { decisionLedger, ledgerEntryFor } from "./transcript-corrections";
 
@@ -206,12 +216,12 @@ function heardLines(question: QuestionItem, transcript: TranscriptLines): number
     return startSec !== undefined && (transcript.end(running) ?? startSec) >= question.fromSec ? [running] : [];
 }
 
-/** Gives a speaker question without targets the lines it is about, or refuses when it has none. Mutates `record`. */
-function targetHeardLines(
+/** The lines that a speaker question without targets is about and that its clip plays, or the refusal when it has none. */
+function untargetedLines(
     record: MeetingRecord,
     question: QuestionItem,
-    options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number; now: string }
-): void {
+    options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number }
+): { lines: TranscriptLines; heard: number[] } {
     const label = questionLabel(record, question.id);
 
     if (!options.transcript) {
@@ -240,6 +250,17 @@ function targetHeardLines(
         );
     }
 
+    return { lines, heard };
+}
+
+/** Gives a speaker question without targets the lines it is about, or refuses when it has none. Mutates `record`. */
+function targetHeardLines(
+    record: MeetingRecord,
+    question: QuestionItem,
+    options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number; now: string }
+): void {
+    const { lines, heard } = untargetedLines(record, question, options);
+
     // The answer to another part of the same line made its range already.
     const turn = lineTurnSchema.safeParse(question.evidence?.lineTurn).data;
     const earlier = turn
@@ -258,7 +279,7 @@ function targetHeardLines(
     }
 
     for (const index of heard) {
-        const source = options.transcript[index]!;
+        const source = lines.entries[index]!;
         const target = meetingItemSchema.parse({
             id: nextId("i", record.items),
             kind: "speaker-range",
@@ -274,8 +295,6 @@ function targetHeardLines(
         question.decides.push(target.id);
     }
 }
-
-const SIDE_HINT = { mic: ", on your microphone", call: ", from the call", mixed: "" } as const;
 
 /**
  * "Several voices": the question is cut into one question per line inside it, and a long line also where the voice
@@ -306,6 +325,7 @@ export function splitQuestion(
         return [];
     }
 
+    const sideHint = { mic: `, on ${microphoneOwner(record).whose} microphone`, call: ", from the call", mixed: "" };
     const addressed = linesOf(options.transcript);
     const lastTimed = options.transcript.findLastIndex((entry) => entry.startSec !== undefined);
     const ranges = record.items.filter(
@@ -399,7 +419,7 @@ export function splitQuestion(
             status: "suggested",
             fromSec: run.fromSec,
             toSec: run.toSec,
-            question: `Who says "${words.length > 120 ? `${words.slice(0, 120)}…` : words}" (${formatClock(run.fromSec)} to ${formatClock(run.toSec)}${SIDE_HINT[run.side]})?`,
+            question: `Who says "${words.length > 120 ? `${words.slice(0, 120)}…` : words}" (${formatClock(run.fromSec)} to ${formatClock(run.toSec)}${sideHint[run.side]})?`,
             evidence: {
                 ...part.evidence,
                 rank: questionRank(part),
@@ -535,7 +555,8 @@ function stretchOf(range: RangeItem, run: readonly number[], lines: TranscriptLi
  * lines; the other lines get a range of their own, which stays open with its guess. A range with no played line leaves
  * the question. Of 18 lines that older answers named without playing them and that somebody judged by ear later, 7 were
  * right (2026-12-22). With `voice` the question is about one whole voice: its other lines take the answer as a guess,
- * as sure as so many heard lines of a voice make it. Mutates `record` only when at least one line was played.
+ * as sure as so many heard lines of a voice make it, or as sure as they were when they had this name. With `nobodyOf`
+ * they lose the guess of anybody whom the answer refused. Mutates `record` only when at least one line was played.
  */
 function keepPlayedLines(
     record: MeetingRecord,
@@ -546,6 +567,10 @@ function keepPlayedLines(
         now: string;
         /** Whose voice it is, when the question asks about a voice and the answer is one person. */
         voice?: string;
+        /** Whom the voice is not, when the question asks about a voice and the answer takes nobody that it offered. */
+        nobodyOf?: readonly string[];
+        /** A person's name as the meeting shows it: a guess can hold a name from before a rename or a merge. */
+        nameOf: (name: string) => string;
     }
 ): void {
     const { longestClipSec } = options;
@@ -580,6 +605,8 @@ function keepPlayedLines(
         heard: heard.reduce((sum, run) => sum + Math.max(1, run.lines.length), 0),
         now: options.now,
         ...(options.voice ? { voice: options.voice } : {}),
+        ...(options.nobodyOf ? { nobodyOf: options.nobodyOf } : {}),
+        nameOf: options.nameOf,
         guessOf: (range) => range,
     });
 }
@@ -600,15 +627,39 @@ export function cutToPlayed(options: {
     now: string;
     /** Whose voice it is, when the question asks about a voice and the answer is one person. */
     voice?: string;
+    /** Whom the voice is not, when the answer about it takes nobody that the question offered. */
+    nobodyOf?: readonly string[];
+    nameOf?: (name: string) => string;
     guessOf: (range: RangeItem) => RangeItem | undefined;
 }): void {
-    const { record, question, lines, voice } = options;
+    const { record, question, lines, voice, nobodyOf, nameOf = (name: string) => name } = options;
+    const isPerson = (range: RangeItem, name: string) =>
+        range.speaker !== undefined && sameName(nameOf(range.speaker), nameOf(name));
     const asOpen = (range: RangeItem): RangeItem => {
         range.evidence = { ...range.evidence, notPlayedBy: question.id };
 
+        if (range.status === "suggested" && nobodyOf?.some((name) => isPerson(range, name))) {
+            // Nobody heard this line, so it is not refused: it only loses the guess. The next run gives it a number.
+            delete range.speaker;
+            delete range.confidence;
+            delete range.candidates;
+            const { candidateScores: _scores, ...evidence } = range.evidence;
+            range.evidence = { ...evidence, propagatedFrom: question.id };
+        }
+
         if (voice && range.status === "suggested") {
-            const confidence = answeredShare(options.heard, options.heard);
+            const lent = answeredShare(options.heard, options.heard);
+            // An answer that agrees with the guess never makes it less certain.
+            const agrees = isPerson(range, voice);
+            const confidence = agrees ? Math.max(lent, range.confidence ?? 0) : lent;
             const scores = speakerScoresOf(range);
+            if (!agrees) {
+                // The reasons for the name from before say nothing of this one.
+                const own = range.rules.filter((rule) => VOICE_RULES.has(rule));
+                range.rules = own.length > 0 ? own : range.rules;
+                range.candidates = [voice];
+            }
+
             range.speaker = voice;
             range.confidence = confidence;
             range.evidence.propagatedFrom = question.id;
@@ -706,10 +757,62 @@ function proposedSplit(
 }
 
 /**
+ * "Several people speak here": each line that the clip played says so and names nobody (ADR 0115). The other lines of
+ * the question keep their guess, and nothing asks about the clip again. Mutates `record`.
+ */
+function answerSeveral(
+    record: MeetingRecord,
+    question: QuestionItem,
+    options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number; now: string }
+): void {
+    if (contradictionOf(question) || lineTurnSchema.safeParse(question.evidence?.lineTurn).success) {
+        throw new AnswerWithoutLineError(
+            `${questionLabel(record, question.id)} asks about one voice: answer it with one person, or skip it`
+        );
+    }
+
+    const { transcript, longestClipSec } = options;
+    const ranges = record.items.filter(
+        (item): item is RangeItem => item.kind === "speaker-range" && question.decides.includes(item.id)
+    );
+    const lines = transcript && new TranscriptLines(transcript);
+    let heard: number[];
+    if (ranges.length === 0 || !lines) {
+        ({ heard } = untargetedLines(record, question, options));
+    } else {
+        const part = playedPart({ record, question, lines, longestSec: longestClipSec });
+        heard = ranges.flatMap((range) =>
+            runsOf({ range, lines, part }).runs.flatMap((run) => (run.heard ? run.lines : []))
+        );
+        if (heard.length === 0) {
+            throw nothingPlayed(record, question, part);
+        }
+    }
+
+    putAssignments(
+        record,
+        [...new Set(heard)].map((index) => {
+            const { speaker: label, startSec } = transcript![index]!;
+            return { label, fromSec: startSec!, toSec: startSec!, several: true as const, transcriptLine: index };
+        }),
+        options.now
+    );
+    skipQuestion(record, question.id, options.now);
+}
+
+/**
  * Writes an answer into the record: the question is confirmed, and each item it decides is confirmed with the answer
  * (a range's speaker, a term's spelling, a join's speaker) or rejected when the answer is "none of these". Returns
  * the confirmed term and join corrections for the ledger. Mutates `record`.
  */
+/** Whom an answer to a question can name without a question back: its choices and the people who were there. */
+export function answerPeople(record: MeetingRecord, question: QuestionItem, more: readonly string[] = []): string[] {
+    const present = presentInQuestion(record, question);
+    return [...question.choices, ...recordPeople(record), ...more].filter(
+        (name) => question.choices.some((choice) => sameName(choice, name)) || present(name)
+    );
+}
+
 export function answerQuestion(
     record: MeetingRecord,
     id: string,
@@ -717,6 +820,8 @@ export function answerQuestion(
         answer: string;
         /** A journaled single-speaker name can be absent from this copy's current choice list. */
         knownSpeaker?: boolean;
+        /** A one-word name in the answer is a new person: somebody was asked and said so (`answerCheck`). */
+        newPerson?: boolean;
         comment?: string;
         now: string;
         except?: readonly string[];
@@ -749,20 +854,39 @@ export function answerQuestion(
         throw new Error("An empty answer decides nothing: answer with a person, word or comment");
     }
     const nameOf = options.name ?? ((name: string) => name);
-    const candidates = [...question.choices, ...recordPeople(record), ...(options.people ?? [])].filter(
-        (name) =>
-            question.choices.some((choice) => sameName(choice, name)) || personPresent(record, name, question.fromSec)
-    );
+    const candidates = answerPeople(record, question, options.people);
     const self = record.participants.find((person) => person.self)?.name;
-    const parsed =
+    // The current name of each person first, then the stored one: either names the person.
+    const people = [...candidates.map(nameOf), ...candidates];
+    const known =
         question.about === "speaker" && !options.knownSpeaker && answer.toLowerCase() !== NONE_OF_THESE
-            ? parsePersonAnswer({
-                  text: answer,
-                  // The current name of each person first, then the stored one: either names the person.
-                  people: [...candidates.map(nameOf), ...candidates],
-                  self: self === undefined ? undefined : nameOf(self),
+            ? parsePersonAnswer({ text: answer, people, self: self === undefined ? undefined : nameOf(self) })
+            : undefined;
+    const stated =
+        known?.kind === "comment"
+            ? statedAnswer(known.text, (name) => people.find((person) => personKey(person) === personKey(name)), {
+                  newPerson: options.newPerson,
               })
             : undefined;
+    if (stated && stated.kind !== "people") {
+        if (stated.kind === "several") {
+            answerSeveral(record, question, {
+                transcript: options.transcript,
+                longestClipSec: options.longestClipSec ?? DEFAULT_LONGEST_CLIP_SEC,
+                now: options.now,
+            });
+        } else {
+            skipQuestion(record, question.id, options.now);
+        }
+
+        if (options.comment?.trim()) {
+            question.comment = [question.comment, options.comment.trim()].filter(Boolean).join("\n");
+        }
+
+        return [];
+    }
+
+    const parsed = stated ?? known;
     if (parsed?.kind === "comment") {
         question.comment = [question.comment, parsed.text, options.comment].filter(Boolean).join("\n");
         return [];
@@ -843,12 +967,15 @@ export function answerQuestion(
             now: options.now,
         });
     } else if (question.about === "speaker" && !turn && !contradiction) {
-        const oneVoice = !none && (voices?.length ?? 1) === 1 && (aboutVoice(question) || microphoneVoiceOf(question));
+        const wholeVoice = aboutVoice(question) || microphoneVoiceOf(question) !== undefined;
+        const oneVoice = !none && (voices?.length ?? 1) === 1 && wholeVoice;
         keepPlayedLines(record, question, {
             transcript: options.transcript,
             longestClipSec,
             now: options.now,
             ...(oneVoice ? { voice: answer } : {}),
+            ...(none && wholeVoice ? { nobodyOf: question.choices } : {}),
+            nameOf,
         });
     }
 

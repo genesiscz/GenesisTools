@@ -16,6 +16,11 @@ export interface EvidenceSegment {
     text?: string;
     /** The live recognizer's voice id: its own clustering, separate from the refined transcript's speaker ids. */
     voiceId?: number;
+    /**
+     * Which connection of the recorder to its recognizer wrote the segment, from 0. Absent when the recording has one
+     * connection. The recorder's clock is right again at a new one, and is at its worst just before it.
+     */
+    connection?: number;
 }
 
 /** Who the meeting platform showed as speaking (and muted) at one moment. */

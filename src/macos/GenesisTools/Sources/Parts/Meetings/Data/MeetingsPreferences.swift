@@ -429,6 +429,9 @@ extension MeetingsPreferences {
     enum Panes {
         enum TranscriptPane: String, CaseIterable { case auto, always, never }
         enum SourcesOpen: String, CaseIterable { case auto, always, never }
+        /// When ⌘Q needs a second press (`MeetingsQuitKeyGuard`): right after a play link moved the keyboard here, at
+        /// every ⌘Q, or never.
+        enum QuitKey: String, CaseIterable { case afterLink, always, never }
 
         static let timelineShown = MeetingsWindowSetting(
             key: "meetings.timeline.shown", defaultValue: true, choices: [true, false],
@@ -450,6 +453,10 @@ extension MeetingsPreferences {
             key: "meetings.window.autoHideSidebar", defaultValue: true, choices: [true, false],
             title: "Hide the sidebar in a narrow window",
             detail: "Below 1150 pt wide the sidebar steps aside and comes back when the window widens. Off: only the toolbar button shows or hides it.")
+        static let openQuestions = MeetingsWindowSetting(
+            key: "meetings.window.openQuestions", defaultValue: true, choices: [true, false],
+            title: "Open questions in the sidebar",
+            detail: "The questions of all meetings about who speaks, with their number. Off: View → Open Questions (⌘4) still shows them.")
         /// 700, not the first pick of 560: 560 is the window's smallest height (`MeetingsFace.minimumSize`), so the dock
         /// never folded at any size, and at 600 pt the full dock (about 330 pt) left about 90 pt of rows.
         static let collapseHeight = MeetingsWindowSetting(
@@ -474,6 +481,11 @@ extension MeetingsPreferences {
             key: "meetings.context.sourcesOpen", defaultValue: SourcesOpen.auto, choices: SourcesOpen.allCases,
             title: "Open the sources of a meeting",
             detail: "What each source saw and heard, on the Context tab. Auto opens it when there are several sources or something is missing.")
+
+        static let quitKey = MeetingsWindowSetting(
+            key: "meetings.window.quitKey", defaultValue: QuitKey.afterLink, choices: QuitKey.allCases,
+            title: "⌘Q quits when pressed",
+            detail: "A play link can move the keyboard here while you type. A ⌘Q or ⌘W in the next 3 seconds was perhaps meant for the other app, so it asks for a second press.")
 
         static let frameBoxes = MeetingsWindowSetting(
             key: "meetings.screen.viewer.boxes", defaultValue: true, choices: [true, false],

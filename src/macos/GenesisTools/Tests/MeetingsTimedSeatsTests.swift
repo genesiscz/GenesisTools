@@ -48,7 +48,7 @@ final class MeetingsTimedSeatsTests: XCTestCase {
          "microphones":[{"id":"self","people":["Reed Example","Fern Example"]}]}
         """#.utf8)
         var draft = MeetingSeatsDraft(try JSONDecoder().decode(MeetingSeats.self, from: data))
-        draft.joins[2] = "0:05"
+        try draft.joins.change(2) { $0 = "0:05" }
         XCTAssertEqual(draft.roomJoins, ["", "01:00"])
         XCTAssertEqual(draft.roomLeaves, ["", "02:00"])
         XCTAssertNil(draft.problem)
@@ -65,20 +65,20 @@ final class MeetingsTimedSeatsTests: XCTestCase {
         XCTAssertEqual(reopened.remote.map(\.toSec), [60, nil, nil])
         XCTAssertEqual(try reopened.remote.required(1).label, "Guest")
         XCTAssertEqual(reopened.microphones, [.init(id: "self", people: ["Reed Example", "Fern Example"])])
-        draft.roomLeaves[1] = "2:05"
+        try draft.roomLeaves.change(1) { $0 = "2:05" }
         XCTAssertEqual(try draft.parsed.roomRows.required(1).toSec, 125)
-        draft.roomJoins[1] = "0:59"
+        try draft.roomJoins.change(1) { $0 = "0:59" }
         XCTAssertNotNil(draft.problem)
-        draft.roomJoins[1] = "1:00"
-        draft.leaves[0] = "1:01"
+        try draft.roomJoins.change(1) { $0 = "1:00" }
+        try draft.leaves.change(0) { $0 = "1:01" }
         XCTAssertNotNil(draft.problem)
-        draft.leaves[0] = "1:00"
+        try draft.leaves.change(0) { $0 = "1:00" }
         draft.removeRemote(at: 0)
         XCTAssertEqual(draft.parsed.remote.map(\.name), ["Fern Example", "Ash Example"])
         XCTAssertEqual(draft.parsed.microphones, reopened.microphones)
         draft.seatRemote("Fern Example", additionalInterval: true)
-        draft.joins[2] = "0:05"
-        draft.leaves[2] = "0:55"
+        try draft.joins.change(2) { $0 = "0:05" }
+        try draft.leaves.change(2) { $0 = "0:55" }
         XCTAssertNil(draft.problem)
         XCTAssertEqual(try draft.parsed.remote.required(2).fromSec, 5)
         XCTAssertEqual(try draft.parsed.roomRows.required(1).toSec, 125)
@@ -88,7 +88,7 @@ final class MeetingsTimedSeatsTests: XCTestCase {
         let old = try JSONDecoder().decode(MeetingSeats.self, from: Data(#"{"remote":[{"name":"Ash Example","fromSec":20,"toSec":20}]}"#.utf8))
         XCTAssertNil(old.intervalProblem(allowEmptyRemote: true))
         var draft = MeetingSeatsDraft(MeetingSeats(remote: [.init(name: "Ash Example", fromSec: 20)]))
-        draft.leaves[0] = "0:20"
+        try draft.leaves.change(0) { $0 = "0:20" }
         XCTAssertNotNil(draft.problem)
     }
 
@@ -138,7 +138,7 @@ final class MeetingsTimedSeatsTests: XCTestCase {
         XCTAssertNil(draft.problem)
         XCTAssertEqual(draft.parsed.remote.map(\.fromSec), [1.387, 2.5])
         XCTAssertEqual(draft.times(.remote, at: 0).from, 1.387)
-        draft.joins[0] = "0:30"
+        try draft.joins.change(0) { $0 = "0:30" }
         XCTAssertEqual(try draft.parsed.remote.required(0).fromSec, 30)
         let room = MeetingSeatsDraft(try JSONDecoder().decode(MeetingSeats.self,
                                                               from: Data(#"{"room":[{"name":"Reed Example","fromSec":0.4,"toSec":120}]}"#.utf8)))

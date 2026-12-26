@@ -6,7 +6,7 @@ import { isRosterControl } from "@genesiscz/utils/meetings/people";
 import type { MeetingEvidence } from "@genesiscz/utils/meetings/sources";
 import type { EvidenceSegment, SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
 import { z } from "zod";
-import { parseLive } from "./live";
+import { liveSegments, parseLive } from "./live";
 
 const { log } = logger.scoped("wisprflow-evidence");
 
@@ -229,27 +229,16 @@ export function readEvidence(folder: string, selfName: string | undefined): Meet
         ? readdirSync(folder).map((name) => ({ name, bytes: statSync(join(folder, name)).size }))
         : [];
     const livePath = join(folder, "live.ndjson");
-    const segments: EvidenceSegment[] = existsSync(livePath)
-        ? parseLive(readFileSync(livePath, "utf8")).flatMap((line) => {
-              const source = line.speaker?.source;
-
-              if ((source !== "mic" && source !== "system") || line.endRecordingMs === undefined) {
-                  return [];
-              }
-
-              return [
-                  {
-                      startSec: line.startRecordingMs! / 1000,
-                      endSec: line.endRecordingMs / 1000,
-                      channel: source,
-                      ...(line.text?.trim() ? { text: line.text.trim() } : {}),
-                      ...(line.speaker?.id !== undefined ? { voiceId: line.speaker.id } : {}),
-                      ...(source === "system" && line.speaker?.name
-                          ? { liveName: participantName(line.speaker.name) }
-                          : {}),
-                  },
-              ];
-          })
+    const live = existsSync(livePath) ? parseLive(readFileSync(livePath, "utf8")) : [];
+    // Nearly every recording has one connection, and then the mark says nothing.
+    const reconnected = live.some((line) => line.upstreamEpoch);
+    const segments: EvidenceSegment[] = live.length
+        ? liveSegments(live).map(({ line: { speaker, upstreamEpoch }, ...segment }) => ({
+              ...segment,
+              ...(reconnected ? { connection: upstreamEpoch ?? 0 } : {}),
+              ...(speaker?.id !== undefined ? { voiceId: speaker.id } : {}),
+              ...(segment.channel === "system" && speaker?.name ? { liveName: participantName(speaker.name) } : {}),
+          }))
         : [];
     const observationsPath = join(folder, "speakers.observations.ndjson");
     const observationsRaw = existsSync(observationsPath) ? readFileSync(observationsPath, "utf8") : "";

@@ -121,7 +121,7 @@ export function explainRuleErrors({
             field?.name && field.name !== error.referenceName
                 ? `${field.name} (${error.referenceName})`
                 : error.referenceName;
-        lines.push(`  ${label}: ${reasonOf(error.flags)}`);
+        lines.push(`  ${label}: ${reasonOf(error.flags) || error.message || "Azure DevOps gave no reason"}`);
 
         const values = field?.allowedValues ?? [];
 

@@ -36,6 +36,81 @@ function makeRuntime(behaviour: (call: LoadCall, attempt: number) => void) {
     return { runtime, calls };
 }
 
+describe("a speech model on the GPU", () => {
+    const model = "onnx-community/whisper-large-v3-turbo";
+    const speech = "automatic-speech-recognition";
+
+    /** A GPU that fails at the load or in a call, and a CPU that answers with its name. */
+    function onGpu(failure: { load?: string; run?: string }) {
+        const devices: unknown[] = [];
+        const released: unknown[] = [];
+        const runtime = new TransformersJsRuntime({
+            ensureInstalled: async () => true,
+            resolveDeviceFn: async () => "webgpu",
+            loader: async (_task, _model, { device }) => {
+                devices.push(device);
+                if (device === "webgpu" && failure.load) {
+                    throw new Error(failure.load);
+                }
+
+                const run = async () => {
+                    if (device === "webgpu" && failure.run) {
+                        throw new Error(failure.run);
+                    }
+
+                    return device;
+                };
+                const step = async () => ({ logits: { data: [await run()].map((on) => (on === "cpu" ? 1 : 2)) } });
+                return Object.assign(run, {
+                    tokenizer: {},
+                    model: Object.assign(step, { generation_config: { decoder_start_token_id: 1 } }),
+                    processor: async () => ({}),
+                    dispose: async () => void released.push(device),
+                });
+            },
+        });
+        return { runtime, devices, released };
+    }
+
+    test("answers from the GPU, and is released with the runtime", async () => {
+        const { runtime, devices, released } = onGpu({});
+        const pipe = await runtime.getPipeline(speech, model);
+        expect(await pipe("sound")).toBe("webgpu");
+        runtime.dispose();
+        // Released in the call itself: a process that ends with an open one crashes.
+        expect({ devices, released }).toEqual({ devices: ["webgpu"], released: ["webgpu"] });
+    });
+
+    test("a GPU that cannot load or run it leaves the work to the CPU, once and for all", async () => {
+        const lost = onGpu({ run: "Non-zero status code returned while running Conv node. WebGPU device lost" });
+        const pipe = await lost.runtime.getPipeline(speech, model);
+        expect([await pipe("one"), await pipe("two")]).toEqual(["cpu", "cpu"]);
+        expect(lost.devices).toEqual(["webgpu", "cpu"]);
+
+        const none = onGpu({ load: "Failed to get a WebGPU adapter." });
+        expect(await (await none.runtime.getPipeline(speech, model))("one")).toBe("cpu");
+        expect(none.devices).toEqual(["webgpu", "cpu"]);
+    });
+
+    test("gives the model itself too, which hears the language, and with the CPU behind it", async () => {
+        const step = async (failure: Parameters<typeof onGpu>[0]) => {
+            const pipe = await onGpu(failure).runtime.getPipeline(speech, model);
+            expect(pipe.processor).toBeDefined();
+            expect(pipe.model?.generation_config).toEqual({ decoder_start_token_id: 1 });
+            return (await pipe.model?.({}))?.logits.data[0];
+        };
+        expect([await step({}), await step({ run: "WebGPU device lost" })]).toEqual([2, 1]);
+    });
+
+    test("an error of the caller is not the GPU's, and starts no second run", async () => {
+        const { runtime, devices } = onGpu({ run: "the caller stopped" });
+        const pipe = await runtime.getPipeline(speech, model);
+        await expect(pipe("sound")).rejects.toThrow("the caller stopped");
+        expect(devices).toEqual(["webgpu"]);
+        runtime.dispose();
+    });
+});
+
 describe("fp16 ONNX self-healing", () => {
     test("an InsertedPrecisionFreeCast crash marks the model and retries with extended optimization", async () => {
         const model = `test-org/fp16-crasher-${Math.random().toString(36).slice(2)}`;
@@ -50,8 +125,8 @@ describe("fp16 ONNX self-healing", () => {
         await runtime.getPipeline("feature-extraction", model);
 
         expect(calls.length).toBe(2);
-        expect(calls[0]?.options.session_options).toBeUndefined();
-        expect(calls[1]?.options.session_options).toEqual({ graphOptimizationLevel: "extended" });
+        expect(calls[0]?.options.session_options).not.toHaveProperty("graphOptimizationLevel");
+        expect(calls[1]?.options.session_options).toMatchObject({ graphOptimizationLevel: "extended" });
 
         // The set is what makes this self-healing: the NEXT load of the same
         // model in this process starts lowered instead of crashing again.
@@ -64,7 +139,11 @@ describe("fp16 ONNX self-healing", () => {
         await runtime.getPipeline("automatic-speech-recognition", "onnx-community/whisper-large-v3-turbo");
 
         expect(calls.length).toBe(1);
-        expect(calls[0]?.options.session_options).toEqual({ graphOptimizationLevel: "extended" });
+        expect(calls[0]?.options.session_options).toEqual({
+            graphOptimizationLevel: "extended",
+            // The threads sleep while they wait: the busy wait was 60 % of the CPU time.
+            extra: { "session.intra_op.allow_spinning": "0", "session.inter_op.allow_spinning": "0" },
+        });
     });
 
     test("the seeded set keeps the model the workaround was discovered on", () => {
@@ -255,7 +334,7 @@ describe("local-files-only loading", () => {
         await runtime.getPipeline("feature-extraction", `test-org/local-fp16-${Math.random().toString(36).slice(2)}`);
         expect(calls).toHaveLength(2);
         expect(calls.every((options) => options.local_files_only === true)).toBe(true);
-        expect(calls[1]?.session_options).toEqual({ graphOptimizationLevel: "extended" });
+        expect(calls[1]?.session_options).toMatchObject({ graphOptimizationLevel: "extended" });
     });
 });
 

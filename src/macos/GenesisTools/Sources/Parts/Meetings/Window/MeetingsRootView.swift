@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The pane map: full-height sidebar (Needs you, All meetings, Projects, Contacts) | the meetings of that place | one
+/// The pane map: full-height sidebar (Needs you, All meetings, Open questions, Projects, Contacts) | the meetings of that place | one
 /// meeting. Contacts is sidebar | the people, since it lists people and needs the width of both meeting columns.
 struct MeetingsRootView: View {
     @Bindable var model: MeetingsWindowModel
@@ -175,8 +175,8 @@ struct MeetingsRootView: View {
                 }
             }
             .navigationTitle("\(project) · Voices")
-            .safeAreaPadding(.bottom, dockHeight)
             .noticeStack(model.notices, alignment: model.noticePlace.alignment)
+            .safeAreaPadding(.bottom, dockHeight)
         }
     }
 
@@ -332,6 +332,8 @@ private struct MeetingsSidebar: View {
     @Bindable var model: MeetingsWindowModel
     @Environment(\.kitLook) private var look
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(MeetingsPreferences.Panes.openQuestions.key) private var showsQuestions =
+        MeetingsPreferences.Panes.openQuestions.defaultValue
 
     var body: some View {
         let overview = model.overview.value
@@ -344,6 +346,10 @@ private struct MeetingsSidebar: View {
                     tooltip: "Meetings without a project, questions to answer and suggestions ready to confirm (⌘1)")
                 row("All meetings", symbol: "calendar", count: overview?.meetings.count, place: .all,
                     tooltip: "Every meeting of the last \(Plural.count(model.days, "day")) (⌘2)")
+                if showsQuestions || model.place == .questions(nil) {
+                    row("Open questions", symbol: "ear", count: model.questions.count(nil), noun: "question", place: .questions(nil),
+                        tooltip: "Who speaks here? The open questions of all meetings, the one that names the most lines first (⌘4)")
+                }
             }
             Section("People") {
                 row("All people", symbol: "person.crop.circle", count: nil, place: .contacts,
@@ -356,7 +362,12 @@ private struct MeetingsSidebar: View {
                 ForEach(overview?.projects ?? [], id: \.name) { project in
                     row(project.name, symbol: "folder", count: project.meetings, place: .project(project.name),
                         tooltip: "The \(project.name) project: its rules, labels, people and meetings")
-                    if model.place == .project(project.name) || model.place == .projectVoices(project.name) {
+                    if model.place.project == project.name {
+                        if showsQuestions || model.place == .questions(project.name) {
+                            row("Open questions", symbol: "ear", count: model.questions.count(project.name), noun: "question",
+                                place: .questions(project.name), tooltip: "The open questions about who speaks in \(project.name)")
+                                .padding(.leading, 14)
+                        }
                         row("Voices", symbol: "waveform", count: nil, place: .projectVoices(project.name),
                             tooltip: "Voice samples learned in \(project.name)")
                             .padding(.leading, 14)
@@ -367,7 +378,7 @@ private struct MeetingsSidebar: View {
         .listStyle(.sidebar)
     }
 
-    private func row(_ title: String, symbol: String, count: Int?, place: MeetingsWindowModel.Place, tooltip: String) -> some View {
+    private func row(_ title: String, symbol: String, count: Int?, noun: String = "meeting", place: MeetingsWindowModel.Place, tooltip: String) -> some View {
         HStack {
             Label(title, systemImage: symbol)
             Spacer(minLength: 4)
@@ -375,7 +386,7 @@ private struct MeetingsSidebar: View {
                 Text(verbatim: "\(count)").font(.system(size: 11, weight: place == .needs ? .semibold : .regular).monospacedDigit())
                     .foregroundStyle(place == .needs && look != .classic
                                      ? (scheme == .dark ? KitHue.care.ink : KitHue.care.solid) : Color.secondary)
-                    .accessibilityLabel(Plural.count(count, "meeting"))
+                    .accessibilityLabel(Plural.count(count, noun))
             }
         }
         .tag(place)
@@ -389,6 +400,8 @@ private struct MeetingsListPane: View {
     @Bindable var model: MeetingsWindowModel
     /// The sidebar's places as a menu above the list, while the sidebar column is hidden (`listShowsPlaces`).
     var showsPlaces = false
+    @AppStorage(MeetingsPreferences.Panes.openQuestions.key) private var showsQuestions =
+        MeetingsPreferences.Panes.openQuestions.defaultValue
 
     var body: some View {
         VStack(spacing: 0) {
@@ -406,8 +419,16 @@ private struct MeetingsListPane: View {
                     ProjectSummary(name: name, settings: settings.projects[name], wispr: settings.wispr,
                                    meetingID: model.selectedMeetingID)
                 }
-                GhostButton("Voices", symbol: "waveform", tooltip: "Open voice samples for \(name)") {
-                    model.go(.projectVoices(name))
+                HStack(spacing: 8) {
+                    GhostButton("Voices", symbol: "waveform", tooltip: "Open voice samples for \(name)") {
+                        model.go(.projectVoices(name))
+                    }
+                    if showsQuestions, let count = model.questions.count(name), count > 0 {
+                        GhostButton(Plural.count(count, "open question"), symbol: "ear", tooltip: "Show the open questions of \(name)",
+                                    identifier: "meetings.project.questions") {
+                            model.showQuestions(project: name)
+                        }
+                    }
                 }.padding(.bottom, 6)
                 Divider()
             }
@@ -422,18 +443,26 @@ private struct MeetingsListPane: View {
         .navigationTitle(openTitle ?? title)
         .modifier(NoToolbarTitle())
         .toolbar {
-            ToolbarItem {
-                MenuButton(items: {
-                    MeetingsPreferences.dayChoices.map { days in
-                        .action("Last \(days) days", checked: model.days == days) { model.show(days: days) }
+            // The open questions come from every day.
+            if showsDays {
+                ToolbarItem {
+                    MenuButton(items: {
+                        MeetingsPreferences.dayChoices.map { days in
+                            .action("Last \(days) days", checked: model.days == days) { model.show(days: days) }
+                        }
+                    }) {
+                        Label("Last \(model.days) days", systemImage: "calendar.badge.clock").labelStyle(.titleAndIcon)
+                            .font(.system(size: 12))
                     }
-                }) {
-                    Label("Last \(model.days) days", systemImage: "calendar.badge.clock").labelStyle(.titleAndIcon)
-                        .font(.system(size: 12))
+                    .instantTooltip("How many days back the list reaches")
                 }
-                .instantTooltip("How many days back the list reaches")
             }
         }
+    }
+
+    private var showsDays: Bool {
+        if case .questions = model.place { return false }
+        return true
     }
 
     private var openTitle: String? {
@@ -447,12 +476,16 @@ private struct MeetingsListPane: View {
         case .contacts: return "People"
         case .project(let name): return name
         case .projectVoices(let name): return "\(name) · Voices"
+        case .questions(let project): return project.map { "\($0) · Open questions" } ?? "Open questions"
         }
     }
 
     @ViewBuilder
     private var content: some View {
-        if let overview = model.overview.value {
+        if case .questions(let project) = model.place {
+            // Its own read, which does not wait for the meetings.
+            OpenQuestionsList(model: model, project: project).id(project)
+        } else if let overview = model.overview.value {
             if model.place == .needs {
                 NeedsYouList(model: model, overview: overview)
             } else if model.visibleMeetings.isEmpty {
@@ -494,6 +527,8 @@ private struct MeetingsListPane: View {
 private struct MeetingsPlacesMenu: View {
     @Bindable var model: MeetingsWindowModel
     let title: String
+    @AppStorage(MeetingsPreferences.Panes.openQuestions.key) private var showsQuestions =
+        MeetingsPreferences.Panes.openQuestions.defaultValue
 
     var body: some View {
         HStack(spacing: 0) {
@@ -506,7 +541,7 @@ private struct MeetingsPlacesMenu: View {
                 .frame(minHeight: 22)
                 .contentShape(Rectangle())
             }
-            .instantTooltip("Show another place: Needs you, all meetings, the people or a project")
+            .instantTooltip("Show another place: Needs you, all meetings, the open questions, the people or a project")
             .accessibilityLabel("Place: \(title)")
             .accessibilityIdentifier("meetings.places")
             Spacer(minLength: 0)
@@ -521,6 +556,7 @@ private struct MeetingsPlacesMenu: View {
         case .contacts: return "person.crop.circle"
         case .project: return "folder"
         case .projectVoices: return "waveform"
+        case .questions: return "ear"
         }
     }
 
@@ -533,8 +569,13 @@ private struct MeetingsPlacesMenu: View {
         var items: [MenuButtonItem] = [
             .action(counted("Needs you", overview?.needsYou.total), checked: model.place == .needs) { model.go(.needs) },
             .action(counted("All meetings", overview?.meetings.count), checked: model.place == .all) { model.go(.all) },
-            .action("All people") { model.go(.contacts) },
         ]
+        if showsQuestions || model.place == .questions(nil) {
+            items.append(.action(counted("Open questions", model.questions.count(nil)), checked: model.place == .questions(nil)) {
+                model.showQuestions()
+            })
+        }
+        items.append(.action("All people") { model.go(.contacts) })
         let projects = overview?.projects ?? []
         if !projects.isEmpty {
             items.append(.divider)

@@ -6,7 +6,7 @@ import {
     type MeetingItem,
     type MeetingRecord,
     meetingItemSchema,
-    speakerVoices,
+    microphoneOwner,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { roomSeatNames, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
@@ -31,6 +31,7 @@ import type { TaughtSpelling } from "./dictionary-suggest";
 import { type TermSelection, termSelectors } from "./engine/context/TermSelection";
 import { type AttributionPolicy, tiedSpeakerRows } from "./engine/evidence/AttributionPolicy";
 import type { AttributionMode } from "./engine/evidence/attribution";
+import { releaseAgreedFindings } from "./engine/evidence/automated";
 import { inOneSpelling, labeledItems } from "./engine/evidence/label-proposals";
 import { OccupancyDraft } from "./engine/evidence/OccupancyDraft";
 import { ProposalReconciler, retireGoneVoices } from "./engine/evidence/ProposalReconciler";
@@ -45,7 +46,10 @@ import { actionMentions } from "./engine/review/ActionMentions";
 import { contradictedAnswers, refreshContradictions } from "./engine/review/ContradictedAnswers";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
+import { explainSecondClips, secondClipQuestions } from "./engine/review/SecondClip";
+import { retireGoneLines, setAsideLineQuestions } from "./engine/review/StaleQuestions";
 import {
+    aboutVoice,
     ownedByVoice,
     refreshVoiceQuestions,
     settleLineQuestions,
@@ -58,7 +62,7 @@ import { addQualityQuestions, longStretches, qualityLines, uncertainSharedCallRa
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
 import { retireLostGuesses } from "./lost-guesses";
 import type { NewItem } from "./new-item";
-import { personStays, rosterPresence, speechAfter } from "./person-stays";
+import { leaveHolds, personStays, rosterPresence } from "./person-stays";
 import {
     confirmedNames,
     DEFAULT_LISTEN_BELOW,
@@ -72,8 +76,10 @@ import {
     refreshSpeakerQuestions,
     wordQuestions,
 } from "./questions";
+import { linesOfSeveral } from "./speaker-assign";
 import {
     evidenceItems,
+    heardPeople,
     inSwap,
     LineSpeakers,
     micSure,
@@ -84,7 +90,13 @@ import { assessIndicator } from "./speaker-indicator";
 import { ATTENDANCE_CONFIDENCE } from "./speaker-labels/seat";
 import type { LineLabel } from "./speaker-labels/types";
 import { type CandidateTallies, lineTallies, rosterTallies, type SamePerson, scoreCandidates } from "./speaker-scores";
-import { knownWord, restoreThresholdRetirements, settledTermItems, type TermThresholds } from "./suggest-terms";
+import {
+    knownWord,
+    refreshTermItems,
+    restoreThresholdRetirements,
+    settledTermItems,
+    type TermThresholds,
+} from "./suggest-terms";
 import { unlabeledStretches, unlabeledView } from "./unlabeled";
 import { retireByVoiceTurns } from "./voice-turn-retirement";
 
@@ -438,6 +450,7 @@ function buildSuggestions(
         : [];
     // A stretch a person rejected (or any decision already made on it) is never manufactured again for this run.
     const ties = assignment.addressParts ? tiedSpeakerRows(options.meeting.transcript) : undefined;
+    releaseAgreedFindings(record.items);
     const proposals = new ProposalReconciler({ existing: record.items, now: options.now, ties, reserved });
     const prehistory = indicated.filter((item) => !proposals.has(item));
     const unlabeled = unlabeledView(
@@ -513,6 +526,7 @@ function buildSuggestions(
     const deriveStays = options.leaveSilenceMinutes !== undefined && selfNameForDeparture && durationSec > 0;
     const roster = deriveStays ? rosterPresence(record, durationSec, { rederiveLeaves: true }) : [];
     const matchedVoices = matchedCallVoices(record, departureLines, options.labels);
+    const sureVoices = matchedCallVoices(record, departureLines, options.labels, { sure: true });
     const departures =
         selfNameForDeparture && initialStats && departureLines.length
             ? identifiedDepartures({
@@ -531,16 +545,14 @@ function buildSuggestions(
                       selfName: selfNameForDeparture,
                       roomPeople: wholeMeetingRoomPeople(record.seats),
                   }).ignored,
-              }).filter(
-                  (event) =>
-                      !speechAfter({
-                          record,
-                          name: event.name,
-                          after: event.atSec + 5,
-                          lines: departureLines,
-                          speaking: evidence?.speaking,
-                          matchedVoices,
-                      })
+              }).filter((event) =>
+                  leaveHolds(event, {
+                      record,
+                      lines: departureLines,
+                      speaking: evidence?.speaking,
+                      matchedVoices,
+                      sureVoices,
+                  })
               )
             : [];
     if (deriveStays) {
@@ -551,6 +563,7 @@ function buildSuggestions(
             departures,
             speaking: evidence?.speaking,
             matchedVoices,
+            sureVoices,
             silenceMinutes: options.leaveSilenceMinutes,
             callSilent: record.evidence?.channels?.callSilent,
         });
@@ -563,7 +576,7 @@ function buildSuggestions(
     }
     if (options.rules.includes("speakers") || options.rules.includes("evidence")) {
         for (const departure of departures) {
-            if (departure.reason === "recorded-farewell") {
+            if (departure.reason === "recorded-farewell" || departure.reason === "label-ended") {
                 continue;
             }
             const line = departureLines.find((line) =>
@@ -632,7 +645,7 @@ function buildSuggestions(
         meeting: options.meeting,
         selfName: selfNameForDeparture,
         presence: options.presence,
-        people: options.labels?.flatMap((row) => (row.person ? speakerVoices(row.person) : [])),
+        heard: heardPeople(options.labels ?? []),
     });
     // A voice can bring a name in another spelling than the line's choices hold.
     const labels = options.labels?.map((label) => inOneSpelling(label, (name) => speakers.personName(name)));
@@ -823,6 +836,8 @@ function buildSuggestions(
                 meeting: options.meeting,
                 applyAbove: options.applyAbove,
                 fusion: options.fusion,
+                samePerson: options.samePerson,
+                nameOf: (name) => speakers.personName(name),
                 sourceDoubts:
                     options.voiceNames &&
                     sourceDoubts({
@@ -842,7 +857,19 @@ function buildSuggestions(
 
     if (options.rules.includes("terms")) {
         using _terms = prof.section("rule.terms");
-        found.push(...terms.propose(options));
+        const proposed = terms.propose(options);
+
+        // Without a word check a run makes fewer items, so it says nothing about the older ones.
+        if (options.retireTerms && options.wordCheck) {
+            refreshTermItems({
+                items: record.items,
+                proposed,
+                sourceWords: options.sourceWords.length > 0,
+                now: options.now,
+            });
+        }
+
+        found.push(...proposed);
     }
 
     // Recheck, combine and address proposals before the review policy chooses its targets.
@@ -903,6 +930,7 @@ function buildSuggestions(
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
         presence: options.presence,
+        owner: microphoneOwner(record),
         transcript: spokenTranscript,
         candidates: [
             ...options.meeting.participants.map((person) => person.name),
@@ -915,10 +943,18 @@ function buildSuggestions(
             ...Object.values(record.speakers.labels),
         ].filter((name) => !speakers.isRoomDevice(name)),
         points: options.points ?? [],
+        severalLines: linesOfSeveral(record.speakers.assignments, options.meeting.transcript),
     };
     if (options.rules.some((rule) => rule !== "terms")) {
+        retireGoneLines(taken, spokenTranscript);
+
+        if (policy.material) {
+            setAsideLineQuestions(record);
+        }
+
         refreshSpeakerQuestions(record.items, context);
         refreshVoiceQuestions(taken, context);
+        explainSecondClips(taken, context);
         settleLineQuestions(record.items, context, taken);
     }
     // Without the recording's voices nothing can contradict an answer, and nothing closes a question about one.
@@ -1010,21 +1046,30 @@ function buildSuggestions(
 
     // One budget for speakers and terms together, for the meeting and not per run: a question still open counts, so a
     // second suggest asks nothing new until some are answered (MC4: a second run added 11, 23 open of a cap of 12).
-    const open = openQuestions(record).filter((question) => (question.group ?? "rules") === "rules").length;
-    let budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open);
-    // `ask` adds the question at once, so the budget is checked before it. A question without a place comes in a later
-    // run, when some of the open ones are answered.
-    const askWithinBudget = (questions: readonly NewQuestion[]) => {
+    const cap = options.questionBudget ?? Number.POSITIVE_INFINITY;
+    const open = openQuestions(record).filter((question) => (question.group ?? "rules") === "rules");
+    // `ask` adds the question at once, so the places are checked before it. A question without a place comes in a
+    // later run, when some of the open ones are answered.
+    const askWithin = (places: number, questions: readonly NewQuestion[]) => {
+        let asked = 0;
+
         for (const question of questions) {
-            if (budget > 0 && proposals.ask(question)) {
-                budget--;
+            if (asked < places && proposals.ask(question)) {
+                asked++;
             }
         }
+
+        return asked;
     };
-    // A question about a whole voice decides the most lines, so it takes its place in the budget first.
-    askWithinBudget(wholeVoiceQuestions(taken, context));
+    // A question about a whole voice decides the most lines. Only questions of its own kind take its place: a meeting
+    // with a dozen open questions about single lines and words never asked about a voice of an hour.
+    const askedVoices = askWithin(cap - open.filter(aboutVoice).length, [
+        ...wholeVoiceQuestions(taken, context),
+        ...secondClipQuestions(taken, context),
+    ]);
+    let budget = Math.max(0, cap - open.length - askedVoices);
     if (contradictions) {
-        askWithinBudget(contradictedAnswers(taken, contradictions));
+        budget -= askWithin(budget, contradictedAnswers(taken, contradictions));
     }
 
     const review = policy.schedule({

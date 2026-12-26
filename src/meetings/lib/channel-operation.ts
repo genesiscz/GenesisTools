@@ -1,12 +1,18 @@
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
-import { seatsFingerprint, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
+import {
+    remoteSeatNames,
+    roomSeatNames,
+    seatsFingerprint,
+    wholeMeetingRoomPeople,
+} from "@genesiscz/utils/meetings/seats";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { type ByChannelOptions, byChannelOptionsSchema, type ChannelLine, planByChannel } from "./by-channel";
 import { callerActor, DecisionJournal } from "./decision-journal";
 import { echoChangesSide } from "./energy";
 import { OpenedMeeting } from "./opened-meeting";
 import { rawMeeting } from "./raw";
-import { speakersFor } from "./speaker-eligibility";
+import { onePersonNames, speakersFor } from "./speaker-eligibility";
 import { assessIndicator } from "./speaker-indicator";
 
 /** Evaluate the source line at its original index. A stuck indicator is assessed across the meeting. */
@@ -23,6 +29,15 @@ export async function lineEligibilityFor(opened: OpenedMeeting, index: number) {
     }
     const { participants, seats } = opened.record;
     const selfName = participants.find((person) => person.self)?.name ?? evidence?.selfName;
+    const personName = onePersonNames(
+        [
+            ...participants.map((person) => person.name),
+            ...roomSeatNames(seats),
+            ...remoteSeatNames(seats),
+            ...(callStays ?? []).map((stay) => stay.name),
+        ],
+        meetingNamer(opened.record, opened.peopleMerges)
+    );
     const indicator = assessIndicator({ lines, selfName: selfName ?? "", roomPeople: wholeMeetingRoomPeople(seats) });
     return speakersFor(
         { index, fromSec: line.startSec, toSec: line.endSec },
@@ -34,6 +49,7 @@ export async function lineEligibilityFor(opened: OpenedMeeting, index: number) {
             selfName,
             people: participants.map((person) => person.name),
             ignoredIndicator: indicator.ignored.has(index),
+            ...(personName ? { personName } : {}),
         }
     );
 }
@@ -57,6 +73,7 @@ export async function channelEvidence(opened: OpenedMeeting, window?: { fromSec:
         energyMicShare: energy.share,
         points: [],
         people: config.projects[opened.record.project ?? ""]?.match?.people,
+        merges: opened.peopleMerges,
         ...(window ? { window } : {}),
     });
 }
@@ -87,7 +104,8 @@ export async function attributeByChannel(options: {
     input: ByChannelOptions;
 }) {
     const input = byChannelOptionsSchema.parse(options.input);
-    const opened = OpenedMeeting.of(options.store, options.record);
+    const open = input.dryRun ? OpenedMeeting.of : OpenedMeeting.forChange;
+    const opened = open(options.store, options.record);
     const lines = await channelLines(opened);
     const plan = planByChannel({ lines, seats: options.record.seats, input, devices: opened.roomDevices });
     if (input.dryRun) {

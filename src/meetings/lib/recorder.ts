@@ -14,6 +14,7 @@ import {
     RecorderFailedError,
     type RecorderState,
     type RunRecorderOptions,
+    readRecorderState,
     recorderFiles,
     STOP_ANSWER_MS,
 } from "@app/meetings/lib/recorder-shared";
@@ -85,6 +86,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
             settings: run.settings,
             audio: run.audio,
             audioMode: run.audioMode,
+            soundRetry: deps.soundRetry,
             microphoneFollow: run.microphoneFollow,
             soundOnly: Boolean(state.withoutScreen),
             stopOnSignals: true,
@@ -96,7 +98,11 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                 sec: deps.pieceSec,
                 // Older native tools use one piece for sound; a continuous session records it beside every piece.
                 audioOwnership: "single",
-                request: (now) => ({ ...run.nativeKeys, heartbeatSec: now.heartbeatSec }),
+                request: (now) => ({
+                    ...run.nativeKeys,
+                    heartbeatSec: now.heartbeatSec,
+                    frameJpegQuality: run.capture.jpegQuality,
+                }),
                 failures: {
                     max: MAX_FAILURES,
                     pauseMs: deps.failurePauseMs,
@@ -207,6 +213,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                     }
                 },
                 afterLoop: async () => {
+                    run.pauseEnds();
                     stopLevels?.();
                     callWindow?.stop();
                     const lastQuiet = quiet?.end();
@@ -259,8 +266,10 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                     state.paused = true;
                     run.saveState();
                     run.recordingRecord.markStatus("paused");
+                    run.pauseStarts();
                 },
                 onResumed: () => {
+                    run.pauseEnds();
                     callWindow?.resume();
                     run.recordingRecord.openSpan();
                     state.paused = false;
@@ -443,7 +452,9 @@ export async function runRecorder(options: MeetingRecorderOptions): Promise<Reco
 
     try {
         const initial = store.read(meetingId);
-        const run = new MeetingRun({ ...options, deps, initial, stateFile });
+        // The claim is ours, so a state file that is still here belongs to a recorder that was killed.
+        const quitApps = readRecorderState(store).state?.quitApps;
+        const run = new MeetingRun({ ...options, deps, initial, stateFile, quitApps });
         const callWindow = options.callWindow?.({
             folder: run.folder,
             onNote: (text) => {

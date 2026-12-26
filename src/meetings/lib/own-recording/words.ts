@@ -4,11 +4,13 @@ import { quotesFor, speechModelMatches } from "@genesiscz/utils/ai/catalog/speec
 import { registerBuiltInPlugins } from "@genesiscz/utils/ai/providers/plugins";
 import { tryProviderPlugin } from "@genesiscz/utils/ai/providers/registry";
 import { taskModelDefault } from "@genesiscz/utils/ai/tasks/task-models";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { mergeParticipants } from "@genesiscz/utils/meetings/participant-names";
-import { MEETING_UNCHANGED, type MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { MEETING_UNCHANGED, type MeetingRecord, type MeetingStore } from "@genesiscz/utils/meetings/record";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { LockTimeoutError, withFileLock } from "@genesiscz/utils/storage/file-lock";
 import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
@@ -17,20 +19,32 @@ import { z } from "zod";
 import { CallTimeline } from "../call-timeline";
 import { COMMENTS_FILE, MeetingComments } from "../comments";
 import type { OpenedMeeting } from "../opened-meeting";
-import type { SoundPiece, SoundTrack } from "../sound";
+import { errorText } from "../shared";
+import { AUDIO_FOLDER, type SoundPiece, type SoundTrack } from "../sound";
 import { recordSourceAudio } from "../source-audio";
 import { sourceRefOf } from "../sources";
 import { measureOwnChannels, type OwnChannels, readOwnChannels } from "./channels";
 import { withoutEcho } from "./echo-words";
 import { OWN_TRANSCRIPT_FILE } from "./files";
-import { type Listener, SPEECH_RATE } from "./listen";
+import { type HeardLanguage, inLanguages, type LanguageShares, languageSamples, languagesOfSides } from "./language";
+import { FrameModelListener, type Listener, SPEECH_RATE } from "./listen";
 import { peopleOfOwnRecording } from "./people";
 import { recorderTracksOf } from "./recorder-tracks";
 import { ownWordsLanguage } from "./setting";
 import { TrackSound } from "./track-sound";
 import { holdsPlacement, writeTwoChannels } from "./two-channels";
+import { UnreadFiles, type UnreadPart, unreadPartSchema, unreadParts, unreadSentence } from "./unread";
 import type { OwnWordsMade, OwnWordsPlan } from "./words-schema";
-import { type OpenSpeechWriter, openModelWriter, type Said, saidSchema } from "./write-down";
+import {
+    LOCAL_PROVIDER,
+    languageSharesSchema,
+    type OpenSpeechWriter,
+    openModelWriter,
+    type Said,
+    SpeechOfflineError,
+    type SpeechWriter,
+    saidSchema,
+} from "./write-down";
 
 const { log } = logger.scoped("meetings-own-words");
 
@@ -54,12 +68,16 @@ const ownWordsSchema = z.object({
     language: z.string(),
     madeAt: z.string(),
     transcript: z.array(entrySchema),
+    /** When a file of ours gave no sound. Absent: every file was read. */
+    unread: z.array(unreadPartSchema).optional(),
 });
 
 export interface OwnWords {
     transcript: TranscriptEntry[];
     model: string;
     madeAt: string;
+    /** The time whose words are missing, because its sound could not be read. */
+    unread: UnreadPart[];
 }
 
 /** The words made from our own tracks. Undefined when nobody made them, or when the file does not read. */
@@ -77,8 +95,25 @@ export function readOwnWords(folder: string): OwnWords | undefined {
         return undefined;
     }
 
-    const { transcript, model, madeAt } = saved.data;
-    return { transcript, model, madeAt };
+    const { transcript, model, madeAt, unread = [] } = saved.data;
+    return { transcript, model, madeAt, unread };
+}
+
+/** What the lines of a meeting lack, in sentences. Lines of another source lack nothing that our recording knows of. */
+export function lineNotes(store: MeetingStore, record: MeetingRecord): string[] {
+    const words = sourceRefOf(record)?.sourceId === "recorder" ? readOwnWords(store.folder(record.id)) : undefined;
+    return words ? notesOf(words) : [];
+}
+
+const languageName = (code: string) => new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+
+/** Says that the sound chose another language than the usual one, and how to choose it by hand. */
+function languageNote(languages: readonly string[], usual: string, meeting: string): string[] {
+    return languages.every((language) => language === usual)
+        ? []
+        : [
+              `The recording sounds like ${languages.map(languageName).join(" and ")}, so its words are written in that. To write them in ${languageName(usual)}: ${toolCommand("meetings", "transcribe", meeting, "--language", usual)}`,
+          ];
 }
 
 function jsonIn(path: string): unknown {
@@ -98,12 +133,6 @@ const LABELS: Record<Side, { speakerId: number; speaker: string }> = {
 };
 const TRACK_OF: Record<Side, SoundTrack["kind"]> = { mic: "mic-raw", system: "system" };
 
-/**
- * `tools transcribe --local`: its default there is the best local model for a language other than English
- * (`STATIC_TASK_MODELS`). A provider that costs money runs only when somebody names it.
- */
-const LOCAL_PROVIDER = "local-hf";
-
 /** The model reads windows of 30 s, and at exactly 30 s its times collapse (`AILocalProvider`). */
 const CLIP_SEC = 28;
 /** Speech is found on frames, so a stretch gets this much more at each end, or its first sound is cut. */
@@ -122,6 +151,11 @@ export interface Clip {
     side: Side;
     parts: ClipPart[];
     seconds: number;
+}
+
+interface SpokenClip {
+    clip: Clip;
+    language: string;
 }
 
 /** The speech of one side in clips that the model hears whole. A stretch longer than a clip stays in one piece. */
@@ -192,16 +226,140 @@ function clipKey(options: { clip: Clip; track: TrackSound; model: string; langua
 
 /** The finished clips of a run, so a run that a recording or a restart stopped goes on where it was. */
 const CLIPS_FILE = join("evidence", "own-words.json");
-const clipsSchema = z.object({ version: z.literal(1), clips: z.record(z.string(), z.array(saidSchema)) });
+const clipsSchema = z.object({
+    version: z.literal(1),
+    clips: z.record(z.string(), z.array(saidSchema)),
+    /** The languages that a clip sounds like, so a run that goes on writes in the language it began with. */
+    languages: z.record(z.string(), languageSharesSchema).default({}),
+});
+type SavedClips = Pick<z.infer<typeof clipsSchema>, "clips" | "languages">;
 
-function readClips(folder: string): Record<string, Said[]> {
+function readClips(folder: string): SavedClips {
     const path = join(folder, CLIPS_FILE);
     const saved = existsSync(path) ? clipsSchema.safeParse(jsonIn(path)) : undefined;
-    return saved?.success ? saved.data.clips : {};
+    return saved?.success ? saved.data : { clips: {}, languages: {} };
 }
 
-function saveClips(folder: string, clips: Record<string, Said[]>): void {
-    atomicWriteFileSync(join(folder, CLIPS_FILE), SafeJSON.stringify({ version: 1, clips }));
+function saveClips(folder: string, { clips, languages }: SavedClips): void {
+    atomicWriteFileSync(join(folder, CLIPS_FILE), SafeJSON.stringify({ version: 1, clips, languages }));
+}
+
+/** A clip that the model heard in this run or an earlier one. */
+interface HeardClip<T> {
+    key: string;
+    answer: T;
+    isNew: boolean;
+}
+
+/** Asks the model about clips, each once: an answer is saved at once by what the model heard. */
+class ClipReader {
+    private readonly saved: SavedClips;
+    private readonly sounds: Record<Side, TrackSound>;
+    private readonly writer: ReturnType<typeof lazy<SpeechWriter>>;
+
+    constructor(
+        private readonly options: {
+            folder: string;
+            tracks: readonly SoundTrack[];
+            unread: UnreadFiles;
+            /** Provider and model. */
+            model: string;
+            open: () => SpeechWriter;
+            signal?: AbortSignal;
+        }
+    ) {
+        const { folder, tracks, unread, signal } = options;
+        const sound = (side: Side) =>
+            new TrackSound(tracks.find(({ kind }) => kind === TRACK_OF[side])?.pieces ?? [], signal, unread);
+        this.saved = readClips(folder);
+        this.sounds = { mic: sound("mic"), system: sound("system") };
+        this.writer = lazy(options.open);
+    }
+
+    write(clip: Clip, language: string): Promise<HeardClip<Said[]>> {
+        return this.once({
+            clip,
+            asked: language,
+            answers: this.saved.clips,
+            ask: (samples) => this.writer.get().write(samples, language),
+        });
+    }
+
+    async languages(clip: Clip): Promise<LanguageShares> {
+        const { answer } = await this.once({
+            clip,
+            asked: "?",
+            answers: this.saved.languages,
+            ask: (samples) => this.writer.get().languages(samples),
+        });
+        return answer;
+    }
+
+    close(): void {
+        this.writer.made()?.close();
+    }
+
+    private async once<T>(options: {
+        clip: Clip;
+        asked: string;
+        answers: Record<string, T>;
+        ask: (samples: Float32Array) => Promise<T>;
+    }): Promise<HeardClip<T>> {
+        const { clip, asked, answers, ask } = options;
+        const track = this.sounds[clip.side];
+        const keyNow = () => clipKey({ clip, track, model: this.options.model, language: asked });
+        let key = keyNow();
+        let answer = answers[key];
+
+        if (answer !== undefined) {
+            return { key, answer, isNew: false };
+        }
+
+        const samples = await clipSamples(clip, track);
+        // A file that was refused just now is no part of what the model hears.
+        key = keyNow();
+        answer = answers[key] ?? (await ask(samples));
+        answers[key] = answer;
+        saveClips(this.options.folder, this.saved);
+        return { key, answer, isNew: true };
+    }
+}
+
+/** Every clip with the language to write it in, when nobody set one. */
+async function clipsBySound(options: {
+    segments: readonly EvidenceSegment[];
+    reader: ClipReader;
+    usual: string;
+    signal?: AbortSignal;
+}): Promise<SpokenClip[]> {
+    const { segments, reader, usual, signal } = options;
+    const hear = async (segment: EvidenceSegment) => {
+        signal?.throwIfAborted();
+        return reader.languages(clipsOf([segment], segment.channel)[0]!);
+    };
+    const heard: HeardLanguage[] = [];
+
+    for (const segment of languageSamples(segments)) {
+        heard.push({ side: segment.channel, shares: await hear(segment) });
+    }
+
+    const sides = languagesOfSides(heard, usual);
+    const clips: SpokenClip[] = [];
+
+    for (const side of ["mic", "system"] as const) {
+        const own = segments.filter(({ channel }) => channel === side);
+        const [language = usual, ...others] = sides[side];
+        const runs =
+            others.length > 0
+                ? await inLanguages({ segments: own, languages: sides[side], usual, hear })
+                : [{ language, segments: own }];
+        clips.push(
+            ...runs.flatMap((run) => clipsOf(run.segments, side).map((clip) => ({ clip, language: run.language })))
+        );
+    }
+
+    log.info({ heard: heard.length, sides, usual }, "the language of our own recording by its sound");
+    return clips;
 }
 
 function linesOf(clip: Clip, key: string, said: readonly Said[]) {
@@ -258,7 +416,7 @@ export interface OwnWordsOptions {
     opened: OpenedMeeting;
     provider?: string;
     model?: string;
-    /** A code such as `cs`, or `auto`. Without it: the setting, then the language of the meetings. */
+    /** A code such as `cs`, or `auto`. Without it: the setting, then what the sound shows (`language.ts`). */
     language?: string;
 }
 
@@ -271,6 +429,7 @@ async function inputsOf(options: OwnWordsOptions) {
     const timeline =
         owner && owner.sourceId !== "recorder" ? await opened.timeline() : CallTimeline.stored(record, store);
     const tracks = recorderTracksOf(folder, timeline.zeroMs);
+    const config = await opened.config();
     registerBuiltInPlugins();
     const provider = options.provider ?? LOCAL_PROVIDER;
     const plugin = tryProviderPlugin(provider);
@@ -292,7 +451,8 @@ async function inputsOf(options: OwnWordsOptions) {
         provider,
         model,
         remote: plugin.kind !== "local",
-        language: options.language ?? ownWordsLanguage(await opened.config()),
+        language: options.language ?? ownWordsLanguage(config, (await new MeetingsConfigStore().readWithSource()).raw),
+        usual: config.global.language,
     };
 }
 
@@ -301,7 +461,7 @@ const allClips = ({ segments }: OwnChannels) => [...clipsOf(segments, "mic"), ..
 
 /** What `transcribeOwnRecording` would do. It runs no model and writes nothing. */
 export async function planOwnWords(options: OwnWordsOptions): Promise<OwnWordsPlan> {
-    const { record, folder, owner, tracks, provider, model, remote, language } = await inputsOf(options);
+    const { record, folder, owner, tracks, provider, model, remote, language, usual } = await inputsOf(options);
     const channels = readOwnChannels(folder, tracks);
     const recorded = tracks.reduce((sum, { pieces }) => sum + pieces.reduce((all, one) => all + one.durationSec, 0), 0);
     const seconds = Math.round(channels ? secondsOf(allClips(channels)) : recorded);
@@ -316,7 +476,8 @@ export async function planOwnWords(options: OwnWordsOptions): Promise<OwnWordsPl
         provider,
         model,
         remote,
-        language,
+        language: language ?? usual,
+        ...(language ? {} : { languageFromSound: true }),
         seconds,
         speechMeasured: channels !== undefined,
         usd: remote ? (quote?.usd ?? null) : 0,
@@ -335,7 +496,13 @@ export async function planOwnWords(options: OwnWordsOptions): Promise<OwnWordsPl
     };
 }
 
-export type MadeOwnWords = OwnWords & Pick<OwnWordsMade, "use" | "readSec">;
+/** What a run made. */
+export type MadeOwnWords = OwnWords & Pick<OwnWordsMade, "use" | "readSec"> & { notes: string[] };
+
+/** What a reader of the lines has to know about them, in sentences. */
+export function notesOf({ unread }: Pick<OwnWords, "unread">): string[] {
+    return unread.length > 0 ? [unreadSentence(unread)] : [];
+}
 
 const LOCK_WAIT_MS = 2_000;
 
@@ -382,57 +549,58 @@ async function writeDown(
     inputs: Awaited<ReturnType<typeof inputsOf>>
 ): Promise<MadeOwnWords> {
     const { signal, onProgress, onMeasured, listener } = options;
-    const { record, folder, tracks, provider, model, language } = inputs;
-    const channels = await measureOwnChannels({
+    const { record, folder, tracks, provider, model, usual } = inputs;
+    const unread = new UnreadFiles();
+    const channels = await speechOf({
         folder,
         tracks,
+        unread,
+        meeting: record.id,
         ...(signal ? { signal } : {}),
         ...(listener ? { listener } : {}),
         ...(onMeasured ? { onMeasured } : {}),
     });
-
-    if (!channels) {
-        throw new Error(
-            "The recording was not listened to: the local speech model is not installed, or no file decodes."
-        );
-    }
-
-    const clips = allClips(channels);
-    const totalSec = secondsOf(clips);
-    const saved = readClips(folder);
-    const sounds = new Map(
-        (["mic", "system"] as const).map((side) => [
-            side,
-            new TrackSound(tracks.find(({ kind }) => kind === TRACK_OF[side])?.pieces ?? [], signal),
-        ])
-    );
-    const writer = lazy(() =>
-        (options.openWriter ?? openModelWriter)({ provider, model, language, ...(signal ? { signal } : {}) })
-    );
+    const reader = new ClipReader({
+        folder,
+        tracks,
+        unread,
+        model: `${provider}/${model}`,
+        open: () => (options.openWriter ?? openModelWriter)({ provider, model, ...(signal ? { signal } : {}) }),
+        ...(signal ? { signal } : {}),
+    });
     const lines: ReturnType<typeof linesOf> = [];
+    let languages: string[] = [];
+    let totalSec = 0;
     let doneSec = 0;
     let readSec = 0;
 
     try {
-        for (const clip of clips) {
+        const { language: set } = inputs;
+        const clips = set
+            ? allClips(channels).map((clip) => ({ clip, language: set }))
+            : await clipsBySound({
+                  segments: channels.segments,
+                  reader,
+                  usual,
+                  ...(signal ? { signal } : {}),
+              });
+        languages = [...new Set(clips.map(({ language }) => language))].sort();
+        totalSec = secondsOf(clips.map(({ clip }) => clip));
+
+        for (const { clip, language } of clips) {
             signal?.throwIfAborted();
-            const track = sounds.get(clip.side)!;
-            const key = clipKey({ clip, track, model: `${provider}/${model}`, language });
-            let said = saved[key];
-
-            if (!said) {
-                said = await writer.get().write(await clipSamples(clip, track));
-                saved[key] = said;
-                saveClips(folder, saved);
-                readSec += clip.seconds;
-            }
-
-            lines.push(...linesOf(clip, key, said));
+            const { key, answer, isNew } = await reader.write(clip, language);
+            lines.push(...linesOf(clip, key, answer));
+            readSec += isNew ? clip.seconds : 0;
             doneSec += clip.seconds;
             onProgress?.(doneSec, totalSec);
         }
+    } catch (error) {
+        throw error instanceof SpeechOfflineError
+            ? new Error(`${error.message} ${startAgain(record.id)}`, { cause: error })
+            : error;
     } finally {
-        writer.made()?.close();
+        reader.close();
     }
 
     const madeAt = new Date().toISOString();
@@ -452,13 +620,94 @@ async function writeDown(
         "own recording written down"
     );
 
+    const made = () => {
+        const parts = unreadParts(tracks, unread);
+        const notes = [
+            ...notesOf({ unread: parts }),
+            ...languageNote(inputs.language ? [] : languages, usual, record.id),
+        ];
+        return { transcript, model, madeAt, readSec, unread: parts, notes };
+    };
+
     if (transcript.length === 0) {
-        return { transcript, model, madeAt, use: "nothing", readSec };
+        return { ...made(), use: "nothing" };
     }
 
-    const file = SafeJSON.stringify({ version: 1, provider, model, language, madeAt, transcript }, { strict: true });
-    const use = await publish({ inputs, file, lines: transcript.length, ...(signal ? { signal } : {}) });
-    return { transcript, model, madeAt, use, readSec };
+    const file = () => {
+        const parts = unreadParts(tracks, unread);
+        return SafeJSON.stringify(
+            {
+                version: 1,
+                provider,
+                model,
+                language: languages.join("+"),
+                madeAt,
+                transcript,
+                ...(parts.length ? { unread: parts } : {}),
+            },
+            { strict: true }
+        );
+    };
+    const use = await publish({ inputs, file, unread, lines: transcript.length, ...(signal ? { signal } : {}) });
+    return { ...made(), use };
+}
+
+const startAgain = (meeting: string) => `Then start it again: ${toolCommand("meetings", "transcribe", meeting)}`;
+
+/**
+ * Where our tracks have speech. A file that the decoder refuses twice goes to `unread`: once can be a busy Mac. Any other
+ * reason to hear nothing ends the run and says what to do.
+ */
+async function speechOf(
+    options: Omit<Parameters<typeof measureOwnChannels>[0], "onUnread"> & { unread: UnreadFiles; meeting: string }
+): Promise<OwnChannels> {
+    const { unread, meeting, ...measure } = options;
+    const again = startAgain(meeting);
+    const listener = options.listener ?? new FrameModelListener();
+
+    if (!Bun.which("ffmpeg")) {
+        throw new Error(`ffmpeg is not installed, and it reads the sound. Install it: brew install ffmpeg. ${again}`);
+    }
+
+    if (!listener.available()) {
+        await listener.install?.().catch((error: unknown) => {
+            throw new Error(
+                `The model that finds speech is not on this Mac, and it could not be downloaded (${errorText(error)}). Connect this Mac to the internet. ${again}`,
+                { cause: error }
+            );
+        });
+    }
+
+    let failed = new Map<string, unknown>();
+    const hear = () => {
+        failed = new Map();
+        return measureOwnChannels({ ...measure, listener, onUnread: (path, error) => failed.set(path, error) });
+    };
+    let channels = await hear();
+
+    if (failed.size > 0) {
+        channels = await hear();
+    }
+
+    for (const [path, error] of failed) {
+        if (!unread.add(path, error)) {
+            throw new Error(`The sound file ${basename(path)} was not read (${errorText(error)}). ${again}`, {
+                cause: error,
+            });
+        }
+    }
+
+    for (const { path, heardSec } of channels?.cut ?? []) {
+        unread.addCut(path, heardSec);
+    }
+
+    if (!channels) {
+        throw new Error(
+            `None of the ${failed.size} sound files of this recording can be read: they are damaged (${unread.problem}). If you have a copy of them, put it into ${join(options.folder, AUDIO_FOLDER)}. ${again}`
+        );
+    }
+
+    return channels;
 }
 
 async function clipSamples(clip: Clip, track: TrackSound): Promise<Float32Array> {
@@ -486,26 +735,36 @@ function lazy<T>(make: () => T) {
 /** Saves the words, and makes them the lines when no other source owns them at that moment. */
 async function publish(options: {
     inputs: Awaited<ReturnType<typeof inputsOf>>;
-    file: string;
+    /** Asked at the write, because a file can turn out to be unreadable until then. */
+    file: () => string;
+    unread: UnreadFiles;
     lines: number;
     signal?: AbortSignal;
 }): Promise<OwnWordsPlan["use"]> {
-    const { inputs, file, signal } = options;
+    const { inputs, file, unread, signal } = options;
     const { record, store, folder, tracks, timeline, model, owner } = inputs;
     const path = join(folder, OWN_TRANSCRIPT_FILE);
     const write = (text: string) => atomicWriteFileSync(path, text);
 
     if (owner && owner.sourceId !== "recorder") {
-        write(file);
+        write(file());
         return "comparison";
     }
 
     // Before the record says that these are the lines, so the engine finds the sound of every line.
     const kept = recordSourceAudio(record);
+    // A file that came back, or one that broke, changes the sound and not the placement.
+    const heardTheSame = Bun.deepEquals(readOwnWords(folder)?.unread ?? [], unreadParts(tracks, unread));
     const audio =
-        kept && holdsPlacement(kept.path, tracks)
+        kept && heardTheSame && holdsPlacement(kept.path, tracks)
             ? kept
-            : await writeTwoChannels({ folder, sourceMeetingId: record.id, tracks, ...(signal ? { signal } : {}) });
+            : await writeTwoChannels({
+                  folder,
+                  sourceMeetingId: record.id,
+                  tracks,
+                  unread,
+                  ...(signal ? { signal } : {}),
+              });
     const people = peopleOfOwnRecording({ store, record, timelineZeroMs: timeline.zeroMs });
     const outcome: { use: OwnWordsPlan["use"] } = { use: "lines" };
     let before: string | undefined;
@@ -546,7 +805,7 @@ async function publish(options: {
         {
             write: () => {
                 before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
-                write(file);
+                write(file());
             },
             undo: () => {
                 if (before !== undefined) {
@@ -560,7 +819,7 @@ async function publish(options: {
     );
 
     if (outcome.use === "comparison") {
-        write(file);
+        write(file());
     }
 
     return outcome.use;

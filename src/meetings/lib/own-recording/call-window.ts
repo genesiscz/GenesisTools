@@ -181,6 +181,28 @@ export function platformsOfApp(bundleId: string | undefined): Array<{ id: Meetin
     return bundleId ? OBSERVERS.filter(({ observer }) => observer.bundleIds.includes(bundleId)) : [];
 }
 
+/**
+ * Apps that listen and hold no call: dictation, note takers and recorders. A name that is missing here gives an
+ * `unread` that names the app, so the error is seen; the other way round a call would be lost in silence.
+ */
+const NO_CALL_APPS: ReadonlySet<string> = new Set([
+    "com.electron.wispr-flow",
+    "com.genesiscz.genesistools",
+    "com.apple.CoreSpeech",
+    "com.apple.VoiceMemos",
+    "com.apple.QuickTimePlayerX",
+    "com.apple.systempreferences",
+    "com.apple.Siri",
+    "com.superduper.superwhisper",
+    "com.obsproject.obs-studio",
+    "pl.maketheweb.cleanshotx",
+]);
+
+/** Whether a call can run in what uses a microphone. A process without a bundle is a command line tool, as our recorder. */
+export function canHoldCall({ appBundleId, bundleId }: Pick<AudioInput, "appBundleId" | "bundleId">): boolean {
+    return !!appBundleId && !!bundleId && !NO_CALL_APPS.has(appBundleId) && !NO_CALL_APPS.has(bundleId);
+}
+
 /** The apps of a known platform that use a microphone now. In a browser it is a call only at the platform's address. */
 export function callApps(inputs: readonly AudioInput[]): CallApp[] {
     const apps = new Map<string, CallApp>();

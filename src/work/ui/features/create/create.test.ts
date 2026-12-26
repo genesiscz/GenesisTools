@@ -22,6 +22,28 @@ import {
 } from "./draft";
 import { parseEstimate, parseQuickAdd, withoutToken } from "./quick-add";
 
+describe("a pasted CSV", () => {
+    it("a quote that is never closed is one long cell, and each line is read once", () => {
+        const lines = Array.from({ length: 4_000 }, (_, index) => `line ${index} of a long log`);
+        const started = performance.now();
+        const pasted = parsePaste(`title,body\nFirst,"${lines.join("\n")}`);
+
+        // Reading the whole cell again for every line took 1,000 times as many characters.
+        expect(performance.now() - started).toBeLessThan(1_500);
+        expect(pasted.rows).toHaveLength(1);
+        expect(pasted.problems[0]?.message).toContain("quote is not closed");
+    });
+
+    it("a quoted cell keeps its line breaks, and the next row stays a row", () => {
+        const pasted = parsePaste('title,body\nFirst,"line one\nline two"\nSecond,plain');
+
+        expect(pasted.rows.map((row) => [row.title, row.body, row.line])).toEqual([
+            ["First", "line one\nline two", 2],
+            ["Second", "plain", 4],
+        ]);
+    });
+});
+
 describe("linesInSelection", () => {
     it("picks the lines a rendered selection covers, in the block it was made in, and the one line a part names", () => {
         const lines = splitLines({
@@ -165,6 +187,8 @@ describe("the draft", () => {
         expect(shapeOf("epic")).toEqual({ seen: false, plan: true, acceptance: false });
         expect(shapeOf("task", ["where"]).seen).toBe(true);
         expect(shapeOf("epic").seen).toBe(false);
+        expect(shapeOf("bug", ["acceptance"]).acceptance).toBe(true);
+        expect(shapeOf("task", ["due"]).plan).toBe(true);
     });
 });
 

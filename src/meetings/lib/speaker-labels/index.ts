@@ -236,6 +236,7 @@ async function labelContext({
         meeting,
         presence,
         selfName: record.participants.find((p) => p.self)?.name ?? evidence?.selfName,
+        heard: "unnamed",
     });
     const context: LabelContext = {
         attributionMode,
@@ -257,6 +258,7 @@ async function labelContext({
                         toSec,
                         seat: share > ENERGY_CALL_LEANS ? "mic" : "call",
                         energyMic,
+                        sourceLabel: line.label,
                         ...(eligibility.channel.side === "mixed"
                             ? { eligible: [], guessEligible: eligibility.choices }
                             : { eligible: eligibility.choices }),

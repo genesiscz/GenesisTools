@@ -1,5 +1,6 @@
 import { type Block, json2md } from "@genesiscz/utils/json2md";
 import type { MeetingCalendar } from "@genesiscz/utils/meetings/record";
+import type { LineShift } from "@genesiscz/utils/transcribe/line-places";
 import {
     entriesToSrt,
     entriesToVtt,
@@ -25,6 +26,10 @@ export function transcriptGapNote(gap: TranscriptGap): string {
         `Wispr Flow's refined transcript ends at ${formatClock(gap.refinedUntilSec)}, the last live line at ` +
         `${formatClock(gap.liveUntilSec)}; ${gap.appendedLines} unrefined live lines follow after ${formatClock(gap.refinedUntilSec)}.`
     );
+}
+
+export function lineShiftNote({ channel, lines, shiftSec }: LineShift): string {
+    return `Wispr Flow lost ${formatClock(shiftSec)} of the ${channel === "mic" ? "microphone" : "call"} in its sound file and wrote ${lines} lines that much too early; they stand where they were said.`;
 }
 
 function durationMinutes(meeting: Meeting): number | undefined {

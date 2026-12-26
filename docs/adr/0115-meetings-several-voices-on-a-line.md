@@ -48,3 +48,36 @@ not change. Later she splits it: the first half is Bob, the second is Cyril, and
   has to be installed before the first statement is made.
 - `scripts/benchmarks/meetings/diar/apply-voices.ts` says it for each line that was heard as `several` on a listening
   page, with or without a saved sample.
+
+## The answer "several people" to an open question (added 2026-12-26 04:46)
+
+Somebody who types "several people" into a question about a voice says the same of the lines that its clip played, so
+the answer makes the same statement on them. It was kept as a comment, and the question stayed open. The question closes
+like a skipped one, because no person is its answer, and the other lines keep their guess. The button "Several voices"
+stays what it was: it asks who speaks each part. A question about one part of a split line, or about an answer that the
+sound contradicts, asks for one person, so it refuses this answer.
+
+A question about a whole voice asks once more after this answer, with another clip (added 2026-12-26 05:53). The answer is
+about the line that was played, and it says nothing of the other lines of the voice. A voice without a name would never
+get one, because no question about it came again. The second question does not play or decide the line of several people,
+and after two answers about one voice nothing asks again. "I do not know" says nothing of the clip, so it brings no
+second one.
+
+## "Not this person" is about the line too (added 2026-12-26 04:38)
+
+A person hears a line and says that it is somebody else, whom the meeting does not know. On a listening page this answer
+only refused a saved sample. With no sample it did nothing, and the line kept the refused name at 95 %. "Not this
+person" in the window closed one guess, and another guess over the same line, the source's own label or the next run
+could give the same name again.
+
+1. **A person's refusal of a range takes that name off every line of the range**, for every reader and for the next run
+   (`refused-names.ts`). "None of these" also takes off everybody whom the question offered. An agent's refusal does not:
+   it takes back its own finding. A split question says nothing of the person either.
+2. **No guess gives the name there again.** A guess for another person stands, and so does a name that somebody confirms.
+3. **When the source itself wrote the name, the line shows `not Alice Example`** in the form of an unclear line.
+4. **A listening page uses the same decision.** The line gets a refusal for every name that it shows or would show next.
+   A name that only a longer range or the source gives gets a range of its own first, because a refusal of the longer
+   range would speak of lines that nobody heard. A name that a person decided stays, and the command lists it.
+
+There is no new saved shape: a refused range with the person who refused it already says all of this. Rejected: a third
+form of `assign` that names whom a line is not. It would say the same thing in a second place.

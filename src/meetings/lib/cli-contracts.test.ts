@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { agentInstructionsResult, formatAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
+import { wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { addGlobalVerboseOption } from "@genesiscz/utils/cli/commander";
 import { suggestEnumFlag } from "@genesiscz/utils/cli/executor";
 import { registerRequestedTrees } from "@genesiscz/utils/cli/lazy-registrars";
@@ -56,6 +57,7 @@ import { momentCacheDir, planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
 import { MEETING_OUTPUT_NAMES, undeclaredOutputKeys } from "./output-types";
 import { choosePlayer, PLAYERS, pastTheEnd, playbackPlan } from "./players";
+import { questionQueueSchema } from "./queue/schema";
 import { type MeetingSearchResult, meetingSearchResultSchema } from "./search-schema";
 import { decisionReachSchema, meetingFinish, voicesList, voicesMove, voicesRemove, voicesRename } from "./service/api";
 import { InProcessMeetingsClient, openMeetingsClient } from "./service/client";
@@ -1460,6 +1462,59 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         process.exitCode = 0;
     }
 });
+
+test.skipIf(!Bun.which("ffmpeg"))(
+    "a clip of a track that is silent there says so, and one with sound does not",
+    async () => {
+        const store = new MeetingStore();
+        const record = await store.create(
+            { title: "Silent side", start: "2026-11-01T10:00:00Z", createdBy: "new" },
+            { command: "new", change: "fixture" }
+        );
+        const folder = store.folder(record.id);
+        const wav = (file: string, level: number) => {
+            const pcm = Buffer.alloc(16_000 * 2 * 2);
+            for (let frame = 0; frame < pcm.length / 2; frame++) {
+                pcm.writeInt16LE(Math.round(level * Math.sin(frame / 5)), frame * 2);
+            }
+            writeFileSync(join(folder, file), wavOfPcm16(pcm, 16_000));
+        };
+        wav("mic.wav", 6000);
+        wav("system.wav", 20);
+        const rows = (["mic", "system"] as const).map((source) => ({
+            file: `${source}.wav`,
+            source,
+            at: "1970-01-01T00:00:10Z",
+            durationMs: 2000,
+            mutedSpans: [],
+        }));
+        const sound = meetingSound({ folder, timelineZeroMs: 0, tracks: "best", rows });
+        const opened = spyOn(OpenedMeeting.prototype, "sound").mockResolvedValue(sound);
+        const printed = spyOn(out, "println").mockImplementation(() => {});
+        const warned = spyOn(ui, "warn").mockImplementation(() => {});
+        try {
+            for (const [track, warnings] of [
+                ["mic-raw", 0],
+                ["system", 1],
+            ] as const) {
+                const program = new Command().exitOverride();
+                await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "play" });
+                await program.parseAsync(["play", record.id, "--at", "10", "--to", "12", "--track", track, "--clip"], {
+                    from: "user",
+                });
+                expect(process.exitCode ?? 0).toBe(0);
+                expect(warned).toHaveBeenCalledTimes(warnings);
+            }
+
+            expect(warned.mock.calls.at(-1)?.[0]).toContain("system is almost silent for the first 2 s");
+        } finally {
+            opened.mockRestore();
+            printed.mockRestore();
+            warned.mockRestore();
+            process.exitCode = 0;
+        }
+    }
+);
 
 test("set refuses a seats conflict before the write warning, and finish warns for any ref to the original", async () => {
     const store = new MeetingStore();
@@ -4333,10 +4388,23 @@ describe("listen answers without a service", () => {
             });
             expect((await run("Q3", "Erín"))[3]).toMatchObject({ answer: people[0], status: "confirmed" });
             expect((await run("Q4", "Casey"))[4]).toMatchObject({ comment: "Casey", status: "suggested" });
-            expect(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]))).toMatchObject({
-                candidates: people.slice(1),
+            const casey = SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]));
+            expect(casey).toMatchObject({ candidates: people.slice(1), check: { kind: "new-person" } });
+            // Without a terminal the reply gives the command of each choice, and the last one needs none.
+            expect(casey.check.choices).toEqual([
+                { label: people[1], command: expect.stringContaining(`--replaces ${casey.token}`) },
+                { label: people[2], command: expect.stringContaining(`--replaces ${casey.token}`) },
+                { label: "Add Casey as a new person", command: expect.stringContaining("--new-person") },
+                { label: "Keep it as a comment" },
+            ]);
+            const added = await run("Q4", "Casey", "--new-person", "--replaces", casey.token);
+            expect(added[4]).toMatchObject({ answer: "Casey", status: "confirmed" });
+            expect(added[4]).not.toHaveProperty("comment");
+            const token = SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0])).token;
+            expect((await run("Q4", "reed", "--replaces", token))[4]).toMatchObject({
+                answer: people[2],
+                status: "confirmed",
             });
-            expect((await run("Q4", "reed"))[4]).toMatchObject({ answer: people[2], status: "confirmed" });
             expect((await run("Q5", "rose."))[5]).toMatchObject({ comment: "rose.", status: "suggested" });
             const journal = await import("./decision-journal");
             const relay = await import("../commands/relayed");
@@ -4830,6 +4898,25 @@ describe("P3 voice library CLI", () => {
             { reason: "bad-audio", token: reject.token, source: { rootMeeting: y.id } },
         ]);
         expect(new MeetingStore().read(y.id)?.items[0]?.status).toBe("confirmed");
+    });
+
+    test("the listing hints every pair of names that can be one person, and lists no name that is no person", async () => {
+        const { x } = await fixture();
+        const guest = `${visitor} Guest`;
+        await new MeetingStore().update(x.id, { command: "test", change: "roster" }, (record) => {
+            const names = [guest, "Heron", "Lark Heron", "Moss Crane", "Reed Crane", "Crane", `${visitor},Heron`];
+            for (const name of [...names, "Has control of production tools"]) {
+                record.participants.push({ name, from: ["fixture"] });
+            }
+        });
+        const { mergeHints, people } = await listing("--all");
+        const pairs = mergeHints.map(({ owners, maybe }) => [...owners.map(({ name }) => name).sort(), maybe]);
+        // Two people share the surname Crane, so the word alone names neither of them.
+        expect(pairs.sort()).toEqual([
+            ["Heron", "Lark Heron", true],
+            [visitor, guest, undefined],
+        ]);
+        expect(people.filter(({ person: name }) => /control|,/u.test(name))).toEqual([]);
     });
 
     test("rename joins a known spelling by a people merge, re-keys to a new name with no refusal, each undo restores, and the listing hints the merge", async () => {
@@ -5969,5 +6056,79 @@ test("finish publishes a partial document when an action owner remains unresolve
         expect(store.read(record.id)?.items.find((item) => item.id === "i90")?.status).toBe("suggested");
     } finally {
         client.close();
+    }
+});
+
+test("queue prints the open speaker questions, and listen --queue refuses an agent and every flag about one meeting", async () => {
+    const at = "2026-11-02T10:00:00Z";
+    const base = { status: "suggested" as const, rules: [], suggestedAt: at };
+    const store = new MeetingStore();
+    const meeting = await store.create(
+        {
+            title: "Quay\u001b[2J review",
+            project: "queue-fixture",
+            createdBy: "new",
+            start: at,
+            items: [
+                { ...base, id: "i1", kind: "speaker-range", label: "Voice", fromSec: 65, toSec: 65 },
+                {
+                    ...base,
+                    id: "i2",
+                    kind: "question",
+                    question: "Who speaks?",
+                    about: "speaker",
+                    choices: ["Alice Example"],
+                    decides: ["i1"],
+                    fromSec: 65,
+                    toSec: 70,
+                },
+            ],
+        },
+        { command: "test", change: "fixture" }
+    );
+    const before = store.read(meeting.id);
+    const journal = await import("./decision-journal");
+    const caller = spyOn(journal, "callerActor").mockReturnValue({ kind: "agent", harness: "fixture", session: "q" });
+    const result = spyOn(out, "result").mockImplementation(() => {});
+    const printed = spyOn(out, "println").mockImplementation(() => {});
+    const refused = spyOn(ui, "err").mockImplementation(() => {});
+    const run = async (...argv: string[]) => {
+        process.exitCode = 0;
+        refused.mockClear();
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: argv[0]! });
+        await program.parseAsync(argv, { from: "user" });
+        return { code: process.exitCode, said: refused.mock.calls.map(([text]) => String(text)).join("\n") };
+    };
+    try {
+        expect((await run("queue", "--project", "queue-fixture", "--json")).code).toBe(0);
+        const queue = questionQueueSchema.parse(SafeJSON.parse(String(result.mock.calls.at(-1)![0]), { strict: true }));
+        expect(queue.questions.map(({ key, label, settles }) => [key, label, settles])).toEqual([
+            [`${meeting.id}/i2`, "Q1", 1],
+        ]);
+        await run("queue", "--project", "queue-fixture");
+        const table = String(printed.mock.calls.at(-1)![0]);
+        expect(table).toContain("01:05");
+        expect(table).toContain("\\u001b[2J");
+        expect(await run("queue", "--all", "--project", "queue-fixture")).toMatchObject({ code: 1 });
+        expect((await run("queue", "--limit", "0")).said).toContain("not a count of questions");
+
+        expect((await run("listen", "--queue")).said).toContain("Only a person can say what they heard");
+        const answered = await run("listen", "--queue", "--item", "Q1", "--answer", "Alice Example");
+        expect(answered).toMatchObject({ code: 1, said: expect.stringContaining("listen <meeting> --item") });
+        expect((await run("listen", "--queue", "--clip-out", "clips")).said).toContain("--clip-out");
+        expect((await run("listen", meeting.id, "--queue")).said).toContain("--queue asks across meetings");
+        expect((await run("listen", meeting.id, "--limit", "3")).said).toContain("go with --queue");
+        expect((await run("listen")).said).toContain("listen --queue");
+        const terminal = spyOn(await import("@genesiscz/utils/cli"), "isInteractive").mockReturnValue(true);
+        const round = await run("listen", meeting.id);
+        terminal.mockRestore();
+        expect(round).toMatchObject({ code: 1, said: expect.stringContaining("cannot answer a listening round") });
+        expect(store.read(meeting.id)).toEqual(before);
+    } finally {
+        for (const spy of [caller, result, printed, refused]) {
+            spy.mockRestore();
+        }
+        process.exitCode = 0;
     }
 });

@@ -141,8 +141,19 @@ final class MeetingsWindowModel {
         case all
         case project(String)
         case projectVoices(String)
+        /// The open speaker questions of all meetings, or of one project.
+        case questions(String?)
         /// Every person the directory knows (R24, G-PPL-5): a view of the window, not of a meeting.
         case contacts
+
+        /// The project whose own entries the sidebar unfolds.
+        var project: String? {
+            switch self {
+            case .project(let name), .projectVoices(let name): name
+            case .questions(let name): name
+            case .needs, .all, .contacts: nil
+            }
+        }
     }
 
     var place: Place
@@ -190,6 +201,7 @@ final class MeetingsWindowModel {
     @ObservationIgnored private(set) lazy var voiceLibrary = VoiceLibraryModel(window: self)
     /// The engine's jobs of every meeting: the strip, the toolbar's list, the library's marks and the gates read it.
     @ObservationIgnored private(set) lazy var jobs = EngineJobsModel(window: self)
+    @ObservationIgnored private(set) lazy var questions = OpenQuestionsModel(window: self)
     /// The summaries a model writes now, by meeting. One goes on while another meeting is open, and the meeting takes it
     /// back when it opens again, so nobody starts a second call beside it.
     @ObservationIgnored var summariesInTheMaking: [String: MeetingSummaryModel] = [:]
@@ -282,6 +294,7 @@ final class MeetingsWindowModel {
         notices.refreshSettings()
         let place = MeetingsPreferences.noticePlace(defaults)
         if place != noticePlace { noticePlace = place }
+        questions.ensure()
     }
 
     /// The meetings the sidebar's place shows, newest first.
@@ -289,7 +302,7 @@ final class MeetingsWindowModel {
         guard let overview = overview.value else { return [] }
         switch place {
         case .all: return overview.meetings
-        case .contacts, .projectVoices: return []
+        case .contacts, .projectVoices, .questions: return []
         case .project(let name): return overview.meetings.filter { $0.project == name }
         case .needs:
             let waiting = Set(overview.needsYou.noProject + overview.needsYou.questions.map(\.id) + overview.needsYou.suggestions.map(\.id))
@@ -318,6 +331,7 @@ final class MeetingsWindowModel {
         loadOverview()
         loadSettings()
         jobs.load()
+        questions.load()
         startLiveUpdates()
     }
 
@@ -474,12 +488,17 @@ final class MeetingsWindowModel {
 
     func go(_ place: Place) {
         self.place = place
+        questions.ensure()
         // The Contacts view lists people, not meetings: the open meeting stays open for the way back.
         if place == .contacts {
             people.ensure()
             return
         }
-        if case .projectVoices = place { return }
+        // The open meeting stays beside the questions until one of them is opened.
+        switch place {
+        case .projectVoices, .questions: return
+        case .needs, .all, .project, .contacts: break
+        }
         if let id = selectedMeetingID, visibleMeetings.contains(where: { $0.id == id }) { return }
         select(visibleMeetings.first?.id)
     }
@@ -514,7 +533,7 @@ final class MeetingsWindowModel {
     func open(meeting: String, tab: MeetingDetailModel.Tab? = nil) {
         switch place {
         case .contacts, .projectVoices: place = .all
-        case .needs, .all, .project: break
+        case .needs, .all, .project, .questions: break
         }
         select(meeting, tab: tab)
     }
@@ -549,7 +568,11 @@ final class MeetingsWindowModel {
 
     /// Set by the face: the window is on screen and not covered, hidden or minimized. A row plays by itself only then.
     @ObservationIgnored var windowVisible = true {
-        didSet { if windowVisible, !oldValue { jobs.windowShown() } }
+        didSet {
+            guard windowVisible, !oldValue else { return }
+            jobs.windowShown()
+            questions.ensure()
+        }
     }
 
     /// The window became key again. While the subscription is live the events already showed every change, so
@@ -564,6 +587,7 @@ final class MeetingsWindowModel {
         voiceLibrary.refresh()
         voiceLibrary.loadJobs()
         jobs.load()
+        questions.load()
         HubMainBusy.measure("meetings.refresh", window: 1.5)
         loadOverview(quiet: true)
         detail?.refreshLoaded()
@@ -655,6 +679,7 @@ final class MeetingsWindowModel {
     func receive(_ signal: MeetingsServiceSignal) {
         voiceLibrary.receive(signal)
         jobs.receive(signal)
+        questions.receive(signal)
         switch signal {
         case .event(let event):
             detail?.receive(event)

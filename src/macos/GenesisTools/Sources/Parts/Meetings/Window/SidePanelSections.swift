@@ -113,6 +113,10 @@ struct SidePanelRow: Identifiable, Equatable {
     var tone: MeetingsAPI.ToneSoundSetting?
     /// A slider instead of a menu (the tone's volume); the value is `.number`.
     var slider: Slider?
+    /// A number field instead of a menu (a count or a size the reader types); the value is a whole `.number`.
+    var counter: Counter?
+    /// What a `.text` choice writes when the config holds something else than that text (a list).
+    var choiceJSON: [String: JSONValue] = [:]
     /// A sentence beside the control when the saved value cannot work (a sound file that is gone).
     var problem: String?
     /// The whole value when its title is short (a sound file's path), as the control's tooltip.
@@ -122,6 +126,12 @@ struct SidePanelRow: Identifiable, Equatable {
         let range: ClosedRange<Double>
         let step: Double
     }
+
+    struct Counter: Equatable {
+        let range: ClosedRange<Int>
+        let suffix: KitNumberAdornment
+    }
+
     /// A row of the same section this one needs: off while that row holds none of `values` (ux checklist, Settings:
     /// a sub-option is disabled while its parent is off, and says which).
     var requires: Requirement?
@@ -218,6 +228,7 @@ enum SidePanelWords {
     static let keyedTitles: [String: [String: String]] = [
         MeetingsPreferences.typedAnswerKey: ["always": "On every question", "noChoices": "Without choices"],
         MeetingsPreferences.Transcript.timingModel.key: [MeetingsPreferences.Transcript.TimingModel.whisperTurbo.rawValue: "Whisper large v3 turbo"],
+        MeetingsPreferences.Panes.quitKey.key: ["afterLink": "Twice after a play link", "always": "Always twice", "never": "Once"],
         MeetingsPreferences.Transcript.timingLanguage.key: ["meeting": "The meeting's language", "detect": "Detect it",
                                                             "cs": "Czech", "en": "English"],
     ]
@@ -393,9 +404,11 @@ enum SidePanelCatalog {
                 .requiring(Panes.screenBesidePlayback.key, [.flag(true)], "Off while the screen is not beside the sound."),
             row(Panes.transcriptPane, value: Panes.transcriptPane.value(defaults)),
             row(Panes.autoHideSidebar, value: Panes.autoHideSidebar.value(defaults)),
+            row(Panes.openQuestions, value: Panes.openQuestions.value(defaults)),
             row(Panes.engineResult, value: Panes.engineResult.value(defaults)),
             row(Panes.summaryLines, value: Panes.summaryLines.value(defaults)),
             row(Panes.sourcesOpen, value: Panes.sourcesOpen.value(defaults)),
+            row(Panes.quitKey, value: Panes.quitKey.value(defaults)),
             row(Panes.frameBoxes, value: Panes.frameBoxes.value(defaults)),
             row(Panes.frameFocusSingle, value: Panes.frameFocusSingle.value(defaults)),
             row(Panes.frameAutoDisplay, value: Panes.frameAutoDisplay.value(defaults)),
@@ -677,6 +690,7 @@ enum SidePanelCatalog {
         case .file(let path): return .set(.object(["file": .string(path)]))
         case .text(let raw):
             if raw.isEmpty { return .unset }
+            if let json = row.choiceJSON[raw] { return .set(json) }
             guard row.id == toneSoundPath else { return .set(.string(raw)) }
             return value == customValue ? .nothing : .set(.object(["preset": .string(raw)]))
         }

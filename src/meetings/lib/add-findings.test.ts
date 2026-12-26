@@ -64,7 +64,19 @@ describe("a line on a speaker range", () => {
 
     test("on a range inside one second it names that line, with no warning", () => {
         const one = findingsFileSchema.parse([{ ...wide[0], from: 10, to: 10 }]);
-        expect(prepareFindings({ findings: one, items: [], transcript }).warnings).toEqual([]);
+        const shared = [...transcript, { startSec: 10, speaker: "Speaker 1", text: "Said in the same second" }];
+        expect(prepareFindings({ findings: one, items: [], transcript: shared }).warnings).toEqual([]);
+        const record = meetingRecordSchema.parse({
+            version: 1,
+            id: "2026-11-02_15-00-lines",
+            title: "Lines",
+            start: "2026-11-02T15:00:00.000Z",
+            createdAt: "2026-11-02T15:00:00.000Z",
+            createdBy: "new",
+        });
+        const config = meetingsConfigSchema.parse({});
+        const plan = planFindings({ findings: one, record, transcript: shared, config });
+        expect(plan.findings[0]?.lines.map((line) => line.index)).toEqual([2]);
     });
 });
 
@@ -726,7 +738,9 @@ describe("findings from per-line decisions", () => {
     });
 
     test("a numbered fallback never repeats a code or spells another person's name", () => {
-        const codes = [...personInitials(["Áda", "Ada", "Ada1"]).values()].map((code) => code.toLowerCase());
+        const initials = personInitials(["Áda", "Ada", "Ada1"]);
+        const codes = [...initials.values()].map((code) => code.toLowerCase());
+        expect(["Áda", "Ada"].map((name) => initials.get(name)?.toLowerCase())).not.toContain("ada1");
 
         expect(new Set(codes).size).toBe(3);
         expect(codes.filter((code) => code === "ada1")).toHaveLength(1);

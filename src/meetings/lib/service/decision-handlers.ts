@@ -66,7 +66,7 @@ export async function applyDecision(
         captured.value = snapshot;
     };
     const { OpenedMeeting } = await import("../opened-meeting");
-    const opened = OpenedMeeting.of(store, record, deps.linkedSource?.(record));
+    const opened = OpenedMeeting.forChange(store, record, deps.linkedSource?.(record));
     const config = await (deps.config ? deps.config() : opened.config()).catch((error: unknown) => {
         log.warn({ error, meeting: record.id }, "decision rows unavailable because the meetings config does not read");
         return undefined;
@@ -340,7 +340,7 @@ async function journalOf(
 function splitInputsOf(store: MeetingStore, deps: MeetingsHandlerDeps): SplitInputs {
     const opened = async (record: MeetingRecord) => {
         const { OpenedMeeting } = await import("../opened-meeting");
-        return OpenedMeeting.of(store, record, deps.linkedSource?.(record));
+        return OpenedMeeting.forChange(store, record, deps.linkedSource?.(record));
     };
     return {
         transcript: async (record) => (await (await opened(record)).meeting()).transcript,
@@ -427,7 +427,7 @@ async function assignReachOf(
 
     try {
         const { OpenedMeeting } = await import("../opened-meeting");
-        const opened = OpenedMeeting.of(store, record, deps.linkedSource?.(record));
+        const opened = OpenedMeeting.forChange(store, record, deps.linkedSource?.(record));
         const meeting = await opened.meeting();
         const { hints } = speakerStats(meeting.transcript, {
             gapSec: DEFAULT_SPAN_GAP_SEC,

@@ -42,8 +42,6 @@ export interface TeammateAuthEnv {
     oauthToken: string;
     /** The token's granted scopes, space-separated (CLAUDE_CODE_OAUTH_SCOPES); absent when the grant is unknown. */
     oauthScopes?: string;
-    /** Absent for a token that reads the profile (`subscriptionTypeFor` in launch-env.ts). */
-    subscriptionType?: string;
     accountName: string;
     fableModel?: string;
     customModelOption?: string;
@@ -146,10 +144,6 @@ export function buildTeammateWrapperScript(input: { claudeBin: string; env: Team
         ["TOOLS_CLAUDE_AUTH", "token"],
         ["CLAUDE_CODE_OAUTH_TOKEN", auth.oauthToken],
     ];
-
-    if (auth.subscriptionType) {
-        exports.push(["CLAUDE_CODE_SUBSCRIPTION_TYPE", auth.subscriptionType]);
-    }
 
     if (auth.oauthScopes) {
         exports.push(["CLAUDE_CODE_OAUTH_SCOPES", auth.oauthScopes]);

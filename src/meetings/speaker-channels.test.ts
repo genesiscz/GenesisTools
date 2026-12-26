@@ -19,25 +19,27 @@ import {
 } from "@genesiscz/utils/meetings/seats";
 import type { MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { embedVoice, VoiceUnavailableError } from "@genesiscz/utils/meetings/voice";
+import * as voiceFeatures from "@genesiscz/utils/meetings/voice-features";
 import { clusterVoices, lineVoices, measureVoice, voiceFrames } from "@genesiscz/utils/meetings/voice-features";
+import { collectVoiceFrames } from "@genesiscz/utils/meetings/voice-frame-cache";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { type LineEvidence, lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { planByChannel } from "./lib/by-channel";
-import { callMutes, MutedCallLines } from "./lib/call-mutes";
 import { CallTimeline } from "./lib/call-timeline";
 import { attributeByChannel, channelEvidence } from "./lib/channel-operation";
 import { DecisionJournal } from "./lib/decision-journal";
 import { identifiedDepartures } from "./lib/departure";
 import { OpenedMeeting } from "./lib/opened-meeting";
-import { personStays, storedPresentAt } from "./lib/person-stays";
+import { leaveHolds, personStays, storedPresentAt } from "./lib/person-stays";
 import { MEETING_PLATFORMS } from "./lib/platforms";
 import { teamsAttendanceFromJson } from "./lib/platforms/teams";
 import { answerQuestion } from "./lib/question-answers";
 import { compactEvidence, rawMeeting } from "./lib/raw";
 import { rejectFilterIds } from "./lib/reject-filter";
-import { decidedSeatRanges, suggestSeats } from "./lib/seat-suggest";
+import { decidedSeatRanges, includeCallSpeakers, suggestSeats } from "./lib/seat-suggest";
 import { seatSuggestion } from "./lib/service/seat-handlers";
+import { channelFor, mutedAccountsFor } from "./lib/speaker-eligibility";
 import { assessIndicator } from "./lib/speaker-indicator";
 import { proposeSpeakerLabels } from "./lib/speaker-labels";
 import { mergeMatcher } from "./lib/speaker-scores";
@@ -130,6 +132,12 @@ describe("seat suggestions", () => {
         const storage = new Storage(`seats-merge-${process.pid}`);
         const merge = await new PeopleBook({ storage }).merge({ people: [{ name: address }, { name }], name });
         const samePerson = mergeMatcher([merge]);
+        // The call shows one word, the voice library another order: only the merged name joins the two.
+        const short = { ...merge, people: [{ name }, { name: "Alicia" }] satisfies typeof merge.people };
+        const library = `${name.split(" ").toReversed().join(", ")} (QT)`;
+        expect(mergeMatcher([merge, short])("Alicia", library)).toBe(true);
+        expect(mergeMatcher([merge, short])("Alicia", address)).toBe(true);
+        expect(mergeMatcher([merge, short])("Alicia", "Bob Example")).toBe(false);
         const typed = suggestSeats({ record: meeting, ranges: [], lines: [], room: [name], samePerson });
         expect(typed.seats.room).toEqual([name]);
         expect(typed.people.map((row) => [row.name, row.seat, row.reason])).toEqual([
@@ -321,6 +329,44 @@ describe("seat suggestions", () => {
             )
         );
         expect(spoke.seats).toEqual(preview.seats);
+    });
+
+    test("people seen speaking with their own microphone on are seated on the call, unless their voice is at the microphone", () => {
+        const [owner, talks, quiet, once, desk] = ["Alice", "Wren", "Moss", "Pine", "Lake"].map((n) => `${n} Example`);
+        const meeting = (self: boolean) =>
+            meetingRecordSchema.parse({
+                ...record,
+                participants: [
+                    { name: owner, self, from: ["platform-roster"] },
+                    ...[talks, quiet, once, desk].map((name) => ({
+                        name,
+                        from: ["platform-roster"],
+                        firstSeenSec: 10,
+                    })),
+                ],
+                evidence: {
+                    indicator: [
+                        { tSec: 10, speaking: [talks, once, desk], muted: [quiet] },
+                        { tSec: 20, speaking: [talks, desk], muted: [quiet] },
+                        { tSec: 30, speaking: [quiet, once], muted: [quiet, once] },
+                        { tSec: 40, speaking: [quiet, quiet], muted: [], speakingUnknown: true },
+                    ],
+                },
+            });
+        const seatsOf = (self: boolean) => {
+            const input = { record: meeting(self), ranges: [], lines: [] };
+            const suggestion = suggestSeats(input);
+            const hints = [{ person: desk!, seat: "unsure" as const, mic: 1, call: 0, reason: "", confidence: 0 }];
+            includeCallSpeakers({ record: input.record, suggestion, hints });
+            return suggestion;
+        };
+        const seen = seatsOf(true);
+        expect(seen.seats).toEqual({ room: [owner!], remote: [{ name: talks!, fromSec: 10 }] });
+        expect(seen.people.find((person) => person.name === talks)?.reason).toBe(
+            "Seen speaking on the call with their own microphone on (2 reads)."
+        );
+        // Nobody knows whose microphone recorded it, so it can be the microphone of the one who speaks.
+        expect(seatsOf(false).seats).toEqual({ room: [], remote: [] });
     });
 
     test("the 80 percent hint needs explicit coverage and a quiet roster does not establish a physical seat", () => {
@@ -524,9 +570,8 @@ describe("sparse roster mute readings on the call", () => {
             energyMic: 0.2,
             micShare: 0.7,
         };
-        expect(callMutes(line)).toEqual([]);
-        expect(new MutedCallLines([line]).forIndices([0])).toEqual([]);
-        expect(callMutes({ ...line, micShare: 0.49 })).toEqual([reed]);
+        expect(mutedAccountsFor(channelFor(line), line.muted)).toEqual([]);
+        expect(mutedAccountsFor(channelFor({ ...line, micShare: 0.49 }), line.muted)).toEqual([reed]);
     });
     const transcriptAt = (startSec: number) => [
         {
@@ -1296,6 +1341,59 @@ describe("shared indicator and departure APIs", () => {
         expect(identifiedDepartures({ ...facts, ignoredIndicator: new Set([8]) })).toEqual([]);
     });
 
+    test("a person whose own label ends with a goodbye left, also when a recording of the voice is played later", () => {
+        const [leaver, stayer] = ["Reed Example", "Elm Example"];
+        const spoken = (index: number, startSec: number, label: string, text: string): LineEvidence => ({
+            index,
+            startSec,
+            endSec: startSec + 5,
+            label,
+            text,
+            micShare: 0.3,
+            speaking: label === leaver && index < 6 ? { [leaver]: 1 } : {},
+        });
+        const talk = Array.from({ length: 24 }, (_, i) =>
+            spoken(i, i * 20, i % 8 === 7 ? stayer : leaver, "The timetable changed.")
+        );
+        const goodbye = spoken(24, 480, leaver, "Mějte se, čau.");
+        const after = Array.from({ length: 40 }, (_, i) => spoken(25 + i, 500 + i * 20, stayer, "And the invoices?"));
+        const facts = {
+            hints: [],
+            selfName: USER,
+            presence: [leaver, stayer].map((name) => ({ name, fromSec: 0, toSec: 1400, leftAtExact: false })),
+            speaking: [
+                { tSec: 20, speaking: [leaver] },
+                { tSec: 700, speaking: [stayer] },
+            ],
+            lines: [...talk, goodbye, ...after],
+        };
+        const ended = (change: Partial<Parameters<typeof identifiedDepartures>[0]> = {}) =>
+            identifiedDepartures({ ...facts, ...change });
+        const left = { name: leaver, atSec: 485, lineIndex: 24, reason: "label-ended" as const, confidence: 0.65 };
+        expect(ended()).toEqual([left]);
+        // No goodbye, a label that comes back, a meeting that ends soon, or a call window that still shows the person.
+        expect(ended({ lines: [...talk, { ...goodbye, text: "The room changed." }, ...after] })).toEqual([]);
+        expect(ended({ lines: [...facts.lines, spoken(65, 1300, leaver, "Yes.")] })).toEqual([]);
+        expect(ended({ lines: [...talk, goodbye, ...after.slice(0, 25)] })).toEqual([]);
+        expect(ended({ speaking: [...facts.speaking, { tSec: 900, speaking: [stayer], muted: [leaver] }] })).toEqual(
+            []
+        );
+        expect(ended({ speaking: [...facts.speaking, { tSec: 900, speaking: [leaver] }] })).toEqual([]);
+
+        const seed = meetingRecordSchema.parse({
+            ...record,
+            participants: [{ name: leaver, stays: [{ fromSec: 0, toSec: 1400, source: "attendance" }] }],
+            attendance: { from: "teams", people: facts.presence, at: record.createdAt },
+        });
+        const heardOn = (...indices: number[]) => new Map(indices.map((index) => [index, leaver]));
+        const holds = (sureVoices: Map<number, string>) =>
+            leaveHolds(left, { record: seed, lines: facts.lines, speaking: facts.speaking, sureVoices });
+        expect(holds(new Map())).toBe(true);
+        // Three lines within a minute can be a recording. The same voice again ten minutes later is the person.
+        expect(holds(heardOn(30, 31, 32))).toBe(true);
+        expect(holds(heardOn(30, 60))).toBe(false);
+    });
+
     test("a remote goodbye under the user label identifies only independently known identity", () => {
         const sample = scene([{ label: USER, mic: 0.15 }]);
         const lines = lineEvidence(sample.meeting.transcript, sample.evidence, undefined, sample.share);
@@ -1919,6 +2017,9 @@ test("manual room and remote device stays persist through a reopened store, upda
     expect(saved.participants.map((p) => p.name)).toContain("Dana Example");
     expect(microphoneCandidates(saved, 10)).toEqual([USER, "Dana Example"]);
     expect(microphoneCandidates(saved, 100)).toEqual([USER]);
+    // A call control that an older record seats in the room is nobody, as in the line's own eligibility.
+    const control = { ...saved, seats: { room: [USER, "Has control of production tools"], remote: [] } };
+    expect(microphoneCandidates(control, 10)).toEqual([USER]);
     await editMeetingPerson({
         store,
         meeting: record.id,
@@ -2058,6 +2159,26 @@ test.skipIf(!Bun.which("ffmpeg"))(
         writeFileSync(file, wav);
         const frames = await voiceFrames({ audioPath: file });
         expect(frames.length).toBe(40);
+        // The cache gives the same frames without a decode, and never the bytes of a damaged or a grown file.
+        const cachePath = join(folder, "voice-frames.bin");
+        const decode = spyOn(voiceFeatures, "voiceFrames").mockResolvedValue(frames);
+        try {
+            expect(await collectVoiceFrames({ audioPath: file, cachePath })).toEqual(frames);
+            const saved = readFileSync(cachePath);
+            const damaged = Buffer.from(saved);
+            damaged[damaged.length - 1]! ^= 1;
+            const files = [saved, damaged, Buffer.concat([saved, saved.subarray(0, 80)]), saved.subarray(0, 40)];
+            const decodes: number[] = [];
+            for (const bytes of files) {
+                writeFileSync(cachePath, bytes);
+                decode.mockClear();
+                expect(await collectVoiceFrames({ audioPath: file, cachePath })).toEqual(frames);
+                decodes.push(decode.mock.calls.length);
+            }
+            expect(decodes).toEqual([0, 1, 1, 1]);
+        } finally {
+            decode.mockRestore();
+        }
         const lines = lineVoices({
             frames,
             spans: [

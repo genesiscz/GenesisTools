@@ -52,7 +52,7 @@ import { rawMeeting } from "../raw";
 import { reviewRow } from "../review-rows";
 import type { SpeakerFacts } from "../speaker-eligibility";
 import { suggestItems } from "../suggest";
-import { previewSuggestionRuns, runSuggest } from "../suggest-run";
+import { previewSuggestionRuns, runSuggest as runSuggestIn } from "../suggest-run";
 import { observeCall } from "../testing/behavior-driver";
 import { makeCall, ordinary } from "../testing/scenarios";
 import { correctTranscript } from "../transcript-corrections";
@@ -63,6 +63,9 @@ import { seatLabeler } from "./seat";
 import type { LabelContext, LineLabel, SpeakerLabelerId } from "./types";
 import { embeddedLineSource, voiceWorkerSettings, voiceWorkerStart } from "./voice";
 import { meetingVoiceSeeds } from "./voice-seeds";
+
+/** These tests pin the rules of the older mode, which a flag or a saved mode still runs. */
+const runSuggest = (options: Parameters<typeof runSuggestIn>[0]) => runSuggestIn({ mode: "legacy", ...options });
 
 const START = "2026-11-01T10:00:00.000Z";
 const spies: Array<{ mockRestore(): void }> = [];
@@ -459,6 +462,18 @@ describe("suggest runner word settings", () => {
             dispose: () => undefined,
         };
         spies.push(spyOn(opened, "wordCheck").mockResolvedValue({ check }));
+        // Both words are said in the meeting, so each run finds them again.
+        spies.push(
+            spyOn(terms, "findUnknownWords").mockReturnValue(
+                ["deployovat", "deployovali"].map((heard) => ({
+                    heard,
+                    occurrences: 1,
+                    examples: [],
+                    verdict: { class: "unknown", count: 0 },
+                    candidates: [{ term: "Deploy", confidence: 85, source: "meeting" }],
+                }))
+            )
+        );
         const term = {
             kind: "term" as const,
             heard: "deployovat",
@@ -752,6 +767,38 @@ describe("seat labeler", () => {
         expect(seatLabeler.rule).toBe(MeetingRule.Attendance);
     });
 
+    test("without measured sound a lone seat is only a guess where the source heard another voice", async () => {
+        const context = labelContext([alice, bob]);
+        const labelled = (labels: string[], energyMic?: number) => ({
+            ...context,
+            lines: labels.map((sourceLabel, index) => ({
+                index,
+                fromSec: index,
+                toSec: index + 1,
+                seat: "mic" as const,
+                sourceLabel,
+                energyMic,
+            })),
+        });
+        const scores = async (labels: string[], energyMic?: number) =>
+            (await seatLabeler.propose(labelled(labels, energyMic))).map((label) => [label.person, label.score]);
+
+        // Another attendee by name, however many lines carry it.
+        expect(await scores(["Bob Example", "Bob Example", "Alice Example"])).toEqual([
+            ["Alice Example", 0.6],
+            ["Alice Example", 0.6],
+            ["Alice Example", undefined],
+        ]);
+        // One person gives one voice: a second label beside the main one is a doubt.
+        expect(await scores(["Speaker 1", "Speaker 1", "Speaker 2"])).toEqual([
+            ["Alice Example", undefined],
+            ["Alice Example", undefined],
+            ["Alice Example", 0.6],
+        ]);
+        // Measured sound settles it.
+        expect(await scores(["Bob Example"], 0.99)).toEqual([["Alice Example", undefined]]);
+    });
+
     test("two people sharing a seat name none of that seat's lines", async () => {
         const labels = await seatLabeler.propose(labelContext([alice, { ...alice, person: "Carol Example" }, bob]));
         expect(labels.filter((label) => label.seat === "mic").map((label) => [label.person, label.reason])).toEqual([
@@ -933,7 +980,7 @@ describe("speaker-label integration", () => {
         const args = { store, record, rules: ["evidence" as const] };
         const bytes = readFileSync(store.path(record.id));
         const { previewSuggestions } = await import("../suggest-run");
-        const preview = await previewSuggestions(args);
+        const preview = await previewSuggestions({ ...args, mode: "legacy" });
         expect(readFileSync(store.path(record.id))).toEqual(bytes);
         const predicted = preview.changes.fresh.find((item) => item.kind === "speaker-range");
         expect(predicted).toMatchObject({ speaker: guest, rules: [MeetingRule.Voice] });

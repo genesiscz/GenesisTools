@@ -58,11 +58,14 @@ stderr, so stdout holds only the result. `--source auto|local|mcp` picks the sou
   flags are in "Transcript output" below.
 - `meetings export <meetings...> --dir <dir>`: one sub-folder per meeting with `Summary.md`, `Transcript.md` and
   `meeting.json`. `--dir` is required. `--only <files>` (a comma list of `summary`, `transcript`, `json`; default all three), `--confirm`, `--timestamps`, `--first-names`, `--source`.
+- `meetings import-remove <id>`: moves one import into the trash of `tools rm`. The app's own recordings are never
+  touched, and a meeting that `tools meetings` made from the import keeps its own copy.
 - `meetings import <folder>`: copies a meeting that was recorded on another Mac and another Wispr Flow account into
   this tool's import store, `~/.genesis-tools/wisprflow/imported/<meeting id>/`. After that, the commands that take
   one meeting by its id (`meetings show`, `transcript`, `export`) and `tools meetings` (`--source wisprflow:<id>`)
-  read it as if it were on this Mac. An import is found by its exact meeting id only: `meetings list`, a share link
-  and the pickers do not show it, and `meetings series` reads the MCP only.
+  read it as if it were on this Mac. `meetings list` shows it with `(imported)` after its id (`"imported": true` in
+  JSON), and the window offers it when a recording gets its source meeting. A share link does not find it, and
+  `meetings series` reads the MCP only.
   - The folder is one sub-folder of `meetings export`: `meeting.json` (required), `Summary.md`, `Transcript.md`. Add
     the raw files of the recording Mac's `~/Library/Application Support/Wispr Flow/meetings/<id>/` beside them or in
     a `wispr-raw/` sub-folder: `live.ndjson`, `refined.ndjson`, `native-language-evidence.json`,
@@ -200,7 +203,8 @@ Three sources:
 `--source auto` uses the local data when the meeting is in this Mac's app data, then an imported export, and the MCP
 otherwise. `--source local` reads the app data and the imported exports, never the MCP. For `meetings list`,
 `notes list` and the calendar commands, `auto` uses the local data whenever the app's database is on this Mac
-(except `meetings list --attendee`, which needs the MCP).
+(except `meetings list --attendee`, which needs the MCP). `meetings list` adds the imported exports to either one, except
+with `--source mcp` or `--attendee`.
 
 **Why local first:** a speaker you rename in the app is stored on this Mac at once and sent to the server later.
 Until it is sent, the MCP still says "Speaker 1". The local copy alone has those renames, the times per line and your
@@ -266,7 +270,7 @@ tools mcp-manager gateway status          # is the local gateway running?
 ## For agents
 
 - **A meeting from another Mac:** `meetings import <folder>` first. Then `meetings show|transcript|export <meeting id>`
-  answer with `source: imported`; `meetings list` and `series` do not see the import.
+  answer with `source: imported`. `meetings list` marks the row with `imported: true`; `series` does not see the import.
 - **JSON:** `--format json` on `meetings list|show|transcript|series`, `notes list|show` and
   `calendar upcoming|search`. Each of these answers names its `source`. Lists are `{ source, meetings }`,
   `{ source, notes }` or `{ source, events }`, and `notes show` is `{ source, note }`. Calendar events carry `people`

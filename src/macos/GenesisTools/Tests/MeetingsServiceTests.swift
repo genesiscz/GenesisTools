@@ -73,6 +73,11 @@ final class FakeMeetingsService: @unchecked Sendable {
     func start() throws {
         unlink(path)
         listener = socket(AF_UNIX, SOCK_STREAM, 0)
+        // On the listener, so every accepted socket has it from its first moment: a reply written after the window hung up
+        // fails with EPIPE instead of ending the whole test process with SIGPIPE. On the accepted socket the call fails with
+        // EINVAL when the window is gone already, and the next write then killed the run.
+        var noSigpipe: Int32 = 1
+        setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -144,10 +149,6 @@ final class FakeMeetingsService: @unchecked Sendable {
                 return
             }
             connection = next
-            // A reply written after the window hung up (a test ended while a read was in flight) fails with EPIPE
-            // instead of killing the whole test process with SIGPIPE, as the window's own client does.
-            var noSigpipe: Int32 = 1
-            setsockopt(next, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
             accepted += 1
             condition.unlock()
             read(next)
@@ -543,6 +544,16 @@ final class MeetingsServiceTests: XCTestCase {
                 let event = try XCTUnwrap(MeetingsAPI.eventDecoders[method], "\(method) is in the event table")(notification)
                 XCTAssertEqual(event.meeting, Self.design, label)
                 if method != MeetingsAPI.CommentSent.name { XCTAssertNotNil(event.entry, label) }
+            case MeetingsAPI.QuestionsQueue.name:
+                try roundTrip(MeetingsAPI.QuestionsQueue.Params.self, params, label)
+                if let result {
+                    let answer = try MeetingsService.decode(MeetingsAPI.QuestionsQueue.Result.self, result)
+                    let first = try XCTUnwrap(answer.questions.first, label)
+                    XCTAssertEqual(first.key, "\(first.meeting)/\(first.question)", label)
+                    XCTAssertEqual(first.meetings.first?.meeting, first.meeting, "\(label): the meeting that asks stands first")
+                    XCTAssertEqual(first.meetings.map(\.items).reduce(0, +), first.settles, label)
+                    XCTAssertNotNil(MeetingsFormat.date(first.start), "\(label): the row says the day")
+                }
             case MeetingsAPI.DecisionPlan.name:
                 try roundTrip(MeetingsAPI.DecisionPlan.Params.self, params, label)
                 if let result { XCTAssertNotNil(try MeetingsService.decode(MeetingsAPI.DecisionPlan.Result.self, result).entry, label) }
@@ -1957,7 +1968,7 @@ extension MeetingsServiceTests {
         var changed = speakersObject
         var speakers = try XCTUnwrap(changed["speakers"] as? [[String: Any]])
         XCTAssertFalse(speakers.isEmpty)
-        speakers[0]["label"] = "Alex Example"
+        try speakers.change(0) { $0["label"] = "Alex Example" }
         changed["speakers"] = speakers
         let after = try MeetingsService.decode(MeetingsAPI.MeetingSpeakers.Result.self, changed)
         XCTAssertNotEqual(before, after)
@@ -2178,5 +2189,228 @@ final class ManualDeadlineClock: @unchecked Sendable {
             return ready.map(\.fire)
         }
         for fire in due { fire() }
+    }
+}
+
+// MARK: Every reply, the sheet of an assignment and the question after an answer
+
+extension MeetingsServiceTests {
+    /// Every method the window has a type for.
+    private static let windowMethods: [any MeetingsServiceMethod.Type] = [
+        MeetingsAPI.AcousticClip.self, MeetingsAPI.AcousticCollect.self, MeetingsAPI.AcousticInspect.self,
+        MeetingsAPI.CommentList.self, MeetingsAPI.CommentRead.self, MeetingsAPI.CommentSend.self, MeetingsAPI.CommentStage.self,
+        MeetingsAPI.CommentUnstage.self, MeetingsAPI.CommentWithdraw.self, MeetingsAPI.ConfigEdit.self,
+        MeetingsAPI.ConfigRead.self, MeetingsAPI.ConfigSet.self, MeetingsAPI.ConfigShowRead.self, MeetingsAPI.ConfigUnset.self,
+        MeetingsAPI.DecideRoomDevice.self, MeetingsAPI.DecisionApply.self, MeetingsAPI.DecisionPlan.self,
+        MeetingsAPI.DecisionRevert.self, MeetingsAPI.DictionaryAdd.self, MeetingsAPI.DictionaryRemove.self,
+        MeetingsAPI.DictionaryShowEntries.self, MeetingsAPI.DictionaryTest.self, MeetingsAPI.Hello.self,
+        MeetingsAPI.JobsCancel.self, MeetingsAPI.JobsList.self, MeetingsAPI.JobsLog.self, MeetingsAPI.JobsSet.self,
+        MeetingsAPI.JobsSettings.self, MeetingsAPI.JobsStart.self, MeetingsAPI.JournalRead.self, MeetingsAPI.List.self,
+        MeetingsAPI.ListRecords.self, MeetingsAPI.ListenPrepare.self, MeetingsAPI.MeetingAudio.self,
+        MeetingsAPI.MeetingLink.self, MeetingsAPI.MeetingMode.self, MeetingsAPI.MeetingPeopleEdit.self,
+        MeetingsAPI.MeetingRows.self, MeetingsAPI.MeetingScreen.self, MeetingsAPI.MeetingSourcesNear.self,
+        MeetingsAPI.MeetingSpeakers.self, MeetingsAPI.MeetingSuggest.self, MeetingsAPI.MeetingTimeline.self,
+        MeetingsAPI.MeetingWaveform.self, MeetingsAPI.ModelsCall.self, MeetingsAPI.ModelsCalls.self, MeetingsAPI.ModelsSet.self,
+        MeetingsAPI.ModelsSettings.self, MeetingsAPI.MomentClipCut.self, MeetingsAPI.MomentPlan.self,
+        MeetingsAPI.MomentSave.self, MeetingsAPI.Overview.self, MeetingsAPI.PeopleAdd.self, MeetingsAPI.PeopleHide.self,
+        MeetingsAPI.PeopleKnown.self, MeetingsAPI.PeopleMeetings.self, MeetingsAPI.PeopleMerge.self,
+        MeetingsAPI.PeoplePlanMerge.self, MeetingsAPI.PeopleUnmerge.self, MeetingsAPI.PersonDecisionPlan.self,
+        MeetingsAPI.ProjectsAdd.self, MeetingsAPI.ProjectsLabels.self, MeetingsAPI.ProjectsMeetingPeople.self,
+        MeetingsAPI.ProjectsMode.self, MeetingsAPI.ProjectsPairFromMeetings.self, MeetingsAPI.ProjectsPreview.self,
+        MeetingsAPI.ProjectsRemove.self, MeetingsAPI.ProjectsRename.self, MeetingsAPI.ProjectsRestore.self,
+        MeetingsAPI.ProjectsSuggestions.self, MeetingsAPI.ProjectsUnpair.self, MeetingsAPI.Revisions.self,
+        MeetingsAPI.QuestionsQueue.self,
+        MeetingsAPI.RoomDevices.self, MeetingsAPI.RuleNames.self, MeetingsAPI.SeatsSuggest.self, MeetingsAPI.Show.self,
+        MeetingsAPI.Sources.self, MeetingsAPI.SpeakerStatsRead.self, MeetingsAPI.Subscribe.self, MeetingsAPI.Summary.self,
+        MeetingsAPI.SummaryMake.self, MeetingsAPI.SummaryPreviewed.self, MeetingsAPI.ThresholdPreview.self,
+        MeetingsAPI.TonePresets.self, MeetingsAPI.TonePreview.self, MeetingsAPI.Transcript.self, MeetingsAPI.Voice.self,
+        MeetingsAPI.VoiceCollect.self, MeetingsAPI.VoiceEnrol.self, MeetingsAPI.VoiceEnroll.self, MeetingsAPI.VoicePrepare.self,
+        MeetingsAPI.VoiceScore.self, MeetingsAPI.VoicesApply.self, MeetingsAPI.VoicesJobs.self,
+        MeetingsAPI.VoicesJobsCancel.self, MeetingsAPI.VoicesList.self, MeetingsAPI.VoicesMove.self,
+        MeetingsAPI.VoicesPreview.self, MeetingsAPI.VoicesReject.self, MeetingsAPI.VoicesRemove.self,
+        MeetingsAPI.VoicesRename.self, MeetingsAPI.VoicesSample.self, MeetingsAPI.VoicesUndo.self,
+        MeetingsAPI.VoicesWorkers.self, MeetingsAPI.WordTimings.self,
+    ]
+
+    /// Methods for the terminal and agents. A method the service adds belongs into one of the two lists.
+    private static let methodsWithoutAWindow: Set<String> = [
+        "items.recheck", "items.undoRecheck", "jobs.show", "meeting.finish", "meeting.transcribe", "meeting.transcribe.preview",
+        "meetings.search", "meetings.sources.check", "sourceAudio.apply", "sourceAudio.plan", "voice.backfill", "voices.apart",
+        "voices.corrections", "voices.dedupe", "voices.quality", "voices.recheck", "voices.unknown", "voices.withdraw",
+        "unsubscribe",
+    ]
+
+    /// nil when the type reads the reply, else why not.
+    private static func refusal<M: MeetingsServiceMethod>(_ method: M.Type, _ result: Any) -> String? {
+        do {
+            _ = try MeetingsService.decode(M.Result.self, result)
+            return nil
+        } catch {
+            return "\(M.self): \(error)"
+        }
+    }
+
+    func testTheWindowDecodesEveryReplyTheServiceSends() throws {
+        let hello = try MeetingsService.decode(MeetingsAPI.Hello.Result.self, try MeetingsFixture.helloResult())
+        let known = Set(Self.windowMethods.map { $0.name })
+        XCTAssertEqual(Set(hello.methods).subtracting(known), Self.methodsWithoutAWindow, "a method in neither list")
+        XCTAssertEqual(known.subtracting(hello.methods).subtracting(["hello"]), [], "the service does not answer it")
+        var replies = 0
+        for example in try MeetingsFixture.examples() {
+            guard let name = example["method"] as? String, let result = (example["reply"] as? [String: Any])?["result"] else { continue }
+            // Two types can share a method: `meetings.list` answers with rows or with whole records, by its params.
+            let refusals = Self.windowMethods.filter { $0.name == name }.map { Self.refusal($0, result) }
+            guard !refusals.isEmpty else { continue }
+            XCTAssertTrue(refusals.contains(nil), "\(name): \(example["note"] as? String ?? "") \(refusals.compactMap { $0 })")
+            replies += 1
+        }
+        XCTAssertGreaterThan(replies, 100, "the fixture holds a reply for most methods")
+    }
+
+    /// A reply written after the window hung up. Without the flag on the listener the write ends the whole run with
+    /// SIGPIPE, because the flag cannot be set on a socket whose other side is gone.
+    func testAReplyToAWindowThatIsGoneDoesNotEndTheProcess() throws {
+        for sent in 1...18 {
+            let client = socket(AF_UNIX, SOCK_STREAM, 0)
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(fake.path.utf8)) }
+            let joined = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(client, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            XCTAssertEqual(joined, 0)
+            // A request, and gone before its answer: the fake still reads the line and writes the reply to nobody.
+            let request = Array(#"{"jsonrpc":"2.0","id":1,"method":"hello"}"#.utf8) + [10]
+            XCTAssertEqual(write(client, request, request.count), request.count)
+            close(client)
+            // Three at a time: the listener holds four that wait.
+            guard sent % 3 == 0 else { continue }
+            for _ in 0..<300 where fake.count("hello") < sent { usleep(10_000) }
+            XCTAssertEqual(fake.count("hello"), sent, "every request was read, so every reply was written")
+        }
+        usleep(50_000)
+    }
+
+    /// One assignment gives the chosen stretch only. The other stretches of the voice wait in the sheet, unticked, and a
+    /// person's earlier answer is named before anything is saved.
+    func testAnAssignmentAsksAboutOtherStretchesAndGivesOnlyTheChosenOne() async throws {
+        try writeServiceEntry()
+        let stretches: [[String: Any]] = [
+            ["label": "Speaker 2", "fromSec": 40, "toSec": 55, "lines": 3, "why": "present-set"],
+            ["label": "Speaker 2", "fromSec": 90, "toSec": 131, "lines": 8, "why": "hint-range", "answered": 2],
+        ]
+        let warning = "Alice Example answered 00:12 as Robin Example"
+        fake.answers["decision.plan"] = ["result": ["skipped": [] as [Any], "warnings": [warning],
+                                                    "reach": ["items": [] as [Any], "dictionary": [] as [Any], "stretches": stretches]]]
+        fake.answers["decision.apply"] = ["result": ["skipped": [["id": "i1", "reason": "practice"]]]]
+        let service = makeService()
+        defer { service.disconnect() }
+        let suite = "meetings.assign.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let window = MeetingsWindowModel(defaults: defaults, service: service, loadDetail: { _ in })
+        window.select(Self.design)
+        let detail = try XCTUnwrap(window.detail)
+        let stretch = DecisionAction.Stretch(label: "Speaker 2", fromSec: 9, toSec: 21.5)
+        detail.startAssign(stretch, to: "Dana Example", email: nil)
+        let pending = try await WindowWriteControls.until("the sheet") { window.people.pendingAssign }
+        XCTAssertEqual(fake.count("decision.apply"), 0, "nothing is saved before the sheet is answered")
+        XCTAssertEqual(pending.more.count, 2)
+        XCTAssertEqual(pending.conflicts, [warning])
+
+        XCTAssertEqual(AssignReachSheet.stretches(pending, chosen: []), [stretch], "the default button gives one stretch")
+        XCTAssertEqual(AssignReachSheet.giveTitle(pending, chosen: 0), "Just this")
+        let ticked = AssignReachSheet.stretches(pending, chosen: [try pending.more.required(1).id])
+        XCTAssertEqual(ticked.map(\.fromSec), [9, 90])
+        XCTAssertEqual(AssignReachSheet.giveTitle(pending, chosen: 1), "Give 2 stretches")
+        let alone = PendingAssign(meeting: Self.design, person: "Dana Example", email: nil, stretch: stretch, more: [], conflicts: [warning])
+        XCTAssertEqual(AssignReachSheet.giveTitle(alone, chosen: 0), "Give it anyway")
+
+        let shown = try MeetingQuestionPicture.text(AssignReachSheet(pending: pending, window: window), name: "assign-sheet", native: true)
+        for words in ["answered 00:12", "8 lines", "2 stretches", "Just this"] { XCTAssertTrue(shown.contains(words), shown) }
+        let host = WindowWriteControls.host(AssignReachSheet(pending: pending, window: window), width: 420, height: 380)
+        defer { host.orderOut(nil); host.close() }
+        let button = try XCTUnwrap(try WindowWriteControls.picture(host, containing: "Just this", whole: true))
+        try WindowWriteControls.click(button, in: host)
+        let sent = try await WindowWriteControls.until("the save") {
+            fake.received.first { $0["method"] as? String == "decision.apply" }?["params"] as? [String: Any]
+        }
+        let action = try MeetingsService.decode(DecisionAction.self, try XCTUnwrap(sent["action"]))
+        XCTAssertEqual(action.stretches, [stretch])
+        XCTAssertNil(window.people.pendingAssign, "the sheet closes")
+    }
+
+    /// The service saved a one-word name as a comment and asks who it is. The window asks it once, sends the picked
+    /// choice's action whole, and "Keep it as a comment" sends nothing.
+    func testAQuestionAfterASavedAnswerOffersItsChoicesAndSendsThePickedOne() async throws {
+        try writeServiceEntry()
+        let example = try XCTUnwrap(MeetingsFixture.examples().first {
+            guard $0["method"] as? String == "decision.apply", let reply = $0["reply"] as? [String: Any],
+                  let result = reply["result"] as? [String: Any] else { return false }
+            return result["entry"] is [String: Any] && result["rows"] is [String: Any]
+        })
+        var result = try XCTUnwrap((example["reply"] as? [String: Any])?["result"] as? [String: Any])
+        let plain = try MeetingsService.decode(DecisionResult.self, result)
+        XCTAssertNil(plain.check, "most answers leave nothing to ask")
+        let patch = try XCTUnwrap(plain.rows)
+        let row = try XCTUnwrap(patch.changes.first?.before)
+        let picked: [String: Any] = ["kind": "answer", "question": row.id, "answer": "Robin", "replaces": "t-1", "newPerson": true,
+                                     "splitAtWords": [5], "learn": "none", "lookAlikes": "leave"]
+        result["check"] = ["kind": "new-person", "message": "Add Robin as a new person? Nobody in this meeting has that name.",
+                           "choices": [["label": "Add Robin as a new person", "action": picked], ["label": "Keep it as a comment"]]] as [String: Any]
+        fake.answers["decision.apply"] = ["result": result]
+        let service = makeService()
+        defer { service.disconnect() }
+        let detail = MeetingDetailModel(id: patch.meeting, window: nil, service: service)
+        defer { detail.cancelReads() }
+        detail.rows = .loaded(.init(meeting: patch.meeting, rows: [row], hidden: patch.hidden.before))
+        detail.decide(row, .answer(row.id, "Robin"), askReach: false)
+        let asked = try await WindowWriteControls.until("the question") {
+            detail.notices.notices.first { $0.text.hasPrefix("Add Robin") }
+        }
+        XCTAssertEqual(asked.actions.map(\.label), ["Add Robin as a new person", "Keep it as a comment"])
+        XCTAssertEqual(asked.lasting, .untilDismissed, "a question does not fade")
+        let text = try MeetingQuestionPicture.text(
+            NoticeStackView(detail.notices).frame(height: 260, alignment: .bottom), name: "answer-check", native: true)
+        XCTAssertTrue(text.contains("Keep it as a comment"), text)
+
+        let sends = fake.count("decision.apply")
+        detail.notices.press(try asked.actions.required(1), of: asked.id)
+        XCTAssertFalse(detail.notices.notices.contains { $0.id == asked.id })
+        XCTAssertEqual(fake.count("decision.apply"), sends, "keeping the answer sends nothing")
+
+        fake.answers["decision.apply"] = ["result": ["skipped": [] as [Any]]]
+        let again = detail.notices.push(asked)
+        detail.notices.press(try asked.actions.required(0), of: again)
+        let sent = try await WindowWriteControls.until("the choice") {
+            fake.received.filter { $0["method"] as? String == "decision.apply" }.dropFirst(sends).first?["params"] as? [String: Any]
+        }
+        XCTAssertEqual(try XCTUnwrap(sent["action"]) as? NSDictionary, picked as NSDictionary, "no member of the action is lost")
+    }
+
+    /// A page's rows write through `config.set` on their own path, and a row whose key has no default takes it out.
+    func testTheSettingsRowsWriteAndResetTheirOwnPaths() async throws {
+        try writeServiceEntry()
+        fake.answers["config.read"] = ["result": ["path": "/fixture/config.json", "value": ["global": [:] as [String: Any]]] as [String: Any]]
+        for method in ["config.set", "config.unset"] { fake.answers[method] = ["result": ["path": ["p"], "value": 1] as [String: Any]] }
+        let service = makeService()
+        defer { service.disconnect() }
+        let model = settingsWithDeniedCommands(service)
+        let raw = JSONValue.object([:])
+        let files = MeetingsConfigCatalog.files(raw)
+        model.change(try files.rows.required(1), .number(60))
+        model.change(try files.rows.required(0), .text("mic"))
+        let whole = try XCTUnwrap(MeetingsConfigCatalog.learning(raw.setting(["meetings", "voices", "wholeVoices"], to: .string("off"))).rows.last)
+        model.change(whole, .text(""))
+        func sent(_ method: String) -> [String: Any] {
+            let params = fake.received.filter { $0["method"] as? String == method }.compactMap { $0["params"] as? [String: Any] }
+            return Dictionary(params.compactMap { one in (one["path"] as? String).map { ($0, one["value"] ?? "") } }) { $1 }
+        }
+        _ = try await WindowWriteControls.until("three writes") { sent("config.set").count == 2 && sent("config.unset").count == 1 ? true : nil }
+        func key(_ path: String) -> String { MeetingsCLI.jsonArgument(path.split(separator: ".").map(String.init)) }
+        XCTAssertEqual(sent("config.set")[key("global.capture.pieceSec")] as? Int, 60)
+        XCTAssertEqual(sent("config.set")[key("global.capture.recorders.native.audio.sources")] as? [String], ["mic"],
+                       "a list, not the menu's word")
+        XCTAssertEqual(Array(sent("config.unset").keys), [key("meetings.voices.wholeVoices")])
     }
 }

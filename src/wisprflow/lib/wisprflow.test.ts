@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { GUEST, HOST, LOSS, shortFile } from "@app/meetings/lib/testing/short-file";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as removal from "@genesiscz/utils/rm";
@@ -25,8 +26,15 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { Command } from "commander";
 import { registerMeetingsCommand } from "../commands/meetings";
 import { parseObservations, parseRoster, participantName, readEvidence } from "./evidence";
-import { ImportConflictError, importExport, importedMeetingFolder } from "./imported";
-import { completeTranscript, parseLive } from "./live";
+import {
+    ImportConflictError,
+    importExport,
+    importedMeetingFolder,
+    listImportedMeetings,
+    readImportedExport,
+    removeImport,
+} from "./imported";
+import { completeTranscript, finalTranscript, parseLive } from "./live";
 import * as local from "./local";
 import * as mcp from "./mcp";
 import { pageText, parseMcpTranscript } from "./mcp";
@@ -37,7 +45,7 @@ import * as source from "./source";
 import { loadMeeting } from "./source";
 import { audioFilesIn, localAudioMeeting, wisprAudioAccess } from "./source-audio";
 import { fillMentions, resolveSpeakers, UNNAMED_PERSON } from "./speakers";
-import type { Meeting } from "./types";
+import type { Meeting, MeetingSummary } from "./types";
 
 function entry(speaker: string, startSec: number, text: string): TranscriptEntry {
     return { speaker, startSec, text };
@@ -570,6 +578,53 @@ describe("output guard", () => {
         expect(writeGuarded({ path, content: generated, confirm: false, keepFrontmatter: true }).status).toBe(
             "unchanged"
         );
+    });
+});
+
+describe("finalTranscript", () => {
+    const self = { speakerId: 1, name: HOST, isSelf: true };
+
+    test("lines on the clock of a file with lost sound go back to when they were said, and none is there twice", () => {
+        const { asSaid, refined, live } = shortFile();
+        const { transcript, gap, shifts } = finalTranscript(refined, live, [self]);
+
+        expect(transcript).toEqual(asSaid);
+        expect(gap).toBeUndefined();
+        expect(shifts).toEqual([
+            { channel: "mic", fromSec: LOSS.fromSec, toSec: 690, shiftSec: LOSS.shiftSec, lines: 40 },
+        ]);
+    });
+
+    test("lines on the right clock are the same array", () => {
+        const { asSaid, live } = shortFile();
+        const { transcript, shifts } = finalTranscript(asSaid, live, [self]);
+
+        expect(transcript).toBe(asSaid);
+        expect(shifts).toEqual([]);
+
+        const loop = { ...asSaid[0]!, text: `${"Ne, ".repeat(11)}to nejde.` };
+        const cut = finalTranscript([loop, ...asSaid.slice(1)], live, [self]).transcript;
+        expect(cut[0]?.text).toBe("Ne, Ne, Ne, to nejde.");
+        expect(cut.slice(1)).toEqual(asSaid.slice(1));
+    });
+
+    test("words of the recorder that stand before their line move nothing: lost sound only makes a clock run early", () => {
+        const { live } = shortFile();
+        const { refined } = shortFile(-LOSS.shiftSec);
+
+        expect(finalTranscript(refined, live, [self]).shifts).toEqual([]);
+    });
+
+    test("a tail that the final text holds at another time is not added, also when too few lines prove a move", () => {
+        const { refined, live } = shortFile();
+        const few = [...refined.filter(({ speaker }) => speaker === HOST).slice(-8), entry(GUEST, 700, "so long")];
+        const { transcript, gap } = completeTranscript(few, live, [self]);
+
+        // The live lines from 820 on repeat the last eight final ones, and the ones before it are new.
+        expect(transcript.slice(few.length).map(({ startSec }) => startSec)).toEqual(
+            Array.from({ length: 12 }, (_, index) => 700 + index * 10)
+        );
+        expect(gap?.appendedLines).toBe(12);
     });
 });
 
@@ -1198,7 +1253,10 @@ describe("an export imported from another Mac", () => {
     });
 
     /** An export folder as `meetings export` writes it, with the raw Wispr files in `wispr-raw/`. */
-    function exportFolder(title = "Fixture sync"): string {
+    function exportFolder(
+        title = "Fixture sync",
+        more: { meeting?: Partial<Meeting>; calendar?: unknown } = {}
+    ): string {
         const folder = mkdtempSync(join(tmpdir(), "wispr-export-"));
         const meeting: Meeting = {
             id: meetingId,
@@ -1214,8 +1272,12 @@ describe("an export imported from another Mac", () => {
                 { speakerId: 2, name: "Bob Example", origin: "llm" },
             ],
             transcript: [entry("Alice Example", 1, "Hello Bob."), entry("Bob Example", 3, "Hi Alice.")],
+            ...more.meeting,
         };
-        writeFileSync(join(folder, "meeting.json"), SafeJSON.stringify({ source: "local", meeting, calendar: null }));
+        writeFileSync(
+            join(folder, "meeting.json"),
+            SafeJSON.stringify({ source: "local", meeting, calendar: more.calendar ?? null })
+        );
         writeFileSync(join(folder, "Summary.md"), "# Fixture sync\n");
         writeFileSync(join(folder, "Transcript.md"), "# Fixture sync\n");
         writeFileSync(join(folder, "upload.ogg"), "ogg");
@@ -1333,10 +1395,11 @@ describe("an export imported from another Mac", () => {
     test("an export without raw files still names its recorder", async () => {
         const folder = exportFolder();
         rmSync(join(folder, "wispr-raw"), { recursive: true });
+        rmSync(join(folder, "upload.ogg"));
         const available = spyOn(local, "localAvailable").mockReturnValue(false);
 
         try {
-            await importExport({ folder, force: true });
+            expect((await importExport({ folder, force: true })).missing).toContain("upload.ogg");
             expect((await wisprflowSource.load(meetingId)).recordedBy).toEqual({
                 owner: false,
                 person: "Alice Example",
@@ -1360,6 +1423,17 @@ describe("an export imported from another Mac", () => {
         expect(left.filter((name) => /\.(replaced|staging)-/.test(name))).toEqual([]);
     });
 
+    test("a removed import leaves the store, and the same export can be imported again", async () => {
+        await importExport({ folder: exportFolder(), force: true });
+        const folder = importedMeetingFolder(meetingId)!;
+
+        expect(await removeImport(meetingId)).toMatchObject({ meetingId, title: "Fixture sync", folder });
+        expect(existsSync(folder)).toBe(false);
+        expect(listImportedMeetings({}).map((meeting) => meeting.id)).not.toContain(meetingId);
+        await expect(removeImport(meetingId)).rejects.toThrow("is not an imported export");
+        await expect(removeImport("../elsewhere")).rejects.toThrow("is not an imported export");
+        expect((await importExport({ folder: exportFolder() })).status).toBe("imported");
+    });
     test("a replacement cut off between its renames gets the previous import back", async () => {
         await importExport({ folder: exportFolder(), force: true });
         const target = importedMeetingFolder(meetingId)!;
@@ -1400,6 +1474,106 @@ describe("an export imported from another Mac", () => {
         }
     });
 
+    test("the segments say which connection wrote them, only when the app connected again", () => {
+        const folder = mkdtempSync(join(tmpdir(), "wispr-epoch-"));
+        const write = (epochs: (number | undefined)[]) =>
+            writeFileSync(
+                join(folder, "live.ndjson"),
+                epochs
+                    .map((upstreamEpoch, i) =>
+                        SafeJSON.stringify({
+                            text: `line ${i}`,
+                            speaker: { id: 1, source: "mic" },
+                            startRecordingMs: i * 1000,
+                            endRecordingMs: i * 1000 + 500,
+                            ...(upstreamEpoch ? { upstreamEpoch } : {}),
+                        })
+                    )
+                    .join("\n")
+            );
+        const connections = () => readEvidence(folder, undefined).segments.map(({ connection }) => connection);
+
+        write([undefined, undefined, 1]);
+        expect(connections()).toEqual([0, 0, 1]);
+        write([undefined, undefined]);
+        expect(connections()).toEqual([undefined, undefined]);
+    });
+
+    test("a word loop is cut in an import with no known clock shift, and in one that has its shifts already", async () => {
+        const loop = `Bob, ${"ne, ".repeat(12)}to nejde.`;
+        const transcript = [entry("Alice Example", 1, loop), entry("Bob Example", 3, "Hi Alice.")];
+
+        for (const lineShifts of [undefined, [{ channel: "mic", fromSec: 0, toSec: 1, shiftSec: 1, lines: 1 }]]) {
+            const folder = exportFolder("Fixture sync, loop", { meeting: { transcript } });
+            await importExport({ folder, force: true });
+            const stored = join(importedMeetingFolder(meetingId)!, "meeting.json");
+            const saved = SafeJSON.parse(readFileSync(stored, "utf8"), { strict: true });
+            writeFileSync(stored, SafeJSON.stringify({ ...saved, meeting: { ...saved.meeting, lineShifts } }));
+            expect(readImportedExport(meetingId)?.meeting.transcript.map((line) => line.text)).toEqual([
+                "Bob, ne, ne, ne, to nejde.",
+                "Hi Alice.",
+            ]);
+        }
+    });
+
+    test("the list and the picker show an import once, and show takes its calendar event from the export", async () => {
+        await importExport({
+            folder: exportFolder("Fixture sync, listed", {
+                calendar: { from: "wisprflow", title: "Fixture event", attendees: ["Carol Example"] },
+            }),
+            force: true,
+        });
+        const row = (id: string, start: string): MeetingSummary => ({
+            id,
+            title: "Own meeting",
+            start,
+            hasTranscript: true,
+            folders: [],
+        });
+        const own = [row("own-1", "2026-11-03T09:00:00.000Z"), row("own-2", "2026-11-01T09:00:00.000Z")];
+        const available = spyOn(local, "localAvailable").mockReturnValue(true);
+        const listed = spyOn(local, "listLocalMeetings").mockReturnValue(own);
+        const calendar = spyOn(local, "listLocalCalendar").mockReturnValue([]);
+        const missing = spyOn(local, "getLocalMeeting").mockReturnValue(undefined);
+        const result = spyOn(out, "result").mockImplementation(() => undefined);
+        const print = spyOn(out, "print").mockImplementation(() => undefined);
+        const run = async (...args: string[]) => {
+            const program = new Command().exitOverride();
+            registerMeetingsCommand(program);
+            await program.parseAsync(["meetings", ...args], { from: "user" });
+        };
+        const ids = async (...args: string[]) => {
+            await run("list", "--json", ...args);
+            const answer = SafeJSON.parse(String(result.mock.lastCall?.[0]), { strict: true });
+            return answer.meetings.map((one: MeetingSummary) => (one.imported ? `${one.id} imported` : one.id));
+        };
+
+        try {
+            expect(await ids()).toEqual(["own-1", `${meetingId} imported`, "own-2"]);
+            expect(await ids("--limit", "1")).toEqual(["own-1"]);
+            expect(await ids("nothing like it")).toEqual(["own-1", "own-2"]);
+            expect(await ids("--until", "2026-11-02T09:00:00.000Z")).toEqual(["own-1", "own-2"]);
+
+            const range = { from: new Date("2026-11-01T00:00:00Z"), to: new Date("2026-11-04T00:00:00Z") };
+            expect((await wisprflowSource.meetingsBetween(range))?.map((one) => one.imported)).toEqual([
+                undefined,
+                true,
+                undefined,
+            ]);
+            // A meeting that the app holds too is the app's.
+            listed.mockReturnValue([row(meetingId, "2026-11-02T09:00:00.000Z")]);
+            expect(await ids()).toEqual([meetingId]);
+
+            await run("show", meetingId);
+            expect(String(print.mock.lastCall?.[0])).toContain("Carol Example");
+            expect(calendar).not.toHaveBeenCalled();
+        } finally {
+            for (const spy of [available, listed, calendar, missing, result, print]) {
+                spy.mockRestore();
+            }
+        }
+    });
+
     test("two imports of one meeting take turns", async () => {
         await importExport({ folder: exportFolder(), force: true });
         const results = await Promise.all([
@@ -1407,6 +1581,9 @@ describe("an export imported from another Mac", () => {
             importExport({ folder: exportFolder("Fixture sync, second"), force: true }),
         ]);
         expect(results.map((result) => result.status)).toEqual(["replaced", "replaced"]);
-        expect(readFileSync(join(importedMeetingFolder(meetingId)!, "meeting.json"), "utf8")).toContain("second");
+        // Either import can get the first turn. The one that ends last leaves its meeting whole.
+        const saved = readFileSync(join(importedMeetingFolder(meetingId)!, "meeting.json"), "utf8");
+        const { meeting } = SafeJSON.parse(saved, { strict: true }) as { meeting: { title: string } };
+        expect(["Fixture sync, first", "Fixture sync, second"]).toContain(meeting.title);
     });
 });

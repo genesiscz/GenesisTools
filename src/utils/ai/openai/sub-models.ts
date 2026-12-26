@@ -28,7 +28,7 @@ const OPENAI_SUB_BUILTIN_ALIASES: Record<string, (catalog: WhamModelRecord[]) =>
     luna: () => "gpt-6-luna",
     sol: () => OPENAI_FAMILY_MODELS.sol,
     sol6: () => "gpt-6-sol",
-    // The Sol for review and fix workers: 6.2 runs only under a strict plan-it spec.
+    // Explicit legacy pin. The unversioned alias follows the current family head.
     sol61: () => "gpt-6.1-sol",
     latest: (catalog) => catalog.find((record) => record.visibility === "list")?.slug,
     codex: (catalog) =>

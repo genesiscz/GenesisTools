@@ -264,22 +264,22 @@ final class MeetingsEngineModeTests: XCTestCase {
         for example in meetings { try roundTrip(MeetingsAPI.MeetingMode.Params.self, example.params) }
 
         // A1: the project saved as automatic shows automatic; cleared, it shows the default choice.
-        let saved = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self, projects[0].result))
+        let saved = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self, projects.required(0).result))
         XCTAssertEqual(saved.saved, "automatic")
         XCTAssertFalse(saved.choices.isEmpty)
-        let cleared = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self, projects[1].result))
+        let cleared = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self, projects.required(1).result))
         XCTAssertNil(cleared.saved)
-        XCTAssertEqual(cleared.inheritTitle, "Default (suggest Legacy, finish Automatic)")
+        XCTAssertEqual(cleared.inheritTitle, "Default (Automatic)", "both commands run the same engine by default")
 
         // A2: a meeting that saves none in a project that saves automatic reads "Same as project (Automatic)".
-        let inherits = EngineModeState.meeting(try MeetingsService.decode(MeetingsAPI.MeetingMode.Result.self, meetings[0].result))
+        let inherits = EngineModeState.meeting(try MeetingsService.decode(MeetingsAPI.MeetingMode.Result.self, meetings.required(0).result))
         XCTAssertNil(inherits.saved)
         XCTAssertEqual(inherits.inheritTitle, "Same as project (Automatic)")
         XCTAssertEqual(inherits.source, "Runs Automatic, saved on project Atlas.")
-        let own = EngineModeState.meeting(try MeetingsService.decode(MeetingsAPI.MeetingMode.Result.self, meetings[1].result))
+        let own = EngineModeState.meeting(try MeetingsService.decode(MeetingsAPI.MeetingMode.Result.self, meetings.required(1).result))
         XCTAssertEqual(own.saved, "three-pass")
         XCTAssertEqual(own.source, "Runs Three-pass, saved on this meeting.")
-        XCTAssertNil(EngineModeState.meeting(try MeetingsService.decode(MeetingsAPI.MeetingMode.Result.self, meetings[2].result)).saved)
+        XCTAssertNil(EngineModeState.meeting(try MeetingsService.decode(MeetingsAPI.MeetingMode.Result.self, meetings.required(2).result)).saved)
     }
 
     /// A3: the choices are the service's, so a mode the TypeScript registry adds reaches the menu with no Swift change.

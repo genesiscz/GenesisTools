@@ -42,15 +42,28 @@ function inlineMarks(text: string) {
   return out.replace(/(^|[^\w_])_(?=\S)([^_]*?\S)_(?![\w_])/g, "$1<em>$2</em>");
 }
 
+// (GenesisTools) A backslash before one of these keeps the character literal. A code span closes on a run of as many
+// backticks as opened it, and a run that nothing closes stays text.
+const ESCAPE_OR_CODE = /\\([\\`*_~\[\]#>+\-.)])|(`+)(?!`)([\s\S]*?[^`])\2(?!`)|`+/g;
+
 function inlineMarkdown(text: string) {
   const codes: string[] = [];
-  let out = escapeHtml(text).replace(/`([^`]+)`/g, (_, code: string) => `\u0000${codes.push(code) - 1}\u0000`);
+  const literals: string[] = [];
+  const masked = text.replace(ESCAPE_OR_CODE, (match, literal: string | undefined, fence: string | undefined, code: string | undefined) => {
+    if (literal) return `\u0002${literals.push(literal) - 1}\u0002`;
+    if (!fence || code === undefined) return match;
+    // One space on both sides only holds the content off the backticks of the fence.
+    const inner = /^ [\s\S]* $/.test(code) && code.trim() ? code.slice(1, -1) : code;
+    return `\u0000${codes.push(escapeHtml(inner)) - 1}\u0000`;
+  });
+  let out = escapeHtml(masked);
   // (GenesisTools) Links wait out of the text while the marks run, so no mark rewrites an address.
   const links: string[] = [];
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label: string, url: string) => safeUrl(url) ? `\u0001${links.push(`<a href="${url}">${inlineMarks(label)}</a>`) - 1}\u0001` : label);
   out = inlineMarks(out).replace(/\u0001(\d+)\u0001/g, (_, index: string) => links[Number(index)] ?? "");
   // (GenesisTools) A backslash at the end of a line is a hard break, the form the export writes for Shift+Enter.
   out = out.replace(/\\\n/g, "<br>").replace(/\n/g, " ");
+  out = out.replace(/\u0002(\d+)\u0002/g, (_, index: string) => escapeHtml(literals[Number(index)] ?? ""));
   return out.replace(/\u0000(\d+)\u0000/g, (_, index: string) => `<code>${codes[Number(index)]}</code>`);
 }
 
@@ -82,7 +95,8 @@ export function markdownToHtml(markdown: string) {
   const isItem = (line: string) => /^\s*([-*+]|\d+[.)])\s+/.test(line);
   for (let index = 0; index < lines.length;) {
     const line = lines[index]!;
-    const fence = /^\s*(`{3,})/.exec(line)?.[1];
+    // (GenesisTools) A line with a later backtick is an inline code span, not an opening fence.
+    const fence = /^\s*(`{3,})[^`]*$/.exec(line)?.[1];
     if (fence) {
       flush();
       const code: string[] = [];
@@ -131,10 +145,61 @@ function wrapMark(inner: string, mark: string) {
   return match[2] ? `${match[1]}${mark}${match[2]}${mark}${match[3]}` : inner;
 }
 
+// (GenesisTools) Marks a typed character that Markdown could read as syntax, until the whole block is written.
+const TYPED = "\uE000";
+const TYPED_SYNTAX = /[\\`*_~\[\]#>+\-.)]/g;
+
+/** (GenesisTools) A typed `#`, `>`, `+` or `-` is syntax only at a line start, and `.` or `)` only after a list number there. */
+function canBeSyntax(char: string, before: string) {
+  if ("#>+-".includes(char)) return /(^|\n)\s*$/.test(before);
+  if (".)".includes(char)) return /(^|\n)\s*\d+$/.test(before);
+  return true;
+}
+
+// (GenesisTools) Every keystroke writes the block again, so the search for needless backslashes stops after it converted
+// this many characters. The backslashes it did not judge stay: they read back as typed too.
+const ESCAPE_SEARCH_CHARS = 60_000;
+
+/** (GenesisTools) Writes the backslashes a block needs to be read back as typed, and no others within the budget. */
+function escapeTyped(block: string) {
+  let plain = "";
+  const spots: number[] = [];
+  block.split(TYPED).forEach((part, index) => {
+    if (index && part && canBeSyntax(part[0]!, plain)) spots.push(plain.length);
+    plain += part;
+  });
+  if (!spots.length) return plain;
+  const escaped = (kept: number[]) => kept.reduceRight((text, at) => `${text.slice(0, at)}\\${text.slice(at)}`, plain);
+  const meant = markdownToHtml(escaped(spots));
+  if (markdownToHtml(plain) === meant) return plain;
+  // Halves first: most backslashes are not needed, and a long block has many candidates.
+  let kept = spots;
+  let budget = ESCAPE_SEARCH_CHARS;
+  const drop = (group: number[]) => {
+    if (!group.length || budget < plain.length) return;
+    budget -= plain.length;
+    const without = kept.filter(at => !group.includes(at));
+    if (markdownToHtml(escaped(without)) === meant) { kept = without; return; }
+    if (group.length === 1) return;
+    drop(group.slice(0, group.length >> 1));
+    drop(group.slice(group.length >> 1));
+  };
+  drop(spots.slice(0, spots.length >> 1));
+  drop(spots.slice(spots.length >> 1));
+  return escaped(kept);
+}
+
+/** (GenesisTools) Inline code, fenced by more backticks than any run inside it. */
+function codeSpan(code: string) {
+  const fence = "`".repeat(Math.max(0, ...Array.from(code.matchAll(/`+/g), run => run[0].length)) + 1);
+  const pad = /^`|`$/.test(code) || (/^ [\s\S]* $/.test(code) && code.trim()) ? " " : "";
+  return `${fence}${pad}${code}${pad}${fence}`;
+}
+
 function inlineToMarkdown(node: Node): string {
   let out = "";
   node.childNodes.forEach(child => {
-    if (child.nodeType === Node.TEXT_NODE) { out += (child as Text).data.replace(ZWSP, ""); return; }
+    if (child.nodeType === Node.TEXT_NODE) { out += (child as Text).data.replace(ZWSP, "").replace(TYPED_SYNTAX, `${TYPED}$&`); return; }
     if (child.nodeType !== Node.ELEMENT_NODE) return;
     const element = child as HTMLElement;
     switch (element.nodeName) {
@@ -143,7 +208,7 @@ function inlineToMarkdown(node: Node): string {
       case "STRONG": case "B": out += wrapMark(inlineToMarkdown(element), "**"); break;
       case "EM": case "I": out += wrapMark(inlineToMarkdown(element), "_"); break;
       case "S": case "STRIKE": case "DEL": out += wrapMark(inlineToMarkdown(element), "~~"); break;
-      case "CODE": out += `\`${(element.textContent ?? "").replace(ZWSP, "")}\``; break;
+      case "CODE": out += codeSpan((element.textContent ?? "").replace(ZWSP, "")); break;
       case "A": out += `[${inlineToMarkdown(element)}](${element.getAttribute("href") ?? ""})`; break;
       case "UL": case "OL": break;
       default: out += inlineToMarkdown(element);
@@ -167,7 +232,7 @@ function listToMarkdown(list: Element, indent: string): string {
 }
 
 function blockToMarkdown(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return (node as Text).data.replace(ZWSP, "").trim();
+  if (node.nodeType === Node.TEXT_NODE) return (node as Text).data.replace(ZWSP, "").trim().replace(TYPED_SYNTAX, `${TYPED}$&`);
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as HTMLElement;
   switch (element.nodeName) {
@@ -195,7 +260,7 @@ function blockToMarkdown(node: Node): string {
 /** Converts editor HTML (or an element) to Markdown. */
 export function htmlToMarkdown(input: string | HTMLElement) {
   const root = typeof input === "string" ? parseHtml(input) : input;
-  return Array.from(root.childNodes).map(blockToMarkdown).filter(Boolean).join("\n\n");
+  return Array.from(root.childNodes).map(node => escapeTyped(blockToMarkdown(node))).filter(Boolean).join("\n\n");
 }
 
 function parseHtml(html: string) {
@@ -229,6 +294,12 @@ export function sanitizeHtml(html: string) {
       const style = element.getAttribute("style") ?? "";
       let tag = INLINE_MAP[element.nodeName] ?? BLOCK_MAP[element.nodeName];
       if (element.nodeName === "B" && /font-weight:\s*(normal|[1-4]00)/.test(style)) tag = "";
+      // (GenesisTools) A DIV is a line of its own: a paragraph where paragraphs can stand, else a break before it.
+      if (element.nodeName === "DIV" && !element.querySelector("div,p,h1,h2,h3,h4,h5,h6,ul,ol,li,pre,blockquote,hr")) {
+        if (!element.textContent?.trim() && !element.querySelector("br")) return;
+        if (into === out || into.nodeName === "BLOCKQUOTE") tag = "p";
+        else if (into.lastChild && into.lastChild.nodeName !== "BR") into.appendChild(document.createElement("br"));
+      }
       if (element.nodeName === "SPAN") tag = /font-weight:\s*(bold|[6-9]00)/.test(style) ? "strong" : /font-style:\s*italic/.test(style) ? "em" : /line-through/.test(style) ? "s" : "";
       if (!tag) { convert(element, into); return; }
       const next = document.createElement(tag);

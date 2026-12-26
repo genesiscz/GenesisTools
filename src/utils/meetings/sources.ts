@@ -1,4 +1,5 @@
 import type { EvidenceSegment, SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
+import type { LineShift } from "@genesiscz/utils/transcribe/line-places";
 import type { Participant, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import type { CalendarLookup } from "./calendar-entry";
 import type { ChannelLayout } from "./energy";
@@ -35,6 +36,13 @@ export interface SourceMeeting {
      * speakers, when it is done. Nothing should be planned on a draft that can wait.
      */
     draft?: true;
+    /** The source wrote these lines on the clock of a sound file with lost sound; `transcript` has them moved back. */
+    lineShifts?: LineShift[];
+    /**
+     * The same, not done yet: the record's own copy, and with it every saved item, still has the old times, so
+     * `transcript` has them too until the next finish moves both (`line-repair.ts`).
+     */
+    heldLineShifts?: LineShift[];
     /** The calendar event the source links the meeting to, when it has one. */
     calendar?: MeetingCalendar;
     /** Words that help a project match: the source's folders, for example. */
@@ -89,6 +97,11 @@ export interface MeetingEvidence {
     devices?: Record<string, unknown>;
     /** The meeting's audio, for playing a moment back before confirming a voice. */
     audioPath?: string;
+    /**
+     * Where the call was recorded, but `audioPath` has none of its sound (a damaged, cut or lost file, a muted call). The
+     * microphone may hold the call from the loudspeakers there, so its share of the sound proves nobody.
+     */
+    callLost?: EvidenceSpan[];
     /** The files the evidence came from, with their sizes, for a doctor view. */
     files: Array<{ name: string; bytes: number }>;
     /**
@@ -174,6 +187,8 @@ export interface SourceMeetingSummary {
     start: string;
     end?: string;
     hasTranscript: boolean;
+    /** Somebody else recorded it on another Mac: a person may link it, but no recording of this Mac waits for it. */
+    imported?: true;
 }
 
 /** A source's folder write capability: none yet, with the evidence and the step the owner takes instead. */

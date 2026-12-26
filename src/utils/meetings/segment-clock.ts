@@ -21,9 +21,12 @@ export interface SegmentClockShift {
     /** The recorder lost sound here piece by piece, so the seconds added grew from `shiftSec` to this. */
     toShiftSec?: number;
     segments: number;
-    /** The part of the moved segments whose own channel is the louder one, as saved and after the move. */
-    agreementBefore: number;
-    agreementAfter: number;
+    /**
+     * The part of the moved segments whose own channel is the louder one, as saved and after the move. Absent just before
+     * a new connection of the recorder, where the words of the final text gave the times (`placeBeforeReconnects`).
+     */
+    agreementBefore?: number;
+    agreementAfter?: number;
 }
 
 export interface SegmentClock<T extends ClockedSegment> {
@@ -68,6 +71,7 @@ const ONE_SEGMENT = AGREES - DIFFERS;
 type Verdict = "agrees" | "differs" | "quiet";
 type VerdictOf = (segment: ClockedSegment, shiftSec: number) => Verdict;
 type Offset = Pick<SegmentClockShift, "channel" | "shiftSec">;
+type Agreement = Required<Pick<SegmentClockShift, "agreementBefore" | "agreementAfter">>;
 
 const LIKELIHOOD: Record<Verdict, number> = { agrees: AGREES, differs: DIFFERS, quiet: SAYS_NOTHING };
 const SAVED: Offset = { channel: "both", shiftSec: 0 };
@@ -324,7 +328,7 @@ function moveOf(
     };
 }
 
-type CertainOffset = Omit<SegmentClockShift, "fromSec" | "toSec" | "segments">;
+type CertainOffset = Offset & Agreement;
 
 /** How the segments of an offset's channel agree with the sound when the offset moves them. */
 function fitOf(rows: readonly ClockedSegment[], { channel, shiftSec }: Offset, verdict: VerdictOf) {

@@ -5,12 +5,14 @@ import { sha256File } from "@genesiscz/utils/fs/hash";
 import { FileIdentityCache, fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { calendarSchema, type MeetingCalendar } from "@genesiscz/utils/meetings/record";
+import { calendarSchema, lineShiftSchema, type MeetingCalendar } from "@genesiscz/utils/meetings/record";
 import { loadRmConfig, moveToTrash, resolveTarget, rmCallerFromRuntime } from "@genesiscz/utils/rm";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
-import type { Meeting } from "./types";
+import { finalTranscript, parseLive, withoutWordLoops } from "./live";
+import { type ListFilter, rowLimit } from "./local";
+import type { Meeting, MeetingSummary } from "./types";
 
 const { log } = logger.scoped("wisprflow-imported");
 
@@ -64,6 +66,7 @@ const meetingSchema = z.object({
     transcript: z.array(entrySchema),
     speakerRenamePending: z.boolean().optional(),
     transcriptDraft: z.boolean().optional(),
+    lineShifts: z.array(lineShiftSchema).optional(),
     transcriptGap: z
         .object({ refinedUntilSec: z.number(), liveUntilSec: z.number(), appendedLines: z.number() })
         .nullish()
@@ -117,13 +120,39 @@ export function importedStoreRoot(): string {
 }
 
 function parseExport(raw: string, path: string): ImportedExport {
-    const parsed = exportSchema.safeParse(SafeJSON.parse(raw));
+    const parsed = exportSchema.safeParse(SafeJSON.parse(raw, { strict: true }));
 
     if (!parsed.success) {
         throw new Error(`${path} is not a Wispr Flow meeting export: ${z.prettifyError(parsed.error)}`);
     }
 
     return parsed.data;
+}
+
+/**
+ * The export with what this version repairs in a transcript (`finalTranscript`): an export of before 2026-12-26, or of
+ * a Mac with an older version, can hold refined lines on the clock of a short sound file, and words in a loop.
+ */
+function repaired(exported: ImportedExport, folder: string): ImportedExport {
+    const placed = withPlacedLines(exported.meeting, join(folder, "live.ndjson"));
+    return { ...exported, meeting: { ...placed, transcript: withoutWordLoops(placed.transcript) } };
+}
+
+function withPlacedLines(meeting: Meeting, livePath: string): Meeting {
+    if (meeting.lineShifts || !existsSync(livePath)) {
+        return meeting;
+    }
+
+    try {
+        const appended = meeting.transcriptGap?.appendedLines ?? 0;
+        const refined = meeting.transcript.slice(0, meeting.transcript.length - appended);
+        const live = parseLive(readFileSync(livePath, "utf8"));
+        const { transcript, gap, shifts } = finalTranscript(refined, live, meeting.participants);
+        return shifts.length ? { ...meeting, transcript, transcriptGap: gap, lineShifts: shifts } : meeting;
+    } catch (err) {
+        log.warn({ err, livePath }, "live transcript unreadable, the export's lines keep their times");
+        return meeting;
+    }
 }
 
 /** The imported meeting's folder, when the store (`root`, the default store when absent) holds it. */
@@ -159,7 +188,7 @@ export function readImportedExport(id: string, root: string = importedStoreRoot(
         return structuredClone(cached);
     }
 
-    const parsed = parseExport(readFileSync(path, "utf8"), path);
+    const parsed = repaired(parseExport(readFileSync(path, "utf8"), path), folder);
 
     if (identity) {
         parsedExports.set(path, identity, structuredClone(parsed));
@@ -168,13 +197,85 @@ export function readImportedExport(id: string, root: string = importedStoreRoot(
     return parsed;
 }
 
+/** The meetings of the import store that match the filter, newest first, read as `listLocalMeetings` reads the app's. */
+export function listImportedMeetings(filter: ListFilter, root: string = importedStoreRoot()): MeetingSummary[] {
+    if (!existsSync(root)) {
+        return [];
+    }
+
+    const since = filter.since ? Date.parse(filter.since) : Number.NEGATIVE_INFINITY;
+    const until = filter.until ? Date.parse(filter.until) : Number.POSITIVE_INFINITY;
+    const query = filter.query?.toLowerCase();
+    const folder = filter.folder?.toLowerCase();
+    const meetings = readdirSync(root).flatMap((id): ImportedHead[] => {
+        try {
+            const meeting = importedMeetingHead(id, root);
+            return meeting ? [meeting] : [];
+        } catch (error) {
+            log.warn({ error, id }, "an imported export does not read; the list goes on without it");
+            return [];
+        }
+    });
+
+    return meetings
+        .filter((meeting) => {
+            const start = Date.parse(meeting.start);
+            return (
+                start >= since &&
+                start < until &&
+                (!folder || meeting.folders.some(({ name }) => name.toLowerCase().includes(folder))) &&
+                (!query ||
+                    [meeting.title, meeting.summary, meeting.notes].some((text) => text.toLowerCase().includes(query)))
+            );
+        })
+        .sort((a, b) => Date.parse(b.start) - Date.parse(a.start))
+        .slice(0, rowLimit(filter.limit))
+        .map(({ id, title, start, end, modifiedAt, hasTranscript, shareLink, folders, excerpt }) => ({
+            id,
+            title,
+            start,
+            end,
+            modifiedAt,
+            hasTranscript,
+            shareLink,
+            folders,
+            excerpt,
+            imported: true,
+        }));
+}
+
+/** What the export of an imported meeting says beside its lines. */
+export type ImportedHead = Omit<Meeting, "transcript" | "transcriptGap" | "lineShifts">;
+
+/**
+ * The imported meeting without its lines, for a list and for the owner of a recording: it reads neither the live lines
+ * nor repairs the transcript, which is most of the cost of {@link readImportedExport}.
+ */
+export function importedMeetingHead(id: string, root: string = importedStoreRoot()): ImportedHead | undefined {
+    const folder = importedMeetingFolder(id, root);
+
+    if (!folder) {
+        return undefined;
+    }
+
+    const path = join(folder, MEETING_FILE);
+    const cached = parsedExports.get(path, fileIdentity(path));
+    const {
+        transcript: _,
+        transcriptGap: __,
+        lineShifts: ___,
+        ...head
+    } = (cached ?? parseExport(readFileSync(path, "utf8"), path)).meeting;
+    return structuredClone(head);
+}
+
 /** The recording user of an imported meeting: its participant marked as self on the recording Mac. */
-export function importedSelfName(meeting: Meeting): string | undefined {
+export function importedSelfName(meeting: Pick<Meeting, "participants">): string | undefined {
     return meeting.participants.find((person) => person.isSelf)?.name;
 }
 
 /** Who recorded an imported meeting: someone at another Mac, named when the export marks its self. */
-export function importedRecordedBy(meeting: Meeting): { owner: false; person?: string } {
+export function importedRecordedBy(meeting: Pick<Meeting, "participants">): { owner: false; person?: string } {
     const person = importedSelfName(meeting);
     return { owner: false, ...(person ? { person } : {}) };
 }
@@ -281,6 +382,41 @@ export async function importExport(options: { folder: string; force?: boolean })
     });
 }
 
+export interface RemovedImport {
+    meetingId: string;
+    title: string;
+    folder: string;
+}
+
+/**
+ * Moves one import out of the store, into the trash of `tools rm`. It takes the import's lock, so an import of the same
+ * meeting that runs at the moment is finished first. Only a meeting of this store can be named: the app's own
+ * recordings live elsewhere and are never touched.
+ */
+export async function removeImport(id: string): Promise<RemovedImport> {
+    const root = importedStoreRoot();
+    const absent = () => new Error(`meeting ${id} is not an imported export; 'meetings list' shows the imported ones`);
+
+    if (!importedMeetingFolder(id, root)) {
+        throw absent();
+    }
+
+    return withFileLock(
+        join(root, `.${id}.lock`),
+        async () => {
+            const folder = importedMeetingFolder(id, root);
+
+            if (!folder) {
+                throw absent();
+            }
+
+            const title = readImportedExport(id, root)?.meeting.title ?? id;
+            trash(folder, "wisprflow-import-removed");
+            return { meetingId: id, title, folder };
+        },
+        { timeoutMs: 60_000 }
+    );
+}
 function importLocked(options: { folder: string; force?: boolean }, exported: ImportedExport): ImportResult {
     const id = exported.meeting.id;
     const sources = new Map<string, string>();

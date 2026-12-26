@@ -3324,6 +3324,38 @@ describe("frame recordings with continuous sound", () => {
         expect(notes ?? []).toEqual([]);
     });
 
+    test("frames kept as JPEG come from ax-tool itself, and an ax-tool without the flag still converts its PNGs", async () => {
+        for (const [mode, converted] of [
+            [undefined, 0],
+            ["--fixture-no-frame-jpeg", 1],
+        ] as const) {
+            const root = mkdtempSync(join(tmpdir(), "frames-own-jpeg-"));
+            const recorder = new SessionRecorder(mode);
+            const conversions: string[] = [];
+            const recording = await startRecording({
+                recorder,
+                folder: join(root, "rec"),
+                liveDir: join(root, "live"),
+                frames: { format: "jpeg", jpegQuality: 0.6 },
+                deps: {
+                    convert: async (source, target) => {
+                        conversions.push(source);
+                        await Bun.write(target, "converted");
+                    },
+                },
+            });
+            await withTimeout(recorder.thirdFrame.promise, 5000, new Error("three pieces did not arrive"));
+            await recording.stop();
+            expect(recorder.requests[0]?.frameJpegQuality).toBe(0.6);
+            const { frames } = readRecordingManifest(recording.folder)!;
+            expect(conversions).toHaveLength(converted * frames.length);
+            expect(frames.length).toBeGreaterThan(0);
+            expect(frames.every(({ file }) => file.endsWith(".jpg") && existsSync(join(recording.folder, file)))).toBe(
+                true
+            );
+        }
+    }, 20_000);
+
     test("both sound modes keep the same screen changes, including a sound piece finalized past its deadline", async () => {
         const root = mkdtempSync(join(tmpdir(), "frames-same-screen-"));
         const fake = join(moduleDir(import.meta), "__fixtures__", "fake-ax-tool.ts");

@@ -4,9 +4,10 @@ import { aiConfigCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { logger } from "@genesiscz/utils/logger";
 import { importStorePackage, isStorePackageInstalled } from "@genesiscz/utils/package-store";
 import { ensureHuggingFaceTransformers } from "../../../ensure-hf";
+import type { LoadedWhisper } from "../../../LanguageDetector";
 import { suppressConsoleWarnings } from "../../../suppress-warnings";
 import type { HfDownloadProgress, OnProgress } from "../../../types";
-import { resolveDevice } from "../../device";
+import { resolveDevice, resolveSpeechDevice } from "../../device";
 import { getWhisperDtype, isFp16Incompatible, markFp16Incompatible } from "./dtype";
 
 export { getWhisperDtype, isFp16Incompatible, markFp16Incompatible } from "./dtype";
@@ -15,6 +16,9 @@ export type PipelineInstance = {
     (input: unknown, options?: Record<string, unknown>): Promise<unknown>;
     dispose(): Promise<void>;
     tokenizer: unknown;
+    /** Of a speech pipeline: what `whisperLanguageShares` reads. */
+    model?: LoadedWhisper["model"];
+    processor?: LoadedWhisper["processor"];
 };
 
 /** The `pipeline()` call itself, injectable so the failure paths are testable without ONNX. */
@@ -30,23 +34,99 @@ export interface TransformersJsRuntimeOptions {
     loader?: PipelineLoader;
     /** Skips the `ensurePackage` prompt; tests supply their own loader. */
     ensureInstalled?: () => Promise<boolean>;
-    resolveDeviceFn?: () => Promise<string>;
+    resolveDeviceFn?: (task: string) => Promise<string>;
     promptForToken?: (model: string) => Promise<string | null>;
 }
 
-/**
- * Resolve the execution provider transformers.js will actually accept.
- *
- * transformers.js's onnxruntime-node binding only registers "cpu" on macOS
- * (see node_modules/@huggingface/transformers/src/backends/onnx.js — case 'darwin'
- * pushes nothing before the cpu push). CoreML is reachable through darwinkit
- * for the AICoreMLProvider, but not through transformers.js. Force cpu here
- * to avoid "Unsupported device: 'coreml'" from transformers.js.
- */
-export async function resolvePipelineDevice(): Promise<string> {
-    const { device: rawDevice } = await resolveDevice();
+const SPEECH_TASK = "automatic-speech-recognition";
 
-    return process.platform === "darwin" && rawDevice === "coreml" ? "cpu" : rawDevice;
+/**
+ * ONNX Runtime's threads wait for the next piece of work in a busy loop. That was 60 % of the CPU time of a speech
+ * model, and it made nothing faster: without the loop half a minute of speech takes 17 s of CPU time instead of 34 s,
+ * in the same time on the clock, with the same text.
+ */
+const SLEEPING_THREADS = { "session.intra_op.allow_spinning": "0", "session.inter_op.allow_spinning": "0" } as const;
+
+/**
+ * The device of a pipeline. On a Mac only speech runs on the GPU. The other models stay on the CPU: they are small, and
+ * the vectors of an index must stay comparable with those that it has. transformers.js takes "coreml" on a Mac too, but
+ * leaves the work to the CPU.
+ */
+export async function resolvePipelineDevice(task: string): Promise<string> {
+    const speech = task === SPEECH_TASK ? await resolveSpeechDevice() : undefined;
+
+    if (speech) {
+        return speech;
+    }
+
+    const { device } = await resolveDevice();
+    return device === "coreml" ? "cpu" : device;
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** What the runtime says when an operation failed, and not the caller's own callback. */
+const RUN_FAILURE = /webgpu|OrtRun|Non-zero status code/i;
+
+/** The pipelines on the GPU. One that is still open when the process ends stops it with a crash (exit 134). */
+const openOnGpu = new Set<PipelineInstance>();
+
+function closeAtExit(): void {
+    for (const pipe of openOnGpu) {
+        // The native release happens in the call itself, so it is over before the process ends.
+        void pipe.dispose();
+    }
+}
+
+/**
+ * A pipeline on the GPU with the CPU behind it: the GPU can also fail in the middle, for example when the Mac loses it.
+ * The same call then runs on the CPU, and so does every later one.
+ */
+function withCpuBehind(gpu: PipelineInstance, onCpu: (error: unknown) => Promise<PipelineInstance>): PipelineInstance {
+    let cpu: Promise<PipelineInstance> | undefined;
+    const run = async <T>(work: (pipe: PipelineInstance) => Promise<T>): Promise<T> => {
+        if (!cpu) {
+            try {
+                return await work(gpu);
+            } catch (error) {
+                if (!RUN_FAILURE.test(messageOf(error))) {
+                    throw error;
+                }
+
+                cpu ??= onCpu(error);
+            }
+        }
+
+        return work(await cpu);
+    };
+
+    if (openOnGpu.size === 0 && !process.listeners("exit").includes(closeAtExit)) {
+        process.once("exit", closeAtExit);
+    }
+
+    const { model, processor, tokenizer } = gpu;
+    const ask = (input: unknown, options?: Record<string, unknown>) => run((pipe) => pipe(input, options));
+    const pipe: PipelineInstance = Object.assign(ask, {
+        tokenizer,
+        ...(processor ? { processor } : {}),
+        // One step of the model itself names the language of a sound.
+        ...(model
+            ? {
+                  model: Object.assign(
+                      (inputs: Record<string, unknown>) => run((pipe) => (pipe.model ?? model)(inputs)),
+                      {
+                          generation_config: model.generation_config,
+                      }
+                  ),
+              }
+            : {}),
+        dispose: async () => {
+            openOnGpu.delete(pipe);
+            await Promise.all([gpu.dispose(), cpu?.then((other) => other.dispose())]);
+        },
+    });
+    openOnGpu.add(pipe);
+    return pipe;
 }
 
 async function defaultLoader(task: string, model: string, options: Record<string, unknown>): Promise<PipelineInstance> {
@@ -70,7 +150,7 @@ export class TransformersJsRuntime {
     private readonly localFilesOnly: boolean;
     private readonly loader: PipelineLoader;
     private readonly ensureInstalled: () => Promise<boolean>;
-    private readonly resolveDeviceFn: () => Promise<string>;
+    private readonly resolveDeviceFn: (task: string) => Promise<string>;
     private readonly promptForToken: (model: string) => Promise<string | null>;
 
     constructor(options: TransformersJsRuntimeOptions = {}) {
@@ -127,21 +207,18 @@ export class TransformersJsRuntime {
             await ensureHfToken();
         }
 
-        const device = await this.resolveDeviceFn();
+        let device = await this.resolveDeviceFn(task);
 
         // Build pipeline options once — reused by retry paths
         const pipelineOpts = (extraSessionOpts?: Record<string, unknown>) => ({
             device,
             ...(this.localFilesOnly ? { local_files_only: true } : {}),
-            dtype: task === "automatic-speech-recognition" ? getWhisperDtype(model) : ("q4" as const),
-            ...(isFp16Incompatible(model) || extraSessionOpts
-                ? {
-                      session_options: {
-                          ...(isFp16Incompatible(model) ? { graphOptimizationLevel: "extended" } : {}),
-                          ...extraSessionOpts,
-                      },
-                  }
-                : {}),
+            dtype: task === SPEECH_TASK ? getWhisperDtype(model) : ("q4" as const),
+            session_options: {
+                extra: SLEEPING_THREADS,
+                ...(isFp16Incompatible(model) ? { graphOptimizationLevel: "extended" } : {}),
+                ...extraSessionOpts,
+            },
             progress_callback: onProgress
                 ? (info: HfDownloadProgress) => {
                       if (info.status === "progress" && info.loaded != null && info.total) {
@@ -160,7 +237,28 @@ export class TransformersJsRuntime {
                 : undefined,
         });
 
-        const load = (opts?: Record<string, unknown>) => this.loader(task, model, pipelineOpts(opts));
+        const load = async (opts?: Record<string, unknown>): Promise<PipelineInstance> => {
+            if (device !== "webgpu") {
+                return this.loader(task, model, pipelineOpts(opts));
+            }
+
+            const onCpu = (error: unknown) => {
+                logger.warn({ error, model }, "[transformers-js] the GPU could not run the model; the CPU does");
+                device = "cpu";
+                return this.loader(task, model, pipelineOpts(opts));
+            };
+
+            try {
+                return withCpuBehind(await this.loader(task, model, pipelineOpts(opts)), onCpu);
+            } catch (error) {
+                // These two are the same on every device, and are handled below.
+                if (/Unauthorized|Access denied|401|InsertedPrecisionFreeCast/.test(messageOf(error))) {
+                    throw error;
+                }
+
+                return onCpu(error);
+            }
+        };
 
         const restoreWarnings = suppressConsoleWarnings({
             patterns: ["Unable to determine content-length"],
@@ -173,7 +271,7 @@ export class TransformersJsRuntime {
             return pipe;
         } catch (err) {
             restoreWarnings();
-            const msg = err instanceof Error ? err.message : String(err);
+            const msg = messageOf(err);
 
             // Gated model — prompt for HF token if not configured
             if (

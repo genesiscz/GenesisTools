@@ -127,6 +127,25 @@ not in the code, because it adds a wrong line.
 - **Fill the time after a reading expired.** A reading counts for at most ten seconds, so Wispr Flow has such holes. It
   states no coverage, and that means the whole meeting. A change here needs a measurement first.
 
+### The sound says the language of our own words (2026-12-26 05:12)
+
+Our own words were always written in `global.language`, and its default is `cs`. The model does not refuse another
+language: after a few lines of English it wrote invented Czech.
+
+- **A language that a setting names always wins**: `sources.recorder.words.language`, else `global.language` when the
+  settings file holds it. Only the shipped default gives way to the sound. A saved shape did not change.
+- **The model that writes the words also hears the language**: up to six stretches of 5 seconds or more on each side,
+  spread over the recording. One stretch is no proof. Of 126 clips of eight real Czech and Slovak recordings, nine
+  sounded English, one of them clearly. So two stretches and one of
+  every five must show a language with 80 %. One is enough only when there are fewer than three.
+- **Each side has its own language, and a side can mix several.** Then it is cut where the language changes. Cuts
+  between clips of 28 seconds were not enough: a clip with two languages lost what was said in one of them.
+- **Slovak is not Czech.** On a recording with a Slovak voice at the shared microphone, the lines of that voice agreed
+  with another source in 55 % of the words, and in 45 % when all was written as Czech. The cost: the owner's short Czech
+  answers between the Slovak ones fell from 61 % to 56 %, because a stretch under 5 seconds takes the language of the
+  nearest long one.
+- **Rejected: `auto` as the default.** The model then decides each clip alone, and the nine clips above would be English.
+
 ## Consequences
 
 - Our recording as the second source is read only when its files exist: a check for two files per meeting.

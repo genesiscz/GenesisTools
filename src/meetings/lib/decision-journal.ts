@@ -20,6 +20,8 @@ import {
 } from "@genesiscz/utils/meetings/config";
 import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
 import { appendCorrections, type Correction, teachesDictionary } from "@genesiscz/utils/meetings/corrections";
+import { isRosterControl, joinsTwoPeople } from "@genesiscz/utils/meetings/people";
+import { RangeStrength, rangeStrength } from "@genesiscz/utils/meetings/range-strength";
 import {
     type AgentActor,
     type DecisionActor,
@@ -35,7 +37,7 @@ import {
     type SpellingReach,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule, meetingRuleNames } from "@genesiscz/utils/meetings/rules";
-import { seatsFingerprint } from "@genesiscz/utils/meetings/seats";
+import { type MeetingSeats, remoteSeatNames, roomSeatNames, seatsFingerprint } from "@genesiscz/utils/meetings/seats";
 import {
     idSchema,
     ownerKey,
@@ -53,8 +55,10 @@ import { heardIn, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { prepareFindings } from "./add-findings";
+import { answerCheck } from "./answer-checks";
 import { ANSWER_LOG_FILE, type AnswerEvent, appendAnswerEvent, appendAnswerEvents, roundRunning } from "./answer-log";
 import {
+    type AnswerCheck,
     type AnswerRecheckAction,
     type CommentAction,
     type Decided,
@@ -227,6 +231,8 @@ interface ActionOutcome {
     stamps: boolean;
     /** Notes besides the skips (an added finding whose transcript anchor did not match). */
     warnings?: string[];
+    /** What an answer leaves to ask back (`answerCheck`). */
+    check?: AnswerCheck;
 }
 
 /** Read before the record's lock, for the actions that need more than the record (a split's transcript). */
@@ -290,6 +296,8 @@ function putField(record: MeetingRecord, field: FieldChange["field"], value: Fie
 
 interface ActionContext {
     now: string;
+    /** The token that the entry of this decision gets. */
+    token: string;
     longestClipSec: number;
     prepared: Prepared;
     /** A saved entry of this meeting by its token, for reopen and revert. */
@@ -400,7 +408,40 @@ export function itemChanges(before: MeetingItem[], after: MeetingItem[]): ItemCh
     return [...changed, ...removed];
 }
 
+/** What a guess says and what it rests on. A run writes these together, so an Undo takes them back together. */
+const GUESS_FIELDS = ["speaker", "candidates", "confidence", "rules", "evidence", "voices", "segments"] as const;
+
+/**
+ * Whether an answer changed the guess of a line that nobody heard, and only runs of the engine changed it since. What
+ * the runs wrote rests on that answer, so none of it stays under the name from before.
+ */
+function lentGuess(item: MeetingItem, before: MeetingItem, after: MeetingItem | undefined): boolean {
+    return (
+        item.kind === "speaker-range" &&
+        before.kind === "speaker-range" &&
+        after?.kind === "speaker-range" &&
+        after.evidence?.notPlayedBy !== undefined &&
+        [item, before, after].every((one) => one.status === "suggested" && !one.decision) &&
+        rangeStrength(item) === RangeStrength.Automatic
+    );
+}
+
 function revertFields(item: MeetingItem, before: MeetingItem, after: MeetingItem | undefined): MeetingItem {
+    if (lentGuess(item, before, after)) {
+        const guess: Record<string, unknown> = { ...item };
+        const was: Record<string, unknown> = before;
+
+        for (const field of GUESS_FIELDS) {
+            delete guess[field];
+
+            if (was[field] !== undefined) {
+                guess[field] = was[field];
+            }
+        }
+
+        return meetingItemSchema.parse(guess);
+    }
+
     const next: Record<string, unknown> = { ...item };
     const was: Record<string, unknown> = before;
     const changed: Record<string, unknown> = after ?? {};
@@ -421,6 +462,17 @@ function revertFields(item: MeetingItem, before: MeetingItem, after: MeetingItem
     return meetingItemSchema.parse(next);
 }
 
+/** A piece that an answer cut from a range, and that only runs of the engine changed since. The range takes it back. */
+function lentPiece(item: MeetingItem, made: MeetingItem | undefined): boolean {
+    return (
+        item.kind === "speaker-range" &&
+        made?.kind === "speaker-range" &&
+        made.evidence?.notPlayedBy !== undefined &&
+        [item, made].every((one) => one.status === "suggested" && !one.decision) &&
+        rangeStrength(item) === RangeStrength.Automatic
+    );
+}
+
 /**
  * The inverse of `changes`: each field a decision set goes back to its value before, an item it made goes away (unless
  * changed since), and an item it removed comes back. Items and fields changed by anyone else since (an `items add`
@@ -436,7 +488,7 @@ export function revertChanges(items: MeetingItem[], changes: ItemChange[]): Meet
         }
 
         if (!change.before) {
-            return same(item, change.after) ? [] : [item];
+            return same(item, change.after) || lentPiece(item, change.after) ? [] : [item];
         }
 
         return [revertFields(item, change.before, change.after)];
@@ -936,6 +988,27 @@ function termFixesOf(findings: Finding[]): TermFix[] {
     });
 }
 
+/** A seat is one person. A name that the record already has in a seat stays, so its other seats can still be edited. */
+function refuseNoPerson(record: MeetingRecord, seats: MeetingSeats | undefined): void {
+    const namesOf = (one: MeetingSeats | undefined) => [
+        ...roomSeatNames(one),
+        ...remoteSeatNames(one),
+        ...(one?.microphones ?? []).flatMap((group) => group.people),
+    ];
+    const names = namesOf(seats);
+    const known = [...names, ...record.participants.map((person) => person.name)];
+    const saved = new Set(namesOf(record.seats));
+    const wrong = names.find((name) => !saved.has(name) && (isRosterControl(name) || joinsTwoPeople(name, known)));
+
+    if (wrong !== undefined) {
+        throw new Error(
+            isRosterControl(wrong)
+                ? `"${wrong}" is a text of the call window and no person. Choose a person for the seat.`
+                : `"${wrong}" names more than one person. Give each person a seat of their own.`
+        );
+    }
+}
+
 const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
     confirm: { mutate: (record, action, context) => decideAgain(record, "confirmed", action, context) },
     reject: { mutate: (record, action, context) => decideAgain(record, "rejected", action, context) },
@@ -1062,11 +1135,14 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
             }
 
             const asked = structuredClone(question);
+            // The suggestion is read before the answer changes the items it decides.
+            const before = { ...record, items: structuredClone(record.items) };
             let corrections: Correction[];
             try {
                 corrections = answerQuestion(record, question.id, {
                     answer: action.answer,
                     knownSpeaker: action.knownAnswer !== undefined,
+                    newPerson: action.newPerson,
                     transcript: context.prepared.transcript,
                     longestClipSec,
                     people: context.prepared.people,
@@ -1119,7 +1195,19 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 action.lookAlikes === "leave" || question.status !== "confirmed"
                     ? { settled: [], corrections: [] }
                     : settleLookAlikes(record, asked, { answer: question.answer ?? action.answer, now, except });
+            const check = action.knownAnswer
+                ? undefined
+                : answerCheck({
+                      before,
+                      asked,
+                      question,
+                      action,
+                      token: context.token,
+                      people: context.prepared.people,
+                      ...(context.prepared.name ? { name: context.prepared.name } : {}),
+                  });
             return {
+                ...(check ? { check } : {}),
                 history: { command: "listen", change: `${question.id} → ${action.answer}` },
                 settled: alike.settled,
                 corrections: [...undone, ...corrections, ...alike.corrections],
@@ -1342,6 +1430,7 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                     `Seats are already set. To replace them: ${toolCommand("meetings seats", record.id, "--replace")}`
                 );
             }
+            refuseNoPerson(record, action.seats);
             const labels = action.labels ?? [];
             const unlabel = action.unlabel ?? [];
             const removed = new Set(unlabel.map((label) => label.toLowerCase()));
@@ -1537,7 +1626,13 @@ export function planAgentReverts(record: MeetingRecord, newestFirst: readonly Jo
         ACTIONS.revert.mutate(
             draft,
             { kind: "revert", token: entry.token },
-            { now: entry.at, entryOf: () => entry, prepared: {}, longestClipSec: DEFAULT_LONGEST_CLIP_SEC }
+            {
+                now: entry.at,
+                token: entry.token,
+                entryOf: () => entry,
+                prepared: {},
+                longestClipSec: DEFAULT_LONGEST_CLIP_SEC,
+            }
         );
         targets.push({ token: entry.token, at: entry.at, kind: entry.action.kind });
     }
@@ -1612,6 +1707,11 @@ function answerEventOf(entry: JournalEntry, reverted: JournalEntry | undefined):
 
     if (action.kind !== "answer") {
         return undefined;
+    }
+
+    // "I cannot tell" is a skip in words. "Several people" also closes the question, and says something of its lines.
+    if (question.status === "rejected" && !entry.assignments?.length) {
+        return { event: "skipped", at, item };
     }
 
     return {
@@ -2688,6 +2788,7 @@ export class DecisionJournal {
         let known: Map<string, JournalEntry> | undefined;
         const context: ActionContext = {
             now: at,
+            token,
             longestClipSec: this.options.longestClipSec ?? DEFAULT_LONGEST_CLIP_SEC,
             prepared,
             entryOf: (wanted) => {
@@ -2862,6 +2963,8 @@ export class DecisionJournal {
                 },
                 skipped: outcome.skipped ?? [],
                 ...warnings,
+                // A plan saves no entry, so there is nothing that a choice could replace.
+                ...(save && outcome.check ? { check: outcome.check } : {}),
             };
             return undefined;
         };
@@ -2873,6 +2976,7 @@ export class DecisionJournal {
 
         let takeBack = (): void => {};
         let moved: Pick<VoiceTransition, "removed" | "added" | "notRestored"> | undefined;
+        let stayOut: string[] = [];
         const unwrite = () => revertDictionaryChanges(this.dictionaryConfig(), dictionary, meeting);
 
         try {
@@ -2896,7 +3000,9 @@ export class DecisionJournal {
                                 project: current.project ?? "",
                                 meeting: () => copiedMeeting(current, this.options.store),
                             });
-                            const undoVoices = voices.rollback;
+                            const undoVoices = () => {
+                                stayOut = voices.rollback();
+                            };
                             moved = voices;
                             const people = [...new Set(voices.notRestored.map((change) => change.person))];
                             if (people.length) {
@@ -2933,6 +3039,12 @@ export class DecisionJournal {
             );
         } catch (error) {
             await unwrite();
+
+            if (stayOut.length > 0 && error instanceof Error) {
+                // The same error, so a caller still knows its kind.
+                error.message += ` Nothing was decided, but older voice samples of ${stayOut.join(", ")} could not be put back, because the voice library now uses another model. Cut them again: ${toolCommand("meetings voices backfill", meeting)}`;
+            }
+
             throw error;
         }
 

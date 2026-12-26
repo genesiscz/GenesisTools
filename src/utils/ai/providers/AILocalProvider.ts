@@ -2,7 +2,14 @@ import { toFloat32Audio } from "@genesiscz/utils/audio/converter";
 import { logger } from "@genesiscz/utils/logger";
 import { importStorePackage } from "@genesiscz/utils/package-store";
 import { Stopwatch } from "@genesiscz/utils/Stopwatch";
-import { createLanguageDetector, type LanguageDetector } from "../LanguageDetector";
+import {
+    createLanguageDetector,
+    type LanguageDetectionResult,
+    type LanguageDetector,
+    type LanguageDetectorOptions,
+    type LanguageShare,
+    whisperLanguageShares,
+} from "../LanguageDetector";
 import { type PipelineInstance, TransformersJsRuntime } from "../local/runtimes/transformers-js";
 import { getDefaultModel } from "../ModelManager";
 import type {
@@ -34,7 +41,12 @@ export class AILocalProvider
 {
     readonly type = "local-hf" as const;
     readonly dimensions = 384;
-    private runtime = new TransformersJsRuntime();
+    private readonly runtime: TransformersJsRuntime;
+
+    /** A benchmark passes a runtime that starts the model another way. */
+    constructor(options: { runtime?: TransformersJsRuntime } = {}) {
+        this.runtime = options.runtime ?? new TransformersJsRuntime();
+    }
     private langDetector: LanguageDetector | null = null;
 
     async isAvailable(): Promise<boolean> {
@@ -51,34 +63,19 @@ export class AILocalProvider
         onProgress?.({ phase: "transcribe", message: "Converting audio..." });
         const audioData = await toFloat32Audio(audio);
 
+        // whisper-large-v3-turbo: full large-v3 encoder (128 mel bins, 5M+ hours training data)
+        // with only 4 decoder layers — near-large-v3 quality at ~2x speed. ~1.5GB (fp16 enc + q4 dec).
+        // whisper-small was producing garbage for non-English (Czech especially).
+        const model =
+            options?.model ?? getDefaultModel("transcribe", "local-hf") ?? "onnx-community/whisper-large-v3-turbo";
+
         // Auto-detect language if not specified
         let language = options?.language;
 
         if (!language) {
             onProgress?.({ phase: "transcribe", message: "Detecting language..." });
-
-            let detector: LanguageDetector;
-
-            if (options?.languageDetection) {
-                detector = createLanguageDetector(options.languageDetection);
-            } else {
-                if (!this.langDetector) {
-                    this.langDetector = createLanguageDetector();
-                }
-
-                detector = this.langDetector;
-            }
-
-            let detected: Awaited<ReturnType<LanguageDetector["detectFromAudio"]>>;
-
-            try {
-                detected = await detector.detectFromAudio(audioData);
-                language = detected.language;
-            } finally {
-                if (options?.languageDetection) {
-                    detector.dispose();
-                }
-            }
+            const detected = await this.detectLanguage(audioData, { model, driver: options?.languageDetection });
+            language = detected.language;
 
             onProgress?.({
                 phase: "transcribe",
@@ -95,11 +92,6 @@ export class AILocalProvider
             }
         }
 
-        // whisper-large-v3-turbo: full large-v3 encoder (128 mel bins, 5M+ hours training data)
-        // with only 4 decoder layers — near-large-v3 quality at ~2x speed. ~1.5GB (fp16 enc + q4 dec).
-        // whisper-small was producing garbage for non-English (Czech especially).
-        const model =
-            options?.model ?? getDefaultModel("transcribe", "local-hf") ?? "onnx-community/whisper-large-v3-turbo";
         const pipe = await this.getPipeline("automatic-speech-recognition", model, onProgress);
 
         const durationSec = audioData.length / 16000;
@@ -207,6 +199,40 @@ export class AILocalProvider
         }));
 
         return { text: result.text, language, duration: durationSec, segments };
+    }
+
+    /** The speech model names the language: it is loaded anyway and hears it better than the small one of the detector. */
+    private async detectLanguage(
+        audio: Float32Array,
+        options: { model: string; driver?: LanguageDetectorOptions }
+    ): Promise<LanguageDetectionResult> {
+        if (options.driver) {
+            const detector = createLanguageDetector(options.driver);
+
+            try {
+                return await detector.detectFromAudio(audio);
+            } finally {
+                detector.dispose();
+            }
+        }
+
+        const [best, ...others] = await this.languages(audio, options.model);
+
+        if (best) {
+            return { ...best, driver: "speech model", alternatives: [best, ...others].slice(0, 5) };
+        }
+
+        this.langDetector ??= createLanguageDetector();
+        return this.langDetector.detectFromAudio(audio);
+    }
+
+    /**
+     * What the speech model itself hears as the language of a sound of 16 kHz (its first 30 seconds), the likeliest
+     * first. Empty when the model knows one language only.
+     */
+    async languages(audio: Float32Array, model: string): Promise<LanguageShare[]> {
+        const { model: whisper, processor } = await this.getPipeline("automatic-speech-recognition", model);
+        return whisper && processor ? whisperLanguageShares({ model: whisper, processor }, audio) : [];
     }
 
     async translate(text: string, options: TranslateOptions): Promise<TranslationResult> {

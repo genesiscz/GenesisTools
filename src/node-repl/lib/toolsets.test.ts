@@ -16,6 +16,7 @@ import type { ModelSettingsReport } from "@app/meetings/lib/models/report-schema
 import { MODEL_SETTING_KEYS } from "@app/meetings/lib/models/setting-keys";
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
 import { PLAYERS } from "@app/meetings/lib/players";
+import type { QuestionQueue } from "@app/meetings/lib/queue/schema";
 import * as rawEvidenceModule from "@app/meetings/lib/raw-evidence";
 import { meetingLiveId } from "@app/meetings/lib/recorder-shared";
 import { measureRoomCall } from "@app/meetings/lib/room-call-metrics";
@@ -85,6 +86,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as ocr from "@genesiscz/utils/macos/ocr";
 import { MEETINGS_MODES, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
@@ -113,6 +115,7 @@ import {
     settingsPatchOf,
 } from "@genesiscz/utils/repl/toolsets/recorder";
 import {
+    type PauseOptions,
     RecorderControl,
     type RecorderMethod,
     type RecorderSettings,
@@ -282,6 +285,7 @@ interface MeetingHandle {
         fromDecisions(input: unknown): Promise<unknown>;
         confirm(input: unknown): Promise<{ decided: string[]; token?: string }>;
         reopen(input: unknown): Promise<{ reopened: string[] }>;
+        answer(input: unknown): Promise<Pick<MeetingsResult<"decision.apply">, "check">>;
         reject(input: unknown): Promise<{ decided: string[] }>;
         list(input?: unknown): unknown[];
     };
@@ -302,6 +306,7 @@ type VoiceDoors = {
 
 /** The meetings toolset's global, as the meetings tests call it. */
 interface MeetingsHandle {
+    queue(input?: unknown): Promise<QuestionQueue>;
     models: {
         settings(input?: unknown): Promise<ModelSettingsReport>;
         set(input: unknown): Promise<ModelSettingsReport>;
@@ -326,7 +331,7 @@ interface MeetingsHandle {
     show(input: unknown): Promise<unknown>;
     voiceReadiness(input: unknown): Promise<unknown>;
     items: Record<"recheck" | "undoRecheck", (input: unknown) => Promise<unknown>>;
-    audio: { clock(input?: unknown): Promise<unknown> };
+    audio: { clock(input?: unknown): Promise<unknown>; lines(input?: unknown): Promise<unknown> };
     voices: ((input: unknown) => Promise<MeetingsResult<"voices.list">>) & VoiceDoors;
     lineEligibility(input: { meeting: string; line: number }): Promise<unknown>;
     join(input: { meetings: string[]; dryRun?: boolean }): Promise<unknown>;
@@ -482,6 +487,8 @@ describe("toolset method names", () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.polish.build")).toContain("meetings polish build");
         expect(describeMethod([api], "meetings.search")).toContain("meetings search");
+        expect(describeMethod([api], "meetings.queue")).toContain("meetings queue");
+        expect(api.methods.find((method) => method.name === "queue")?.effect).toBe("read");
         for (const name of ["summary", "summaryPreview", "summaryMake"]) {
             expect(describeMethod([api], `meetings.${name}`)).toContain("meetings summary");
         }
@@ -618,6 +625,14 @@ describe("toolset method names", () => {
         expect(await meetings.audio.clock()).toMatchObject({ meetings: [], applied: false });
     });
 
+    test("meetings.audio.lines names its CLI twin and refuses a meeting that does not exist", async () => {
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.audio.lines")).toContain("meetings audio lines");
+        const meetings = await loadMeetings();
+        await expect(meetings.audio.lines({ meeting: "no-such-a" })).rejects.toThrow('No meeting "no-such-a"');
+        expect(await meetings.audio.lines()).toMatchObject({ meetings: [], applied: false });
+    });
+
     test("meetings.join names its CLI twin and joins through the same core as tools meetings join", async () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.join")).toContain("meetings join");
@@ -635,6 +650,60 @@ describe("toolset method names", () => {
         await expect(meetings.joinRepair({ meeting: "no-such-meeting", dryRun: true })).rejects.toThrow(
             'No meeting "no-such-meeting".'
         );
+    });
+
+    test("Meeting.items.answer relays an answer and asks back who a one-word name is, as listen --answer does", async () => {
+        const toolset = new MeetingsToolset();
+        expect(describeMethod([toolset.api], "meetings.Meeting.items.answer")).toContain("--new-person");
+        // An answer asks for a run of the engine, so its store is its own: the next test reads the queue.
+        const home = mkdtempSync(join(tmpdir(), "repl-answer-"));
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
+            const store = new MeetingStore();
+            const record = await store.create(
+                {
+                    title: "Answer door",
+                    start: "2026-11-01T10:00:00Z",
+                    createdBy: "new",
+                    items: [
+                        {
+                            id: "i2",
+                            kind: "speaker-range",
+                            status: "suggested",
+                            label: "Voice",
+                            fromSec: 0,
+                            toSec: 0,
+                            rules: [],
+                            suggestedAt: "2026-11-01T10:00:00Z",
+                        },
+                        {
+                            id: "i1",
+                            kind: "question",
+                            status: "suggested",
+                            about: "speaker",
+                            fromSec: 0,
+                            toSec: 5,
+                            question: "Who speaks?",
+                            choices: ["Alice Example"],
+                            decides: ["i2"],
+                            rules: [],
+                            suggestedAt: "2026-11-01T10:00:00Z",
+                        },
+                    ],
+                },
+                { command: "test", change: "fixture" }
+            );
+            const meetings = await loadMeetings();
+            const { items } = await meetings.open(record.id);
+            const { questions, total } = await meetings.queue();
+            expect([total.questions, questions[0]?.meeting, questions[0]?.question]).toEqual([1, record.id, "i1"]);
+            const { check } = await items.answer({ question: "Q1", answer: "Zita", reason: "the user said Zita" });
+            const [added] = check!.choices;
+            expect(added).toMatchObject({ label: "Add Zita as a new person", action: { newPerson: true } });
+            const { question, answer, newPerson, replaces } = added!.action!;
+            await items.answer({ question, answer, newPerson, replaces });
+            expect(store.read(record.id)?.items[1]).toMatchObject({ status: "confirmed", answer: "Zita" });
+            expect((await meetings.queue()).total.questions).toBe(0);
+        });
     });
 
     test("meetings.confirmRelayed names its CLI twin and, with nothing an agent relayed, stops with the reason", async () => {
@@ -1080,6 +1149,20 @@ describe("toolset method names", () => {
                 reviewOnly: true,
             });
             await expect(meetings.lineEligibility({ meeting, line: 2 })).rejects.toThrow("line 2");
+            // Two names of one person, joined by the people book, are one candidate.
+            const book = new PeopleBook();
+            const { token } = await book.merge({
+                name: "Ash Example",
+                people: [{ name: "Ash Example" }, { name: "Pine Example" }],
+            });
+            try {
+                expect(await meetings.lineEligibility({ meeting, line: 1 })).toMatchObject({
+                    choices: ["Ash Example"],
+                    excluded: [],
+                });
+            } finally {
+                await book.unmerge(token);
+            }
             const cli = new Command().exitOverride();
             registerEvidenceCommand(cli);
             await cli.parseAsync(["evidence", meeting, "--line-eligibility", "1", "--json"], { from: "user" });
@@ -2163,27 +2246,39 @@ describe("recorder and editor toolsets", () => {
     test("native preparation is excluded from the recording deadline and frame offsets", async () => {
         const root = mkdtempSync(join(tmpdir(), "gt-rec-ready-"));
         const recorder = new FakeRecorder();
-        let readyAt = 0;
-        const preparation = Bun.sleep(150).then(() => {
-            readyAt = Date.now();
-        });
-        recorder.available = async () => {
-            await preparation;
-            return { ok: true };
+        const captured = Promise.withResolvers<number>();
+        const capture = recorder.capture.bind(recorder);
+        recorder.capture = (request, signal) => {
+            captured.resolve(request.durationSec);
+            return capture(request, signal);
         };
-        const recording = await startRecording({
-            recorder,
-            folder: join(root, "rec"),
-            liveDir: join(root, "live"),
-            maxDurationSec: 0.5,
-        });
-        expect(recording.startedAt.getTime()).toBeGreaterThanOrEqual(readyAt);
-        expect(await waitForPath(join(recording.folder, "recording.json"), { timeoutMs: 3_000 })).toBe(true);
-        // Counted from the start of the preparation, the deadline would end the recording 350 ms after it was ready.
-        expect(Date.now() - readyAt).toBeGreaterThan(450);
-        const manifest = readRecordingManifest(recording.folder)!;
-        expect(manifest.frames.length).toBeGreaterThan(0);
-        expect(manifest.frames[0].atMs).toBeLessThan(150);
+        // The preparation takes 30 s on the clock and no time to wait for, so a loaded Mac changes nothing.
+        const PREPARATION_MS = 30_000;
+        const realNow = Date.now.bind(Date);
+        let offsetMs = 0;
+        const clock = spyOn(Date, "now").mockImplementation(() => realNow() + offsetMs);
+        try {
+            const calledAt = Date.now();
+            recorder.available = async () => {
+                offsetMs = PREPARATION_MS;
+                return { ok: true };
+            };
+            const recording = await startRecording({
+                recorder,
+                folder: join(root, "rec"),
+                liveDir: join(root, "live"),
+                maxDurationSec: 60,
+            });
+            expect(recording.startedAt.getTime()).toBeGreaterThanOrEqual(calledAt + PREPARATION_MS);
+            // The first piece gets the time left to the deadline: at most 30 s if the preparation counted.
+            expect(await captured.promise).toBeGreaterThan(PREPARATION_MS / 1000);
+            await recording.stop();
+            const manifest = readRecordingManifest(recording.folder)!;
+            expect(manifest.frames.length).toBeGreaterThan(0);
+            expect(manifest.frames[0].atMs).toBeLessThan(PREPARATION_MS);
+        } finally {
+            clock.mockRestore();
+        }
     });
 
     test("parent startup expires at every async stage and late completion starts no capture", async () => {
@@ -3493,8 +3588,8 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         const read = await meetings.projects.mode({ project: "repl-mode" });
         expect(read).toMatchObject({
             project: "repl-mode",
-            commands: { suggest: "legacy", finish: "automatic" },
-            defaults: { suggest: "legacy", finish: "automatic" },
+            commands: { suggest: "automatic", finish: "automatic" },
+            defaults: { suggest: "automatic", finish: "automatic" },
         });
         expect(read.mode).toBeUndefined();
         // The same choices the window's picker lists: every saved name with its title and sentence.
@@ -3519,7 +3614,10 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         expect(store.read(record.id)?.history.at(-1)).toMatchObject({ command: "mode", change: "mode three-pass" });
         expect((await meeting.mode({ clear: true })).saved).toEqual({ project: "automatic" });
         const cleared = await meetings.projects.mode({ project: "repl-mode", clear: true });
-        expect(cleared).toMatchObject({ project: "repl-mode", commands: { suggest: "legacy", finish: "automatic" } });
+        expect(cleared).toMatchObject({
+            project: "repl-mode",
+            commands: { suggest: "automatic", finish: "automatic" },
+        });
         expect(cleared.mode).toBeUndefined();
 
         const api = new MeetingsToolset().api;
@@ -3651,7 +3749,9 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         const out = join(mkdtempSync(join(tmpdir(), "meetings-pack-")), "pack");
         try {
             const meeting = (await loadMeetings()).open(record.id) as unknown as {
-                lineTable(input: unknown): Promise<{ legend: unknown[]; rows: unknown[]; voices: boolean }>;
+                lineTable(
+                    input: unknown
+                ): Promise<{ legend: unknown[]; rows: unknown[]; voices: boolean; voiceCodes: unknown[] }>;
                 pack(input: unknown): Promise<{ rows: number; chunks: Array<{ file: string; rows: number }> }>;
             };
             expect(await meeting.lineTable({ from: 10, to: 20 })).toEqual({
@@ -3669,6 +3769,7 @@ describe("live recording settings from the movies and meetings toolsets", () => 
                     },
                 ],
                 voices: false,
+                voiceCodes: [],
             });
             expect(measured.mock.calls.map((call) => call[1])).toEqual([{ fromSec: 10, toSec: 20 }]);
             const packed = await meeting.pack({ out, voices: false });
@@ -4434,13 +4535,15 @@ describe("the CLI doors of a frames recording and of the live OCR settings take 
 });
 
 test("waitFor bounds a stalled subscription without closing concurrent waits or control calls", async () => {
+    const pauses: unknown[] = [];
     class Control extends RecorderControl {
         readonly kind = "meeting";
         readonly methods = ["status", "pause", "resume", "stop"] as const;
         async status() {
             return { kind: this.kind, title: "Fixture", state: "recording" as const, displays: [], frames: 1 };
         }
-        async pause() {
+        async pause(options?: PauseOptions) {
+            pauses.push(options);
             return { state: "paused" as const };
         }
         async resume() {
@@ -4475,6 +4578,8 @@ test("waitFor bounds a stalled subscription without closing concurrent waits or 
         pending.resolve();
         await expect(longer).resolves.toMatchObject({ state: "recording" });
         await expect(handle.pause()).resolves.toMatchObject({ state: "paused" });
+        // The recording keeps who paused it, so a script must not read as an unnamed control.
+        expect(pauses).toEqual([{ requestedBy: expect.stringMatching(/^(agent|cli)$/) }]);
     } finally {
         pending.resolve();
         subscribe.mockRestore();

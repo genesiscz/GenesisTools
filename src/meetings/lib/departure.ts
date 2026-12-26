@@ -25,19 +25,38 @@ export interface IdentifiedDeparture {
     label?: string;
     confidence?: number;
     recordingProof?: string;
-    reason: "indicator" | "attendance" | "sole-remote" | "voice" | "farewell-exchange" | "recorded-farewell";
+    reason:
+        | "indicator"
+        | "attendance"
+        | "sole-remote"
+        | "voice"
+        | "farewell-exchange"
+        | "recorded-farewell"
+        | "label-ended";
 }
 
-/** Named call-channel matches from this pass, or saved proposals that still address the same source line. */
+/** A voice match from this score on is sure enough to say by itself that somebody is still there. */
+const SURE_VOICE = 0.8;
+
+/**
+ * Named call-channel matches from this pass, or saved proposals that still address the same source line. With `sure`
+ * only those of `SURE_VOICE` or more.
+ */
 export function matchedCallVoices(
     record: MeetingRecord,
     lines: readonly LineEvidence[],
-    labels?: readonly LineLabel[]
+    labels?: readonly LineLabel[],
+    { sure = false }: { sure?: boolean } = {}
 ): Map<number, string> {
+    const counts = (score: unknown) => !sure || (typeof score === "number" && score >= SURE_VOICE);
     if (labels) {
         return new Map(
             labels.flatMap((label) =>
-                label.seat === "call" && label.labeler === "voice" && label.reason === "named" && label.person
+                label.seat === "call" &&
+                label.labeler === "voice" &&
+                label.reason === "named" &&
+                label.person &&
+                counts(label.score)
                     ? [[label.index, label.person] as const]
                     : []
             )
@@ -52,7 +71,8 @@ export function matchedCallVoices(
             !item.speaker ||
             item.evidence?.labeler !== "voice" ||
             item.evidence.reason !== "named" ||
-            item.evidence.seat !== "call"
+            item.evidence.seat !== "call" ||
+            !counts(item.evidence.score ?? item.confidence)
         ) {
             continue;
         }
@@ -381,6 +401,76 @@ function voiceEndsHere(
     return persistent(anchors);
 }
 
+/** A label that ends with a goodbye ends its person's stay when the meeting goes on this long without either. */
+const LABEL_ENDED = { silentSec: 600, ownLines: 20, shownLines: 3, laterLines: 20, reachSec: 15, confidence: 0.65 };
+
+/**
+ * People whose own label of the platform stops at a goodbye, while the call goes on without them. The call window
+ * connected the label with the person before, and shows them neither speaking nor muted later. Like
+ * `recordedFarewell` it only ends a stay, it names no words.
+ */
+function endedLabels(
+    options: DepartureEvidence,
+    pass: DeparturePass,
+    remote: (name: string) => boolean
+): IdentifiedDeparture[] {
+    const { lines, presence } = options;
+    const lastSec = Math.max(0, ...lines.map((line) => line.endSec));
+    const byLabel = Map.groupBy(lines, (line) => line.label);
+    return (presence ?? []).flatMap((stay): IdentifiedDeparture[] => {
+        const own = (byLabel.get(stay.name) ?? []).filter(
+            (line) => line.startSec >= stay.fromSec && line.startSec < stay.toSec
+        );
+        const last = own.at(-1);
+        if (
+            !last ||
+            stay.self ||
+            stay.leftAtExact !== false ||
+            !remote(stay.name) ||
+            own.length < LABEL_ENDED.ownLines ||
+            byLabel.get(stay.name)!.at(-1) !== last ||
+            lastSec < last.endSec + LABEL_ENDED.silentSec ||
+            channelFor(last).side === "mic"
+        ) {
+            return [];
+        }
+
+        const goodbye = own.findLast((line) => isLeavePhrase(line.text) || isShortFarewell(line.text));
+        const later = lines.filter((line) => line.startSec >= last.endSec);
+        const here = (name: string) => sameName(name, stay.name);
+        const shownAlone = own.filter(({ index, speaking }) => {
+            const shown = Object.keys(speaking);
+            return shown.length === 1 && here(shown[0]!) && !options.ignoredIndicator?.has(index);
+        });
+        const seenLater = (options.speaking ?? []).some(
+            (read) =>
+                read.tSec > last.endSec + 5 &&
+                (read.muted?.some(here) || (!read.speakingUnknown && read.speaking.some(here)))
+        );
+        const others = later.filter((line) => remote(line.label) && !here(line.label));
+        if (
+            !goodbye ||
+            last.startSec - goodbye.endSec > LABEL_ENDED.reachSec ||
+            shownAlone.length < LABEL_ENDED.shownLines ||
+            others.length < LABEL_ENDED.laterLines ||
+            seenLater ||
+            !pass.reads().some((read) => read.tSec > last.endSec + 5 && read.speaking.some((name) => !here(name)))
+        ) {
+            return [];
+        }
+
+        return [
+            {
+                name: stay.name,
+                atSec: last.endSec,
+                lineIndex: last.index,
+                reason: "label-ended",
+                confidence: LABEL_ENDED.confidence,
+            },
+        ];
+    });
+}
+
 /** Resolve a goodbye independently of the diarizer label. Ambiguous identity remains unresolved. */
 export function identifiedDepartures(options: DepartureEvidence): IdentifiedDeparture[] {
     const departures: IdentifiedDeparture[] = [];
@@ -497,5 +587,6 @@ export function identifiedDepartures(options: DepartureEvidence): IdentifiedDepa
                         : "voice",
         });
     }
-    return departures;
+
+    return [...departures, ...endedLabels(options, pass, remote)];
 }

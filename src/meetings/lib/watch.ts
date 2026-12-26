@@ -14,6 +14,7 @@ import { assignSweep, hasOpenAssignSteps } from "./assign";
 import { requestAfterRecording } from "./engine-jobs/request";
 import { startDueFrameCompression } from "./frame-compress";
 import { linkSource } from "./link";
+import { relaunchAppsOfDeadRecorder } from "./never-capture";
 import { ensureOcrWorkers } from "./ocr-worker";
 import { interruptedRecording } from "./recorder-adapters";
 import { lastRecordingActivity, readRecorderState } from "./recorder-shared";
@@ -28,6 +29,7 @@ import {
     type AutoRecording,
     clearAuto,
     meetingsOf,
+    PAUSE_REMINDER_SEC,
     RETRY_AFTER_MS,
     readAuto,
     readPendingRefreshes,
@@ -156,6 +158,9 @@ function defaultDeps(store: MeetingStore): WatchDeps {
                     current.recording = interruptedRecording(current.recording, at);
                 }
             });
+            await relaunchAppsOfDeadRecorder({ store, config: await current() }).catch((error: unknown) =>
+                log.warn({ error, meetingId }, "the apps that the dead recorder quit could not be started again")
+            );
             await requestAfterRecording(store, meetingId);
         },
         inbox: startFailureDelivery.inbox,
@@ -527,7 +532,7 @@ async function remindOfPause(options: {
         return;
     }
 
-    const after = source.settings.pauseReminderSec ?? 120;
+    const after = source.settings.pauseReminderSec ?? PAUSE_REMINDER_SEC;
     const pause = screenPauses(deps.recording(auto.meetingId), now).at(-1);
 
     if (after <= 0 || !pause?.active || pause.seconds < after || auto.pauseNotifiedFor === pause.from) {
@@ -540,14 +545,53 @@ async function remindOfPause(options: {
     const goesOn =
         stillHas && !inRecordFolder(source.id) ? `${source.label} is still recording.` : "The call still runs.";
     const posted = await deps.notify({
-        title: "Screen recording is still paused",
-        message: `${pause.summary} ${goesOn} No new screenshots are being captured.`,
+        title: "The recording is still paused",
+        message: `${pause.summary} ${goesOn} No sound and no screenshots are recorded.`,
         open: store.folder(auto.meetingId),
     });
 
     if (posted) {
         writeAuto(store, { ...auto, pauseNotifiedFor: pause.from });
     }
+}
+
+/**
+ * A recorder that the watcher started can report after its start was given up as failed. It is still the watcher's own:
+ * without this nothing ended it with its call, and every later call found the recorder busy.
+ */
+async function adoptLateRecorder(options: {
+    store: MeetingStore;
+    deps: WatchDeps;
+    sources: readonly WatchedSource[];
+    auto: AutoRecording;
+    recorder: ReturnType<WatchDeps["recorder"]>;
+}): Promise<AutoRecording> {
+    const { store, deps, sources, auto, recorder } = options;
+    const { state } = recorder;
+    const known = auto.meetingId !== undefined && auto.recorderStartedAt === state?.startedAt;
+
+    if (state?.startedBy !== "watcher" || known || auto.refreshUntil) {
+        return auto;
+    }
+
+    if (auto.meetingId !== undefined && auto.meetingId !== state.meetingId) {
+        return auto;
+    }
+
+    const own = { ...auto, meetingId: state.meetingId, recorderStartedAt: state.startedAt };
+    writeAuto(store, own);
+    log.warn({ meeting: state.meetingId, startedAt: state.startedAt }, "took over a recorder that reported late");
+    const [{ sourceId }] = meetingsOf(auto);
+
+    if (sources.find((one) => one.id === sourceId)?.settings.notify) {
+        await deps.notify({
+            title: "The recording runs after all",
+            message: "Its start took longer than expected. It ends with the call.",
+            open: store.folder(state.meetingId),
+        });
+    }
+
+    return own;
 }
 
 /**
@@ -665,6 +709,10 @@ export async function watchOnce(
     if (!recorder.running && auto?.refreshUntil) {
         await refreshEnded({ store, deps, auto, now });
         auto = readAuto(store);
+    }
+
+    if (recorder.running && auto) {
+        auto = await adoptLateRecorder({ store, deps, sources, auto, recorder });
     }
 
     if (recorder.running) {

@@ -750,7 +750,8 @@ async function main(argv: string[]): Promise<number> {
 
     if (command === "sequence") {
         const name = rest[0] ?? "";
-        if (!isHookName(name)) {
+        // A hook with no rows (pre-push) would run nothing and report a pass.
+        if (!isHookName(name) || !Object.hasOwn(HOOK_SEQUENCES, name)) {
             out.printlnErr(USAGE);
             return 2;
         }

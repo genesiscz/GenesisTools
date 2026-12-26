@@ -1,4 +1,4 @@
-import type { MeetingItem } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MicrophoneOwner, microphoneOwner } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { isAnonymousSpeaker } from "@genesiscz/utils/transcribe/apply";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
@@ -19,6 +19,7 @@ import type { CleanWindow } from "../learning/material";
 import { voiceFindingOf } from "../words/finding";
 import { type NamedVoice, soundIsSure } from "../words/VoiceNames";
 import { factSentences, namedByFacts, peopleOfFacts } from "../words/why";
+import { VOICE_SETTLED } from "./ClosedQuestions";
 
 /**
  * A voice with less speech than this asks nothing: it shows its guess or its number. In seven meetings the shortest
@@ -47,12 +48,16 @@ const needsAnswer = (voice: NamedVoice) =>
 const staysWeak = (voice: NamedVoice) => isOpen(voice) && !needsAnswer(voice);
 
 /** What the sound says of the voice. `microphone` is whose it is at a microphone that no seat describes. */
-function soundText({ sound }: NamedVoice["finding"], microphone: MicrophoneVoice["voice"] | undefined): string {
+function soundText(
+    { sound }: NamedVoice["finding"],
+    microphone: MicrophoneVoice["voice"] | undefined,
+    { whose }: MicrophoneOwner
+): string {
     if (!sound) {
         return microphone === "other"
-            ? "It is another person at your microphone."
+            ? `It is another person at ${whose} microphone.`
             : microphone === "unknown"
-              ? "It is one of several people at your microphone."
+              ? `It is one of several people at ${whose} microphone.`
               : "The voice sounds like nobody we know.";
     }
 
@@ -61,7 +66,11 @@ function soundText({ sound }: NamedVoice["finding"], microphone: MicrophoneVoice
     }
 
     if (sound.basis === "channel") {
-        return "It is the only voice left at your microphone.";
+        return `It is the only voice left at ${whose} microphone.`;
+    }
+
+    if (sound.basis === "answered") {
+        return `Lines of this voice are named ${sound.person}.`;
     }
 
     return sound.basis === "transcript"
@@ -111,15 +120,17 @@ function textOf(
     lines: number,
     microphone: MicrophoneVoice["voice"] | undefined,
     transcript: TranscriptName | undefined,
-    self: string | undefined
+    self: string | undefined,
+    owner: MicrophoneOwner
 ): string {
     const { words, shownAs, sound, facts = [] } = voice.finding;
     const proposed = peopleOfFacts(voice.finding);
     // The name comes from the facts, or they name two people: then the sound itself has nothing to add.
     const factsOnly = proposed.length > 0 && (!sound || namedByFacts(voice.finding) || sound.basis === "channel");
-    const heard = [...(factsOnly ? [] : [soundText(voice.finding, microphone)]), ...factSentences(facts, self)].join(
-        " "
-    );
+    const heard = [
+        ...(factsOnly ? [] : [soundText(voice.finding, microphone, owner)]),
+        ...factSentences(facts, { self, owner }),
+    ].join(" ");
     // A name that only the owner's microphone gives is not something the words say.
     const pointed = words?.reasons.some((reason) => reason.rule !== "owner-microphone") ? words.person : undefined;
     const said = pointed ? `The words point to ${pointed}.` : "The words do not say who it is.";
@@ -137,7 +148,7 @@ function textOf(
         sameName(sound.person, person);
     if (proposes) {
         const isSelf = self !== undefined && sameName(person, self);
-        return `One voice speaks ${spoken}. ${heard}${called} Is it ${isSelf ? "you" : person}?`;
+        return `One voice speaks ${spoken}. ${heard}${called} Is it ${isSelf ? owner.who : person}?`;
     }
 
     return `${shownAs ?? "One voice"} speaks ${spoken}. ${heard} ${said}${called} Who is it?`;
@@ -190,8 +201,13 @@ function soundToAsk(indices: readonly number[], context: QuestionContext): Asked
     return best && { clip: best.clip, sample: best.sample };
 }
 
+/** Whether a person heard several people on the range's line. */
+export function onLineOfSeveral({ evidence }: MeetingItem, { severalLines }: QuestionContext): boolean {
+    return typeof evidence?.transcriptLine === "number" && severalLines?.has(evidence.transcriptLine) === true;
+}
+
 /** The ranges an answer about the voice decides. A line another rule names by itself keeps its name. */
-function rangesOf(voice: string, items: readonly MeetingItem[]): RangeItem[] {
+function rangesOf(voice: string, items: readonly MeetingItem[], context: QuestionContext): RangeItem[] {
     return items.filter(
         (item): item is RangeItem =>
             item.kind === "speaker-range" &&
@@ -199,7 +215,8 @@ function rangesOf(voice: string, items: readonly MeetingItem[]): RangeItem[] {
             !item.decision &&
             item.evidence?.voiceGroup === voice &&
             item.evidence.mainVoice === undefined &&
-            voiceFindingOf(item.evidence) !== undefined
+            voiceFindingOf(item.evidence) !== undefined &&
+            !onLineOfSeveral(item, context)
     );
 }
 
@@ -214,7 +231,7 @@ function questionAbout(
     items: readonly MeetingItem[],
     context: QuestionContext
 ): NewQuestion | undefined {
-    const ranges = rangesOf(voice.voice, items);
+    const ranges = rangesOf(voice.voice, items, context);
     if (ranges.length === 0) {
         return undefined;
     }
@@ -244,7 +261,8 @@ function questionAbout(
             ranges.length,
             context.speakers?.microphone?.voices.get(voice.voice)?.voice,
             transcript,
-            context.voiceNames?.self
+            context.voiceNames?.self,
+            context.owner ?? microphoneOwner()
         ),
         choices: choicesOf(voice, transcript, context.voiceNames?.people ?? []),
         decides: ranges.map((range) => range.id),
@@ -300,7 +318,7 @@ export function refreshVoiceQuestions(items: readonly MeetingItem[], context: Qu
             shareQuestion(question, shared?.askedIn?.answer === undefined ? shared : undefined);
         } else {
             question.status = "rejected";
-            question.evidence = { ...question.evidence, retired: "voice-names" };
+            question.evidence = { ...question.evidence, retired: VOICE_SETTLED };
         }
     }
 }
@@ -357,7 +375,7 @@ export function settleLineQuestions(
         );
         return asked.length > 0
             ? asked.some((one) => !one.decision && one.decides.includes(range))
-            : rangesOf(voice, voiceRanges).some(({ id }) => id === range);
+            : rangesOf(voice, voiceRanges, context).some(({ id }) => id === range);
     };
     const settled = (question: QuestionItem) => {
         const written = question.rules.includes(MeetingRule.User) || question.rules.includes(MeetingRule.Agent);

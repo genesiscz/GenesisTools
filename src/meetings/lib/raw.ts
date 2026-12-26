@@ -4,8 +4,10 @@ import type { EchoMetric } from "@genesiscz/utils/meetings/echo";
  * was in the call, and per line what was said, under which label, on which channel, and what the platform showed.
  * No rule, no weight, no confidence: the agent decides, and writes items with its own reasons.
  */
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import { participantNamer } from "@genesiscz/utils/meetings/participant-names";
 import type { PairedPerson } from "@genesiscz/utils/meetings/people";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import {
     type MeetingSeats,
@@ -66,8 +68,10 @@ export interface RawMeeting {
         acoustic?: EchoMetric;
         acousticQuality?: EchoMetric["quality"] | "unknown";
         liveName?: string;
-        /** Everyone the platform showed speaking during the line, most often first. */
+        /** Everyone the platform showed speaking during the line, most often first. Empty when a part was not read. */
         speaking: string[];
+        /** Who the last good reads near the line showed when a part of it was not read: a hint, never a proof. */
+        lastKnownSpeaking?: string[];
         speakingUnknown?: boolean;
         indicatorIgnored?: "meeting-dominance" | "stretch-stuck";
         indicatorReason?: "meeting-dominance" | "stretch-stuck";
@@ -111,6 +115,8 @@ export function rawMeeting(options: {
     callSilent?: Array<{ fromSec: number; toSec: number }>;
     points: SummaryPoint[];
     people?: PairedPerson[];
+    /** The people book's merges: a merged person is one entry under the merge's name, with the old names as aliases. */
+    merges?: readonly PeopleMerge[];
     terms?: RawTerms;
     screen?: ScreenRecordFacts;
     /** Only the lines that start in this window, measured and listed (`evidence --table --from/--to`). */
@@ -130,10 +136,12 @@ export function rawMeeting(options: {
     );
     // One person per human: the roster account of the recording user and the name the source's own label gives the
     // user are one entry, under the name.
-    const personName = participantNamer(record.participants, {
+    const participantName = participantNamer(record.participants, {
         selfLabel: meeting.speakers.find((speaker) => speaker.origin === "self")?.name,
         labels: meeting.speakers.map((speaker) => speaker.name),
     });
+    const mergedName = options.merges?.length ? meetingNamer(record, options.merges) : undefined;
+    const personName = (name: string) => mergedName?.(participantName(name)) ?? participantName(name);
     const participantOf = (name: string) =>
         record.participants.find((one) => personName(one.name) === name || sameName(one.name, name));
     const rosterSelf = record.participants.find((person) => person.self)?.name;
@@ -197,8 +205,9 @@ export function rawMeeting(options: {
             const aliases = [
                 ...new Set([
                     ...(details?.aliases ?? []),
-                    ...(person?.aliases ?? []),
-                    ...(person && person.name !== name ? [person.name] : []),
+                    ...record.participants
+                        .filter((one) => one === person || personName(one.name) === name)
+                        .flatMap((one) => [...(one.aliases ?? []), ...(one.name === name ? [] : [one.name])]),
                 ]),
             ];
             return {
@@ -231,6 +240,9 @@ export function rawMeeting(options: {
         lines: lines.map((line) => {
             const origin = originOf(line.label);
             const micShare = line.energyMicRaw ?? line.energyMic;
+            const shown = Object.entries(line.speaking)
+                .sort((a, b) => b[1] - a[1])
+                .map(([name]) => name);
             return {
                 index: line.index,
                 ...(local.has(line.index) ? { localSpeechOutput: true as const } : {}),
@@ -251,9 +263,8 @@ export function rawMeeting(options: {
                 ...(line.acoustic ? { acoustic: line.acoustic } : {}),
                 acousticQuality: line.acousticQuality ?? "unknown",
                 ...(line.liveName ? { liveName: line.liveName } : {}),
-                speaking: Object.entries(line.speaking)
-                    .sort((a, b) => b[1] - a[1])
-                    .map(([name]) => name),
+                speaking: line.speakingUnknown ? [] : shown,
+                ...(line.speakingUnknown && shown.length ? { lastKnownSpeaking: shown } : {}),
                 speakingUnknown: line.speakingUnknown,
                 muted: line.muted ?? [],
                 ...(assessment.reasons.has(line.index) ? { indicatorIgnored: assessment.reasons.get(line.index) } : {}),
@@ -268,14 +279,22 @@ export function rawMeeting(options: {
     };
 }
 
+const shownIn = (line: RawMeeting["lines"][number]) => line.lastKnownSpeaking ?? line.speaking;
+
 /** Stable short identifiers avoid ambiguous initials and delimiter-bearing person names. */
 export function compactEvidence(raw: RawMeeting): string {
-    const names = [...new Set(raw.lines.flatMap((line) => [line.label, ...line.speaking, ...line.muted]))];
+    const names = [...new Set(raw.lines.flatMap((line) => [line.label, ...shownIn(line), ...line.muted]))];
     const short = new Map(names.map((name, index) => [name, `p${index + 1}`]));
     const legend = names.map((name) => `${short.get(name)}=${name}`).join("; ");
     const rows = raw.lines.map(
         (line) =>
-            `${line.index}|${formatClock(line.fromSec)}|${short.get(line.label)}|mic${line.channel.micShare === null ? "?" : `${Math.round(line.channel.micShare * 100)}%`}|e${line.energyMicShare ?? "?"}|s[${line.speaking.map((name) => short.get(name)).join(",")}]|m[${line.muted.map((name) => short.get(name)).join(",")}]|${[...line.text.replace(/\r?\n/g, " ")].slice(0, 48).join("")}`
+            `${line.index}|${formatClock(line.fromSec)}|${short.get(line.label)}|mic${line.channel.micShare === null ? "?" : `${Math.round(line.channel.micShare * 100)}%`}|e${line.energyMicShare ?? "?"}|s[${line.lastKnownSpeaking ? "?" : ""}${shownIn(
+                line
+            )
+                .map((name) => short.get(name))
+                .join(
+                    ","
+                )}]|m[${line.muted.map((name) => short.get(name)).join(",")}]|${[...line.text.replace(/\r?\n/g, " ")].slice(0, 48).join("")}`
     );
     return [`Legend: ${legend}`, ...(raw.screen ? [screenRecordLine(raw.screen)] : []), ...rows].join("\n");
 }

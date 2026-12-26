@@ -13,6 +13,20 @@ export function isRosterControl(value: string): boolean {
     return /^has control of production tools$/iu.test(name) || TEAMS_BOT.test(name);
 }
 
+/** A room by its word, by its number, or by its floor (`3.NP`). */
+const ROOM_WORDS =
+    /(?<!\p{L})(?:(?:meeting|conference|board|class)\s?room|room\s?\d+|zasedac[ií]\p{L}*|zasedačk\p{L}*|místnost\p{L}*|\d+\.?\s?(?:np|patro|floor))(?!\p{L})/iu;
+
+/**
+ * Whether a roster name reads like the account of a meeting room and not like a person: it names a room or a floor, or
+ * it is an address (a comma and a number outside the brackets, where a company puts a person's team). It is a reason
+ * to ask the owner and nothing more: a person can carry such a name.
+ */
+export function looksLikeRoomAccount(value: string): boolean {
+    const name = value.replace(/\([^)]*\)/gu, " ");
+    return !isRosterControl(value) && !name.includes("@") && (ROOM_WORDS.test(name) || /,.*\d|\d.*,/u.test(name));
+}
+
 const rosterName = z.string().trim().min(1);
 export const roomDeviceSchema = z.object({ account: rosterName, group: rosterName.optional() });
 export type RoomDevice = z.infer<typeof roomDeviceSchema>;
@@ -104,6 +118,20 @@ export function nameKey(name: string): string {
         .filter((token) => token.length > 0)
         .sort()
         .join(" ");
+}
+
+/** What follows a comma in one person's name: a title or a suffix ("Bea Example, Ph.D.", "Bea Example, Jr"). */
+const NAME_ADDITION = /\.|^(?:jr|sr|ii|iii|iv|mba|csc|phd|dis)$/iu;
+
+/**
+ * Two people in one name ("Ann Example,Bea"): a part before or after a comma is the whole name of somebody in `known`,
+ * and another part is no title. "Example, Ann" is one person, also beside a "Bea Example".
+ */
+export function joinsTwoPeople(name: string, known: readonly string[]): boolean {
+    const parts = name.split(",").flatMap((part) => part.trim() || []);
+    const people = parts.filter((part) => !NAME_ADDITION.test(part));
+    const whole = new Set(known.flatMap((other) => (nameKey(other).includes(" ") ? [nameKey(other)] : [])));
+    return people.length > 1 && people.some((part) => whole.has(nameKey(part)));
 }
 
 /** The same person: the same email, or, when either has no email, the same name tokens. */

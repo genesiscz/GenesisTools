@@ -67,9 +67,9 @@ const FULL_SCOPES =
 /**
  * The scopes `login-long` mints a 1-year token for. Claude Code's own `setup-token` asks for `user:inference` alone,
  * and the server refuses a custom `expires_in` for the full login set ("Invalid expiry for scope", 2026-07-24), but
- * it granted a 1-year token for this pair on 2026-11-19. `user:profile` lets Claude Code read the organization
- * policy, which Code Mode needs before it starts; it reaches Claude Code as CLAUDE_CODE_OAUTH_SCOPES
- * (`pinnedLaunchEnv`).
+ * it granted a 1-year token for this pair on 2026-11-19. `user:profile` lets Claude Code read the profile and the
+ * model catalog (its bootstrap call answers 403 without it); it reaches Claude Code as CLAUDE_CODE_OAUTH_SCOPES
+ * (`pinnedLaunchEnv`). Code Mode does not need it (2.1.354).
  */
 export const PROFILE_SCOPE = "user:profile";
 export const LONG_LIVED_SCOPES = `user:inference ${PROFILE_SCOPE}`;
@@ -313,6 +313,8 @@ export async function exchangeOAuthCode(codeInput: string, _verifier?: string) {
 }
 
 const PROFILE_URL = "https://api.anthropic.com/api/oauth/profile";
+/** The usage poll waits for this read, and its daemon task ends after 60 s. */
+const PROFILE_TIMEOUT_MS = 10_000;
 
 export async function fetchOAuthProfile(accessToken: string): Promise<OAuthProfileResponse | undefined> {
     try {
@@ -322,12 +324,17 @@ export async function fetchOAuthProfile(accessToken: string): Promise<OAuthProfi
                 "anthropic-beta": "oauth-2025-04-20",
                 Accept: "application/json",
             },
+            signal: AbortSignal.timeout(PROFILE_TIMEOUT_MS),
         });
+
         if (!res.ok) {
+            logger.debug({ status: res.status }, "[claude] the OAuth profile request was refused");
             return undefined;
         }
+
         return (await res.json()) as OAuthProfileResponse;
-    } catch {
+    } catch (error) {
+        logger.debug({ error }, "[claude] the OAuth profile request failed");
         return undefined;
     }
 }

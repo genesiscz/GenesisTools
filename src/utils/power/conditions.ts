@@ -59,7 +59,8 @@ export const CONDITIONS: { [K in ConditionKey]-?: ConditionDef<ConditionValues[K
                 return null;
             }
 
-            return (value === "battery") === (battery.source === "battery");
+            // A UPS is neither: a rule for wall power must not run while the UPS feeds the Mac.
+            return battery.source === value;
         },
         describe: (value) => (value === "battery" ? "the Mac is on battery" : "the Mac is on AC power"),
     },

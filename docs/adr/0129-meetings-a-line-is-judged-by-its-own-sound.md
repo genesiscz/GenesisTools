@@ -94,3 +94,13 @@ before are not any more, and eleven that were wrong or had no name are right.
   sample of a person as [0125](0125-meetings-witnesses-name-and-teach.md) describes. The blind run has 88
   questions in 48 meetings and had 74, and 9 of the 14 new ones are of this kind. A person is asked about until one answer
   gives a sample.
+
+## A short line that borrows sound says nothing (2026-12-23 22:54)
+
+Decision 2 hears a line under 1.5 seconds together with the sound after it. When another voice speaks in that sound, the
+line's own sound now decides nothing (`RecordingObservations.spokenVoice`): the line keeps the name and the percentage of
+its voice. This takes 2,766 of the 26,995 lines out of decisions 3 to 7.
+
+The blind run was measured again at `af9b59383e`, on the same 48 meetings: 336 right, 27 wrong and 15 without a name, 176
+of 186 guesses of 80 % or more are right, and the Brier score is 0.092. Without this rule, at `08dadb5eab`, it was 337, 26
+and 15. One short line with a name of 74 % has a wrong name of 38 % now. The run asks 85 questions.

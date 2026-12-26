@@ -32,6 +32,7 @@ import {
     type AudioSegment,
     audioCaptureChangeSchema,
     finishAudioHandoffs,
+    isSoundOnTrial,
     salvagedAudioTiming,
 } from "@genesiscz/utils/screen-recorder/audio-session";
 import type { CaptureBlockersStatus, StreamReason } from "@genesiscz/utils/screen-recorder/capture-blockers";
@@ -42,7 +43,7 @@ import { joinWarnings } from "@genesiscz/utils/screen-recorder/live";
 import type { MicrophoneChange, MicrophoneFollow } from "@genesiscz/utils/screen-recorder/microphone";
 import type { FrameRecording, NeverCaptureSetup } from "@genesiscz/utils/screen-recorder/recording";
 import type { PieceTarget } from "@genesiscz/utils/screen-recorder/targets";
-import type { CaptureBlocker, CaptureResult } from "@genesiscz/utils/screen-recorder/types";
+import type { CaptureResult } from "@genesiscz/utils/screen-recorder/types";
 import { z } from "zod";
 import { CallTimeline } from "./call-timeline";
 import { appendFrameIndex, readFrameIndex } from "./frame-index";
@@ -132,14 +133,16 @@ export class MeetingRun {
     private microphoneDropped = false;
     private lastMicrophone?: string;
     private quietNoticePosted: boolean;
-    /** The apps this run quit at its start, started again at its end. */
-    private readonly quitForRecording: CaptureBlocker[] = [];
+    private readonly pauseReminderSec: number;
+    private pauseReminder: ReturnType<typeof setTimeout> | undefined;
 
     constructor(
         options: RunRecorderOptions & {
             deps: RecorderDeps;
             initial: MeetingRecord | undefined;
             stateFile: RecorderStateFile<RecorderState>;
+            /** What a killed recorder quit and never started again. */
+            quitApps?: RecorderState["quitApps"];
         }
     ) {
         const { store, meetingId, capture, deps, initial } = options;
@@ -189,6 +192,7 @@ export class MeetingRun {
             this.microphoneFollow = { mode: audioConfig.follow, callApps: callAppBundleIds() };
         }
         this.quietNoticePosted = Boolean(initial?.recording?.quietSpans?.length);
+        this.pauseReminderSec = options.pauseReminderSec ?? 0;
         const policy = options.display ?? capture.displays;
         if (!options.withoutScreen) {
             mkdirSync(this.framesDir, { recursive: true });
@@ -197,6 +201,7 @@ export class MeetingRun {
             meetingId,
             pid: process.pid,
             startedAt: new Date().toISOString(),
+            startedBy: options.startedBy ?? "person",
             display: policy,
             backend: deps.recorder.id,
             ...(options.withoutScreen
@@ -204,6 +209,7 @@ export class MeetingRun {
                 : {}),
             frames: 0,
             bytes: 0,
+            ...(options.quitApps?.length ? { quitApps: options.quitApps } : {}),
         };
         this.recordingRecord = new RecordingRecord(store, meetingId, initial?.recording?.spans ?? []);
         this.failureNoticeOpen = Boolean(initial?.recording?.failureNotifiedAt);
@@ -335,16 +341,23 @@ export class MeetingRun {
     async prepareNeverCapture(): Promise<void> {
         const settings = this.neverCaptureSettings;
 
+        // Apps of a killed recorder start again now, unless this recording would quit them at once: then at its end.
+        if (this.state.withoutScreen || settings?.action !== "quit") {
+            await this.relaunchQuitApps();
+        }
+
         if (this.state.withoutScreen || !settings) {
             return;
         }
 
         const takesSystemSound = this.deps.recorder.supports.audio && this.audio.sources.includes("system");
+        const owed = this.state.quitApps ?? [];
         const start = await startNeverCapture({
             recorder: this.deps.recorder,
             settings,
             systemSound: takesSystemSound ? this.audioMode : "none",
-            onQuit: (apps) => this.quitForRecording.push(...apps),
+            beforeQuit: (apps) => this.oweApps([...owed, ...apps]),
+            onQuit: (apps) => this.oweApps([...owed, ...apps]),
         });
 
         if (!start) {
@@ -393,15 +406,31 @@ export class MeetingRun {
             : "the continuous sound session is not running, so the sound is recorded inside the screen pieces, which needs the stream";
     }
 
+    /** The state file holds the apps to start again, so a killed recorder leaves the list to whoever comes next. */
+    private oweApps(apps: ReadonlyArray<{ name: string; bundleId?: string; path?: string }>): void {
+        const rows = new Map(
+            apps.map(({ name, bundleId, path }) => [
+                bundleId ?? path ?? name,
+                { name, ...(bundleId ? { bundleId } : {}), ...(path ? { path } : {}) },
+            ])
+        );
+        this.state.quitApps = rows.size > 0 ? [...rows.values()] : undefined;
+        this.saveState();
+    }
+
     /** Starts the apps this run quit again, when the setting says so; an app that does not start is a note. */
     async relaunchQuitApps(): Promise<void> {
-        const apps = this.quitForRecording.splice(0);
+        const apps = this.state.quitApps ?? [];
 
-        if (apps.length === 0 || this.neverCaptureSettings?.relaunch === false) {
+        if (apps.length === 0) {
             return;
         }
 
-        const failures = await relaunchQuitApps({ recorder: this.deps.recorder, apps });
+        const failures =
+            this.neverCaptureSettings?.relaunch === false
+                ? []
+                : await relaunchQuitApps({ recorder: this.deps.recorder, apps });
+        this.oweApps([]);
 
         for (const failure of failures) {
             this.note(failure);
@@ -537,6 +566,27 @@ export class MeetingRun {
         }
     }
 
+    /** Says once per pause that nothing is recorded; the resume or the end of the recording takes it back. */
+    pauseStarts(): void {
+        this.pauseEnds();
+
+        if (this.pauseReminderSec <= 0 || this.state.startedBy === "watcher") {
+            return;
+        }
+
+        this.pauseReminder = setTimeout(() => {
+            void this.deps.notify({
+                title: "The recording is still paused",
+                message: `No sound and no screenshots are recorded. Go on with ${toolCommand("meetings", "record", "resume")}.`,
+                open: this.folder,
+            });
+        }, this.pauseReminderSec * 1000);
+    }
+
+    pauseEnds(): void {
+        clearTimeout(this.pauseReminder);
+    }
+
     /** Keep control and stop times until the sound from this run has been recovered and indexed. */
     noteSoundChange(change: AudioCaptureChange): void {
         this.soundChanges.push(change);
@@ -635,6 +685,11 @@ export class MeetingRun {
             const stat = statSync(path, { throwIfNoEntry: false });
 
             if (!stat?.isFile() || stat.size === 0) {
+                continue;
+            }
+
+            if (isSoundOnTrial(path)) {
+                log.info({ meeting: this.meetingId, path }, "left out a sound try; the screen pieces hold its sound");
                 continue;
             }
 

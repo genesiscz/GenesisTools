@@ -1,6 +1,11 @@
 import { sha256Json } from "@genesiscz/utils/hash";
-import { fusedConfidence, namedByVoice } from "@genesiscz/utils/meetings/range-strength";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { fusedConfidence, namedByVoice, voiceScoreOf } from "@genesiscz/utils/meetings/range-strength";
+import {
+    type MeetingItem,
+    type MeetingRecord,
+    type MicrophoneOwner,
+    microphoneOwner,
+} from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { presentAt } from "@genesiscz/utils/transcribe/evidence";
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
@@ -15,7 +20,6 @@ import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
 import { citesPoint, keyWords, type SummaryPoint } from "@genesiscz/utils/transcribe/summary";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
-import type { MutedCallLines } from "./call-mutes";
 import { microphoneVoiceOf, voiceId } from "./engine/evidence/SharedMicrophone";
 import { typicalOfItsVoice } from "./engine/identity/LineVoice";
 import { actionMentions } from "./engine/review/ActionMentions";
@@ -69,18 +73,21 @@ export interface QuestionContext {
         record: MeetingRecord;
         heard: ReadonlyMap<number, import("./engine/input/RecordingObservations").Hearing>;
     };
-    callMutes?: MutedCallLines;
     speakers?: LineSpeakers;
     /** Canonical candidate names from the meeting roster and people added to this meeting. */
     candidates?: readonly string[];
     /** Who was in the call, the user under their own name (`CallTimeline.named`, as `OpenedMeeting.presence` gives it). */
     presence?: Presence[];
+    /** How a question names the person at the microphone; the user when absent. */
+    owner?: MicrophoneOwner;
     /** The source's transcript, on the source's own labels. */
     transcript: TranscriptEntry[];
     /** The summary's action items and decisions. */
     points: SummaryPoint[];
     /** The voices both witnesses named: a whole voice asks at most one question, and its lines ask none. */
     voiceNames?: VoiceNames;
+    /** The lines on which a person heard several people: no answer about one voice decides them. */
+    severalLines?: ReadonlySet<number>;
 }
 
 const linesCache = new WeakMap<readonly TranscriptEntry[], TranscriptLines>();
@@ -623,6 +630,7 @@ export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionC
         const people = speakerChoices(context.candidates ?? [], undefined, [], context.speakers);
         const isOwner = (name: string) => context.speakers?.isOwner(name) ?? false;
         const { length } = voice.lines;
+        const { who, whose } = context.owner ?? microphoneOwner();
         return {
             kind: "question",
             status: "suggested",
@@ -633,10 +641,10 @@ export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionC
                 ...ranges.map(({ evidence, toSec }) => (typeof evidence?.endSec === "number" ? evidence.endSec : toSec))
             ),
             question: voice.maybeOwner
-                ? `This voice at your microphone does not sound like you, on ${length} lines. Is it you, or who is it?`
+                ? `This voice at ${whose} microphone does not sound like ${who}, on ${length} lines. Is it ${who}, or who is it?`
                 : voice.ownerKnown
-                  ? `Another person speaks at your microphone, on ${length} lines. Who is it?`
-                  : `Several people speak at your microphone. Who is this one, on ${length} lines?`,
+                  ? `Another person speaks at ${whose} microphone, on ${length} lines. Who is it?`
+                  : `Several people speak at ${whose} microphone. Who is this one, on ${length} lines?`,
             // The owner stays a choice: the grouping can hear one person as two voices.
             choices: [...people.filter((name) => !isOwner(name)), ...people.filter(isOwner)],
             decides: ranges.map((range) => range.id),
@@ -705,8 +713,8 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
         // The people the range's typed scores weigh come last, so the first two choices (the signature) stay as before.
         const indices = context.speakers?.linesFor(item).map((line) => line.index) ?? [];
         const allowed = context.speakers?.choices(indices);
-        // Line eligibility already covers attendance and full-line call mutes; these exclusions are the fallback.
-        const excluded = allowed ? [] : [...absent, ...(context.callMutes?.forRange(item) ?? [])];
+        // Line eligibility already covers attendance; the presence window serves a range that covers no line.
+        const excluded = allowed ? [] : absent;
         const choices = speakerChoices(
             [
                 ...(item.speaker ? [item.speaker] : []),
@@ -753,7 +761,7 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
 
     if (item.kind === "term" && item.atSec !== undefined) {
         const occurrences = typeof item.evidence?.occurrences === "number" ? item.evidence.occurrences : 1;
-        const identifier = /\p{Lu}.*\p{Lu}|\d|[_./]/u.test(item.proposed ?? item.heard);
+        const identifier = isCodeName(item.proposed ?? item.heard);
         const atLine = context.transcript.find(
             (entry) => entry.startSec !== undefined && Math.abs(entry.startSec - item.atSec!) < 1
         );
@@ -791,6 +799,11 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
 }
 
 type TermItem = Extract<MeetingItem, { kind: "term" }>;
+
+/** A spelling that reads as a code name or an acronym: two capitals, a digit, or a joint ("JRZ", "data.tile"). */
+export function isCodeName(text: string): boolean {
+    return /\p{Lu}.*\p{Lu}|\d|[_./]/u.test(text);
+}
 
 /** The clip around a term's heard word in the line it addresses; none when the word is not found there. */
 export function termClip(item: TermItem, atSec: number, transcript: readonly TranscriptEntry[] | TranscriptLines) {
@@ -1260,10 +1273,7 @@ export function questionView(
                           ? [
                                 {
                                     nameSource: "voice" as const,
-                                    nameScore:
-                                        typeof item.evidence?.score === "number"
-                                            ? item.evidence.score
-                                            : item.confidence,
+                                    nameScore: voiceScoreOf(item),
                                 },
                             ]
                           : []

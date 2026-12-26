@@ -51,7 +51,7 @@ async function prepared(options: PrepareOptions): Promise<OwnRecordingDone> {
 
     if (wantsOwnWords(store, record, config)) {
         const made = await (options.transcribe ?? transcribeOwnRecording)({ opened, signal, onProgress });
-        return { lines: made.use !== "nothing", notes: [madeNote(made)] };
+        return { lines: made.use !== "nothing", notes: [madeNote(made), ...made.notes] };
     }
 
     if (!sourceRefOf(record)) {
@@ -82,11 +82,13 @@ async function prepared(options: PrepareOptions): Promise<OwnRecordingDone> {
     return { lines: true, notes: [] };
 }
 
-function madeNote({ use, transcript, model }: MadeOwnWords): string {
+function madeNote({ use, transcript, model, unread }: MadeOwnWords): string {
     const count = `${transcript.length} ${transcript.length === 1 ? "line" : "lines"}`;
 
     if (use === "nothing") {
-        return "Nobody speaks in the recording, so the meeting has no transcript.";
+        return unread.length > 0
+            ? "Nobody speaks in the part of the recording that could be read, so the meeting has no transcript."
+            : "Nobody speaks in the recording, so the meeting has no transcript.";
     }
 
     return use === "lines"

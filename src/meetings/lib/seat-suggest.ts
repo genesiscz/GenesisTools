@@ -216,6 +216,13 @@ function remoteSeats(name: string, stays: Stay[] | undefined): RemoteSeat[] {
     return rows;
 }
 
+function callStays(record: MeetingRecord, name: string): RemoteSeat[] {
+    return remoteSeats(
+        name,
+        baselineStays(record, name)?.map(({ stay }) => stay)
+    );
+}
+
 export function suggestSeats(options: {
     record: MeetingRecord;
     devices?: readonly RoomDevice[];
@@ -530,6 +537,51 @@ function oneRowPerStretch(seats: MeetingSeats, personOf: (name: string) => Facts
     };
 }
 
+/** One read can be the flash of an icon; people who really spoke were seen on many. */
+const MIN_SPEAKING_READS = 2;
+/** 24 of 24 such people whom somebody judged by ear were on the call (ADR 0013); a few in the room stay possible. */
+const CALL_SPEAKER_CONFIDENCE = 0.9;
+
+/**
+ * Seats on the call everybody who is still open and whom the call showed as speaking with their own microphone on:
+ * that sound came in through the call. It needs a known recording user, because without one the microphone can be this
+ * person's own. A voice match on the microphone leaves the seat open: the person can sit in the room with a laptop.
+ */
+export function includeCallSpeakers(options: {
+    record: MeetingRecord;
+    suggestion: ReturnType<typeof suggestSeats>;
+    hints: ReadonlyArray<SeatVoiceHint>;
+    samePerson?: SamePerson;
+}): void {
+    const { record, suggestion, samePerson } = options;
+    const same = (a: string, b: string) => nameKey(a) === nameKey(b) || !!samePerson?.(a, b);
+    const recorders = [...record.participants, ...(record.attendance?.people ?? [])].filter(
+        (person) => person.self && !isRosterControl(person.name)
+    );
+    if (!suggestion.people.some(({ name, seat }) => seat === "room" && recorders.some((one) => same(one.name, name)))) {
+        return;
+    }
+
+    const atMicrophone = new Set(options.hints.flatMap((hint) => (hint.mic ? [nameKey(hint.person)] : [])));
+    const reads = (record.evidence?.indicator ?? []).filter((read) => !read.reason && !read.speakingUnknown);
+    for (const person of suggestion.people) {
+        if (person.seat !== "unsure" || person.confidence === 1 || atMicrophone.has(nameKey(person.name))) {
+            continue;
+        }
+
+        const own = (name: string) => same(name, person.name);
+        const spoke = reads.filter((read) => read.speaking.some(own) && !read.muted?.some(own)).length;
+        if (spoke < MIN_SPEAKING_READS) {
+            continue;
+        }
+
+        person.seat = "remote";
+        person.confidence = CALL_SPEAKER_CONFIDENCE;
+        person.reason = `Seen speaking on the call with their own microphone on (${spoke} reads).`;
+        suggestion.seats.remote.push(...callStays(record, person.name));
+    }
+}
+
 /** Add sound only where a saved seat, a hand choice and the decided-line rule left the preview open. */
 export function includeSeatVoiceHints(options: {
     record: MeetingRecord;
@@ -553,12 +605,7 @@ export function includeSeatVoiceHints(options: {
         if (hint.seat === "room") {
             suggestion.seats.room.push(person.name);
         } else if (hint.seat === "remote") {
-            suggestion.seats.remote.push(
-                ...remoteSeats(
-                    person.name,
-                    baselineStays(record, person.name)?.map(({ stay }) => stay)
-                )
-            );
+            suggestion.seats.remote.push(...callStays(record, person.name));
         }
     }
 }

@@ -72,6 +72,7 @@
             "meeting.timeline",
             "meeting.waveform",
             "meetings.overview",
+            "questions.queue",
             "sourceAudio.plan",
             "sourceAudio.apply",
             "config.read",
@@ -154,7 +155,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "ff55afb7c3f6"
+          "version": "cf60ae503ca8"
         }
       }
     },
@@ -828,7 +829,7 @@
           ],
           "wordTimings": {
             "state": "missing",
-            "revision": "0000000000000000000000000000000000000000000000000000000000000014",
+            "revision": "0000000000000000000000000000000000000000000000000000000000000015",
             "windows": [],
             "sources": []
           }
@@ -888,7 +889,7 @@
           ],
           "wordTimings": {
             "state": "missing",
-            "revision": "0000000000000000000000000000000000000000000000000000000000000014",
+            "revision": "0000000000000000000000000000000000000000000000000000000000000015",
             "windows": [],
             "sources": []
           },
@@ -1117,7 +1118,7 @@
           ],
           "wordTimings": {
             "state": "missing",
-            "revision": "0000000000000000000000000000000000000000000000000000000000000014",
+            "revision": "0000000000000000000000000000000000000000000000000000000000000015",
             "windows": [],
             "sources": []
           }
@@ -1143,7 +1144,7 @@
         "id": 22,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
-          "cacheRevision": "0000000000000000000000000000000000000000000000000000000000000015",
+          "cacheRevision": "0000000000000000000000000000000000000000000000000000000000000016",
           "reused": false,
           "window": {
             "fromSec": 0,
@@ -1159,7 +1160,7 @@
             "boundaryLinesSkipped": 1
           },
           "provenance": {
-            "id": "0000000000000000000000000000000000000000000000000000000000000016",
+            "id": "0000000000000000000000000000000000000000000000000000000000000017",
             "kind": "asr",
             "modelId": "fixture/words",
             "language": "auto",
@@ -1167,8 +1168,8 @@
               "id": "transformers-js",
               "version": "4.2.0"
             },
-            "modelFingerprint": "0000000000000000000000000000000000000000000000000000000000000017",
-            "audioFingerprint": "0000000000000000000000000000000000000000000000000000000000000018",
+            "modelFingerprint": "0000000000000000000000000000000000000000000000000000000000000018",
+            "audioFingerprint": "0000000000000000000000000000000000000000000000000000000000000019",
             "generatedAt": "2026-11-03T10:00:00.000Z",
             "policy": "exact-word-v1",
             "pcmSha256": "fixture-pcm"
@@ -1554,6 +1555,7 @@
             "meeting.timeline",
             "meeting.waveform",
             "meetings.overview",
+            "questions.queue",
             "sourceAudio.plan",
             "sourceAudio.apply",
             "config.read",
@@ -1636,7 +1638,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "ff55afb7c3f6"
+          "version": "cf60ae503ca8"
         }
       }
     },
@@ -2920,7 +2922,7 @@
           },
           "delaySec": 2,
           "repeatGapSec": 1,
-          "path": "<home>/meetings-cache/moments/2026-11-03-1000-design-review/00-09-fixture15.wav"
+          "path": "<home>/meetings-cache/moments/2026-11-03-1000-design-review/00-09-fixture16.wav"
         }
       }
     },
@@ -3199,7 +3201,7 @@
         "jsonrpc": "2.0",
         "id": 48,
         "result": {
-          "path": "<home>/meetings-cache/tones/tone-fixture16.wav",
+          "path": "<home>/meetings-cache/tones/tone-fixture17.wav",
           "sound": {
             "hz": 880,
             "sec": 0.15,
@@ -3226,7 +3228,7 @@
         "jsonrpc": "2.0",
         "id": 49,
         "result": {
-          "path": "<home>/meetings-cache/tones/tone-fixture17.wav",
+          "path": "<home>/meetings-cache/tones/tone-fixture18.wav",
           "sound": {
             "hz": 2000,
             "sec": 0.03,
@@ -5529,7 +5531,7 @@
             }
           ],
           "defaults": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           }
         }
@@ -5593,7 +5595,7 @@
             }
           ],
           "defaults": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           }
         }
@@ -5659,7 +5661,7 @@
             }
           ],
           "defaults": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           }
         }
@@ -5724,7 +5726,7 @@
             }
           ],
           "defaults": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           }
         }
@@ -5749,7 +5751,7 @@
         "result": {
           "project": "Atlas",
           "commands": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           },
           "choices": [
@@ -5775,7 +5777,7 @@
             }
           ],
           "defaults": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           }
         }
@@ -6398,7 +6400,7 @@
             "meeting": "2026-11-03-1000-design-review",
             "madeAt": "2026-11-03T15:00:00.000Z",
             "transcript": {
-              "revision": "0000000000000000000000000000000000000000000000000000000000000019",
+              "revision": "000000000000000000000000000000000000000000000000000000000000001a",
               "lines": 2
             },
             "call": "20261103T150000-a1b2c3",
@@ -6636,6 +6638,7 @@
           "model": "onnx-community/whisper-large-v3-turbo",
           "remote": false,
           "language": "cs",
+          "languageFromSound": true,
           "seconds": 0,
           "speechMeasured": false,
           "usd": 0,
@@ -7210,7 +7213,7 @@
           "unassigned": [
             "2026-11-03-1000-design-review"
           ],
-          "backup": "<home>/backups/meetings/2026-11-03-1000-project-Harbor-19.json"
+          "backup": "<home>/backups/meetings/2026-11-03-1000-project-Harbor-20.json"
         }
       }
     },
@@ -7515,6 +7518,7 @@
             "meeting.timeline",
             "meeting.waveform",
             "meetings.overview",
+            "questions.queue",
             "sourceAudio.plan",
             "sourceAudio.apply",
             "config.read",
@@ -7597,7 +7601,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "ff55afb7c3f6"
+          "version": "cf60ae503ca8"
         }
       }
     },
@@ -7714,7 +7718,7 @@
           "entry": {
             "id": "c1",
             "kind": "file",
-            "ref": "<meetings>/2026-11-03-1000-design-review/clips/00-02-00-04-fixture18.wav",
+            "ref": "<meetings>/2026-11-03-1000-design-review/clips/00-02-00-04-fixture19.wav",
             "title": "Clip 00:02–00:04",
             "note": "Saved words",
             "addedAt": "2026-11-03T10:00:00.000Z",
@@ -7736,7 +7740,7 @@
             "spotSec": 2,
             "delaySec": 2,
             "repeatGapSec": 1,
-            "path": "<meetings>/2026-11-03-1000-design-review/clips/00-02-00-04-fixture18.wav"
+            "path": "<meetings>/2026-11-03-1000-design-review/clips/00-02-00-04-fixture19.wav"
           },
           "created": true
         }
@@ -7995,7 +7999,7 @@
             {
               "id": "c1",
               "kind": "file",
-              "ref": "<meetings>/2026-11-03-1000-design-review/clips/00-02-00-04-fixture18.wav",
+              "ref": "<meetings>/2026-11-03-1000-design-review/clips/00-02-00-04-fixture19.wav",
               "title": "Clip 00:02–00:04",
               "note": "Saved words",
               "addedAt": "2026-11-03T10:00:00.000Z",
@@ -8108,7 +8112,7 @@
             {
               "at": "2026-11-03T10:00:00.000Z",
               "command": "clip save",
-              "change": "00-02-00-04-fixture18.wav"
+              "change": "00-02-00-04-fixture19.wav"
             },
             {
               "at": "2026-11-03T10:00:00.000Z",
@@ -8176,7 +8180,7 @@
             {
               "id": "c1",
               "kind": "file",
-              "ref": "<meetings>/2026-11-03-1000-design-review/clips/00-02-00-04-fixture18.wav",
+              "ref": "<meetings>/2026-11-03-1000-design-review/clips/00-02-00-04-fixture19.wav",
               "title": "Clip 00:02–00:04",
               "note": "Saved words",
               "addedAt": "2026-11-03T10:00:00.000Z",
@@ -8273,7 +8277,7 @@
             {
               "at": "2026-11-03T10:00:00.000Z",
               "command": "clip save",
-              "change": "00-02-00-04-fixture18.wav"
+              "change": "00-02-00-04-fixture19.wav"
             },
             {
               "at": "2026-11-03T10:00:00.000Z",
@@ -8298,7 +8302,7 @@
         "id": 135,
         "method": "projects.restore",
         "params": {
-          "backup": "<home>/backups/meetings/2026-11-03-1000-project-Harbor-19.json"
+          "backup": "<home>/backups/meetings/2026-11-03-1000-project-Harbor-20.json"
         }
       },
       "reply": {
@@ -9960,6 +9964,657 @@
           "message": "Stale or unknown correction. Compare this meeting again.",
           "data": {
             "code": "failed"
+          },
+          "stack": "<stack>",
+          "issue": {
+            "tool": "meetings"
+          }
+        }
+      }
+    },
+    {
+      "method": "acoustic.collect",
+      "direction": "client→service",
+      "note": "Both channels are calibrated, and the echo of the call is known.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 174,
+        "method": "acoustic.collect",
+        "params": {
+          "meeting": "2026-11-03-1600-two-sides"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 174,
+        "result": {
+          "blocks": 200,
+          "layout": "left-mic"
+        }
+      }
+    },
+    {
+      "method": "acoustic.inspect",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 175,
+        "method": "acoustic.inspect",
+        "params": {
+          "meeting": "2026-11-03-1600-two-sides",
+          "fromSec": 0,
+          "toSec": 4
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 175,
+        "result": {
+          "quality": "linear-estimate",
+          "reason": "Linear projection residual, speech quality unverified",
+          "layout": "left-mic",
+          "metric": {
+            "correlation": 0,
+            "echoOfCall": 0,
+            "lagMs": 0,
+            "gain": 0,
+            "rawMicRms": 0.2,
+            "cleanMicRms": 0.2,
+            "callRms": 0.01,
+            "rawMicShare": 0.9523809523809523,
+            "cleanMicShare": 0.9523809523809523,
+            "quality": "linear-estimate"
+          }
+        }
+      }
+    },
+    {
+      "method": "acoustic.clip",
+      "direction": "client→service",
+      "note": "Three tracks, cut beside the evidence.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 176,
+        "method": "acoustic.clip",
+        "params": {
+          "meeting": "2026-11-03-1600-two-sides",
+          "fromSec": 0,
+          "toSec": 1
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 176,
+        "result": {
+          "tracks": {
+            "rawMic": "<meetings>/2026-11-03-1600-two-sides/evidence/acoustic-clips/0-1-fixture27-raw-mic.wav",
+            "isolatedCall": "<meetings>/2026-11-03-1600-two-sides/evidence/acoustic-clips/0-1-fixture27-call.wav",
+            "cleanMic": "<meetings>/2026-11-03-1600-two-sides/evidence/acoustic-clips/0-1-fixture27-clean-estimate.wav"
+          },
+          "metric": {
+            "correlation": -0.008,
+            "echoOfCall": 0.000064,
+            "lagMs": -244,
+            "gain": -0.008,
+            "rawMicRms": 0.25,
+            "callRms": 0.25,
+            "cleanMicRms": 0.2499919998719959,
+            "quality": "linear-estimate",
+            "rawMicShare": 0.5,
+            "cleanMicShare": 0.4999919997439897
+          },
+          "quality": "linear-estimate"
+        }
+      }
+    },
+    {
+      "method": "voice.enroll",
+      "direction": "client→service",
+      "note": "The saved voice matches itself.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 177,
+        "method": "voice.enroll",
+        "params": {
+          "meeting": "2026-11-03-1600-two-sides",
+          "fromSec": 100,
+          "toSec": 103,
+          "channel": 1,
+          "person": "Sky Example",
+          "confirmed": true
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 177,
+        "result": {
+          "model": "fixture-voice",
+          "candidates": [
+            {
+              "person": "Sky Example",
+              "score": 1
+            }
+          ],
+          "person": "Sky Example",
+          "quality": "matched",
+          "reason": "cosine threshold and runner-up margin met; score is not a probability"
+        }
+      }
+    },
+    {
+      "method": "voice.score",
+      "direction": "client→service",
+      "note": "The other side is nobody saved.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 178,
+        "method": "voice.score",
+        "params": {
+          "meeting": "2026-11-03-1600-two-sides",
+          "fromSec": 0,
+          "toSec": 3,
+          "channel": 0
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 178,
+        "result": {
+          "model": "fixture-voice",
+          "candidates": [
+            {
+              "person": "Sky Example",
+              "score": 0
+            }
+          ],
+          "quality": "unknown",
+          "reason": "missing, incompatible, weak or ambiguous enrolment"
+        }
+      }
+    },
+    {
+      "method": "voice.collect",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 179,
+        "method": "voice.collect",
+        "params": {
+          "meeting": "2026-11-03-1600-two-sides"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 179,
+        "result": {
+          "lines": 1,
+          "matched": 0
+        }
+      }
+    },
+    {
+      "method": "decision.apply",
+      "direction": "client→service",
+      "note": "One word of nobody known stays a comment, and `check` asks back who it is.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "decision.apply",
+        "params": {
+          "meeting": "2026-11-03-1600-two-sides",
+          "action": {
+            "kind": "answer",
+            "question": "i2",
+            "answer": "Zita"
+          }
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "result": {
+          "entry": {
+            "token": "00000000-0000-4000-8000-000000000015",
+            "at": "2026-11-03T10:00:00.000Z",
+            "meeting": "2026-11-03-1600-two-sides",
+            "actor": {
+              "kind": "agent",
+              "harness": "claude-code",
+              "session": "00000000-0000-4000-8000-000000000005"
+            },
+            "action": {
+              "kind": "answer",
+              "question": "i2",
+              "answer": "Zita"
+            },
+            "question": "i2",
+            "decided": [],
+            "settled": [],
+            "skipped": [],
+            "changes": [
+              {
+                "id": "i2",
+                "before": {
+                  "kind": "question",
+                  "about": "speaker",
+                  "fromSec": 100,
+                  "toSec": 100,
+                  "question": "Who speaks?",
+                  "choices": [
+                    "Dana Example"
+                  ],
+                  "decides": [
+                    "i1"
+                  ],
+                  "id": "i2",
+                  "status": "suggested",
+                  "rules": [],
+                  "suggestedAt": "2026-11-03T10:00:00.000Z"
+                },
+                "after": {
+                  "kind": "question",
+                  "about": "speaker",
+                  "fromSec": 100,
+                  "toSec": 100,
+                  "question": "Who speaks?",
+                  "choices": [
+                    "Dana Example"
+                  ],
+                  "decides": [
+                    "i1"
+                  ],
+                  "id": "i2",
+                  "status": "suggested",
+                  "rules": [],
+                  "suggestedAt": "2026-11-03T10:00:00.000Z",
+                  "comment": "Zita"
+                }
+              }
+            ],
+            "labels": [],
+            "corrections": []
+          },
+          "skipped": [],
+          "check": {
+            "kind": "new-person",
+            "message": "Add Zita as a new person? Nobody in this meeting has that name.",
+            "choices": [
+              {
+                "label": "Add Zita as a new person",
+                "action": {
+                  "kind": "answer",
+                  "question": "i2",
+                  "answer": "Zita",
+                  "newPerson": true,
+                  "replaces": "00000000-0000-4000-8000-000000000015"
+                }
+              },
+              {
+                "label": "Keep it as a comment"
+              }
+            ]
+          },
+          "rows": {
+            "meeting": "2026-11-03-1600-two-sides",
+            "changes": [
+              {
+                "id": "i2",
+                "before": {
+                  "id": "i2",
+                  "label": "Q1",
+                  "kind": "question",
+                  "kindWord": "Question",
+                  "status": "suggested",
+                  "rules": [],
+                  "what": "01:40–01:40 Who speaks? (Dana Example)",
+                  "parts": [
+                    {
+                      "kind": "who",
+                      "text": "Speaker 2"
+                    },
+                    {
+                      "kind": "said",
+                      "text": "The button moved to the right."
+                    },
+                    {
+                      "kind": "when",
+                      "from": {
+                        "sec": 100,
+                        "text": "01:40"
+                      },
+                      "target": {
+                        "kind": "item",
+                        "id": "i2"
+                      }
+                    },
+                    {
+                      "kind": "asks",
+                      "pieces": [
+                        {
+                          "text": "Who speaks?"
+                        }
+                      ]
+                    },
+                    {
+                      "kind": "settles",
+                      "text": "It settles 1 item",
+                      "items": [
+                        "i1"
+                      ]
+                    }
+                  ],
+                  "choices": [
+                    {
+                      "value": "Dana Example",
+                      "label": "Dana Example",
+                      "role": "candidate",
+                      "action": {
+                        "kind": "answer",
+                        "answer": "Dana Example"
+                      }
+                    },
+                    {
+                      "value": "none of these",
+                      "label": "None of these",
+                      "role": "none",
+                      "action": {
+                        "kind": "answer",
+                        "answer": "none of these"
+                      }
+                    },
+                    {
+                      "value": "split",
+                      "label": "Several voices",
+                      "role": "split",
+                      "action": {
+                        "kind": "split"
+                      }
+                    },
+                    {
+                      "value": "skip",
+                      "label": "Skip",
+                      "role": "skip",
+                      "action": {
+                        "kind": "skip"
+                      }
+                    }
+                  ],
+                  "edit": "answer",
+                  "needs": "listen",
+                  "sources": [
+                    {
+                      "kind": "line",
+                      "at": {
+                        "sec": 100,
+                        "text": "01:40"
+                      },
+                      "text": "The button moved to the right."
+                    }
+                  ],
+                  "target": {
+                    "kind": "item",
+                    "id": "i2"
+                  }
+                },
+                "after": {
+                  "id": "i2",
+                  "label": "Q1",
+                  "kind": "question",
+                  "kindWord": "Question",
+                  "status": "suggested",
+                  "rules": [],
+                  "comment": "Zita",
+                  "what": "01:40–01:40 Who speaks? (Dana Example)",
+                  "parts": [
+                    {
+                      "kind": "who",
+                      "text": "Speaker 2"
+                    },
+                    {
+                      "kind": "said",
+                      "text": "The button moved to the right."
+                    },
+                    {
+                      "kind": "when",
+                      "from": {
+                        "sec": 100,
+                        "text": "01:40"
+                      },
+                      "target": {
+                        "kind": "item",
+                        "id": "i2"
+                      }
+                    },
+                    {
+                      "kind": "asks",
+                      "pieces": [
+                        {
+                          "text": "Who speaks?"
+                        }
+                      ]
+                    },
+                    {
+                      "kind": "settles",
+                      "text": "It settles 1 item",
+                      "items": [
+                        "i1"
+                      ]
+                    }
+                  ],
+                  "choices": [
+                    {
+                      "value": "Dana Example",
+                      "label": "Dana Example",
+                      "role": "candidate",
+                      "action": {
+                        "kind": "answer",
+                        "answer": "Dana Example"
+                      }
+                    },
+                    {
+                      "value": "none of these",
+                      "label": "None of these",
+                      "role": "none",
+                      "action": {
+                        "kind": "answer",
+                        "answer": "none of these"
+                      }
+                    },
+                    {
+                      "value": "split",
+                      "label": "Several voices",
+                      "role": "split",
+                      "action": {
+                        "kind": "split"
+                      }
+                    },
+                    {
+                      "value": "skip",
+                      "label": "Skip",
+                      "role": "skip",
+                      "action": {
+                        "kind": "skip"
+                      }
+                    }
+                  ],
+                  "edit": "answer",
+                  "needs": "listen",
+                  "sources": [
+                    {
+                      "kind": "line",
+                      "at": {
+                        "sec": 100,
+                        "text": "01:40"
+                      },
+                      "text": "The button moved to the right."
+                    }
+                  ],
+                  "target": {
+                    "kind": "item",
+                    "id": "i2"
+                  }
+                }
+              }
+            ],
+            "order": [
+              "i2",
+              "i1"
+            ],
+            "hidden": {
+              "before": {
+                "lowPriority": 0,
+                "minPriority": 0.5
+              },
+              "after": {
+                "lowPriority": 0,
+                "minPriority": 0.5
+              }
+            },
+            "fields": {
+              "before": {
+                "title": "Two sides",
+                "labels": [],
+                "speakerLabels": {}
+              },
+              "after": {
+                "title": "Two sides",
+                "labels": [],
+                "speakerLabels": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "questions.queue",
+      "direction": "client→service",
+      "note": "The question whose answer names the most lines first; total counts all.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 180,
+        "method": "questions.queue",
+        "params": {
+          "limit": 1
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 180,
+        "result": {
+          "schema": 1,
+          "total": {
+            "questions": 3,
+            "settles": 5,
+            "meetings": 3
+          },
+          "questions": [
+            {
+              "key": "2026-11-05-1000-planning/i4",
+              "meeting": "2026-11-05-1000-planning",
+              "title": "Planning",
+              "start": "2026-11-05T09:00:00.000Z",
+              "question": "i4",
+              "label": "Q1",
+              "text": "Who is Speaker 2?",
+              "choices": [
+                "Alex Example",
+                "Dana Example"
+              ],
+              "suggested": "Alex Example",
+              "confidence": 0.4,
+              "fromSec": 60,
+              "toSec": 68,
+              "settles": 3,
+              "meetings": [
+                {
+                  "meeting": "2026-11-05-1000-planning",
+                  "title": "Planning",
+                  "start": "2026-11-05T09:00:00.000Z",
+                  "items": 3
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "questions.queue",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 181,
+        "method": "questions.queue",
+        "params": {
+          "project": "Atlas",
+          "limit": 500
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 181,
+        "result": {
+          "schema": 1,
+          "project": "Atlas",
+          "total": {
+            "questions": 1,
+            "settles": 1,
+            "meetings": 1
+          },
+          "questions": [
+            {
+              "key": "2026-11-04-1000-budget/i2",
+              "meeting": "2026-11-04-1000-budget",
+              "title": "Budget",
+              "start": "2026-11-04T09:00:00.000Z",
+              "project": "Atlas",
+              "question": "i2",
+              "label": "Q1",
+              "text": "Who is Speaker 2?",
+              "choices": [
+                "Alex Example",
+                "Dana Example"
+              ],
+              "suggested": "Alex Example",
+              "confidence": 0.4,
+              "fromSec": 60,
+              "toSec": 68,
+              "settles": 1,
+              "meetings": [
+                {
+                  "meeting": "2026-11-04-1000-budget",
+                  "title": "Budget",
+                  "start": "2026-11-04T09:00:00.000Z",
+                  "project": "Atlas",
+                  "items": 1
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "questions.queue",
+      "direction": "client→service",
+      "note": "No meeting has the project: a state, so the window shows no question.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 182,
+        "method": "questions.queue",
+        "params": {
+          "project": "Harbour"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 182,
+        "error": {
+          "code": 1100,
+          "message": "No meeting has the project \"Harbour\". Projects with meetings: Atlas.",
+          "data": {
+            "code": "no-project-meetings"
           },
           "stack": "<stack>",
           "issue": {

@@ -62,7 +62,7 @@ export function tokenizeBareTimes(text: string, fallback: string, markers: Reado
     const byMarker = [...markers.entries()].filter(([marker]) => marker !== "");
     const prefix =
         byMarker.length > 0 ? `(${byMarker.map(([marker]) => escapeRegExp(`${marker} `)).join("|")})?` : "()?";
-    const re = new RegExp(`${prefix}(?<![\\w:.])(\\d{1,2}:\\d{2}(?::\\d{2})?)(?![\\w:])`, "g");
+    const re = new RegExp(`${prefix}(?<![\\w:.])(\\d{1,2}:\\d{2}(?::\\d{2})?)(?![\\w:]|\\.\\d)`, "g");
     const tokenOf = new Map(byMarker.map(([marker, token]) => [`${marker} `, token]));
 
     return text

@@ -52,6 +52,7 @@ const TREES: LazyRegistrar[] = [
     { names: ["frames"], load: async () => (await import("./commands/frames")).registerFramesCommand },
     { names: ["play"], load: async () => (await import("./commands/play")).registerPlayCommand },
     { names: ["comments"], load: async () => (await import("./commands/comments")).registerCommentsCommand },
+    { names: ["queue"], load: async () => (await import("./commands/queue")).registerQueueCommand },
     { names: ["listen"], load: async () => (await import("./commands/listen")).registerListenCommand },
     { names: ["watch", "autostart"], load: async () => (await import("./commands/watch")).registerWatchCommands },
     { names: ["projects"], load: async () => (await import("./commands/projects")).registerProjectsCommand },

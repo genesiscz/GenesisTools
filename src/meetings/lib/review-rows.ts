@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { logger } from "@genesiscz/utils/logger";
 import { onePerPerson } from "@genesiscz/utils/meetings/meeting-names";
 import { type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MeetingRecord, microphoneOwner } from "@genesiscz/utils/meetings/record";
 import { MeetingRule, meetingRuleNames } from "@genesiscz/utils/meetings/rules";
 import { predictionScope, readVoiceLibrary, type VoiceScope, voicesIn } from "@genesiscz/utils/meetings/voice-library";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
@@ -10,13 +10,14 @@ import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
+import { engineSuggestion, termValue } from "./answer-checks";
 import { actorText } from "./decision-journal";
 import { guardedSpeakerReview, speakerReviewCandidate } from "./engine/evidence/attribution";
 import { contradictionOf } from "./engine/review/contradiction";
 import { voiceFindingOf } from "./engine/words/finding";
 import { factSentences, namedByFacts } from "./engine/words/why";
 import { itemWhat } from "./item-text";
-import { personPresent } from "./listen-answers";
+import { presentInQuestion } from "./listen-answers";
 import { momentsInText } from "./moment-schema";
 import { answeredLines, DEFAULT_LONGEST_CLIP_SEC } from "./played-part";
 import {
@@ -287,11 +288,6 @@ export function shownConfidence(item: MeetingItem): number | undefined {
         : item.confidence;
 }
 
-/** The proposed answer of a term: its spelling, else the document line it reads aloud, else what it means. */
-function termValue(item: TermItem): string | undefined {
-    return item.proposed ?? item.quote?.text ?? item.meaning;
-}
-
 /** The best candidate of a term that is neither its suggestion nor its heard words (GLOSSARY.md "presumed"). */
 function presumedOf(term: TermItem, suggested: string | undefined) {
     const taken = new Set([suggested?.toLowerCase(), term.heard.toLowerCase()]);
@@ -410,14 +406,7 @@ function questionChoices(record: MeetingRecord, question: QuestionItem): RowChoi
     const range = decided.find(
         (item): item is Extract<MeetingItem, { kind: "speaker-range" }> => item.kind === "speaker-range"
     );
-    const suggested =
-        question.about === "speaker"
-            ? range && !guardedSpeakerReview(range)
-                ? range.speaker
-                : undefined
-            : term
-              ? termValue(term)
-              : undefined;
+    const suggested = engineSuggestion(record, question);
     const scores = term ? candidateScores(term) : [];
     const speakerScores =
         question.about === "speaker"
@@ -692,7 +681,10 @@ function partsOf(
     const facts = (finding?.facts ?? []).map((fact) => ({ ...fact, person: name(fact.person) }));
 
     if (facts.length > 0) {
-        parts.push({ kind: "reason", pieces: [{ text: factSentences(facts).join(" ") }] });
+        parts.push({
+            kind: "reason",
+            pieces: [{ text: factSentences(facts, { owner: microphoneOwner(record) }).join(" ") }],
+        });
     }
 
     const elsewhere =
@@ -997,7 +989,8 @@ export function reviewRow(
     const voice = guardedSpeakerReview(item)
         ? undefined
         : voiceOf(item, context.voices ?? voiceSamplesOfRecord(record));
-    const speakerChoice = item.kind === "speaker-range" || (item.kind === "question" && item.about === "speaker");
+    const present = item.kind === "question" && item.about === "speaker" ? presentInQuestion(record, item) : undefined;
+    const speakerChoice = item.kind === "speaker-range" || present !== undefined;
     return {
         id: item.id,
         label: item.kind === "question" ? questionLabel(record, item.id) : item.id,
@@ -1021,9 +1014,7 @@ export function reviewRow(
                         speakerChoice &&
                         context.deviceAccounts?.has(rosterAccountKey(choice.value))
                     ) &&
-                    (item.kind !== "question" ||
-                        item.about !== "speaker" ||
-                        personPresent(record, choice.value, item.fromSec))
+                    (present === undefined || present(choice.value))
             ),
             speakerChoice ? context.name : undefined
         ),

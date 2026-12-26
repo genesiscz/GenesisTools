@@ -36,6 +36,7 @@ import type { SuggestInputs } from "../../suggest";
 import type { DetectedRoute } from "../diarization/DetectedRoute";
 import { detectLimitMs } from "../diarization/Diarizer";
 import { KeptDetections, NOT_HEARD } from "../diarization/KeptDetections";
+import { MAX_RECORDING_SEC } from "../diarization/native-protocol";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
 import { type HeardVoiceTurn, sortVoices, voicePartsRule } from "../diarization/VoiceParts";
 import type { VoiceWindowEncoder } from "../embedding/encode";
@@ -45,7 +46,6 @@ import { lineVoiceLimits, voiceByOwnSound } from "../identity/LineVoice";
 import { type LentVoice, lendsItsName, type MainVoice } from "../identity/MainVoice";
 import { earNamedVoices, offersAnotherVoice, oppositeOfSample, sampleProof } from "../learning/heard-voice";
 import type { MeetingEngine } from "../MeetingEngine";
-import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
 import { channelForSeat } from "../signal/channel";
 import { type PieceClockInput, sourceClock, transcriptToSamples } from "../signal/clock";
 import { acousticDigest, type PhysicalAddress, VerifiedPcm } from "../signal/VerifiedPcm";
@@ -97,6 +97,8 @@ export interface UnheardSound {
     /** Without a side: both. */
     side?: Seat;
     reason: string;
+    /** Only the sound from this second of the transcript on; the rest was heard. */
+    fromSec?: number;
 }
 
 /** Machine-only measurements. No paths, transcript text, voices or sample vectors in the report. */
@@ -151,11 +153,13 @@ const NOT_COMPARED: Readonly<Record<string, string>> = Object.freeze({
     "independent clock measurements required": "the clock of the sound was not measured",
     "missing local speech models": "the local speech models are not installed",
     "unknown physical channel layout": "it is not known which channel is the microphone",
-    "unsupported recording format or duration": "the format or the length of the recording is not supported",
+    "unsupported recording format": "the format of the recording is not supported",
     "no installed identity encoder": "the local voice model is not installed",
     "mic detector returned deadline": "the microphone's sound took too long",
     "call detector returned deadline": "the call's sound took too long",
 });
+
+const ONLY_FIRST_HOURS = `the engine hears the first ${MAX_RECORDING_SEC / 3600} hours of a recording, and this one is longer`;
 
 const NOT_COMPARED_TEXT = "The voices in the recording were not compared: ";
 
@@ -204,7 +208,7 @@ export async function decodeTrack({
     const zeroSec = piece.offsetMs / 1000;
     const track = seat === "mic" ? "source-mic" : "source-call";
     const samples = await scope.measureAsync("decode.recording", () =>
-        toFloat32AudioTrack(piece.path, { channel, maxSec: MAX_RECORDING_SEC, signal })
+        toFloat32AudioTrack(piece.path, { channel, maxSec: MAX_RECORDING_SEC, longer: "cut", signal })
     );
     let clamped = 0;
     const sampleCount = samples.length;
@@ -393,10 +397,9 @@ export class RecordingInputs {
         const lineKeys = voiceLineKeys(inputs.meeting);
         const measured = new Map(inputs.measuredLines.map((row) => [row.index, row]));
         const pieces = audio.pieces ?? [{ ...audio, offsetMs: 0, layout }];
-        let seconds = 0;
         for (const [index, piece] of pieces.entries()) {
             signal?.throwIfAborted();
-            const until = (pieces[index + 1]?.offsetMs ?? Infinity) / 1000;
+            let until = (pieces[index + 1]?.offsetMs ?? Infinity) / 1000;
             let pieceLayout = piece.layout;
             let pieceVerified = audio.pieces ? true : verified;
             if ((!pieceLayout || pieceLayout === "unknown") && audio.pieces) {
@@ -412,15 +415,25 @@ export class RecordingInputs {
                 );
                 continue;
             }
-            const bound = { ...piece, until, verified: pieceVerified };
             let stage = "probe";
             try {
                 const probe = await probeAudio(piece.path, { signal });
-                seconds += probe.durationSec;
-                if (probe.channels !== 2 || probe.tracks !== 1 || !probe.durationSec || seconds > MAX_RECORDING_SEC) {
-                    this.lose({ reason: "unsupported recording format or duration" });
+                if (probe.channels !== 2 || probe.tracks !== 1 || !probe.durationSec) {
+                    this.lose({ reason: "unsupported recording format" });
                     continue;
                 }
+
+                if (probe.durationSec > MAX_RECORDING_SEC) {
+                    const heardUntil = piece.offsetMs / 1000 + MAX_RECORDING_SEC;
+                    this.countLine(
+                        "after-the-limit",
+                        inputs.measuredLines.filter((l) => l.endSec > heardUntil && l.endSec <= until).length
+                    );
+                    until = Math.min(until, heardUntil);
+                    this.lose({ reason: ONLY_FIRST_HOURS, fromSec: heardUntil });
+                }
+
+                const bound = { ...piece, until, verified: pieceVerified };
                 stage = "hash";
                 if ((await sha256FileAsync(piece.path, { signal })) !== piece.sha256) {
                     throw new Error("Unverified recording");

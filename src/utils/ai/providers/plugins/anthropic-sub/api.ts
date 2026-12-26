@@ -21,7 +21,9 @@ import { fableReadingDue, fetchUsageFromHeaders, isHeaderReading, mergeHeaderRea
 import {
     billingAnchor,
     isAnchorDue,
+    isLongLivedProfileDue,
     planAllowsClaudeCode,
+    refreshProfileWithLongLivedToken,
     refreshSubscriptionProfile,
     revalidateStalePlan,
 } from "./subscription";
@@ -428,6 +430,10 @@ export async function pollAccount(args: PollAccountArgs): Promise<AccountUsage> 
     // without them means the account has no 5-hour limit (`five_hour: null`, `fiveHourState`).
     const longLived = await headerReadingToken(account, probe);
     const viaHeaders = async (why: string, extra: { oauthFailure?: string } = {}): Promise<AccountUsage> => {
+        if (longLived && isLongLivedProfileDue(account, now)) {
+            await refreshProfileWithLongLivedToken(account, longLived, now);
+        }
+
         const readAt = args.previousFetchedAt;
         const reused =
             isHeaderReading(args.previousUsage) && readAt !== undefined && now - readAt < HEADER_READING_INTERVAL_MS

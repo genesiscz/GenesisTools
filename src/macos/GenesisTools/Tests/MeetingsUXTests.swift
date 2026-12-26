@@ -66,7 +66,7 @@ final class MeetingsUXTests: XCTestCase {
         XCTAssertNil(try old.meetings.required(0).sourceAudio)
         var document = try XCTUnwrap(JSONSerialization.jsonObject(with: Self.overviewJSON()) as? [String: Any])
         var rows = try XCTUnwrap(document["meetings"] as? [[String: Any]])
-        rows[0]["sourceAudio"] = ["sources": ["wisprflow"], "bytes": 42]
+        try rows.change(0) { $0["sourceAudio"] = ["sources": ["wisprflow"], "bytes": 42] }
         document["meetings"] = rows
         let current = try JSONDecoder().decode(MeetingsOverview.self, from: JSONSerialization.data(withJSONObject: document))
         XCTAssertEqual(try current.meetings.required(0).sourceAudio?.bytes, 42)

@@ -26,7 +26,13 @@ import {
 } from "./account";
 import { orderDocument, validateDocumentUrl } from "./account-extras";
 import { findAccountOperation } from "./account-operations";
-import { gridOrderSchema, type StoredTokens, watchdogDialogSchema, watchdogListSchema } from "./account-schemas";
+import {
+    gridOrderSchema,
+    orderSchema,
+    type StoredTokens,
+    watchdogDialogSchema,
+    watchdogListSchema,
+} from "./account-schemas";
 import { AlzaApi } from "./api";
 import { AlzaAuth, isExpiring, jwtExpiryMs, NotSignedInError, parseRedirect, pkceChallenge } from "./auth";
 import { joinPurchased, listPurchased, orderCountOf, orderIdOfLink, parsePurchasedPage } from "./purchased";
@@ -307,6 +313,17 @@ describe("orders", () => {
             total: undefined,
             parts: [{ number: "1058423434", name: undefined, status: "Objednávka byla zrušena" }],
         });
+    });
+
+    test("one order line of an unknown shape does not hide the other lines", () => {
+        const order = orderSchema.parse({
+            orderId: "1058423434",
+            items: [
+                { commodityName: "Cable", count: 2 },
+                { commodityName: "Odd", count: "two" },
+            ],
+        });
+        expect(toOrderSummary(order)?.items?.map((item) => item.name)).toEqual(["Cable"]);
     });
 
     test("toOrderSummary falls back to the self link and skips an item without any id", () => {

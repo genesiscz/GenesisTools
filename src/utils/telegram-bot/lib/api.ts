@@ -1,4 +1,4 @@
-import { Api } from "grammy";
+import { Api, HttpError, type Transformer } from "grammy";
 import type { ParseMode } from "./types";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -47,7 +47,32 @@ export const TELEGRAM_REQUEST_TIMEOUT_SECONDS = 10;
 /** `apiRoot`: a self-hosted Bot API server (the bot config's `apiRoot`), validated; Telegram's own when omitted. */
 export function createApi(botToken: string, apiRoot?: string) {
     const root = validateTelegramApiRoot(apiRoot);
-    return new Api(botToken, { timeoutSeconds: TELEGRAM_REQUEST_TIMEOUT_SECONDS, ...(root ? { apiRoot: root } : {}) });
+    const api = new Api(botToken, {
+        timeoutSeconds: TELEGRAM_REQUEST_TIMEOUT_SECONDS,
+        ...(root ? { apiRoot: root } : {}),
+    });
+    api.config.use(maskRequestErrors(botToken));
+    return api;
+}
+
+/**
+ * grammy keeps the raw request error inside its `HttpError`, and that one holds the whole address with the token (in its
+ * message, or in Bun's `path`). A caller that logs the error object wrote the token into the day log (2026-12-22).
+ */
+export function maskRequestErrors(token: string): Transformer {
+    return async (call, method, payload, signal) => {
+        try {
+            return await call(method, payload, signal);
+        } catch (error) {
+            if (!(error instanceof HttpError)) {
+                throw error;
+            }
+
+            const raw = error.error;
+            const code = raw instanceof Error && "code" in raw ? ` (${String(raw.code)})` : "";
+            throw new HttpError(error.message, new Error(`${describeApiError(raw, token)}${code}`));
+        }
+    };
 }
 
 export async function sendMessage(api: Api, chatId: number, text: string, parseMode?: ParseMode) {

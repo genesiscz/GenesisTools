@@ -387,6 +387,7 @@ describe("collectPrReviewFacts against a fixture GitLab", () => {
 
     beforeAll(async () => {
         server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 methods.push(request.method);
@@ -792,6 +793,7 @@ describe("pending drafts in full", () => {
             { id: "d2", notes: [{ resolvable: true, resolved: true, body: "done", position: { new_path: "a.ts" } }] },
         ];
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 const path = new URL(request.url).pathname;
@@ -890,6 +892,7 @@ describe("the git impact source", () => {
         };
         const requested: string[] = [];
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 const url = new URL(request.url);
@@ -958,6 +961,7 @@ describe("the api impact source", () => {
             ],
         };
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 const url = new URL(request.url);

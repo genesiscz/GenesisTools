@@ -51,6 +51,10 @@ export interface LineLabel {
     groupBasis?: "answered";
     /** Group naming with the words witness: what the sound and the words say about the voice of this line. */
     witnesses?: VoiceFinding;
+    /** Whom a person took off the voice of this line: no other finding may give the line to them. */
+    refused?: readonly string[];
+    /** Somebody answered against `person`, about a line that does not sound like the voice. Nothing makes it surer. */
+    contested?: boolean;
     /**
      * Group naming of a line heard as several voices: the person of each piece, from the word it starts at, named by
      * the voice group of its turn. `person` joins the voices (`VOICE_JOIN`); the line is a guess, never applied.
@@ -93,6 +97,8 @@ export interface LabelContext {
         /** Cut the voice from this track, and from no other one, when a proof names it. */
         track?: TrackKind;
         energyMic?: number;
+        /** The name the source wrote on the line. */
+        sourceLabel?: string;
         eligible?: string[];
         /** Who may have spoken a line whose channel is not certain. Only a guess from its main voice reads this. */
         guessEligible?: string[];

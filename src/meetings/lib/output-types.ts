@@ -7,6 +7,7 @@ import { storedMeetingSeatsSchema } from "@genesiscz/utils/meetings/seats";
 import { lineVoiceSchema } from "@genesiscz/utils/meetings/voice-features";
 import { z } from "zod";
 import { voiceReportSchema } from "./engine/words/report";
+import { engineJobSchema } from "./engine-jobs/job";
 import { reviewRowsSchema } from "./review-row-schema";
 import { meetingsMethod, voicesPreview } from "./service/api";
 
@@ -55,8 +56,10 @@ const line = z
         acoustic: echoMetricSchema.meta({ title: "EchoMetric" }).optional(),
         acousticQuality: z.union([echoMetricSchema.shape.quality, z.literal("unknown")]).optional(),
         liveName: z.string().optional(),
-        /** Everyone the platform showed speaking during the line, most often first. */
+        /** Everyone the platform showed speaking during the line, most often first. Empty when a part was not read. */
         speaking: z.array(z.string()),
+        /** Who the last good reads near the line showed when a part of it was not read: a hint, never a proof. */
+        lastKnownSpeaking: z.array(z.string()).optional(),
         speakingUnknown: z.boolean().optional(),
         indicatorIgnored: indicatorReason.optional(),
         indicatorReason: indicatorReason.optional(),
@@ -175,6 +178,7 @@ export const evidenceOutputSchema = z.object({
 const item = meetingItemSchema.meta({ title: "Item" });
 
 const seatsRpc = meetingsMethod("meeting.seats.suggest");
+const transcriptRpc = meetingsMethod("meeting.transcript");
 
 /** One output: the command that prints it and its declared shape. */
 export interface MeetingOutput {
@@ -183,6 +187,7 @@ export interface MeetingOutput {
 }
 
 export const MEETING_OUTPUT_NAMES = [
+    "transcript",
     "evidence",
     "items",
     "suggest",
@@ -194,6 +199,13 @@ export const MEETING_OUTPUT_NAMES = [
 export type MeetingOutputName = (typeof MEETING_OUTPUT_NAMES)[number];
 
 export const MEETING_OUTPUTS = {
+    transcript: {
+        command: toolCommand("meetings", "transcript") + " <meeting> --json",
+        // The service's reply without what only the window asks for, and the engine job that is still changing the meeting.
+        schema: transcriptRpc.result
+            .omit({ previews: true, voices: true })
+            .extend({ job: engineJobSchema.meta({ title: "EngineJob" }).optional() }),
+    },
     evidence: { command: toolCommand("meetings", "evidence") + " <meeting> --raw", schema: evidenceOutputSchema },
     items: { command: toolCommand("meetings", "items") + " <meeting> --json", schema: z.array(item) },
     suggest: { command: toolCommand("meetings", "suggest") + " <meeting> --json", schema: z.array(item) },

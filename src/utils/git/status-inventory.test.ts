@@ -118,10 +118,10 @@ describe("StatusInventory", () => {
             const answer = await inventory.snapshot({ since: mark, fenceMs: 50 });
             const full = readHookStatus(repo.dir);
             expect(answer.state).toBe("ok");
-            expect(full.ok).toBe(true);
 
+            // A failed reference read must fail the test, not end it early with the later steps unchecked.
             if (answer.state !== "ok" || !full.ok) {
-                return;
+                throw new Error(`step ${step}: ${answer.state} against ${full.ok ? "ok" : full.detail}`);
             }
 
             expect({ step, entries: shape(answer.entries) }).toEqual({ step, entries: shape(full.value.entries) });

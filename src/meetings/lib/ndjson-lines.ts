@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -58,4 +58,32 @@ export function parseJsonLine(line: string, path: string): unknown {
         log.warn({ path, error }, "a meeting line file has a line that is not JSON; skipped");
         return undefined;
     }
+}
+
+/** The lines of an ndjson file as parsed values; a line that is not JSON throws with its place (nothing moved yet). */
+export function readNdjson(path: string): unknown[] {
+    if (!existsSync(path)) {
+        return [];
+    }
+
+    return readFileSync(path, "utf8")
+        .split("\n")
+        .flatMap((line, index) => {
+            if (line.trim() === "") {
+                return [];
+            }
+
+            try {
+                return [SafeJSON.parse(line, { strict: true })];
+            } catch (error) {
+                throw new Error(
+                    `${path}:${index + 1} is not a JSON line (${String(error)}); fix it and run this again.`
+                );
+            }
+        });
+}
+
+/** The values as the text of a line file. */
+export function ndjsonText(lines: readonly unknown[]): string {
+    return `${lines.map((line) => SafeJSON.stringify(line)).join("\n")}\n`;
 }

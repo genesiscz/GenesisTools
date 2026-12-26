@@ -4,7 +4,8 @@ import { MeetingRule } from "./rules";
 /**
  * How strongly a speaker range states its name, whatever its age. A person's confirmation outranks a range built on
  * the user's answer (its rules include the user's rule), that outranks a range an agent stated (`items add`), and that
- * outranks a rule's automatic finding (the seat, the voice).
+ * outranks a rule's automatic finding (the seat, the voice). One automatic finding can still take a line from a stated
+ * range: a speakers pass sets the range aside when the whole voice is sure of somebody else (ADR 0132).
  */
 export enum RangeStrength {
     Automatic = 0,
@@ -181,6 +182,15 @@ export function namesAtAnyConfidence(item: Pick<MeetingItem, "status" | "rules">
  */
 export function namedByVoice(item: Pick<MeetingItem, "status" | "rules">): boolean {
     return item.rules.includes(MeetingRule.VoiceEmbedding) && rangeStrength(item) === RangeStrength.Automatic;
+}
+
+/**
+ * What the voice comparison measured for the name of a range. Undefined when a voice only agreed with a range that
+ * another rule made: that range's confidence is no voice score, and neither is the gate a voice range passed.
+ */
+export function voiceScoreOf(item: Pick<MeetingItem, "evidence">): number | undefined {
+    const score = item.evidence?.score;
+    return typeof score === "number" ? score : undefined;
 }
 
 /**

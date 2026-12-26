@@ -26,6 +26,12 @@ interface SavedName {
     note?: string;
 }
 
+/** Who says each of the two parts of a cut line, and the words of the parts. */
+interface Cut {
+    people: [string, string];
+    parts: [string, string];
+}
+
 interface Item {
     line: number;
     from: number;
@@ -41,6 +47,8 @@ interface Item {
     saved?: SavedName;
     /** The name before the last change of the store, for a page that asks whether that change was right. */
     savedBefore?: SavedName;
+    /** The engine gave this line to two people: the card asks whether that is right. */
+    cut?: Cut;
 }
 
 interface Meeting {
@@ -81,6 +89,23 @@ const OTHER = [
     { value: "cannot-tell", label: "Cannot tell" },
 ];
 
+/** "Someone else" with the name that was typed for this person: the name follows the mark in the stored answer. */
+const TYPED = "someone-else:";
+const typedName = (answer: string) => (answer.startsWith(TYPED) ? answer.slice(TYPED.length) : "");
+/** What an answer says: a typed name counts like a name of the list, and an empty one is only "Someone else". */
+const said = (answer: string | undefined) =>
+    answer?.startsWith(TYPED) ? typedName(answer).trim().replace(/\s+/g, " ") || "someone-else" : answer;
+
+const cutChoices = ([first, second]: [string, string]) => [
+    { value: "right", label: "Right" },
+    { value: "moved", label: "Right people, but the change is at another word" },
+    { value: "swapped", label: "The other way round" },
+    { value: "only-first", label: `Only ${label(first)}` },
+    { value: "only-second", label: `Only ${label(second)}` },
+    { value: "other", label: "Something else" },
+    { value: "cannot-tell", label: "Cannot tell" },
+];
+
 const keyOf = (meeting: string, line: number) => `${meeting}#${line}`;
 
 /** FNV-1a: tells one clip's bytes from another's. */
@@ -109,15 +134,17 @@ const label = (name: string) =>
 const comparable = (saved: SavedName | undefined, answer: string | undefined) =>
     !!answer && answer !== "cannot-tell" && !!saved?.name;
 const matches = (saved: SavedName | undefined, answer: string | undefined) =>
-    comparable(saved, answer) && answer === saved?.name;
+    comparable(saved, answer) && said(answer) === saved?.name;
 const differs = (saved: SavedName | undefined, answer: string | undefined) =>
-    comparable(saved, answer) && answer !== saved?.name;
+    comparable(saved, answer) && said(answer) !== saved?.name;
 const changed = (item: Item) => item.savedBefore !== undefined && item.savedBefore.name !== (item.saved?.name ?? "");
 const every = data.meetings.flatMap((m) => m.items.map((item) => ({ item, key: answerKey(item) })));
 const hasSaved = every.some(({ item }) => item.saved !== undefined);
 const hasBefore = every.some(({ item }) => item.savedBefore !== undefined);
 const SAVED = data.savedLabel ?? (hasBefore ? "Saved after" : "Saved as");
 const SAVED_BEFORE = data.savedBeforeLabel ?? "Saved before";
+/** Every name of the page, for a voice that belongs to a person of another meeting. */
+const everybody = [...new Set(data.meetings.flatMap((m) => [...m.room, ...m.call]))].sort((a, b) => a.localeCompare(b));
 const total = data.meetings.reduce((sum, m) => sum + m.items.length, 0);
 const minutes =
     data.meetings.reduce((sum, m) => sum + m.items.reduce((s, i) => s + (i.seconds ?? i.to - i.from), 0), 0) / 60;
@@ -286,6 +313,8 @@ function Choice({
         { title: "On the call", options: meeting.call.map((name) => ({ value: name, label: label(name) })) },
         { title: "Other", options: OTHER },
     ].filter((group) => group.options.length > 0);
+    const typed = typedName(value);
+    const choice = value.startsWith(TYPED) ? "someone-else" : value;
     return (
         // A call with seven people is wider than the column: the names wrap, because a cut row hides the last ones.
         <div className="space-y-2 [&_[role=radiogroup]]:flex-wrap" data-line={item.line}>
@@ -294,10 +323,58 @@ function Choice({
                     key={group.title}
                     label={group.title}
                     options={group.options}
-                    value={group.options.some((option) => option.value === value) ? value : ""}
-                    onChange={onChange}
+                    value={group.options.some((option) => option.value === choice) ? choice : ""}
+                    onChange={(next) => {
+                        if (next !== choice) {
+                            onChange(next);
+                        }
+                    }}
                 />
             ))}
+            {choice === "someone-else" && (
+                <label className="flex flex-wrap items-center gap-2">
+                    <span>Who is it?</span>
+                    <input
+                        className="border rounded px-2 py-1 w-80 max-w-full"
+                        list="everybody"
+                        placeholder="Write the name if you know it"
+                        value={typed}
+                        onChange={(event) =>
+                            onChange(event.target.value ? `${TYPED}${event.target.value}` : "someone-else")
+                        }
+                    />
+                </label>
+            )}
+        </div>
+    );
+}
+
+/** A line that the engine gave to two people: the words of each, and whether that is so. */
+function CutQuestion({
+    item,
+    cut,
+    value,
+    onChange,
+}: {
+    item: Item;
+    cut: Cut;
+    value: string;
+    onChange: (answer: string) => void;
+}) {
+    return (
+        <div className="space-y-2 [&_[role=radiogroup]]:flex-wrap" data-line={item.line}>
+            {cut.people.map((name, part) => (
+                <p key={part === 0 ? "first" : "second"}>
+                    <span className="font-semibold">{`${label(name)}: `}</span>
+                    {cut.parts[part]}
+                </p>
+            ))}
+            <SegmentedControl
+                label="Is this cut right?"
+                options={cutChoices(cut.people)}
+                value={value}
+                onChange={onChange}
+            />
         </div>
     );
 }
@@ -324,19 +401,29 @@ export default function RoomTruth() {
 
     const rows = data.meetings.flatMap((meeting) =>
         meeting.items.flatMap((item) => {
-            const answer = answers[answerKey(item)];
-            return answer
+            const answer = said(answers[answerKey(item)]);
+            return answer && !item.cut
                 ? [{ meeting: meeting.meeting, line: item.line, from: item.from, to: item.to, side: item.side, answer }]
                 : [];
         })
     );
+    // An answer about a cut names no speaker of the line, so it stands apart from the answers that do.
+    const cuts = data.meetings.flatMap((meeting) =>
+        meeting.items.flatMap((item) => {
+            const answer = answers[answerKey(item)];
+            return answer && item.cut
+                ? [{ meeting: meeting.meeting, line: item.line, from: item.from, people: item.cut.people, answer }]
+                : [];
+        })
+    );
+    const answered = rows.length + cuts.length;
     const tally = (of: (item: Item) => SavedName | undefined) => ({
         right: every.filter(({ item, key }) => matches(of(item), answers[key])).length,
         wrong: every.filter(({ item, key }) => differs(of(item), answers[key])).length,
     });
     const now = tally((item) => item.saved);
     const before = tally((item) => item.savedBefore);
-    const output = JSON.stringify({ check: "room-truth-v1", answers: rows }, null, 2);
+    const output = JSON.stringify({ check: "room-truth-v1", answers: rows, ...(cuts.length ? { cuts } : {}) }, null, 2);
 
     function answer(item: Item, value: string) {
         setAnswers((old) => ({ ...old, [answerKey(item)]: value }));
@@ -349,12 +436,17 @@ export default function RoomTruth() {
         link.download = "room-truth-answers.json";
         link.click();
         URL.revokeObjectURL(link.href);
-        setStatus(`Exported ${rows.length} answers`);
+        setStatus(`Exported ${answered} answers`);
     }
 
     let number = 0;
     return (
         <Page look="document" width="max-w-5xl" title={TITLE}>
+            <datalist id="everybody">
+                {everybody.map((name) => (
+                    <option key={name} value={name} />
+                ))}
+            </datalist>
             <Hero
                 kicker={`${total} lines from ${data.meetings.length} meetings · about ${Math.round(minutes)} minutes of line audio · ${data.purpose ?? "scoring only"}`}
                 title={TITLE}
@@ -415,12 +507,21 @@ export default function RoomTruth() {
                                                     <Saved title={SAVED} saved={item.saved} answer={value} />
                                                 )}
                                                 <Player item={item} number={number} />
-                                                <Choice
-                                                    meeting={meeting}
-                                                    item={item}
-                                                    value={value}
-                                                    onChange={(next) => answer(item, next)}
-                                                />
+                                                {item.cut ? (
+                                                    <CutQuestion
+                                                        item={item}
+                                                        cut={item.cut}
+                                                        value={value}
+                                                        onChange={(next) => answer(item, next)}
+                                                    />
+                                                ) : (
+                                                    <Choice
+                                                        meeting={meeting}
+                                                        item={item}
+                                                        value={value}
+                                                        onChange={(next) => answer(item, next)}
+                                                    />
+                                                )}
                                             </div>
                                         );
                                     })}
@@ -430,7 +531,7 @@ export default function RoomTruth() {
                     })}
                 </section>
                 <aside className="sticky top-6">
-                    <Card kicker="Private · Local only" title={`${rows.length} of ${total} answered`}>
+                    <Card kicker="Private · Local only" title={`${answered} of ${total} answered`}>
                         <div className="space-y-4">
                             <p>Answer as many as you like, then export. The file holds every answered line.</p>
                             {hasBefore && (
@@ -443,7 +544,7 @@ export default function RoomTruth() {
                                     page.
                                 </p>
                             )}
-                            <Button variant="primary" disabled={!rows.length} onClick={exportAnswers}>
+                            <Button variant="primary" disabled={!answered} onClick={exportAnswers}>
                                 Export answers
                             </Button>
                             <p role="status">{status}</p>

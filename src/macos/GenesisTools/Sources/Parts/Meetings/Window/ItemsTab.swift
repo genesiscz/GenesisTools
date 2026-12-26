@@ -157,6 +157,7 @@ struct RepeatedWordRow: View {
 }
 
 struct ItemsTab: View {
+    static let questionGroupKey = "meetings.rows.questionGroup"
     static let questionGroups = [(id: "rules", title: "Rules"), (id: "spot-check", title: "Spot check"),
                                  (id: "long-stretch", title: "Long stretches"), (id: "words", title: "Repeated words")]
 
@@ -181,7 +182,7 @@ struct ItemsTab: View {
     /// The list's width in whole points, for the shape of the folded rows (`ReviewRowView.foldedFit`); nil until the
     /// first layout.
     @State private var listWidth: CGFloat?
-    @AppStorage("meetings.rows.questionGroup") private var questionGroup = "all"
+    @AppStorage(ItemsTab.questionGroupKey) private var questionGroup = "all"
     /// What the list and its bar show, computed once per change of its inputs (`ItemsProjection.make`).
     @State private var projection = ItemsProjection()
 
@@ -389,7 +390,11 @@ struct ItemsTab: View {
             }
             .onKeyPress(characters: .decimalDigits) { press in cardShows ? .ignored : pickNumber(press.characters, in: shown) }
             // A pin's click on a meeting that was not open selects its row before the rows land (G-PLAY-6).
-            .onAppear { if let id = detail.selectedRow { keepInView(id, proxy: proxy) } }
+            .onAppear {
+                if let id = detail.selectedRow { keepInView(id, proxy: proxy) }
+                takeKeyboard()
+            }
+            .onChange(of: detail.rowTakesKeyboard) { _, _ in takeKeyboard() }
             .onChange(of: ids) { _, visible in
                 guard let id = detail.selectedRow, visible.contains(id) else { return }
                 keepInView(id, proxy: proxy)
@@ -463,6 +468,12 @@ struct ItemsTab: View {
     /// A hairline stands above an open row, except the list's first row and a row that keeps its place after an answer.
     static func ruleAbove(_ row: ReviewRow, first: String?, held: Bool) -> Bool {
         row.isOpen && !held && row.id != first
+    }
+
+    private func takeKeyboard() {
+        guard detail.rowTakesKeyboard else { return }
+        detail.rowTakesKeyboard = false
+        focused = true
     }
 
     /// Up and Down: the next row in list order, kept in view.

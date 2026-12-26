@@ -60,7 +60,10 @@ describe("the corrections pipeline", () => {
             sourceMeetingId: "w1",
             title: "Planning",
             start: "2026-11-02T15:00:00.000Z",
-            participants: [{ name: label.normalize("NFD"), from: ["wisprflow"] }],
+            participants: [label.normalize("NFD"), "Has control of production tools"].map((name) => ({
+                name,
+                from: ["wisprflow"],
+            })),
             speakers: [{ speakerId: 1, name: label.normalize("NFD"), origin: "platform" }],
             transcript: [line(label.normalize("NFD"), 0, "Ahoj."), line(label.normalize("NFD"), 10, "Jak se máš?")],
             folders: [],
@@ -76,7 +79,89 @@ describe("the corrections pipeline", () => {
         expect(correct(source).outcomes).toContainEqual(expect.objectContaining({ item: "i1", status: "not-found" }));
         expect(correct(composed).entries.map((entry) => entry.speaker)).toEqual(["Carol Example", "Carol Example"]);
         expect(composed.speakers[0]?.name).toBe(label);
-        expect(composed.participants[0]?.name).toBe(label);
+        // A control of the call window is nobody, whichever source lists it.
+        expect(composed.participants.map((person) => person.name)).toEqual([label]);
+    });
+
+    test("a join shows a voice that is only a guess with its percentage, and an assignment or a sure range plainly", () => {
+        const joined = (over: object, extra: object = {}, more: ReturnType<typeof item>[] = []) => {
+            const record = meetingRecordSchema.parse({
+                ...base,
+                speakers: { ...base.speakers, labels: {}, ...extra },
+                items: [
+                    item({ id: "i1", kind: "join", atSec: 10, joined: "dotáhnu", speaker: "Carol Example" }),
+                    item({
+                        id: "i2",
+                        kind: "speaker-range",
+                        status: "suggested",
+                        label: "Carol Example",
+                        fromSec: 10,
+                        toSec: 10,
+                        speaker: "Alice Example",
+                        confidence: 0.4,
+                        rules: [MeetingRule.Agent],
+                        ...over,
+                    }),
+                    ...more,
+                ],
+            });
+            const { entries, guesses } = correctTranscript({
+                record,
+                transcript: transcript.slice(0, 2),
+                config,
+                format: "json",
+                dictionary: false,
+                withSuggested: true,
+            });
+            return { line: entries[0], rest: entries[1]?.speaker, guesses };
+        };
+
+        const guess = joined({});
+        expect(guess.line).toMatchObject({
+            text: "Jak to dotáhnu",
+            speaker: "[Alice Example: 40 %]",
+            suggestedSpeaker: "Alice Example",
+            band: "guess",
+            guess: true,
+            confidence: 0.4,
+        });
+        expect(guess.line?.authority).toBeUndefined();
+        expect(guess.rest).toBe("[Alice Example: 40 %]");
+        expect(guess.guesses).toEqual([{ name: "Alice Example", lines: 2 }]);
+        // A guess for the person whom the label of the word names leaves the plain name.
+        expect(joined({ speaker: "Carol Example" }).line?.speaker).toBe("Carol Example");
+        expect(joined({ confidence: 0.9 }).line?.speaker).toBe("Alice Example");
+        // A sure finding for the same person makes the agent's guess plain, on the joined line as on its own.
+        const voice = item({
+            id: "i3",
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Carol Example",
+            fromSec: 10,
+            toSec: 10,
+            speaker: "Alice Example",
+            confidence: 0.9,
+            rules: [MeetingRule.VoiceEmbedding],
+        });
+        expect(joined({}, {}, [voice])).toMatchObject({ line: { speaker: "Alice Example" }, rest: "Alice Example" });
+        const assigned = joined(
+            {},
+            {
+                assignments: [
+                    {
+                        id: "a1",
+                        label: "Carol Example",
+                        fromSec: 10,
+                        toSec: 10,
+                        person: "Bob Example",
+                        at: "2026-11-03T10:00:00.000Z",
+                    },
+                ],
+            }
+        );
+        expect(assigned.line).toMatchObject({ speaker: "Bob Example" });
+        expect(assigned.line?.guess).not.toBe(true);
+        expect(assigned.line?.confidence).toBeUndefined();
     });
 
     test.each([
@@ -708,6 +793,47 @@ test("the user's answer names its line over a later agent's range; between agent
     });
 });
 
+test("a line names the voice as its source only where the voice supplied the name, with the score the voice measured", () => {
+    const range = (id: string, over: object) =>
+        item({
+            id,
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Speaker 2",
+            fromSec: 30,
+            toSec: 30,
+            speaker: "Alice Example",
+            confidence: 0.9,
+            rules: [MeetingRule.VoiceEmbedding],
+            evidence: { score: 0.76 },
+            ...over,
+        });
+    const shown = (items: ReturnType<typeof item>[], labels: Record<string, string> = {}) => {
+        const record = { ...base, items, speakers: { ...base.speakers, labels } };
+        const line = correctTranscript({ record, transcript, config, format: "json", withSuggested: true }).entries[3];
+        return { speaker: line?.speaker, nameSource: line?.nameSource, nameScore: line?.nameScore };
+    };
+    const byVoice = { speaker: "Alice Example", nameSource: "voice", nameScore: 0.76 } as const;
+    const byOther = { speaker: "Alice Example", nameSource: undefined, nameScore: undefined };
+    const stated = { rules: [MeetingRule.Agent], evidence: {} };
+
+    expect(shown([range("i1", {})])).toEqual(byVoice);
+    // The label already names the person: the voice agrees with it, above and under the apply threshold.
+    expect(shown([range("i1", {})], { "Speaker 2": "Alice Example" })).toEqual(byOther);
+    expect(shown([range("i1", { confidence: 0.5 })], { "Speaker 2": "Alice Example" })).toEqual(byOther);
+    expect(shown([range("i1", {})], { "Speaker 2": "Bob Example" })).toEqual(byVoice);
+    // The seat's confidence is no voice score.
+    expect(shown([range("i1", { rules: [MeetingRule.Attendance, MeetingRule.VoiceEmbedding], evidence: {} })])).toEqual(
+        {
+            ...byVoice,
+            nameScore: undefined,
+        }
+    );
+    // An agent's guess that the voice makes plain names the voice; an agent's own sure name does not.
+    expect(shown([range("i1", {}), range("i2", { ...stated, confidence: 0.5 })])).toEqual(byVoice);
+    expect(shown([range("i1", {}), range("i2", { ...stated, confidence: 0.95 })])).toEqual(byOther);
+});
+
 test("an agent's range under the threshold wins its line as a guess; the user's answer names it plainly at any confidence", () => {
     const stated = item({
         id: "i1",
@@ -770,7 +896,12 @@ test("an agent's range under the threshold wins its line as a guess; the user's 
     const overBob = several(sure("Bob Example"), stated);
     expect(overBob.entries[3]).toMatchObject({ speaker: "[Alice Example: 40 %]", guess: true });
     expect(overBob.guesses).toEqual([{ name: "Alice Example", lines: 1 }]);
-    expect(several(sure("Alice Example"), stated).entries[3]).toMatchObject({ speaker: "Alice Example", guess: false });
+    // The number of a plain name is that of the finding that makes it plain, never the weaker one.
+    expect(several(sure("Alice Example"), stated).entries[3]).toMatchObject({
+        speaker: "Alice Example",
+        guess: false,
+        confidence: 0.9,
+    });
 });
 
 test("a guess under the threshold for the person a line's label names keeps the plain name; one for another person is a guess", () => {
@@ -818,6 +949,7 @@ test("a guess under the threshold for the person a line's label names keeps the 
     }
 
     expect(shown([range("Carol Example")])[2]?.band).toBeUndefined();
+    expect(shown([range("Carol Example", { rules: [MeetingRule.Agent] })])[2]).not.toHaveProperty("confidence");
 
     // A rename names the label's lines as the label does.
     const renamed = shown([range("Alice Example", { label: "Speaker 2", atSec: 30 })], {
@@ -871,6 +1003,27 @@ test("an addressed term does not move to another line at the same time", () => {
     });
     expect(result.entries[1]?.text).toBe("Ada");
     expect(result.outcomes).toContainEqual(expect.objectContaining({ item: "i1", status: "not-found" }));
+});
+
+test("an unsure fix that changes only an accent or a case leaves the word readable, another word gets its mark", () => {
+    const low = (id: string, heard: string, proposed: string) =>
+        item({ id, kind: "term", heard, proposed, confidence: 0.65, status: "suggested", atSec: 5 });
+    const record = meetingRecordSchema.parse({
+        id: "accents",
+        title: "Practice",
+        start: "2026-11-02T09:00:00.000Z",
+        createdAt: "2026-11-02T09:00:00.000Z",
+        createdBy: "new",
+        items: [low("i1", "Zoe", "Zoé"), low("i2", "opus", "Opus"), low("i3", "redakt", "Redux")],
+    });
+    const { entries } = correctTranscript({
+        record,
+        transcript: [line("Dana Example", 5, "Zoe zkusila opus a redakt.")],
+        config,
+        format: "json",
+        withSuggested: true,
+    });
+    expect(entries[0]?.text).toBe('Zoe zkusila opus a [nejasné: "redakt"; 1) Redux 65 %].');
 });
 
 test("a join after blank lines still reports a missing predecessor", () => {
@@ -1597,6 +1750,97 @@ describe("one speaker per line in every view", () => {
         expect(command.entries.find((entry) => entry.startSec === 10)?.speaker).toBe("Dana Example");
     });
 
+    test("a name that a person took off a line stays off it, whatever else gives it, and off no other line", () => {
+        const lines = [...said, line("Petr Novák", 40, "Ano."), line("Petr Novák", 50, "Ne.")];
+        const range = (id: string, fromSec: number, extra: Record<string, unknown> = {}) =>
+            item({
+                id,
+                kind: "speaker-range",
+                status: "suggested",
+                label: "Speaker 5",
+                fromSec,
+                toSec: fromSec,
+                speaker: "Petr Novák",
+                confidence: 0.95,
+                rules: [MeetingRule.VoiceEmbedding],
+                ...extra,
+            });
+        const decided = (action: string, kind: string, extra: Record<string, unknown> = {}) => ({
+            status: "rejected",
+            decidedAt: at,
+            decision: { token: "t1", previous: { status: "suggested" }, actor: { kind }, entry: { action, ...extra } },
+        });
+        const wide = range("i1", 0, { toSec: 20, confidence: 0.9 });
+        const names = (items: MeetingItem[], withSuggested = true) => {
+            const record = meetingRecordSchema.parse({ ...base, participants: [{ name: "Petr Novák" }], items });
+            const { entries } = correctTranscript({ record, transcript: lines, config, format: "json", withSuggested });
+            const facts = lineSpeakerFacts(record, { fromSec: 0, toSec: 60 });
+            for (const [index, entry] of entries.entries()) {
+                const { suggested } = facts({ index, label: lines[index]!.speaker, startSec: lines[index]!.startSec! });
+                expect(entry.band === "confirmed" ? undefined : entry.suggestedSpeaker).toBe(suggested?.speaker);
+            }
+            return entries.map((entry) => entry.speaker);
+        };
+        const name = "Petr Novák";
+        const rest = ["Speaker 2", name, name];
+
+        expect(names([wide, range("i2", 10)])).toEqual([name, name, name, ...rest]);
+        const refused = range("i2", 10, decided("reject", "window"));
+        const off = [name, "Speaker 5", name, ...rest];
+        expect(names([wide, refused])).toEqual(off);
+        // The next run finds him there again by another way.
+        expect(names([wide, refused, range("i3", 10, { rules: [MeetingRule.Voice] })])).toEqual(off);
+        // Another person's guess stands there, and a name that somebody confirmed stands above the refusal.
+        const other = range("i3", 10, { speaker: "Dana Example", confidence: 0.4 });
+        expect(names([wide, refused, other])[1]).toBe("[Dana Example: 40 %]");
+        expect(names([wide, refused, range("i3", 10, { status: "confirmed" })])[1]).toBe("Petr Novák");
+
+        // "None of these" takes everybody off whom the question offered.
+        const asked = item({
+            id: "i4",
+            kind: "question",
+            about: "speaker",
+            fromSec: 10,
+            toSec: 14,
+            question: "Who is it?",
+            choices: ["Petr Novák", "Dana Example"],
+            decides: ["i2"],
+            answer: "none of these",
+            priority: 3,
+        });
+        const none = range("i2", 10, decided("answer", "window", { question: "i4" }));
+        expect(names([wide, none, asked, other])).toEqual(off);
+
+        // The source itself wrote the name.
+        const label = range("i2", 40, { label: "Petr Novák", ...decided("reject", "cli") });
+        expect(names([label], false).slice(3)).toEqual(["Speaker 2", "[nejasné: not Petr Novák]", "Petr Novák"]);
+
+        // The refusal holds under the person's present name too.
+        const merge: PeopleMerge = {
+            token: "m1",
+            people: [{ name: "Petr Novák" }, { name: "Petr New" }],
+            name: "Petr New",
+            at,
+        };
+        const merged = correctTranscript({
+            record: meetingRecordSchema.parse({ ...base, items: [refused, range("i3", 10, { speaker: "Petr New" })] }),
+            transcript: lines,
+            config,
+            format: "json",
+            withSuggested: true,
+            merges: [merge],
+        });
+        expect(merged.entries[1]!.speaker).toBe("Speaker 5");
+
+        // An agent that takes back its own finding, and a question that was cut into parts, say nothing of the person.
+        for (const [action, kind] of [
+            ["reject", "agent"],
+            ["split", "window"],
+        ] as const) {
+            expect(names([wide, range("i2", 10, decided(action, kind))])[1]).toBe(name);
+        }
+    });
+
     test("a people-book merge shows the merged name on a label, a confirmed range, a guess and a suggestion", () => {
         const merges = [
             { token: "m1", people: [{ name: "ann.old@example.com" }, { name: "Ann Lee" }], name: "Ann Lee", at },
@@ -1660,6 +1904,20 @@ describe("one speaker per line in every view", () => {
         });
         const name = meetingNamer(record, [
             { token: "m1", people: [{ name: "ann.old@example.com" }, { name: "Ann Lee" }], name: "Ann Lee", at },
+        ]);
+        // The voice library writes the merged person its own way, and no participant holds that name.
+        const merge: PeopleMerge = {
+            token: "m2",
+            people: [{ name: "Example" }, { name: "Cy Example" }],
+            name: "Cy Example (QT)",
+            at,
+        };
+        const elsewhere = meetingNamer({ participants: [{ name: "Example", from: [] }] }, [merge]);
+        expect(["Example", "Example, Cy", "Cy", "Dan Example"].map(elsewhere)).toEqual([
+            "Cy Example (QT)",
+            "Cy Example (QT)",
+            "Cy",
+            "Dan Example",
         ]);
         const people = (rows: ReturnType<typeof reviewRows>) =>
             rows.rows[0]?.choices
@@ -1797,10 +2055,13 @@ describe("one speaker per line in every view", () => {
             })
         ).toThrow("needs 2 people in order");
 
-        // Without the names of the meeting the current name is not a choice: the words stay a comment, as before.
+        // Without the names of the meeting the full names are two new people. Anything less stays a comment.
         const plain = fresh();
         answerQuestion(plain, "i2", { answer: "Ann Lee, then Jiri Roe", transcript: source, now: at });
-        expect(plain.items[0]?.status).toBe("suggested");
+        expect(plain.items[0]).toMatchObject({ status: "confirmed", voices: ["Ann Lee", "Jiri Roe"] });
+        const less = fresh();
+        answerQuestion(less, "i2", { answer: "Ann, then Jiri", transcript: source, now: at });
+        expect(less.items[0]?.status).toBe("suggested");
     });
 
     test("a line cut at its voice turns settles an agent's several-voices question, shows each piece as a guess, and gives it back when the cut goes", () => {

@@ -3,12 +3,20 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
-import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import {
+    type MeetingItem,
+    MeetingStore,
+    meetingItemSchema,
+    meetingRecordSchema,
+    microphoneOwner,
+} from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { OpenedMeeting } from "../../opened-meeting";
+import { answerQuestion } from "../../question-answers";
 import type { QuestionItem } from "../../questions";
 import { questionView } from "../../questions";
 import { reviewRow } from "../../review-rows";
@@ -20,6 +28,7 @@ import { applySuggestionChanges, type SuggestInputs } from "../../suggest";
 import { correctTranscript } from "../../transcript-corrections";
 import type { VoiceGroups } from "../../voice-names";
 import { OWNER_VOICE_CONFIDENCE } from "../evidence/SharedMicrophone";
+import { type AnsweredVoice, answeredVoices } from "../identity/AnsweredVoices";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import { type GroupName, groupBand } from "../identity/GroupNaming";
 import { CHANNEL_CONFIDENCE, type LentVoice } from "../identity/MainVoice";
@@ -29,6 +38,7 @@ import { nameGroupsByTranscript, transcriptPerson } from "../identity/witnesses/
 import type { MeetingFacts } from "../identity/witnesses/types";
 import { nameByFacts, type Said } from "../identity/witnesses/verdict";
 import type { Hearing } from "../input/RecordingObservations";
+import { samePerson } from "../learning/heard-voice";
 import { MeetingEngine } from "../MeetingEngine";
 import { contradictionOf } from "../review/contradiction";
 import { ASK_MIN_SECONDS } from "../review/WholeVoiceQuestions";
@@ -880,6 +890,8 @@ describe("saved voices without a project", () => {
             view?: VoiceLibrarySnapshot;
             measured?: LineEvidence[];
             witnesses?: Parameters<typeof nameMeetingVoices>[0]["witnesses"];
+            answered?: AnsweredVoice;
+            withoutAnswers?: GroupName[];
         } = {}
     ) => {
         const { names, search, taught } = await nameMeetingVoices({
@@ -910,6 +922,7 @@ describe("saved voices without a project", () => {
             }),
             groups: options.groups ?? { ...groups, voices },
             sound: [],
+            withoutAnswers: options.withoutAnswers,
             microphone: new Map([
                 ["R1", { voice: "owner", name: { person: OWNER, confidence: OWNER_VOICE_CONFIDENCE } }],
                 ["R2", { voice: "other" }],
@@ -919,6 +932,7 @@ describe("saved voices without a project", () => {
             selfName: OWNER,
             library: () => options.view ?? library,
             witnesses: options.witnesses,
+            ...(options.answered ? { answered: { voices: new Map([["C1", options.answered]]), same: sameName } } : {}),
         });
         const people: Record<string, string | undefined> = Object.fromEntries(
             [...names.voices].map(([id, { name: one }]) => [id, one.person])
@@ -933,6 +947,33 @@ describe("saved voices without a project", () => {
         expect([...names.people].sort()).toEqual([ALICE, OWNER].sort());
         // The people paired with a project do not hide a voice of somebody else.
         expect((await heard({ project: "shop" })).people.C1).toBe(ALICE);
+    });
+
+    test("an answer that agrees with a saved voice keeps its percentage, and one that disagrees keeps its own", async () => {
+        const c1 = async (answered?: AnsweredVoice) => (await heard({}, { answered })).names.voices.get("C1")!.name;
+        const { confidence } = await c1();
+        expect(confidence).toBeGreaterThan(0.8);
+        const answer = { confidence: 0.67, whole: true, answers: 1, refused: [] };
+        expect(await c1({ ...answer, person: ALICE })).toMatchObject({ person: ALICE, confidence });
+        expect(await c1({ ...answer, person: TOMAS, refused: [ALICE] })).toMatchObject({
+            person: TOMAS,
+            confidence: 0.67,
+        });
+        expect((await c1({ ...answer, refused: [ALICE] })).person).toBeUndefined();
+    });
+
+    test("one answer against a voice that is sure of somebody else names no other line before a second clip", async () => {
+        const alone = { group: "C1", person: ALICE, cosine: 0.9, normalised: 9, lead: 5, outcome: "guess" } as const;
+        const c1 = async (answers: number, confidence: number) => {
+            const answered = { confidence: 0.67, whole: true, answers, refused: [], person: TOMAS };
+            const { names } = await heard({}, { answered, withoutAnswers: [{ ...alone, confidence }] });
+            const { name, contested } = names.voices.get("C1")!;
+            return { person: name.person, sure: name.confidence > 0.6, contested };
+        };
+        expect(await c1(1, 0.9)).toEqual({ person: ALICE, sure: false, contested: 1 });
+        // A second answer decides, and so does one answer against a voice that is not sure.
+        expect(await c1(2, 0.9)).toEqual({ person: TOMAS, sure: true, contested: undefined });
+        expect(await c1(1, 0.7)).toEqual({ person: TOMAS, sure: true, contested: undefined });
     });
 
     test("another voice at a microphone without seats takes the name of its saved voice, or the source's name", async () => {
@@ -1147,17 +1188,10 @@ describe("suggestions from whole voices", () => {
             said?: Said[];
             sampled?: NameVoicesInput["sampled"];
             unheard?: SuggestInputs["unheard"];
+            samePerson?: SuggestInputs["samePerson"];
         } = {}
     ) {
         const used = options.groups ?? groups;
-        const { names } = await name({
-            sound: options.sound ?? HEARD,
-            withoutAnswers: options.withoutAnswers,
-            said: options.said,
-            sampled: options.sampled,
-            groups: used,
-            ...(options.people ? { people: options.people, profiled: options.people.people } : {}),
-        });
         const record = meetingRecordSchema.parse({
             id: "planning",
             title: "Planning",
@@ -1167,6 +1201,25 @@ describe("suggestions from whole voices", () => {
             participants: options.people ? [] : PEOPLE.map(({ name: person, self }) => ({ name: person, self })),
             items: options.items ?? [],
             ...(options.assignments ? { speakers: { labels: {}, assignments: options.assignments } } : {}),
+        });
+        const { names } = await name({
+            sound: options.sound ?? HEARD,
+            withoutAnswers: options.withoutAnswers,
+            said: options.said,
+            sampled: options.sampled,
+            groups: used,
+            answered: answeredVoices({
+                items: record.items,
+                hearings: options.hearings ?? [],
+                transcript: (options.transcript ?? meeting.transcript).map((entry, index) => ({
+                    index,
+                    label: entry.speaker,
+                    startSec: entry.startSec!,
+                })),
+                groups: used.voices.keys(),
+                same: samePerson([]),
+            }),
+            ...(options.people ? { people: options.people, profiled: options.people.people } : {}),
         });
         const inputs: SuggestInputs = {
             record,
@@ -1180,6 +1233,7 @@ describe("suggestions from whole voices", () => {
             hearings: options.hearings,
             questionBudget: options.questionBudget,
             unheard: options.unheard,
+            samePerson: options.samePerson,
         };
         const changes = MeetingEngine.named("automatic").plan(inputs);
         const after = structuredClone(record);
@@ -1296,6 +1350,65 @@ describe("suggestions from whole voices", () => {
         expect(aboutC3(later)).toMatchObject({ status: "rejected" });
     });
 
+    test("a clip with several people asks about the voice once more, with another clip, and then stays silent", async () => {
+        const first = await planned();
+        const about = first.questions.find((question) => question.evidence?.voiceGroup === "C3")!;
+        const startOf = (index: number) => meeting.transcript[index]!.startSec!;
+        const lineOf = (items: MeetingItem[], { clip }: typeof about) => {
+            const index = meeting.transcript.findIndex((entry) => entry.startSec === clip!.fromSec);
+            return { index, range: items.find((item) => item.evidence?.transcriptLine === index)!.id };
+        };
+        // What the answer "several people" writes: it closes the question, and says so of the line that was played.
+        const answered = (items: MeetingItem[], question: typeof about, before: unknown[] = []) => {
+            const { index } = lineOf(items, question);
+            const at = startOf(index);
+            return {
+                items: items.map((item) =>
+                    item.id === question.id ? { ...item, status: "rejected", decidedAt: START } : item
+                ),
+                assignments: [
+                    ...before,
+                    {
+                        id: `a${before.length + 1}`,
+                        label: meeting.transcript[index]!.speaker,
+                        fromSec: at,
+                        toSec: at,
+                        several: true,
+                        transcriptLine: index,
+                        at: START,
+                    },
+                ],
+            };
+        };
+        const openOf = ({ questions }: typeof first) =>
+            questions.filter((one) => one.evidence?.voiceGroup === "C3" && one.status === "suggested");
+        const said = answered(first.items, about);
+        const second = await planned(said);
+        const [again, ...more] = openOf(second);
+        expect(more).toEqual([]);
+        expect(again!.question).toStartWith(
+            "You said that several people speak in the last clip of this voice. This is another clip."
+        );
+        expect(again!.clip!.fromSec).not.toBe(about.clip!.fromSec);
+        expect(again!.decides).not.toContain(lineOf(first.items, about).range);
+        // A run before the answer keeps the question as it is.
+        expect(openOf(await planned({ ...said, items: second.items }))).toEqual([again!]);
+        expect(openOf(await planned(answered(second.items, again!, said.assignments)))).toEqual([]);
+        // Somebody who skipped the question said nothing of the clip, so nobody is asked again.
+        expect(openOf(await planned({ items: said.items }))).toEqual([]);
+    });
+
+    test("a voice whose lines a person named asks once too, when that taught no sound of the person", async () => {
+        const named = byFacts({ basis: "answered", confidence: 0.97 }, []);
+        const about = aboutC3(await planned({ ...named, sampled: () => false }))!;
+        expect(about.question).toBe(
+            `One voice speaks 4 lines. Lines of this voice are named ${ALICE}. The words do not say who it is. Who is it?`
+        );
+        expect(about.choices[0]).toBe(ALICE);
+        expect(about.evidence?.cleanWindow).toMatchObject({ key: "clean" });
+        expect(aboutC3(await planned({ ...named, sampled: () => true }))).toBeUndefined();
+    });
+
     test("a question says each fact, and shows both people when two facts disagree", async () => {
         const guess = byFacts({ basis: "call-of-two", confidence: 0.75 }, [
             { witness: "call-of-two", person: ALICE, says: "is", seconds: 40 },
@@ -1355,11 +1468,25 @@ describe("suggestions from whole voices", () => {
 
     test("the sentences speak to the person who reads them", () => {
         const alone = (person: string) =>
-            factSentences([{ witness: "alone", person, says: "is", seconds: 720 }], OWNER);
+            factSentences([{ witness: "alone", person, says: "is", seconds: 720 }], { self: OWNER });
         expect(alone(OWNER)).toEqual(["This is the only voice at your microphone for 12 minutes."]);
         expect(alone(ALICE)).toEqual([
             `This is the only voice at your microphone for 12 minutes, and only ${ALICE} sat there.`,
         ]);
+        // Somebody else recorded an imported meeting: the reader was not at that microphone.
+        const facts = [
+            { witness: "alone" as const, person: ALICE, says: "is" as const },
+            { witness: "owner-label" as const, person: ALICE, says: "is" as const },
+        ];
+        const of = (recordedBy: { owner: false; person?: string }) =>
+            factSentences(facts, {
+                self: ALICE,
+                owner: microphoneOwner({ recordedBy: { ...recordedBy, from: "wisprflow" } }),
+            }).join(" ");
+        expect(of({ owner: false, person: ALICE })).toBe(
+            `This is the only voice at ${ALICE}'s microphone. The transcript gives ${ALICE}'s name to this voice, and to no other voice at ${ALICE}'s microphone.`
+        );
+        expect(of({ owner: false })).not.toMatch(/\byour?\b/);
     });
 
     test("the questions about whole voices stay inside the meeting's budget, and the rest comes in a later run", async () => {
@@ -1371,6 +1498,277 @@ describe("suggestions from whole voices", () => {
         expect((await planned({ questionBudget: 1, items: first.items })).questions).toHaveLength(1);
         const both = await planned({ questionBudget: 2, items: first.items });
         expect(both.questions.map((question) => question.evidence?.voiceGroup).sort()).toEqual(["C2", "C3"]);
+    });
+
+    /** A question about the speaker of one line, as an earlier run or somebody else left it open. */
+    const askedOf = (id: string, line: number, decides: string, more: Record<string, unknown> = {}) => ({
+        id,
+        kind: "question",
+        status: "suggested",
+        about: "speaker",
+        suggestedAt: START,
+        fromSec: line * 10,
+        toSec: line * 10 + 8,
+        question: "Who says this?",
+        choices: [ALICE, TOMAS],
+        decides: [decides],
+        rules: ["E1"],
+        ...more,
+    });
+    const statesOf = (items: readonly MeetingItem[], ids: readonly string[]) =>
+        ids.map((id) => {
+            const item = items.find((one) => one.id === id);
+            return [item?.status, item?.evidence?.retired];
+        });
+
+    test("open questions about words and single lines take no place of a question about a whole voice", async () => {
+        const first = await planned({ questionBudget: 0 });
+        const line = first.items.find((item) => item.kind === "speaker-range" && item.evidence?.transcriptLine === 7)!;
+        const others = ["i901", "i902", "i903"].map((id) => askedOf(id, 7, line.id, { rules: ["agent"], comment: id }));
+        const full = await planned({ questionBudget: 2, items: [...first.items, ...others] });
+        const voices = full.questions.flatMap(({ evidence }) => evidence?.voiceGroup ?? []);
+        expect(voices.sort()).toEqual(["C2", "C3"]);
+    });
+
+    test("a question about a voice that a run closed opens again under its id when the voice needs an answer again", async () => {
+        const first = await planned();
+        const asked = first.questions.find((question) => question.evidence?.voiceGroup === "C2")!;
+        const agreed = HEARD.map((one) => (one.group === "C2" ? sound("C2", ALICE) : one));
+        const closed = await planned({ items: first.items, sound: agreed });
+        expect(statesOf(closed.items, [asked.id])).toEqual([["rejected", "voice-names"]]);
+        const again = await planned({ items: closed.items });
+        expect(statesOf(again.items, [asked.id])).toEqual([["suggested", undefined]]);
+        expect(again.questions).toHaveLength(first.questions.length);
+        // A person who skipped it was asked, so nobody asks again.
+        const skip = { token: "t", previous: { status: "suggested" }, actor: { kind: "window" } };
+        const skipped = closed.items.map((item) =>
+            item.id === asked.id ? { ...item, decision: skip, decidedAt: START } : item
+        );
+        expect(statesOf((await planned({ items: skipped })).items, [asked.id])).toEqual([["rejected", "voice-names"]]);
+    });
+
+    test("a run closes the questions that earlier runs left about single lines, and keeps what somebody wrote", async () => {
+        const first = await planned();
+        const at = (line: number) =>
+            first.items.find((item) => item.kind === "speaker-range" && item.evidence?.transcriptLine === line)!.id;
+        // The voice has its name, so the run finds no reason for any of these.
+        const old = [
+            askedOf("i901", 0, at(0), { evidence: { reason: "mute-elimination" } }),
+            askedOf("i902", 2, at(2), { evidence: { reason: "mute-elimination" }, comment: "I know this voice." }),
+            askedOf("i903", 4, at(4), { evidence: { reason: "mute-elimination" }, rules: ["agent"] }),
+        ];
+        const later = await planned({ items: [...first.items, ...old] });
+        expect(statesOf(later.items, ["i901", "i902", "i903"])).toEqual([
+            ["rejected", "asked-afresh"],
+            ["suggested", undefined],
+            ["suggested", undefined],
+        ]);
+    });
+
+    test("a guess and a question about lines that the transcript no longer has under their label close", async () => {
+        const first = await planned();
+        const gone = {
+            id: "i900",
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: START,
+            label: "A label of an older transcript",
+            fromSec: 0,
+            toSec: 0,
+            speaker: ALICE,
+            confidence: 0.6,
+            rules: ["E1"],
+        };
+        const old = [gone, askedOf("i901", 0, "i900", { rules: ["agent"] })];
+        const later = await planned({ items: [...first.items, ...old] });
+        expect(statesOf(later.items, ["i900", "i901"])).toEqual([
+            ["rejected", "lines-gone"],
+            ["rejected", "lines-gone"],
+        ]);
+    });
+
+    test("an older range of an agent that agrees never holds the name of a sure voice low, nor keeps a later run away", async () => {
+        const alone = await planned();
+        const named = (items: readonly MeetingItem[]) =>
+            items.find((item) => item.evidence?.transcriptLine === 1 && item.evidence.labeler === "voice")!;
+        const stated = {
+            id: "i900",
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: START,
+            label: meeting.transcript[1]!.speaker,
+            fromSec: 0,
+            toSec: 60,
+            speaker: TOMAS,
+            confidence: 0.8,
+            rules: ["agent"],
+        };
+        const fresh = named((await planned({ items: [stated] })).items);
+        expect(fresh.rules).not.toContain("agent");
+        expect(fresh.confidence).toBeGreaterThanOrEqual(0.95);
+        // An earlier run saved the agent's mark and the low number on its own finding.
+        const held = alone.items.map((item) =>
+            item.id === named(alone.items).id ? { ...item, confidence: 0.69, rules: [...item.rules, "agent"] } : item
+        );
+        const released = named((await planned({ items: [...held, stated] })).items);
+        expect(released).toMatchObject({ id: named(alone.items).id, confidence: fresh.confidence! });
+        expect(released.rules).not.toContain("agent");
+    });
+
+    test("a surer voice takes a line from an older open guess of an agent, and from nobody who knew better", async () => {
+        const { OUTHEARD_RETIREMENT } = await import("../evidence/label-proposals");
+        const LATER = "2026-03-03T09:00:00Z";
+        const stated = (line: number, more: Record<string, unknown> = {}) => ({
+            id: "i900",
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: START,
+            label: meeting.transcript[line]!.speaker,
+            fromSec: meeting.transcript[line]!.startSec,
+            toSec: meeting.transcript[line]!.startSec,
+            speaker: ALICE,
+            confidence: 0.6,
+            rules: ["agent"],
+            evidence: { transcriptLine: line, reason: "the words fit her" },
+            ...more,
+        });
+        const namesOn = (items: readonly MeetingItem[], line: number) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" && item.status === "suggested" && item.evidence?.transcriptLine === line
+                    ? [item.speaker]
+                    : []
+            );
+        // Both witnesses name C1, which speaks line 1.
+        const taken = await planned({ items: [stated(1)] });
+        expect(namesOn(taken.items, 1)).toEqual([TOMAS]);
+        expect(statesOf(taken.items, ["i900"])).toEqual([["rejected", OUTHEARD_RETIREMENT]]);
+        expect((await planned({ items: taken.items })).items).toEqual(taken.items);
+        // The witnesses disagree about C2 on line 3, so the agent that was surer keeps it.
+        const kept = await planned({ items: [stated(3, { speaker: OWNER, confidence: 0.9 })] });
+        expect(namesOn(kept.items, 3)).toEqual([OWNER]);
+        // The agent could read the name of the voice and disagreed.
+        const first = await planned();
+        const knew = await planned({ items: [...first.items, stated(1, { suggestedAt: LATER })] });
+        expect(statesOf(knew.items, ["i900"])).toEqual([["suggested", undefined]]);
+        // The user refused the name of the voice there, so the line keeps the only name that is left.
+        const no = {
+            id: "i901",
+            speaker: TOMAS,
+            status: "rejected",
+            decidedAt: START,
+            decision: { token: "t", previous: { status: "suggested" }, actor: { kind: "window" } },
+        };
+        const refused = await planned({ items: [stated(1), stated(1, no)] });
+        expect(namesOn(refused.items, 1)).toEqual([ALICE]);
+        // An agent's range gives line 1 to the voice. It keeps line 3, where an agent refused a rule's guess of the
+        // same name and nobody else is surer.
+        const range = stated(1, { toSec: meeting.transcript[3]!.startSec, confidence: 0.9, evidence: {} });
+        const guess = { ...stated(3, no), speaker: ALICE, rules: ["voice-embedding", "agent"] };
+        const agents = { ...no.decision, actor: { kind: "agent", harness: "claude-code", session: "s" } };
+        const cut = await planned({ items: [range, { ...guess, decision: agents }] });
+        expect(namesOn(cut.items, 1)).toEqual([TOMAS]);
+        expect(namesOn(cut.items, 3)).toEqual([ALICE]);
+        expect((await planned({ items: cut.items })).items).toEqual(cut.items);
+        // The user's own word is no guess.
+        const told = await planned({ items: [stated(1, { rules: ["agent", "user"] })] });
+        expect(namesOn(told.items, 1)).toEqual([ALICE]);
+    });
+
+    test("what an agent confirmed or refused without hearing it gives way to a sure voice, and what a person did stays", async () => {
+        const decided = (kind: "agent" | "window", more: Record<string, unknown>) => ({
+            id: "i900",
+            kind: "speaker-range",
+            suggestedAt: START,
+            decidedAt: START,
+            label: meeting.transcript[1]!.speaker,
+            fromSec: 10,
+            toSec: 10,
+            confidence: 0.95,
+            decision: {
+                token: "t",
+                previous: { status: "suggested" },
+                actor: kind === "agent" ? { kind, harness: "claude-code", session: "s" } : { kind },
+            },
+            ...more,
+        });
+        const shown = (items: readonly MeetingItem[]) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" && item.status !== "rejected" && item.fromSec === 10 ? [item.speaker] : []
+            );
+        // Both witnesses name Tomáš on line 1.
+        const seat = { rules: ["RA"], evidence: { transcriptLine: 1, labeler: "seat", reason: "seat-of-one" } };
+        const voice = {
+            rules: ["voice-embedding", "agent"],
+            evidence: { transcriptLine: 1, labeler: "voice", reason: "named" },
+        };
+        const stated = { rules: ["agent"], evidence: { reason: "the words fit her" } };
+
+        for (const made of [seat, voice, stated]) {
+            const confirmed = { status: "confirmed", speaker: ALICE, ...made };
+            expect(shown((await planned({ items: [decided("agent", confirmed)] })).items)).toEqual([TOMAS]);
+            expect(shown((await planned({ items: [decided("window", confirmed)] })).items)).toEqual([ALICE]);
+            const same = await planned({ items: [decided("agent", { ...confirmed, speaker: TOMAS })] });
+            expect(same.items.find(({ id }) => id === "i900")?.status).toBe("confirmed");
+        }
+
+        // One word on the call, joined with the full name in the people list: the same person, so nothing opens.
+        const known = { items: [decided("agent", { status: "confirmed", speaker: "Tomik", ...seat })] };
+        const joined = await planned({
+            ...known,
+            samePerson: (a, b) => [a, b].sort().join() === [TOMAS, "Tomik"].sort().join(),
+        });
+        expect(joined.items.find(({ id }) => id === "i900")?.status).toBe("confirmed");
+        expect(shown((await planned(known)).items)).toEqual([TOMAS]);
+
+        const refused = { status: "rejected", speaker: TOMAS, ...voice, rules: ["voice-embedding"] };
+        // Somebody heard the line and said that it is not Tomáš, so his voice opens nothing on it.
+        const heard = decided("window", refused);
+        const { token, ...rest } = heard.decision;
+        const byEar = { ...heard, id: "i901", decision: { token, entry: { action: "reject" }, ...rest } };
+        const kept = await planned({
+            items: [decided("agent", { status: "confirmed", speaker: ALICE, ...seat }), byEar],
+        });
+        expect(kept.items.find(({ id }) => id === "i900")?.status).toBe("confirmed");
+        const agent = await planned({ items: [decided("agent", refused)] });
+        expect(shown(agent.items)).toEqual([TOMAS]);
+        expect(shown((await planned({ items: agent.items })).items)).toEqual([TOMAS]);
+        expect(shown((await planned({ items: [decided("window", refused)] })).items)).toEqual([]);
+    });
+
+    test("an agent's guess about a stretch loses only the lines that a surer voice names", async () => {
+        const label = meeting.transcript[1]!.speaker;
+        const transcript = meeting.transcript.map((entry) => ({ ...entry, speaker: label }));
+        const stretch = {
+            id: "i900",
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: START,
+            label,
+            fromSec: 10,
+            toSec: 30,
+            speaker: OWNER,
+            confidence: 0.9,
+            rules: ["agent"],
+        };
+        // Line 1 is C1 and line 2 is R1, both sure. Line 3 is C2, whose witnesses disagree.
+        const { items } = await planned({ items: [stretch], transcript });
+        const shown = (line: number) =>
+            items.filter(
+                (item) =>
+                    item.kind === "speaker-range" &&
+                    item.status === "suggested" &&
+                    item.fromSec <= line * 10 &&
+                    line * 10 <= item.toSec
+            );
+        expect(shown(1).map((item) => item.kind === "speaker-range" && item.speaker)).toEqual([TOMAS]);
+        expect(shown(2).map((item) => item.kind === "speaker-range" && item.speaker)).toEqual([OWNER]);
+        expect(shown(3)).toContainEqual(
+            expect.objectContaining({
+                speaker: OWNER,
+                rules: ["agent"],
+                evidence: expect.objectContaining({ statedAt: START }),
+            })
+        );
     });
 
     test("a guess goes away when a later run hears that side again without its voice, and comes back with the voice", async () => {
@@ -1662,6 +2060,234 @@ describe("suggestions from whole voices", () => {
         const back = await planned({ items: other.items, sound: named });
         expect(guesses(back)).toEqual([ALICE, ALICE, ALICE, ALICE]);
         expect(about(back)).toBeUndefined();
+    });
+
+    test("what an earlier run said of a voice speaks neither against its new name nor against the source's", async () => {
+        const first = await planned();
+        const ranges = (items: typeof first.items, voice: string) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" && item.evidence?.voiceGroup === voice && item.status === "suggested"
+                    ? [item]
+                    : []
+            );
+        // The call window agreed with the old name then, so the guess carries that rule too.
+        const agreed = structuredClone(first.items);
+        for (const item of ranges(agreed, "C2")) {
+            expect(item.speaker).toBe(ALICE);
+            item.rules = [...item.rules, "E1"];
+            item.confidence = 0.95;
+        }
+
+        const renamed = await planned({
+            items: agreed,
+            sound: HEARD.map((one) => (one.group === "C2" ? sound("C2", TOMAS, { basis: "answered" }) : one)),
+        });
+        expect(ranges(renamed.items, "C2").map(({ speaker, rules }) => [speaker, rules])).toEqual(
+            Array(2).fill([TOMAS, ["voice-embedding"]])
+        );
+        expect(renamed.items.filter((item) => item.evidence?.labelConflict)).toEqual([]);
+
+        // The voice was a number in the run before. Now it has the name that the source writes on its lines.
+        const transcript = meeting.transcript.map((entry, index) =>
+            groups.lines.get(index) === "C3" ? { ...entry, speaker: ALICE } : entry
+        );
+        const numbered = structuredClone(first.items);
+        for (const item of ranges(numbered, "C3")) {
+            expect(item.speaker).toBeUndefined();
+            item.label = ALICE;
+        }
+
+        const named = HEARD.map((one) => (one.group === "C3" ? sound("C3", ALICE, { confidence: 0.95 }) : one));
+        const fresh = await planned({ transcript, sound: named });
+        const again = await planned({ transcript, sound: named, items: numbered });
+        expect(ranges(fresh.items, "C3")).toEqual([]);
+        expect(ranges(again.items, "C3")).toEqual([]);
+    });
+
+    describe("an answer about a whole voice", () => {
+        const LATER = "2026-03-03T09:00:00Z";
+        const LINES = [7, 10, 11, 12];
+        /** The saved voices say Alice, as the engine shows it in a meeting without a project. */
+        const saved = HEARD.map((one) =>
+            one.group === "C3" ? sound("C3", ALICE, { confidence: 0.92, basis: "everybody" }) : one
+        );
+        /** Every line alone and near its voice, but the lines of `far`, which sound like somebody else. */
+        const heard = (far: readonly number[] = []): Hearing[] =>
+            [...groups.lines].map(([index, voice]) => {
+                const line = singleHearing({ index, fromSec: index * 10, toSec: index * 10 + 8, voice, groups });
+                const main = { group: voice, share: 1, seconds: 8, nearness: far.includes(index) ? 0.2 : 0.8 };
+                // Such a line belongs to no voice alone (`byOwnSound`), and its voice still lends it the name.
+                return far.includes(index) ? { ...line, main, group: undefined, kind: "uncertain" } : { ...line, main };
+            });
+        type Items = Awaited<ReturnType<typeof planned>>["items"];
+        const open = (items: Items) =>
+            items.filter(
+                (item): item is QuestionItem =>
+                    item.kind === "question" && item.status === "suggested" && item.evidence?.voiceGroup === "C3"
+            );
+        /** The names on the lines of the voice, with the percentage of a guess. */
+        const shown = (items: Items) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" &&
+                item.status !== "rejected" &&
+                LINES.includes(Number(item.evidence?.transcriptLine))
+                    ? [[item.speaker, item.status === "confirmed" ? "heard" : Math.round((item.confidence ?? 0) * 100)]]
+                    : []
+            );
+        const answer = (items: Items, text: string): Items => {
+            const record = meetingRecordSchema.parse({
+                id: "planning",
+                title: "Planning",
+                start: START,
+                createdAt: START,
+                createdBy: "new",
+                participants: PEOPLE.map(({ name: person, self }) => ({ name: person, self })),
+                items: structuredClone(items),
+            });
+            const question = open(record.items)[0]!;
+            answerQuestion(record, question.id, { answer: text, now: LATER, transcript: meeting.transcript });
+            for (const item of record.items) {
+                if (item.decidedAt === LATER) {
+                    item.decision = {
+                        token: `answer-${question.id}`,
+                        previous: { status: "suggested" },
+                        actor: { kind: "window" },
+                    };
+                }
+            }
+
+            return record.items;
+        };
+        const asked = async (far?: readonly number[]) => (await planned({ sound: saved, hearings: heard(far) })).items;
+        const run = async (items: Items, far?: readonly number[]) =>
+            (await planned({ sound: saved, hearings: heard(far), items })).items;
+
+        test("names the rest of the voice as a guess, against every saved sample", async () => {
+            const before = await asked();
+            expect(shown(before).map(([person]) => person)).toEqual(Array(4).fill(ALICE));
+            expect(open(before)).toHaveLength(1);
+
+            const after = await run(answer(before, TOMAS));
+            expect(shown(after).filter(([, how]) => how === "heard")).toEqual([[TOMAS, "heard"]]);
+            const rest = shown(after).filter(([, how]) => how !== "heard");
+            expect(rest).toEqual(Array(3).fill([TOMAS, 67]));
+            expect(open(after)).toEqual([]);
+        });
+
+        test("that agrees with the engine leaves no line less certain, before and after the next run", async () => {
+            const before = await asked();
+            const direct = answer(before, ALICE);
+            const guesses = (items: Items) => shown(items).filter(([, how]) => how !== "heard");
+            expect(guesses(direct)).toEqual(Array(3).fill([ALICE, 92]));
+            expect(guesses(await run(direct))).toEqual(Array(3).fill([ALICE, 92]));
+        });
+
+        test("that takes nobody clears the refused name from the voice, also where the source wrote it", async () => {
+            const direct = answer(await asked(), "none of these");
+            expect(shown(direct)).toEqual(Array(3).fill([undefined, 0]));
+            // The line that was heard has a refused range, and the run gives it a number beside that.
+            const after = await run(direct);
+            expect(shown(after)).toEqual(Array(4).fill([undefined, 0]));
+            expect(open(after)).toEqual([]);
+
+            // The source wrote the refused name on the lines, and it stands there without a guess of ours.
+            const transcript = meeting.transcript.map((entry, index) =>
+                LINES.includes(index) ? { ...entry, speaker: ALICE } : entry
+            );
+            const labelled = direct.map((item) =>
+                item.kind === "speaker-range" && LINES.includes(Number(item.evidence?.transcriptLine))
+                    ? { ...item, label: ALICE }
+                    : item
+            );
+            const again = await planned({ sound: saved, hearings: heard(), items: labelled, transcript });
+            expect(shown(again.items)).toEqual(Array(4).fill([undefined, 0]));
+        });
+
+        test("about a line that does not sound like the voice asks once more, and keeps no sure name meanwhile", async () => {
+            const [{ clip }] = open(await asked()) as [QuestionItem];
+            const first = clip!.fromSec / 10;
+            const doubted = await run(answer(await asked(), TOMAS), [first]);
+            const rest = () => shown(doubted).filter(([, how]) => how !== "heard");
+            expect(rest()).toEqual(Array(3).fill([ALICE, 60]));
+            const [second, ...others] = open(doubted);
+            expect(others).toEqual([]);
+            expect(second!.question).toStartWith(
+                `You gave the last clip of this voice to ${TOMAS}, but the rest of the voice sounds like somebody else.`
+            );
+            expect(second!.clip!.fromSec).not.toBe(clip!.fromSec);
+            // Another run keeps the one question and its reason.
+            const same = open(await run(doubted, [first]));
+            expect(same.map(({ id, question }) => [id, question])).toEqual([[second!.id, second!.question]]);
+
+            const settled = await run(answer(doubted, TOMAS), [first]);
+            expect(shown(settled).map(([person]) => person)).toEqual(Array(4).fill(TOMAS));
+            expect(open(settled)).toEqual([]);
+
+            // Two clips that both sound like somebody else: nothing asks a third time, and nothing looks sure.
+            const next = second!.clip!.fromSec / 10;
+            const unsettled = await run(answer(doubted, TOMAS), [first, next]);
+            expect(open(unsettled)).toEqual([]);
+            for (const [person, how] of shown(unsettled)) {
+                expect(how === "heard" ? person : how).toEqual(how === "heard" ? TOMAS : 60);
+            }
+        });
+    });
+
+    test("a name that a person took off one line is not given to that line again, by any way that finds it", async () => {
+        const before = (await planned({})).items;
+        const on = (items: MeetingItem[], line: number) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" && item.status !== "rejected" && item.evidence?.transcriptLine === line
+                    ? [item.speaker]
+                    : []
+            );
+        const named = before.find(
+            (item) => item.kind === "speaker-range" && item.status === "suggested" && item.speaker !== undefined
+        );
+        const line = Number(named?.evidence?.transcriptLine);
+        const person = named?.kind === "speaker-range" ? named.speaker : undefined;
+        expect(on(before, line)).toEqual([person]);
+
+        // The question about the line offered him, and somebody took none of its people. The range that it refused had
+        // another name, so only "none of these" keeps him away.
+        const item = { status: "rejected", rules: [], suggestedAt: START, decidedAt: START };
+        const asked = {
+            ...item,
+            id: "i900",
+            kind: "question",
+            status: "confirmed",
+            about: "speaker",
+            fromSec: line * 10,
+            toSec: line * 10 + 8,
+            question: "Who is it?",
+            choices: ["Zita Example", person],
+            decides: ["i901"],
+            priority: 3,
+            answer: "none of these",
+        };
+        const range = {
+            ...item,
+            id: "i901",
+            kind: "speaker-range",
+            label: "Speaker",
+            fromSec: line * 10,
+            toSec: line * 10,
+            speaker: "Zita Example",
+            evidence: { transcriptLine: line },
+            decision: {
+                token: "refused",
+                previous: { status: "suggested" },
+                actor: { kind: "window" },
+                entry: { action: "answer", question: "i900" },
+            },
+        };
+        const refused = [asked, range].map((one) => meetingItemSchema.parse(one));
+        const after = (await planned({ items: refused })).items;
+        expect(on(after, line)).toEqual([]);
+        const others = before.filter((item) => item.id !== named?.id && item.kind === "speaker-range");
+        for (const { evidence } of others) {
+            expect(on(after, Number(evidence?.transcriptLine))).toEqual(on(before, Number(evidence?.transcriptLine)));
+        }
     });
 
     describe("lines that an earlier answer gave to another person", () => {

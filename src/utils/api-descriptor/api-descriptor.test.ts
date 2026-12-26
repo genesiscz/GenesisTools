@@ -298,6 +298,14 @@ describe("declared reaches", () => {
 });
 
 describe("typeDeclarations and undeclaredKeys", () => {
+    test("a key named like an Object member is not declared by the prototype", () => {
+        const schema = { type: "object" as const, properties: { a: { type: "string" as const } } };
+        expect(undeclaredKeys({ a: "x", constructor: 1, toString: 2 }, schema)).toEqual([
+            "$.constructor",
+            "$.toString",
+        ]);
+    });
+
     const part = z.object({ id: z.string() }).meta({ title: "Part" });
     const shape = z.object({
         parts: z.array(part),

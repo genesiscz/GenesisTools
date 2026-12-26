@@ -57,6 +57,8 @@ struct RecordOptions {
     let heartbeatSec: Double
     /// `--max-mb`: stop keeping frames after this many megabytes were written.
     let maxMb: Double?
+    /// `--frame-jpeg`: kept frames are JPEGs of this quality (0 to 1) instead of PNGs.
+    let frameJpeg: Double?
     /// `--control-stdin`: JSON-line commands on stdin, JSON-line events on stderr.
     let controlStdin: Bool
     /// `--until-stop`: the run ends on a `stop` command, not at `--duration`, and `rotate` cuts it into pieces on one
@@ -228,6 +230,7 @@ private func recordOptions(startWarnings: [String]) -> RecordOptions {
         quietMs: optionalNumber("--quiet-ms", min: 0, max: 3_600_000).map { Int($0) },
         heartbeatSec: number("--heartbeat-sec", default: 0, min: 0, max: 3600),
         maxMb: optionalNumber("--max-mb", min: 0.01, max: 1_000_000),
+        frameJpeg: optionalNumber("--frame-jpeg", min: 0.01, max: 1),
         controlStdin: controlStdin,
         untilStop: untilStop,
         keepOverlays: CommandLine.arguments.contains("--keep-overlays"),
@@ -507,6 +510,9 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var reusedFrames = 0
     /// `pause`: frames are counted but neither sampled, kept nor written to the movie.
     private var paused = false
+    private let pauseLock = NSLock()
+    /// `paused` under `pauseLock`.
+    private var pausedNow = false
     let stopped = DispatchSemaphore(value: 0)
     /// The open piece's folder: `--out`, then the folder of each rotate (`--until-stop`). On `queue`.
     private var outDir: String
@@ -604,8 +610,24 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
                 policy.restart(reason: "resume")
                 latestBuffer = nil
             }
+            let changed = paused != value
             paused = value
+            pauseLock.lock()
+            pausedNow = value
+            pauseLock.unlock()
+            // The stream stays open: stopping one can end another app's screen share, and a new one can take many
+            // seconds to give a frame. It only gets as slow as on a still screen.
+            if changed, options.videoOut == nil {
+                applyRate(value ? idleFps : rate.currentFps)
+            }
         }
+    }
+
+    /// Whether the recording is paused, without waiting for the frame queue: a feed asks before it takes a screenshot.
+    var isPausedNow: Bool {
+        pauseLock.lock()
+        defer { pauseLock.unlock() }
+        return pausedNow
     }
 
     /// Keep the focus transition even on a still desktop. The same metadata travels with every display's frames.
@@ -861,18 +883,19 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         lastKeptMs = timestampMs
         reservedFrames += 1
         let index = reservedFrames
-        let file = String(format: "keep-%04d.png", index)
+        let jpeg = options.frameJpeg
+        let file = String(format: "keep-%04d.%@", index, jpeg == nil ? "png" : "jpg")
         let url = URL(fileURLWithPath: outDir).appendingPathComponent(file)
         let frame = KeptFrame(index: index, file: file, timestampMs: timestampMs, changePercent: decision.changePercent,
                               reason: decision.reason, displayID: currentDisplayID, focusedDisplayID: focusedDisplayID,
                               motionBoxes: decision.motionBoxes)
         let encode = { () -> (failure: String?, bytes: Int) in
-            guard let png = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else {
+            guard let data = encodedFrame(cgImage, jpegQuality: jpeg) else {
                 return ("frame at \(timestampMs) ms could not be encoded", 0)
             }
             do {
-                try png.write(to: url, options: .atomic)
-                return (nil, png.count)
+                try data.write(to: url, options: .atomic)
+                return (nil, data.count)
             } catch {
                 return ("frame at \(timestampMs) ms could not be written: \(error.localizedDescription)", 0)
             }
@@ -1081,7 +1104,7 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             idleFps = min(idle ?? idleFps, activeFps)
             rate = FrameRatePolicy(activeFps: activeFps, idleFps: idleFps,
                                    quietMs: options.quietMs)
-            applyRate(activeFps)
+            applyRate(paused && options.videoOut == nil ? idleFps : activeFps)
             return (activeFps, idleFps)
         }
     }
@@ -1157,6 +1180,18 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 /// 1200x181812 bitmap (about 832 MiB, and past what CoreGraphics will allocate); the sheet is
 /// something a human looks at in one glance, so beyond this it samples evenly and says which
 /// frames it took under `sampledFrameIndexes`.
+/// A kept frame's file. The JPEG has the pixels that `sips -s formatOptions` makes from the PNG, for about a fifteenth
+/// of the CPU time: the PNG encoder and a second process fall away (measured 2026-12-26 on 12 frames of 2560 and 2880 px).
+func encodedFrame(_ image: CGImage, jpegQuality: Double?) -> Data? {
+    guard let jpegQuality else {
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+    let data = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary)
+    return CGImageDestinationFinalize(destination) ? data as Data : nil
+}
+
 private let contactSheetMaxCells = 200
 
 /// Picks up to `contactSheetMaxCells` frames, evenly spaced, keeping the first and the last.
@@ -1627,7 +1662,7 @@ func rotateTargetProblem(_ next: String, open: String) -> String? {
     }
     let taken = ((try? files.contentsOfDirectory(atPath: next)) ?? []).contains { name in
         ["metadata.json", "contact.png", "movie-start.json"].contains(name)
-            || (name.hasPrefix("keep-") && name.hasSuffix(".png"))
+            || (name.hasPrefix("keep-") && (name.hasSuffix(".png") || name.hasSuffix(".jpg")))
             || (name.hasPrefix("audio-") && name.hasSuffix(".m4a"))
     }
     return taken ? "rotate refused: \(next) already holds a recording" : nil

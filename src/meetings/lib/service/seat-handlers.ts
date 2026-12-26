@@ -6,7 +6,14 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { OpenedMeeting } from "../opened-meeting";
 import { speakingEvidence } from "../platforms";
 import { roomDeviceOffers } from "../room-devices";
-import { decidedSeatRanges, explicitPreviewSeats, includeSeatVoiceHints, suggestSeats } from "../seat-suggest";
+import {
+    decidedSeatRanges,
+    explicitPreviewSeats,
+    includeCallSpeakers,
+    includeSeatVoiceHints,
+    suggestSeats,
+} from "../seat-suggest";
+import type { SeatVoiceHint } from "../seat-voice";
 import { readSourceCopy } from "../source-copy";
 import { type LinkedSource, sourceRefOf } from "../sources";
 import { mergeMatcher } from "../speaker-scores";
@@ -107,19 +114,22 @@ export async function seatSuggestion({
     const readEvidence = () => (evidence ??= seatEvidence(opened));
     const source = sourceRefOf(record);
     const lines = source && ranges.length ? (await readEvidence()).lines : [];
+    const shown = previewParticipants(record, store);
+    const samePerson = mergeMatcher(opened.peopleMerges);
     const suggestion = suggestSeats({
-        record: previewParticipants(record, store),
+        record: shown,
         ranges,
         lines,
         devices: opened.roomDevices,
         room: params.room,
         remote: params.remote,
-        samePerson: mergeMatcher(opened.peopleMerges),
+        samePerson,
     });
+    let hints: ReadonlyArray<SeatVoiceHint> = [];
     if (source && record.project && suggestion.people.some((row) => row.seat === "unsure" && row.confidence === 0)) {
         const { readSeatVoiceHints } = await import("../seat-voice");
         try {
-            const hints = await readSeatVoiceHints({
+            hints = await readSeatVoiceHints({
                 opened,
                 people: suggestion.people.map((row) => row.name),
                 readEvidence,
@@ -130,6 +140,7 @@ export async function seatSuggestion({
             log.warn({ error, meeting: record.id }, "seat suggestions without voice matches");
         }
     }
+    includeCallSpeakers({ record: shown, suggestion, hints, samePerson });
     const deviceOffers = roomDeviceOffers({
         store,
         meeting: record,

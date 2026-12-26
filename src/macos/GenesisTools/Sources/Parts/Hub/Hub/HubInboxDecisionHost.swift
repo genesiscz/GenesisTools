@@ -43,7 +43,7 @@ struct HubInboxDecisionHost: DecisionStagingHost {
             letters: letters.isEmpty ? nil : letters, takesSeveral: item.takesSeveral,
             recommendedSet: item.takesSeveral
                 ? DecisionAnswering.recommendedSet(item.recommended, count: item.choices?.count ?? 0) : nil,
-            phase: state.sessionSending ? .sending : .staged(since: nil, unsent: nil), staged: staged,
+            phase: state.sessionSending && state.sendTakesItem ? .sending : .staged(since: nil, unsent: nil), staged: staged,
             busy: state.sessionSending || state.writing,
             // The session header's Send all staged sends them all; the card does not repeat it.
             othersStaged: 0)

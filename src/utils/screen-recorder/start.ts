@@ -13,6 +13,7 @@ import {
     rmCallerFromRuntime,
 } from "@genesiscz/utils/rm";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { type AudioCaptureChange, cutAtHandover } from "./audio-session";
 import {
     type AudioSource,
     OCR_READ_DEFAULTS,
@@ -120,6 +121,8 @@ interface PendingFrame {
     kept?: boolean;
 }
 
+const FRAME_JPEG_QUALITY = 0.75;
+
 /** When a piece's frames are written under `frames/`: as the piece ends, or all at the stop. */
 export const FRAME_FLUSHES = ["finish", "piece"] as const;
 export type FrameFlush = (typeof FRAME_FLUSHES)[number];
@@ -148,7 +151,8 @@ export class LibraryRecording extends FrameRecording<number> {
     readonly folder: string;
     private readonly choice: ChosenDisplays;
     private readonly pending: PendingFrame[] = [];
-    private readonly tracks: Array<AudioTrack & { displayId: number; startedAtMs: number }> = [];
+    private tracks: Array<AudioTrack & { displayId: number; startedAtMs: number }> = [];
+    private readonly handovers: AudioCaptureChange[] = [];
     private readonly warnings: string[] = [];
     /** Kept frames whose OCR failed (a timeout under load): counted in the stop answer, not only a note. */
     private ocrFailed = 0;
@@ -202,6 +206,9 @@ export class LibraryRecording extends FrameRecording<number> {
                     heartbeatSec: now.heartbeatSec || undefined,
                     ...(excludedWindows.length ? { excludeWindowIds: [...excludedWindows] } : {}),
                     ...(options.keepOverlays ? { keepOverlays: true } : {}),
+                    ...(options.frames?.format === "jpeg"
+                        ? { frameJpegQuality: options.frames.jpegQuality ?? FRAME_JPEG_QUALITY }
+                        : {}),
                 }),
                 failures: {
                     max: 3,
@@ -219,6 +226,11 @@ export class LibraryRecording extends FrameRecording<number> {
             // The frames count from the recording's start, so the markers do too (the default origin).
             markers: { save: () => this.writeManifest(false) },
             hooks: {
+                onAudioChange: (change) => {
+                    if (change.kind === "handover") {
+                        this.handovers.push(change);
+                    }
+                },
                 // Anything a piece throws ends the recording; the finish still keeps what it recorded.
                 onError: (error) => {
                     log.error({ error, id }, "the library recording stopped on an error");
@@ -278,7 +290,9 @@ export class LibraryRecording extends FrameRecording<number> {
             folder,
             naming: frames.naming ?? "elapsed",
             format:
-                frames.format === "jpeg" ? { kind: "jpeg", quality: frames.jpegQuality ?? 0.75 } : { kind: "original" },
+                frames.format === "jpeg"
+                    ? { kind: "jpeg", quality: frames.jpegQuality ?? FRAME_JPEG_QUALITY }
+                    : { kind: "original" },
             convert: options.deps?.convert,
             ocr: {
                 settings: () => this.settings.ocr,
@@ -394,6 +408,16 @@ export class LibraryRecording extends FrameRecording<number> {
 
             ctx.progress({ done: index + 1, total: frames.length, unit: "frames" });
         }
+
+        this.tracks = this.tracks.flatMap((track) => {
+            const cut = cutAtHandover(track, {
+                source: track.source,
+                fromMs: track.startedAtMs + (track.startOffsetMs ?? 0),
+                changes: this.handovers,
+            });
+            // The continuous sound holds all of it.
+            return cut !== track && cut.durationMs === 0 ? [] : [cut];
+        });
 
         for (const track of this.tracks) {
             if (track.path && existsSync(track.path)) {

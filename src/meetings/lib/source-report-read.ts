@@ -12,6 +12,7 @@ import { checkRecordingMarks, hasCallReadings } from "./own-recording/marks-chec
 import { MEETING_PLATFORMS } from "./platforms";
 import { microphoneSentences } from "./recorded-microphones";
 import { pieceSpan, type SoundTrack } from "./sound";
+import { soundGaps } from "./sound-gaps";
 import { describeSources, type SourceReportInput } from "./source-report";
 import type { MeetingSourcesReport } from "./source-report-schema";
 import { inRecordFolder, type LinkedSource, linkedSources, sourceRefOf } from "./sources";
@@ -47,12 +48,15 @@ async function linesOf(opened: OpenedMeeting, parts: readonly EvidencePart[]): P
             return { missing: "Nobody wrote this meeting down." };
         }
 
-        const lines = new TranscriptLines((await source.load(sourceMeetingId)).transcript);
+        const { transcript, lineShifts, heldLineShifts } = await source.load(sourceMeetingId);
+        const shifts = heldLineShifts ?? lineShifts;
+        const lines = new TranscriptLines(transcript);
         const starts = lines.entries.map((entry, index) => ({ from: entry.startSec ?? 0, to: lines.end(index) ?? 0 }));
         return {
             count: lines.entries.length,
             fromSec: starts[0]?.from ?? 0,
             toSec: starts.reduce((last, { to }) => Math.max(last, to), 0),
+            ...(shifts ? { shifts: { lines: shifts, held: heldLineShifts !== undefined } } : {}),
         };
     } catch (error) {
         log.debug({ error, meeting: opened.record.id }, "the source gives no lines");
@@ -120,9 +124,11 @@ export async function meetingSources(options: {
     const marks = hasCallReadings(store.folder(record.id))
         ? await checkRecordingMarks({ store, record, config, ...(linked ? { linked } : {}) })
         : undefined;
+    const lengthSec = lengthOf({ record, timeline, lines, parts, tracks });
+    const shifts = "missing" in lines ? [] : (lines.shifts?.lines ?? []);
     const report = describeSources({
         meeting: record.id,
-        lengthSec: lengthOf({ record, timeline, lines, parts, tracks }),
+        lengthSec,
         lines,
         ...(missing ? { noCallWindow: missing } : {}),
         sources: parts.map(({ linked: { source }, evidence, failure }, index) => ({
@@ -131,6 +137,9 @@ export async function meetingSources(options: {
             evidence,
             ...(failure ? { failure } : {}),
             tracks: tracks.filter((track) => belongsTo(track, source.id)),
+            ...(opened.hasLines && index === 0 && !inRecordFolder(source.id)
+                ? { soundGaps: soundGaps({ store, record, source, evidence, shifts, lengthSec }) }
+                : {}),
             ...(inRecordFolder(source.id)
                 ? {
                       microphones: microphoneSentences(record.recording, (iso) =>

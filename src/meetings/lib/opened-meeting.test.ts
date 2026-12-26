@@ -29,14 +29,16 @@ import { speakerStatsRead } from "./window-reads";
 
 let stores = 0;
 
-function fakeSource(options: { evidence?: MeetingEvidence | null; clock?: string | null } = {}): TranscriptSource {
+function fakeSource(
+    options: { evidence?: MeetingEvidence | null; clock?: string | null; transcript?: SourceMeeting["transcript"] } = {}
+): TranscriptSource {
     const meeting: SourceMeeting = {
         sourceMeetingId: "abc",
         title: "Planning",
         start: "2026-11-02T15:00:00.000Z",
         participants: [{ name: "Alice Example", self: true, from: ["fake"] }],
         speakers: [],
-        transcript: [
+        transcript: options.transcript ?? [
             { speaker: "Alice Example", startSec: 0, text: "Ahoj." },
             { speaker: "Speaker 2", startSec: 10, text: "Čau." },
         ],
@@ -259,6 +261,60 @@ describe("OpenedMeeting", () => {
         expect(segmentsEndSec((await before.evidence())!.segments)).toBe(2386);
         expect(segmentsEndSec((await after.evidence())!.segments)).toBe(2400);
         expect(await share(before)).toBeLessThan(0.6);
+        // Where the sound of the call is lost, a loud microphone proves nobody: the call can come from the loudspeakers.
+        const callLost = [{ fromSec: late.startSec, toSec: late.endSec }];
+        const lossy = OpenedMeeting.of(store, record, {
+            source: fakeSource({ evidence: { ...evidence, callLost } }),
+            sourceMeetingId: "abc",
+        });
+        const first = turns.find((turn) => turn.mic)!;
+        for (const [meeting, expected] of [
+            [after, 1],
+            [lossy, 0.6],
+        ] as const) {
+            const { raw } = (await meeting.energy()).share!;
+            expect(raw!(late.startSec, late.endSec)).toBeCloseTo(expected, 1);
+            expect(raw!(first.startSec, first.endSec)).toBeCloseTo(1, 1);
+        }
+
+        // The recorder connects again: its last segments before that are later still, as the final text says.
+        const wordsOf = (i: number) => Array.from({ length: 6 }, (_, at) => `w${i}x${at}`).join(" ");
+        const lateBy = new Map([
+            [500, 30],
+            [501, 40],
+            [502, 45],
+        ]);
+        const again = segments.slice(0, 520).flatMap((segment, i) => {
+            const shiftSec = lateBy.get(i) ?? 0;
+            return i > 502 && i < 515
+                ? []
+                : [
+                      {
+                          ...segment,
+                          startSec: segment.startSec + 14 - (shiftSec || 14),
+                          endSec: segment.endSec + 14 - (shiftSec || 14),
+                          channel: "system" as const,
+                          text: wordsOf(i),
+                          connection: i < 510 ? 0 : 1,
+                      },
+                  ];
+        });
+        const lines = turns.map((turn, i) => ({ speaker: "Speaker 1", startSec: turn.startSec, text: wordsOf(i) }));
+        const reconnected = OpenedMeeting.of(store, record, {
+            source: fakeSource({
+                evidence: { ...evidence, segments: again },
+                transcript: lines,
+            }),
+            sourceMeetingId: "abc",
+        });
+        const found = (await reconnected.evidence())!;
+        // Every segment here is on the call, so the energy finds no offset, and the words give the whole way.
+        expect(found.segmentShifts).toEqual([
+            { channel: "call", fromSec: 450 * 4 - 14, toSec: 502 * 4 - 45, shiftSec: 14, toShiftSec: 45, segments: 53 },
+        ]);
+        const startOf = (i: number) => found.segments.find(({ text }) => text === wordsOf(i))?.startSec;
+        expect([460, 500, 501, 502].map(startOf)).toEqual([1840, 2000, 2004, 2008]);
+        expect(startOf(515)).toBe(515 * 4 - 14);
     });
 
     test("a bot in the call and a control of the call app are nobody who was there", async () => {
@@ -275,6 +331,37 @@ describe("OpenedMeeting", () => {
         const opened = OpenedMeeting.of(store, record, { source: fakeSource(), sourceMeetingId: "abc" });
 
         expect((await opened.presence())?.map(({ name }) => name)).toEqual(["alice@example.com"]);
+    });
+
+    test("a control of the call window that stands as the user gives name and seat to the owner of the other meetings", async () => {
+        const control = "Has control of production tools";
+        const { store, record } = await newRecord({
+            participants: [
+                { name: control, aliases: ["alice@example.com"], self: true, from: ["platform-roster"] },
+                { name: "Carol Example", from: ["platform-roster"] },
+            ],
+            seats: { room: [control, "Carol Example"], remote: [] },
+        });
+        await store.create(
+            {
+                title: "Another",
+                start: "2026-11-03T15:00:00.000Z",
+                createdBy: "new",
+                participants: [{ name: "Alice Example", self: true, from: ["fake"] }],
+            },
+            { command: "new", change: "test" }
+        );
+        const source = fakeSource({ evidence: null });
+        const opened = OpenedMeeting.of(store, record, { source, sourceMeetingId: "abc" });
+
+        expect(await opened.joinParticipantNames()).toBe(true);
+        const saved = store.read(record.id)!;
+        expect(saved.participants).toMatchObject([
+            { name: "Alice Example", aliases: ["alice@example.com"], self: true },
+            { name: "Carol Example" },
+        ]);
+        expect(saved.seats?.room).toEqual(["Alice Example", "Carol Example"]);
+        expect(await opened.joinParticipantNames()).toBe(false);
     });
 
     test("reading the source, evidence, presence and energy never writes the record", async () => {
@@ -525,6 +612,39 @@ describe("the word check provider per language", () => {
                 opened.check?.dispose();
             }
             expect(sk).toHaveBeenCalledTimes(2);
+        } finally {
+            cs.mockRestore();
+            sk.mockRestore();
+        }
+    });
+
+    test("a Slovak word under a Czech speaker's label is known when somebody in the meeting speaks Slovak", async () => {
+        const { WORD_LANGUAGES } = await import("./word-languages");
+        const { wordCheckFor } = await import("./word-check");
+        const checkOf = (language: string, known: string[]) => ({
+            available: true as const,
+            check: {
+                provider: "fixture",
+                language,
+                verdict: (word: string) => ({
+                    class: known.includes(word) ? ("dictionary" as const) : ("unknown" as const),
+                    count: 0,
+                }),
+                dispose: () => {},
+            },
+        });
+        const cs = spyOn(WORD_LANGUAGES.cs!, "open").mockResolvedValue(checkOf("cs", []));
+        const sk = spyOn(WORD_LANGUAGES.sk!, "open").mockResolvedValue(checkOf("sk", ["rovnaký"]));
+        const czech = { speaker: "A", startSec: 10, text: "ještě rovnaký zelnworp" };
+        try {
+            const mixed = await wordCheckFor("hunspell", [
+                { speaker: "B", startSec: 0, text: "ľahký môžem ďalej" },
+                czech,
+            ]);
+            expect(mixed.check?.verdict("rovnaký").class).toBe("dictionary");
+            expect(mixed.check?.verdict("zelnworp").class).toBe("unknown");
+            const alone = await wordCheckFor("hunspell", [czech]);
+            expect(alone.check?.verdict("rovnaký").class).toBe("unknown");
         } finally {
             cs.mockRestore();
             sk.mockRestore();
@@ -811,6 +931,7 @@ describe("suggest attendance resilience", () => {
                     rules: ["terms"],
                     attendance: "teams",
                     wordCheck: "off",
+                    mode: "legacy",
                 });
                 const { attendanceDetail } = await import("./opened-meeting");
                 const saved = new MeetingStore(store.storage).read(record.id)!;
@@ -1573,6 +1694,39 @@ describe("the record's own copy of its source", () => {
             load.mockRejectedValue(new Error("the app is gone"));
             await refreshSavedSource(record, store);
             expect(await saved()).toEqual(final.transcript);
+        } finally {
+            load.mockRestore();
+            evidence.mockRestore();
+            clock.mockRestore();
+        }
+    });
+
+    test("a read leaves the copy as it is, and a command that changes the meeting brings it up to date", async () => {
+        const { store, record } = await newRecord({ sources: { wisprflow: { meetingId: "abc" } } });
+        const folder = store.folder(record.id);
+        const final = await fakeSource().load("abc");
+        const draft = [{ speaker: "Me", startSec: 0, text: "Ahoj. Čau." }];
+        saveSourceCopy(folder, "meeting", ref, { ...final, draft: true, transcript: draft });
+        const load = spyOn(wisprflowSource, "load").mockResolvedValue(final);
+        const evidence = spyOn(wisprflowSource, "evidence").mockResolvedValue(null);
+        const clock = spyOn(wisprflowSource, "recordingClock").mockResolvedValue(null);
+        const copied = () => readSourceCopy(folder, "meeting", ref)?.value.transcript;
+
+        try {
+            const read = OpenedMeeting.of(store, record);
+            // The reader gets the final lines, and so does the same reading under other settings or seats.
+            expect((await read.meeting()).transcript).toEqual(final.transcript);
+            await read.evidence();
+            await OpenedMeeting.of(store, record)
+                .withSeats({ room: ["Alice Example"], remote: [] })
+                .meeting();
+            expect(copied()).toEqual(draft);
+            expect(readSourceCopy(folder, "clock", ref)).toBeUndefined();
+
+            await OpenedMeeting.forChange(store, record)
+                .withSeats({ room: ["Alice Example"], remote: [] })
+                .meeting();
+            expect(copied()).toEqual(final.transcript);
         } finally {
             load.mockRestore();
             evidence.mockRestore();

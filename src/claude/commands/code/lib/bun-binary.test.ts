@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { extractBunModules, replaceBunModule } from "./bun-binary";
+import { readClaudeModules } from "./managed-patches";
 
 const TRAILER = new TextEncoder().encode("\n---- Bun! ----\n");
 
@@ -171,4 +172,12 @@ test("replaces one module and clears only its cached bytecode pointer", () => {
         "modified",
         "neighbor",
     ]);
+});
+
+test("a build without JavaScript text is refused by its real reason, and one with text is read", () => {
+    const build = (contents: string) =>
+        Buffer.from(buildFixture([{ name: "/$bunfs/root/cli.js", contents, loader: 1 }], 0));
+
+    expect(() => readClaudeModules(build(""), "/opt/claude")).toThrow(/only compiled bytecode/);
+    expect(readClaudeModules(build("let a;"), "/opt/claude")).toHaveLength(1);
 });

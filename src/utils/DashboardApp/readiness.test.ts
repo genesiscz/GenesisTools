@@ -19,7 +19,7 @@ describe("isHttpServingStatus", () => {
 });
 
 function freePort(): number {
-    const server = Bun.serve({ port: 0, fetch: () => new Response("") });
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
     const port = server.port;
     server.stop(true);
 
@@ -45,7 +45,7 @@ describe("waitForReady with a detached child", () => {
     });
 
     test("a live child is still waited for until it serves", async () => {
-        const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+        const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") });
         const alive = new AbortController();
 
         try {
@@ -63,6 +63,7 @@ describe("waitForReady with a detached child", () => {
 describe("a server that answers with an error", () => {
     test("a page that keeps answering 500 is reported broken, with the body", async () => {
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch: () => Response.json({ status: 500, unhandled: true, message: "HTTPError" }, { status: 500 }),
         });
@@ -80,6 +81,7 @@ describe("a server that answers with an error", () => {
     test("a first 500 that turns into a 200 is ready and not broken", async () => {
         let calls = 0;
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch: () => (calls++ === 0 ? new Response("warming up", { status: 500 }) : new Response("ok")),
         });
@@ -95,11 +97,13 @@ describe("a server that answers with an error", () => {
     test("a 500 followed by a gateway status or a stopped server times out not ready, not broken", async () => {
         let calls = 0;
         const gateway = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch: () => new Response("upstream", { status: calls++ === 0 ? 500 : 503 }),
         });
         let stoppedCalls = 0;
         const stopped = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch: () => {
                 if (stoppedCalls++ === 0) {

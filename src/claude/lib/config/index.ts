@@ -1,4 +1,3 @@
-import { determineAccountLabel } from "@genesiscz/utils/claude/account-label";
 import { logger } from "@genesiscz/utils/logger";
 import { isRecord } from "@genesiscz/utils/object";
 import { Storage } from "@genesiscz/utils/storage/storage";
@@ -233,7 +232,15 @@ export async function lowQuotaSwitchSetting(): Promise<{ value: LowQuotaSwitch; 
         return { value: { ...DEFAULT_LOW_QUOTA_SWITCH }, source: "default" };
     }
 
-    const record = isRecord(saved) ? saved : {};
+    if (!isRecord(saved)) {
+        logger.warn(
+            { saved, file: storage.getConfigPath() },
+            "claude config launch.lowQuotaSwitch is not an object; using the defaults"
+        );
+        return { value: { ...DEFAULT_LOW_QUOTA_SWITCH }, source: "default" };
+    }
+
+    const record = saved;
     const value: LowQuotaSwitch = {
         enabled: typeof record.enabled === "boolean" ? record.enabled : DEFAULT_LOW_QUOTA_SWITCH.enabled,
         fiveHourLeftBelowPct: isPercent(record.fiveHourLeftBelowPct)
@@ -254,7 +261,11 @@ export async function lowQuotaSwitchSetting(): Promise<{ value: LowQuotaSwitch; 
         );
     }
 
-    return { value, source: "file" };
+    const anyFromFile =
+        typeof record.enabled === "boolean" ||
+        isPercent(record.fiveHourLeftBelowPct) ||
+        isPercent(record.weeklyLeftBelowPct);
+    return { value, source: anyFromFile ? "file" : "default" };
 }
 
 /** Saves the given keys of `launch.lowQuotaSwitch` through the locked read-modify-write; the other keys stay. */
@@ -310,56 +321,4 @@ export function updateConfig(updater: (config: ClaudeConfig) => void): Promise<C
         // Write back the full merged config
         Object.assign(raw, config);
     });
-}
-
-/**
- * Fetch profiles for all accounts and update their labels in the config.
- * Best-effort — failures are silently ignored.
- */
-export async function refreshAccountLabels(): Promise<void> {
-    const { fetchOAuthProfile } = await import("@genesiscz/utils/claude/auth");
-    const { AiConfigStore } = await import("@genesiscz/utils/ai/config/AiConfigStore");
-    const { resolveSecret } = await import("@genesiscz/utils/security");
-
-    const store = await AiConfigStore.load();
-    const accounts = store.accounts({ provider: "anthropic-sub" });
-
-    if (accounts.length === 0) {
-        return;
-    }
-
-    const profiles = await Promise.all(
-        accounts.map(async (acc) => {
-            try {
-                // Resolved here, where the profile request spends it.
-                return await fetchOAuthProfile((await resolveSecret(acc.credentials.accessToken)) ?? "");
-            } catch (err) {
-                logger.debug({ err, account: acc.name }, "[claude] refreshAccountLabels: per-account fetch failed");
-                return undefined;
-            }
-        })
-    );
-
-    // Batch all label updates into a single disk write, keyed by the immutable id
-    const updates = new Map<string, string>();
-
-    for (let i = 0; i < accounts.length; i++) {
-        const newLabel = determineAccountLabel(profiles[i]);
-
-        if (newLabel && newLabel !== accounts[i].label) {
-            updates.set(accounts[i].id, newLabel);
-        }
-    }
-
-    if (updates.size > 0) {
-        await store.mutate((data) => {
-            for (const [id, label] of updates) {
-                const acc = data.accounts.find((a) => a.id === id);
-
-                if (acc) {
-                    acc.label = label;
-                }
-            }
-        });
-    }
 }

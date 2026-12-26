@@ -1,6 +1,7 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { MeetingsStateError } from "@genesiscz/utils/meetings/conflict";
+import { isRosterControl } from "@genesiscz/utils/meetings/people";
 import { type JoinPart, type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import {
     MEETING_SOURCE_IDS,
@@ -16,6 +17,7 @@ import type { LocalSourceAudio } from "./source-audio-discovery";
 import {
     copyBackedSource,
     copyOnlySource,
+    hasLinesElsewhere,
     hasSourceCopy,
     ownedCopySource,
     readSourceCopy,
@@ -30,7 +32,10 @@ const MEETING_SOURCES: Record<
     MeetingSourceId,
     {
         open: (store: MeetingStore) => Promise<TranscriptSource>;
-        localTranscript: (sourceMeetingId: string, store: MeetingStore) => Promise<TranscriptEntry[]>;
+        localTranscript: (
+            sourceMeetingId: string,
+            store: MeetingStore
+        ) => Promise<Pick<SourceMeeting, "transcript" | "lineShifts">>;
         /**
          * The source's own files are in the meeting folder: a read of it is always local and never old, and there is
          * no sound of a provider to preserve.
@@ -45,7 +50,7 @@ const MEETING_SOURCES: Record<
         localTranscript: async (sourceMeetingId) => {
             // lint-rules-ignore: each meeting source brings its own reader, loaded on demand
             const { loadMeeting } = await import("@app/wisprflow/lib/source");
-            return (await loadMeeting(sourceMeetingId, { source: "local", transcript: true })).data.transcript;
+            return (await loadMeeting(sourceMeetingId, { source: "local", transcript: true })).data;
         },
     },
     recorder: {
@@ -59,7 +64,7 @@ const MEETING_SOURCES: Record<
                 throw new Error(`The recording of ${sourceMeetingId} has no words yet.`);
             }
 
-            return words.transcript;
+            return { transcript: words.transcript };
         },
     },
 };
@@ -116,13 +121,16 @@ export async function liveSourceMeetingId(id: MeetingSourceId): Promise<string |
 }
 
 /**
- * The meeting with its speaker labels and names composed (NFC). The CLI composes its arguments (`src/meetings/index.ts`),
+ * The meeting as every source gives it: no control or bot of the call window among its people, and its speaker labels
+ * and names composed (NFC). The CLI composes its arguments (`src/meetings/index.ts`),
  * so a label typed or answered in the window matches a source label only when the source's is composed too.
  */
 export function composedMeeting(meeting: SourceMeeting): SourceMeeting {
     return {
         ...meeting,
-        participants: meeting.participants.map((person) => ({ ...person, name: person.name.normalize("NFC") })),
+        participants: meeting.participants.flatMap((person) =>
+            isRosterControl(person.name) ? [] : [{ ...person, name: person.name.normalize("NFC") }]
+        ),
         speakers: meeting.speakers.map((speaker) => ({ ...speaker, name: speaker.name.normalize("NFC") })),
         transcript: composedTranscript(meeting.transcript),
     };
@@ -501,9 +509,12 @@ export async function localMeetingTranscript(record: MeetingRecord, store?: Meet
         throw new Error(`Unknown source "${ref.sourceId}". Known: ${MEETING_SOURCE_IDS.join(", ")}`);
     }
     try {
-        return composedTranscript(
-            await MEETING_SOURCES[ref.sourceId].localTranscript(ref.sourceMeetingId, store ?? new MeetingStore())
-        );
+        const meetings = store ?? new MeetingStore();
+        const local = await MEETING_SOURCES[ref.sourceId].localTranscript(ref.sourceMeetingId, meetings);
+        const saved = local.lineShifts && readSourceCopy(meetings.folder(record.id), "meeting", ref)?.value;
+        // The items of this record still name its lines by their old times (`heldLines`).
+        const held = saved && !saved.lineShifts && hasLinesElsewhere(saved.transcript, local.transcript);
+        return composedTranscript(held ? saved.transcript : local.transcript);
     } catch (error) {
         const saved = store ? readSourceCopy(store.folder(record.id), "meeting", ref) : undefined;
 

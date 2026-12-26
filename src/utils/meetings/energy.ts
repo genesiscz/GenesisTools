@@ -9,6 +9,8 @@ const { log } = logger.scoped("meetings-energy");
 
 /** Samples per second of the downmix, and samples per energy block (100 ms). */
 const RATE = 2000;
+/** For a stuck ffmpeg: a recording of 10.5 hours took 85 s at a load of 100. */
+export const DOWNMIX_LIMIT_MS = 30 * 60_000;
 const BLOCK = 200;
 /** Below this mean RMS on both channels together the line is near silence, and their ratio means nothing. */
 export const QUIET = 60;
@@ -106,13 +108,22 @@ export async function channelEnergy(
                 "s16le",
                 rightRaw,
             ],
-            { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 300_000, killSignal: "SIGKILL", signal }
+            {
+                stdin: "ignore",
+                stdout: "ignore",
+                stderr: "pipe",
+                timeout: DOWNMIX_LIMIT_MS,
+                killSignal: "SIGKILL",
+                signal,
+            }
         );
         const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 
         signal?.throwIfAborted();
         if (proc.signalCode === "SIGKILL") {
-            throw new Error(`ffmpeg energy processing terminated for ${audioPath} (deadline 300 s)`);
+            throw new Error(
+                `ffmpeg energy processing terminated for ${audioPath} (deadline ${DOWNMIX_LIMIT_MS / 1000} s)`
+            );
         }
 
         if (exitCode !== 0) {

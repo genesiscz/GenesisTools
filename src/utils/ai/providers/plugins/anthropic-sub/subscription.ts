@@ -1,7 +1,8 @@
 import { patchAccount } from "@genesiscz/utils/ai/config/account-ops";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import { probeTokenOrg } from "@genesiscz/utils/claude/account-fingerprint";
-import { fetchOAuthProfile } from "@genesiscz/utils/claude/auth";
+import { determineAccountLabel } from "@genesiscz/utils/claude/account-label";
+import { fetchOAuthProfile, PROFILE_SCOPE } from "@genesiscz/utils/claude/auth";
 import { resolveAccountToken } from "@genesiscz/utils/claude/subscription-auth";
 import { claudeLoginCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { logger } from "@genesiscz/utils/logger";
@@ -102,9 +103,48 @@ export function isAnchorDue(
     return now - account.subscriptionCheckedAt > SUBSCRIPTION_RECHECK_MS;
 }
 
+/** At most one profile read per account in this interval with the long-lived token, a failed one included. */
+export const LONG_LIVED_PROFILE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/** The last read is a day old, and the long-lived token was minted with `user:profile`, so it may read the profile. */
+export function isLongLivedProfileDue(
+    account: Pick<AccountEntry, "credentials" | "subscriptionCheckedAt" | "longLivedProfileFailedAt">,
+    now: number = Date.now()
+): boolean {
+    if (!account.credentials.longLivedTokenScopes?.includes(PROFILE_SCOPE)) {
+        return false;
+    }
+
+    const last = Math.max(account.subscriptionCheckedAt ?? 0, account.longLivedProfileFailedAt ?? 0);
+    return now - last >= LONG_LIVED_PROFILE_INTERVAL_MS;
+}
+
+/**
+ * The profile read of an account whose OAuth pair is dead. Without it the plan and its label stay as they were when
+ * the pair died (2026-12-22: two accounts changed their plan after that, and each showed the other one's size). The
+ * failure is stamped on disk, because the usage daemon is a new process every minute. Never throws.
+ */
+export async function refreshProfileWithLongLivedToken(
+    account: AccountEntry,
+    token: string,
+    now: number = Date.now()
+): Promise<void> {
+    if (await refreshSubscriptionProfile(account, token, now)) {
+        return;
+    }
+
+    account.longLivedProfileFailedAt = now;
+
+    try {
+        await patchAccount(account.id, { fields: { longLivedProfileFailedAt: now } });
+    } catch (error) {
+        logger.warn({ error }, `[subscription:${account.name}] could not record the failed profile read`);
+    }
+}
+
 /**
  * Read the OAuth profile with a token the caller ALREADY resolved, and persist
- * the anchor plus the plan fields. Taking the token as an argument is the whole
+ * the anchor plus the plan fields and the plan label. Taking the token as an argument is the whole
  * point: the poller resolves each account's token exactly once per run, and a
  * second independent `resolveAccountToken` here used to double every refresh
  * attempt (2,162 refresh initiations for two dead-grant accounts on
@@ -122,12 +162,15 @@ export async function refreshSubscriptionProfile(
 
     if (!profile) {
         markAnchorFailure(account.name, now);
-        logger.debug(`[subscription:${account.name}] profile unavailable`);
+        logger.warn(
+            `[subscription:${account.name}] the profile could not be read; the plan label stays "${account.label ?? "none"}"`
+        );
         return false;
     }
 
     const status = profile.organization.subscription_status;
     const patch = {
+        label: determineAccountLabel(profile) ?? account.label,
         // A missing anchor must not erase the stored one.
         subscriptionCreatedAt: profile.organization.subscription_created_at || account.subscriptionCreatedAt,
         subscriptionPlan: profile.organization.organization_type,
@@ -148,7 +191,7 @@ export async function refreshSubscriptionProfile(
     try {
         await patchAccount(account.id, { fields: patch });
         logger.info(
-            `[subscription:${account.name}] plan ${patch.subscriptionPlan ?? "unknown"} (${patch.subscriptionStatus ?? "unknown"}), anchor ${patch.subscriptionCreatedAt ?? "unknown"}`
+            `[subscription:${account.name}] label ${patch.label ?? "none"}, plan ${patch.subscriptionPlan ?? "unknown"} (${patch.subscriptionStatus ?? "unknown"}), anchor ${patch.subscriptionCreatedAt ?? "unknown"}`
         );
     } catch (err) {
         markAnchorFailure(account.name, now);
@@ -174,8 +217,9 @@ export async function refreshSubscriptionProfile(
  * thing that is broken. Observed on a live account 2026-08-29: renewed hours
  * earlier, still rendered as an expired free account.
  *
- * The long-lived setup token is the way out. It cannot read the profile (inference
- * scope only), but `probeTokenOrg` proves whether the ORG still permits OAuth,
+ * The long-lived setup token is the way out. One without `user:profile` cannot read the
+ * profile (`refreshProfileWithLongLivedToken` is for one that has it), but
+ * `probeTokenOrg` proves whether the ORG still permits OAuth,
  * and a live org cannot be the dead free org the stored fields describe. That is
  * not enough to NAME the new plan, so the reading is not overwritten with a guess:
  * `planContradictedAt` records that evidence was seen against it, and

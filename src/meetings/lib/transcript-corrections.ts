@@ -11,6 +11,7 @@ import {
     showsAsGuess,
     strongestFirst,
     strongestRange,
+    voiceScoreOf,
     weakestFirst,
 } from "@genesiscz/utils/meetings/range-strength";
 import {
@@ -36,7 +37,7 @@ import {
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock, type TranscriptFormat } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
+import { foldWord, termFixPattern } from "@genesiscz/utils/transcribe/terms";
 import type { NameAuthority, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
 import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
@@ -46,6 +47,7 @@ import { relatedReadings } from "./engine/review/RecurringReview";
 import { repeatedLabelScores } from "./engine/review/RepeatedLabelReview";
 import { voiceFindingOf } from "./engine/words/finding";
 import { openQuestions } from "./questions";
+import { refusedNames, refusedOnLine } from "./refused-names";
 import { standingAssignment } from "./speaker-assign";
 import { needsSpeakerReview } from "./speaker-scores";
 import { diagnoseTermAddress } from "./term-address";
@@ -95,6 +97,8 @@ function unclearPassages(
         item.kind === "term" &&
         item.proposed !== undefined &&
         !item.rules.includes(MeetingRule.UnknownWord) &&
+        // Another accent or another case is the same word to a reader, so the word keeps its line readable.
+        foldWord(item.heard) !== foldWord(item.proposed) &&
         unaskedLow(item)
             ? [
                   {
@@ -375,10 +379,12 @@ export function correctionsOf(
                       item: item.id,
                       ...rangeAddress(item),
                       ...guessOf(item),
+                      ...(item.status === "suggested" ? { refusable: true } : {}),
                   },
               ]
             : []
     );
+    const refused = refusedNames(record, name);
     const assignmentRanges = assignments.map((assignment) => ({
         label: assignment.label,
         fromSec: assignment.fromSec - LINE_AT_TOLERANCE_SEC,
@@ -409,6 +415,14 @@ export function correctionsOf(
                 (rangeLine(range) === undefined || line === undefined || rangeLine(range) === line)
         );
 
+        // The strongest range answers, and a name that is only its guess stays one, as on the range's own line: another
+        // range that names the same person plainly makes it plain.
+        const backed = (range: (typeof covering)[number] | undefined) => {
+            const guess = range && "guess" in range ? range.guess : undefined;
+            const plain = covering.some((one) => one.speaker === range?.speaker && !("guess" in one));
+            return range && { speaker: range.speaker, ...(guess === undefined || plain ? {} : { guess }) };
+        };
+
         // With no line of its own, a correction takes an addressed range only when the addressed ranges at that second
         // agree (an older record's join has no address); when two lines there belong to different people, only an
         // unaddressed range answers, else the label stays.
@@ -416,11 +430,11 @@ export function correctionsOf(
             const addressed = new Set(covering.filter((range) => rangeLine(range) !== undefined).map((r) => r.speaker));
 
             if (addressed.size > 1) {
-                return covering.findLast((range) => rangeLine(range) === undefined)?.speaker;
+                return backed(covering.findLast((range) => rangeLine(range) === undefined));
             }
         }
 
-        return covering.at(-1)?.speaker;
+        return backed(covering.at(-1));
     };
 
     return {
@@ -431,6 +445,7 @@ export function correctionsOf(
             ),
         },
         // The removal's own line address, so two identical lines at one second are told apart, never both refused.
+        ...(refused.length > 0 ? { refused } : {}),
         removals: used.flatMap((item) =>
             item.kind === "removal"
                 ? [{ item: item.id, fromSec: item.fromSec, toSec: item.toSec, heard: item.heard, ...address(item) }]
@@ -445,7 +460,7 @@ export function correctionsOf(
                           ...address(item),
                           item: item.id,
                           ...(item.speaker
-                              ? { speaker: voiceAt(item.speaker, item.atSec, lineOf(item)) ?? item.speaker }
+                              ? (voiceAt(item.speaker, item.atSec, lineOf(item)) ?? { speaker: item.speaker })
                               : {}),
                           ...(item.joined ? { joined: item.joined } : {}),
                       },
@@ -488,9 +503,13 @@ export function correctionsOf(
             ? {}
             : { dictionary: resolveDictionary(config, { project: record.project, meeting: record.dictionary }) }),
         notes: opts.format === "md" ? "sup" : "inline",
-        ...(passages.length > 0 ? { unclear: { label: languageSettings(config).render.unclearLabel, passages } } : {}),
+        ...(passages.length > 0 || refused.length > 0
+            ? { unclear: { label: languageSettings(config).render.unclearLabel, passages } }
+            : {}),
     };
 }
+
+type RangeItem = Extract<MeetingItem, { kind: "speaker-range" }>;
 
 /** What the transcript of a meeting is after its corrections, and what became of each item it applied. */
 export interface CorrectedTranscript extends Omit<CorrectionsApplied, "named" | "guessed" | "sources"> {
@@ -595,6 +614,31 @@ export function correctTranscript(options: {
     const guessedAs = new Map<TranscriptEntry, string>();
     // Who stands behind the name of each line a decision or a rename gave; the others show the source's own label.
     const namedBy = new Map<TranscriptEntry, NameAuthority>();
+    const isGuess = (item: MeetingItem) =>
+        showsAsGuess(item, options.applyAbove ?? config.global.suggest.applyAbove, {
+            fused: config.global.speakerLabels.fusion.mode === "independent",
+        });
+    /**
+     * The range behind a name that shows plainly. Where the strongest range is itself only a guess, another finding for
+     * the same person made the name plain, so its number and its source are the ones to show. The source's own label has
+     * no range.
+     */
+    const plainRange = (proposal: RangeItem | undefined, others: readonly RangeItem[]) =>
+        proposal?.speaker && isGuess(proposal)
+            ? strongestRange(
+                  others.filter(
+                      (one) =>
+                          one.speaker &&
+                          sameName(nameOf(one.speaker), nameOf(proposal.speaker!)) &&
+                          !needsSpeakerReview(one) &&
+                          !isGuess(one)
+                  )
+              )
+            : proposal;
+    // The name that a line has from its source label alone, after the renames.
+    const labelNames = (label: string, person: string) =>
+        sameName(nameOf(corrections.labels?.[label] ?? label), nameOf(person));
+    const refused = refusedNames(record, nameOf);
     const repeated = options.withSuggested ? repeatedLabelScores(record, transcript) : undefined;
     const applied = {
         ...corrected,
@@ -667,10 +711,17 @@ export function correctTranscript(options: {
                 return [{ ...decided, speaker, band: "open", guess: false, voices }];
             }
             const proposals = speakerRanges.filter(
-                (item) => item.status !== "rejected" && covers(item, { atSec, sourceIndex })
+                (item) =>
+                    item.status !== "rejected" &&
+                    covers(item, { atSec, sourceIndex }) &&
+                    !(
+                        item.status === "suggested" &&
+                        item.speaker &&
+                        atSec !== undefined &&
+                        refusedOnLine(refused, { label: item.label, atSec, index: sourceIndex }, item.speaker)
+                    )
             );
             const proposal = strongestRange(proposals);
-            const confidence = proposal?.confidence;
             const assigned = assignment !== undefined;
             // A reviewed point may overlap an earlier, higher-scoring automatic range.
             // Keep the hold on the exact address even when that other range wins the normal ranking.
@@ -718,14 +769,6 @@ export function correctTranscript(options: {
                     },
                 ];
             }
-            const voiceName =
-                (options.withSuggested || options.include?.includes(proposal?.id ?? "")) &&
-                !assigned &&
-                proposal?.status === "suggested" &&
-                !needsSpeakerReview(proposal) &&
-                proposal.speaker &&
-                namedByVoice(proposal);
-            const score = typeof proposal?.evidence?.score === "number" ? proposal.evidence.score : confidence;
             let band: TranscriptEntry["band"];
 
             if (isUnclearMarker(entry.speaker, unclearLabel)) {
@@ -735,14 +778,15 @@ export function correctTranscript(options: {
                 // suggestion, so a reader that draws the suggested name (the window's chip) draws the assigned person,
                 // as every transcript format does.
                 band = "confirmed";
+            } else if (entry.guess) {
+                // Also where a join gave the line a guessed voice and the range on the line names somebody else.
+                band = "guess";
             } else if (proposal?.status === "confirmed") {
                 band = "confirmed";
             } else if (proposal) {
                 // A coincident provider name can stay visible below threshold. Only a
                 // range that actually supplied the name counts as automatic support.
-                if (entry.guess) {
-                    band = "guess";
-                } else if (
+                if (
                     named.has(rawEntry) &&
                     // Another correction (a join, an assignment) can name the line while this range stays unused.
                     (!proposal.speaker ||
@@ -753,11 +797,25 @@ export function correctTranscript(options: {
                 }
             }
 
+            const naming = band === "applied" ? plainRange(proposal, proposals) : proposal;
+            const confidence = naming?.confidence;
             // A linked reading can show a different name from the undecided range.
             // Never give it that range's confidence or promote it through a display threshold.
             const guess = guessed.get(rawEntry)?.normalize("NFC");
             const suggested = proposal?.speaker && nameOf(proposal.speaker).normalize("NFC");
             const linkedGuess = guess !== undefined && guess !== suggested;
+            // The voice is the source of a name only where its range supplied it. A plain name that the line's own label
+            // already gives came from the label, and the voice only agrees with it.
+            const voiceName =
+                (band === "guess" || band === "applied") &&
+                (options.withSuggested || options.include?.includes(naming?.id ?? "")) &&
+                !assigned &&
+                naming?.status === "suggested" &&
+                !needsSpeakerReview(naming) &&
+                naming.speaker &&
+                namedByVoice(naming) &&
+                !(band === "applied" && labelNames(naming.label, naming.speaker));
+            const nameScore = voiceName ? voiceScoreOf(naming) : undefined;
             const line: TranscriptEntry = {
                 ...entry,
                 // A mark (`[unclear: …]`, `[Name: 60 %]`) was built from names already resolved; a plain name is
@@ -769,7 +827,7 @@ export function correctTranscript(options: {
                 ...(proposal && !assigned
                     ? {
                           ...(confidence === undefined || linkedGuess ? {} : { confidence }),
-                          ...((guess ?? suggested) ? { suggestedSpeaker: guess ?? suggested } : {}),
+                          ...(suggested && guess === undefined ? { suggestedSpeaker: suggested } : {}),
                           ...(band === "guess" && (linkedGuess || needsSpeakerReview(proposal))
                               ? { speakerReviewOnly: true }
                               : {}),
@@ -779,11 +837,12 @@ export function correctTranscript(options: {
                           ...(voiceName && !linkedGuess
                               ? {
                                     nameSource: "voice" as const,
-                                    ...(score === undefined ? {} : { nameScore: score }),
+                                    ...(nameScore === undefined ? {} : { nameScore }),
                                 }
                               : {}),
                       }
                     : {}),
+                ...(guess === undefined || assigned ? {} : { suggestedSpeaker: guess }),
                 ...(band ? { band, guess: band === "guess" } : proposal ? { guess: false } : {}),
             };
             // A line cut at its voice turns shows each piece as a guess of its own voice, with that voice's percentage.

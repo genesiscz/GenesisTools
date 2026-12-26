@@ -84,7 +84,7 @@ a file that holds every public note of the project `demo`.
 
 ### P3: the hub button
 
-**Owner files:** `src/hub/ui/notes-export-button.tsx` (new), `src/notes/lib/export-door.ts` (new)
+**Owner files:** `src/hub/ui/notes-export-button.tsx` (new), `src/notes/lib/export-door.ts` (new), `src/notes/lib/export-door.test.ts` (new)
 **Needs:** P1 (built), external: the actions service (built)
 **Handoff:** closes t3 of `h_ab12cd34`
 **Decisions:**

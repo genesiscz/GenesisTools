@@ -13,18 +13,19 @@ final class RecordPieceTests: XCTestCase {
         return url
     }
 
-    private func recorder(out: URL) -> NativeRecorder {
+    private func recorder(out: URL, frameJpeg: Double? = nil, activeFps: Double = 1, idleFps: Double = 1,
+                          configuration: SCStreamConfiguration = SCStreamConfiguration()) -> NativeRecorder {
         let selection = CaptureSelectionOptions(windowIDs: [], apps: [], canvas: "desktop", outputSize: nil,
                                                 outputScale: nil, transparent: false, codec: "h264",
                                                 movieQuality: .standard, indicator: false, excludedWindowIDs: [])
         let options = RecordOptions(
             selection: selection, mode: "screen", screenIndex: nil, app: nil, windowTitle: nil, windowIndex: nil,
-            windowID: nil, region: nil, duration: 3, activeFps: 1, idleFps: 1, threshold: 2.5, videoOut: nil,
+            windowID: nil, region: nil, duration: 3, activeFps: activeFps, idleFps: idleFps, threshold: 2.5, videoOut: nil,
             outDir: out.path, maxFrames: 10, displayID: nil, followFocus: false, maxLongSide: nil, quietMs: nil,
-            heartbeatSec: 1, maxMb: nil, controlStdin: false, untilStop: true, keepOverlays: false,
+            heartbeatSec: 1, maxMb: nil, frameJpeg: frameJpeg, controlStdin: false, untilStop: true, keepOverlays: false,
             frameSource: .stream, audioSources: [], micDevice: nil, audioSidecar: false, systemAudioScope: .all,
             startWarnings: [])
-        return NativeRecorder(options: options, configuration: SCStreamConfiguration())
+        return NativeRecorder(options: options, configuration: configuration)
     }
 
     private func buffer() throws -> CVPixelBuffer {
@@ -46,6 +47,25 @@ final class RecordPieceTests: XCTestCase {
         XCTAssertEqual(tally.kept.count, 1)
         XCTAssertEqual(tally.captured, 0)
         XCTAssertEqual(tally.droppedFrames, 0)
+    }
+
+    func testAKeptFrameIsAJPEGOfThePixelsOnlyWhenItWasAskedFor() throws {
+        for (quality, name, type) in [(nil, "keep-0001.png", "public.png"), (0.75, "keep-0001.jpg", "public.jpeg")]
+            as [(Double?, String, String)] {
+            let out = try directory()
+            let recorder = recorder(out: out, frameJpeg: quality)
+            let frame = try buffer()
+            recorder.frameQueue.sync { recorder.consume(frame, timestamp: CMClockGetTime(CMClockGetHostTimeClock())) }
+            recorder.drainFrames()
+            XCTAssertEqual(recorder.tally.kept.map(\.file), [name])
+            let url = out.appendingPathComponent(name)
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            XCTAssertEqual(CGImageSourceGetType(source) as String?, type)
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual([image.width, image.height], [64, 64])
+            // A folder with such a frame holds a recording, so no rotate may write into it.
+            XCTAssertNotNil(rotateTargetProblem(out.path, open: try directory().path))
+        }
     }
 
     func testAnAudioReceiverMadeWhilePausedStartsPaused() throws {
@@ -73,6 +93,27 @@ final class RecordPieceTests: XCTestCase {
         XCTAssertNotNil(rotateTargetProblem(used.path, open: open.path))
         XCTAssertNil(rotateTargetProblem(empty.path, open: open.path))
         XCTAssertNil(rotateTargetProblem(root.appendingPathComponent("new").path, open: open.path))
+    }
+
+    func testAPausedRecordingTakesNoScreenshotAndRunsItsStreamAtTheIdleRate() throws {
+        let configuration = SCStreamConfiguration()
+        let recorder = recorder(out: try directory(), activeFps: 2, idleFps: 0.1, configuration: configuration)
+        let feed = ScreenshotFeed(filter: SCContentFilter(), configuration: configuration, recorder: recorder) { _ in }
+        func fps() -> Double {
+            recorder.frameQueue.sync {}
+            return 1 / CMTimeGetSeconds(configuration.minimumFrameInterval)
+        }
+        recorder.setPaused(true)
+        XCTAssertEqual(fps(), 0.1, accuracy: 0.001)
+        XCTAssertTrue(recorder.isPausedNow)
+        feed.tick()
+        XCTAssertEqual(feed.shotNumber, 0)
+        // A new rate during the pause counts from the resume on.
+        _ = recorder.setFrameRates(active: 4, idle: 0.2)
+        XCTAssertEqual(fps(), 0.2, accuracy: 0.001)
+        recorder.setPaused(false)
+        XCTAssertEqual(fps(), 4, accuracy: 0.001)
+        XCTAssertFalse(recorder.isPausedNow)
     }
 
     func testAScreenshotThatFailsAfterItsFeedStoppedDoesNotEndTheRecording() async throws {

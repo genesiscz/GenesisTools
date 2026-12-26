@@ -332,7 +332,8 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
                 { value: "shown", label: "Shown", on: search.closed === true },
                 { value: "hidden", label: "Hidden", on: search.closed !== true },
             ],
-            toggle: (value) => ({ closed: value === "shown" ? true : undefined }),
+            // An explicit false: "Hidden" must also win over a setting that shows closed items.
+            toggle: (value) => ({ closed: value === "shown" }),
         },
         {
             id: "snoozed",

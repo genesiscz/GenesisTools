@@ -1,5 +1,5 @@
 import { meetingCommentSchema } from "@app/meetings/lib/comment-schema";
-import { unsetSpeakerFields } from "@app/meetings/lib/decision-actions";
+import { answerActionSchema, unsetSpeakerFields } from "@app/meetings/lib/decision-actions";
 import { FINDING_KINDS, findingSchema } from "@app/meetings/lib/findings";
 import { lineDecisionSchema } from "@app/meetings/lib/from-decisions";
 import { matchDraftSchema } from "@app/meetings/lib/match-preview";
@@ -25,8 +25,10 @@ import {
 import { dictionaryEntrySchema } from "@genesiscz/utils/transcribe/dictionary";
 import { DEFAULT_SPAN_GAP_SEC } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
+import { lineRepairSchema } from "../line-repair-schema";
 import { meetingTimeRangeSchema } from "../moment-schema";
 import { callWindowOptionsSchema } from "../own-recording/call-window-report";
+import { QUEUE_LIMIT } from "../queue/schema";
 import { soundRecheckSchema } from "../sound-recheck";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
@@ -53,6 +55,7 @@ import {
     meetingTranscribePreview,
     meetingVoice,
     momentSave,
+    questionsQueue,
     voiceBackfill,
     voiceEnrol,
     voicesApart,
@@ -124,6 +127,11 @@ export const search = defineMethod({
     name: "search",
     positional: ["words"],
     doc: `Find what was said, across meetings: meetings.search(["release", "friday"]) or {words, project?, person?, since?, until?, limit?, copies?}. Every word must be in one line; case and accents do not count. Each hit has the meeting, its time, the corrected speaker and line, and the command that plays it; a line that its source gave no time has no at, fromSec, toSec and play. CLI twin: ${toolCommand("meetings", "search")} <words...>.`,
+});
+export const queue = defineMethod({
+    ...questionsQueue,
+    name: "queue",
+    doc: `The open speaker questions of every meeting (or of one project), the one whose answer reaches the most open lines first: { total: { questions, settles, meetings }, questions: [{ key, meeting, title, start, question, label, text, choices, suggested?, confidence?, fromSec, toSec, settles, meetings }] }, ${QUEUE_LIMIT} questions unless limit says more. A voice that speaks in several meetings is one question, and its meetings lists them. It writes nothing. Only a person who hears the clip answers: give the user ${toolCommand("meetings", "listen")} --queue. An answer that the user gave in chat goes to meetings.open(meeting).items.answer. CLI twin: ${toolCommand("meetings", "queue")} [--project <p>] --json.`,
 });
 export const summary = defineMethod({
     ...meetingSummaryRead,
@@ -325,9 +333,9 @@ export const lineTable = defineMethod({
         }),
     result: z.unknown(),
     resultName:
-        "{ legend: { code, name, seat?, self? }[], rows: { idx, t, label, mic, spk, voice, next, text }[], voices }",
+        "{ legend: { code, name, seat?, self?, person?, named? }[], rows: { idx, t, label, mic, spk, voice, next, text }[], voices, voiceCodes: { code, means }[] }",
     effect: "read",
-    doc: `The line table for the speaker pass: one row per transcript line (or per line that starts between from and to, in seconds), keyed by its transcript index idx, with the label, the microphone share 0..100, who the speaking indicator showed ("+" joined, "?" unknown), the best voice with its score ("?" named nobody, "-" not read), the runner-up and the full text; every person is a legend code. withVoices measures the voices first. CLI twin: ${toolCommand("meetings", "evidence")} <meeting> --format tsv [--with-voices] [--from <t>] [--to <t>].`,
+    doc: `The line table for the speaker pass: one row per transcript line (or per line that starts between from and to, in seconds), keyed by its transcript index idx, with the label, the microphone share 0..100, who the speaking indicator showed ("+" joined, "?" unknown), the best voice with its score ("~" before the name of the line's whole voice when its own sound names nobody, "?" and a code of voiceCodes when nobody is named, "-" not read), the runner-up and the full text; every person is a legend code. withVoices measures the voices first. CLI twin: ${toolCommand("meetings", "evidence")} <meeting> --format tsv [--with-voices] [--from <t>] [--to <t>].`,
 });
 export const pack = defineMethod({
     name: "pack",
@@ -498,6 +506,20 @@ export const reject = defineMethod({
         toolCommand("meetings reject") +
         " <meeting> <items...> --reason <text> [--relayed] --json.",
 });
+export const answer = defineMethod({
+    name: "items.answer",
+    params: answerActionSchema
+        .pick({ question: true, answer: true, comment: true, newPerson: true, splitAtWords: true, replaces: true })
+        .extend({ reason: z.string().min(1).optional() })
+        .strict(),
+    result: z.unknown(),
+    resultName: "{ entry?, skipped, warnings?, check? }",
+    effect: "reversible",
+    doc:
+        'Answer one question by its id or number ("Q12"), to relay what the user said in chat: a name of the choices, a full name, "A, then B", "several people", "I cannot tell" or "none of these". Other text stays a comment and the question stays open. It is your answer until the user confirms it (meetings.confirmRelayed). `check` asks back once: show its message and choices to the user, never choose yourself, then pass the picked action\'s answer, newPerson and replaces here. `entry.token` undoes it with items.reopen. CLI twin: ' +
+        toolCommand("meetings listen") +
+        " <meeting> --item Q12 --answer <text> [--new-person] [--replaces <token>] --json.",
+});
 export const reopen = defineMethod({
     name: "items.reopen",
     params: z
@@ -593,7 +615,7 @@ export const projectsMode = defineMethod({
     result: z.unknown(),
     resultName: "{ project, mode?, commands: { suggest, finish }, choices, defaults }",
     effect: "reversible",
-    doc: `A project's engine mode: every step (suggest, finish, the voice refresh, enrolment) of its meetings runs it unless the meeting saves its own. With only project it reads; mode saves; clear removes it, so each command runs its default again (suggest legacy, finish automatic). The answer lists every mode as choices (id, title, description) and the defaults. An unknown project is refused. CLI twin: ${toolCommand("meetings projects mode")} <project> [${MEETINGS_MODES.join("|")}] [--clear].`,
+    doc: `A project's engine mode: every step (suggest, finish, the voice refresh, enrolment) of its meetings runs it unless the meeting saves its own. With only project it reads; mode saves; clear removes it, so each command runs its default again (automatic for both). The answer lists every mode as choices (id, title, description) and the defaults. An unknown project is refused. CLI twin: ${toolCommand("meetings projects mode")} <project> [${MEETINGS_MODES.join("|")}] [--clear].`,
 });
 
 const modelSettingKey = z.enum(MODEL_SETTING_KEYS);
@@ -831,6 +853,15 @@ export const audioClock = defineMethod({
     effect: "reversible",
     doc: `Compares our own tracks with the sound of the source and returns the recordings where they play the wrong seconds: a track lies more than 0.1 s beside the source (moved: by how many seconds each track moves), or the source stopped and went on (clock.later: a correction after each step). Each has its saved clock (before) and the measured one (clock). Writes only with apply: true, after a backup of the old clock. Without a meeting it reads every recording, a few seconds each. CLI twin: ${toolCommand("meetings", "audio", "clock")} [<meeting>] [--apply] --json.`,
 });
+export const audioLines = defineMethod({
+    name: "audio.lines",
+    params: z.object({ meeting: z.string().min(1).optional(), apply: z.boolean().optional() }).strict(),
+    result: lineRepairSchema,
+    resultName:
+        "{ checked, meetings: { meeting, shifts, lines, repeated, items, journal, sound, samples, backup? }[], skipped, applied }",
+    effect: "reversible",
+    doc: `Finds meetings whose source lost sound of one side in its own file and wrote the final lines of that side too early (shifts: channel, old times, shiftSec, number of lines). With apply: true it moves the lines, the items, the decision journal and the answers on them (moved, split, dropped, unplaced) and the sound of that side, after a backup of the folder. A finish does the same by itself before it names lines. Without a meeting it reads every one. CLI twin: ${toolCommand("meetings", "audio", "lines")} [<meeting>] [--apply] --json.`,
+});
 
 export const configGet = defineMethod({
     name: "config.get",
@@ -937,7 +968,7 @@ export const screenTimelineMethod = defineMethod({
     params: z.object({ all: z.boolean().optional() }).strict(),
     result: z.unknown(),
     resultName:
-        "{ displays, focusSpans?, frames: { file, path, meetingSec, displayId, focusedDisplayId?, changed: OcrBox[] }[] }",
+        "{ displays, focusSpans?, frames: { file, path, meetingSec, inPause?, displayId, focusedDisplayId?, changed: OcrBox[] }[] }",
     effect: "read",
     doc: "Every frame in time order with changed OCR lines (all: every line too), the focused display when recorded, and its focusSpans. Older recordings have no focus history.",
 });
@@ -1129,7 +1160,7 @@ export const show = defineMethod({
     result: z.unknown(),
     resultName: "ShowOutput",
     effect: "read",
-    doc: `Return what ${toolCommand("meetings", "show")} <meeting> --json prints: the whole record with voice (readiness), screenPauses lostSound (seconds of recorder sound lost per source, { mic?, system? }) and olderExports (exported and polished files written before a speaker's name last changed: { path, at, speakersChangedAt, missing? }). A field with nothing to say is absent.`,
+    doc: `Return what ${toolCommand("meetings", "show")} <meeting> --json prints: the whole record with voice (readiness), screenPauses, lostSound (seconds of recorder sound lost per source, { mic?, system? }) and olderExports (exported and polished files written before a speaker's name last changed: { path, at, speakersChangedAt, missing? }). A field with nothing to say is absent.`,
 });
 export const voiceReadiness = defineMethod({
     name: "voiceReadiness",
@@ -1210,7 +1241,7 @@ export const play = defineMethod({
     resultName:
         "{ track, path, channel?, fileFromSec, fileToSec, clock, fromSec, audioPath?, plannedCut?, startSec, cut, cutParts?, parts, list?, player, argv, pid? }",
     effect: "reversible",
-    doc: `Play the meeting's sound from atSec (transcript seconds) in VLC or ffplay, on through the track's later pieces, or with toSec and track that range as one cut. Returns what plays (parts with their file seconds), the player's command line and, once started, its pid; start: false plans only. A future WAV appears under plannedCut with audioPath and cutParts, and cut is false. CLI twin: ${toolCommand("meetings", "play")} <meeting> <time> [--to <time> --track <kind>] --json [--no-start]. clip: true cuts the exact range without playing and save: true keeps it (--clip, --save); start: false plans the cut and writes nothing.`,
+    doc: `Play the meeting's sound from atSec (transcript seconds) in VLC or ffplay, on through the track's later pieces, or with toSec and track that range as one cut. Returns what plays (parts with their file seconds), the player's command line and, once started, its pid, and quiet when the chosen track is almost silent there; start: false plans only. A future WAV appears under plannedCut with audioPath and cutParts, and cut is false. CLI twin: ${toolCommand("meetings", "play")} <meeting> <time> [--to <time> --track <kind>] --json [--no-start]. clip: true cuts the exact range without playing and save: true keeps it (--clip, --save); start: false plans the cut and writes nothing.`,
 });
 
 export const diff = defineMethod({
@@ -1251,9 +1282,9 @@ export const joinRepair = defineMethod({
     }),
     result: z.unknown(),
     resultName:
-        "{ meeting, dryRun, repaired, reason?, slot?, sound?: { pieces, rows, levels, recordings: [{ record, offsetMs }] }, joinedFile?, transcript?: { lines }, lines?: { moved, unplaced, ambiguous }, journal?: { moved, unplaced, ambiguous }, retirements?: { restored, stayed }, backup? }",
+        "{ meeting, dryRun, repaired, reason?, slot?, sound?: { pieces, rows, levels, recordings: [{ record, offsetMs }] }, joinedFile?, transcript?: { lines }, lines?: { moved, unplaced, ambiguous }, journal?: { moved, unplaced, ambiguous }, retirements?: { restored, stayed }, retirementsLater?, backup? }",
     effect: "reversible",
-    doc: `Bring a joined meeting to what join writes now. The later recording's sound of a meeting joined before 2026-11-25 moves into the joined record's folder: its recorder files and rows, its measured clock as its own entry, its source recording as a piece of one source file of the whole meeting (the gap silence). A meeting joined before its transcript was copied gets the joined transcript as its own copy (transcript.lines): each recording read once, so no later read asks the recordings' sources. It also moves the line addresses (an item's transcriptLine) that such a join left on the later recording's own lines onto the joined transcript's lines, each checked against the line it names, and writes each recording's firstLine (lines: { moved, unplaced, ambiguous }; an address that fits two lines counts as ambiguous and stays as it is). It checks the decision journal the same way on every run, also on a record repaired before: the line addresses of the item snapshots an Undo puts back, of the findings an add saved and of the lines an assign named (journal: { moved, unplaced, ambiguous }). When a naming pass ran between such a join and the address repair, it judged a later recording's range by the line its stale address named and set aside some for speaker-eligibility: the repair judges those again with a naming pass planned (never saved) on their own line, once, and makes the ones it keeps suggestions again (retirements: { restored, stayed }; a dry run judges them only on a meeting that keeps its copy); a range a person or an agent decided is never touched. Every folder it touches is cloned into a backup first; a second run changes nothing (repaired: false). CLI twin: ${toolCommand("meetings", "join")} <meeting> --repair [--dry-run] --json.`,
+    doc: `Bring a joined meeting to what join writes now. The later recording's sound of a meeting joined before 2026-11-25 moves into the joined record's folder: its recorder files and rows, its measured clock as its own entry, its source recording as a piece of one source file of the whole meeting (the gap silence). A meeting joined before its transcript was copied gets the joined transcript as its own copy (transcript.lines): each recording read once, so no later read asks the recordings' sources. It also moves the line addresses (an item's transcriptLine) that such a join left on the later recording's own lines onto the joined transcript's lines, each checked against the line it names, and writes each recording's firstLine (lines: { moved, unplaced, ambiguous }; an address that fits two lines counts as ambiguous and stays as it is). It checks the decision journal the same way on every run, also on a record repaired before: the line addresses of the item snapshots an Undo puts back, of the findings an add saved and of the lines an assign named (journal: { moved, unplaced, ambiguous }). When a naming pass ran between such a join and the address repair, it judged a later recording's range by the line its stale address named and set aside some for speaker-eligibility: the repair judges those again with a naming pass planned (never saved) on their own line, once, and makes the ones it keeps suggestions again (retirements: { restored, stayed }; a dry run judges them only on a meeting that keeps its copy, else retirementsLater says how many the real run judges); a range a person or an agent decided is never touched. Every folder it touches is cloned into a backup first; a second run changes nothing (repaired: false). CLI twin: ${toolCommand("meetings", "join")} <meeting> --repair [--dry-run] --json.`,
 });
 
 export const confirmRelayed = defineMethod({
@@ -1296,7 +1327,7 @@ export const voiceLibraryMethods = {
     }),
     list: defineMethod({
         ...voicesList,
-        doc: `Return people, confirmed samples, learnt voices, conflicts and mergeHints (two owners that look like one person, with the command that merges them) in the requested scope, as in ${toolCommand("meetings voices")} [--project <p> | --meeting <id> | --all] --json.`,
+        doc: `Return people, confirmed samples, learnt voices, conflicts and mergeHints (two owners that look like one person, with the command that merges them; maybe: true when one is a single word that only the other name has) in the requested scope, as in ${toolCommand("meetings voices")} [--project <p> | --meeting <id> | --all] --json.`,
     }),
     sample: defineMethod({
         ...voicesSample,
@@ -1444,6 +1475,7 @@ export const meetingsToolsetApi = defineApi({
         ...Object.values(jobsMethods),
         list,
         search,
+        queue,
         summary,
         summaryPreview,
         summaryMake,
@@ -1477,6 +1509,7 @@ export const meetingsToolsetApi = defineApi({
         audioPlan,
         audioApply,
         audioClock,
+        audioLines,
         configSet,
         captureCostMethod,
         captureBlockersMethod,
@@ -1522,6 +1555,7 @@ export const meetingsToolsetApi = defineApi({
                 preview,
                 confirm,
                 reject,
+                answer,
                 reopen,
                 speakers,
                 rename,

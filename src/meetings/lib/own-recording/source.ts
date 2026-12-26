@@ -131,6 +131,7 @@ function ownEvidence(options: {
         ...(selfName ? { selfName } : {}),
         ...(platform ? { platform } : {}),
         segments: channels?.segments ?? [],
+        ...(channels?.callLost.length ? { callLost: channels.callLost } : {}),
         speaking: readings?.speaking ?? [],
         ...(readings?.people.length
             ? { participants: readings.people.map((name) => ({ name, from: ["platform-roster" as const] })) }

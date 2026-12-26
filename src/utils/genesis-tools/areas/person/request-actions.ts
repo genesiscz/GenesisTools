@@ -40,10 +40,12 @@ const REQUEST_ACTION_SCHEMAS = {
 export type RequestActionKind = keyof typeof REQUEST_ACTION_SCHEMAS;
 type RequestActionOf<K extends RequestActionKind> = z.output<(typeof REQUEST_ACTION_SCHEMAS)[K]>;
 
-export const requestActionSchema = z.discriminatedUnion("kind", [
-    REQUEST_ACTION_SCHEMAS["play-meeting"],
-    REQUEST_ACTION_SCHEMAS["open-link"],
-]);
+export const requestActionSchema = z
+    .discriminatedUnion("kind", [REQUEST_ACTION_SCHEMAS["play-meeting"], REQUEST_ACTION_SCHEMAS["open-link"]])
+    .refine((action) => action.kind !== "play-meeting" || action.toSec > action.fromSec, {
+        message: "toSec must be after fromSec",
+        path: ["toSec"],
+    });
 export type RequestAction = z.output<typeof requestActionSchema>;
 
 /**

@@ -365,9 +365,8 @@ describe("bulk edits", () => {
     });
 
     test("a state verb applies only where the state allows it", () => {
-        expect(bulkApplies("finish", items[0])).toBe(
-            bulkApplies("finish", { state: "open", type: "task", via: "parent" })
-        );
+        expect(bulkApplies("finish", { state: "open", type: "task", via: "parent" })).toBe(true);
+        expect(bulkApplies("finish", { state: "done", type: "task", via: "parent" })).toBe(false);
         expect(bulkApplies("reopen", { state: "open", type: "task", via: "parent" })).toBe(false);
     });
 

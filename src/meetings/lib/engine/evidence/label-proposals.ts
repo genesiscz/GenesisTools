@@ -4,23 +4,37 @@ import {
     DEFAULT_SPEAKER_FUSION,
 } from "@genesiscz/utils/meetings/config";
 import { agreeingKey, RangeStrength, rangeStrength } from "@genesiscz/utils/meetings/range-strength";
-import { type MeetingRecord, VOICE_JOIN } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MeetingRecord, VOICE_JOIN } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { activeSeatPeople } from "@genesiscz/utils/meetings/seats";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { NewItem } from "../../new-item";
+import type { RangeItem } from "../../questions";
+import { refusedNames, refusedOnLine } from "../../refused-names";
 import { speakerLabelRule } from "../../speaker-labels";
 import { ATTENDANCE_CONFIDENCE } from "../../speaker-labels/seat";
 import type { LineLabel } from "../../speaker-labels/types";
-import { anchorScores, speakerScoresOf } from "../../speaker-scores";
+import { anchorScores, type SamePerson, speakerScoresOf } from "../../speaker-scores";
 import { voiceTurnAsks } from "../../voice-turn-retirement";
 import { hearsEvery } from "../../voice-turns";
 import { CHANNEL_CUT_RETIREMENT, CHANNEL_PLACEMENT, channelCutLine, retireStaleCuts } from "../identity/ChannelCuts";
-import { confidentVoiceName, ownVoiceName, statedNames } from "./ProposalReconciler";
-import { retireStaleDoubts, type SourceDoubt, sourceDoubtLine } from "./SourceNames";
+import { SURE_CONFIDENCE } from "../identity/GroupNaming";
+import { voiceFindingOf } from "../words/finding";
+import { automated, rulesOfFinding } from "./automated";
+import {
+    confidentVoiceName,
+    ownVoiceName,
+    refusedOneComparison,
+    statedNames,
+    statedRanges,
+    VOICE_RULES,
+} from "./ProposalReconciler";
+import { retireStaleDoubts, SOURCE_NAME_RETIREMENT, type SourceDoubt, sourceDoubtLine } from "./SourceNames";
 import { type FusionSettings, type LegacyAgreement, ledRival } from "./SpeakerAgreement";
+
+type Transcript = SourceMeeting["transcript"];
 
 /** The people of a line's voice segments, each once, in the order they first speak. */
 function turnVoices(segments: ReadonlyArray<{ person: string }>): string[] {
@@ -58,11 +72,12 @@ function unnamedVoice(
     entry: { speaker: string },
     at: number,
     endSec: number | undefined,
-    found: readonly NewItem[]
+    found: readonly NewItem[],
+    refused: (name: string) => boolean
 ): NewItem {
     const candidates = [
         ...new Set(found.flatMap((item) => (item.kind === "speaker-range" ? (item.candidates ?? []) : []))),
-    ];
+    ].filter((name) => !refused(name));
     return {
         kind: "speaker-range",
         status: "suggested",
@@ -89,7 +104,121 @@ function unnamedVoice(
 
 /** When a stored item was suggested; a finding of this run has no time yet and sorts first. */
 function madeAt(item: NewItem): string {
+    const { statedAt } = item.evidence ?? {};
+
+    if (typeof statedAt === "string") {
+        return statedAt;
+    }
+
     return "suggestedAt" in item && typeof item.suggestedAt === "string" ? item.suggestedAt : "";
+}
+
+/** `evidence.retired` of an agent's open guess about a line that a surer whole voice names otherwise. */
+export const OUTHEARD_RETIREMENT = "a surer voice names somebody else";
+
+/**
+ * Whether the voice of a line is surer than an agent's open guess about it: sure by itself, or surer than the agent
+ * was. Of 38 lines that people judged by ear, where such a voice and an agent named different people, the voice was
+ * right on 35.
+ */
+function surerThanGuess(label: LineLabel, guess: RangeItem): boolean {
+    return (
+        label.witnesses !== undefined &&
+        label.person !== undefined &&
+        label.score !== undefined &&
+        rangeStrength(guess) === RangeStrength.Stated &&
+        !guess.decision &&
+        (label.score >= SURE_CONFIDENCE || label.score > (guess.confidence ?? 1))
+    );
+}
+
+/** `evidence.note` of a name that only an agent had confirmed, open again because the voice names somebody else. */
+export const OVERHEARD_NOTE = "an agent confirmed this name, and a sure voice names somebody else";
+
+/**
+ * Opens the names again that only an agent confirmed, on lines where the whole voice is sure of somebody else. Such a
+ * confirm is a guess (ADR 0118): nobody heard the line. A confirm that is newer than the name of the voice stands.
+ */
+function reopenOverheard(input: {
+    items: readonly MeetingItem[];
+    labels: readonly LineLabel[];
+    transcript: Transcript;
+    refusedAt: (index: number, name: string) => boolean;
+    same: SamePerson;
+}): void {
+    const { items, labels, transcript, refusedAt, same } = input;
+    const confirmed = new Map<string, RangeItem[]>();
+    const known = new Map<string, RangeItem[]>();
+
+    for (const item of items) {
+        if (item.kind !== "speaker-range" || !item.speaker || item.fromSec !== item.toSec) {
+            continue;
+        }
+
+        const onLine = `${item.label}|${item.fromSec}`;
+
+        if (
+            item.status === "confirmed" &&
+            item.decision?.actor?.kind === "agent" &&
+            !item.rules.includes(MeetingRule.User)
+        ) {
+            confirmed.set(onLine, [...(confirmed.get(onLine) ?? []), item]);
+        } else if (item.evidence?.witnesses !== undefined) {
+            known.set(onLine, [...(known.get(onLine) ?? []), item]);
+        }
+    }
+
+    for (const label of labels) {
+        const { person, score } = label;
+        const entry = transcript[label.index];
+
+        if (!entry || !person || label.witnesses === undefined || label.turns || (score ?? 0) < SURE_CONFIDENCE) {
+            continue;
+        }
+
+        if (refusedAt(label.index, person)) {
+            continue;
+        }
+
+        const onLine = `${entry.speaker}|${entry.startSec}`;
+
+        for (const item of confirmed.get(onLine) ?? []) {
+            const line = item.evidence?.transcriptLine;
+            const other = !same(item.speaker!, person) && (typeof line !== "number" || line === label.index);
+            const knew = known
+                .get(onLine)
+                ?.some((one) => same(one.speaker!, person) && one.suggestedAt < (item.decidedAt ?? ""));
+
+            if (!other || knew) {
+                continue;
+            }
+
+            const made = rulesOfFinding(item.rules);
+            item.status = "suggested";
+            item.rules = made.length > 0 ? made : item.rules;
+            item.evidence = { ...item.evidence, reviewOnly: true, note: OVERHEARD_NOTE };
+            delete item.decision;
+            delete item.decidedAt;
+        }
+    }
+}
+
+/** An agent's guess about one line that an earlier run set aside takes part again, so this run judges it anew. */
+function restoreOutheard(items: readonly MeetingItem[]): void {
+    for (const item of items) {
+        if (
+            item.kind === "speaker-range" &&
+            item.status === "rejected" &&
+            item.fromSec === item.toSec &&
+            item.evidence?.retired === OUTHEARD_RETIREMENT &&
+            !item.decision &&
+            !item.decidedAt
+        ) {
+            const { retired: _retired, ...evidence } = item.evidence;
+            item.status = "suggested";
+            item.evidence = evidence;
+        }
+    }
 }
 
 /**
@@ -109,6 +238,32 @@ export function inOneSpelling(label: LineLabel, nameOf: (name: string) => string
     };
 }
 
+/**
+ * A guess that a whole voice gave its line in an earlier run, and that nobody decided. This run names the voice again, so
+ * the old guess is no second finding: it speaks neither for nor against the new name, nor against the source's own.
+ */
+function earlierVoiceGuess(item: NewItem | MeetingItem): boolean {
+    return (
+        item.kind === "speaker-range" &&
+        item.fromSec === item.toSec &&
+        item.status !== "confirmed" &&
+        "id" in item &&
+        automated(item) &&
+        !item.decidedAt &&
+        voiceFindingOf(item.evidence) !== undefined
+    );
+}
+
+/** Takes from such a guess the rules that agreed with it: this run hears them again, and they may name another person. */
+function forgetAgreement(items: readonly MeetingItem[]): void {
+    for (const item of items) {
+        const own = item.rules.filter((rule) => VOICE_RULES.has(rule));
+        if (own.length > 0 && own.length < item.rules.length && earlierVoiceGuess(item)) {
+            item.rules = own;
+        }
+    }
+}
+
 /** Reconcile line proposals here, where the old rules already meet; labelers never create or save items. */
 export function labeledItems(options: {
     agreement: LegacyAgreement;
@@ -120,12 +275,39 @@ export function labeledItems(options: {
     fusion?: Partial<FusionSettings>;
     /** The lines whose source name is only a guess (`sourceDoubts`). Without it a source name always stands. */
     sourceDoubts?: ReadonlyMap<number, SourceDoubt>;
+    /** The people directory: two names that it gives one person are no contradiction. */
+    samePerson?: SamePerson;
+    /** A person's name as the meeting shows it, as the labels carry it (`inOneSpelling`). */
+    nameOf?: (name: string) => string;
 }): NewItem[] {
     const fuses = (options.fusion?.mode ?? DEFAULT_SPEAKER_FUSION) === "independent";
     const voiceMargin = options.fusion?.voiceMargin ?? DEFAULT_FUSION_VOICE_MARGIN;
-    const { record, meeting } = options;
+    const { record, meeting, samePerson } = options;
+    const same: SamePerson = samePerson ? (a, b) => sameName(a, b) || samePerson(a, b) : sameName;
+    // Whom a person took off a line or off its voice, nobody gives that line to, on whatever it rests.
+    const refusedOn = new Map(
+        options.labels.flatMap(({ index, refused }) => (refused ? [[index, refused] as const] : []))
+    );
+    const refusedLines = refusedNames(record, options.nameOf);
+    const refusedAt = (index: number, name: string) => {
+        const line = meeting.transcript[index];
+        return (
+            !!refusedOn.get(index)?.some((one) => same(one, name)) ||
+            (line?.startSec !== undefined &&
+                refusedOnLine(refusedLines, { label: line.speaker, atSec: line.startSec, index }, name, same))
+        );
+    };
+
+    restoreOutheard(record.items);
+    reopenOverheard({ items: record.items, labels: options.labels, transcript: meeting.transcript, refusedAt, same });
     retireStaleCuts(record.items, options.labels);
     const doubts = options.sourceDoubts;
+    // Only a run that names whole voices makes their guesses again.
+    const voicesNamed = options.labels.some((label) => label.witnesses !== undefined);
+    if (voicesNamed) {
+        forgetAgreement(record.items);
+    }
+
     if (doubts) {
         retireStaleDoubts(record.items, doubts);
     }
@@ -150,6 +332,8 @@ export function labeledItems(options: {
     const ranges = (items: readonly NewItem[]) => byLabel(items.filter((item) => item.kind === "speaker-range"));
     const confirmed = ranges(record.items.filter((item) => item.status === "confirmed"));
     const statedAt = statedNames(record.items);
+    const guessesAt = statedRanges(record.items);
+    const outheard = new Set<NewItem>();
     const askedAt = voiceTurnAsks(record);
     const assignments = byLabel(record.speakers.assignments ?? []);
     // A confirmed range or an assignment already names the line: it takes no proposal and no piece of a split range.
@@ -158,6 +342,30 @@ export function labeledItems(options: {
         !!assignments.get(speaker)?.some((item) => item.fromSec <= at && item.toSec >= at);
     const foundByLabel = ranges(options.found);
     const storedByLabel = ranges(record.items.filter((one) => one.status === "suggested" || one.status === "rejected"));
+    /** An agent that named the line after it could read this name of the whole voice had a reason to disagree. */
+    const knew = (guess: NewItem, label: LineLabel, speaker: string, at: number) =>
+        (storedByLabel.get(speaker) ?? []).some(
+            (one) =>
+                covers(one, speaker, at, label.index) &&
+                one.kind === "speaker-range" &&
+                one.evidence?.witnesses !== undefined &&
+                !!one.speaker &&
+                same(one.speaker, label.person!) &&
+                madeAt(one) < madeAt(guess)
+        );
+    /** Whether the reconciler keeps this name off the line, because somebody refused the same finding there. */
+    const refusedBefore = (speaker: string, at: number, index: number, name: string) =>
+        (storedByLabel.get(speaker) ?? []).some(
+            (one) =>
+                one.kind === "speaker-range" &&
+                one.status === "rejected" &&
+                !!one.decision &&
+                one.fromSec === one.toSec &&
+                covers(one, speaker, at, index) &&
+                !!one.speaker &&
+                same(one.speaker, name) &&
+                !refusedOneComparison(one)
+        );
     // The lines a range covers: a binary search over the lines by start, then its own label.
     const coveredLines = (item: Extract<NewItem, { kind: "speaker-range" }>) =>
         spans
@@ -169,13 +377,15 @@ export function labeledItems(options: {
         (item): item is Extract<NewItem, { kind: "speaker-range" | "label" }> =>
             (item.kind === "speaker-range" || item.kind === "label") &&
             item.status !== "rejected" &&
-            sourceDoubtLine(item) === undefined
+            sourceDoubtLine(item) === undefined &&
+            !(voicesNamed && earlierVoiceGuess(item))
     );
     const sourceNames = (speaker: string, at: number) =>
-        people.some((name) => sameName(name, speaker)) &&
+        people.some((name) => same(name, speaker)) &&
         !open.some((item) => item.label === speaker && item.fromSec <= at && item.toSec >= at);
 
     for (const label of [...options.labels].sort((a, b) => a.index - b.index)) {
+        const refused = (name: string) => refusedAt(label.index, name);
         const entry = meeting.transcript[label.index];
         const at = entry?.startSec;
 
@@ -188,7 +398,8 @@ export function labeledItems(options: {
         }
 
         // A range a person or an agent stated names this line: the pass may agree with it, never give the line to
-        // anyone else, whatever the stated range's age or confidence. A line cut at its voice turns stands only where an
+        // anyone else, whatever the stated range's age or confidence. Only a whole voice that is surer than an agent's
+        // open guess takes the line (ADR 0132). A line cut at its voice turns stands only where an
         // open question asks about every stated name of the line and the cut hears each of their voices (ADR 0078). A
         // cut between the channels needs no question: the recorder's words and the sound prove it (ADR 0093).
         const voices = label.turns && turnVoices(label.turns.segments);
@@ -198,10 +409,22 @@ export function labeledItems(options: {
             if ((!proven && !names.length) || !names.every((name) => hearsEvery(voices, name))) {
                 continue;
             }
-        } else if (
-            statedAt(entry.speaker, at, label.index).some((name) => !label.person || !sameName(name, label.person))
-        ) {
-            continue;
+        } else {
+            const guesses = guessesAt(entry.speaker, at, label.index);
+            const others = guesses.filter(({ speaker }) => !label.person || !same(speaker!, label.person));
+
+            if (others.some((one) => !surerThanGuess(label, one) || knew(one, label, entry.speaker, at))) {
+                continue;
+            }
+
+            // A name that somebody refused on this line does not come back, so the line keeps what the agent said.
+            if (guesses.length > 0 && label.person && refusedBefore(entry.speaker, at, label.index, label.person)) {
+                continue;
+            }
+
+            for (const one of others) {
+                outheard.add(one);
+            }
         }
 
         const matched = foundByLabel
@@ -211,6 +434,7 @@ export function labeledItems(options: {
                     covers(one, entry.speaker, at, label.index) &&
                     one.kind === "speaker-range" &&
                     one.speaker &&
+                    !refused(one.speaker) &&
                     (one.rules.includes(MeetingRule.Voice) || one.evidence?.decisionGate === "cosine and margin")
             );
         if (matched?.kind === "speaker-range" && (label.reason !== "named" || !label.person)) {
@@ -264,14 +488,15 @@ export function labeledItems(options: {
             const found = (foundByLabel.get(entry.speaker) ?? []).filter((one) =>
                 covers(one, entry.speaker, at, label.index)
             );
-            if (!sourceNames(entry.speaker, at) && !found.some((one) => one.kind === "speaker-range" && one.speaker)) {
-                proposed.set(label.index, unnamedVoice(label, entry, at, spans.end(label.index), found));
+            const open = refused(entry.speaker) || !sourceNames(entry.speaker, at);
+            if (open && !found.some((one) => one.kind === "speaker-range" && one.speaker && !refused(one.speaker))) {
+                proposed.set(label.index, unnamedVoice(label, entry, at, spans.end(label.index), found, refused));
             }
 
             continue;
         }
 
-        if (!label.person) {
+        if (!label.person || refused(label.person)) {
             continue;
         }
 
@@ -280,7 +505,7 @@ export function labeledItems(options: {
         const says = proven && voices && hearsEvery(voices, entry.speaker);
         const doubt = doubts?.get(label.index);
         const named = (label.voiceGroup !== undefined || label.turns) && sourceNames(entry.speaker, at);
-        if (named && !says && doubt?.reason !== "other-voice") {
+        if (named && !says && !label.contested && doubt?.reason !== "other-voice") {
             continue;
         }
 
@@ -387,7 +612,7 @@ export function labeledItems(options: {
                         one.evidence.transcriptLine === label.index &&
                         one.kind === "speaker-range" &&
                         one.speaker &&
-                        sameName(one.speaker, label.person!)))
+                        same(one.speaker, label.person!)))
         );
         const older = [
             ...(foundByLabel.get(entry.speaker) ?? []).filter((one) => covers(one, entry.speaker, at, label.index)),
@@ -403,7 +628,7 @@ export function labeledItems(options: {
                     old.evidence?.labeler === "seat" &&
                     old.evidence.transcriptLine === label.index &&
                     old.speaker &&
-                    sameName(old.speaker, label.person)
+                    same(old.speaker, label.person)
                 ) {
                     const {
                         voiceSupport: _previous,
@@ -440,7 +665,7 @@ export function labeledItems(options: {
                 old.status !== "suggested" ||
                 old.fromSec !== old.toSec ||
                 !old.speaker ||
-                !sameName(old.speaker, label.person) ||
+                !same(old.speaker, label.person) ||
                 rangeStrength(old) !== RangeStrength.Stated ||
                 (typeof old.evidence?.transcriptLine === "number" && old.evidence.transcriptLine !== label.index)
             ) {
@@ -454,7 +679,7 @@ export function labeledItems(options: {
                     one.kind === "speaker-range" &&
                     covers(one, entry.speaker, at, label.index) &&
                     !!one.speaker &&
-                    sameName(one.speaker, label.person!) &&
+                    same(one.speaker, label.person!) &&
                     rangeStrength(one) === RangeStrength.Automatic &&
                     madeAt(one) <= statedAt
             );
@@ -476,7 +701,7 @@ export function labeledItems(options: {
                 (old) =>
                     old.kind !== "speaker-range" ||
                     !old.speaker ||
-                    sameName(old.speaker, person) ||
+                    same(old.speaker, person) ||
                     (stored.includes(old) && ownVoiceName(old))
             );
 
@@ -485,16 +710,17 @@ export function labeledItems(options: {
                 continue;
             }
 
-            if (old.speaker && !sameName(old.speaker, label.person)) {
+            if (old.speaker && !same(old.speaker, label.person)) {
                 if (
                     !renames &&
+                    !refused(old.speaker) &&
                     (label.reason !== "named" ||
                         old.rules.includes(MeetingRule.Voice) ||
                         old.evidence?.reason === "named")
                 ) {
                     rivals.push(old.speaker);
                 }
-            } else if (old.speaker && label.reason !== "exclusion") {
+            } else if (old.speaker && label.reason !== "exclusion" && !label.contested) {
                 item = options.agreement.combine(item, old, { ...options.fusion, applyAbove: options.applyAbove });
             }
         }
@@ -509,14 +735,14 @@ export function labeledItems(options: {
                 ...item,
                 speaker: undefined,
                 candidates: [label.person, ...rivals].filter(
-                    (person, index, names) => names.findIndex((other) => sameName(person, other)) === index
+                    (person, index, names) => names.findIndex((other) => same(person, other)) === index
                 ),
                 rules: [...new Set([...item.rules, ...older.flatMap((old) => old.rules)])],
                 evidence: { ...item.evidence, labelConflict: true, listen: true },
             };
         }
 
-        proposed.set(label.index, item);
+        proposed.set(label.index, { ...item, rules: rulesOfFinding(item.rules) });
     }
 
     for (const [index, { reason, person, confidence }] of doubts ?? []) {
@@ -552,6 +778,36 @@ export function labeledItems(options: {
         });
     }
 
+    // What an earlier run said of a voice goes when the source's own name stands again on the line, and when the line has
+    // the guess of this run already under the name it takes now.
+    for (const item of voicesNamed ? record.items : []) {
+        const line = item.evidence?.transcriptLine;
+        const entry = typeof line === "number" ? meeting.transcript[line] : undefined;
+        if (typeof line !== "number" || entry?.startSec === undefined || !earlierVoiceGuess(item)) {
+            continue;
+        }
+
+        const now = proposed.get(line);
+        const twin =
+            item.kind === "speaker-range" &&
+            item.speaker === undefined &&
+            now?.kind === "speaker-range" &&
+            now.speaker !== undefined &&
+            (storedByLabel.get(entry.speaker) ?? []).some(
+                (one) =>
+                    one.kind === "speaker-range" &&
+                    one.evidence?.transcriptLine === line &&
+                    one.speaker === now.speaker &&
+                    earlierVoiceGuess(one)
+            );
+        const settledBySource =
+            voiceFindingOf(now?.evidence) === undefined && sourceNames(entry.speaker, entry.startSec);
+        if (item.status === "suggested" && (twin || settledBySource)) {
+            item.status = "rejected";
+            item.evidence = { ...item.evidence, retired: SOURCE_NAME_RETIREMENT };
+        }
+    }
+
     const independent = [...proposed].filter(
         ([, item]) =>
             item.kind === "speaker-range" &&
@@ -560,6 +816,12 @@ export function labeledItems(options: {
                 item.rules.includes(MeetingRule.Voice) ||
                 item.evidence?.decisionGate === "cosine and margin")
     );
+    // An earlier guess of the voice itself is not here: this run gives it a new name, or a number, in place.
+    const refusedLine = (item: NewItem) =>
+        item.kind === "speaker-range" &&
+        item.speaker !== undefined &&
+        !earlierVoiceGuess(item) &&
+        coveredLines(item).some(({ index }) => proposed.has(index) && refusedAt(index, item.speaker!));
     const replaced = record.items.filter(
         (item) =>
             item.kind === "speaker-range" &&
@@ -567,8 +829,9 @@ export function labeledItems(options: {
             item.evidence?.reason !== "not-the-seat-person" &&
             !item.decision &&
             !item.rules.includes(MeetingRule.User) &&
-            !item.rules.includes(MeetingRule.Agent) &&
+            (outheard.has(item) || !item.rules.includes(MeetingRule.Agent)) &&
             (coveredLines(item).some(({ index }) => strangers.has(index)) ||
+                refusedLine(item) ||
                 independent.some(([index, winner]) => {
                     const entry = meeting.transcript[index]!;
                     return (
@@ -577,14 +840,18 @@ export function labeledItems(options: {
                         !!item.speaker &&
                         // The joined name of a cut holds every word of the one name it takes the place of.
                         (channelCutLine(winner) === undefined
-                            ? !sameName(winner.speaker, item.speaker)
+                            ? !same(winner.speaker, item.speaker)
                             : winner.speaker !== item.speaker) &&
                         entry.startSec !== undefined &&
                         covers(item, entry.speaker, entry.startSec, index)
                     );
                 }))
     );
-    const previous = replaced.map((item) => ({ ...item, evidence: { ...item.evidence } }));
+    // A piece of an agent's range is as old as the range.
+    const previous = replaced.map((item) => ({
+        ...item,
+        evidence: { ...item.evidence, ...(outheard.has(item) ? { statedAt: madeAt(item) } : {}) },
+    }));
     const cut = [...proposed].flatMap(([index, item]) => (channelCutLine(item) === undefined ? [] : [index]));
     for (const item of replaced) {
         const on = (index: number) => {
@@ -594,11 +861,15 @@ export function labeledItems(options: {
         item.status = "rejected";
         item.evidence = {
             ...item.evidence,
-            retired: [...strangers.keys()].some(on)
-                ? "not-the-seat-person"
-                : cut.some(on)
-                  ? CHANNEL_CUT_RETIREMENT
-                  : "independent-voice",
+            retired: outheard.has(item)
+                ? OUTHEARD_RETIREMENT
+                : [...strangers.keys()].some(on)
+                  ? "not-the-seat-person"
+                  : cut.some(on)
+                    ? CHANNEL_CUT_RETIREMENT
+                    : refusedLine(item)
+                      ? "speaker-eligibility"
+                      : "independent-voice",
         };
     }
     const retained = [...options.found, ...previous].flatMap((item): NewItem[] => {

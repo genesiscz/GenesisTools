@@ -461,6 +461,8 @@ final class HubInboxModel: ObservableObject {
     private var reloadPending = false
     /// Sessions whose Send is running, by session id.
     @Published private(set) var sendingSessions: Set<String> = []
+    /// The decisions a send of only some of a session's staged ones took, so the other cards do not say "Sending…".
+    private var sendingOnly: [String: Set<String>] = [:]
     /// The running stage of each session's send (the target lookup, the widget's send, a resumed send): Cancel stops it.
     private var sendTasks: [String: Task<Void, Never>] = [:]
     /// Whether each running send can still stop (F19). The target lookup and the widget's send can: the widget's send
@@ -814,6 +816,7 @@ final class HubInboxModel: ObservableObject {
             heldDismiss: staging.held.contains(item.id),
             writing: writing.contains(item.id) || staging.writing.contains(item.id),
             sessionSending: session.sessionId.map { sendingSessions.contains($0) } ?? false,
+            sendTakesItem: session.sessionId.flatMap { sendingOnly[$0] }?.contains(item.id) ?? true,
             writeError: writeErrors[item.id],
             writeErrorDetail: writeErrorDetails[item.id],
             preferences: preferences,
@@ -980,6 +983,7 @@ final class HubInboxModel: ObservableObject {
     /// A send stage ended: the session can send again, and a cancelled one says that nothing more went out.
     private func endSend(_ sessionId: String, cancelled: Bool = false) {
         sendingSessions.remove(sessionId)
+        sendingOnly[sessionId] = nil
         sendTasks[sessionId] = nil
         sendCancel[sessionId] = nil
         if cancelled { record(.cancelled, for: sessionId) }
@@ -1097,6 +1101,7 @@ final class HubInboxModel: ObservableObject {
             return
         }
         sendingSessions.insert(sessionId)
+        sendingOnly[sessionId] = Set(ids)
         sessionResults[sessionId] = nil
         let target = DecisionAnswering.Target(provider: session.provider ?? "", sourceHome: session.sourceHome ?? "",
                                               cwd: session.cwd ?? "")
@@ -2257,6 +2262,8 @@ struct InboxCardState: Equatable {
     var heldDismiss: Bool
     var writing: Bool
     var sessionSending: Bool
+    /// The session's running send takes this decision; false when it takes others only.
+    var sendTakesItem = true
     var writeError: String?
     var writeErrorDetail: String?
     var preferences: WidgetPreferences

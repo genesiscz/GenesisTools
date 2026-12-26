@@ -1308,8 +1308,13 @@ public final class WidgetModel: ObservableObject {
         scheduleQuietReduction()
         // Only the old way marks the answer on show read as the panel opens; by default a click on its card does
         // (decision 30 b, 2026-11-25: a message that arrived seconds before the panel opened left the unread list).
-        if preferences.markReadOn == "panel-open", openingInbox == nil, let card, card.kind == "answer", !card.read {
-            action(["action": "read", "id": .string(card.sourceId)])
+        if preferences.markReadOn == "panel-open", openingInbox == nil, let card {
+            // An answer is read by its question id; a message (`result`) only through the inbox row, as a click does.
+            if card.kind == "answer", !card.read {
+                action(["action": "read", "id": .string(card.sourceId)])
+            } else if card.kind == "result" {
+                markCardRead(card)
+            }
         }
     }
 

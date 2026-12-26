@@ -1,4 +1,7 @@
+import { cutWordLoops } from "@genesiscz/utils/ai/transcription/repetition-cleanup";
 import { SafeJSON } from "@genesiscz/utils/json";
+import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
+import { type LineShift, placeLines, standingLines } from "@genesiscz/utils/transcribe/line-places";
 import { speakerLabel } from "@genesiscz/utils/transcribe/speakers";
 import type { Participant, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import type { TranscriptGap } from "./types";
@@ -10,6 +13,8 @@ export interface LiveLine {
     speaker?: { id?: number; source?: string; name?: string | null };
     startRecordingMs?: number;
     endRecordingMs?: number;
+    /** Counts the app's new connections to its recognizer on this channel; absent on the first one. */
+    upstreamEpoch?: number;
 }
 
 /** The refined pass is allowed to end this much before the live recording without counting as cut off. */
@@ -111,7 +116,8 @@ function repeatsRefined(line: LiveLine, refinedWords: string[], refinedEndSec: n
  * The app sometimes stops refining a long meeting part-way (seen: refined ends at 13:18 of a 189 minute
  * recording) and never resumes. When the live lines run past the refined ones, the unrefined live
  * lines after the refined end are appended, and the gap is reported instead of truncating silently.
- * A tail of fewer than MIN_UNREFINED_WORDS words is trailing noise, not a gap, and is left out.
+ * A tail of fewer than MIN_UNREFINED_WORDS words is trailing noise, not a gap, and is left out. So is a live line that
+ * the refined text already holds at another time: a refined text on a wrong clock ends early without stopping early.
  */
 export function completeTranscript(
     refined: TranscriptEntry[],
@@ -146,7 +152,12 @@ export function completeTranscript(
         ? Math.floor((lastRepeated.endRecordingMs ?? lastRepeated.startRecordingMs!) / 1000)
         : lastStartSec;
 
-    const unrefined = after.slice(repeated);
+    const rest = after.slice(repeated);
+    const standing = standingLines(
+        refined,
+        rest.map((line) => ({ text: line.text!, startSec: line.startRecordingMs! / 1000 }))
+    );
+    const unrefined = rest.filter((_, index) => !standing.has(index));
     const unrefinedWords = unrefined.reduce((total, line) => total + words(line.text ?? "").length, 0);
 
     if (lastRefined && (liveUntilSec - refinedUntilSec <= GAP_TOLERANCE_SEC || unrefinedWords < MIN_UNREFINED_WORDS)) {
@@ -169,4 +180,49 @@ export function completeTranscript(
         transcript: [...refined, ...tail],
         gap: { refinedUntilSec, liveUntilSec: Math.floor(liveUntilSec), appendedLines: tail.length },
     };
+}
+
+/**
+ * The final transcript of a meeting. The app can lose a piece of one channel in its sound file (seen after a dictation
+ * during a meeting: 19 minutes of the microphone) and then writes the refined lines of that channel on the clock of the
+ * short file. Its live lines keep the time of the recording, so the refined lines go back there first, and only then
+ * is the end of the refined text known. A word that its speech model wrote in a loop is cut (`cutWordLoops`).
+ */
+export function finalTranscript(
+    refined: TranscriptEntry[],
+    live: LiveLine[],
+    participants: Participant[]
+): { transcript: TranscriptEntry[]; gap?: TranscriptGap; shifts: LineShift[] } {
+    const { transcript, shifts } = placeLines(refined, liveSegments(live));
+    const complete = completeTranscript(transcript, live, participants);
+    return { ...complete, transcript: withoutWordLoops(complete.transcript), shifts };
+}
+
+/** The lines with each word loop of the speech model cut; the same array when there is none. */
+export function withoutWordLoops(transcript: TranscriptEntry[]): TranscriptEntry[] {
+    return transcript.some((entry) => cutWordLoops(entry.text) !== entry.text)
+        ? transcript.map((entry) => ({ ...entry, text: cutWordLoops(entry.text) }))
+        : transcript;
+}
+
+/** The live lines that say when and on which channel they were heard. */
+export function liveSegments(live: LiveLine[]): Array<EvidenceSegment & { line: LiveLine }> {
+    return live.flatMap((line) => {
+        const source = line.speaker?.source;
+
+        if ((source !== "mic" && source !== "system") || line.endRecordingMs === undefined) {
+            return [];
+        }
+
+        const text = line.text?.trim();
+        return [
+            {
+                startSec: line.startRecordingMs! / 1000,
+                endSec: line.endRecordingMs / 1000,
+                channel: source,
+                ...(text ? { text } : {}),
+                line,
+            },
+        ];
+    });
 }

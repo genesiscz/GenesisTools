@@ -9,6 +9,7 @@ import { voiceReports } from "@app/meetings/lib/engine/words/report";
 import { compressFrames } from "@app/meetings/lib/frame-compress";
 import { findingsFromDecisions } from "@app/meetings/lib/from-decisions";
 import { liveMeetingLevels, savedMeetingLevels } from "@app/meetings/lib/levels";
+import { repairLines } from "@app/meetings/lib/line-repair";
 import { packMeeting, readLineTable } from "@app/meetings/lib/line-table";
 import { lookMeeting } from "@app/meetings/lib/look";
 import { matchPreview } from "@app/meetings/lib/match-preview";
@@ -22,6 +23,7 @@ import { outputSchemaText } from "@app/meetings/lib/output-types";
 import { meetingsOverview } from "@app/meetings/lib/overview";
 import { readCallWindow } from "@app/meetings/lib/own-recording/call-window-report";
 import { confirmVoiceSample } from "@app/meetings/lib/person-door";
+import { readQuestionQueue } from "@app/meetings/lib/queue/source";
 import { rawEvidence } from "@app/meetings/lib/raw-evidence";
 import { startMeetingRecording } from "@app/meetings/lib/record-start";
 import { meetingLiveId } from "@app/meetings/lib/recorder-shared";
@@ -37,12 +39,14 @@ import {
     acousticClip,
     acousticInspect,
     add,
+    answer,
     type applySeats,
     assignApply,
     assignAsk,
     assignLines,
     audioApply,
     audioClock,
+    audioLines,
     audioPlan,
     autostartMethod,
     type backfillVoices,
@@ -93,6 +97,7 @@ import {
     projectsPeople,
     projectsPreview,
     projectsUnpair,
+    queue as queueMethod,
     recordingMark,
     recordStart,
     ref,
@@ -435,6 +440,14 @@ export class MeetingsToolset extends ReplToolset {
                             ...(apply ? { apply } : {}),
                         });
                     },
+                    lines: async (input: z.input<typeof audioLines.params> = {}) => {
+                        const { meeting, apply } = audioLines.params.parse(input);
+                        return repairLines({
+                            store,
+                            records: meeting ? [recordOf(store, meeting)] : store.list(),
+                            ...(apply ? { apply } : {}),
+                        });
+                    },
                 },
                 recordStart: (input: z.input<typeof recordStart.params> = {}) =>
                     startMeetingRecording({ ...recordStart.params.parse(input), yes: true }, store),
@@ -462,6 +475,8 @@ export class MeetingsToolset extends ReplToolset {
                 },
                 open: (refText: string) => this.meeting(store, ref.parse({ ref: refText }).ref),
                 search: serviceCall("meetings.search"),
+                queue: async (input: z.input<typeof queueMethod.params> = {}) =>
+                    readQuestionQueue({ store, ...queueMethod.params.parse(input) }),
                 summary: serviceCall("meeting.summary"),
                 summaryPreview: serviceCall("meeting.summary.preview"),
                 summaryMake: async (params: MeetingsParams<"meeting.summary.make">) =>
@@ -1016,6 +1031,16 @@ export class MeetingsToolset extends ReplToolset {
                 },
                 confirm: decideWith("confirmed"),
                 reject: decideWith("rejected"),
+                answer: async (input: z.input<typeof answer.params>) => {
+                    const { reason, ...given } = answer.params.parse(input);
+                    return withMeetingsClient((client) =>
+                        client.call("decision.apply", {
+                            meeting: id,
+                            action: { kind: "answer", ...given },
+                            ...(reason ? { reason } : {}),
+                        })
+                    );
+                },
                 reopen: async (input: z.input<typeof reopen.params>) => {
                     const options = reopen.params.parse(input);
                     const result = await reopenItems({ store, record: current(), ...options, ids: options.ids ?? [] });

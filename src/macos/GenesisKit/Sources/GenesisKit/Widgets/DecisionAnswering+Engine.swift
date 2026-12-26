@@ -158,7 +158,8 @@ extension DecisionAnswering {
         /// runs or waits, so work that waited for a write can tell whether a newer change came meanwhile.
         private var versions: [String: UUID] = [:]
         /// The newest change made here for each decision after a snapshot confirmed it (and `versions` let it go), so
-        /// a send can still tell the stage it took from one staged and confirmed during it. `forget` clears it.
+        /// a send can still tell the stage it took from one staged and confirmed during it. `forget` clears it. When
+        /// the entry left but the row holds something else, it is a new identity that no send took.
         private var settledVersions: [String: UUID] = [:]
         private var holds: [String: (action: DecisionLogAction, task: Task<Void, Never>?,
                                      ended: ((DecisionLogAnswer) -> Void)?)] = [:]
@@ -299,21 +300,27 @@ extension DecisionAnswering {
         public func reconcile(_ rows: [String: Row]) {
             let now = now()
             var next = pending
+            var replaced: Set<String> = []
             for (id, entry) in pending {
                 let row = rows[id]
                 // A snapshot confirms a pick only once no write of the decision runs or waits: an older snapshot that
                 // happens to show the same letters says nothing about a newer write still queued.
-                let confirmed = !isWriting(id) && (entry.option.map { (row?.option ?? "") == $0 } ?? true)
+                let shows = (entry.option.map { (row?.option ?? "") == $0 } ?? true)
                     && (entry.note.map { (row?.note ?? "") == $0 } ?? true)
+                let confirmed = !isWriting(id) && shows
                 let overtaken = entry.doneAt.map { done in (row?.updatedAt ?? 0) / 1000 > done } ?? false
                 let waiting = entry.unsaved || isWriting(id)
                 let expired = entry.doneAt.map { now - $0 > Self.pendingLifetime }
                     ?? (!waiting && now - entry.askedAt > Self.unansweredLifetime)
-                if confirmed || overtaken || expired { next[id] = nil }
+                if confirmed || overtaken || expired {
+                    next[id] = nil
+                    // A send's own write also bumps `updatedAt`, so only the content tells whose draft the row holds.
+                    if !shows { replaced.insert(id) }
+                }
             }
             if next != pending { pending = next }
             for (id, version) in versions where next[id] == nil && !isWriting(id) {
-                settledVersions[id] = version
+                settledVersions[id] = replaced.contains(id) ? UUID() : version
             }
             versions = versions.filter { next[$0.key] != nil || isWriting($0.key) }
             // A decision the snapshot no longer lists needs no identity: nothing can be sent for it.

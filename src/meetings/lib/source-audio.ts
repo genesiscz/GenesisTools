@@ -207,6 +207,11 @@ export async function preserveSourceAudio(options: {
                         `${meetingId} keeps its recordings as pieces of one file; repair its source sound with: ${toolCommand("meetings", "join", meetingId, "--repair")}`
                     );
                 }
+                // The slot holds this file already, with its lost side put in place (`repairLines`).
+                if (previous?.placed?.fromSha256 === audio.sha256 && present(previous)) {
+                    return MEETING_UNCHANGED;
+                }
+
                 if (
                     previous?.sourceMeetingId === audio.sourceMeetingId &&
                     previous.path === audio.path &&

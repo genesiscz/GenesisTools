@@ -79,6 +79,7 @@ import {
     mergeRows,
     readRows,
 } from "./merge";
+import { ndjsonText, readNdjson } from "./ndjson-lines";
 import { OpenedMeeting } from "./opened-meeting";
 import { readRecorderState } from "./recorder-shared";
 import { localStamp } from "./shared";
@@ -99,27 +100,6 @@ function withMovedRecordings(parts: readonly JoinPart[], moved: ReadonlyMap<stri
 /** The joined record that holds `id` as a recording it absorbed (the shared resolver, `joinedAway`). */
 export function joinedInto(store: MeetingStore, id: string): { record: MeetingRecord; part: JoinPart } | undefined {
     return joinedAway(store, id);
-}
-
-/** The lines of an ndjson file as parsed values; a line that is not JSON throws with its place (nothing moved yet). */
-function readNdjson(path: string): unknown[] {
-    if (!existsSync(path)) {
-        return [];
-    }
-
-    return readFileSync(path, "utf8")
-        .split("\n")
-        .flatMap((line, index) => {
-            if (line.trim() === "") {
-                return [];
-            }
-
-            try {
-                return [SafeJSON.parse(line, { strict: true })];
-            } catch (error) {
-                throw new Error(`${path}:${index + 1} is not a JSON line (${String(error)}); fix it and join again.`);
-            }
-        });
 }
 
 function atOf(value: unknown): string {
@@ -145,7 +125,7 @@ function writeNdjson(path: string, parts: unknown[][]): void {
 
 /** The lines in their order, written through a temporary file, so a reader never sees half a file. */
 function replaceNdjson(path: string, lines: readonly unknown[]): void {
-    writeFileSync(`${path}.join-tmp`, `${lines.map((line) => SafeJSON.stringify(line)).join("\n")}\n`, { mode: 0o600 });
+    writeFileSync(`${path}.join-tmp`, ndjsonText(lines), { mode: 0o600 });
     renameSync(`${path}.join-tmp`, path);
 }
 
@@ -1106,6 +1086,8 @@ export interface JoinRepairResult {
      * never among them. A dry run judges them only on a record that keeps its own copy of the joined transcript.
      */
     retirements?: { restored: string[]; stayed: string[] };
+    /** A dry run on a record without that copy: how many such ranges the real run judges after it wrote the copy. */
+    retirementsLater?: number;
     backup?: string;
 }
 
@@ -1249,9 +1231,8 @@ export async function repairJoin(request: JoinRepairRequest): Promise<JoinRepair
                       },
                   }
                 : found;
-            const retirements = reads
-                ? undefined
-                : await judgedAgain(judged, staleRetirements(judged, { linesPending: placed !== undefined }));
+            const stale = staleRetirements(judged, { linesPending: placed !== undefined });
+            const retirements = reads ? undefined : await judgedAgain(judged, stale);
             return {
                 meeting: found.id,
                 dryRun,
@@ -1261,6 +1242,7 @@ export async function repairJoin(request: JoinRepairRequest): Promise<JoinRepair
                 ...(placed ? { lines: linesOf(placed) } : {}),
                 ...(journal.moved > 0 ? { journal: linesOf(journal) } : {}),
                 ...(retirements ? { retirements } : {}),
+                ...(reads && stale.length > 0 ? { retirementsLater: stale.length } : {}),
             };
         }
     }

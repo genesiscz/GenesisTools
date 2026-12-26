@@ -5,6 +5,7 @@ import {
     createLanguageDetector,
     DarwinKitTextDriver,
     LanguageDetector,
+    languageShares,
     MmsLidDriver,
     WhisperLanguageDriver,
 } from "./LanguageDetector";
@@ -144,6 +145,13 @@ describe("LanguageDetector", () => {
             const result = await detector.detectFromText("test");
             expect(result.language).toBe("de");
         });
+    });
+
+    test("the shares of a Whisper language step add up to 1, the likeliest first, and other tokens do not count", () => {
+        const shares = languageShares([9, 0, Math.log(3), 0], { "<|cs|>": 1, "<|en|>": 2, "<|sk|>": 3, "<|xx|>": 9 });
+        expect(shares.map(({ language }) => language)).toEqual(["en", "cs", "sk"]);
+        expect(shares[0]?.confidence).toBeCloseTo(0.6);
+        expect(shares.reduce((sum, { confidence }) => sum + confidence, 0)).toBeCloseTo(1);
     });
 
     // Audio detection tests — only run with TEST_AUDIO_FILE env var

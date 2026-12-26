@@ -24,6 +24,7 @@ import { absoluteFrameName, type JpegConverter, sipsJpeg } from "@genesiscz/util
 import { liveRecordingId } from "@genesiscz/utils/screen-recorder/live";
 import { recordedMicrophoneSchema } from "@genesiscz/utils/screen-recorder/microphone";
 import { FRAME_RECORDERS } from "@genesiscz/utils/screen-recorder/recorders";
+import type { SoundRetryTiming } from "@genesiscz/utils/screen-recorder/recording";
 import { CaptureError, type FrameRecorder } from "@genesiscz/utils/screen-recorder/types";
 import { z } from "zod";
 import { frameFiles } from "./frame-index";
@@ -73,10 +74,16 @@ export function meetingLiveId(meetingId: string): string {
     return liveRecordingId("meeting", meetingId);
 }
 
+/** Who started a recording. Only the watcher's own recordings end with their call. */
+export const RECORDING_STARTERS = ["person", "watcher"] as const;
+export type RecordingStarter = (typeof RECORDING_STARTERS)[number];
+
 const recorderStateSchema = z.object({
     meetingId: z.string(),
     pid: z.number(),
     startedAt: z.string(),
+    /** Absent in a state from before 2026-12-26. */
+    startedBy: z.enum(RECORDING_STARTERS).optional(),
     /** The display policy (an index for a recorder from before the policies). */
     display: displayPolicySchema,
     backend: z.string().optional(),
@@ -100,6 +107,10 @@ const recorderStateSchema = z.object({
     stopReason: z.enum(RECORDING_STOP_REASONS).optional(),
     /** The never-capture windows the recording found, the path frames and sound take, and the apps it quit. */
     captureBlockers: captureBlockersStatusSchema.optional(),
+    /** The apps to start again at the recording's end. A state that nobody retired still owes them: its recorder died. */
+    quitApps: z
+        .array(z.object({ name: z.string(), bundleId: z.string().optional(), path: z.string().optional() }))
+        .optional(),
 });
 export type RecorderState = z.infer<typeof recorderStateSchema>;
 
@@ -209,6 +220,8 @@ export interface RecorderDeps {
     /** Where the live recording entry goes (the genesis-tools root's `recordings/live/` by default). */
     liveDir?: string;
     pieceSec: number;
+    /** When the continuous sound is tried again after it failed; unset: the times of the shared recorder. */
+    soundRetry?: SoundRetryTiming;
     failurePauseMs: number;
     /** How long the stop waits for the sound left in the piece folders (30 s by default). */
     salvageDeadlineMs?: number;
@@ -258,6 +271,10 @@ export interface RunRecorderOptions {
     ocrLanguages?: string[];
     /** The live grant read that ruled out frames for this run. */
     withoutScreen?: string;
+    /** `person` when omitted. */
+    startedBy?: RecordingStarter;
+    /** Seconds until a pause of a person's recording is said once; zero or omitted: never. The watcher says it for its own. */
+    pauseReminderSec?: number;
     /** Overrides `capture.displays`. */
     display?: DisplayPolicy;
     /** Overrides `capture.recorders.<backend>.audio.sources`. */

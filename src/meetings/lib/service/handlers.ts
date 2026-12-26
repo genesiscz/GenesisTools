@@ -151,6 +151,8 @@ export interface MeetingsHandlerDeps {
     probe?: typeof probeAudio;
     /** Decodes a recording's voice frames for `meeting.voice` (tests pass a table); ffmpeg by default. */
     voiceFrames?: typeof voiceFrames;
+    /** What hears the sound of the acoustic methods (tests pass an invented one); ffmpeg and the voice model by default. */
+    acousticEars?: import("../acoustic").AcousticEars;
     /** Whether ffmpeg can cut here (tests answer); `Bun.which("ffmpeg")` by default. */
     hasFfmpeg?: () => boolean;
     /** Makes a tone preview (tests pass a fake); ffmpeg by default. */
@@ -338,7 +340,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
     const acousticTarget = (meeting: string) => {
         const store = storeOf();
         recordOf(store, meeting);
-        return { store, linkedSource: deps.linkedSource };
+        return { store, linkedSource: deps.linkedSource, ears: deps.acousticEars };
     };
 
     const summaryInput = async (store: MeetingStore, record: MeetingRecord) => ({
@@ -418,7 +420,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             const { transcribeOwnRecording } = await import("../own-recording/words");
             const input = await ownWordsInput(params);
             const { store, record } = input.opened;
-            const { use, transcript, model, readSec } = await withoutEngineJob(store, record.id, async () => {
+            const made = await withoutEngineJob(store, record.id, async () => {
                 context.progress?.({ label: "Finding the speech" });
                 return transcribeOwnRecording({
                     ...input,
@@ -433,6 +435,8 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 });
             });
 
+            const { use, transcript, model, readSec, notes } = made;
+
             if (use === "lines") {
                 context.emit?.("meeting.changed", { meeting: record.id, parts: ["show", "speakers", "transcript"] });
 
@@ -444,7 +448,14 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 context.emit?.("meeting.changed", { meeting: record.id, parts: ["show"] });
             }
 
-            return { meeting: record.id, use, lines: transcript.length, model, readSec: Math.round(readSec) };
+            return {
+                meeting: record.id,
+                use,
+                lines: transcript.length,
+                model,
+                readSec: Math.round(readSec),
+                ...(notes.length > 0 ? { notes } : {}),
+            };
         },
         "meeting.show": (params) => recordOf(storeOf(), params.ref),
         "meeting.seats.suggest": async (params) => {
@@ -691,7 +702,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             const record = recordOf(store, params.ref);
             // One opened meeting for the corrections, the indicator and every preview: the source loads once.
             const opened = OpenedMeeting.of(store, record, deps.linkedSource?.(record));
-            const { applied } = await correctedTranscriptRead({
+            const { applied, notes } = await correctedTranscriptRead({
                 store,
                 record,
                 format: "json",
@@ -776,6 +787,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 ...timed,
                 ...(previews ? { previews } : {}),
                 ...(voices.length > 0 ? { voices } : {}),
+                ...(notes.length > 0 ? { notes } : {}),
                 entries: timed.entries.map(withIndicator),
             };
         },
@@ -874,6 +886,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         "meeting.timeline": async (params) => (await reads()).readTimeline(params, storeOf()),
         "meeting.waveform": async (params) => (await reads()).readWaveform(params, storeOf(), deps),
         "meetings.overview": async (params) => (await reads()).readOverview(params, storeOf()),
+        "questions.queue": async (params) => (await reads()).readQuestions(params, storeOf(), deps),
         "sourceAudio.plan": async () =>
             (await import("../source-audio-backfill")).planLocalSourceAudio({
                 store: storeOf(),

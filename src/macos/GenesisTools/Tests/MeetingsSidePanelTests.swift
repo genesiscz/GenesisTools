@@ -366,7 +366,7 @@ final class MeetingsSidePanelTests: XCTestCase {
     }
 
     /// D1: how a play link reaches the window is a setting, opening the window and keeping the keyboard by default.
-    func testThePlayLinkRowsDefaultToOpenAndKeepAndWriteTheirPaths() {
+    func testThePlayLinkRowsDefaultToOpenAndKeepAndWriteTheirPaths() throws {
         let empty = SidePanelCatalog.windowPlaySection(.null)
         XCTAssertEqual(empty.rows.map(\.id), ["global.playback.window.mode", "global.playback.window.focus"])
         XCTAssertEqual(empty.rows.map(\.value), [.text("open"), .text("keep")])
@@ -374,7 +374,7 @@ final class MeetingsSidePanelTests: XCTestCase {
         let saved = SidePanelCatalog.windowPlaySection(.object(["mode": .string("running"), "focus": .string("take")]))
         XCTAssertEqual(saved.rows.map(\.valueTitle), ["Play in the terminal", "Moves to Meetings"])
         XCTAssertFalse(saved.isDefault)
-        XCTAssertEqual(SidePanelCatalog.enginePick(.text("running"), for: empty.rows[0]), .set(.string("running")))
+        XCTAssertEqual(try SidePanelCatalog.enginePick(.text("running"), for: empty.rows.required(0)), .set(.string("running")))
         XCTAssertEqual(saved.enginePaths, ["global.playback.window.mode", "global.playback.window.focus"])
     }
 
@@ -421,5 +421,101 @@ final class MeetingsSidePanelTests: XCTestCase {
                     .environment(\.nativeSettingsTheme, .graphite),
                 width: 680, dark: true, to: "\(folder)/settings-card-\(name)-dark.png")
         }
+    }
+}
+
+// MARK: The config keys of the settings pages
+
+extension MeetingsSidePanelTests {
+    private func raw(_ json: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)) }
+
+    private func catalog(_ raw: JSONValue) -> [SidePanelSection] {
+        [MeetingsConfigCatalog.files(raw), MeetingsConfigCatalog.callWindow(raw), MeetingsConfigCatalog.neverCapture(raw),
+         MeetingsConfigCatalog.language(raw, known: ["cs", "en"]), MeetingsConfigCatalog.labelers(raw),
+         MeetingsConfigCatalog.learning(raw), MeetingsConfigCatalog.wordSuggestions(raw), MeetingsConfigCatalog.listening(raw)]
+    }
+
+    /// The schema's defaults, read from the file that owns them: a card at its defaults equals what the engine does.
+    func testTheConfigCardsShowTheSchemasDefaults() throws {
+        let empty = try raw("{}")
+        XCTAssertTrue(catalog(empty).allSatisfy(\.isDefault))
+        let rows = catalog(empty).flatMap(\.rows)
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count, "a key has one row")
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("utils/meetings/config.ts"), encoding: .utf8)
+        for row in rows {
+            guard case .engine(let path) = row.store else { return XCTFail("\(row.title) is no config key") }
+            let key = try XCTUnwrap(path.split(separator: ".").last)
+            XCTAssertTrue(source.contains("\(key):"), "config.ts has no key \(path)")
+        }
+    }
+
+    func testAConfigCardReadsWhatTheFileHoldsAndSurvivesWrongValues() throws {
+        let saved = try raw(#"""
+        {"global":{"capture":{"pieceSec":90,"frameCompression":{"enabled":false},
+          "recorders":{"native":{"audio":{"sources":["system"]},"neverCapture":{"action":"quit","relaunch":false,"quitApps":["com.example.dimmer"]}}}}}}
+        """#)
+        let files = MeetingsConfigCatalog.files(saved).rows
+        XCTAssertEqual(files.map(\.value), [.text("system"), .number(90), .flag(false), .number(400), .number(60)])
+        XCTAssertEqual(files.map { $0.requires?.words }, [nil, nil, nil, "Off while the pictures keep their size.",
+                                                          "Off while the pictures keep their size."])
+        XCTAssertEqual(MeetingsConfigCatalog.neverCapture(saved).rows.map(\.value), [.text("quit"), .flag(false)])
+        XCTAssertTrue(MeetingsConfigCatalog.quitsApps(saved))
+        XCTAssertEqual(MeetingsConfigCatalog.neverCaptureApps(saved), ["com.example.dimmer"])
+        XCTAssertEqual(NeverCaptureAppsCard.adding(["com.example.dimmer", "com.example.other"], to: ["com.example.dimmer"]),
+                       ["com.example.dimmer", "com.example.other"])
+        XCTAssertEqual(NeverCaptureAppsCard.removing("com.example.dimmer", from: ["com.example.dimmer"]), [])
+
+        let wrong = try raw(#"{"global":{"capture":{"pieceSec":1e300,"recorders":{"native":{"audio":{"sources":[]},"neverCapture":{"action":"later"}}}}}}"#)
+        let odd = MeetingsConfigCatalog.files(wrong).rows
+        XCTAssertEqual(try odd.required(1).value, .number(180), "clamped, not a trap")
+        XCTAssertEqual(try odd.required(0).choices.last?.title, "No sound", "an empty list shows as it is")
+        XCTAssertEqual(try MeetingsConfigCatalog.neverCapture(wrong).rows.required(0).choices.last?.title, "later", "a newer value stays")
+    }
+
+    func testTheConfigCardsDrawTheirRows() throws {
+        let raw = try raw(#"{"global":{"capture":{"recorders":{"native":{"neverCapture":{"action":"quit"}}}}}}"#)
+        for section in catalog(raw) {
+            let card = MeetingsCatalogCard(section: section, change: { _, _ in }, reset: { _ in }).environment(\.nativeSettingsTheme, .graphite)
+            let text = try MeetingQuestionPicture.text(card, name: "settings-\(section.id)", native: true, width: 700)
+            // The recognition misreads a word now and then: one title may be missing, a card that draws nothing fails.
+            let missing = section.rows.map(\.title).filter { !text.localizedCaseInsensitiveContains($0) }
+            XCTAssertLessThanOrEqual(missing.count, 1, "\(section.id) misses \(missing): \(text)")
+        }
+        let apps = NeverCaptureAppsCard(apps: ["com.example.dimmer"]) { _ in }.environment(\.nativeSettingsTheme, .graphite)
+        let text = try MeetingQuestionPicture.text(apps, name: "settings-neverCaptureApps", native: true, width: 700)
+        XCTAssertTrue(text.contains("dimmer") || text.contains("Add an app"), text)
+    }
+
+    // MARK: ⌘Q
+
+    /// A play link brings the window forward while another app is typed in: a ⌘Q meant for that app must not end this one.
+    func testQuitAsksAgainOnlyAfterALinkTookTheKeyboard() throws {
+        let keys = MeetingsQuitKeyGuard()
+        XCTAssertFalse(keys.holdsBack("q", setting: .afterLink, at: 100), "an app the user opened quits at once")
+        keys.tookKeyboard(at: 100)
+        XCTAssertTrue(keys.holdsBack("q", setting: .afterLink, at: 101))
+        XCTAssertTrue(keys.holdsBack("q", setting: .afterLink, isRepeat: true, at: 101.5), "a held key is no second press")
+        XCTAssertFalse(keys.holdsBack("q", setting: .afterLink, at: 102), "the second press quits")
+        XCTAssertTrue(keys.holdsBack("w", setting: .afterLink, at: 102.5), "⌘W closes the window the same way")
+        XCTAssertFalse(keys.holdsBack("q", setting: .afterLink, at: 104), "three seconds later nobody types into the old app")
+
+        XCTAssertFalse(MeetingsQuitKeyGuard().holdsBack("w", setting: .always, at: 100), "always is about quitting")
+        let always = MeetingsQuitKeyGuard()
+        XCTAssertTrue(always.holdsBack("q", setting: .always, at: 100))
+        XCTAssertTrue(always.holdsBack("q", setting: .always, at: 104), "a late second press asks again")
+        let never = MeetingsQuitKeyGuard()
+        never.tookKeyboard(at: 100)
+        XCTAssertFalse(never.holdsBack("q", setting: .never, at: 100.5))
+    }
+
+    func testTheQuitKeyIsASettingOfTheWindow() throws {
+        let (defaults, suite) = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(MeetingsPreferences.Panes.quitKey.value(defaults), .afterLink)
+        let row = try XCTUnwrap(SidePanelCatalog.windowSections(defaults).flatMap(\.rows).first { $0.id == "meetings.window.quitKey" })
+        XCTAssertEqual(row.choices.map(\.title), ["Twice after a play link", "Always twice", "Once"])
+        SidePanelCatalog.write(.text("never"), key: row.id, to: defaults)
+        XCTAssertEqual(MeetingsPreferences.Panes.quitKey.value(defaults), .never)
     }
 }

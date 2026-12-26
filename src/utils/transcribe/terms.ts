@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { levenshteinDistance, similarityScore } from "@genesiscz/utils/fuzzy-match";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { CZECH, CZECH_ENDINGS, MIN_STEM, stemOf } from "./languages/cs";
+import { CZECH, CZECH_ENDINGS, caseStems, MIN_STEM, stemOf } from "./languages/cs";
 import type { WordCheck, WordVerdict } from "./languages/word-check";
 import { heardPattern, LINE_AT_TOLERANCE_SEC } from "./lines";
 import type { TranscriptEntry } from "./types";
@@ -258,11 +258,20 @@ function partsMatch(run: RunKeys, term: IndexedTerm): boolean {
     let next = 0;
 
     for (const word of run.run.split(" ")) {
+        // The term itself inside a longer run ("ten TanStack") was heard right, and the word beside it is not part of it.
+        if (compact(word) === term.compact) {
+            return false;
+        }
+
         const key = phoneticKey(word);
         let found = -1;
 
         for (let part = next; part < term.partKeys.length; part++) {
-            if (similarityScore(key, term.partKeys[part]!) >= PART_MIN) {
+            // One sound says nothing about a longer part: "a" is no misheard "ALL".
+            if (
+                key === term.partKeys[part] ||
+                (key.length > 1 && similarityScore(key, term.partKeys[part]!) >= PART_MIN)
+            ) {
                 found = part;
                 break;
             }
@@ -705,7 +714,7 @@ function isCzechSpeech(verdict: WordVerdict): boolean {
 
 function knownCzechForm(word: string, check: WordCheck): boolean {
     const known = (form: string) => isCzechSpeech(check.verdict(form));
-    return known(word) || CZECH.loanStems(word).some(known);
+    return known(word) || caseStems(word).some(known);
 }
 
 /** Known Czech forms stay as heard. Unknown acronyms need a spelling attested in the same meeting. */

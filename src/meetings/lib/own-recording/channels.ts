@@ -32,7 +32,11 @@ export interface OwnChannels {
      * because one of the two tracks was muted, lost, never recorded or not measured yet.
      */
     coverage: EvidenceSpan[];
+    /** Where the call was recorded and nothing of it was heard. Empty when no call was recorded at all. */
+    callLost: EvidenceSpan[];
     detector: string;
+    /** Files that gave less sound than was recorded into them: a cut one ends early. */
+    cut: Array<{ path: string; heardSec: number }>;
 }
 
 type Side = EvidenceSegment["channel"];
@@ -55,6 +59,9 @@ const fileSchema = z.object({ version: z.literal(1), detector: z.string(), piece
 
 /** A pause shorter than this does not end a stretch of speech, and a shorter sound is no speech: the engine's own limits. */
 const { minDurationOff: MIN_PAUSE_SEC, minDurationOn: MIN_SPEECH_SEC } = settings;
+
+/** Of 830 files of eight recordings none gave less than 0.4 ms below its length (2026-12-26). */
+const CUT_SEC = 1;
 
 interface OwnPiece {
     side: Side;
@@ -142,7 +149,26 @@ function isCurrent({ bytes, piece }: OwnPiece, row: SavedPiece): boolean {
     return row.bytes === bytes && row.durationSec === piece.durationSec;
 }
 
-function ownChannels(pieces: readonly OwnPiece[], saved: ReadonlyMap<string, SavedPiece>, detector: string) {
+function spansOf(stretches: readonly Stretch[]): EvidenceSpan[] {
+    return stretches.flatMap(([fromSec, toSec]) => (toSec > 0 ? [{ fromSec: Math.max(0, fromSec), toSec }] : []));
+}
+
+/** Every second in which the recorder wrote the call down, also into a file that is gone. */
+function callRecorded(tracks: readonly SoundTrack[]): Stretch[] {
+    return tracks
+        .filter((track) => track.from.kind === "recorder" && SIDE_OF[track.kind] === "system")
+        .flatMap(({ pieces }) =>
+            pieces.flatMap((piece) => moved(placed([[0, piece.durationSec]], piece), piece.zeroSec))
+        );
+}
+
+function ownChannels(options: {
+    pieces: readonly OwnPiece[];
+    tracks: readonly SoundTrack[];
+    saved: ReadonlyMap<string, SavedPiece>;
+    detector: string;
+}): OwnChannels | undefined {
+    const { pieces, tracks, saved, detector } = options;
     const measured = measuredBy(pieces, saved);
     if (!measured.length) {
         return undefined;
@@ -169,17 +195,23 @@ function ownChannels(pieces: readonly OwnPiece[], saved: ReadonlyMap<string, Sav
     return {
         segments: segments.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec),
         // A gap between two pieces that is shorter than any speech hides none.
-        coverage: joined(common(joined(heard.mic), joined(heard.system)), MIN_SPEECH_SEC).flatMap(
-            ([fromSec, toSec]): EvidenceSpan[] => (toSec > 0 ? [{ fromSec: Math.max(0, fromSec), toSec }] : [])
+        coverage: spansOf(joined(common(joined(heard.mic), joined(heard.system)), MIN_SPEECH_SEC)),
+        callLost: spansOf(
+            subtractRanges(joined(callRecorded(tracks)), joined(heard.system)).filter(
+                ([from, to]) => to - from >= MIN_SPEECH_SEC
+            )
         ),
         detector,
+        cut: measured
+            .filter(({ own, row }) => own.piece.durationSec - row.heardSec > CUT_SEC)
+            .map(({ own, row }) => ({ path: own.piece.path, heardSec: row.heardSec })),
     };
 }
 
 /** Speech on our own tracks, on the transcript clock. Reads the saved measurement; never measures. */
 export function readOwnChannels(folder: string, tracks: readonly SoundTrack[]): OwnChannels | undefined {
     const { id } = new FrameModelListener();
-    return ownChannels(ownPieces(folder, tracks), readSaved(folder, id), id);
+    return ownChannels({ pieces: ownPieces(folder, tracks), tracks, saved: readSaved(folder, id), detector: id });
 }
 
 /** From this share on, the call explains a sound of the microphone: the engine's own limit for the echo of a line. */
@@ -304,8 +336,10 @@ export async function measureOwnChannels(options: {
     listener?: Listener;
     /** After each saved batch, so a caller with a deadline hears that a long measurement goes on. */
     onMeasured?: () => void;
+    /** A file that gave no sound, and why. The coverage lacks it with and without a listener here. */
+    onUnread?: (path: string, error: unknown) => void;
 }): Promise<OwnChannels | undefined> {
-    const { folder, tracks, signal, listener = new FrameModelListener(), onMeasured } = options;
+    const { folder, tracks, signal, listener = new FrameModelListener(), onMeasured, onUnread } = options;
     const placedPieces = ownPieces(folder, tracks);
     // A file that a step of the clock cuts has a piece on each side, and it is measured once, as a file.
     const pieces = [...new Map(placedPieces.toReversed().map((own) => [own.file, own])).values()].toReversed();
@@ -322,7 +356,7 @@ export async function measureOwnChannels(options: {
     const open = pieces.filter((own) => !speechOf(own) || (own.side === "mic" && !echoIsKnown(own)));
     if (open.length && !listener.available()) {
         log.info({ folder, pieces: open.length }, "our own tracks are not measured: the speech model is not installed");
-        return ownChannels(placedPieces, saved, listener.id);
+        return ownChannels({ pieces: placedPieces, tracks, saved, detector: listener.id });
     }
 
     for (let at = 0; at < open.length; at += BATCH) {
@@ -330,17 +364,27 @@ export async function measureOwnChannels(options: {
         const batch = open.slice(at, at + BATCH);
         const mics = batch.filter(({ side }) => side === "mic");
         const needed = [...new Set([...batch, ...mics.flatMap((mic) => callBeside(mic, pieces))])];
+        const failed = new Map<OwnPiece, unknown>();
         const decoded = await concurrentMap({
             items: needed,
             concurrency: DECODERS,
             fn: ({ piece }) => decodePiece(piece, signal),
-            onError: ({ file }, error) => {
+            onError: (own, error) => {
+                const { file } = own;
+                failed.set(own, error);
+
                 if (!signal?.aborted) {
                     log.warn({ error, file }, "a piece of our own recording does not decode");
                 }
             },
         });
         signal?.throwIfAborted();
+        for (const own of batch) {
+            if (failed.has(own)) {
+                onUnread?.(own.piece.path, failed.get(own));
+            }
+        }
+
         const unheard = batch.filter((own) => decoded.has(own) && !speechOf(own));
         const speech = await listener.speech(
             unheard.map((own) => decoded.get(own)!),
@@ -380,5 +424,5 @@ export async function measureOwnChannels(options: {
         onMeasured?.();
     }
 
-    return ownChannels(placedPieces, saved, listener.id);
+    return ownChannels({ pieces: placedPieces, tracks, saved, detector: listener.id });
 }

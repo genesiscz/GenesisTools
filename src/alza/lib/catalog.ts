@@ -285,6 +285,16 @@ export interface CategoryListingOptions {
     skip?: number;
 }
 
+/** `--campaign y0` or `0` → `y0`; an empty or odd code is refused instead of becoming a URL nobody meant. */
+export function campaignSegment(code: string): string {
+    const body = code.trim().replace(/^y/i, "");
+    if (!/^[a-z0-9]+$/i.test(body)) {
+        throw new Error(`Not a campaign code: "${code}" (for example y0)`);
+    }
+
+    return `y${body}`;
+}
+
 /**
  * Alza's filtered category URL: only the numeric suffix matters (`{id}[-v{brand}][-par{param}-{value}]…[-p{page}]`),
  * the slug is cosmetic. Shape from alza-mcp-community `buildFilteredCategoryUrl` (MIT), paging seen live 2026-11-01.
@@ -295,6 +305,10 @@ export function categoryListingPath(
 ) {
     const parts = [String(opts.categoryId)];
     if (opts.suffix) {
+        if (!/^[a-z0-9]+(-[a-z0-9]+)*$/i.test(opts.suffix)) {
+            throw new Error(`Not a category URL segment: "${opts.suffix}" (letters and digits, joined by "-")`);
+        }
+
         parts.push(opts.suffix);
     }
 
@@ -426,12 +440,22 @@ async function listCategoryAll(api: AlzaApi, opts: CategoryListingOptions): Prom
     // there only the pager's own links count.
     const perPage = Math.max(1, first.items.length);
     const estimate = start === 1 && first.total ? Math.ceil(first.total / perPage) : 1;
-    const lastPage = Math.max(start, ...first.pages, estimate);
-    const end = Math.min(lastPage, start + CATEGORY_ALL_MAX_PAGES - 1);
-    const pages = Array.from({ length: end - start }, (_, i) => start + 1 + i);
-    const rest = await mapPool({ items: pages, jobs: LISTING_JOBS, task: (page) => read(page) });
+    let lastPage = Math.max(start, ...first.pages, estimate);
+    const cap = start + CATEGORY_ALL_MAX_PAGES - 1;
+    const results = [first];
+    let end = start;
+    // A pager that names only the next few pages grows the range as those pages are read.
+    while (end < Math.min(lastPage, cap)) {
+        const from = end + 1;
+        end = Math.min(lastPage, cap);
+        const pages = Array.from({ length: end - from + 1 }, (_, i) => from + i);
+        const batch = await mapPool({ items: pages, jobs: LISTING_JOBS, task: (page) => read(page) });
+        results.push(...batch);
+        lastPage = Math.max(lastPage, ...batch.flatMap((page) => page.pages));
+    }
+
     const seen = new Set<number>();
-    const items = [first, ...rest]
+    const items = results
         .flatMap((page) => page.items)
         .filter((item) => {
             if (seen.has(item.id) || !matchesFilters(item, opts)) {
@@ -447,7 +471,7 @@ async function listCategoryAll(api: AlzaApi, opts: CategoryListingOptions): Prom
             categoryId: opts.categoryId,
             suffix: opts.suffix,
             start,
-            pages: pages.length + 1,
+            pages: results.length,
             lastPage,
             kept: items.length,
         },

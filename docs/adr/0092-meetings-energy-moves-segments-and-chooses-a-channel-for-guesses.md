@@ -100,3 +100,19 @@ This replaces the last two sentences of decision 3 on a slide, and the consequen
 - **Not corrected:** sound that is lost just before a new connection. The offset there grows past 60 seconds and then
   falls back, so only one end is certain. In the same recording that is about one minute, which keeps the offset of the
   stretch around it.
+
+## Note, 2026-12-26 16:10: the last minute before a new connection is corrected by its words
+
+This replaces the last point of the note above.
+
+- **What is read.** The recorder marks each segment with the connection that wrote it. The reader dropped this mark and
+  keeps it now (`EvidenceSegment.connection`), only in a recording that connected again: 8 of 150 recordings on this Mac.
+- **What is done.** The energy cannot find these times, because one side talks alone there and nearly every offset
+  agrees. The words can. A segment just before a new connection whose words stand later in the final text moves there
+  (`placeBeforeReconnects`). It needs three such segments, later and later, and none of them moves past the new
+  connection. A segment with no clear place goes with the one before it. The evidence of a recording with one
+  connection reads no text.
+- **Result**, on the 8 recordings, for the segments of the last 5 minutes before a new connection, with the words as
+  judge: in the recording of this note 8 of 18 were off by more than 8 seconds and 1 is now. In the 7 others no segment
+  moves. The words are witness and judge here, so this shows only that the move does what it says.
+- **Not corrected:** the first ten seconds after the new connection, which get the offset of the stretch after them.

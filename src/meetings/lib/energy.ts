@@ -15,8 +15,9 @@ import {
 } from "@genesiscz/utils/meetings/energy";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { alignSegments } from "@genesiscz/utils/meetings/segment-clock";
-import type { MeetingEvidence } from "@genesiscz/utils/meetings/sources";
+import type { EvidenceSpan, MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { voiceEvidenceSchema } from "@genesiscz/utils/meetings/voice";
+import { placeBeforeReconnects } from "@genesiscz/utils/transcribe/line-places";
 
 const { log } = logger.scoped("meetings-energy");
 
@@ -31,20 +32,41 @@ export interface MicEnergy {
     calibration?: ChannelCalibration;
 }
 
+/**
+ * The microphone's share where the call's own sound is lost: it leans to the microphone and proves nothing. Under
+ * `ENERGY_MIC_LEANS`, so the name of the seat stays a guess that a voice can correct.
+ */
+const UNPROVEN_MIC_SHARE = 0.6;
+
+/** `share`, with nothing certain about the microphone in the spans where the call was recorded and is lost. */
+export function withLostCall(share: AcousticShare, lost: readonly EvidenceSpan[]): AcousticShare {
+    const inLost = (fromSec: number, toSec: number) =>
+        lost.some((span) => span.fromSec < toSec && span.toSec > fromSec);
+    const capped = (read: NonNullable<AcousticShare["raw"]>) => (fromSec: number, toSec: number) => {
+        const value = read(fromSec, toSec);
+        return value !== undefined && inLost(fromSec, toSec) ? Math.min(value, UNPROVEN_MIC_SHARE) : value;
+    };
+    return Object.assign(capped(share), {
+        acoustic: share.acoustic,
+        voice: share.voice,
+        ...(share.raw ? { raw: capped(share.raw) } : {}),
+    });
+}
+
 function savedEnergy(store: MeetingStore, record: MeetingRecord, audioPath: string): ChannelEnergy | undefined {
     return readCachedChannelEnergy(join(store.folder(record.id), "evidence", "energy.bin"), audioPath);
 }
 
 /**
  * The evidence with its segments on the clock of the sound. The same object when the recording has no saved energy or
- * its clock is right.
+ * its clock is right. `lines` is the source's final text: it places the segments just before a new connection.
  */
 export function alignedEvidence(
     store: MeetingStore,
     record: MeetingRecord,
     evidence: MeetingEvidence,
     options: ChannelCalibrationOptions = {},
-    measured?: ChannelEnergy
+    { measured, lines = [] }: { measured?: ChannelEnergy; lines?: SourceMeeting["transcript"] } = {}
 ): MeetingEvidence {
     const energy = measured ?? (evidence.audioPath ? savedEnergy(store, record, evidence.audioPath) : undefined);
     if (!energy) {
@@ -52,7 +74,15 @@ export function alignedEvidence(
     }
 
     const { layout } = calibrateChannels(energy, evidence.segments, options);
-    const { segments, shifts } = alignSegments(evidence.segments, energy, layout);
+    const aligned = alignSegments(evidence.segments, energy, layout);
+    const { segments, shifts: reconnects } = placeBeforeReconnects(evidence.segments, aligned.segments, lines);
+    const shifts = [
+        ...aligned.shifts,
+        ...reconnects.map((shift) => ({
+            ...shift,
+            channel: shift.channel === "mic" ? ("mic" as const) : ("call" as const),
+        })),
+    ].sort((a, b) => a.fromSec - b.fromSec);
     if (!shifts.length) {
         return evidence;
     }
@@ -115,7 +145,9 @@ export async function energyMicShareFor(
     share.raw = (fromSec, toSec) => micShare(energy, layout, fromSec, toSec);
     return {
         calibration,
-        ...(layout === "unknown" ? {} : { share }),
+        ...(layout === "unknown"
+            ? {}
+            : { share: evidence.callLost?.length ? withLostCall(share, evidence.callLost) : share }),
     };
 }
 

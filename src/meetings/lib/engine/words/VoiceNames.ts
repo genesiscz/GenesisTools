@@ -4,6 +4,7 @@ import type { ModelScope } from "../../models/types";
 import type { LineLabel } from "../../speaker-labels/types";
 import type { VoiceGroups } from "../../voice-names";
 import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
+import { type AnsweredVoice, CONTESTED_MOST, refusedFor, withAnsweredVoices } from "../identity/AnsweredVoices";
 import { FACT_BASES, type GroupName, groupBand, SURE_CONFIDENCE } from "../identity/GroupNaming";
 import { mainVoiceConfidence } from "../identity/MainVoice";
 import type { Said } from "../identity/witnesses/verdict";
@@ -22,8 +23,15 @@ export interface NamedVoice {
     readonly seconds: number;
     /** What the voice is called when nothing decided in this meeting counts, and whether that name is sure. */
     readonly withoutAnswers?: { readonly name: JoinedName; readonly sure: boolean };
-    /** Only the facts of the meeting name the person, and no saved voice is theirs yet: one answer gives the first. */
+    /**
+     * The facts of the meeting name the person, or lines that somebody named here do, and no saved voice is theirs yet:
+     * one answer gives the first.
+     */
     readonly firstSample?: boolean;
+    /** Whom a person took off the voice. No rule may show them on its lines again. */
+    readonly refused?: readonly string[];
+    /** How many answers disagreed with `name` about a line that does not sound like this voice. */
+    readonly contested?: number;
 }
 
 export interface VoiceNames {
@@ -48,6 +56,10 @@ export interface NameVoicesInput {
     readonly withoutAnswers?: readonly GroupName[];
     /** Whose each voice at the microphone is, while no seat says who sits there. */
     readonly microphone?: ReadonlyMap<string, MicrophoneVoice>;
+    /** What a person said of the voices of this meeting. */
+    readonly answered?: ReadonlyMap<string, AnsweredVoice>;
+    /** Whether two names are one person. */
+    readonly same?: (a: string, b: string) => boolean;
     /** What the facts of the meeting say of each voice, already joined into `sound`. */
     readonly said?: readonly Said[];
     /** Whether a saved voice of the person exists. Absent: nobody asks for a first one. */
@@ -72,14 +84,30 @@ function withMicrophoneNames(
         return sound;
     }
 
+    const heard = new Map(sound.map((name) => [name.group, name]));
     return [
         ...sound.filter(({ group, basis }) => {
             const voice = microphone.get(group);
             return !voice || (!voice.name && AFTER_MICROPHONE.has(basis));
         }),
-        ...[...microphone].flatMap(([group, { name }]): GroupName[] =>
-            name ? [{ group, cosine: 0, normalised: 0, lead: 0, outcome: "guess", ...name }] : []
-        ),
+        ...[...microphone].flatMap(([group, { name }]): GroupName[] => {
+            const own = heard.get(group);
+            // An answer that shares the name of the sound never makes the voice less certain.
+            const agrees = name?.basis === "answered" && own?.basis === "answered" && own.person === name.person;
+            return name
+                ? [
+                      {
+                          group,
+                          cosine: 0,
+                          normalised: 0,
+                          lead: 0,
+                          outcome: "guess",
+                          ...name,
+                          ...(agrees ? { confidence: Math.max(name.confidence, own.confidence) } : {}),
+                      },
+                  ]
+                : [];
+        }),
     ];
 }
 
@@ -102,8 +130,12 @@ function firstHeard(groups: VoiceGroups): string[] {
 export async function nameVoices(
     input: NameVoicesInput
 ): Promise<{ names: VoiceNames; notes: string[]; calls: string[] }> {
-    const { groups, people, microphone } = input;
-    const sound = withMicrophoneNames(input.sound, microphone);
+    const { groups, people, microphone, answered, same = sameName } = input;
+    const refused = refusedFor(answered, same);
+    const sound = withAnsweredVoices(withMicrophoneNames(input.sound, microphone), answered, {
+        same,
+        ownRule: (voice) => microphone?.has(voice) ?? false,
+    });
     const words: WordsInput = {
         language: input.language,
         people: input.profiled,
@@ -123,7 +155,7 @@ export async function nameVoices(
         for (const name of names) {
             // The sound heard somebody else there, and a model does not know that.
             const other = microphone?.get(name.voice)?.voice === "other";
-            if (other && name.person !== undefined && isOwner(name.person)) {
+            if (name.person !== undefined && ((other && isOwner(name.person)) || refused(name.voice, name.person))) {
                 continue;
             }
 
@@ -166,21 +198,36 @@ export async function nameVoices(
     const voices = new Map<string, NamedVoice>();
     let unnamed = 0;
     for (const voice of order) {
-        const name = result.get(voice) ?? { voice, agreement: "neither" as const, confidence: 0 };
+        const joinedName = result.get(voice) ?? { voice, agreement: "neither" as const, confidence: 0 };
+        const { unproven, refused: names = [] } = answered?.get(voice) ?? {};
+        const { person: shown } = joinedName;
+        const contested = unproven && shown !== undefined && names.some((one) => same(one, shown)) && unproven.answers;
+        const name = contested
+            ? {
+                  ...joinedName,
+                  agreement: "conflict" as const,
+                  confidence: Math.min(CONTESTED_MOST, joinedName.confidence),
+              }
+            : joinedName;
         const shownAs = name.person === undefined ? `Person ${++unnamed}` : undefined;
         const own = heard.get(voice);
         const candidates = [own?.person, said.get(voice)?.person];
-        const first =
-            own?.witnessed === true &&
-            FACT_BASES.has(own.basis) &&
-            name.agreement === "voice-only" &&
-            input.sampled?.(own.person!) === false;
+        const byFacts = own?.witnessed === true && FACT_BASES.has(own.basis) && name.agreement === "voice-only";
+        // A name that a person gave to single lines names the voice here, and may have taught no sound at all.
+        const byAnswers =
+            own?.basis === "answered" &&
+            own.person !== undefined &&
+            name.person !== undefined &&
+            sameName(own.person, name.person);
+        const first = (byFacts || byAnswers) && input.sampled?.(own!.person!) === false;
         voices.set(voice, {
             voice,
             name,
             seconds: groups.voices.get(voice)?.seconds ?? 0,
             ...withoutAnswers(voice),
             ...(first ? { firstSample: true } : {}),
+            ...(names.length > 0 && !unproven ? { refused: names } : {}),
+            ...(contested ? { contested } : {}),
             finding: voiceFinding({
                 joined: name,
                 sound: own,
@@ -227,9 +274,17 @@ export function soundIsSure({ name, finding }: Pick<NamedVoice, "name" | "findin
     return name.agreement === "voice-only" && finding.sound !== undefined && groupBand(finding.sound) === "sure";
 }
 
-/** A label that names its line by itself, or cuts it at its voice turns, says more about that line than its voice. */
-function standsAlone(label: LineLabel): boolean {
-    return label.turns !== undefined || (label.person !== undefined && !label.reviewOnly);
+/**
+ * A label that names its line by itself, or cuts it at its voice turns, says more about that line than its voice. Not
+ * when a person took that name off the voice, or doubted it: the same saved samples stand behind both.
+ */
+function standsAlone(label: LineLabel, voice: NamedVoice): boolean {
+    const { person } = label;
+    const doubted =
+        person !== undefined &&
+        ((voice.refused ?? []).some((name) => sameName(name, person)) ||
+            (voice.contested !== undefined && voice.name.person !== undefined && sameName(voice.name.person, person)));
+    return label.turns !== undefined || (person !== undefined && !label.reviewOnly && !doubted);
 }
 
 /**
@@ -242,7 +297,7 @@ export function voiceLabels(labels: readonly LineLabel[], names: VoiceNames, gro
         const old = byLine.get(index);
         const named = names.voices.get(voice);
         const seat = groups.voices.get(voice)?.seat;
-        if (!named || !seat || (old && standsAlone(old))) {
+        if (!named || !seat || (old && standsAlone(old, named))) {
             continue;
         }
 
@@ -265,6 +320,8 @@ export function voiceLabels(labels: readonly LineLabel[], names: VoiceNames, gro
             // The line's own sound for another person stays beside the name of the voice.
             ...(old?.voiceGroup === voice && old.next && person !== undefined ? { next: old.next } : {}),
             witnesses: named.finding,
+            ...(named.refused ? { refused: named.refused } : {}),
+            ...(named.contested === undefined ? {} : { contested: true }),
             reviewOnly: true,
             reason: person === undefined ? "below-gate" : "named",
         });

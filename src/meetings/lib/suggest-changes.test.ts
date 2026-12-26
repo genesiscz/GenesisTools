@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MEETINGS_CONFIG_VERSION, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
@@ -10,7 +10,6 @@ import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check";
-import { MutedCallLines } from "./call-mutes";
 import { taughtSpellings } from "./dictionary-suggest";
 import { labeledItems } from "./engine/evidence/label-proposals";
 import { SOURCE_NAME_RETIREMENT, sourceDoubts } from "./engine/evidence/SourceNames";
@@ -22,7 +21,7 @@ import { addQualityQuestions } from "./listen-quality";
 import { GUESS_LOST_NOTE, LOST_GUESS_RETIREMENT, openGuess } from "./lost-guesses";
 import type { NewItem } from "./new-item";
 import { groupSpeakerQuestions, type QuestionItem, questionFor, refreshSpeakerQuestions } from "./questions";
-import { LineSpeakers } from "./speaker-evidence";
+import { heardPeople, LineSpeakers } from "./speaker-evidence";
 import type { LineLabel } from "./speaker-labels/types";
 import { applySuggestionChanges, planSuggestions, type SuggestInputs } from "./suggest";
 import { compareObservations, exercise, expectedChange, legacyDriver } from "./testing/behavior-driver";
@@ -702,7 +701,7 @@ describe("callers read line eligibility when it is given", () => {
     };
     const words = "Tak to bychom měli, ten export dat do nového systému připravíme do konce příštího týdne.";
     // A strong call line that Bob's call stay covers: line eligibility offers him.
-    const callLine = (muted?: string[]): LineEvidence => ({
+    const callLine = (): LineEvidence => ({
         index: 0,
         startSec: 120,
         endSec: 126,
@@ -710,7 +709,6 @@ describe("callers read line eligibility when it is given", () => {
         text: words,
         micShare: 0.1,
         speaking: {},
-        ...(muted ? { muted } : {}),
     });
     const record = (items: unknown[] = []) =>
         meetingRecordSchema.parse({
@@ -744,13 +742,12 @@ describe("callers read line eligibility when it is given", () => {
         suggestedAt: at,
     };
     const transcript = [{ speaker: "Speaker 5", startSec: 120, text: words }];
-    // The fallback inputs say Bob left before 120 s and was muted on the call through the line.
+    // The presence window says that Bob came after 120 s.
     const presence = [{ name: "Bob Example", fromSec: 150, toSec: 200 }];
-    const callMutes = new MutedCallLines([callLine(["Bob Example"])]);
 
-    test("a speaker question offers the eligible person the presence window and the mute index rule out", () => {
+    test("a speaker question offers the eligible person the presence window rules out", () => {
         const item = record([range]).items[0]!;
-        const fallback = { listenBelow: 0.6, transcript, points: [], presence, callMutes };
+        const fallback = { listenBelow: 0.6, transcript, points: [], presence };
         expect(questionFor(item, fallback)).toBeUndefined();
         expect(questionFor(item, { ...fallback, speakers: speakers() })).toMatchObject({
             about: "speaker",
@@ -766,7 +763,7 @@ describe("callers read line eligibility when it is given", () => {
             meeting,
             lines: [callLine()],
             presence: [{ name: "Bob Example", fromSec: 0, toSec: 200 }],
-            people: [joined],
+            heard: heardPeople([{ person: joined, index: 0 }]),
         });
         expect(both.choices([0])).toEqual(plain.choices([0]));
         expect(both.eligibility.get(0)).toEqual(plain.eligibility.get(0));
@@ -948,22 +945,18 @@ describe("callers read line eligibility when it is given", () => {
         expect(question?.evidence).toMatchObject({ reason: "not-the-seat-person", seatPerson: "Alice Example" });
     });
 
-    test("a spot check keeps the eligible person the mute index rules out", () => {
-        const prepare = (withSpeakers: boolean) => {
+    test("a spot check offers whom the line's eligibility offers", () => {
+        const prepare = (allowed: string[]) => {
             // A spot check samples lines whose speaker confidence is between 0.5 and 0.7.
             const target = record([{ ...range, confidence: 0.6 }]);
-            const ids = addQualityQuestions({
-                record: target,
-                entries: transcript,
-                spotCheck: 1,
-                callMutes,
-                ...(withSpeakers ? { speakers: speakers(target) } : {}),
-            });
+            const eligible = speakers(target);
+            spyOn(eligible, "choices").mockReturnValue(allowed);
+            const ids = addQualityQuestions({ record: target, entries: transcript, spotCheck: 1, speakers: eligible });
             const question = target.items.find((item) => item.id === ids[0]);
             return question?.kind === "question" ? question.choices : undefined;
         };
-        expect(prepare(false)).not.toContain("Bob Example");
-        expect(prepare(true)).toContain("Bob Example");
+        expect(prepare(["Carol Example"])).toEqual(["Carol Example"]);
+        expect(prepare(["Bob Example", "Carol Example"])).toContain("Bob Example");
     });
 });
 
@@ -1083,7 +1076,7 @@ describe("one planning boundary for all modes", () => {
         const { makeCall } = await import("./testing/scenarios");
         const { store, record, meeting } = await makeCall({ scenario: ordinary });
         const { runSuggest } = await import("./suggest-run");
-        await runSuggest({ store, record, rules: ["speakers"] });
+        await runSuggest({ store, record, rules: ["speakers"], mode: "legacy" });
         const prior = store.read(record.id)!;
         prior.items[1]!.status = "rejected";
         const snap = captureInputs({
@@ -1279,7 +1272,7 @@ test("automatic requests measured recording turns even without a voice library, 
     const { previewSuggestions } = await import("./suggest-run");
     const { record, store } = await makeCall({ scenario: ordinary });
     const options = { store, record, rules: ["speakers" as const, "evidence" as const], wordCheck: "off" as const };
-    const legacy = await previewSuggestions(options);
+    const legacy = await previewSuggestions({ ...options, mode: "legacy" });
     const automatic = await previewSuggestions({ ...options, mode: "automatic" });
     expect(legacy.warnings.some((w) => w.startsWith("The voices in the recording were not compared"))).toBe(false);
     expect(automatic.warnings.some((w) => w.startsWith("The voices in the recording were not compared"))).toBe(true);
@@ -1314,10 +1307,10 @@ test("resolveMode: the call's flag, then the meeting's mode, then its project's,
         project: "work",
     });
     expect(run("suggest", { project: "work" })).toMatchObject({ mode: "three-pass", from: "project" });
-    // Nothing saved anywhere: each command runs the mode it ran before modes could be saved.
-    expect(MODE_DEFAULTS).toEqual({ suggest: "legacy", finish: "automatic" });
+    // Nothing saved anywhere: both commands run the engine that finishes a recording.
+    expect(MODE_DEFAULTS).toEqual({ suggest: "automatic", finish: "automatic" });
     for (const record of [{}, { project: "shop" }, { project: "gone" }]) {
-        expect(run("suggest", record)).toMatchObject({ mode: "legacy", from: "default" });
+        expect(run("suggest", record)).toMatchObject({ mode: "automatic", from: "default" });
         expect(run("finish", record)).toMatchObject({ mode: "automatic", from: "default" });
     }
 });
@@ -1339,7 +1332,7 @@ test("a project's saved mode reaches suggest without a flag, and the meeting's o
         project: "mode-work",
         mode: "automatic",
         commands: { suggest: "automatic", finish: "automatic" },
-        defaults: { suggest: "legacy", finish: "automatic" },
+        defaults: { suggest: "automatic", finish: "automatic" },
     });
     // Every saved name is a choice with words, in the saved order, so a picker needs no list of its own.
     expect(saved.choices.map((choice) => choice.id)).toEqual([...MEETINGS_MODES]);
@@ -2255,6 +2248,11 @@ test("automatic counts a physical reading once and requires a measured voice riv
     const seat = { ...energy, evidence: { labeler: "seat", reason: "seat-of-one", score: 0.55 } };
     expect(automatic.combine(seat, one).confidence).toBe(0.55);
     expect(automatic.combine(one, seat).confidence).toBe(0.55);
+
+    const alone = { ...energy, confidence: 0.95, evidence: { labeler: "seat", reason: "seat-of-one" } };
+    const secondVoice = { ...energy, confidence: 0.7, rules: [MeetingRule.Channel, MeetingRule.LocalVoice] };
+    expect(new LegacyAgreement().combine(alone, secondVoice).confidence).toBe(0.7);
+    expect(new LegacyAgreement().combine(secondVoice, alone).confidence).toBe(0.7);
 });
 
 test("the selected term adapter needs a declared and observed acronym, and a rival spelling suppresses the proposal", async () => {
@@ -2952,6 +2950,55 @@ describe("several voices at a microphone that no seat describes", () => {
         // The samples say that the long voice is the owner's. One line of somebody else inside it changes no other line.
         expect(await shown(0.84, 1, guest)).toEqual(await shown(0.84));
         expect(await shown(0.6, 0, owner)).toEqual(await shown(0.6));
+    });
+
+    test("an answer about a voice itself stands against the owner's samples, and takes his name off it", async () => {
+        const { data, voiceAt } = scene({
+            microphoneGroups: [
+                { group: "mine", seconds: 20, owner: 0.6 },
+                { group: "theirs", seconds: 200, owner: 0.84 },
+            ],
+        });
+        const line = 1;
+        const answeredAs = async (answer: string) => {
+            const none = answer === "none of these";
+            const item = { status: none ? "rejected" : "confirmed", rules: [MeetingRule.User], suggestedAt: now };
+            const record = structuredClone(data.record);
+            record.items.push(
+                ...[
+                    {
+                        ...item,
+                        id: "i900",
+                        kind: "speaker-range",
+                        label: data.meeting.transcript[line]!.speaker,
+                        speaker: none ? owner : answer,
+                        fromSec: line * 5,
+                        toSec: line * 5,
+                    },
+                    {
+                        ...item,
+                        id: "i901",
+                        kind: "question",
+                        status: "confirmed",
+                        about: "speaker",
+                        fromSec: line * 5,
+                        toSec: line * 5 + 4,
+                        question: "Who is it?",
+                        choices: [owner, guest],
+                        decides: ["i900"],
+                        priority: 3,
+                        answer,
+                        evidence: { microphoneVoice: { voice: "unclear", group: "theirs" } },
+                    },
+                ].map((one) => meetingItemSchema.parse(one))
+            );
+            const { entries } = await run({ ...data, record });
+            const rows = entries.filter((_, index) => voiceAt(index) === "theirs" && index !== line);
+            return [...new Set(rows.map((row) => row.suggestedSpeaker ?? row.speaker))];
+        };
+
+        expect(await answeredAs(guest)).toEqual([guest]);
+        expect(await answeredAs("none of these")).not.toContain(owner);
     });
 
     test("one person at the microphone, a short second voice, or a declared seat changes nothing", async () => {

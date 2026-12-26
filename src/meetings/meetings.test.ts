@@ -23,6 +23,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { voiceRuns } from "@genesiscz/utils/meetings/energy";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { MEETING_PLATFORM_IDS } from "@genesiscz/utils/meetings/platform";
 import {
     type MeetingItem,
@@ -110,10 +111,20 @@ import {
     withRetirementsUndone,
 } from "./lib/join-retirements";
 import { joinedTranscript, mergedParticipants } from "./lib/joined-source";
-import { chunkLineTable, type LineTableRow, lineTable, lineTableTsv } from "./lib/line-table";
+import {
+    chunkLineTable,
+    type LineTableRow,
+    lineTable,
+    lineTableTsv,
+    packFacts,
+    packRows,
+    wholeVoiceNames,
+} from "./lib/line-table";
 import { recordPeople } from "./lib/listen-answers";
 import { localSpeechDuring, localSpeechLines } from "./lib/local-speech";
 import { askProjectAtEnd } from "./lib/meeting-end";
+import { relaunchAppsOfDeadRecorder } from "./lib/never-capture";
+import type { NewItem } from "./lib/new-item";
 import { OpenedMeeting } from "./lib/opened-meeting";
 import { personInitials } from "./lib/person-initials";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./lib/platforms";
@@ -130,6 +141,7 @@ import {
     questionRank,
 } from "./lib/questions";
 import { compactEvidence, rawMeeting } from "./lib/raw";
+import { recorderReports } from "./lib/record-start";
 import { runRecorder } from "./lib/recorder";
 import { RecordingRecord } from "./lib/recorder-adapters";
 import {
@@ -168,7 +180,14 @@ import {
 } from "./lib/speaker-scores";
 import { printSpeakerStats } from "./lib/speakers-view";
 import { suggestItems } from "./lib/suggest";
-import { restartedWords, settledTermItems, spokenOnPurpose, termWords, wordFamily } from "./lib/suggest-terms";
+import {
+    refreshTermItems,
+    restartedWords,
+    settledTermItems,
+    spokenOnPurpose,
+    termWords,
+    wordFamily,
+} from "./lib/suggest-terms";
 import { checkDocumentOutput, checkScreenEffects } from "./lib/testing/document-checks";
 import { correctionsOf } from "./lib/transcript-corrections";
 import { transcriptDocument } from "./lib/transcript-document";
@@ -1883,6 +1902,36 @@ test("record start chooses frames only on a positive live grant and preserves th
     });
 });
 
+describe("recorderReports", () => {
+    const child = (code: string) =>
+        Bun.spawn([process.execPath, "-e", code], {
+            detached: true,
+            env: process.env,
+            stdio: ["ignore", "ignore", "ignore"],
+        });
+
+    test("a recorder that never reports is stopped, so a failed start does not record", async () => {
+        const proc = child("setInterval(() => {}, 1000)");
+
+        await expect(recorderReports({ pid: proc.pid, reported: () => false, timeoutMs: 300 })).rejects.toThrow(
+            "so it was stopped"
+        );
+        await proc.exited;
+        expect(proc.signalCode).toBe("SIGTERM");
+    });
+
+    test("a recorder that ended is not waited for", async () => {
+        const proc = child("process.exit(3)");
+        await proc.exited;
+        const from = Date.now();
+
+        await expect(recorderReports({ pid: proc.pid, reported: () => false, timeoutMs: 60_000 })).rejects.toThrow(
+            "ended before it reported"
+        );
+        expect(Date.now() - from).toBeLessThan(5_000);
+    });
+});
+
 describe("watchOnce", () => {
     const settings = { enabled: true, liveWithinSec: 30, notify: true, permissionCard: true };
     const now = Date.parse("2026-11-02T15:10:00.000Z");
@@ -2496,7 +2545,7 @@ describe("watchOnce", () => {
         expect(h.posted).toEqual([]);
         await once(now);
         await once(now + 15000);
-        expect(h.notes).toEqual(["Screen recording is still paused"]);
+        expect(h.notes).toEqual(["The recording is still paused"]);
         expect(h.posted[0]?.message).toContain("agent");
         expect(h.posted[0]?.open).toBe(h.store.folder("m1"));
         expect(h.runs).toEqual([]);
@@ -2509,6 +2558,15 @@ describe("watchOnce", () => {
             now: new Date(now),
         });
         expect(view.meetings[0]?.screenPause).toMatchObject({ active: true, from: to, seconds: 180, cause: "agent" });
+        const { showJson } = await import("./lib/show-json");
+        const clock = spyOn(Date, "now").mockReturnValue(now);
+        try {
+            expect(showJson(saved, h.store).screenPauses).toMatchObject([
+                { active: true, from: to, seconds: 180, cause: "agent" },
+            ]);
+        } finally {
+            clock.mockRestore();
+        }
         const { screenPauses } = await import("./lib/recording-pauses");
         expect(
             screenPauses(
@@ -2536,6 +2594,79 @@ describe("watchOnce", () => {
         h.deps.sources = async () => [wispr()];
         await once(now + 180000);
         expect(h.notes).toHaveLength(2);
+    });
+
+    test("a recorder that reports after its start was given up is taken over and ends with its call", async () => {
+        let onAir: typeof live | null = live;
+        let running = false;
+        const h = harness({
+            liveRecording: async () => onAir,
+            recorder: () =>
+                running
+                    ? {
+                          running: true,
+                          state: {
+                              meetingId: "m-late",
+                              pid: 1,
+                              startedAt: live.startedAt,
+                              startedBy: "watcher",
+                              display: 1,
+                              frames: 0,
+                              bytes: 0,
+                          },
+                      }
+                    : { running: false },
+        });
+        h.deps.run = async (args) => {
+            h.runs.push(args);
+            running = args[2] === "start";
+            return running
+                ? { success: false, exitCode: 1, stderr: "The recorder did not report in time." }
+                : { success: true, exitCode: 0, stderr: "" };
+        };
+        const at = (sec: number) => {
+            if (onAir) {
+                onAir = { ...live, liveChangedAt: new Date(now + sec * 1000).toISOString() };
+            }
+
+            return watchOnce(h.store, { deps: h.deps, now: now + sec * 1000 });
+        };
+
+        expect(await at(0)).toBe("failed");
+        expect(await at(15)).toBe("recording");
+        expect(h.notes).toContain("The recording runs after all");
+        onAir = null;
+        expect(await at(60)).toBe("stopped");
+        expect(h.runs.at(-1)).toEqual([
+            "meetings",
+            "record",
+            "stop",
+            "--meeting",
+            "m-late",
+            "--started-at",
+            live.startedAt,
+        ]);
+    });
+
+    test("a recorder that a person started after a failed start is not taken over", async () => {
+        const h = harness({
+            recorder: () => ({
+                running: true,
+                state: {
+                    meetingId: "m-own",
+                    pid: 1,
+                    startedAt: live.startedAt,
+                    startedBy: "person",
+                    display: 1,
+                    frames: 0,
+                    bytes: 0,
+                },
+            }),
+        });
+        writeAuto(h.store, { sourceId: "wisprflow", sourceMeetingId: live.sourceMeetingId, startedAt: live.startedAt });
+
+        expect(await watchOnce(h.store, { deps: h.deps, now })).toBe("busy");
+        expect(h.runs).toEqual([]);
     });
 
     test("a fresh Wispr recording starts one screen recording and a notification, then keeps it", async () => {
@@ -3799,6 +3930,9 @@ describe("several voices", () => {
         expect(parts[1]!.question).toContain(
             '"dvanáct třináct čtrnáct patnáct šestnáct" (00:11 to 00:16, on your microphone)'
         );
+        const imported = { ...question(0, 16), recordedBy: { owner: false as const, from: "wisprflow" } };
+        const theirs = splitQuestion(imported, "i1", { transcript: [line("Alice Example", 0, words)], now, micShare });
+        expect(theirs[1]!.question).toContain("on the recorder's microphone");
         expect(split.items[0]).toMatchObject({ status: "rejected" });
     });
 
@@ -3907,7 +4041,7 @@ describe("several voices", () => {
         expect(draft.items[0]).not.toHaveProperty("segments");
     });
 
-    test("a second several-voices answer never takes the first line's joined name for a third person", () => {
+    test("a several-voices answer never takes an earlier line's joined name for one more person", () => {
         const range = (id: string, at: number) => ({
             id,
             kind: "speaker-range" as const,
@@ -3931,20 +4065,34 @@ describe("several voices", () => {
             rules: [],
             suggestedAt: now,
         });
+        // 25 such lines in one meeting: a joined name that counted as one more person doubled the next answer, so the
+        // names grew to 2^19 parts, the stack overflowed and the reply passed the size limit of the service.
+        const at = Array.from({ length: 25 }, (_, index) => index * 10);
         const draft = meetingRecordSchema.parse({
             ...record,
-            items: [range("i1", 0), question("i2", 0, "i1"), range("i3", 10), question("i4", 10, "i3")],
+            items: at.flatMap((sec) => [range(`i${sec + 1}`, sec), question(`i${sec + 2}`, sec, `i${sec + 1}`)]),
         });
-        const transcript = [line("Speaker 1", 0, "First part here."), line("Speaker 1", 10, "Second part here.")];
+        const transcript = at.map((sec) => line("Speaker 1", sec, "First part here."));
 
-        answerQuestion(draft, "i2", { answer: "Alice Example + Bob Example", now, transcript });
-        expect(recordPeople(draft)).not.toContain("Alice Example + Bob Example");
-        answerQuestion(draft, "i4", { answer: "Alice Example + Bob Example", now, transcript });
+        for (const sec of at) {
+            answerQuestion(draft, `i${sec + 2}`, {
+                answer: "Alice Example + Bob Example",
+                segments: [
+                    { fromWord: 0, speaker: "Alice Example" },
+                    { fromWord: 1, speaker: "Bob Example" },
+                ],
+                now,
+                transcript,
+            });
+            expect(recordPeople(draft)).not.toContain("Alice Example + Bob Example");
+        }
 
-        expect(draft.items[2]).toMatchObject({
-            speaker: "Alice Example + Bob Example",
-            voices: ["Alice Example", "Bob Example"],
-        });
+        for (const item of draft.items.filter((one) => one.kind === "speaker-range")) {
+            expect(item).toMatchObject({
+                speaker: "Alice Example + Bob Example",
+                voices: ["Alice Example", "Bob Example"],
+            });
+        }
     });
 });
 
@@ -5056,6 +5204,8 @@ describe("the meetings recorder loop", () => {
         audio?: boolean;
         /** The recorded sources (`audio: true` records the microphone). */
         audioSources?: Array<"mic" | "system">;
+        startedBy?: "person" | "watcher";
+        pauseReminderSec?: number;
         /** False: the recorder records one display at a time. */
         parallel?: boolean;
         /** The wait after a failed piece (0 by default). */
@@ -5146,6 +5296,8 @@ describe("the meetings recorder loop", () => {
         const { state, rejected } = await runRecorder({
             store,
             meetingId: created.id,
+            startedBy: options.startedBy,
+            pauseReminderSec: options.pauseReminderSec,
             capture: options.neverCapture
                 ? {
                       ...capture,
@@ -5247,6 +5399,65 @@ describe("the meetings recorder loop", () => {
                 quit: [{ name: "Dimmer", bundleId: "com.example.dimmer", path: "/Applications/Dimmer.app" }],
             });
             expect(run.state.warning ?? "").not.toContain("Never-capture");
+        });
+
+        const killed = async (store: MeetingStore, id: string) =>
+            void (await Bun.write(
+                recorderFiles(store).state,
+                SafeJSON.stringify({
+                    meetingId: id,
+                    pid: 999_999,
+                    startedAt: "2026-11-03T11:00:00.000Z",
+                    display: "main",
+                    frames: 0,
+                    bytes: 0,
+                    quitApps: [{ name: "Dimmer", bundleId: "com.example.dimmer", path: "/Applications/Dimmer.app" }],
+                })
+            ));
+        const quitDimmer = { action: "quit", quitApps: ["com.example.dimmer", "com.example.shade"] } as const;
+
+        test("the state file names the quit apps while it records, and an app of a killed recorder starts again", async () => {
+            const run = await recordWith({
+                displays: [[builtIn]],
+                steps: ["hang"],
+                blockers: { reads: [[dimmer], []] },
+                neverCapture: { ...quitDimmer, quitApps: [...quitDimmer.quitApps] },
+                actions: [
+                    async (send, { files }) => {
+                        const { quitApps } = SafeJSON.parse(readFileSync(files.state, "utf8"));
+                        await send("stop");
+                        return quitApps;
+                    },
+                ],
+            });
+            expect(run.answers[0]).toMatchObject([{ name: "Dimmer", bundleId: "com.example.dimmer" }]);
+            expect(run.recorder.launchCalls).toEqual([["Dimmer"]]);
+            expect(run.state.quitApps).toBeUndefined();
+
+            // This recording keeps the app, so it starts at once and only once.
+            const kept = await recordWith({ displays: [[builtIn]], steps: ["frames"], prepare: killed });
+            expect(kept.recorder.launchCalls).toEqual([["Dimmer"]]);
+
+            // This one would quit it again: it stays closed until the end, together with what this recording quits.
+            const again = await recordWith({
+                displays: [[builtIn]],
+                steps: ["frames"],
+                prepare: killed,
+                blockers: { reads: [[shade], []] },
+                neverCapture: { ...quitDimmer, quitApps: [...quitDimmer.quitApps] },
+            });
+            expect(again.recorder.launchCalls).toEqual([["Dimmer", "Shade"]]);
+        });
+
+        test("a killed recording that nobody starts again gives its apps back once", async () => {
+            const { recorder, store } = await recordWith({ displays: [[builtIn]], steps: ["frames"] });
+            const before = recorder.launchCalls.length;
+            const config = meetingsConfigSchema.parse({});
+            await killed(store, "m1");
+            expect(await relaunchAppsOfDeadRecorder({ store, recorder, config })).toEqual([]);
+            expect(await relaunchAppsOfDeadRecorder({ store, recorder, config })).toEqual([]);
+            expect(recorder.launchCalls.slice(before)).toEqual([["Dimmer"]]);
+            expect(existsSync(recorderFiles(store).pid)).toBe(false);
         });
 
         test("quit with relaunch off leaves the quit app closed; an app outside the list is never quit", async () => {
@@ -5644,6 +5855,7 @@ describe("the meetings recorder loop", () => {
             meetingId: run.state.meetingId,
             pid: process.pid,
             startedAt: run.state.startedAt,
+            startedBy: "person",
             display: "all",
             backend: "native",
             frames: 2,
@@ -5975,6 +6187,24 @@ describe("the meetings recorder loop", () => {
         expect(run.saved?.recording?.spans?.[0]?.pauseCause).toBe("agent");
         expect(run.saved?.recording?.spans?.map((span) => span.stopReason)).toEqual(["paused", "requested"]);
         expect(readdirSync(join(run.folder, "frames"))).toHaveLength(2);
+    });
+
+    test.each([
+        ["person", ["The recording is still paused"]],
+        ["watcher", []],
+    ] as const)("a recording that a %s started says a long pause once", async (startedBy, notes) => {
+        const run = await recordWith({
+            displays: [[builtIn]],
+            steps: ["frames", "hang", "frames", "hang"],
+            startedBy,
+            pauseReminderSec: 0.05,
+            actions: [
+                async (call) => [await call("pause"), await Bun.sleep(200), await call("resume"), await Bun.sleep(100)],
+            ],
+        });
+
+        expect(run.notes.map((note) => note.title)).toEqual([...notes]);
+        expect(run.notes.every((note) => note.message.includes("No sound"))).toBe(true);
     });
 
     test("marker.add: the record keeps each marker as it is added, recording.json lists them at their movie time, and a pause or a stop refuses one", async () => {
@@ -6744,6 +6974,7 @@ describe("the meetings recorder loop", () => {
             meetingId: "string",
             pid: "number",
             startedAt: "string",
+            startedBy: "string",
             display: "string",
             backend: "string",
             frames: "number",
@@ -7678,7 +7909,7 @@ test("audio processing kills expired children and names the affected audio", asy
         ).rejects.toThrow(clip);
         expect(spawn.mock.calls[0]?.[1]).toMatchObject({ timeout: 60_000, killSignal: "SIGKILL" });
         await expect(channelEnergy("fixture.wav", join(store.root, "energy.bin"))).rejects.toThrow("fixture.wav");
-        expect(spawn.mock.calls[1]?.[1]).toMatchObject({ timeout: 300_000, killSignal: "SIGKILL" });
+        expect(spawn.mock.calls[1]?.[1]).toMatchObject({ timeout: 30 * 60_000, killSignal: "SIGKILL" });
     } finally {
         spawn.mockRestore();
         which.mockRestore();
@@ -8213,7 +8444,7 @@ describe("suggest: words said on purpose", () => {
         ]);
     });
 
-    test("a word cut and said again in full, and a word of a multi-word term, get no item; a lone misheard word stays", () => {
+    test("a word cut and said again in full, and a word of a multi-word term, get no item, and a misheard word needs a second time", () => {
         const spoken: SourceMeeting = {
             ...meeting,
             transcript: [
@@ -8221,9 +8452,10 @@ describe("suggest: words said on purpose", () => {
                 line("Carol Example", 20, "Je to kvelbr.", 2),
                 line("Carol Example", 25, "kvelbrion.io.", 2),
                 line("Alice Example", 40, "Nahrávám to přes Plinko Flow a tu přimluhá.", 1),
+                line("Alice Example", 50, "Jednou kvapímu, jednou KVPM a zase přimluhá.", 1),
             ],
         };
-        const unknown = ["zorbovac", "kvelbr", "plinko", "přimluhá"];
+        const unknown = ["zorbovac", "kvelbr", "plinko", "přimluhá", "kvapímu", "kvpm"];
         const terms = suggestItems({
             record,
             meeting: spoken,
@@ -8242,7 +8474,8 @@ describe("suggest: words said on purpose", () => {
             now: meeting.start,
         }).flatMap((item) => (item.kind === "term" ? [item.heard] : []));
 
-        expect(terms).toEqual(["přimluhá"]);
+        // Heard once with nothing that resembles it, "kvapímu" gives nobody anything to do; an acronym is still asked.
+        expect(terms).toEqual(["přimluhá", "KVPM"]);
         expect([...restartedWords(spoken.transcript)]).toEqual(["zorbovac", "kvelbr"]);
         expect([
             ...termWords([
@@ -8293,7 +8526,6 @@ describe("suggest: words said on purpose", () => {
             ["words", "zorbbe", 2],
         ]);
         expect(items.flatMap((item) => (item.kind === "term" ? [item.heard] : [])).sort()).toEqual([
-            "kvapímu",
             "zorb-fe",
             "zorbbe",
         ]);
@@ -8415,6 +8647,78 @@ describe("suggest: words said on purpose", () => {
         });
 
         expect([...settled.keys()].sort()).toEqual(["i1", "i3"]);
+    });
+
+    test("a run closes the term items it does not make, gives a known word its new proposal, and opens a closed one again", () => {
+        const term = (id: string, heard: string, more: Record<string, unknown> = {}) => ({
+            id,
+            kind: "term",
+            status: "suggested",
+            heard,
+            atSec: 10,
+            confidence: 0.3,
+            rules: [MeetingRule.UnknownWord],
+            evidence: { occurrences: 1 },
+            suggestedAt: meeting.start,
+            ...more,
+        });
+        const { items } = meetingRecordSchema.parse({
+            ...record,
+            items: [
+                term("i1", "schému"),
+                term("i2", "zorbax je", { proposed: "Zorbax.js", rules: [MeetingRule.PhoneticTerm] }),
+                term("i3", "KVPD"),
+                term("i4", "zelnworp", { rules: [MeetingRule.Agent] }),
+                term("i5", "plinko", {
+                    proposed: "Plinko Flow",
+                    rules: [MeetingRule.PhoneticTerm],
+                    evidence: { source: "source" },
+                }),
+                {
+                    id: "i6",
+                    kind: "question",
+                    status: "suggested",
+                    about: "term",
+                    fromSec: 0,
+                    toSec: 4,
+                    question: "What is it?",
+                    heard: "KVPD",
+                    choices: [],
+                    decides: ["i3"],
+                    rules: [MeetingRule.UnknownWord],
+                    suggestedAt: meeting.start,
+                },
+            ],
+        });
+        const acronym: NewItem = {
+            kind: "term",
+            status: "suggested",
+            heard: "KVPD",
+            proposed: "KVPT",
+            confidence: 0.8,
+            rules: [MeetingRule.UnknownWord],
+        };
+        const refresh = (proposed: NewItem[]) =>
+            refreshTermItems({ items, proposed, sourceWords: false, now: meeting.start });
+        const open = () => items.filter((item) => item.status === "suggested").map((item) => item.id);
+
+        refresh([acronym]);
+        // What an agent wrote stays, and so does a proposal of the source while its dictionary cannot be read.
+        expect(open()).toEqual(["i3", "i4", "i5"]);
+        expect(items[2]).toMatchObject({ proposed: "KVPT", confidence: 0.8 });
+
+        refresh([
+            acronym,
+            {
+                kind: "term",
+                status: "suggested",
+                heard: "zorbax je",
+                proposed: "Zorbax.js",
+                rules: [MeetingRule.PhoneticTerm],
+            },
+        ]);
+        expect(open()).toEqual(["i2", "i3", "i4", "i5"]);
+        expect(items[1]?.evidence?.retired).toBeUndefined();
     });
 
     test("a proposal with a strong meeting candidate stays through the next run's retirement", () => {
@@ -8676,6 +8980,21 @@ test("raw facts expose indicator gaps, prehistory, indicator-only people and unk
     const compact = compactEvidence(raw);
     expect(compact.split("\n")).toHaveLength(transcript.length + 1);
     expect(compact).toContain("|e?|s[");
+    // The start of the first line was not read, so the name a later read gave is a hint. The last line was read.
+    expect(raw.lines[0]).toMatchObject({ speakingUnknown: true, speaking: [], lastKnownSpeaking: ["Bob Example"] });
+    expect(compact.split("\n")[1]).toContain("|s[?p");
+    const read = rawMeeting({
+        record,
+        meeting: { ...meeting, transcript: [line("Alice Example", 120, "A spoken line.")] },
+        evidence: {
+            segments: [],
+            speaking: [{ tSec: 120, speaking: ["Alice Example"], validUntilSec: 200 }],
+            files: [],
+        },
+        points: [],
+    });
+    expect(read.lines[0]).toMatchObject({ speakingUnknown: false, speaking: ["Alice Example"] });
+    expect(read.lines[0]).not.toHaveProperty("lastKnownSpeaking");
 });
 
 test("indicator gaps are one warning line: one gap keeps its own line, more give the count and the longest", () => {
@@ -8723,20 +9042,148 @@ test("the line table keeps two lines of one second in transcript order, each wit
         verdicts: [
             { index: 2, person: "Bob Example", score: 0.71 },
             { index: 1, person: "Alice Example", score: 0.812, next: { person: "Bob Example", score: 0.5 } },
-            { index: 3 },
+            { index: 3, reason: "no-voice" },
         ],
     });
     expect(lineTableTsv(table).split("\n")).toEqual([
-        "# legend A=Alice Example (room, self); B=Bob Example (remote 00:00–10:00); S2=Speaker 2 (named Bob Example)",
+        "# legend A=Alice Example (room, self); B=Bob Example (remote 00:00–10:00); S2=Speaker 2 (named Bob Example); voice: ?short=The line is too short or has no clear voice to compare",
         "idx\tt\tlabel\tmic\tspk\tvoice\tnext\ttext",
         "0\t00:00\tA\t\t?\t-\t\tFirst line.",
         "1\t01:01\tS2\t\tB\tA81\tB50\tSame second, one.",
         "2\t01:01\tS2\t\tB\tB71\t\tSame second, two.",
-        "3\t01:10\tB\t\tB\t?\t\tLast.",
+        "3\t01:10\tB\t\tB\t?short\t\tLast.",
     ]);
     expect(table.legend.filter((entry) => entry.code !== "S2").map((entry) => [entry.name, entry.code])).toEqual([
         ...personInitials(decisionPeople(seated)),
     ]);
+});
+
+test("the evidence and the line table show a merged person once, under the name of the merge", () => {
+    const seated = meetingRecordSchema.parse({
+        ...record,
+        participants: [
+            { name: "Alice Example", self: true, from: [] },
+            { name: "robin.old", from: ["platform-roster"], stays: [{ fromSec: 0, source: "platform-roster" }] },
+            { name: "Robin Example", from: ["calendar"] },
+        ],
+        seats: { room: ["Alice Example"], remote: ["robin.old"] },
+    });
+    const read = (merges: PeopleMerge[]) => {
+        const raw = rawMeeting({
+            record: seated,
+            meeting: { ...meeting, transcript: [line("Speaker 2", 61, "Hello.", 1)] },
+            evidence: { segments: [], speaking: [{ tSec: 61, speaking: ["robin.old"] }], files: [] },
+            points: [],
+            merges,
+        });
+        const verdicts = [{ index: 0, person: "Robin Example", score: 0.71 }];
+        const [row] = lineTable({ raw, people: decisionPeople(seated), verdicts }).rows;
+        const names = raw.people.map((person) => person.name);
+        return { raw, row, names, legend: lineTable({ raw, people: decisionPeople(seated) }).legend };
+    };
+    expect(read([]).names).toContain("robin.old");
+    const { raw, row, names, legend } = read([
+        {
+            token: "m1",
+            name: "Robin Example",
+            people: [{ name: "robin.old" }, { name: "Robin Example" }],
+            at: "2026-11-01T10:00:00Z",
+        },
+    ]);
+    expect(names).not.toContain("robin.old");
+    const robin = raw.people.find((person) => person.name === "Robin Example");
+    expect(robin?.aliases).toEqual(["robin.old"]);
+    expect(robin?.stays).toHaveLength(1);
+    const entry = legend.find((one) => one.name === "Robin Example");
+    expect(entry?.seat).toStartWith("remote");
+    expect(row).toMatchObject({ spk: entry?.code, voice: `${entry?.code}71` });
+});
+
+test("a voice cell without a name of its own shows the whole voice's name, or the code of the reason", () => {
+    const transcript = [
+        line("Speaker 1", 0, "Yes.", 1),
+        line("Speaker 1", 3, "No.", 2),
+        line("Speaker 1", 5, "A longer sentence that has a voice.", 3),
+        line("Speaker 1", 65, "Hm.", 4),
+        line("Speaker 1", 67, "Another reason.", 5),
+        line("Speaker 1", 69, "No reading.", 6),
+    ];
+    const named = (index: number, fromSec: number, status: "suggested" | "rejected", speaker = "Bob Example") => ({
+        id: `i${index}`,
+        kind: "speaker-range" as const,
+        label: "Speaker 1",
+        fromSec,
+        toSec: fromSec,
+        speaker,
+        status,
+        confidence: 0.69,
+        rules: ["voice-embedding"],
+        evidence: { transcriptLine: index, witnesses: { state: "agreed", people: "seats" } },
+        suggestedAt: "2026-12-20T10:00:00.000Z",
+    });
+    const known = meetingRecordSchema.parse({
+        ...record,
+        participants: [
+            { name: "Alice Example", self: true, from: [] },
+            { name: "Bob Example", from: [] },
+        ],
+        // The line's own sound names line 2, a name that was refused stays away, and an agent's range is no voice.
+        items: [
+            named(0, 0, "suggested"),
+            named(1, 3, "rejected"),
+            named(2, 5, "suggested"),
+            named(5, 69, "suggested", "Alice Example + Bob Example"),
+        ],
+    });
+    const raw = rawMeeting({
+        record: known,
+        meeting: { ...meeting, transcript },
+        evidence: { segments: [], speaking: [], files: [] },
+        points: [],
+    });
+    const table = lineTable({
+        raw,
+        people: decisionPeople(known),
+        whole: wholeVoiceNames(known),
+        verdicts: [
+            { index: 0, reason: "no-voice" },
+            { index: 1, reason: "no-voice" },
+            {
+                index: 2,
+                person: "Alice Example",
+                score: 0.8,
+                reason: "named",
+                next: { person: "Bob Example", score: 0.4 },
+            },
+            { index: 3, reason: "few-samples", next: { person: "Bob Example", score: 0 } },
+            { index: 4, reason: "below-gate" },
+        ],
+    });
+    expect(table.rows.map((row) => row.voice)).toEqual(["~B69", "?short", "A80", "?few", "?close", "~A+B69"]);
+    expect(table.voiceCodes.map(({ code }) => code)).toEqual(["~", "?short", "?few", "?close"]);
+    expect(table.legend.map(({ code, person }) => [code, person])).toEqual([
+        ["A", true],
+        ["B", true],
+        ["S1", undefined],
+    ]);
+
+    // A pack prints the minute where it changes, and a runner-up only where it is near or the reading names nobody.
+    expect(packRows(table.rows).map(({ t, next }) => [t, next])).toEqual([
+        ["00:00", ""],
+        [":03", ""],
+        [":05", ""],
+        ["01:05", "B0"],
+        [":07", ""],
+        [":09", ""],
+    ]);
+    const facts = packFacts({ raw, table, chunks: [], refused: "Voice preview needs a project." });
+    expect(facts).toContain("- Voices: not read: Voice preview needs a project.");
+    expect(facts).toContain("Codes no decision can name (a source label, or a voice outside this meeting): S1");
+    expect(facts).toContain("- Voice ?few: Waits for more voice samples");
+
+    // Without a voice reading the column stays empty, stored names included.
+    const bare = lineTable({ raw, people: decisionPeople(known), whole: wholeVoiceNames(known) });
+    expect(new Set(bare.rows.map((row) => row.voice))).toEqual(new Set(["-"]));
 });
 
 test("a seat saved with no end stops at the person's recorded leave in the legend, and without a leave it stays open", () => {
@@ -8870,30 +9317,35 @@ test("canonical matched call embeddings feed speaker rules without asking, while
         model: "fixture-model",
         quality: "matched" as const,
         person: "Bob Example",
-        candidates: [{ person: "Bob Example", score: 0.8 }],
+        candidates: [{ person: "Bob Example", score: 0.71 }],
         reason: "cosine and margin passed",
     };
+    const voiced = (quality: "matched" | "unknown", items: unknown[] = []) =>
+        meetingRecordSchema.parse({
+            ...record,
+            items,
+            evidence: {
+                voice: {
+                    version: 1,
+                    source: "/fixture.wav",
+                    enrolment: "/fixture-enrolment.json",
+                    lines: { "0": { ...match, quality } },
+                },
+            },
+        });
     const run = ({
         quality,
         present = true,
         conflict = false,
+        saved = voiced(quality),
     }: {
         quality: "matched" | "unknown";
         present?: boolean;
         conflict?: boolean;
+        saved?: MeetingRecord;
     }) =>
         suggestItems({
-            record: meetingRecordSchema.parse({
-                ...record,
-                evidence: {
-                    voice: {
-                        version: 1,
-                        source: "/fixture.wav",
-                        enrolment: "/fixture-enrolment.json",
-                        lines: { "0": { ...match, quality } },
-                    },
-                },
-            }),
+            record: saved,
             meeting: conflict
                 ? {
                       ...meeting,
@@ -8929,6 +9381,8 @@ test("canonical matched call embeddings feed speaker rules without asking, while
             speaker: "Bob Example",
             confidence: 0.8,
             rules: [MeetingRule.VoiceEmbedding],
+            // The measured match beside the gate, so no reader takes the gate for the voice score.
+            evidence: expect.objectContaining({ decisionGate: "cosine and margin", score: 0.71 }),
         })
     );
     expect(matched.filter((item) => item.kind === "question")).toHaveLength(0);
@@ -8943,6 +9397,41 @@ test("canonical matched call embeddings feed speaker rules without asking, while
             rules: [MeetingRule.VoiceEmbedding],
         })
     );
+
+    // A seat name that a run set aside holds the key of its line and person. The voice opens it again with its own
+    // evidence, and a refusal by a person stays.
+    const setAside = (retired: string, more: object = {}) => {
+        const saved = voiced("matched", [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                status: "rejected",
+                label: "Alice Example",
+                fromSec: 0,
+                toSec: 0,
+                speaker: "Bob Example",
+                confidence: 0.95,
+                rules: [MeetingRule.Attendance],
+                suggestedAt: record.createdAt,
+                evidence: { labeler: "seat", reason: "seat-of-one", seat: "call", transcriptLine: 0, retired },
+                ...more,
+            },
+        ]);
+        run({ quality: "matched", saved });
+        return saved.items[0];
+    };
+    for (const retired of ["calibrated-seat", "independent-voice", "not-the-seat-person", "speaker-eligibility"]) {
+        const reopened = setAside(retired);
+        expect(reopened).toMatchObject({
+            status: "suggested",
+            confidence: 0.8,
+            rules: [MeetingRule.VoiceEmbedding],
+            evidence: { score: 0.71 },
+        });
+        expect(reopened?.evidence).not.toHaveProperty("labeler");
+        expect(reopened?.evidence).not.toHaveProperty("retired");
+    }
+    expect(setAside("calibrated-seat", { decidedAt: record.createdAt })?.status).toBe("rejected");
 });
 
 test("compact evidence bounds 509 line prefixes and prints microphone percent or unknown", () => {

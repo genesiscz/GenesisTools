@@ -1,15 +1,16 @@
 import AppKit
 import SwiftUI
 
-// GenesisTools --meetings [--place needs|all|project:<name>] [--meeting <id>] [--tab transcript|screen|items|speakers|context] [--no-focus] [--muted]
+// GenesisTools --meetings [--place needs|all|project:<name>|questions[:<project>]] [--meeting <id>] [--tab transcript|screen|items|speakers|context] [--no-focus] [--muted]
 //   The Meetings window: meetings by day with what each needs, one meeting with its transcript, screen, items,
 //   speakers and context, the meetings that need you, and each project. One per login session: a later launch hands
 //   its request to the running one and exits. `--muted` starts a window whose Moments play without sound (a check
 //   of the running window on a Mac that must stay quiet). `--play-request <json>` (`tools meetings play --window`, a play
 //   link) plays that Moment; with `--no-focus` the window comes to the front for it and leaves the keyboard where it is.
 // GenesisTools --meetings … --snapshot <png> [--width <pt>] [--height <pt>] [--play <target json>] [--place contacts]
-//                         [--side-panel] [--select <row id>] [--edit <row id>] [--notice <text>]
+//                         [--side-panel] [--select <row id>] [--edit <row id>] [--notice <text>] [--light]
 //   Draws the window off screen into a PNG once its data has loaded, then exits (verification without a screen).
+//   `--light` draws the light appearance; the window itself is always dark.
 //   `--select` selects a review row of the Items tab (its number keys show) and `--edit` opens its editor, so a
 //   picture can show the states that a click or a key makes. `--notice <text>` floats a notice with an Undo over the
 //   meeting, as an answer or a Skip leaves one.
@@ -94,6 +95,8 @@ struct MeetingsRequest {
     var deviceOffersFile: String?
     /// `--undo-person <name>`: a removal of that person and its notice's Undo, before the picture.
     var undoPerson: String?
+    /// `--light`: a snapshot in the light appearance.
+    var light = false
     var width: CGFloat = 1280
     var height: CGFloat = 820
 
@@ -112,6 +115,8 @@ struct MeetingsRequest {
                 case "needs": request.place = .needs
                 case "all": request.place = .all
                 case "contacts": request.place = .contacts
+                case "questions": request.place = .questions(nil)
+                case let other where other.hasPrefix("questions:"): request.place = .questions(String(other.dropFirst(10)))
                 case let other where other.hasPrefix("project:"): request.place = .project(String(other.dropFirst(8)))
                 case let other where other.hasPrefix("voices:"): request.place = .projectVoices(String(other.dropFirst(7)))
                 default: break
@@ -122,6 +127,7 @@ struct MeetingsRequest {
             case "--no-focus", "--no-activate": request.focus = false
             case "--muted": request.muted = true
             case "--side-panel": request.sidePanel = true
+            case "--light": request.light = true
             case "--select": request.select = value()
             case "--edit": request.edit = value()
             case "--notice": request.notice = value()
@@ -239,6 +245,7 @@ final class MeetingsWindow: NSObject, NSWindowDelegate {
         apply(request, to: model)
         switch Self.presentation(for: request) {
         case .activate:
+            if request.playRequest != nil, !NSApp.isActive { MeetingsQuitKeyGuard.shared.tookKeyboard() }
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         case .front:
@@ -584,6 +591,14 @@ private func runMeetingsSnapshot(_ request: MeetingsRequest, to path: String) ->
                     exit(1)
                 }
             }
+            if case .questions(let project) = model.place {
+                _ = await waitUntil(30) { model.questions.state(project).value != nil || model.questions.state(project).failure != nil }
+                // `--meeting <id> --select <row id>` presses that question's row.
+                if let key = request.select, let question = model.questions.state(project).value?.questions
+                    .first(where: { $0.meeting == request.meeting && $0.question == key }) {
+                    model.openQuestion(question, in: project)
+                }
+            }
             if model.place == .contacts {
                 _ = await waitUntil(30) { model.people.known.value != nil || model.people.known.failure != nil }
                 if request.sheet == "room-devices" || offers != nil {
@@ -724,6 +739,7 @@ private func runMeetingsSnapshot(_ request: MeetingsRequest, to path: String) ->
             } else {
                 window = MeetingsWindow.makeWindow(model: model, size: NSSize(width: request.width, height: request.height), roomDevices: roomDevices)
             }
+            if request.light { window.appearance = NSAppearance(named: .aqua) }
             window.orderInForSnapshot()
             try? await Task.sleep(for: .milliseconds(900))
             if let sheet = request.sheet, sheet.hasPrefix("selection:"), let detail = model.detail {

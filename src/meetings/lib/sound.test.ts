@@ -36,6 +36,7 @@ import {
     FrameRecorder,
 } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { createCanvas } from "@napi-rs/canvas";
 import { printClocks } from "../commands/audio";
 import { CallTimeline } from "./call-timeline";
 import { captionSegments } from "./editor-project";
@@ -53,7 +54,8 @@ import { screenCaptureCoverage } from "./screen";
 import { meetingScreen, type OcrRow, readScreenRecord } from "./screen-boxes";
 import { termScreenConflict } from "./screen-leads";
 import { writeScreenNote } from "./screen-note";
-import { alignScreenContext } from "./screen-timeline";
+import { alignScreenContext, screenTimeline } from "./screen-timeline";
+import { readScreen } from "./service/reads-handlers";
 import { showText } from "./show-text";
 import * as soundModule from "./sound";
 import {
@@ -475,6 +477,96 @@ test("sound missing before the first file stays lost after a take-over, also whe
     expect(lossOf([{ ...takeover, atMs: zero, lost: true }])).toEqual({ mic: 20 });
     // A plain change of the device says nothing about missing sound.
     expect(lossOf([takeover])).toEqual({});
+});
+
+test("the continuous sound takes a source over at its first sample: the pieces are cut there, and a quiet tap is no loss", () => {
+    const zero = Date.parse("2026-11-03T12:00:00.000Z");
+    const ledger = (
+        rows: Array<[start: number, durationMs: number, kept?: "normal" | "salvaged"]>,
+        changes: audioSession.AudioCaptureChange[]
+    ) => {
+        const folder = mkdtempSync(join(tmpdir(), "handover-"));
+        const files = new Set<string>();
+        for (const [start, durationMs, kept] of rows) {
+            const file = `audio/system-${start}.m4a`;
+            files.add(file);
+            soundModule.appendAudioRow(folder, {
+                file,
+                source: "system",
+                at: new Date(zero + start).toISOString(),
+                durationMs,
+                mutedSpans: kept ? [] : [[durationMs - 1000, durationMs]],
+                ...(kept ? { kept } : {}),
+            });
+        }
+        soundLoss.markMeetingSoundLoss({
+            folder,
+            files,
+            changes,
+            spans: [],
+            stoppedMs: zero + 60_000,
+            sources: ["system"],
+        });
+        return readAudioRows(folder).map((row) => [row.durationMs, row.mutedSpans, row.lostSpans ?? []]);
+    };
+    const handover = { kind: "handover", source: "system", atMs: zero + 29_000, untilMs: zero + 31_000 } as const;
+
+    // One piece runs into the continuous sound, and one started while the other source still had to prove itself.
+    expect(
+        ledger(
+            [
+                [0, 29_900],
+                [30_000, 1_500],
+                [29_000, 31_000, "normal"],
+            ],
+            [handover]
+        )
+    ).toEqual([
+        [29_000, [[28_900, 29_000]], []],
+        [0, [], []],
+        [31_000, [], []],
+    ]);
+    // A crash left the open piece behind; the file of the continuous sound was salvaged too and stays whole.
+    expect(
+        ledger(
+            [
+                [0, 30_000, "salvaged"],
+                [29_000, 20_000, "salvaged"],
+            ],
+            [handover]
+        ).map(([durationMs]) => durationMs)
+    ).toEqual([29_000, 20_000]);
+
+    const quiet = { ...handover, atMs: zero + 31_000, quiet: true } as const;
+    const later: [number, number, "normal"] = [50_000, 10_000, "normal"];
+    expect(ledger([[0, 31_500], later], [quiet])[0]).toEqual([31_000, [[30_500, 31_000]], []]);
+    // The tap failed before anything played: from there on nobody can say that it was silent.
+    const failure = { kind: "failure", reason: "the tap ended", atMs: zero + 40_000 } as const;
+    expect(ledger([[0, 31_500], later], [quiet, failure])[0]?.[2]).toEqual([[40_000, 50_000]]);
+});
+
+test("a crash during a try of the continuous sound keeps the pieces and leaves the try out", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "salvage-trial-"));
+    const piece = join(folder, ".piece");
+    const run: MeetingRun = Object.assign(Object.create(MeetingRun.prototype), {
+        folder,
+        meetingId: "fixture",
+        notes: [],
+        soundFiles: new Set<string>(),
+    });
+    for (const [dir, trial] of [
+        ["d1-1", false],
+        ["audio-session-a", true],
+        ["audio-session-b", false],
+    ] as const) {
+        mkdirSync(join(piece, dir), { recursive: true });
+        writeFileSync(join(piece, dir, "audio-000001-mic.m4a"), "invented sound");
+        if (trial) {
+            writeFileSync(join(piece, dir, "sound-trial"), "");
+        }
+    }
+    expect(await run.salvageTracks(piece)).toBe(2);
+    expect(readdirSync(join(piece, "audio-session-a"))).toContain("audio-000001-mic.m4a");
 });
 
 test("sound lost at a change of the microphone names its cause, and only a microphone that never came back ends the track", () => {
@@ -1846,6 +1938,22 @@ describe("every time of our recorder after a hole that the source closed", () =>
         expect(coverage.recordingSpans).toEqual(split);
         expect(coverage.displaySpans).toEqual(split.map((part) => ({ displayId: 1, ...part })));
 
+        // The Screen tab and a Moment keep the picture at its place and say that no second is its time.
+        mkdirSync(join(folder, "frames"), { recursive: true });
+        for (const { file } of rows) {
+            writeFileSync(join(folder, file), createCanvas(20, 10).toBuffer("image/png"));
+        }
+
+        const timeline = await screenTimeline({ store, record });
+        const places: Array<{ file: string; meetingSec: number; inPause: true | undefined }> = [
+            { file: "frames/agenda.jpg", meetingSec: 237, inPause: undefined },
+            { file: "frames/lobby.jpg", meetingSec: 242, inPause: true },
+            { file: "frames/budget.jpg", meetingSec: 242, inPause: undefined },
+        ];
+        expect(timeline.frames.map(({ file, meetingSec, inPause }) => ({ file, meetingSec, inPause }))).toEqual(places);
+        const screen = await readScreen({ meeting: record.id }, new MeetingStore(store.storage));
+        expect(screen.frames.map(({ file, meetingSec, inPause }) => ({ file, meetingSec, inPause }))).toEqual(places);
+
         const context = alignScreenContext({
             read: readScreenRecord({ store, record, zeroMs: start, savedOnly: true }),
             observationGroup: "screen",
@@ -3084,6 +3192,8 @@ test.skipIf(!Bun.which("ffmpeg"))(
                 ])
             ).rejects.toThrow("clock");
             await expect(converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 1 })).rejects.toThrow("budget");
+            const start = await converter.toFloat32AudioTrack(path, { channel: 0, maxSec: 1, longer: "cut" });
+            expect(start).toEqual(left.slice(0, DECODE_RATE));
             await expect(converter.toFloat32AudioWindow(path, { channel: 0, fromSec: 0, toSec: 61 })).rejects.toThrow(
                 "60 seconds"
             );

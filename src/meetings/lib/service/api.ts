@@ -33,7 +33,7 @@ import { dictionaryEntrySchema } from "@genesiscz/utils/transcribe/dictionary";
 import type { SpeakerHint, SpeakerLeave } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
 import { commentListenerSchema, meetingCommentSchema } from "../comment-schema";
-import { decisionActionSchema, journalEntrySchema, skipSchema } from "../decision-actions";
+import { answerCheckSchema, decisionActionSchema, journalEntrySchema, skipSchema } from "../decision-actions";
 import { meetingModeReportSchema, projectModeReportSchema } from "../engine/modes/report-schema";
 import { voiceReportSchema } from "../engine/words/report";
 import { engineJobLineSchema, engineJobSchema } from "../engine-jobs/job";
@@ -67,6 +67,7 @@ import {
 import type { MeetingsOverview } from "../overview";
 import { marksCheckParamsSchema, marksCheckReportSchema } from "../own-recording/marks-check-schema";
 import { ownWordsMadeSchema, ownWordsParamsSchema, ownWordsPlanSchema } from "../own-recording/words-schema";
+import { QUEUE_LIMIT, questionQueueSchema } from "../queue/schema";
 import { reviewRowSchema, reviewRowsPatchSchema, reviewRowsSchema } from "../review-row-schema";
 import { meetingSearchParamsSchema, meetingSearchResultSchema } from "../search-schema";
 import { LEAST_ID_LENGTH, unknownVoicesSchema } from "../shared-voices/report-schema";
@@ -300,7 +301,7 @@ export const meetingTranscribeMake = defineMethod({
     name: "meeting.transcribe",
     params: ownWordsParamsSchema,
     result: ownWordsMadeSchema,
-    resultName: "{ meeting, use, lines, model, readSec }",
+    resultName: "{ meeting, use, lines, model, readSec, notes? }",
     doc: "Write our own recorder's sound down with the local model: a recording without another source gets its transcript, and then the engine's job. It takes minutes. A run that stopped goes on where it was. Name a provider that is not local only when the user asked for it: the sound goes to a server and can cost money. Lines with answers on them are never replaced. CLI twin: meetings transcribe.",
     effect: "destructive",
     mcp: { openWorld: true },
@@ -363,8 +364,10 @@ const transcript = defineMethod({
         wordTimings: wordTimingMetadataSchema.optional(),
         /** Why each anonymous voice shows its name: the state, what the sound and the words say, and the lines. */
         voices: z.array(voiceReportSchema).optional(),
+        /** What the lines lack, in sentences: sound of our own recording that could not be read. */
+        notes: z.array(z.string()).optional(),
     }),
-    resultName: "{ meeting, entries: { id?, startSec?, speakerId?, speaker, text }[], voices? }",
+    resultName: "{ meeting, entries: { id?, startSec?, speakerId?, speaker, text }[], voices?, notes? }",
     doc: "The corrected transcript, as `transcript <meeting> --format json` prints it. voices says why each anonymous voice shows its name. A meeting without a transcript source: `no-transcript-source`.",
     effect: "read",
 });
@@ -418,6 +421,8 @@ const decidedSchema = z.object({
     skipped: z.array(skipSchema),
     /** Notes besides the skips: an added finding whose transcript anchor did not match. */
     warnings: z.array(z.string()).optional(),
+    /** What a saved answer leaves to ask back, once: show it, and send the picked choice's action. */
+    check: answerCheckSchema.optional(),
 });
 
 /** What a planned decision reaches beyond the items it names (`DecisionReach`, decision-journal.ts). */
@@ -517,8 +522,8 @@ const decisionApply = defineMethod({
         confirmedBy: z.object({ request: z.string().min(1) }).optional(),
     }),
     result: decidedSchema.extend({ rows: reviewRowsPatchSchema.optional() }),
-    resultName: "{ entry?, skipped, warnings?, rows? }",
-    doc: "Makes one decision through the decision journal, as the connection's hello names the actor (window, listen, an agent and its session, or a command), and tells the subscribers `decision.applied` with the entry. Returns changed review rows from the locked before and after snapshots, including indirect choice changes; before values protect later client updates. Older services omit rows and clients reread. Refused when an item is unknown (`failed`) or, with onDecided: refuse, decided already (`already-decided`).",
+    resultName: "{ entry?, skipped, warnings?, check?, rows? }",
+    doc: "Makes one decision through the decision journal, as the connection's hello names the actor (window, listen, an agent and its session, or a command), and tells the subscribers `decision.applied` with the entry. Returns changed review rows from the locked before and after snapshots, including indirect choice changes; before values protect later client updates. Older services omit rows and clients reread. `check` asks back once about an answer that is saved: its comment agrees with the suggestion and the answer does not, or a one-word name is nobody known and stayed a comment. Show its message and choices to the person, and send the action of the picked choice; a choice without one needs nothing. Refused when an item is unknown (`failed`) or, with onDecided: refuse, decided already (`already-decided`).",
     effect: "reversible",
 });
 
@@ -865,6 +870,7 @@ const meetingScreen = defineMethod({
                 file: z.string(),
                 path: z.string(),
                 meetingSec: z.number(),
+                inPause: z.literal(true).optional(),
                 displayId: z.number().optional(),
                 focusedDisplayId: z.number().optional(),
                 width: z.number(),
@@ -908,6 +914,7 @@ const meetingTimeline = defineMethod({
                 path: z.string(),
                 at: z.string(),
                 meetingSec: z.number(),
+                inPause: z.literal(true).optional(),
                 displayId: z.number().optional(),
                 focusedDisplayId: z.number().optional(),
                 width: z.number(),
@@ -975,6 +982,14 @@ const overview = defineMethod({
     result: z.custom<MeetingsOverview>((value) => typeof value === "object" && value !== null),
     resultName: "MeetingsOverview",
     doc: "The meetings of the last days (14 when absent) with what each waits for, as `overview --json` prints it.",
+    effect: "read",
+});
+
+export const questionsQueue = defineMethod({
+    name: "questions.queue",
+    params: z.object({ project: z.string().min(1).optional(), limit: z.number().int().min(1).optional() }).strict(),
+    result: questionQueueSchema,
+    doc: `The open speaker questions of every meeting, or the ones whose answer reaches a meeting of one project, as \`queue --json\` prints them: the one that reaches the most open lines first, ${QUEUE_LIMIT} unless limit says more, and total counts all of them. A project that no meeting has: \`no-project-meetings\`.`,
     effect: "read",
 });
 
@@ -1870,10 +1885,14 @@ const voiceRemovalSchema = z.object({
 });
 
 /**
- * Two listed owners that the people list joins by its name key (one of them has no address) while no people merge
- * joins their voice samples. `command` is the merge that joins them.
+ * Two listed owners whose names have the same words while no people merge joins their voice samples. `command` is the
+ * merge that joins them. `maybe`: one of them is a single word that only the other one's name has.
  */
-const voiceMergeHintSchema = z.object({ owners: z.tuple([ownerSchema, ownerSchema]), command: z.string() });
+const voiceMergeHintSchema = z.object({
+    owners: z.tuple([ownerSchema, ownerSchema]),
+    command: z.string(),
+    maybe: z.literal(true).optional(),
+});
 export const voicesList = defineMethod({
     name: "voices.list",
     params: voiceBrowseSchema,
@@ -2442,6 +2461,7 @@ export const meetingsApi = defineApi({
         meetingTimeline,
         meetingWaveform,
         overview,
+        questionsQueue,
         audioPlan,
         audioApply,
         configRead,

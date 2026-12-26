@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { toFloat32AudioWindow } from "@genesiscz/utils/audio/converter";
 import { pieceSpan, type SoundPiece } from "../sound";
 import { SPEECH_RATE } from "./listen";
+import type { UnreadFiles } from "./unread";
 
 /** The decoder's longest window. */
 const WINDOW_SEC = 60;
@@ -37,23 +38,38 @@ export class TrackSound {
 
     constructor(
         private readonly pieces: readonly SoundPiece[],
-        private readonly signal?: AbortSignal
+        private readonly signal?: AbortSignal,
+        /** Gets the files that the decoder refuses. Their time is silence then, and the caller says so. */
+        private readonly unread?: UnreadFiles
     ) {}
 
-    /** The pieces that hold sound of this time, in order. A removed file holds none. */
+    /** The pieces that hold sound of this time, in order. A removed file holds none, and an unread one neither. */
     piecesIn(fromSec: number, toSec: number): SoundPiece[] {
         return this.pieces.filter((piece) => {
             const span = pieceSpan(piece);
-            return span.fromSec < toSec && span.toSec > fromSec && existsSync(piece.path);
+            return (
+                span.fromSec < toSec && span.toSec > fromSec && !this.unread?.has(piece.path) && existsSync(piece.path)
+            );
         });
     }
 
-    /** Samples at `SPEECH_RATE`; silence where no piece holds the time. A piece that does not decode throws. */
+    /** Samples at `SPEECH_RATE`; silence where no piece holds the time. Without `unread`, a piece that does not decode throws. */
     async samples(fromSec: number, toSec: number): Promise<Float32Array> {
         const target = new Float32Array(Math.max(0, Math.round((toSec - fromSec) * SPEECH_RATE)));
 
         for (const piece of this.piecesIn(fromSec, toSec)) {
-            const sound = await this.decode(piece);
+            const sound = await this.decode(piece).catch((error: unknown) => {
+                if (this.unread?.add(piece.path, error)) {
+                    return undefined;
+                }
+
+                throw error;
+            });
+
+            if (!sound) {
+                continue;
+            }
+
             const offset = Math.round((piece.zeroSec - fromSec) * SPEECH_RATE);
             // Only the file's seconds that `zeroSec` holds for: a clock step cuts one file into two pieces.
             const first = Math.round((piece.stretch?.fromSec ?? 0) * SPEECH_RATE);
@@ -76,7 +92,7 @@ export class TrackSound {
             return known;
         }
 
-        // Never silence in place of a failure: the caller would publish it and cache what was heard in it.
+        // Never silence in place of a failure that nobody notes: the caller would publish it and cache what was heard.
         const sound = await decodePiece(piece, this.signal);
         this.decoded.set(piece, sound);
 

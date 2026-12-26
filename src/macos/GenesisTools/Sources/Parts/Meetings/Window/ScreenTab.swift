@@ -105,11 +105,11 @@ struct FrameRow: View, Equatable {
             LiveButton(tooltip: "Show this frame large, with the changed lines boxed", pressable: true, action: open) {
                 FrameThumbnail(path: frame.path, width: 220)
             }
-            .accessibilityLabel("Frame at \(MeetingsFormat.clock(frame.meetingSec)) on \(displayName)")
+            .accessibilityLabel("Frame \(frame.inPause == true ? "" : "at ")\(frame.timeText) on \(displayName)")
             .accessibilityIdentifier("meetings.screen.frame.\(frame.file)")
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(verbatim: MeetingsFormat.clock(frame.meetingSec)).font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    Text(verbatim: frame.timeText).font(.system(size: 12, weight: .semibold, design: .monospaced))
                         .fixedSize()
                     Text(verbatim: displayName).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     Text(verbatim: frame.changed.isEmpty ? "no new text" : Plural.count(frame.changed.count, "changed line"))

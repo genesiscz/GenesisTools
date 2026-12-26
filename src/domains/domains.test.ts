@@ -459,6 +459,7 @@ describe("request maxBytes", () => {
     it("reads only the first bytes of a large body and never reads a manual redirect's body", async () => {
         const cancelled = Promise.withResolvers<true>();
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(req) {
                 if (new URL(req.url).pathname === "/redirect") {

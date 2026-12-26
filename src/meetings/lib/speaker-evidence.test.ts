@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
-import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { type LineEvidence, SELF } from "@genesiscz/utils/transcribe/evidence";
 import { SharedMicrophone, UNCLEAR_VOICE_MAX } from "./engine/evidence/SharedMicrophone";
@@ -292,6 +292,17 @@ describe("per-line speaker evidence", () => {
         ]);
         // Negative control: a share that still supports the seat retires nothing in either mode.
         expect(statusAfter({ line: quiet(0.9) })).toEqual(["suggested", undefined]);
+
+        // A share that only leans to the seat keeps the name at the share, unless a voice agreed with the seat.
+        const confidenceAfter = (evidence: Record<string, unknown> = {}) => {
+            const record = seatRecord();
+            const [seat] = record.items;
+            seat!.evidence = { ...seat!.evidence, ...evidence };
+            retireContradictedSeats({ record, lines: [quiet(0.55)] });
+            return [seat?.status, seat?.confidence];
+        };
+        expect(confidenceAfter()).toEqual(["suggested", 0.55]);
+        expect(confidenceAfter({ agreeing: { voice: 0.8 } })).toEqual(["suggested", 0.95]);
     });
 });
 
@@ -419,20 +430,6 @@ describe("several voices at a microphone without seats", () => {
         expect(heardBy([]).microphone?.at(20)?.voice).toBe("unknown");
     });
 
-    test("a short answered owner voice leaves no other voice to be the owner by elimination", () => {
-        const { microphone } = heardBy([said("i1", dana, 200), said("i2", eli, 0)]);
-        expect(microphone?.voices.get("brief")?.voice).toBe("owner");
-        expect(microphone?.voices.get("guest-one")?.voice).toBe("other");
-        expect(microphone?.at(1)?.voice).toBe("other");
-    });
-
-    test("a short answered owner voice does not take the owner's name from the voice that his samples match", () => {
-        const near = [{ ...groups[0]!, owner: 0.9 }, { ...groups[1]!, owner: 0.1 }, groups[2]!];
-        const { microphone } = heardBy([said("i1", dana, 200)], hearings, lines, near);
-        expect(["brief", "guest-one"].map((voice) => microphone?.voices.get(voice)?.voice)).toEqual(["owner", "owner"]);
-        expect(microphone?.voices.get("guest-two")?.voice).toBe("other");
-    });
-
     test("a short voice that is far from the owner's own one, and not far enough for a stranger, is only maybe the owner", () => {
         const rows = [own(0, "self"), own(1, "self"), own(2, "second"), own(3, "second"), own(4, "second")];
         const transcript = lines.slice(0, 5);
@@ -468,6 +465,20 @@ describe("several voices at a microphone without seats", () => {
         expect(at(0.47, [said("i1", flo, 20)])?.at(3)).toMatchObject({ voice: "other", named: { person: flo } });
     });
 
+    test("a short answered owner voice leaves no other voice to be the owner by elimination", () => {
+        const { microphone } = heardBy([said("i1", dana, 200), said("i2", eli, 0)]);
+        expect(microphone?.voices.get("brief")?.voice).toBe("owner");
+        expect(microphone?.voices.get("guest-one")?.voice).toBe("other");
+        expect(microphone?.at(1)?.voice).toBe("other");
+    });
+
+    test("a short answered owner voice does not take the owner's name from the voice that his samples match", () => {
+        const near = [{ ...groups[0]!, owner: 0.9 }, { ...groups[1]!, owner: 0.1 }, groups[2]!];
+        const { microphone } = heardBy([said("i1", dana, 200)], hearings, lines, near);
+        expect(["brief", "guest-one"].map((voice) => microphone?.voices.get(voice)?.voice)).toEqual(["owner", "owner"]);
+        expect(microphone?.voices.get("guest-two")?.voice).toBe("other");
+    });
+
     test("one answer that names many lines of a voice counts once for how sure the voice is", () => {
         // One act names all ten lines of the voice, a second one agrees and a third one does not.
         const { microphone } = heardBy([said("i1", eli, 0, 190), said("i2", eli, 0), said("i3", flo, 20)]);
@@ -500,7 +511,15 @@ test("a voice saved under a merged name names the person of the meeting, and nob
         const line = { ...callLine(0, 0), ...(how === "line" ? { voice: voice(person) } : {}) };
         const input = scene([line]);
         const merges: PeopleMerge[] = [{ token: "m1", people: [{ name: eli }, { name: alias }], name: eli, at: start }];
-        const speakers = new LineSpeakers({ ...input, selfName: dana, people: [alias, person], merges });
+        const speakers = new LineSpeakers({
+            ...input,
+            selfName: dana,
+            heard: new Map([
+                [alias, [0]],
+                [person, [0]],
+            ]),
+            merges,
+        });
         return speakerEvidence({
             ...input,
             speakers,
@@ -511,4 +530,50 @@ test("a voice saved under a merged name names the person of the meeting, and nob
     expect(run(alias, "matches")).toMatchObject({ kind: "direct", item: { speaker: eli } });
     const other = run("Flo Example", "matches");
     expect(other).not.toMatchObject({ item: { speaker: eli } });
+});
+
+test("somebody whom only a voice shows is a candidate around that voice, and is not who the mute list leaves over", () => {
+    const flo = "Flo Example";
+    const quiet = (index: number, startSec: number) => ({
+        ...callLine(index, startSec),
+        label: "Speaker 1",
+        speaking: {},
+        liveName: undefined,
+        winner: undefined,
+        muted: [eli],
+        present: [dana, eli],
+    });
+    const input = scene([quiet(0, 0), quiet(1, 100), quiet(2, 1000)]);
+    const presence = [dana, eli].map((name) => ({ name, fromSec: 0, toSec: 1200 }));
+    const heard = new Map([[flo, [1]]]);
+    const known = new LineSpeakers({ ...input, selfName: dana, presence, heard });
+    expect(known.eligibility.get(1)?.choices).toEqual([flo]);
+    expect(known.eligibility.get(2)?.choices).not.toContain(flo);
+    const evidence = speakerEvidence({ ...input, speakers: known });
+    expect(evidence.labels.flatMap((label) => label.outcomes)).not.toContainEqual(
+        expect.objectContaining({ finding: expect.objectContaining({ speaker: flo }) })
+    );
+    // Nothing says who was there, or the voices have no names yet: the voice stays a candidate on each line.
+    const guessed = (options: Partial<ConstructorParameters<typeof LineSpeakers>[0]>) => {
+        const record = structuredClone(input.record);
+        record.items.push(
+            meetingItemSchema.parse({
+                id: "i1",
+                kind: "speaker-range",
+                label: "Speaker 1",
+                fromSec: 100,
+                toSec: 108,
+                speaker: flo,
+                status: "suggested",
+                rules: [MeetingRule.Voice],
+                evidence: { labeler: "voice", transcriptLine: 1 },
+                suggestedAt: start,
+            })
+        );
+        return new LineSpeakers({ ...input, record, selfName: dana, ...options }).eligibility.get(2)?.choices;
+    };
+    expect(guessed({ presence })).not.toContain(flo);
+    expect(guessed({ presence, heard: "unnamed" })).toContain(flo);
+    expect(guessed({})).toContain(flo);
+    expect(guessed({ presence: presence.slice(0, 1) })).toContain(flo);
 });

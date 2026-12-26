@@ -772,6 +772,33 @@ describe("the shape of the window that a recording keeps", () => {
         expect(shapeText(run.folder)).toContain("vdi-frame-occlusion");
     });
 
+    test("the looks at which nothing that can hold a call used a microphone say when no call ran", async () => {
+        const run = scripted([quiet]);
+        const dictation = { ...input, appBundleId: "com.electron.wispr-flow", bundleId: "com.electron.wispr-flow" };
+        const unknown = { ...input, appBundleId: "us.zoom.xos", bundleId: "us.zoom.xos" };
+        const looks: Array<[second: number, inputs: AudioInput[]]> = [
+            [0, []],
+            [5, [dictation]],
+            [10, []],
+            // An app that nobody reads can hold a call, and a long time without a look can hide one.
+            [15, [unknown]],
+            [20, []],
+            [25, []],
+            [60, []],
+        ];
+        for (const [second, inputs] of looks) {
+            run.port.inputsNow = inputs;
+            await run.at(second);
+        }
+        run.reader.stop();
+        const from = START / 1000;
+        expect(readCallRuns(run.folder)[0]?.noCall).toEqual([
+            [from, from + 10],
+            [from + 20, from + 25],
+            [from + 60, from + 60],
+        ]);
+    });
+
     test("a name that only a later tree or a reading shows is masked in the class names of the first tree", async () => {
         const early = windowTree([teamsWindow(styled(tile("Bob"), "avatar-dana"))]);
 
@@ -1056,6 +1083,19 @@ describe("whether our marks can be believed", () => {
         expect(found.problems.map((one) => one.code)).toContain("read-gaps");
         // A break between two calls looks the same as a call that was not read, so the check claims neither.
         expect(found.text).toContain("it is not known whether a call ran");
+        // Unless the reader saw that no app that can hold a call used a microphone then.
+        const runs = [callRun({ noCall: [[START / 1000 + 100, START / 1000 + 200]] })];
+        const quietBreak = new Map(
+            [...voices!.seconds].map(([at, one]) => {
+                const second = at - START / 1000;
+                return [at, second >= 100 && second < 200 ? { call: false, mic: one.mic } : one];
+            })
+        );
+        const free = checked({ readings, runs, sound: { kind: "loudness", seconds: quietBreak } });
+        expect(free.numbers).toMatchObject({ callSec: 200, readSec: 200, failedReads: [] });
+        expect(free.problems.map((one) => one.code)).not.toContain("read-gaps");
+        // Somebody speaks from the Mac in that break, so it can be a call after all.
+        expect(checked({ readings, runs }).numbers!.callSec).toBeGreaterThan(200);
         const paused = new Map(
             [...voices!.seconds].filter(([at]) => at < START / 1000 + 100 || at >= START / 1000 + 220)
         );

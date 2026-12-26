@@ -408,7 +408,10 @@ const recorderSourceSchema = z.object({
         .object({
             /** `when-missing` or `off`. */
             afterRecording: z.string().trim().min(1).optional(),
-            /** What is spoken: a code such as `cs`, or `auto`. Absent: `global.language`. */
+            /**
+             * What is spoken: a code such as `cs`, or `auto` for each clip alone. Absent: `global.language` when the file
+             * names it, else what several clips of the recording sound like (own-recording/language.ts).
+             */
             language: z
                 .string()
                 .regex(/^(?:[a-z]{2,3}|auto)$/)
@@ -1101,8 +1104,11 @@ const storedConfigSchema = z
                         /** Unknown words heard again and again become one word question each. */
                         words: z
                             .object({
-                                /** A word is asked about once it is heard at least this many times in one meeting. */
-                                minOccurrences: z.number().int().min(2).max(50).default(2),
+                                /**
+                                 * A word is asked about once it is heard at least this many times in one meeting. At 1,
+                                 * a word heard once gets an item and a question too.
+                                 */
+                                minOccurrences: z.number().int().min(1).max(50).default(2),
                             })
                             .prefault({}),
                     })

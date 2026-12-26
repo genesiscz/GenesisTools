@@ -183,11 +183,11 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
         [outline.data, pending]
     );
 
-    // The arrows need the refs of the blockers; the outline counts them, and one batched read names them all.
+    // The blockers' refs feed the arrows and the date conflicts; hiding the arrows keeps the conflicts. The outline
+    // counts them, and one batched read names them all.
     const blocked = useMemo(
-        () =>
-            prefs.dependencies ? [...new Set(all.filter((node) => node.blockedBy > 0).map((node) => node.ref))] : [],
-        [all, prefs.dependencies]
+        () => [...new Set(all.filter((node) => node.blockedBy > 0).map((node) => node.ref))],
+        [all]
     );
     const linkRead = useQuery({
         ...workQuery("batch", linkReadParams(blocked)),

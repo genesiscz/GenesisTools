@@ -34,6 +34,14 @@ interface BaselineStay {
 }
 
 /**
+ * When the roster was read for the first time. The recording user is in the call as long as it is recorded, so the
+ * reading that first shows them is the first one, and it says nothing about when the people on it joined.
+ */
+function firstRosterSec(record: MeetingRecord): number {
+    return record.participants.find((person) => person.self)?.firstSeenSec ?? 0;
+}
+
+/**
  * The stays a person's presence starts from, one rule for every reader (the stored stays, the opened meeting's
  * presence, the answers a question offers): their hand-corrected stays, else the platform's attendance, else their
  * stored stays, else from when the roster first saw them. Undefined when the record knows nothing of them.
@@ -61,8 +69,11 @@ export function baselineStays(record: MeetingRecord, name: string): BaselineStay
         );
     }
 
+    const started = (stay: Stay): Stay =>
+        stay.source === "platform-roster" && stay.fromSec <= firstRosterSec(record) ? { ...stay, fromSec: 0 } : stay;
+
     if (person?.stays) {
-        return person.stays.map((stay) => ({
+        return person.stays.map(started).map((stay) => ({
             stay:
                 stay.toSec !== undefined &&
                 (stay.source === "hand" || stay.source === "attendance") &&
@@ -74,7 +85,7 @@ export function baselineStays(record: MeetingRecord, name: string): BaselineStay
 
     return person?.firstSeenSec === undefined
         ? undefined
-        : [{ stay: { fromSec: person.firstSeenSec, source: "platform-roster", confidence: 1 } }];
+        : [{ stay: started({ fromSec: person.firstSeenSec, source: "platform-roster", confidence: 1 }) }];
 }
 
 /**
@@ -89,15 +100,40 @@ export interface PersonStays {
     inexactEnds?: ReadonlySet<Stay>;
 }
 
-/** Read individual indicator times when available: two reads can fall inside one transcript line. */
-export function speechAfter(options: {
+/** What can show that somebody is still in the call. */
+interface LaterSpeech {
     record: MeetingRecord;
-    name: string;
-    after: number;
     lines?: readonly LineEvidence[];
     speaking?: readonly SpeakingObservation[];
     matchedVoices?: ReadonlyMap<number, string>;
-}): boolean {
+    /** The matches that are sure by themselves (`matchedCallVoices` with `sure`). */
+    sureVoices?: ReadonlyMap<number, string>;
+}
+
+/**
+ * A person's voice after their own label ended with a goodbye must be heard over more than this: somebody can play a
+ * recording of it into the call.
+ */
+const PLAYED_BACK_SEC = 300;
+
+/** Whether nothing later in the meeting contradicts that the person left at `event`. */
+export function leaveHolds(event: IdentifiedDeparture, options: LaterSpeech): boolean {
+    const after = event.atSec + 5;
+    const { name } = event;
+    if (event.reason !== "label-ended") {
+        return !speechAfter({ ...options, name, after });
+    }
+
+    const heard = (options.lines ?? []).filter((line) => {
+        const person = options.sureVoices?.get(line.index);
+        return line.startSec > after && person !== undefined && sameName(person, name);
+    });
+    const span = heard.length > 0 ? heard.at(-1)!.endSec - heard[0]!.startSec : 0;
+    return span <= PLAYED_BACK_SEC && !speechAfter({ ...options, name, after, matchedVoices: undefined });
+}
+
+/** Read individual indicator times when available: two reads can fall inside one transcript line. */
+export function speechAfter(options: LaterSpeech & { name: string; after: number }): boolean {
     const { record, name, after } = options;
     const laterRead = options.speaking
         ? options.speaking.some(
@@ -147,6 +183,7 @@ export function personStays(options: {
     speaking?: readonly SpeakingObservation[];
     departures?: readonly IdentifiedDeparture[];
     matchedVoices?: ReadonlyMap<number, string>;
+    sureVoices?: ReadonlyMap<number, string>;
     silenceMinutes?: number;
     callSilent?: readonly { fromSec: number; toSec: number }[];
 }): PersonStays[] {
@@ -163,7 +200,7 @@ export function personStays(options: {
             if (!sameName(event.name, person.name)) {
                 continue;
             }
-            if (laterEvidence(event.atSec + 5)) {
+            if (!leaveHolds(event, options)) {
                 continue;
             }
             const stay = stays.findLast((one) => endable(one, event.atSec));

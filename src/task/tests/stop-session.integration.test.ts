@@ -63,7 +63,7 @@ test("tools task stop --port stops the task session whose process holds that lis
     await withTaskSession(taskEnv, S, async () => {
         // Pick a free port by binding ephemeral (0) once, then releasing it —
         // the background session below binds that same port for real.
-        const probe = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+        const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") });
         const port = probe.port;
         probe.stop(true);
 

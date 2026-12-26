@@ -14,7 +14,8 @@
  *        default), `call` or `both`; the last two need a meeting that was prepared with `--tracks`. `saved` is
  *        `{ name, note? }`, the name that the store holds for this sound now: the page shows it, and marks an answer that
  *        is another name. `savedBefore` is the name before the last change of the store, for a page that asks whether
- *        the change was right; `--saved-label` and `--saved-before-label` name the two)
+ *        the change was right; `--saved-label` and `--saved-before-label` name the two. `cut` is
+ *        `{ people: [first, second], parts: [words, words] }`: the card asks whether that cut of the line is right)
  *
  * `prepare` decodes the room channel of one record into BENCH/own/<record id>/mic.wav (16 kHz mono, sample 0 is
  * second 0 of the record clock, silence between joined pieces) and writes the record's candidate lines into the
@@ -119,6 +120,12 @@ interface SavedName {
     note?: string;
 }
 
+/** A line that the engine cut between two voices: who says each part, and the words of the two parts. */
+interface Cut {
+    people: [string, string];
+    parts: [string, string];
+}
+
 interface OnlyRow {
     meeting: string;
     line: number;
@@ -128,6 +135,8 @@ interface OnlyRow {
     /** The name that is saved for this sound now; the page shows it and marks an answer that differs. */
     saved?: SavedName;
     savedBefore?: SavedName;
+    /** Asks whether the cut of this line is right, not who speaks. Its answer goes to `cuts` of the export. */
+    cut?: Cut;
 }
 
 interface People {
@@ -476,6 +485,7 @@ async function page(): Promise<void> {
                 }),
                 ...(row?.saved ? { saved: row.saved } : {}),
                 ...(row?.savedBefore ? { savedBefore: row.savedBefore } : {}),
+                ...(row?.cut ? { cut: row.cut } : {}),
             });
         }
         meetings.push({ meeting: id, date: choices.date, room: choices.room, call: choices.call, items });

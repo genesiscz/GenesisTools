@@ -40,6 +40,8 @@ enum MeetingsMenu {
         all.target = target
         let contacts = view.addItem(withTitle: "People", action: #selector(MeetingsMenuTarget.showContacts(_:)), keyEquivalent: "3")
         contacts.target = target
+        let questions = view.addItem(withTitle: "Open Questions", action: #selector(MeetingsMenuTarget.showQuestions(_:)), keyEquivalent: "4")
+        questions.target = target
         view.addItem(.separator())
         // The toolbar's toggle answers ⌥⌘I too; the item names what a press does (validateMenuItem).
         let panel = view.addItem(withTitle: "Show Settings Panel", action: #selector(MeetingsMenuTarget.toggleSidePanel(_:)), keyEquivalent: "i")
@@ -114,6 +116,7 @@ enum MeetingsPlaybackKeys {
     }
 
     private static func handle(_ event: NSEvent) -> Bool {
+        if MeetingsQuitKeyGuard.shared.takes(event) { return true }
         guard let window = event.window, window.frameAutosaveName == windowName, window.attachedSheet == nil,
               !(window.firstResponder is NSText),
               let key = key(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags,
@@ -179,6 +182,55 @@ enum MeetingsPlaybackKeys {
     }
 }
 
+/// ⌘Q and ⌘W typed for another app must not end this window. With `playback.window.focus` at `take` a play link moves the
+/// keyboard here while the reader types elsewhere, and the key that was meant for that app then quit Meetings. For
+/// `seconds` after such a move the first press only says what a second one does; the menu's own items, clicked, act at once.
+@MainActor
+final class MeetingsQuitKeyGuard {
+    typealias Setting = MeetingsPreferences.Panes.QuitKey
+    static let shared = MeetingsQuitKeyGuard()
+    static let seconds: TimeInterval = 3
+
+    private var tookKeyboardAt: TimeInterval?
+    private var asked: (key: Character, at: TimeInterval)?
+
+    /// A play link made this app the active one while another app had the keyboard.
+    func tookKeyboard(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) { tookKeyboardAt = now }
+
+    /// Whether this press of ⌘`key` ("q" or "w") is held back. A held key repeats: its repeats never count as the second
+    /// press.
+    func holdsBack(_ key: Character, setting: Setting, isRepeat: Bool = false, at now: TimeInterval) -> Bool {
+        let moved = tookKeyboardAt.map { now - $0 < Self.seconds } ?? false
+        let guarded = switch setting {
+        case .never: false
+        case .afterLink: moved
+        case .always: key == "q" || moved
+        }
+        if let asked, asked.key == key, now - asked.at < Self.seconds {
+            guard !isRepeat else { return true }
+            self.asked = nil
+            return false
+        }
+        guard guarded else { return false }
+        asked = (key, now)
+        return true
+    }
+
+    /// The window's key monitor asks this before the menu sees the key.
+    func takes(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+              let key = event.charactersIgnoringModifiers?.lowercased().first, key == "q" || key == "w" else { return false }
+        let model = MeetingsMenuTarget.shared.model
+        let setting = MeetingsPreferences.Panes.quitKey.value(model?.defaults ?? .standard)
+        guard holdsBack(key, setting: setting, isRepeat: event.isARepeat, at: event.timestamp) else { return false }
+        if !event.isARepeat {
+            (model?.detail?.notices ?? model?.notices)?.push(StackedNotice(
+                text: key == "q" ? "Press ⌘Q again to quit Meetings" : "Press ⌘W again to close this window", tone: .warning))
+        }
+        return true
+    }
+}
+
 /// The menu's actions on the one Meetings window.
 @MainActor
 final class MeetingsMenuTarget: NSObject, NSMenuItemValidation {
@@ -189,6 +241,7 @@ final class MeetingsMenuTarget: NSObject, NSMenuItemValidation {
     @objc func showNeeds(_ sender: Any?) { model?.go(.needs) }
     @objc func showAll(_ sender: Any?) { model?.go(.all) }
     @objc func showContacts(_ sender: Any?) { model?.go(.contacts) }
+    @objc func showQuestions(_ sender: Any?) { model?.showQuestions(takesKeyboard: true) }
     @objc func toggleSidePanel(_ sender: Any?) { model?.sidePanelOpen.toggle() }
 
     /// The selected meeting in a window of its own (⇧⌘N), a copy of it (⌘D), and its title in edit (`renamingMeetingID`).

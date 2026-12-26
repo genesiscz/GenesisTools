@@ -575,6 +575,15 @@ export const sourceAudioPieceSchema = sourceAudioFileSchema.extend({
 });
 export type SourceAudioPiece = z.infer<typeof sourceAudioPieceSchema>;
 
+/** Lines of one channel that a source wrote too early, because its sound file had lost sound (`LineShift`). */
+export const lineShiftSchema = z.object({
+    channel: z.enum(["mic", "system"]),
+    fromSec: z.number(),
+    toSec: z.number(),
+    shiftSec: z.number().positive(),
+    lines: z.number().int().nonnegative(),
+});
+
 /** Source audio kept independently of expiring screen captures. Stored paths are repointed with meeting copies. */
 export const preservedSourceAudioSchema = sourceAudioFileSchema.extend({
     /**
@@ -583,6 +592,13 @@ export const preservedSourceAudioSchema = sourceAudioFileSchema.extend({
      * of one whole file reads this file. Absent: the file is the recording.
      */
     pieces: z.array(sourceAudioPieceSchema).min(1).optional(),
+    /**
+     * The source's file had lost a piece of one channel. This file has the rest of that channel at the time of the
+     * recording, with silence where the sound is lost. The source's own file lies beside it, under its hash.
+     */
+    placed: z
+        .object({ fromSha256: z.string().regex(/^[a-f0-9]{64}$/), shifts: z.array(lineShiftSchema).min(1) })
+        .optional(),
 });
 export type PreservedSourceAudio = z.infer<typeof preservedSourceAudioSchema>;
 
@@ -861,6 +877,24 @@ export type MeetingRecord = z.infer<typeof meetingRecordSchema>;
 /** The words after the `self` participant's name: the user, or the person who recorded an imported meeting. */
 export function selfMark(record: Pick<MeetingRecord, "recordedBy">): string {
     return record.recordedBy ? " (recorded the call)" : " (you)";
+}
+
+/** How a sentence names the person at a recording's microphone, to the user who reads it. */
+export interface MicrophoneOwner {
+    /** `you`, or the person who recorded an imported meeting: by name, else `the recorder`. */
+    who: string;
+    /** `your`, or the same person's: `Alice Example's`, `the recorder's`. */
+    whose: string;
+}
+
+/** The user of this Mac, or the person who recorded an imported meeting (`recordedBy`). */
+export function microphoneOwner(record: Pick<MeetingRecord, "recordedBy"> = {}): MicrophoneOwner {
+    if (!record.recordedBy) {
+        return { who: "you", whose: "your" };
+    }
+
+    const who = record.recordedBy.person ?? "the recorder";
+    return { who, whose: `${who}'s` };
 }
 
 /**

@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -17,7 +16,7 @@ import {
     type RecorderStatus,
     RpcError,
 } from "@genesiscz/utils/screen-recorder/control";
-import { callRecorder, RecorderClient } from "@genesiscz/utils/screen-recorder/live";
+import { callRecorder, pauseCaller, RecorderClient } from "@genesiscz/utils/screen-recorder/live";
 import { microphoneReasonText } from "@genesiscz/utils/screen-recorder/microphone";
 import { createBoxTable } from "@genesiscz/utils/table";
 import { formatClock, localTime, parseClock } from "@genesiscz/utils/transcribe/render";
@@ -48,6 +47,7 @@ import { screenTimeline } from "../lib/screen-timeline";
 import { type SetSettingsFlags, settingsPatchFromFlags } from "../lib/settings-flags";
 import { errorText, fail, TOOL, unknownMeetingText } from "../lib/shared";
 import { LineClock } from "../lib/sound-clock";
+import { PAUSE_REMINDER_SEC } from "../lib/watch-auto";
 import { captureCostRead, windowJson } from "../lib/window-reads";
 
 const { log } = logger.scoped("meetings-record-cmd");
@@ -120,9 +120,7 @@ async function callRunning<T>(
 
 async function pauseOrResume(command: "pause" | "resume"): Promise<void> {
     const answer = await callRunning(new MeetingStore(), (recorder) =>
-        command === "pause"
-            ? recorder.pause({ requestedBy: whoIsCallingHere().isInAgent ? "agent" : "cli" })
-            : recorder.resume()
+        command === "pause" ? recorder.pause(pauseCaller()) : recorder.resume()
     );
 
     if (answer) {
@@ -428,18 +426,20 @@ async function status(opts: { json?: boolean }): Promise<void> {
 
 async function runCommand(
     id: string,
-    opts: { display?: string; audio?: string; withoutScreen?: string }
+    opts: { display?: string; audio?: string; withoutScreen?: string; fromWatcher?: boolean }
 ): Promise<void> {
     const store = new MeetingStore();
 
     try {
         const config = await new MeetingsConfigStore().read();
         const display = opts.display === undefined ? undefined : parseDisplayPolicy(opts.display);
-        const { observe } = config.sources.recorder;
+        const { observe, autoRecord } = config.sources.recorder;
         await runRecorder({
             store,
             meetingId: id,
             withoutScreen: opts.withoutScreen,
+            startedBy: opts.fromWatcher ? "watcher" : "person",
+            pauseReminderSec: autoRecord.notify ? (autoRecord.pauseReminderSec ?? PAUSE_REMINDER_SEC) : 0,
             display,
             capture: config.global.capture,
             minSeparation: config.global.speakerLabels.channels.minSeparation,
@@ -491,7 +491,7 @@ async function timeline(store: MeetingStore, record: MeetingRecord, opts: Screen
 
         for (const frame of view.frames) {
             out.println(
-                `${formatClock(frame.meetingSec)}  d${frame.displayId ?? "?"}  ${frame.file}${frame.pending ? "  (OCR pending)" : ""}`
+                `${frame.inPause ? "in a pause" : formatClock(frame.meetingSec)}  d${frame.displayId ?? "?"}  ${frame.file}${frame.pending ? "  (OCR pending)" : ""}`
             );
 
             for (const line of frame.lines ?? frame.changed) {
@@ -883,6 +883,7 @@ export function registerRecordCommands(program: Command): void {
         .option("--display <which>", "all, follow-focus, main or a screen index")
         .option("--audio <sources>", "mic, system or mic,system")
         .option("--without-screen <reason>", "capture audio only and save why frames were omitted")
+        .option("--from-watcher", "the watcher started it, so it ends with its call")
         .description("The recorder process itself; record start runs it")
         .action(runCommand);
 

@@ -76,6 +76,7 @@ export async function rawEvidence(opened: OpenedMeeting, options: RawEvidenceOpt
             terms: read && linesPerLead > 0 ? withScreenLines(terms, { read, linesPerLead }) : terms,
             screen: screenRecordFacts({ id: current.id, read, linesPerLead }),
             people: (await opened.config()).projects[current.project ?? ""]?.match?.people,
+            merges: opened.peopleMerges,
         });
         return {
             ...raw,

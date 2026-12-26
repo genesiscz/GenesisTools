@@ -14,8 +14,8 @@ import {
 } from "@genesiscz/utils/transcribe/render";
 import { type Command, Option } from "commander";
 import pc from "picocolors";
-import { ImportConflictError, importExport } from "../lib/imported";
-import { listLocalMeetings, localAvailable } from "../lib/local";
+import { ImportConflictError, importExport, listImportedMeetings, removeImport } from "../lib/imported";
+import { listLocalMeetings, localAvailable, rowLimit } from "../lib/local";
 import { listMcpMeetings, listMcpSeries } from "../lib/mcp";
 import { sourcedCalendar } from "../lib/meeting-source";
 import { writeGuarded } from "../lib/output";
@@ -59,14 +59,15 @@ function printMeetings(rows: MeetingSummary[], source: SourceName): void {
         table.push([
             localTime(row.start),
             pc.white(truncateDisplay(row.title || "(untitled)", 48)),
-            pc.dim(row.id),
+            pc.dim(row.imported ? `${row.id} (imported)` : row.id),
             row.hasTranscript ? pc.green("yes") : pc.dim("no"),
             truncateDisplay(row.folders.map((f) => f.name).join(", "), 24),
         ]);
     }
 
     out.println(table.toString());
-    ui.dim(`${rows.length} meeting(s) · ${source}`);
+    const imported = rows.filter((row) => row.imported).length;
+    ui.dim(`${rows.length} meeting(s) · ${source}${imported ? ` · ${imported} imported from another Mac` : ""}`);
     ui.dim(`Next: ${TOOL} meetings transcript <id> --format md`);
 }
 
@@ -95,17 +96,30 @@ async function listMeetings(query: string | undefined, opts: Record<string, unkn
     const attendees = opts.attendee as string[] | undefined;
     // The local database has no attendee e-mails, so an attendee filter always asks the MCP.
     const useLocal = source === "local" || (source === "auto" && localAvailable() && !attendees?.length);
-    let rows: MeetingSummary[];
+    // `local` covers the imported exports (`SourceChoice`), and so does `auto`; an export lists no attendee's e-mail.
+    const imported = source === "mcp" || attendees?.length ? [] : listImportedMeetings(filter);
+    const notes = filter.folder && !useLocal ? ["--folder only filters local data; ignored by the MCP."] : [];
+    let used: SourceName = useLocal ? "local" : "mcp";
+    let own: MeetingSummary[] = [];
 
     try {
-        rows = useLocal ? listLocalMeetings(filter) : await listMcpMeetings({ ...filter, attendees });
+        own = useLocal ? listLocalMeetings(filter) : await listMcpMeetings({ ...filter, attendees });
     } catch (err) {
-        fail(errorText(err));
-        return;
+        if (!imported.length) {
+            fail(errorText(err));
+            return;
+        }
+
+        used = "imported";
+        notes.push(`Only the imported exports are listed: ${errorText(err)}`);
     }
 
-    const used: SourceName = useLocal ? "local" : "mcp";
-    reportSource(used, filter.folder && !useLocal ? ["--folder only filters local data; ignored by the MCP."] : []);
+    // A meeting in both is the app's, as `loadMeeting` reads it.
+    const listed = new Set(own.map((row) => row.id));
+    const rows = [...own, ...imported.filter((row) => !listed.has(row.id))]
+        .sort((a, b) => Date.parse(b.start) - Date.parse(a.start))
+        .slice(0, rowLimit(filter.limit));
+    reportSource(used, notes);
 
     if (format === "json") {
         out.result(SafeJSON.stringify({ source: used, meetings: rows }, null, 2));
@@ -409,6 +423,21 @@ async function importMeeting(folder: string, opts: { force?: boolean; json?: boo
     }
 }
 
+async function forgetImport(id: string, opts: { json?: boolean }): Promise<void> {
+    try {
+        const removed = await removeImport(id);
+
+        if (opts.json) {
+            out.result(SafeJSON.stringify(removed, null, 2));
+            return;
+        }
+
+        ui.ok(`removed from the import store: ${removed.title} (${removed.meetingId})`);
+        ui.dim(`A meeting that ${toolCommand("meetings")} made from it keeps its own copy of what it read.`);
+    } catch (err) {
+        fail(errorText(err));
+    }
+}
 async function series(ref: string, opts: Record<string, unknown>): Promise<void> {
     const format = await pickEnumFlag({
         tool: TOOL,
@@ -529,6 +558,13 @@ export function registerMeetingsCommand(program: Command): void {
         .option("--force", "replace an earlier import of the same meeting that differs")
         .option("--json", "print the result as JSON")
         .action(importMeeting);
+
+    meetings
+        .command("import-remove")
+        .argument("<meeting>", "the id of an imported meeting")
+        .description("Move one import into the trash; the app's own recordings are never touched")
+        .option("--json", "print the result as JSON")
+        .action(forgetImport);
 
     meetings
         .command("series")

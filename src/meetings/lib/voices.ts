@@ -6,7 +6,7 @@ import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore, type VoiceGuessSource } from "@genesiscz/utils/meetings/config";
-import { samePerson } from "@genesiscz/utils/meetings/people";
+import { isRosterControl, joinsTwoPeople, nameKey, samePerson } from "@genesiscz/utils/meetings/people";
 import { type KnownPerson, type PeopleDirectory, PeopleError } from "@genesiscz/utils/meetings/people-directory";
 import type { DecisionActor, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import {
@@ -71,6 +71,7 @@ import type { LinkedSource } from "./sources";
 import { proposeSpeakerLabels } from "./speaker-labels";
 import type { LineLabel } from "./speaker-labels/types";
 import { embedSeatLines, voiceProgressForMeeting, voiceSignalForMeeting } from "./speaker-labels/voice";
+import { directoryMatcher } from "./speaker-scores";
 import { runSuggest } from "./suggest-run";
 import { correctTranscript } from "./transcript-corrections";
 import {
@@ -82,7 +83,7 @@ import {
     SAMPLE_LOST_NOTE,
 } from "./voice-confirms";
 import { learntVoices } from "./voice-quality";
-import { voiceReadiness } from "./voice-readiness";
+import { VOICE_PASS_HISTORY, voiceReadiness } from "./voice-readiness";
 import type { VoicePrintChange } from "./voice-samples";
 
 const { log } = logger.scoped("meetings-voices");
@@ -405,6 +406,10 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
             ...(record.seats?.remote.map((p) => p.name) ?? []),
         ]);
         for (const name of names) {
+            if (isRosterControl(name) || joinsTwoPeople(name, [...names])) {
+                continue;
+            }
+
             if (options.person && !sameName(options.person, name)) {
                 continue;
             }
@@ -436,19 +441,47 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
 }
 
 /**
- * Two listed owners that the people list joins by its name key (`samePerson`: one of them has no address) while no
- * people merge joins their voice samples. Samples follow an explicit merge only, so the listing names that merge.
+ * Two listed owners that look like one person while no people merge joins their voice samples: their names have the
+ * same words (`directoryMatcher`), or one is a single word ("Example") that only the other one has (`maybe`). Two
+ * addresses are two people. Samples follow an explicit merge only, so the listing names that merge.
  */
 function voiceMergeHints(people: readonly VoicePersonRow[]) {
     const ref = (owner: VoiceOwner) => owner.email ?? owner.name;
-    return people.flatMap((a, index) =>
-        people
-            .slice(index + 1)
-            .filter((b) => samePerson(a.owner, b.owner))
-            .map((b) => ({
-                owners: [a.owner, b.owner] as [VoiceOwner, VoiceOwner],
-                command: toolCommand("meetings people merge", ref(a.owner), ref(b.owner), "--yes"),
-            }))
+    const same = directoryMatcher(people.map(({ owner }) => ({ ...owner, aliases: [] })));
+    const words = new Map(people.map(({ owner }) => [owner, nameKey(owner.name).split(" ")]));
+    /** The people with this one word in their name are one person, so the word can only mean them. */
+    const onlyOneHas = (word: string, own: VoiceOwner) => {
+        const others = people.filter(({ owner }) => owner !== own && words.get(owner)!.includes(word));
+        return others.every(({ owner }) => same(owner.name, others[0]!.owner.name));
+    };
+    const alike = (a: VoiceOwner, b: VoiceOwner): { maybe?: true } | undefined => {
+        if (a.email && b.email && a.email.toLowerCase() !== b.email.toLowerCase()) {
+            return undefined;
+        }
+
+        if (samePerson(a, b) || same(a.name, b.name)) {
+            return {};
+        }
+
+        const [short, long] = words.get(a)!.length === 1 ? [a, b] : [b, a];
+        const [word, ...rest] = words.get(short)!;
+        return word && !rest.length && words.get(long)!.includes(word) && onlyOneHas(word, short)
+            ? { maybe: true }
+            : undefined;
+    };
+    return people.flatMap(({ owner: a }, index) =>
+        people.slice(index + 1).flatMap(({ owner: b }) => {
+            const found = alike(a, b);
+            return found
+                ? [
+                      {
+                          owners: [a, b] as [VoiceOwner, VoiceOwner],
+                          command: toolCommand("meetings people merge", ref(a), ref(b), "--yes"),
+                          ...found,
+                      },
+                  ]
+                : [];
+        })
     );
 }
 
@@ -716,15 +749,22 @@ function sampleReach(options: VoicesAccess & VoiceScopes, view: VoiceLibrarySnap
     };
 }
 
+/** When a run of this meeting compared its voices last. Undefined: no run said so, and nothing is known. */
+function comparedVoicesAt({ history }: MeetingRecord): string | undefined {
+    return history.findLast((row) => row.change === VOICE_PASS_HISTORY)?.at;
+}
+
 /** The names that rest on the samples that a correction changes. A sample that somebody gains supported none of them. */
 function impact(records: Iterable<MeetingRecord>, receipt: Correction, reach: SampleReach): Affected[] {
     const lost = lostSamples(receipt);
     const gone = new Set(lost.map(({ sample }) => sample.id));
     // A guess that was checked against a removed sample opens, also when the sample could not teach any more. The
-    // engine's last look at the usable samples says which ones a guess could have counted.
-    const looked = new Set(new VoiceRounds().read().usable?.map(({ id }) => id));
-    const usable = (sample: VoiceSample) =>
-        (gone.has(sample.id) && looked.has(sample.id)) || reach.guesses.usable(sample);
+    // engine's looks at the usable samples say which ones a guess could have counted.
+    const rounds = new VoiceRounds();
+    const looks = rounds.read();
+    const usable = (sample: VoiceSample, record: MeetingRecord) =>
+        (gone.has(sample.id) && rounds.supported(sample.id, comparedVoicesAt(record), looks)) ||
+        reach.guesses.usable(sample, record);
     return namesOnSamples(
         records,
         { changed: receipt.before, lost },
@@ -1055,10 +1095,13 @@ async function openNames(options: {
 }): Promise<string[]> {
     const { store, entry, lost, view, late } = options;
     const rounds = new VoiceRounds();
+    const looks = rounds.read();
     const counted = new Map(lost.map((sample) => [sample.id, late || rounds.counted(sample)]));
     const { guesses, ...rest } = sampleReach({ store, ...(await voiceScopes(options)) }, view);
     // The library does not hold these samples any more, so nothing can check them again.
-    const reach = { ...rest, guesses: { ...guesses, usable: ({ id }: VoiceSample) => counted.get(id) !== false } };
+    const usable = ({ id }: VoiceSample, record: MeetingRecord) =>
+        counted.get(id) !== false || rounds.supported(id, comparedVoicesAt(record), looks);
+    const reach = { ...rest, guesses: { ...guesses, usable } };
     const find = (records: MeetingRecord[]) =>
         namesOnSamples(records, { changed: lost, lost: lost.map((sample) => ({ sample })) }, reach);
     const affected = find(store.list().filter((record) => record.id !== entry.meeting));
@@ -1455,7 +1498,9 @@ export async function addVoiceSample(
         throw new Error("Choose a project before adding a voice sample.");
     }
 
-    const opened = await voiceReadMeeting(openedOf(options, record));
+    const opened = await voiceReadMeeting(
+        OpenedMeeting.forChange(options.store, record, options.linkedSource?.(record))
+    );
     const meeting = await opened.meeting();
     const root = voiceRootMeeting(options.store, record);
     const keys = voiceLineKeys(meeting);

@@ -1,4 +1,5 @@
 import { onlyNames, sameName } from "../transcribe/speakers";
+import { isRosterControl } from "./people";
 import type { MeetingParticipant } from "./record";
 
 /**
@@ -172,6 +173,30 @@ export function unifyParticipants(
     return changed ? unified : undefined;
 }
 
+/**
+ * The participants with no control of the call window among them, or undefined when none is one. A record made before
+ * such a text was refused can hold it as the recording user. That entry is the owner's: it takes the name `owner`, or
+ * it goes into the owner's own entry. While nobody knows the owner it stays, or the microphone would have nobody.
+ */
+export function withoutRosterControls(
+    participants: readonly MeetingParticipant[],
+    owner?: string
+): MeetingParticipant[] | undefined {
+    const controls = participants.filter((person) => isRosterControl(person.name));
+
+    if (controls.length === 0 || (!owner && controls.some((person) => person.self))) {
+        return undefined;
+    }
+
+    const people = participants.flatMap((person): MeetingParticipant[] => {
+        if (!isRosterControl(person.name)) {
+            return [person];
+        }
+
+        return person.self && owner ? [{ ...person, name: owner }] : [];
+    });
+    return unifyParticipants(people) ?? people;
+}
 interface ParticipantNames {
     /** The person who holds this very name: their own, an alias, or the account of a participant listed twice. */
     exact(name: string): string | undefined;

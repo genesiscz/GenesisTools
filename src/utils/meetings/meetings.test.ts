@@ -31,7 +31,13 @@ import { collectEcho, correlateEcho, echoForRange, readEchoCache } from "./echo"
 import { calibrateChannels, calibrateRange, channelEnergy, micShare } from "./energy";
 import { sampleItemIn } from "./join-items";
 import { meetingNamer } from "./meeting-names";
-import { aliasRenames, participantNamer, sameParticipant, unifyParticipants } from "./participant-names";
+import {
+    aliasRenames,
+    participantNamer,
+    sameParticipant,
+    unifyParticipants,
+    withoutRosterControls,
+} from "./participant-names";
 import type { PeopleMerge } from "./people-book";
 import { DEFAULT_POLISHED_PHRASES, POLISHED_PHRASES_BY_LANGUAGE } from "./polished";
 import {
@@ -459,7 +465,7 @@ describe("meetings config", () => {
 
     test("each new key refuses a value outside its bound", () => {
         const refused = [
-            { suggest: { words: { minOccurrences: 1 } } },
+            { suggest: { words: { minOccurrences: 0 } } },
             { suggest: { words: { minOccurrences: 51 } } },
             { suggest: { words: { minOccurrences: 2.5 } } },
             { speakerLabels: { seat: { enabled: "yes" } } },
@@ -2006,16 +2012,16 @@ describe("isolated playback echo and speaker enrolment", () => {
         }
     );
     test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
-        "a recording longer than the bound is refused before anything is decoded",
+        "a recording longer than the bound gives its first part, so a run over it goes on",
         async () => {
             const root = mkdtempSync(join(tmpdir(), "echo-bound-"));
             const input = join(root, "long.wav"),
                 cachePath = join(root, "echo.json");
             stereoWav(input);
 
-            await expect(collectEcho({ audioPath: input, cachePath, layout: "left-mic", maxSec: 1 })).rejects.toThrow(
-                "audio bound of 1 seconds"
-            );
+            const cache = await collectEcho({ audioPath: input, cachePath, layout: "left-mic", maxSec: 1 });
+            expect(cache?.blocks).toHaveLength(1);
+            expect(echoForRange(cache!, 1, 2)).toBeUndefined();
             expect(fs.readdirSync(root).filter((name) => name.endsWith(".s16"))).toEqual([]);
         }
     );
@@ -2324,6 +2330,25 @@ describe("one participant per person", () => {
         expect(unifyParticipants(unified!, "Jan Novák")).toBeUndefined();
     });
 
+    test("a control of the call window that stands as the recording user gives its place to the user", () => {
+        const control = {
+            ...roster("Has control of production tools", { self: true, firstSeenSec: 20 }),
+            aliases: ["user@example.com"],
+        };
+
+        expect(withoutRosterControls([control, roster("Ann Lee")], "Jan Novák")).toMatchObject([
+            { name: "Jan Novák", self: true, aliases: ["user@example.com"], firstSeenSec: 20 },
+            { name: "Ann Lee" },
+        ]);
+        // The meeting names the user too: one entry, and it sits at the microphone.
+        expect(withoutRosterControls([roster("Jan Novák", { firstSeenSec: 5 }), control], "Jan Novák")).toMatchObject([
+            { name: "Jan Novák", self: true, firstSeenSec: 5 },
+        ]);
+        // Nobody knows the user: the entry stays, because the microphone needs somebody.
+        expect(withoutRosterControls([control, roster("Ann Lee")])).toBeUndefined();
+        expect(withoutRosterControls([roster("Has control of production tools"), roster("Ann Lee")])).toHaveLength(1);
+        expect(withoutRosterControls([roster("Ann Lee")], "Jan Novák")).toBeUndefined();
+    });
     test("a person listed by name and by email is one participant with the earliest first-seen time", () => {
         const unified = unifyParticipants([
             roster("Lee Ann", { firstSeenSec: 40 }),

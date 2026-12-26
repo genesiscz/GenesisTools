@@ -5,14 +5,16 @@ import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { LOST_GUESS_RETIREMENT } from "../../lost-guesses";
 import type { NewItem } from "../../new-item";
-import { type NewQuestion, questionKey } from "../../questions";
+import { type NewQuestion, type QuestionItem, questionKey } from "../../questions";
 import { LABEL_VOICE } from "../../speaker-labels/types";
 import { anchorScores, speakerScoresOf } from "../../speaker-scores";
 import { hearsEvery } from "../../voice-turns";
 import { CHANNEL_CUT_RETIREMENT } from "../identity/ChannelCuts";
+import { closedByRun } from "../review/ClosedQuestions";
 import { voiceFindingOf } from "../words/finding";
 import { type AttributionContext, type AttributionPolicy, eligibleRanges } from "./AttributionPolicy";
 import { guardedSpeakerReview } from "./attribution";
+import { automated } from "./automated";
 import { microphoneVoiceOf } from "./SharedMicrophone";
 import { SOURCE_NAME_RETIREMENT } from "./SourceNames";
 import type { FusionSettings } from "./SpeakerAgreement";
@@ -56,6 +58,12 @@ export function itemKey(item: NewItem | MeetingItem): string {
  * (a one-second range with a line address names only that line). A rule's pass may agree with them, never replace them (`rangeStrength`).
  */
 export function statedNames(items: readonly MeetingItem[]) {
+    const at = statedRanges(items);
+    return (...line: Parameters<typeof at>): string[] => at(...line).flatMap(({ speaker }) => speaker ?? []);
+}
+
+/** The ranges behind `statedNames`. One that a run set aside meanwhile no longer names its lines. */
+export function statedRanges(items: readonly MeetingItem[]) {
     const byLabel = new Map<string, Array<Extract<MeetingItem, { kind: "speaker-range" }>>>();
 
     for (const item of items) {
@@ -75,17 +83,16 @@ export function statedNames(items: readonly MeetingItem[]) {
         }
     }
 
-    return (label: string, at: number, index: number | undefined): string[] =>
-        (byLabel.get(label) ?? []).flatMap((item) =>
-            item.speaker &&
-            item.fromSec <= at &&
-            at <= item.toSec &&
-            (item.fromSec !== item.toSec ||
-                index === undefined ||
-                typeof item.evidence?.transcriptLine !== "number" ||
-                item.evidence.transcriptLine === index)
-                ? [item.speaker]
-                : []
+    return (label: string, at: number, index: number | undefined) =>
+        (byLabel.get(label) ?? []).filter(
+            (item) =>
+                item.status === "suggested" &&
+                item.fromSec <= at &&
+                at <= item.toSec &&
+                (item.fromSec !== item.toSec ||
+                    index === undefined ||
+                    typeof item.evidence?.transcriptLine !== "number" ||
+                    item.evidence.transcriptLine === index)
         );
 }
 
@@ -156,24 +163,49 @@ export function confidentVoiceName(item: NewItem, applyAbove: number): boolean {
     );
 }
 
-/** A guess that only rules made. A later run may change it, and nothing else. */
-export function automated(item: MeetingItem) {
-    return (
-        item.rules.length > 0 &&
-        !item.decision &&
-        !item.rules.includes(MeetingRule.Agent) &&
-        !item.rules.includes(MeetingRule.User)
-    );
-}
-
-/** `evidence.retired` of a range that comes back when a later run finds it again. */
+/**
+ * `evidence.retired` of a range that comes back when a later run finds it again. The finding brings its own rules,
+ * confidence and evidence, so nothing of the reason that set the range aside comes back with it. Without this a
+ * finding for the same person on the line has no place to stand: the range that holds its key is closed.
+ */
 const REVIVED: ReadonlySet<unknown> = new Set([
     "speaker-eligibility",
+    "calibrated-seat",
+    "independent-voice",
+    "not-the-seat-person",
     CHANNEL_CUT_RETIREMENT,
     SOURCE_NAME_RETIREMENT,
     LOST_GUESS_RETIREMENT,
     GONE_VOICE_RETIREMENT,
 ]);
+
+/**
+ * A voice name that an agent refused when one comparison with saved samples had given it. The name of the whole voice
+ * is newer evidence, so that refusal does not bind it. A refusal by a person does, and one of a whole voice.
+ */
+export function refusedOneComparison(item: MeetingItem | NewItem): boolean {
+    return (
+        item.kind === "speaker-range" &&
+        item.status === "rejected" &&
+        item.decision?.actor?.kind === "agent" &&
+        item.evidence?.witnesses === undefined &&
+        item.rules.length > 0 &&
+        item.rules.every((rule) => VOICE_RULES.has(rule))
+    );
+}
+
+/**
+ * Whether `item` is a piece of a range that an agent stated, and an agent refused a rule's guess of the same name on
+ * that line. The range named the line all the same, so its piece does too.
+ */
+function refusedBesideStated(item: NewItem, refused: MeetingItem): boolean {
+    return (
+        typeof item.evidence?.statedAt === "string" &&
+        rangeStrength(item) === RangeStrength.Stated &&
+        refused.status === "rejected" &&
+        refused.decision?.actor?.kind === "agent"
+    );
+}
 
 /** One draft owns the existing addresses, new proposals and the IDs of their review targets.
  * Decisions remain addressable even when an automatic finding is withdrawn. */
@@ -230,10 +262,45 @@ export class ProposalReconciler {
         return saved.id;
     }
 
+    /**
+     * Puts what this run found in the place of an earlier item, which keeps its id and its age. It changes the item
+     * itself, because the seat draft (`OccupancyDraft`) holds the same objects.
+     */
+    private renew(item: MeetingItem, content: NewItem) {
+        const renewed = meetingItemSchema.parse({ ...content, id: item.id, suggestedAt: item.suggestedAt });
+
+        for (const field of Object.keys(item)) {
+            Reflect.deleteProperty(item, field);
+        }
+
+        Object.assign(item, renewed);
+        return renewed.id;
+    }
+
+    /**
+     * Adds a question, or opens the same one again under its id when only a run had closed it (`closedByRun`). False
+     * when the meeting has the question already: open, answered, skipped or closed for a reason that still holds.
+     */
     ask(question: NewQuestion, focus?: NewItem) {
         const key = questionKey(question);
         if (this.known.has(key)) {
-            return false;
+            const closed = this.taken.find(
+                (item): item is QuestionItem =>
+                    item.kind === "question" && closedByRun(item) && questionKey(item) === key
+            );
+
+            if (!closed) {
+                return false;
+            }
+
+            const [point] = this.taken.filter(({ id }) => focus && closed.decides.includes(id));
+
+            if (focus && point) {
+                question.decides = [this.renew(point, focus)];
+            }
+
+            this.renew(closed, question);
+            return true;
         }
         this.known.add(key);
         if (focus) {
@@ -341,11 +408,18 @@ export class ProposalReconciler {
             }
         }
         const key = this.key(item);
-        const renamed = this.replaceableVoice(item, this.prior.get(key), applyAbove);
+        const known = this.prior.get(key);
+        // The refused name stays as it is, and the new finding stands beside it.
+        const outdated =
+            known !== undefined &&
+            ((voiceFindingOf(item.evidence) !== undefined && refusedOneComparison(known)) ||
+                refusedBesideStated(item, known));
+        const exact = outdated ? undefined : known;
+        const renamed = this.replaceableVoice(item, exact, applyAbove);
         const prior =
             renamed ??
-            this.prior.get(key) ??
-            this.prior.get(namedKey) ??
+            exact ??
+            (outdated ? undefined : this.prior.get(namedKey)) ??
             (item.kind === "speaker-range" && item.evidence?.reviewOnly && item.speaker
                 ? this.prior.get(this.key({ ...item, speaker: undefined }))
                 : undefined);
@@ -424,7 +498,7 @@ export class ProposalReconciler {
             return;
         }
         if (
-            this.known.has(key) ||
+            (this.known.has(key) && !outdated) ||
             (this.ties?.size && key !== itemKey(item) && this.known.has(itemKey(item))) ||
             (item.kind === "removal" && this.known.has(`removal|${item.fromSec}|${item.heard}`))
         ) {

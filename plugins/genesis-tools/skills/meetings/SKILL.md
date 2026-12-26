@@ -122,7 +122,7 @@ follow. Only a meeting whose voices are saved can follow (`jobs start <meeting>`
 
 Every step that plans a meeting (`suggest`, `finish`, the voice refresh, enrolment) runs one engine mode, decided the
 same way: the call's `--mode`, else the mode saved on the meeting, else its project's, else the command's default
-(`suggest` legacy, `finish` automatic). Set it once with the project, before working on its meetings:
+(`automatic` for both). Set it once with the project, before working on its meetings:
 `tools meetings projects mode <project> automatic` or `await meetings.projects.mode({ project, mode: "automatic" })`.
 A meeting's own mode wins: `tools meetings mode <meeting> three-pass` or `await meetings.open(id).mode({ mode })`.
 Without a mode both read what is saved and what each command runs; `--clear` (`clear: true`) removes it. Both answers
@@ -239,6 +239,8 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    `recorded: false`. Read those lines before you ask the user about a word, then confirm with
    `tools meetings screen <meeting> --at <time>`. `--screen-lines <n>` sets the lines per entry (default 3, 0 = none);
    in the node REPL: `meetings.open(id).evidence({ raw: true, screenLines, wordCheck })`.
+   A line whose speaking indicator was not read to its end has `speakingUnknown: true` and an empty `speaking`; the names
+   that the last good reads showed are in `lastKnownSpeaking` (`s[?…]` in `--format lines`), a hint and never a proof.
    Every timed line has `channel.micShare`, `null` when unknown. `meeting.labels` includes first own indicator/join
    and early-label counts; `meeting.indicatorGaps` names long missing observations. Indicator-only people have origin
    `indicator`. `--format lines` gives a compact legend and 48-character text prefixes with mic %, energy, speaking
@@ -261,11 +263,13 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    channel and review-only flag. The first source transcript line is 0.
 
    - Run `tools meetings seats <meeting>` or `await meetings.seats({ meeting })` and read the reasons. Someone listed in the call may have sat in the room.
+     Somebody seen speaking on the call with their own microphone on is suggested on the call. Somebody who was never seen
+     speaking stays unsure, with the two commands that seat them.
      Run `tools meetings seats <meeting> --apply` or `await meetings.applySeats({ meeting })` to save the suggestion when seats are missing. Ask where anyone
      marked unsure sat. Use `--room` and `--remote` for corrections. Use `--replace` to change saved seats.
      Both REPL calls also accept timed entries, e.g. `room: [{ name, fromSec: 30, toSec: 90 }]`. Supply the person's
      room and remote intervals together when they move. Omitting the end keeps the seat through the rest of the meeting.
-   - `tools meetings people devices list --offers --json` and `await meetings.roomDevices({ offers: true })` list confirmed devices and the meetings behind each question. The owner uses `people devices map <account> [--group <id>]`, `unmap <account>` or `answer <meeting> <account> yes|no`. The REPL twin is `meetings.decideRoomDevice({ action: "answer", meeting, account, group, meetings, yes })`. Pass the group and meeting IDs shown in the offer. A no keeps the account eligible as a person and closes its offer.
+   - `tools meetings people devices list --offers --json` and `await meetings.roomDevices({ offers: true })` list confirmed devices and the meetings behind each question. The owner uses `people devices map <account> [--group <id>]`, `unmap <account>` or `answer <meeting> <account> yes|no`. The REPL twin is `meetings.decideRoomDevice({ action: "answer", meeting, account, group, meetings, yes })`. Pass the group and meeting IDs shown in the offer. A no keeps the account eligible as a person and closes its offer. An account whose name reads like a meeting room (a room word, a floor, an address) is offered after one meeting; it stays a possible speaker until the owner says yes.
    - Check the top-level `voice` in `tools meetings evidence <meeting> --raw` or `tools meetings show <meeting> --json`, or call `await meetings.voiceReadiness({ meeting })`.
      `people` counts project samples per attendee. `ready` means seats are set and each occupied side of the recording
      has samples from at least one person on that side. Without seats or usable samples, voice naming is off and
@@ -308,9 +312,9 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
      person whom the call's speaking indicator never shows speaking in the meeting, while it shows other remote people
      speaking, holds no line back (`speakerLabels.voice.skipUnsampledNeverSpeaking`, on by default).
      Run `tools meetings voices apply <meeting>` (REPL: `meetings.voices.apply({ meeting })`) to save the speaker
-     suggestions for review. It fills only the lines that nobody named: a range you add with `items add` outranks every
-     automatic seat or voice range on its line, whatever their age, a range built on the user's answer outranks yours,
-     and a confirmed range outranks all of them. Between two ranges of one kind the higher confidence names the line,
+     suggestions for review. A range you add with `items add` outranks an automatic seat or voice range on its line,
+     except the name of a whole voice that is sure (80 % or more) or surer than your range, when you stated yours before
+     that name existed. A range built on the user's answer outranks both, and a confirmed range outranks all of them. Between two ranges of one kind the higher confidence names the line,
      the later one only on a tie. One pass runs
      per meeting at a time, also across the service and the CLI: a second call waits for the running one, then runs. A
      pass that an answer overtook plans again from the saved record, so it never overwrites the answer, and a pass that
@@ -400,7 +404,14 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    then carry `"type": "answer"`), and the window names you as the listener while the command runs. Read each comment
    after acknowledging it with `tools meetings comments read <meeting> <id>`. If the user withdrew it first, skip it.
    `tools meetings rows <meeting> --json` shows the questions as the window does.
-   To relay an answer the user gives in chat: `tools meetings listen <meeting> --item Q12 --answer "<text>"`. A relayed answer (`listen --answer`, or
+   When the user has time for questions and named no meeting, give them `tools meetings listen --queue`: the open speaker
+   questions of every meeting, the one whose answer reaches the most lines first. `tools meetings queue --json` (REPL:
+   `await meetings.queue({ project, limit })`) reads that list. Its `settles` counts the lines that an answer reaches, and
+   only the played ones become confirmed. You cannot answer `--queue` yourself: it refuses an agent. In the Meetings
+   window the same list is "Open questions" in the sidebar (⌘4), where a click opens the meeting at that question.
+   To relay an answer the user gives in chat: `tools meetings listen <meeting> --item Q12 --answer "<text>"` (REPL:
+   `meeting.items.answer({ question: "Q12", answer, reason })`). When the reply has a `check`, show its message and
+   choices to the user and send the choice that the user picks; never choose yourself. A relayed answer (`listen --answer`, or
    `items confirm|reject --relayed`) is saved as your answer, opens a window that asks the user whether the answer is
    theirs, and prints a FOR AGENTS STOP block. After the user answers that window, run `tools meetings listen <meeting>
    --confirm-relayed <items...>` (REPL: `meetings.confirmRelayed({ meeting, items })`); several of your answers go into
@@ -552,8 +563,11 @@ From the command line: `tools meetings listen <meeting> --item Q8 --answer "<A>,
 `<n>` is the word of the line (the first is 1) that starts the second voice; without it the split falls on a sentence
 end. Name each person by the current name (after a rename or a people merge) or by the stored one: the current name is
 what the record keeps and every view shows.
-Unmatched prose remains a comment. The people picker matches accents and name order. Playback pauses while typing;
-space pauses and resumes with choices focused. The progress bar marks the asked span and tone.
+The full name of somebody new names that person, "several people" says so on the played lines, and "I cannot tell" skips
+the question. One word that names nobody known ("Petr") stays a comment, and `listen` asks once who it is: a known Petr,
+or a new person (`--new-person`, REPL: `newPerson: true`). A comment that says "as suggested" beside another answer asks
+once which one is meant. Any other unmatched prose remains a comment. The people picker matches accents and name order. Playback
+pauses while typing; space pauses and resumes with choices focused. The progress bar marks the asked span and tone.
 
 `listen <meeting> --enrol-voices` explicitly uses an already installed model, calibrated channels and canonical remote
 seats. Enrolment uses isolated-call solo windows or confirmed lines and excludes each scored line's own window.
@@ -591,7 +605,7 @@ A quality outlier flags a clip to listen to. The owner decides whether it needs 
 | Owner's decision | CLI command (after `tools meetings`) | REPL call (await the result) |
 | --- | --- | --- |
 | The speaker is Lark Fen. | `voices move "$person" --sample "$id" --to "Lark Fen" --json` | `meetings.voices.move({ id, person, to: { name: "Lark Fen" } })` |
-| Two owners are one person. | `voices merge "$person" "Lark Fen <lark@example.com>" --yes --json` (the same as `voices rename`) | `meetings.voices.rename({ from, to })` |
+| Two owners are one person (`mergeHints` of `voices --json` lists such pairs, `maybe: true` when one is a single word). | `voices merge "$person" "Lark Fen <lark@example.com>" --yes --json` (the same as `voices rename`) | `meetings.voices.rename({ from, to })` |
 | This is the wrong person. | `voices reject "$person" --sample "$id" --reason wrong-person --json` | `meetings.voices.reject({ id, person, reason: "wrong-person" })` |
 | Preview forgetting the clip. | `voices remove "$person" --sample "$id" --preview --json` | `meetings.voices.remove({ id, person, preview: true })` |
 | Apply that preview. | `voices remove "$person" --sample "$id" --plan-token "$planToken" --json` | `meetings.voices.remove({ id, person, planToken })` |
@@ -651,7 +665,7 @@ every match to be on the same side.
 
 The sound is continuous in 60-second files (`global.capture.recorders.native.audio.mode` `session`, the default);
 `pieces` records it inside the screen pieces, where sound between two pieces can be missing, and `record status`
-explains a fall back.
+explains a fall back. The recorder tries the continuous sound again by itself and says when it is back.
 
 The recorder's microphone follows the call (`global.capture.recorders.native.audio.follow`: `call`, `system`, `off`).
 Before you explain a far or missing voice, read which microphone was used: `sources <meeting>` (REPL
@@ -675,6 +689,11 @@ recording measured before 2026-12-22 then plays our microphone at the wrong seco
 --json` (REPL `meetings.audio.clock({ meeting })`) finds such recordings, and also those where one of our tracks lies more
 than 0.1 s beside the source's sound (`moved`). `--apply` (`apply: true`) saves the new clock after a backup. A voice
 sample that was cut before still plays the sound that it was cut from. Every other recording stays as it is.
+
+When a source lost a piece of one side in its own sound file, it wrote the final lines of that side minutes too early.
+`sources <meeting>` says so. A finish moves them, with the items on them and the sound, before it names lines. `audio lines
+[<meeting>] --json` (REPL `meetings.audio.lines({ meeting })`) shows what would move, and `--apply` (`apply: true`) does
+only that move, after a backup of the folder.
 
 The kept frames are JPEG until the meeting's OCR is done. Then the watcher encodes them as WebP with
 `global.capture.frameCompression.maxKb` (400 KB) as the size target (a frame larger even at the lowest quality stays that

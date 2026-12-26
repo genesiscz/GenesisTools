@@ -117,8 +117,10 @@ export function engineJobFacts(options: {
                 try {
                     const meetings = await (await (options.sources ?? meetingSource)(id)).meetingsBetween(range);
                     const same = meetings?.filter(
-                        ({ start, end }) =>
-                            Date.parse(start) < toMs && (end ? Date.parse(end) > fromMs : Date.parse(start) >= fromMs)
+                        ({ start, end, imported }) =>
+                            !imported &&
+                            Date.parse(start) < toMs &&
+                            (end ? Date.parse(end) > fromMs : Date.parse(start) >= fromMs)
                     );
                     const linked = same?.length
                         ? new Set(store.list().map(({ sources }) => sources[id]?.meetingId))

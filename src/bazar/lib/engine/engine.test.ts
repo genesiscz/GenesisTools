@@ -579,6 +579,29 @@ describe("runOnce", () => {
         expect(asked).toEqual([]);
     });
 
+    test("a listing that just answered alive is not asked again by the same run's active fill", async () => {
+        const asked: string[][] = [];
+        const bulk = fakeSource({
+            id: "bazos",
+            bulkProbe: true,
+            probe: (ids) => {
+                asked.push([...ids]);
+                return ids.map((sourceId) => ({
+                    sourceId,
+                    state: "alive",
+                    listing: raw(sourceId, "PS5 Pro", 30000),
+                }));
+            },
+        });
+        const h = harness([bulk], testConfig([bulk], { run: { confirmPerRun: 5, minRowsShare: 0 } }));
+        h.script.push(read("complete", [raw("1", "PS5 Pro", 30000)]));
+        await h.run();
+        asked.length = 0;
+        h.script.push(read("complete", []));
+        await h.run();
+        expect(asked).toEqual([["1"]]);
+    });
+
     test("every source's missing listings are probed before a bulkProbe source fills the budget with active ones", async () => {
         const asked: Record<string, string[][]> = { bazos: [], sbazar: [] };
         const make = (id: "bazos" | "sbazar", bulkProbe: boolean) =>
