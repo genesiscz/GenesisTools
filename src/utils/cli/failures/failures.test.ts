@@ -724,6 +724,45 @@ describe("recordSignalEnd", () => {
     });
 });
 
+describe("a run whose status reader went away", () => {
+    it("finishes with its own exit code and records no failure", () => {
+        const home = mkdtempSync(join(tmpdir(), "gt-failures-epipe-"));
+        const script = [
+            `import { watchToolRun } from "${join(import.meta.dir, "watch.ts")}";`,
+            `watchToolRun({ tool: "fixture", argv: ["run"], caller: () => null });`,
+            // The reader (`true`) ends at once, so some of these writes meet a closed pipe.
+            `for (let i = 0; i < 40; i++) { process.stderr.write("status\\n"); await Bun.sleep(5); }`,
+            `process.stdout.write("finished");`,
+        ].join("\n");
+        const startedAt = new Date();
+        const child = Bun.spawnSync(
+            [
+                "bash",
+                "-c",
+                'exec 3>&1; "$0" -e "$1" 2>&1 >&3 | true; exit "${PIPESTATUS[0]}"',
+                process.execPath,
+                script,
+            ],
+            {
+                env: { ...process.env, GENESIS_TOOLS_HOME: home, TZ: TEST_ZONE },
+                stdout: "pipe",
+                stderr: "ignore",
+                timeout: 20_000,
+            }
+        );
+        const dir = join(home, ".genesis-tools", "logs");
+        const failures = readFailures({
+            fromDay: formatLocalDate(startedAt),
+            toDay: formatLocalDate(new Date()),
+            dir,
+        });
+
+        expect(child.stdout.toString()).toBe("finished");
+        expect(child.exitCode).toBe(0);
+        expect([...failures]).toEqual([]);
+    });
+});
+
 describe("a tool that handles its own interrupt under the tools wrapper", () => {
     it("records the wrapper's run id, hides it from child tools, and the wrapper adds no second record", () => {
         const home = mkdtempSync(join(tmpdir(), "gt-failures-runid-"));
