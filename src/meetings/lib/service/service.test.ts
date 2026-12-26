@@ -28,6 +28,7 @@ import { out } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingsConflictError, MeetingsStateError } from "@genesiscz/utils/meetings/conflict";
 import type { AcousticShare } from "@genesiscz/utils/meetings/echo";
+import { looksLikeRoomAccount } from "@genesiscz/utils/meetings/people";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import { ContactsPeopleSource } from "@genesiscz/utils/meetings/people-contacts";
 import { MEETING_FILE, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
@@ -75,6 +76,7 @@ import { errorText } from "../shared";
 import { saveSourceCopy } from "../source-copy";
 import type { LinkedSource } from "../sources";
 import { assignmentConflicts } from "../speaker-assign";
+import { speakersFor } from "../speaker-eligibility";
 import { runSuggest } from "../suggest-run";
 import { SUMMARY_FILE } from "../summary";
 import type { MeetingSummary } from "../summary-schema";
@@ -886,6 +888,74 @@ test("J7 offers a room device only for distinct roster joins and persists the ow
         changed: true,
         device: { account, group },
     });
+});
+
+test("an account whose name reads like a meeting room is asked about after one meeting, and only the owner's answer changes it", async () => {
+    for (const name of ["Harbour House 12, 3.NP Lark", "Meeting Room Lark", "Zasedačka Lark", "Room 4"]) {
+        expect([name, looksLikeRoomAccount(name)]).toEqual([name, true]);
+    }
+    for (const name of [
+        "Example, Pip",
+        "Pip Example (QT1)",
+        "Example, Pip (B12)",
+        "pip.12,x@example.com",
+        "Rooma Example",
+    ]) {
+        expect([name, looksLikeRoomAccount(name)]).toEqual([name, false]);
+    }
+
+    const { store, config } = scratchStore();
+    const settings = await config.read();
+    const deps = { store: () => store, config: async () => settings, configStore: () => config };
+    const client = new InProcessMeetingsClient({ deps, hello: { role: "window", protocol: 1 } });
+    const account = "Harbour House 12, 3.NP Lark";
+    const guest = "Pip Example";
+    const id = "room-account";
+    const record = meetingRecordSchema.parse({
+        id,
+        title: "Room account",
+        start: NOW.toISOString(),
+        createdAt: NOW.toISOString(),
+        createdBy: "new",
+        attendance: { from: "teams", people: [account, guest].map((name) => ({ name, fromSec: 0, toSec: 60 })) },
+        seats: { room: ["Quill Example"], remote: [{ name: guest }] },
+        items: [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                label: "Voice 1",
+                status: "suggested",
+                fromSec: 1,
+                toSec: 4,
+                candidates: [account, guest],
+                rules: [],
+                suggestedAt: NOW.toISOString(),
+            },
+        ],
+    });
+    mkdirSync(store.folder(id), { recursive: true });
+    writeFileSync(store.path(id), SafeJSON.stringify(record));
+    const choices = async () =>
+        (await client.call("meeting.rows", { meeting: id })).rows[0]?.choices.map((choice) => choice.value);
+    const [offer, ...more] = (await client.call("people.devices.list", { offers: true, meeting: id })).offers;
+    expect(more).toEqual([]);
+    expect(offer).toMatchObject({ account, group: account, meetings: [id] });
+    expect(await choices()).toContain(account);
+    const answer = { action: "answer" as const, account, group: account, meetings: [id], meeting: id };
+    await client.call("people.devices.decide", { ...answer, yes: true });
+    expect(await choices()).toEqual(expect.not.arrayContaining([account]));
+    expect((await client.call("people.devices.list", { offers: true })).offers).toEqual([]);
+
+    // Its sound names nobody: not the owner either, because nobody said that the owner sits in that room.
+    const line = { index: 0, fromSec: 1, toSec: 4 };
+    const heard = { speaking: { [account]: 1 }, speakingUnknown: false, micShare: 0.1, energyMic: 0.1 };
+    const devices = (await client.call("people.devices.list", {})).devices;
+    expect(speakersFor(line, { ...heard, seats: record.seats, devices, people: [guest] }).choices).toEqual([]);
+
+    await client.call("people.devices.decide", { action: "unmap", account });
+    await client.call("people.devices.decide", { ...answer, yes: false });
+    expect((await client.call("people.devices.list", { offers: true })).offers).toEqual([]);
+    expect(await choices()).toContain(account);
 });
 
 test("P2 scoped voice selection pins legacy numbers, rolls back failed corrections and refuses an occupied destination", async () => {
