@@ -9251,27 +9251,32 @@ test("canonical matched call embeddings feed speaker rules without asking, while
         candidates: [{ person: "Bob Example", score: 0.71 }],
         reason: "cosine and margin passed",
     };
+    const voiced = (quality: "matched" | "unknown", items: unknown[] = []) =>
+        meetingRecordSchema.parse({
+            ...record,
+            items,
+            evidence: {
+                voice: {
+                    version: 1,
+                    source: "/fixture.wav",
+                    enrolment: "/fixture-enrolment.json",
+                    lines: { "0": { ...match, quality } },
+                },
+            },
+        });
     const run = ({
         quality,
         present = true,
         conflict = false,
+        saved = voiced(quality),
     }: {
         quality: "matched" | "unknown";
         present?: boolean;
         conflict?: boolean;
+        saved?: MeetingRecord;
     }) =>
         suggestItems({
-            record: meetingRecordSchema.parse({
-                ...record,
-                evidence: {
-                    voice: {
-                        version: 1,
-                        source: "/fixture.wav",
-                        enrolment: "/fixture-enrolment.json",
-                        lines: { "0": { ...match, quality } },
-                    },
-                },
-            }),
+            record: saved,
             meeting: conflict
                 ? {
                       ...meeting,
@@ -9323,6 +9328,41 @@ test("canonical matched call embeddings feed speaker rules without asking, while
             rules: [MeetingRule.VoiceEmbedding],
         })
     );
+
+    // A seat name that a run set aside holds the key of its line and person. The voice opens it again with its own
+    // evidence, and a refusal by a person stays.
+    const setAside = (retired: string, more: object = {}) => {
+        const saved = voiced("matched", [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                status: "rejected",
+                label: "Alice Example",
+                fromSec: 0,
+                toSec: 0,
+                speaker: "Bob Example",
+                confidence: 0.95,
+                rules: [MeetingRule.Attendance],
+                suggestedAt: record.createdAt,
+                evidence: { labeler: "seat", reason: "seat-of-one", seat: "call", transcriptLine: 0, retired },
+                ...more,
+            },
+        ]);
+        run({ quality: "matched", saved });
+        return saved.items[0];
+    };
+    for (const retired of ["calibrated-seat", "independent-voice", "not-the-seat-person", "speaker-eligibility"]) {
+        const reopened = setAside(retired);
+        expect(reopened).toMatchObject({
+            status: "suggested",
+            confidence: 0.8,
+            rules: [MeetingRule.VoiceEmbedding],
+            evidence: { score: 0.71 },
+        });
+        expect(reopened?.evidence).not.toHaveProperty("labeler");
+        expect(reopened?.evidence).not.toHaveProperty("retired");
+    }
+    expect(setAside("calibrated-seat", { decidedAt: record.createdAt })?.status).toBe("rejected");
 });
 
 test("compact evidence bounds 509 line prefixes and prints microphone percent or unknown", () => {
