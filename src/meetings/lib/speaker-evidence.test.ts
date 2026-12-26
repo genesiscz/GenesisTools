@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
-import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { type LineEvidence, SELF } from "@genesiscz/utils/transcribe/evidence";
 import { SharedMicrophone, UNCLEAR_VOICE_MAX } from "./engine/evidence/SharedMicrophone";
@@ -511,7 +511,15 @@ test("a voice saved under a merged name names the person of the meeting, and nob
         const line = { ...callLine(0, 0), ...(how === "line" ? { voice: voice(person) } : {}) };
         const input = scene([line]);
         const merges: PeopleMerge[] = [{ token: "m1", people: [{ name: eli }, { name: alias }], name: eli, at: start }];
-        const speakers = new LineSpeakers({ ...input, selfName: dana, people: [alias, person], merges });
+        const speakers = new LineSpeakers({
+            ...input,
+            selfName: dana,
+            heard: new Map([
+                [alias, [0]],
+                [person, [0]],
+            ]),
+            merges,
+        });
         return speakerEvidence({
             ...input,
             speakers,
@@ -522,4 +530,50 @@ test("a voice saved under a merged name names the person of the meeting, and nob
     expect(run(alias, "matches")).toMatchObject({ kind: "direct", item: { speaker: eli } });
     const other = run("Flo Example", "matches");
     expect(other).not.toMatchObject({ item: { speaker: eli } });
+});
+
+test("somebody whom only a voice shows is a candidate around that voice, and is not who the mute list leaves over", () => {
+    const flo = "Flo Example";
+    const quiet = (index: number, startSec: number) => ({
+        ...callLine(index, startSec),
+        label: "Speaker 1",
+        speaking: {},
+        liveName: undefined,
+        winner: undefined,
+        muted: [eli],
+        present: [dana, eli],
+    });
+    const input = scene([quiet(0, 0), quiet(1, 100), quiet(2, 1000)]);
+    const presence = [dana, eli].map((name) => ({ name, fromSec: 0, toSec: 1200 }));
+    const heard = new Map([[flo, [1]]]);
+    const known = new LineSpeakers({ ...input, selfName: dana, presence, heard });
+    expect(known.eligibility.get(1)?.choices).toEqual([flo]);
+    expect(known.eligibility.get(2)?.choices).not.toContain(flo);
+    const evidence = speakerEvidence({ ...input, speakers: known });
+    expect(evidence.labels.flatMap((label) => label.outcomes)).not.toContainEqual(
+        expect.objectContaining({ finding: expect.objectContaining({ speaker: flo }) })
+    );
+    // Nothing says who was there, or the voices have no names yet: the voice stays a candidate on each line.
+    const guessed = (options: Partial<ConstructorParameters<typeof LineSpeakers>[0]>) => {
+        const record = structuredClone(input.record);
+        record.items.push(
+            meetingItemSchema.parse({
+                id: "i1",
+                kind: "speaker-range",
+                label: "Speaker 1",
+                fromSec: 100,
+                toSec: 108,
+                speaker: flo,
+                status: "suggested",
+                rules: [MeetingRule.Voice],
+                evidence: { labeler: "voice", transcriptLine: 1 },
+                suggestedAt: start,
+            })
+        );
+        return new LineSpeakers({ ...input, record, selfName: dana, ...options }).eligibility.get(2)?.choices;
+    };
+    expect(guessed({ presence })).not.toContain(flo);
+    expect(guessed({ presence, heard: "unnamed" })).toContain(flo);
+    expect(guessed({})).toContain(flo);
+    expect(guessed({ presence: presence.slice(0, 1) })).toContain(flo);
 });

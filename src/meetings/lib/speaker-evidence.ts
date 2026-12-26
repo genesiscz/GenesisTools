@@ -3,7 +3,7 @@ import { DEFAULT_SEAT_RETIRE, type SeatRetireMode } from "@genesiscz/utils/meeti
 import { median, silentCallSpans } from "@genesiscz/utils/meetings/energy";
 import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import { participantNamer } from "@genesiscz/utils/meetings/participant-names";
-import { type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
+import { nameKey, type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { type MeetingItem, type MeetingRecord, speakerVoices } from "@genesiscz/utils/meetings/record";
 
@@ -13,6 +13,7 @@ import type { MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/s
 import type { VoiceMatch } from "@genesiscz/utils/meetings/voice";
 import { type LineEvidence, presentAt, SELF } from "@genesiscz/utils/transcribe/evidence";
 import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
+import { automated } from "./engine/evidence/automated";
 import { PairedInputs } from "./engine/evidence/PairedInputs";
 import {
     type MicrophoneLine,
@@ -48,6 +49,54 @@ const { log } = logger.scoped("meetings-suggest");
 
 type SourceRange = { label: string; fromSec: number; toSec: number; evidence?: Record<string, unknown> };
 
+/** The lines on which a voice names each person: of this pass, or of the guesses that the record holds. */
+export type HeardPeople = ReadonlyMap<string, readonly number[]>;
+
+export function heardPeople(rows: ReadonlyArray<{ person?: string; index?: unknown }>): HeardPeople {
+    const heard = new Map<string, number[]>();
+    for (const { person, index } of rows) {
+        for (const name of typeof index === "number" && person ? speakerVoices(person) : []) {
+            heard.set(name, [...(heard.get(name) ?? []), index as number]);
+        }
+    }
+
+    return heard;
+}
+
+function heardInRecord(record: MeetingRecord): HeardPeople {
+    return heardPeople(
+        record.items.flatMap((item) =>
+            item.kind === "speaker-range" && item.status === "suggested" && item.evidence?.labeler === "voice"
+                ? [{ person: item.speaker, index: item.evidence.transcriptLine }]
+                : []
+        )
+    );
+}
+
+/** How far from a line of the voice its person may still speak, and the longest pause inside one stretch. */
+const HEARD_REACH = { aroundSec: 30, pauseSec: 300 };
+
+/**
+ * When somebody whom only a voice shows can have spoken: around the lines of that voice. With no line of the voice left
+ * it is an empty stay, so an old guess offers them nowhere.
+ */
+function heardStays(name: string, lines: readonly LineEvidence[], heard: HeardPeople): Presence[] {
+    const own = new Set([...heard].flatMap(([person, indices]) => (sameName(person, name) ? indices : [])));
+    const stays: Presence[] = [];
+    for (const line of lines.filter(({ index }) => own.has(index)).sort((a, b) => a.startSec - b.startSec)) {
+        const fromSec = Math.max(0, line.startSec - HEARD_REACH.aroundSec);
+        const toSec = line.endSec + HEARD_REACH.aroundSec;
+        const last = stays.at(-1);
+        if (last && fromSec - last.toSec <= HEARD_REACH.pauseSec) {
+            last.toSec = Math.max(last.toSec, toSec);
+        } else {
+            stays.push({ name, fromSec, toSec });
+        }
+    }
+
+    return stays.length > 0 ? stays : [{ name, fromSec: 0, toSec: 0 }];
+}
+
 /** One evaluation of the full source spans against one snapshot of presence. */
 export class LineSpeakers {
     private readonly rows = new Map<number, LineEvidence>();
@@ -62,6 +111,8 @@ export class LineSpeakers {
     readonly paired?: PairedInputs;
     /** Present only when several voices use a microphone that no seat describes. */
     readonly microphone?: SharedMicrophone;
+    /** The people whom the voices name and the call does not know, by `nameKey` of the name they are shown with. */
+    private readonly onlyHeard: ReadonlySet<string>;
 
     constructor(options: {
         microphone?: SharedMicrophone;
@@ -72,7 +123,12 @@ export class LineSpeakers {
         meeting: SourceMeeting;
         presence?: Presence[];
         selfName?: string;
-        people?: string[];
+        /**
+         * The people whom a voice of the recording names, with the lines of that voice; without it, those of the
+         * record's guesses. "unnamed": the caller names the voices after it reads the candidates, so an older run
+         * limits nobody.
+         */
+        heard?: HeardPeople | "unnamed";
         /** The people book's merges: two names one merge joins are one candidate (`onePersonNames`). */
         merges?: readonly PeopleMerge[];
     }) {
@@ -100,36 +156,40 @@ export class LineSpeakers {
             selfLabel: meeting.speakers.find((p) => p.origin === "self")?.name,
             labels: meeting.speakers.map((p) => p.name),
         });
-        const people = [
-            ...new Set(
-                [
-                    ...record.participants.map((p) => p.name),
-                    ...meeting.participants.map((p) => p.name),
-                    // Attendance may list only the joiner. R20 also knows the platform labels actually used in the call.
-                    ...meeting.speakers
-                        .filter((p) => p.origin === "platform" && (!presence?.length || transcriptLabels.has(p.name)))
-                        .map((p) => p.name),
-                    ...Object.values(record.speakers.labels),
-                    ...(options.people ?? []),
-                    ...record.items.flatMap((item) =>
-                        item.kind === "speaker-range"
-                            ? [...(item.candidates ?? []), ...(item.speaker ? [item.speaker] : [])]
-                            : []
-                    ),
-                    ...lines.flatMap((line) => [
-                        ...(line.present ?? []),
-                        ...Object.keys(line.speaking),
-                        ...(line.muted ?? []),
-                        ...(line.liveName ? [line.liveName] : []),
-                        ...(line.voice?.person ? [line.voice.person] : []),
-                    ]),
-                ]
-                    // A range or a label several people speak names them joined (`VOICE_JOIN`): each voice is a
-                    // candidate, the joined value is not.
-                    .flatMap(speakerVoices)
-                    .map(personName)
-            ),
+        const namesOf = (names: readonly string[]) => [
+            // A range or a label several people speak names them joined (`VOICE_JOIN`): each voice is a
+            // candidate, the joined value is not.
+            ...new Set(names.flatMap(speakerVoices).map(personName)),
         ];
+        const guesses = (guessed: boolean) =>
+            record.items.flatMap((item) =>
+                item.kind === "speaker-range" && guessed === (item.status !== "confirmed" && automated(item))
+                    ? [...(item.candidates ?? []), ...(item.speaker ? [item.speaker] : [])]
+                    : []
+            );
+        const heard: HeardPeople = options.heard === "unnamed" ? new Map() : (options.heard ?? heardInRecord(record));
+        const met = namesOf([
+            ...record.participants.map((p) => p.name),
+            ...meeting.participants.map((p) => p.name),
+            // Attendance may list only the joiner. R20 also knows the platform labels actually used in the call.
+            ...meeting.speakers
+                .filter((p) => p.origin === "platform" && (!presence?.length || transcriptLabels.has(p.name)))
+                .map((p) => p.name),
+            ...Object.values(record.speakers.labels),
+            ...guesses(false),
+            ...lines.flatMap((line) => [
+                ...(line.present ?? []),
+                ...Object.keys(line.speaking),
+                ...(line.muted ?? []),
+                ...(line.liveName ? [line.liveName] : []),
+            ]),
+        ]);
+        const voiced = namesOf([
+            ...heard.keys(),
+            ...guesses(true),
+            ...lines.flatMap((line) => (line.voice?.person ? [line.voice.person] : [])),
+        ]);
+        const people = [...new Set([...met, ...voiced])];
         const shown = onePersonNames(
             [
                 ...people,
@@ -141,11 +201,28 @@ export class LineSpeakers {
             ],
             meetingNamer(record, options.merges)
         );
+        // The call says who was in it. Somebody else whom only a voice shows can be in a recording that was played, so
+        // they are a candidate around the lines of that voice and nowhere else.
+        const key = (name: string) => nameKey(shown?.(name) ?? name);
+        const known = new Set(
+            [
+                ...met,
+                ...(selfName ? [selfName] : []),
+                ...(selfStays ?? []).map((stay) => stay.name),
+                ...(record.seats?.room ?? []).map((row) => seatSpan(row).name),
+                ...(record.seats?.remote ?? []).map((row) => row.name),
+                ...(record.seats?.microphones ?? []).flatMap((group) => group.people),
+            ].map(key)
+        );
+        const othersKnown = selfStays?.some((stay) => !selfName || !sameName(stay.name, selfName));
+        const onlyHeard =
+            othersKnown && options.heard !== "unnamed" ? voiced.filter((name) => !known.has(key(name))) : [];
+        this.onlyHeard = new Set(onlyHeard.map(key));
         this.facts = {
             seats: record.seats,
             people,
             selfName,
-            callStays: selfStays,
+            callStays: [...(selfStays ?? []), ...onlyHeard.flatMap((name) => heardStays(name, lines, heard))],
             devices: options.devices,
             ...(shown ? { personName: shown } : {}),
         };
@@ -159,7 +236,12 @@ export class LineSpeakers {
     }
 
     private resolve(line: LineEvidence): Eligibility {
-        const eligible = this.eligibleOn(line);
+        const found = this.eligibleOn(line);
+        const [only, ...others] = found.choices;
+        const eligible =
+            only !== undefined && others.length === 0 && this.onlyHeard.has(nameKey(only))
+                ? { ...found, onlyHeard: true }
+                : found;
         const { selfName } = this.facts;
         if (!selfName || eligible.channel.side === "call" || !this.microphone?.excludesOwner(line.index)) {
             return eligible;
@@ -1135,6 +1217,7 @@ function localVoiceFinding(options: {
     }
     if (
         choices.length === 1 &&
+        !options.eligible.onlyHeard &&
         mutedAccountsFor(options.eligible.channel, line.muted).some(
             (name) => !choices.some((other) => sameName(name, other))
         ) &&
