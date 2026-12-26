@@ -57,6 +57,12 @@ like a skipped one, because no person is its answer, and the other lines keep th
 stays what it was: it asks who speaks each part. A question about one part of a split line, or about an answer that the
 sound contradicts, asks for one person, so it refuses this answer.
 
+A question about a whole voice asks once more after this answer, with another clip (added 2026-12-26 05:53). The answer is
+about the line that was played, and it says nothing of the other lines of the voice. A voice without a name would never
+get one, because no question about it came again. The second question does not play or decide the line of several people,
+and after two answers about one voice nothing asks again. "I do not know" says nothing of the clip, so it brings no
+second one.
+
 ## "Not this person" is about the line too (added 2026-12-26 04:38)
 
 A person hears a line and says that it is somebody else, whom the meeting does not know. On a listening page this answer

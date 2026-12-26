@@ -47,6 +47,22 @@ export function assignmentCovers(assignment: Assigned, line: AddressedLine): boo
     );
 }
 
+/** The transcript lines on which a person heard several people and named none of them. */
+export function linesOfSeveral(
+    assignments: readonly SpeakerAssignment[] | undefined,
+    transcript: readonly Pick<TranscriptEntry, "speaker" | "startSec">[]
+): ReadonlySet<number> {
+    if (!assignments?.some((one) => one.several)) {
+        return new Set();
+    }
+
+    return new Set(
+        transcript.flatMap(({ speaker: label, startSec: atSec }, index) =>
+            atSec !== undefined && standingAssignment(assignments, { label, atSec, index })?.several ? [index] : []
+        )
+    );
+}
+
 /** The assignment that stands on a line: the latest act, whatever its place in the list. */
 export function standingAssignment(
     assignments: readonly SpeakerAssignment[] | undefined,

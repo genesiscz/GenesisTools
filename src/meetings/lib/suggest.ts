@@ -76,6 +76,7 @@ import {
     refreshSpeakerQuestions,
     wordQuestions,
 } from "./questions";
+import { linesOfSeveral } from "./speaker-assign";
 import {
     evidenceItems,
     inSwap,
@@ -922,6 +923,7 @@ function buildSuggestions(
             ...Object.values(record.speakers.labels),
         ].filter((name) => !speakers.isRoomDevice(name)),
         points: options.points ?? [],
+        severalLines: linesOfSeveral(record.speakers.assignments, options.meeting.transcript),
     };
     if (options.rules.some((rule) => rule !== "terms")) {
         retireGoneLines(taken, spokenTranscript);

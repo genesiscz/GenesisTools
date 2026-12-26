@@ -195,8 +195,13 @@ function soundToAsk(indices: readonly number[], context: QuestionContext): Asked
     return best && { clip: best.clip, sample: best.sample };
 }
 
+/** Whether a person heard several people on the range's line. */
+export function onLineOfSeveral({ evidence }: MeetingItem, { severalLines }: QuestionContext): boolean {
+    return typeof evidence?.transcriptLine === "number" && severalLines?.has(evidence.transcriptLine) === true;
+}
+
 /** The ranges an answer about the voice decides. A line another rule names by itself keeps its name. */
-function rangesOf(voice: string, items: readonly MeetingItem[]): RangeItem[] {
+function rangesOf(voice: string, items: readonly MeetingItem[], context: QuestionContext): RangeItem[] {
     return items.filter(
         (item): item is RangeItem =>
             item.kind === "speaker-range" &&
@@ -204,7 +209,8 @@ function rangesOf(voice: string, items: readonly MeetingItem[]): RangeItem[] {
             !item.decision &&
             item.evidence?.voiceGroup === voice &&
             item.evidence.mainVoice === undefined &&
-            voiceFindingOf(item.evidence) !== undefined
+            voiceFindingOf(item.evidence) !== undefined &&
+            !onLineOfSeveral(item, context)
     );
 }
 
@@ -219,7 +225,7 @@ function questionAbout(
     items: readonly MeetingItem[],
     context: QuestionContext
 ): NewQuestion | undefined {
-    const ranges = rangesOf(voice.voice, items);
+    const ranges = rangesOf(voice.voice, items, context);
     if (ranges.length === 0) {
         return undefined;
     }
@@ -362,7 +368,7 @@ export function settleLineQuestions(
         );
         return asked.length > 0
             ? asked.some((one) => !one.decision && one.decides.includes(range))
-            : rangesOf(voice, voiceRanges).some(({ id }) => id === range);
+            : rangesOf(voice, voiceRanges, context).some(({ id }) => id === range);
     };
     const settled = (question: QuestionItem) => {
         const written = question.rules.includes(MeetingRule.User) || question.rules.includes(MeetingRule.Agent);

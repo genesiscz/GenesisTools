@@ -81,6 +81,8 @@ export interface QuestionContext {
     points: SummaryPoint[];
     /** The voices both witnesses named: a whole voice asks at most one question, and its lines ask none. */
     voiceNames?: VoiceNames;
+    /** The lines on which a person heard several people: no answer about one voice decides them. */
+    severalLines?: ReadonlySet<number>;
 }
 
 const linesCache = new WeakMap<readonly TranscriptEntry[], TranscriptLines>();
