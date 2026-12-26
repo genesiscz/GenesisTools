@@ -53,10 +53,12 @@ struct MeetingsSpeakersPage: View {
 
     var body: some View {
         MeetingsSettingsFrame(model: model) { _ in
+            if let raw = model.settingsRaw { MeetingsConfigCard(model: model, section: MeetingsConfigCatalog.labelers(raw)) }
             RoomDeviceSettingsCard(raw: model.settingsRaw) { path, value in model.set(path, value) }
                 .nativeSettingsAnchor("roomDevices")
             MeetingsVoiceLibraryCard(config: MeetingsVoiceCompute(raw: model.settingsRaw)) { path, value in model.set(path, value) }
                 .nativeSettingsAnchor("voiceLibrary")
+            if let raw = model.settingsRaw { MeetingsConfigCard(model: model, section: MeetingsConfigCatalog.learning(raw)) }
             MeetingsVoiceNamingCard(naming: MeetingsVoiceNaming(raw: model.settingsRaw)) { path, value in model.set(path, value) }
                 .nativeSettingsAnchor("voiceNaming")
             MeetingsSpeakerEvidenceCard(evidence: MeetingsSpeakerEvidence(raw: model.settingsRaw)) { path, value in model.set(path, value) }

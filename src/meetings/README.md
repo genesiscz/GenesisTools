@@ -893,7 +893,7 @@ three displays with HazeOver running (2026-11-22, two interleaved rounds): 3.2 t
 8.9 ms with streams, 3.6 to 3.8 ms with no recording.
 
 So the native recorder reads those apps at the start (`ax-tool capture-blockers`, no grant needed) and follows
-`capture.recorders.native.neverCapture.action`:
+`capture.recorders.native.neverCapture.action` (Settings → Meetings → Recording, with the apps it may quit):
 
 - `fallback` (the default): on a display with such a window the frames come by screenshot (2 fps at most, no open
   stream), and the system sound comes through the Core Audio tap when any display has one at the start. A clean

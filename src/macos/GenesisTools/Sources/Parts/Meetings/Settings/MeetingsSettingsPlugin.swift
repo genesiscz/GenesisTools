@@ -249,6 +249,8 @@ struct MeetingsRecordingPage: View {
                                                value: Binding(get: { capture.retentionDays }, set: { model.set(["global", "capture", "retentionDays"], $0) }))
                 }
                 Divider()
+                soundRetention
+                Divider()
                 NativeSettingsPicker("Notices while a capture fails",
                                      detail: "The recording keeps trying after failed captures; a stopped recording always says so.",
                                      identifier: "meetings.capture.failureNotices",
@@ -261,8 +263,42 @@ struct MeetingsRecordingPage: View {
                                                         set: { model.set(["global", "capture", "failureNotices"], $0) }))
             }
 
+            if let raw = model.settingsRaw {
+                MeetingsConfigCard(model: model, section: MeetingsConfigCatalog.files(raw))
+                MeetingsConfigCard(model: model, section: MeetingsConfigCatalog.callWindow(raw))
+                MeetingsConfigCard(model: model, section: MeetingsConfigCatalog.neverCapture(raw))
+                if MeetingsConfigCatalog.quitsApps(raw) {
+                    NeverCaptureAppsCard(apps: MeetingsConfigCatalog.neverCaptureApps(raw)) {
+                        model.set(SidePanelCatalog.segments("\(MeetingsConfigCatalog.neverCapturePath).quitApps"), $0)
+                    }
+                }
+                MeetingsConfigCard(model: model, section: MeetingsConfigCatalog.language(raw, known: Array(settings.languages.keys)))
+            }
             OcrLanguagesCard(model: model, language: settings.global.language, languages: settings.meetingLanguage?.ocr ?? [])
                 .nativeSettingsAnchor("ocr-languages")
+        }
+    }
+
+    static let soundRetentionPath = ["global", "capture", "audioRetentionDays"]
+
+    /// The recorded sound is kept for ever until a number of days is set; the key has no default.
+    @ViewBuilder
+    private var soundRetention: some View {
+        let days = model.settingsRaw.flatMap { MeetingsConfigCatalog.number($0, Self.soundRetentionPath.joined(separator: ".")) }
+        NativeSettingsPicker("Keep the recorded sound",
+                             detail: "The clips of questions and voice samples are cut from it. Without it nobody can listen to the meeting again.",
+                             identifier: "meetings.capture.soundRetention",
+                             options: [NativeSettingsOption("ever", "For ever"), NativeSettingsOption("days", "For some days")],
+                             selection: Binding(get: { days == nil ? "ever" : "days" }, set: { choice in
+                                 if choice == "ever" { model.unset(Self.soundRetentionPath) }
+                                 else if days == nil { model.set(Self.soundRetentionPath, 365) }
+                             }))
+        if let days {
+            NativeSettingsRow("Keep the sound for", detail: "The sound is deleted this many days after the meeting.") {
+                NativeSettingsNumberPicker("Keep the sound for", range: 1..<36_501, identifier: "meetings.capture.soundRetentionDays",
+                                           suffix: .counted("day"),
+                                           value: Binding(get: { Int(min(36_500, max(1, days))) }, set: { model.set(Self.soundRetentionPath, $0) }))
+            }
         }
     }
 
@@ -284,12 +320,29 @@ struct MeetingsRecordingPage: View {
                                            set: { model.set(["sources", source, "autoRecord", "notify"], $0) }))
             .disabled(!on)
         Divider()
+        let reminder = ["sources", source, "autoRecord", "pauseReminderSec"]
+        NativeSettingsRow("Remind about a paused recording after",
+                          detail: "While the call goes on and the screen is not recorded. 0 never reminds."
+                              + (on && auto?.notify == false ? " Off while it does not notify." : "")) {
+            NativeSettingsNumberPicker("Remind about a paused recording after", range: 0..<3601,
+                                       identifier: "\(identifier).pauseReminder", suffix: .text("s"),
+                                       value: Binding(get: { Self.pauseReminder(model.settingsRaw?.at(reminder)) },
+                                                      set: { model.set(reminder, $0) }))
+        }
+        .disabled(!on || auto?.notify == false)
+        Divider()
         NativeSettingsToggle("Show missing permissions in the widget",
                              detail: "Checks at watcher startup and every hour while autostart is on.",
                              identifier: "\(identifier).permissionCard",
                              isOn: Binding(get: { auto?.permissionCard ?? true },
                                            set: { model.set(["sources", source, "autoRecord", "permissionCard"], $0) }))
             .disabled(!on)
+    }
+
+    /// `pauseReminderSec` has no default in the config; the watcher then waits `PAUSE_REMINDER_SEC` (watch-auto.ts).
+    static func pauseReminder(_ saved: JSONValue?) -> Int {
+        guard case .number(let seconds)? = saved else { return 120 }
+        return Int(min(3600, max(0, seconds)))
     }
 
     private func costLine(_ state: Loadable<CaptureCost>) -> String {
@@ -452,15 +505,16 @@ struct MeetingsWindowPage: View {
         if let raw = model.settingsRaw {
             MeetingsCatalogCard(section: SidePanelCatalog.engineSection(listen: raw.at(SidePanelCatalog.segments(SidePanelCatalog.listenPath)),
                                                                         presets: tonePresets),
-                                change: changeEngine, reset: resetEngine, playTone: { model.previewTone($0) })
+                                change: model.change, reset: model.reset, playTone: { model.previewTone($0) })
                 .nativeSettingsAnchor(MeetingsSettingsPages.anchor(forSection: "engine"))
                 .task {
                     let presets = await TonePresetList.load(service: model.service)
                     if presets != .loading { tonePresets = presets }
                 }
             MeetingsCatalogCard(section: SidePanelCatalog.windowPlaySection(raw.at(SidePanelCatalog.segments(SidePanelCatalog.windowPlayPath))),
-                                change: changeEngine, reset: resetEngine)
+                                change: model.change, reset: model.reset)
                 .nativeSettingsAnchor(MeetingsSettingsPages.anchor(forSection: "links"))
+            MeetingsConfigCard(model: model, section: MeetingsConfigCatalog.listening(raw))
         } else if let failure = model.settings.failure {
             failure.inline("The clip and tone settings did not load") { model.loadSettings() }
         } else {
@@ -482,21 +536,6 @@ struct MeetingsWindowPage: View {
     private func resetWindow(_ section: SidePanelSection) {
         for key in section.windowKeys { defaults.removeObject(forKey: key) }
         revision += 1
-    }
-
-    private func changeEngine(_ row: SidePanelRow, _ value: SidePanelValue) {
-        guard case .engine(let path) = row.store else { return }
-        SidePanelCatalog.applyEngine(value, for: row) { json in
-            if let json {
-                model.set(SidePanelCatalog.segments(path), json.foundation)
-            } else {
-                model.unset(SidePanelCatalog.segments(path))
-            }
-        }
-    }
-
-    private func resetEngine(_ section: SidePanelSection) {
-        for path in section.enginePaths { model.unset(SidePanelCatalog.segments(path)) }
     }
 
     private func binding(_ state: Binding<String>, key: String) -> Binding<String> {
@@ -546,6 +585,12 @@ struct MeetingsCatalogCard: View {
     private func rowControl(_ row: SidePanelRow, detail: String) -> some View {
         if let slider = row.slider, case .number(let saved) = row.value {
             MeetingsCatalogSlider(row: row, detail: detail, saved: saved, slider: slider) { change(row, .number($0)) }
+        } else if let counter = row.counter, case .number(let saved) = row.value {
+            NativeSettingsRow(row.title, detail: detail) {
+                NativeSettingsNumberPicker(row.title, range: counter.range.lowerBound..<(counter.range.upperBound + 1),
+                                           identifier: row.id, suffix: counter.suffix,
+                                           value: Binding(get: { Int(saved) }, set: { change(row, .number(Double($0))) }))
+            }
         } else if case .flag(let on) = row.value {
             NativeSettingsToggle(row.title, detail: detail, identifier: row.id,
                                  isOn: Binding(get: { on }, set: { change(row, .flag($0)) }))

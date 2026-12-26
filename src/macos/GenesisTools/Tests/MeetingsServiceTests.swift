@@ -2328,4 +2328,30 @@ extension MeetingsServiceTests {
         XCTAssertEqual(action.stretches, [stretch])
         XCTAssertNil(window.people.pendingAssign, "the sheet closes")
     }
+
+    /// A page's rows write through `config.set` on their own path, and a row whose key has no default takes it out.
+    func testTheSettingsRowsWriteAndResetTheirOwnPaths() async throws {
+        try writeServiceEntry()
+        fake.answers["config.read"] = ["result": ["path": "/fixture/config.json", "value": ["global": [:] as [String: Any]]] as [String: Any]]
+        for method in ["config.set", "config.unset"] { fake.answers[method] = ["result": ["path": ["p"], "value": 1] as [String: Any]] }
+        let service = makeService()
+        defer { service.disconnect() }
+        let model = settingsWithDeniedCommands(service)
+        let raw = JSONValue.object([:])
+        let files = MeetingsConfigCatalog.files(raw)
+        model.change(try files.rows.required(1), .number(60))
+        model.change(try files.rows.required(0), .text("mic"))
+        let whole = try XCTUnwrap(MeetingsConfigCatalog.learning(raw.setting(["meetings", "voices", "wholeVoices"], to: .string("off"))).rows.last)
+        model.change(whole, .text(""))
+        func sent(_ method: String) -> [String: Any] {
+            let params = fake.received.filter { $0["method"] as? String == method }.compactMap { $0["params"] as? [String: Any] }
+            return Dictionary(params.compactMap { one in (one["path"] as? String).map { ($0, one["value"] ?? "") } }) { $1 }
+        }
+        _ = try await WindowWriteControls.until("three writes") { sent("config.set").count == 2 && sent("config.unset").count == 1 ? true : nil }
+        func key(_ path: String) -> String { MeetingsCLI.jsonArgument(path.split(separator: ".").map(String.init)) }
+        XCTAssertEqual(sent("config.set")[key("global.capture.pieceSec")] as? Int, 60)
+        XCTAssertEqual(sent("config.set")[key("global.capture.recorders.native.audio.sources")] as? [String], ["mic"],
+                       "a list, not the menu's word")
+        XCTAssertEqual(Array(sent("config.unset").keys), [key("meetings.voices.wholeVoices")])
+    }
 }

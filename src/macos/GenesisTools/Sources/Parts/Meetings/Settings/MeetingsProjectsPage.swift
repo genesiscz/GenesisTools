@@ -102,6 +102,12 @@ struct MeetingsProjectsPage: View {
                                      ],
                                      selection: Binding(get: { settings.global.export?.ifEdited ?? MeetingsSettings.Global.Export.defaultIfEdited },
                                                         set: { model.set(["global", "export", "ifEdited"], $0) }))
+                Divider()
+                let marks = ["global", "export", "markUnconfirmed"]
+                NativeSettingsToggle("Mark names that nobody confirmed",
+                                     detail: "A transcript shows ° after such a name and explains the mark once.",
+                                     identifier: "meetings.export.markUnconfirmed",
+                                     isOn: Binding(get: { model.settingsRaw?.at(marks) != .bool(false) }, set: { model.set(marks, $0) }))
             }
             .nativeSettingsAnchor("exports")
 
@@ -733,6 +739,7 @@ struct MeetingsDictionaryPage: View {
 
             FillersCard(model: model, language: settings.global.language, fillers: settings.meetingLanguage?.fillers)
                 .nativeSettingsAnchor("fillers")
+            if let raw = model.settingsRaw { MeetingsConfigCard(model: model, section: MeetingsConfigCatalog.wordSuggestions(raw)) }
 
             NativeSettingsCard(editing == nil ? "Add an entry" : "Edit \(editing?.value ?? "")") {
                 NativeSettingsSegmented("Type", identifier: "meetings.dictionary.type", options: [
