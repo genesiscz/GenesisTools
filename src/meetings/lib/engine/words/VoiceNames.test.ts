@@ -8,6 +8,7 @@ import {
     MeetingStore,
     meetingItemSchema,
     meetingRecordSchema,
+    microphoneOwner,
 } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
@@ -1467,11 +1468,25 @@ describe("suggestions from whole voices", () => {
 
     test("the sentences speak to the person who reads them", () => {
         const alone = (person: string) =>
-            factSentences([{ witness: "alone", person, says: "is", seconds: 720 }], OWNER);
+            factSentences([{ witness: "alone", person, says: "is", seconds: 720 }], { self: OWNER });
         expect(alone(OWNER)).toEqual(["This is the only voice at your microphone for 12 minutes."]);
         expect(alone(ALICE)).toEqual([
             `This is the only voice at your microphone for 12 minutes, and only ${ALICE} sat there.`,
         ]);
+        // Somebody else recorded an imported meeting: the reader was not at that microphone.
+        const facts = [
+            { witness: "alone" as const, person: ALICE, says: "is" as const },
+            { witness: "owner-label" as const, person: ALICE, says: "is" as const },
+        ];
+        const of = (recordedBy: { owner: false; person?: string }) =>
+            factSentences(facts, {
+                self: ALICE,
+                owner: microphoneOwner({ recordedBy: { ...recordedBy, from: "wisprflow" } }),
+            }).join(" ");
+        expect(of({ owner: false, person: ALICE })).toBe(
+            `This is the only voice at ${ALICE}'s microphone. The transcript gives ${ALICE}'s name to this voice, and to no other voice at ${ALICE}'s microphone.`
+        );
+        expect(of({ owner: false })).not.toMatch(/\byour?\b/);
     });
 
     test("the questions about whole voices stay inside the meeting's budget, and the rest comes in a later run", async () => {

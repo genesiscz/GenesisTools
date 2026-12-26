@@ -6,6 +6,7 @@ import {
     type MeetingItem,
     type MeetingRecord,
     meetingItemSchema,
+    microphoneOwner,
     nextId,
     VOICE_JOIN,
 } from "@genesiscz/utils/meetings/record";
@@ -295,8 +296,6 @@ function targetHeardLines(
     }
 }
 
-const SIDE_HINT = { mic: ", on your microphone", call: ", from the call", mixed: "" } as const;
-
 /**
  * "Several voices": the question is cut into one question per line inside it, and a long line also where the voice
  * moves between the microphone and the call (`micShare`). Each part shows its words and plays only its own audio.
@@ -326,6 +325,7 @@ export function splitQuestion(
         return [];
     }
 
+    const sideHint = { mic: `, on ${microphoneOwner(record).whose} microphone`, call: ", from the call", mixed: "" };
     const addressed = linesOf(options.transcript);
     const lastTimed = options.transcript.findLastIndex((entry) => entry.startSec !== undefined);
     const ranges = record.items.filter(
@@ -419,7 +419,7 @@ export function splitQuestion(
             status: "suggested",
             fromSec: run.fromSec,
             toSec: run.toSec,
-            question: `Who says "${words.length > 120 ? `${words.slice(0, 120)}…` : words}" (${formatClock(run.fromSec)} to ${formatClock(run.toSec)}${SIDE_HINT[run.side]})?`,
+            question: `Who says "${words.length > 120 ? `${words.slice(0, 120)}…` : words}" (${formatClock(run.fromSec)} to ${formatClock(run.toSec)}${sideHint[run.side]})?`,
             evidence: {
                 ...part.evidence,
                 rank: questionRank(part),

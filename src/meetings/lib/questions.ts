@@ -1,6 +1,11 @@
 import { sha256Json } from "@genesiscz/utils/hash";
 import { fusedConfidence, namedByVoice } from "@genesiscz/utils/meetings/range-strength";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import {
+    type MeetingItem,
+    type MeetingRecord,
+    type MicrophoneOwner,
+    microphoneOwner,
+} from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { presentAt } from "@genesiscz/utils/transcribe/evidence";
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
@@ -75,6 +80,8 @@ export interface QuestionContext {
     candidates?: readonly string[];
     /** Who was in the call, the user under their own name (`CallTimeline.named`, as `OpenedMeeting.presence` gives it). */
     presence?: Presence[];
+    /** How a question names the person at the microphone; the user when absent. */
+    owner?: MicrophoneOwner;
     /** The source's transcript, on the source's own labels. */
     transcript: TranscriptEntry[];
     /** The summary's action items and decisions. */
@@ -625,6 +632,7 @@ export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionC
         const people = speakerChoices(context.candidates ?? [], undefined, [], context.speakers);
         const isOwner = (name: string) => context.speakers?.isOwner(name) ?? false;
         const { length } = voice.lines;
+        const { who, whose } = context.owner ?? microphoneOwner();
         return {
             kind: "question",
             status: "suggested",
@@ -635,10 +643,10 @@ export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionC
                 ...ranges.map(({ evidence, toSec }) => (typeof evidence?.endSec === "number" ? evidence.endSec : toSec))
             ),
             question: voice.maybeOwner
-                ? `This voice at your microphone does not sound like you, on ${length} lines. Is it you, or who is it?`
+                ? `This voice at ${whose} microphone does not sound like ${who}, on ${length} lines. Is it ${who}, or who is it?`
                 : voice.ownerKnown
-                  ? `Another person speaks at your microphone, on ${length} lines. Who is it?`
-                  : `Several people speak at your microphone. Who is this one, on ${length} lines?`,
+                  ? `Another person speaks at ${whose} microphone, on ${length} lines. Who is it?`
+                  : `Several people speak at ${whose} microphone. Who is this one, on ${length} lines?`,
             // The owner stays a choice: the grouping can hear one person as two voices.
             choices: [...people.filter((name) => !isOwner(name)), ...people.filter(isOwner)],
             decides: ranges.map((range) => range.id),

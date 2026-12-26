@@ -1,4 +1,5 @@
 import { formatCount } from "@genesiscz/utils/format";
+import { type MicrophoneOwner, microphoneOwner } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { FACT_BASES } from "../identity/GroupNaming";
 import type { WitnessId } from "../identity/witnesses/registry";
@@ -10,16 +11,19 @@ interface Told {
     readonly self: boolean;
     /** ` for 12 minutes`, or nothing when the fact has no length. */
     readonly long: string;
+    readonly owner: MicrophoneOwner;
 }
 
 const FACT_WORDS: Record<WitnessId, (fact: Told) => string> = {
     "one-speaker": ({ person, long }) =>
         `The call marked ${person}${long} while this voice spoke, and nearly nobody else.`,
     "mostly-one-speaker": ({ person, long }) => `The call mostly marked ${person}${long} while this voice spoke.`,
-    alone: ({ person, self, long }) =>
-        `This is the only voice at your microphone${long}${self ? "" : `, and only ${person} sat there`}.`,
-    "call-of-two": ({ person }) => `Only you and ${person} were in the call, and this is the only voice of the call.`,
-    "owner-label": () => "The transcript gives your name to this voice, and to no other voice at your microphone.",
+    alone: ({ person, self, long, owner }) =>
+        `This is the only voice at ${owner.whose} microphone${long}${self ? "" : `, and only ${person} sat there`}.`,
+    "call-of-two": ({ person, owner }) =>
+        `Only ${owner.who} and ${person} were in the call, and this is the only voice of the call.`,
+    "owner-label": ({ owner: { whose } }) =>
+        `The transcript gives ${whose} name to this voice, and to no other voice at ${whose} microphone.`,
     transcript: ({ person }) => `The transcript calls this voice ${person}.`,
     muted: ({ person, long }) => `${person} was muted${long} while this voice spoke.`,
     "not-here": ({ person, long }) => `${person} was not in the call${long} while this voice spoke.`,
@@ -34,13 +38,20 @@ function longText(seconds: number | undefined): string {
     return ` for ${seconds < 90 ? formatCount(Math.round(seconds), "second") : formatCount(Math.round(seconds / 60), "minute")}`;
 }
 
-/** What each fact of the meeting says of a voice, one sentence for each. `self` is the person who reads them. */
-export function factSentences(facts: readonly VoiceFact[], self?: string): string[] {
+/**
+ * What each fact of the meeting says of a voice, one sentence for each. `self` is the person at the microphone, and
+ * `owner` how the sentences name that person: "you" unless somebody else recorded the meeting.
+ */
+export function factSentences(
+    facts: readonly VoiceFact[],
+    { self, owner = microphoneOwner() }: { self?: string; owner?: MicrophoneOwner } = {}
+): string[] {
     return facts.map(({ witness, person, seconds }) =>
         FACT_WORDS[witness]({
             person,
             self: self !== undefined && sameName(person, self),
             long: longText(seconds),
+            owner,
         })
     );
 }

@@ -4,7 +4,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatCount } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type Block, json2md } from "@genesiscz/utils/json2md";
-import { type MeetingRecord, selfMark } from "@genesiscz/utils/meetings/record";
+import { type MeetingRecord, microphoneOwner, selfMark } from "@genesiscz/utils/meetings/record";
 import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
 import { truncateDisplay } from "@genesiscz/utils/table";
 import { formatClock, localTime } from "@genesiscz/utils/transcribe/render";
@@ -109,7 +109,10 @@ export function showText(record: MeetingRecord, { lostSound = {}, olderExports =
         blocks.push(
             { h2: "Voices that a fact of the meeting names" },
             {
-                ul: voices.map((voice) => `${called(voice)}: ${factSentences(voice.facts ?? []).join(" ")}`),
+                ul: voices.map(
+                    (voice) =>
+                        `${called(voice)}: ${factSentences(voice.facts ?? [], { owner: microphoneOwner(record) }).join(" ")}`
+                ),
             }
         );
     }

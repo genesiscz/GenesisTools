@@ -3912,6 +3912,9 @@ describe("several voices", () => {
         expect(parts[1]!.question).toContain(
             '"dvanáct třináct čtrnáct patnáct šestnáct" (00:11 to 00:16, on your microphone)'
         );
+        const imported = { ...question(0, 16), recordedBy: { owner: false as const, from: "wisprflow" } };
+        const theirs = splitQuestion(imported, "i1", { transcript: [line("Alice Example", 0, words)], now, micShare });
+        expect(theirs[1]!.question).toContain("on the recorder's microphone");
         expect(split.items[0]).toMatchObject({ status: "rejected" });
     });
 

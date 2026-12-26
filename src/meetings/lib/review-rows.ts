@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { logger } from "@genesiscz/utils/logger";
 import { onePerPerson } from "@genesiscz/utils/meetings/meeting-names";
 import { type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MeetingRecord, microphoneOwner } from "@genesiscz/utils/meetings/record";
 import { MeetingRule, meetingRuleNames } from "@genesiscz/utils/meetings/rules";
 import { predictionScope, readVoiceLibrary, type VoiceScope, voicesIn } from "@genesiscz/utils/meetings/voice-library";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
@@ -681,7 +681,10 @@ function partsOf(
     const facts = (finding?.facts ?? []).map((fact) => ({ ...fact, person: name(fact.person) }));
 
     if (facts.length > 0) {
-        parts.push({ kind: "reason", pieces: [{ text: factSentences(facts).join(" ") }] });
+        parts.push({
+            kind: "reason",
+            pieces: [{ text: factSentences(facts, { owner: microphoneOwner(record) }).join(" ") }],
+        });
     }
 
     const elsewhere =
