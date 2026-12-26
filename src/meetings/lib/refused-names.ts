@@ -30,9 +30,13 @@ function refusedByPerson(item: MeetingItem): item is Extract<MeetingItem, { kind
 /**
  * Whom a person took off which lines. A refused range names nobody any more, but another range over the same line, the
  * source's own label or the next run can still give that name. So the refusal is about the line, for every reader.
- * "None of these" also takes off everybody whom the question offered.
+ * "None of these" also takes off everybody whom the question offered. With `nameOf` each name is there twice, as stored
+ * and as the meeting shows it after a rename or a merge.
  */
-export function refusedNames(record: Pick<MeetingRecord, "items">): RefusedNames[] {
+export function refusedNames(
+    record: Pick<MeetingRecord, "items">,
+    nameOf: (name: string) => string = (name) => name
+): RefusedNames[] {
     const offered = new Map(
         record.items.flatMap((item) => (item.kind === "question" ? [[item.id, item.choices] as const] : []))
     );
@@ -42,9 +46,8 @@ export function refusedNames(record: Pick<MeetingRecord, "items">): RefusedNames
         }
 
         const question = item.decision?.entry?.action === "answer" ? item.decision.entry.question : undefined;
-        const people = [
-            ...new Set([...(item.speaker ? [item.speaker] : []), ...((question && offered.get(question)) || [])]),
-        ];
+        const names = [...(item.speaker ? [item.speaker] : []), ...((question && offered.get(question)) || [])];
+        const people = [...new Set(names.flatMap((name) => [name, nameOf(name)]))];
         const line = item.fromSec === item.toSec ? item.evidence?.transcriptLine : undefined;
         return people.length > 0
             ? [

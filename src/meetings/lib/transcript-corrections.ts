@@ -46,7 +46,7 @@ import { relatedReadings } from "./engine/review/RecurringReview";
 import { repeatedLabelScores } from "./engine/review/RepeatedLabelReview";
 import { voiceFindingOf } from "./engine/words/finding";
 import { openQuestions } from "./questions";
-import { type RefusedNames, refusedNames, refusedOnLine } from "./refused-names";
+import { refusedNames, refusedOnLine } from "./refused-names";
 import { standingAssignment } from "./speaker-assign";
 import { needsSpeakerReview } from "./speaker-scores";
 import { diagnoseTermAddress } from "./term-address";
@@ -381,7 +381,7 @@ export function correctionsOf(
               ]
             : []
     );
-    const refused = shownRefusals(record, name);
+    const refused = refusedNames(record, name);
     const assignmentRanges = assignments.map((assignment) => ({
         label: assignment.label,
         fromSec: assignment.fromSec - LINE_AT_TOLERANCE_SEC,
@@ -498,14 +498,6 @@ export function correctionsOf(
     };
 }
 
-/** The refused names of a record, each also as the meeting shows it now (a rename, a merge). */
-function shownRefusals(record: MeetingRecord, name: (name: string) => string): RefusedNames[] {
-    return refusedNames(record).map((one) => ({
-        ...one,
-        people: [...new Set(one.people.flatMap((person) => [person, name(person)]))],
-    }));
-}
-
 /** What the transcript of a meeting is after its corrections, and what became of each item it applied. */
 export interface CorrectedTranscript extends Omit<CorrectionsApplied, "named" | "guessed" | "sources"> {
     /** The people the lines are attributed to after the corrections, with their line counts, most lines first. */
@@ -609,7 +601,7 @@ export function correctTranscript(options: {
     const guessedAs = new Map<TranscriptEntry, string>();
     // Who stands behind the name of each line a decision or a rename gave; the others show the source's own label.
     const namedBy = new Map<TranscriptEntry, NameAuthority>();
-    const refused = shownRefusals(record, nameOf);
+    const refused = refusedNames(record, nameOf);
     const repeated = options.withSuggested ? repeatedLabelScores(record, transcript) : undefined;
     const applied = {
         ...corrected,

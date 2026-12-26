@@ -829,6 +829,7 @@ function buildSuggestions(
                 applyAbove: options.applyAbove,
                 fusion: options.fusion,
                 samePerson: options.samePerson,
+                nameOf: (name) => speakers.personName(name),
                 sourceDoubts:
                     options.voiceNames &&
                     sourceDoubts({

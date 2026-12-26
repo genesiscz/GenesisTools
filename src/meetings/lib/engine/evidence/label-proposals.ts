@@ -270,6 +270,8 @@ export function labeledItems(options: {
     sourceDoubts?: ReadonlyMap<number, SourceDoubt>;
     /** The people directory: two names that it gives one person are no contradiction. */
     samePerson?: SamePerson;
+    /** A person's name as the meeting shows it, as the labels carry it (`inOneSpelling`). */
+    nameOf?: (name: string) => string;
 }): NewItem[] {
     const fuses = (options.fusion?.mode ?? DEFAULT_SPEAKER_FUSION) === "independent";
     const voiceMargin = options.fusion?.voiceMargin ?? DEFAULT_FUSION_VOICE_MARGIN;
@@ -279,7 +281,7 @@ export function labeledItems(options: {
     const refusedOn = new Map(
         options.labels.flatMap(({ index, refused }) => (refused ? [[index, refused] as const] : []))
     );
-    const refusedLines = refusedNames(record);
+    const refusedLines = refusedNames(record, options.nameOf);
     const refusedAt = (index: number, name: string) => {
         const line = meeting.transcript[index];
         return (

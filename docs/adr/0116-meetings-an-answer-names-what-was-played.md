@@ -78,3 +78,42 @@ can use 124.
 - **Play the whole stretch.** Some stretches last many minutes, and a person stops to listen.
 - **Copy the name with a lower percentage to the look-alikes.** The label and the two names say nothing about the voice.
 - **A second question for the other lines.** The engine guesses them again, and a guess with a percentage is good enough.
+
+## The next run keeps what the answer said of the voice (added 2026-12-26 05:35)
+
+Decision 3 lent the answered name to the rest of the voice, and the next run took it back. In a meeting without a
+project the answered lines never reached the step that names voices. In every meeting the call, the saved voices and the
+facts named the voice again without a look at the answer. So a voice of 148 lines showed the refused name at 92 % again,
+with no question open. "None of these" refused the played lines, and the rest kept the refused name at 95 %. An answer
+that agreed with the engine lowered the lines from about 95 % to 67 % until the next run.
+
+1. **An answer about a whole voice stands before every other name of the voice** (`AnsweredVoices.ts`), when the played
+   line sounds like the voice: its nearness is 0.4 or more, the limit of
+   [0129](0129-meetings-a-line-is-judged-by-its-own-sound.md). The other lines keep a guess of 67 % at most, as in
+   decision 3. No line that nobody heard is confirmed.
+2. **The names that the question proposed are off the voice**, whatever finds them again. "None of these" also takes off
+   everybody whom the question offered. This changes decision 5: the played lines are refused, and the others lose the
+   guess and show a number. It is a guess that goes, so a line that somebody confirmed keeps its name.
+3. **When the played line does not sound like the voice, the answer names that line alone.** The voice then shows no name
+   at more than 60 %, and one more question plays another clip and says why. After the second answer nothing asks again.
+4. **An answer that agrees never lowers a line.** The higher of the two percentages stays.
+5. A line that somebody named without a question about the voice counts as before, below the names that rest on the
+   meeting's own answers.
+
+The nearness tells the voice of a line well enough: of the judged lines whose voice has other judged lines, 177 of 194
+with a nearness of 0.4 or more are the person of the voice, 2 are somebody else and 15 hold several people. Under 0.4 it
+is 6 of 12.
+
+**Measured** on blind copies of eight meetings, from the same start for the old and the new code. A voice's own question
+was answered 18 times with what somebody heard on one judged line, and the engine ran. The other judged lines count.
+
+- 16 answers agreed with the engine. The other lines were right 492, wrong 27 and without a name 20 before the answer, and
+  496, 28 and 15 after the run, with both codes. Plain names or 80 % and more that are right: 378 with the old code after
+  the run, 383 with the new one. Right after the answer 1,522 lines of the answered voices fell with the old code, and
+  none does now.
+- 2 answers spoke against the engine. The old code changed nothing on the other lines. The new one gives them the
+  answered name, and each time one judged line of the voice that was right is wrong now, as a guess of 67 % or less (71
+  right and 5 wrong before, 69 and 7 after). Two answers say little about how often a person who contradicts the engine
+  heard a line of somebody else in that voice.
+- Three voices of 148, 364 and 53 lines whose question was answered against the engine: the refused name is on no line of
+  the voice after the run. Before, it was back at up to 97 %.
