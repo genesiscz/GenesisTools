@@ -49,6 +49,14 @@ not change. Later she splits it: the first half is Bob, the second is Cyril, and
 - `scripts/benchmarks/meetings/diar/apply-voices.ts` says it for each line that was heard as `several` on a listening
   page, with or without a saved sample.
 
+## The answer "several people" to an open question (added 2026-12-26 04:46)
+
+Somebody who types "several people" into a question about a voice says the same of the lines that its clip played, so
+the answer makes the same statement on them. It was kept as a comment, and the question stayed open. The question closes
+like a skipped one, because no person is its answer, and the other lines keep their guess. The button "Several voices"
+stays what it was: it asks who speaks each part. A question about one part of a split line, or about an answer that the
+sound contradicts, asks for one person, so it refuses this answer.
+
 ## "Not this person" is about the line too (added 2026-12-26 04:38)
 
 A person hears a line and says that it is somebody else, whom the meeting does not know. On a listening page this answer

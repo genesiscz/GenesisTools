@@ -1871,10 +1871,13 @@ describe("one speaker per line in every view", () => {
             })
         ).toThrow("needs 2 people in order");
 
-        // Without the names of the meeting the current name is not a choice: the words stay a comment, as before.
+        // Without the names of the meeting the full names are two new people. Anything less stays a comment.
         const plain = fresh();
         answerQuestion(plain, "i2", { answer: "Ann Lee, then Jiri Roe", transcript: source, now: at });
-        expect(plain.items[0]?.status).toBe("suggested");
+        expect(plain.items[0]).toMatchObject({ status: "confirmed", voices: ["Ann Lee", "Jiri Roe"] });
+        const less = fresh();
+        answerQuestion(less, "i2", { answer: "Ann, then Jiri", transcript: source, now: at });
+        expect(less.items[0]?.status).toBe("suggested");
     });
 
     test("a line cut at its voice turns settles an agent's several-voices question, shows each piece as a guess, and gives it back when the cut goes", () => {

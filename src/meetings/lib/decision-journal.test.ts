@@ -77,7 +77,7 @@ import {
 import type { HeardLine } from "./engine/learning/heard-voice";
 import { CONTRADICTED_ANSWER } from "./engine/review/contradiction";
 import { VoiceRounds } from "./engine-jobs/voice-round";
-import { decidedLines, parsePersonAnswer, personKey, personPresent } from "./listen-answers";
+import { decidedLines, parsePersonAnswer, personKey, personPresent, statedAnswer } from "./listen-answers";
 import { KnownSpeakerAnswers } from "./listen-known";
 import {
     addQualityQuestions,
@@ -7419,6 +7419,42 @@ test("a name in prose that does not identify the speaker stays a comment", () =>
     expect(parsePersonAnswer({ text: "me and Bob Example", people }).kind).toBe("comment");
 });
 
+test("a typed answer that names a stranger, several people or nobody is told apart from prose", () => {
+    const known = (name: string) => ["Alice Example", "Bob Example"].find((one) => personKey(one) === personKey(name));
+    const said = (text: string) => statedAnswer(text, known);
+
+    for (const name of ["Zita Exámplová", "J. R. Example", "Ludwig van Example", "Anne-Marie O’Example"]) {
+        expect(said(name)).toEqual({ kind: "people", people: [name] });
+    }
+    expect(said("example alice, then Zita Example")).toEqual({
+        kind: "people",
+        people: ["Alice Example", "Zita Example"],
+    });
+
+    for (const text of ["several people", "Several voices.", "there are more than one person", "více lidí"]) {
+        expect(said(text)).toEqual({ kind: "several" });
+    }
+
+    for (const text of ["I cannot tell", "can't tell", "cannot-tell", "I don't know!", "nevím"]) {
+        expect(said(text)).toEqual({ kind: "cannot-tell" });
+    }
+
+    for (const text of [
+        "Music",
+        "Not Zita Example",
+        "Maybe Zita Example",
+        "Somebody Else",
+        "Zita Example or Bob Example",
+        "Zita Example, but quiet",
+        "I cannot tell whether this is Zita Example",
+        "several people laugh here",
+        "zita example",
+        "It sounds like Zita Example here",
+    ]) {
+        expect(said(text)).toBeUndefined();
+    }
+});
+
 test("the threshold probe never counts a range an open speaker question decides as applied", () => {
     const record = meetingRecord("probe-owned", {
         items: [
@@ -7963,6 +7999,53 @@ describe("an answer names the lines that its clip plays", () => {
             [0, 70, "confirmed", "Alice Example"],
             [80, 80, "confirmed", "Alice Example"],
         ]);
+    });
+
+    test("a stranger's full name, several people and I cannot tell each do what they say, and Undo asks again", async () => {
+        const question = (fx: Awaited<ReturnType<typeof long>>) => fx.read().items.find((item) => item.id === "i3");
+        const shown = (fx: Awaited<ReturnType<typeof long>>) =>
+            correctTranscript({
+                record: fx.read(),
+                transcript: voice,
+                config: meetingsConfigSchema.parse({}),
+                format: "json",
+                withSuggested: true,
+            }).entries.map((entry) => (entry.several ? "several" : (entry.suggestedSpeaker ?? entry.speaker)));
+        const bob = "Bob Example";
+
+        const stranger = await long();
+        await stranger.answer("Zita Example");
+        expect(question(stranger)).toMatchObject({ status: "confirmed", answer: "Zita Example" });
+        expect(shown(stranger).slice(1, 6)).toEqual([bob, "Zita Example", "Zita Example", "Zita Example", bob]);
+
+        const several = await long();
+        const before = several.read();
+        const { entry } = await several.answer("several people");
+        expect(question(several)).toMatchObject({ status: "rejected" });
+        expect(shown(several)).toEqual([bob, bob, "several", "several", "several", bob, bob, bob, bob]);
+        await several.journal().revert({ meeting: several.fx.meeting.id, actor: person, token: entry!.token });
+        expect(several.read().items).toEqual(before.items);
+        expect(several.read().speakers.assignments).toBeUndefined();
+
+        const unsure = await long();
+        const skipped = await unsure.answer("I cannot tell");
+        expect(skipped.entry?.changes.map((change) => change.id)).toEqual(["i3"]);
+        expect(question(unsure)).toMatchObject({ status: "rejected" });
+        expect(unsure.fx.events().at(-1)).toMatchObject({ event: "skipped", item: "i3" });
+
+        // Without lines of its own the question is about the ones that its clip plays.
+        const free = await long({ decides: [], fromSec: 20, toSec: 40 });
+        await free.answer("several people");
+        expect(shown(free).map((name) => name === "several")).toEqual(voice.map((_, index) => [2, 3].includes(index)));
+
+        // One voice of a line that was cut into its parts cannot be several people.
+        const part = await long({ evidence: { lineTurn: { transcriptLine: 2, fromWord: 4, splitFrom: "i9" } } });
+        expect((await part.answer("several people")).skipped[0]?.reason).toContain("asks about one voice");
+
+        // Prose stays a comment, and the question stays open.
+        const prose = await long();
+        await prose.answer("not Zita Example, it is a recording");
+        expect(question(prose)).toMatchObject({ status: "suggested", comment: "not Zita Example, it is a recording" });
     });
 
     test("a clip outside the decided lines decides nothing", async () => {

@@ -552,8 +552,9 @@ From the command line: `tools meetings listen <meeting> --item Q8 --answer "<A>,
 `<n>` is the word of the line (the first is 1) that starts the second voice; without it the split falls on a sentence
 end. Name each person by the current name (after a rename or a people merge) or by the stored one: the current name is
 what the record keeps and every view shows.
-Unmatched prose remains a comment. The people picker matches accents and name order. Playback pauses while typing;
-space pauses and resumes with choices focused. The progress bar marks the asked span and tone.
+The full name of somebody new names that person, "several people" says so on the played lines, and "I cannot tell" skips
+the question. Any other unmatched prose remains a comment. The people picker matches accents and name order. Playback
+pauses while typing; space pauses and resumes with choices focused. The progress bar marks the asked span and tone.
 
 `listen <meeting> --enrol-voices` explicitly uses an already installed model, calibrated channels and canonical remote
 seats. Enrolment uses isolated-call solo windows or confirmed lines and excludes each scored line's own window.
