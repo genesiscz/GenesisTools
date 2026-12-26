@@ -9601,6 +9601,25 @@ test("local speech history is read-only and excludes muted, failed and file-only
     expect(statSync(file).mtimeMs).toBe(mtime);
 });
 
+test("speech history is read where the process may not write beside its WAL database", () => {
+    const folder = mkdtempSync(join(tmpdir(), "gt-speech-readonly-"));
+    const file = join(folder, "calls.db");
+    const start = "2026-11-02T10:00:00.000Z";
+    const db = new Database(file);
+    db.exec("PRAGMA journal_mode = WAL; CREATE TABLE calls (ts INTEGER, text TEXT, status TEXT)");
+    db.run("INSERT INTO calls VALUES (?, 'spoken', 'spoken')", [Date.parse(start)]);
+    db.close();
+    expect(readdirSync(folder)).toEqual(["calls.db"]);
+    chmodSync(folder, 0o555);
+
+    try {
+        expect(localSpeechDuring({ start, dbPath: file })).toEqual([{ ts: Date.parse(start), text: "spoken" }]);
+        expect(readdirSync(folder)).toEqual(["calls.db"]);
+    } finally {
+        chmodSync(folder, 0o755);
+    }
+});
+
 test("question selection and review order use uncertain words without changing displayed priority", async () => {
     const { reviewRows } = await import("./lib/review-rows");
     const entries = [
