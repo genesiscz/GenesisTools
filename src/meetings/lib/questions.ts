@@ -20,7 +20,6 @@ import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
 import { citesPoint, keyWords, type SummaryPoint } from "@genesiscz/utils/transcribe/summary";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
-import type { MutedCallLines } from "./call-mutes";
 import { microphoneVoiceOf, voiceId } from "./engine/evidence/SharedMicrophone";
 import { typicalOfItsVoice } from "./engine/identity/LineVoice";
 import { actionMentions } from "./engine/review/ActionMentions";
@@ -74,7 +73,6 @@ export interface QuestionContext {
         record: MeetingRecord;
         heard: ReadonlyMap<number, import("./engine/input/RecordingObservations").Hearing>;
     };
-    callMutes?: MutedCallLines;
     speakers?: LineSpeakers;
     /** Canonical candidate names from the meeting roster and people added to this meeting. */
     candidates?: readonly string[];
@@ -715,8 +713,8 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
         // The people the range's typed scores weigh come last, so the first two choices (the signature) stay as before.
         const indices = context.speakers?.linesFor(item).map((line) => line.index) ?? [];
         const allowed = context.speakers?.choices(indices);
-        // Line eligibility already covers attendance and full-line call mutes; these exclusions are the fallback.
-        const excluded = allowed ? [] : [...absent, ...(context.callMutes?.forRange(item) ?? [])];
+        // Line eligibility already covers attendance; the presence window serves a range that covers no line.
+        const excluded = allowed ? [] : absent;
         const choices = speakerChoices(
             [
                 ...(item.speaker ? [item.speaker] : []),

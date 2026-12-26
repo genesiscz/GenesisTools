@@ -17,7 +17,7 @@ import { contradictionOf } from "./engine/review/contradiction";
 import { voiceFindingOf } from "./engine/words/finding";
 import { factSentences, namedByFacts } from "./engine/words/why";
 import { itemWhat } from "./item-text";
-import { personPresent } from "./listen-answers";
+import { presentInQuestion } from "./listen-answers";
 import { momentsInText } from "./moment-schema";
 import { answeredLines, DEFAULT_LONGEST_CLIP_SEC } from "./played-part";
 import {
@@ -989,7 +989,8 @@ export function reviewRow(
     const voice = guardedSpeakerReview(item)
         ? undefined
         : voiceOf(item, context.voices ?? voiceSamplesOfRecord(record));
-    const speakerChoice = item.kind === "speaker-range" || (item.kind === "question" && item.about === "speaker");
+    const present = item.kind === "question" && item.about === "speaker" ? presentInQuestion(record, item) : undefined;
+    const speakerChoice = item.kind === "speaker-range" || present !== undefined;
     return {
         id: item.id,
         label: item.kind === "question" ? questionLabel(record, item.id) : item.id,
@@ -1013,9 +1014,7 @@ export function reviewRow(
                         speakerChoice &&
                         context.deviceAccounts?.has(rosterAccountKey(choice.value))
                     ) &&
-                    (item.kind !== "question" ||
-                        item.about !== "speaker" ||
-                        personPresent(record, choice.value, item.fromSec))
+                    (present === undefined || present(choice.value))
             ),
             speakerChoice ? context.name : undefined
         ),

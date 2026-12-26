@@ -1,5 +1,5 @@
 import { presenceSections, sameName } from "../transcribe/speakers";
-import { nameKey } from "./people";
+import { isRosterControl, nameKey } from "./people";
 import type { MeetingRecord, MeetingStore } from "./record";
 import { activeSeatPeople, type MeetingSeats, microphoneSide, type RemoteSeat, seatSpan } from "./seats";
 
@@ -47,9 +47,11 @@ export function microphoneCandidates(record: MeetingRecord, atSec: number, owner
         return [];
     }
     const active = activeSeatPeople({ seats, atSec });
+    // A call control can hold a seat in an older record. It is nobody, as in `speakersFor`.
+    const room = active.room.filter((name) => !isRosterControl(name));
     const group = mappedMicrophone(seats, owner);
     if (!group) {
-        return owner === "self" ? active.room : [];
+        return owner === "self" ? room : [];
     }
     const side = microphoneSide(seats, group);
     if (side === "remote" && group.deviceId) {
@@ -59,7 +61,7 @@ export function microphoneCandidates(record: MeetingRecord, atSec: number, owner
             return [];
         }
     }
-    const names = new Set((side === "room" ? active.room : active.remote.map((row) => row.name)).map(nameKey));
+    const names = new Set((side === "room" ? room : active.remote.map((row) => row.name)).map(nameKey));
     return group.people.filter((name) => names.has(nameKey(name)));
 }
 

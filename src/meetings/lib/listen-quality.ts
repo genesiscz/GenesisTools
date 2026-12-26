@@ -7,11 +7,10 @@ import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
-import { callMutes, type MutedCallLines } from "./call-mutes";
-import { personKey, personPresent } from "./listen-answers";
+import { personKey } from "./listen-answers";
 import type { OpenedMeeting } from "./opened-meeting";
 import { assignmentCovers } from "./speaker-assign";
-import { channelFor, isStrongCallForNaming } from "./speaker-eligibility";
+import { isStrongCallForNaming } from "./speaker-eligibility";
 import type { LineSpeakers } from "./speaker-evidence";
 import { needsSpeakerReview } from "./speaker-scores";
 import { questionOwnedItems } from "./transcript-corrections";
@@ -35,7 +34,6 @@ export function addQualityQuestions(options: {
     longStretchWords?: number;
     below?: number;
     features?: readonly LineVoice[];
-    callMutes?: MutedCallLines;
     speakers?: LineSpeakers;
     now?: string;
     channel?: number;
@@ -83,12 +81,7 @@ export function addQualityQuestions(options: {
                 toSec = part.at(-1)!.fromSec;
             const first = part[0]!;
             const allowed = options.speakers?.choices(part.map((line) => line.index));
-            // Line eligibility already applies the full-line call mutes; the mute index is the fallback without it.
-            const excluded = allowed ? [] : (options.callMutes?.forIndices(part.map((line) => line.index)) ?? []);
-            const eligible = (name: string) =>
-                allowed
-                    ? allowed.some((other) => sameName(other, name))
-                    : !excluded.some((other) => sameName(other, name));
+            const eligible = (name: string) => !allowed || allowed.some((other) => sameName(other, name));
             const candidates = [
                 ...new Set([
                     ...part.flatMap((line) => line.speaker ?? []),
@@ -338,22 +331,16 @@ export function clipProgress(options: {
 export function uncertainSharedCallRanges(options: {
     record: MeetingRecord;
     lines: readonly LineEvidence[];
-    speakers?: LineSpeakers;
+    speakers: LineSpeakers;
 }): Array<Omit<Extract<MeetingItem, { kind: "speaker-range" }>, "id" | "suggestedAt">> {
     const result: Array<Omit<Extract<MeetingItem, { kind: "speaker-range" }>, "id" | "suggestedAt">> = [];
     let priorIndex = -2;
     let priorKey = "";
     for (const line of options.lines) {
         const seats = options.record.seats && activeSeatPeople({ seats: options.record.seats, atSec: line.startSec });
-        const remote =
-            seats?.remote
-                .filter((person) => personPresent(options.record, person.name, line.startSec))
-                .map((person) => person.name) ?? [];
+        const remote = seats?.remote.map((person) => person.name) ?? [];
         const sourcePerson = options.record.participants.find(
-            (person) =>
-                !person.self &&
-                sameName(person.name, options.record.speakers.labels[line.label] ?? line.label) &&
-                personPresent(options.record, person.name, line.startSec)
+            (person) => !person.self && sameName(person.name, options.record.speakers.labels[line.label] ?? line.label)
         );
         // Two seats of one person (a Guest account beside the person) are one candidate, under the line's own name.
         const names = [
@@ -361,14 +348,12 @@ export function uncertainSharedCallRanges(options: {
             ...(sourcePerson && !seats?.room.some((name) => sameName(name, sourcePerson.name))
                 ? [sourcePerson.name]
                 : []),
-        ].map((name) => options.speakers?.personName(name) ?? name);
-        const eligibility = options.speakers?.eligibility.get(line.index);
-        const allowed = eligibility?.choices;
+        ].map((name) => options.speakers.personName(name));
+        // The seats, the attendance and the mutes of the line are read in one place (`speakersFor`).
+        const eligibility = options.speakers.eligibility.get(line.index);
         const candidates = names.filter(
             (name, index) =>
-                (allowed
-                    ? allowed.some((other) => sameName(other, name))
-                    : !callMutes(line).some((other) => sameName(other, name))) &&
+                eligibility?.choices.some((other) => sameName(other, name)) &&
                 names.findIndex((other) => personKey(other) === personKey(name)) === index
         );
         const confirmed = options.record.items.some(
@@ -383,7 +368,8 @@ export function uncertainSharedCallRanges(options: {
         if (
             !line.speakingUnknown ||
             candidates.length < 2 ||
-            !isStrongCallForNaming(eligibility?.channel ?? channelFor(line)) ||
+            !eligibility ||
+            !isStrongCallForNaming(eligibility.channel) ||
             confirmed ||
             matched
         ) {

@@ -26,7 +26,6 @@ import { Storage } from "@genesiscz/utils/storage/storage";
 import { type LineEvidence, lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { planByChannel } from "./lib/by-channel";
-import { callMutes, MutedCallLines } from "./lib/call-mutes";
 import { CallTimeline } from "./lib/call-timeline";
 import { attributeByChannel, channelEvidence } from "./lib/channel-operation";
 import { DecisionJournal } from "./lib/decision-journal";
@@ -40,6 +39,7 @@ import { compactEvidence, rawMeeting } from "./lib/raw";
 import { rejectFilterIds } from "./lib/reject-filter";
 import { decidedSeatRanges, includeCallSpeakers, suggestSeats } from "./lib/seat-suggest";
 import { seatSuggestion } from "./lib/service/seat-handlers";
+import { channelFor, mutedAccountsFor } from "./lib/speaker-eligibility";
 import { assessIndicator } from "./lib/speaker-indicator";
 import { proposeSpeakerLabels } from "./lib/speaker-labels";
 import { mergeMatcher } from "./lib/speaker-scores";
@@ -570,9 +570,8 @@ describe("sparse roster mute readings on the call", () => {
             energyMic: 0.2,
             micShare: 0.7,
         };
-        expect(callMutes(line)).toEqual([]);
-        expect(new MutedCallLines([line]).forIndices([0])).toEqual([]);
-        expect(callMutes({ ...line, micShare: 0.49 })).toEqual([reed]);
+        expect(mutedAccountsFor(channelFor(line), line.muted)).toEqual([]);
+        expect(mutedAccountsFor(channelFor({ ...line, micShare: 0.49 }), line.muted)).toEqual([reed]);
     });
     const transcriptAt = (startSec: number) => [
         {
@@ -2018,6 +2017,9 @@ test("manual room and remote device stays persist through a reopened store, upda
     expect(saved.participants.map((p) => p.name)).toContain("Dana Example");
     expect(microphoneCandidates(saved, 10)).toEqual([USER, "Dana Example"]);
     expect(microphoneCandidates(saved, 100)).toEqual([USER]);
+    // A call control that an older record seats in the room is nobody, as in the line's own eligibility.
+    const control = { ...saved, seats: { room: [USER, "Has control of production tools"], remote: [] } };
+    expect(microphoneCandidates(control, 10)).toEqual([USER]);
     await editMeetingPerson({
         store,
         meeting: record.id,

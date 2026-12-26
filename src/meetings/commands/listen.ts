@@ -40,7 +40,7 @@ import { callerActor } from "../lib/decision-journal";
 import { contradictionOf } from "../lib/engine/review/contradiction";
 import { endAnswerWait } from "../lib/engine-jobs/request";
 import type { Finding } from "../lib/findings";
-import { personKey, personPresent, typedChoice } from "../lib/listen-answers";
+import { personKey, presentInQuestion, typedChoice } from "../lib/listen-answers";
 import {
     type ClipSettings,
     clipSettings,
@@ -713,14 +713,13 @@ class TerminalAdapter implements ListenAdapter {
             asked.question.about === "speaker"
                 ? meetingNamer(asked.record, OpenedMeeting.of(store, asked.record).peopleMerges)
                 : undefined;
+        const present = presentInQuestion(asked.record, asked.question);
         const question =
             asked.question.about === "speaker"
                 ? {
                       ...asked.question,
                       choices: onePerPerson(
-                          asked.question.choices.filter(
-                              (name) => human(name) && personPresent(asked.record, name, asked.question.fromSec)
-                          ),
+                          asked.question.choices.filter((name) => human(name) && present(name)),
                           nameOf ?? ((name) => name)
                       ),
                   }
@@ -756,7 +755,7 @@ class TerminalAdapter implements ListenAdapter {
             plan,
             player,
             vocabulary: [...new Set([...question.choices, ...vocabulary])].filter(
-                (name) => human(name) && personPresent(asked.record, name, question.fromSec)
+                (name) => human(name) && present(name)
             ),
             delayMs: listen.delaySec * 1000,
             ...(listen.repeat.enabled ? { repeatGapMs: listen.repeat.gapSec * 1000 } : {}),
