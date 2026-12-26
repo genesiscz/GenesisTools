@@ -67,6 +67,38 @@ function collapseRuns(tokens: string[]): string[] {
     return toks;
 }
 
+/** A real speaker says one word up to 7 times in a row. From 8 on, the sound has it 3 times at most. */
+const LOOP_MIN_RUN = 8;
+const LOOP_KEEP = 3;
+
+/**
+ * Cuts a word that a speech model wrote 8 or more times in a row to 3. For the finished text of another app, where a
+ * shorter run is what people said. 16 such places in 74 recorded meetings were heard again: 0 to 3 times in the sound.
+ */
+export function cutWordLoops(text: string): string {
+    const parts = text.split(/(\s+)/);
+    const kept: string[] = [];
+    let run: string[] = [];
+    const close = () => {
+        kept.push(...(run.length >= LOOP_MIN_RUN * 2 ? [...run.slice(0, LOOP_KEEP * 2 - 2), ...run.slice(-2)] : run));
+        run = [];
+    };
+
+    // Each step takes a word with the space after it.
+    for (let index = 0; index < parts.length; index += 2) {
+        const word = parts[index]!;
+
+        if (run.length > 0 && (!norm(word) || norm(word) !== norm(run[0]!))) {
+            close();
+        }
+
+        run.push(word, parts[index + 1] ?? "");
+    }
+
+    close();
+    return kept.join("");
+}
+
 function flagHighCompression(text: string): void {
     // FLAG only (never deletes). Runs on the PRE-cleanup text so it surfaces
     // loops the run-collapse heuristic did NOT catch — checking post-collapse
