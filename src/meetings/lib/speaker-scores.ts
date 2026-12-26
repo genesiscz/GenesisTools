@@ -116,26 +116,43 @@ const RULE_KINDS = new Map<string, SpeakerEvidenceKind>([
 export type SamePerson = (a: string, b: string) => boolean;
 
 /**
- * Two names are one person by the identity rules (`sameName`), or by the people directory: both are names or the
- * email of one known person (its aliases include the names a merge joined).
+ * Two names are one person by the people directory: each is a name or the email of one known person (its aliases include
+ * the names a merge joined), or has the words of one of them. A meeting can hold a person as "Example" while the voice
+ * library writes "Example, Bob", and only the person's own name "Bob Example" joins the two.
  */
 export function directoryMatcher(people: Array<{ name: string; email?: string; aliases: string[] }>): SamePerson {
-    const groups = people.map((person) =>
-        [person.name, ...person.aliases, ...(person.email ? [person.email] : [])].map((name) => name.toLowerCase())
-    );
+    const groups = people.map((person) => [person.name, ...person.aliases, ...(person.email ? [person.email] : [])]);
+    const known = new Map<string, ReadonlySet<number>>();
+    const groupsOf = (name: string) => {
+        const kept = known.get(name);
+        if (kept) {
+            return kept;
+        }
+
+        const own = name.toLowerCase();
+        const found = new Set(
+            groups.flatMap((names, at) =>
+                names.some((one) => one.toLowerCase() === own || sameName(one, name)) ? [at] : []
+            )
+        );
+        known.set(name, found);
+        return found;
+    };
     return (a, b) => {
-        const left = a.toLowerCase();
-        const right = b.toLowerCase();
-        return groups.some((names) => names.includes(left) && names.includes(right));
+        const right = groupsOf(b);
+        return [...groupsOf(a)].some((group) => right.has(group));
     };
 }
 
-/** Two names are one person when one people-book merge holds both: its shown name, or a side's name or email. */
+/** Two names are one person when the people book's merges give both the same shown name. */
 export function mergeMatcher(merges: readonly PeopleMerge[]): SamePerson {
+    const joined = Map.groupBy(merges, (merge) => merge.name.toLowerCase());
     return directoryMatcher(
-        merges.map((merge) => ({
-            name: merge.name,
-            aliases: merge.people.flatMap((person) => [person.name, ...(person.email ? [person.email] : [])]),
+        [...joined.values()].map((own) => ({
+            name: own[0]!.name,
+            aliases: own.flatMap(({ people }) =>
+                people.flatMap((person) => [person.name, ...(person.email ? [person.email] : [])])
+            ),
         }))
     );
 }

@@ -1155,6 +1155,7 @@ describe("suggestions from whole voices", () => {
             said?: Said[];
             sampled?: NameVoicesInput["sampled"];
             unheard?: SuggestInputs["unheard"];
+            samePerson?: SuggestInputs["samePerson"];
         } = {}
     ) {
         const used = options.groups ?? groups;
@@ -1199,6 +1200,7 @@ describe("suggestions from whole voices", () => {
             hearings: options.hearings,
             questionBudget: options.questionBudget,
             unheard: options.unheard,
+            samePerson: options.samePerson,
         };
         const changes = MeetingEngine.named("automatic").plan(inputs);
         const after = structuredClone(record);
@@ -1594,6 +1596,15 @@ describe("suggestions from whole voices", () => {
             const same = await planned({ items: [decided("agent", { ...confirmed, speaker: TOMAS })] });
             expect(same.items.find(({ id }) => id === "i900")?.status).toBe("confirmed");
         }
+
+        // One word on the call, joined with the full name in the people list: the same person, so nothing opens.
+        const known = { items: [decided("agent", { status: "confirmed", speaker: "Tomik", ...seat })] };
+        const joined = await planned({
+            ...known,
+            samePerson: (a, b) => [a, b].sort().join() === [TOMAS, "Tomik"].sort().join(),
+        });
+        expect(joined.items.find(({ id }) => id === "i900")?.status).toBe("confirmed");
+        expect(shown((await planned(known)).items)).toEqual([TOMAS]);
 
         const refused = { status: "rejected", speaker: TOMAS, ...voice, rules: ["voice-embedding"] };
         // Somebody heard the line and said that it is not Tomáš, so his voice opens nothing on it.

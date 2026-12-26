@@ -16,7 +16,7 @@ import { refusedNames, refusedOnLine } from "../../refused-names";
 import { speakerLabelRule } from "../../speaker-labels";
 import { ATTENDANCE_CONFIDENCE } from "../../speaker-labels/seat";
 import type { LineLabel } from "../../speaker-labels/types";
-import { anchorScores, speakerScoresOf } from "../../speaker-scores";
+import { anchorScores, type SamePerson, speakerScoresOf } from "../../speaker-scores";
 import { voiceTurnAsks } from "../../voice-turn-retirement";
 import { hearsEvery } from "../../voice-turns";
 import { CHANNEL_CUT_RETIREMENT, CHANNEL_PLACEMENT, channelCutLine, retireStaleCuts } from "../identity/ChannelCuts";
@@ -137,8 +137,9 @@ function reopenOverheard(input: {
     labels: readonly LineLabel[];
     transcript: Transcript;
     refusedAt: (index: number, name: string) => boolean;
+    same: SamePerson;
 }): void {
-    const { items, labels, transcript, refusedAt } = input;
+    const { items, labels, transcript, refusedAt, same } = input;
     const confirmed = new Map<string, RangeItem[]>();
     const known = new Map<string, RangeItem[]>();
 
@@ -176,10 +177,10 @@ function reopenOverheard(input: {
 
         for (const item of confirmed.get(onLine) ?? []) {
             const line = item.evidence?.transcriptLine;
-            const other = !sameName(item.speaker!, person) && (typeof line !== "number" || line === label.index);
+            const other = !same(item.speaker!, person) && (typeof line !== "number" || line === label.index);
             const knew = known
                 .get(onLine)
-                ?.some((one) => sameName(one.speaker!, person) && one.suggestedAt < (item.decidedAt ?? ""));
+                ?.some((one) => same(one.speaker!, person) && one.suggestedAt < (item.decidedAt ?? ""));
 
             if (!other || knew) {
                 continue;
@@ -267,10 +268,13 @@ export function labeledItems(options: {
     fusion?: Partial<FusionSettings>;
     /** The lines whose source name is only a guess (`sourceDoubts`). Without it a source name always stands. */
     sourceDoubts?: ReadonlyMap<number, SourceDoubt>;
+    /** The people directory: two names that it gives one person are no contradiction. */
+    samePerson?: SamePerson;
 }): NewItem[] {
     const fuses = (options.fusion?.mode ?? DEFAULT_SPEAKER_FUSION) === "independent";
     const voiceMargin = options.fusion?.voiceMargin ?? DEFAULT_FUSION_VOICE_MARGIN;
-    const { record, meeting } = options;
+    const { record, meeting, samePerson } = options;
+    const same: SamePerson = samePerson ? (a, b) => sameName(a, b) || samePerson(a, b) : sameName;
     // Whom a person took off a line or off its voice, nobody gives that line to, on whatever it rests.
     const refusedOn = new Map(
         options.labels.flatMap(({ index, refused }) => (refused ? [[index, refused] as const] : []))
@@ -279,14 +283,14 @@ export function labeledItems(options: {
     const refusedAt = (index: number, name: string) => {
         const line = meeting.transcript[index];
         return (
-            !!refusedOn.get(index)?.some((one) => sameName(one, name)) ||
+            !!refusedOn.get(index)?.some((one) => same(one, name)) ||
             (line?.startSec !== undefined &&
-                refusedOnLine(refusedLines, { label: line.speaker, atSec: line.startSec, index }, name))
+                refusedOnLine(refusedLines, { label: line.speaker, atSec: line.startSec, index }, name, same))
         );
     };
 
     restoreOutheard(record.items);
-    reopenOverheard({ items: record.items, labels: options.labels, transcript: meeting.transcript, refusedAt });
+    reopenOverheard({ items: record.items, labels: options.labels, transcript: meeting.transcript, refusedAt, same });
     retireStaleCuts(record.items, options.labels);
     const doubts = options.sourceDoubts;
     // Only a run that names whole voices makes their guesses again.
@@ -337,7 +341,7 @@ export function labeledItems(options: {
                 one.kind === "speaker-range" &&
                 one.evidence?.witnesses !== undefined &&
                 !!one.speaker &&
-                sameName(one.speaker, label.person!) &&
+                same(one.speaker, label.person!) &&
                 madeAt(one) < madeAt(guess)
         );
     // The lines a range covers: a binary search over the lines by start, then its own label.
@@ -355,7 +359,7 @@ export function labeledItems(options: {
             !(voicesNamed && earlierVoiceGuess(item))
     );
     const sourceNames = (speaker: string, at: number) =>
-        people.some((name) => sameName(name, speaker)) &&
+        people.some((name) => same(name, speaker)) &&
         !open.some((item) => item.label === speaker && item.fromSec <= at && item.toSec >= at);
 
     for (const label of [...options.labels].sort((a, b) => a.index - b.index)) {
@@ -385,7 +389,7 @@ export function labeledItems(options: {
             }
         } else {
             const others = guessesAt(entry.speaker, at, label.index).filter(
-                ({ speaker }) => !label.person || !sameName(speaker!, label.person)
+                ({ speaker }) => !label.person || !same(speaker!, label.person)
             );
 
             if (others.some((one) => !surerThanGuess(label, one) || knew(one, label, entry.speaker, at))) {
@@ -582,7 +586,7 @@ export function labeledItems(options: {
                         one.evidence.transcriptLine === label.index &&
                         one.kind === "speaker-range" &&
                         one.speaker &&
-                        sameName(one.speaker, label.person!)))
+                        same(one.speaker, label.person!)))
         );
         const older = [
             ...(foundByLabel.get(entry.speaker) ?? []).filter((one) => covers(one, entry.speaker, at, label.index)),
@@ -598,7 +602,7 @@ export function labeledItems(options: {
                     old.evidence?.labeler === "seat" &&
                     old.evidence.transcriptLine === label.index &&
                     old.speaker &&
-                    sameName(old.speaker, label.person)
+                    same(old.speaker, label.person)
                 ) {
                     const {
                         voiceSupport: _previous,
@@ -635,7 +639,7 @@ export function labeledItems(options: {
                 old.status !== "suggested" ||
                 old.fromSec !== old.toSec ||
                 !old.speaker ||
-                !sameName(old.speaker, label.person) ||
+                !same(old.speaker, label.person) ||
                 rangeStrength(old) !== RangeStrength.Stated ||
                 (typeof old.evidence?.transcriptLine === "number" && old.evidence.transcriptLine !== label.index)
             ) {
@@ -649,7 +653,7 @@ export function labeledItems(options: {
                     one.kind === "speaker-range" &&
                     covers(one, entry.speaker, at, label.index) &&
                     !!one.speaker &&
-                    sameName(one.speaker, label.person!) &&
+                    same(one.speaker, label.person!) &&
                     rangeStrength(one) === RangeStrength.Automatic &&
                     madeAt(one) <= statedAt
             );
@@ -671,7 +675,7 @@ export function labeledItems(options: {
                 (old) =>
                     old.kind !== "speaker-range" ||
                     !old.speaker ||
-                    sameName(old.speaker, person) ||
+                    same(old.speaker, person) ||
                     (stored.includes(old) && ownVoiceName(old))
             );
 
@@ -680,7 +684,7 @@ export function labeledItems(options: {
                 continue;
             }
 
-            if (old.speaker && !sameName(old.speaker, label.person)) {
+            if (old.speaker && !same(old.speaker, label.person)) {
                 if (
                     !renames &&
                     !refused(old.speaker) &&
@@ -705,7 +709,7 @@ export function labeledItems(options: {
                 ...item,
                 speaker: undefined,
                 candidates: [label.person, ...rivals].filter(
-                    (person, index, names) => names.findIndex((other) => sameName(person, other)) === index
+                    (person, index, names) => names.findIndex((other) => same(person, other)) === index
                 ),
                 rules: [...new Set([...item.rules, ...older.flatMap((old) => old.rules)])],
                 evidence: { ...item.evidence, labelConflict: true, listen: true },
@@ -810,7 +814,7 @@ export function labeledItems(options: {
                         !!item.speaker &&
                         // The joined name of a cut holds every word of the one name it takes the place of.
                         (channelCutLine(winner) === undefined
-                            ? !sameName(winner.speaker, item.speaker)
+                            ? !same(winner.speaker, item.speaker)
                             : winner.speaker !== item.speaker) &&
                         entry.startSec !== undefined &&
                         covers(item, entry.speaker, entry.startSec, index)

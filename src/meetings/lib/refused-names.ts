@@ -64,7 +64,8 @@ export function refusedNames(record: Pick<MeetingRecord, "items">): RefusedNames
 export function refusedOnLine(
     refused: readonly RefusedNames[],
     line: { label: string; atSec: number; index?: number },
-    name: string
+    name: string,
+    same: (a: string, b: string) => boolean = sameName
 ): boolean {
     return refused.some(
         (one) =>
@@ -72,7 +73,7 @@ export function refusedOnLine(
             one.fromSec <= line.atSec &&
             one.toSec >= line.atSec &&
             (one.line === undefined || line.index === undefined || one.line === line.index) &&
-            one.people.some((person) => sameName(person, name))
+            one.people.some((person) => same(person, name))
     );
 }
 

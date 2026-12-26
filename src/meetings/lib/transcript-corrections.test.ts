@@ -1735,6 +1735,20 @@ describe("one speaker per line in every view", () => {
         const name = meetingNamer(record, [
             { token: "m1", people: [{ name: "ann.old@example.com" }, { name: "Ann Lee" }], name: "Ann Lee", at },
         ]);
+        // The voice library writes the merged person its own way, and no participant holds that name.
+        const merge: PeopleMerge = {
+            token: "m2",
+            people: [{ name: "Example" }, { name: "Cy Example" }],
+            name: "Cy Example (QT)",
+            at,
+        };
+        const elsewhere = meetingNamer({ participants: [{ name: "Example", from: [] }] }, [merge]);
+        expect(["Example", "Example, Cy", "Cy", "Dan Example"].map(elsewhere)).toEqual([
+            "Cy Example (QT)",
+            "Cy Example (QT)",
+            "Cy",
+            "Dan Example",
+        ]);
         const people = (rows: ReturnType<typeof reviewRows>) =>
             rows.rows[0]?.choices
                 .filter((choice) => choice.role === "candidate")
