@@ -239,6 +239,8 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    `recorded: false`. Read those lines before you ask the user about a word, then confirm with
    `tools meetings screen <meeting> --at <time>`. `--screen-lines <n>` sets the lines per entry (default 3, 0 = none);
    in the node REPL: `meetings.open(id).evidence({ raw: true, screenLines, wordCheck })`.
+   A line whose speaking indicator was not read to its end has `speakingUnknown: true` and an empty `speaking`; the names
+   that the last good reads showed are in `lastKnownSpeaking` (`s[?…]` in `--format lines`), a hint and never a proof.
    Every timed line has `channel.micShare`, `null` when unknown. `meeting.labels` includes first own indicator/join
    and early-label counts; `meeting.indicatorGaps` names long missing observations. Indicator-only people have origin
    `indicator`. `--format lines` gives a compact legend and 48-character text prefixes with mic %, energy, speaking

@@ -8804,6 +8804,21 @@ test("raw facts expose indicator gaps, prehistory, indicator-only people and unk
     const compact = compactEvidence(raw);
     expect(compact.split("\n")).toHaveLength(transcript.length + 1);
     expect(compact).toContain("|e?|s[");
+    // The start of the first line was not read, so the name a later read gave is a hint. The last line was read.
+    expect(raw.lines[0]).toMatchObject({ speakingUnknown: true, speaking: [], lastKnownSpeaking: ["Bob Example"] });
+    expect(compact.split("\n")[1]).toContain("|s[?p");
+    const read = rawMeeting({
+        record,
+        meeting: { ...meeting, transcript: [line("Alice Example", 120, "A spoken line.")] },
+        evidence: {
+            segments: [],
+            speaking: [{ tSec: 120, speaking: ["Alice Example"], validUntilSec: 200 }],
+            files: [],
+        },
+        points: [],
+    });
+    expect(read.lines[0]).toMatchObject({ speakingUnknown: false, speaking: ["Alice Example"] });
+    expect(read.lines[0]).not.toHaveProperty("lastKnownSpeaking");
 });
 
 test("indicator gaps are one warning line: one gap keeps its own line, more give the count and the longest", () => {

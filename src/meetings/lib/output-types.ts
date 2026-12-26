@@ -55,8 +55,10 @@ const line = z
         acoustic: echoMetricSchema.meta({ title: "EchoMetric" }).optional(),
         acousticQuality: z.union([echoMetricSchema.shape.quality, z.literal("unknown")]).optional(),
         liveName: z.string().optional(),
-        /** Everyone the platform showed speaking during the line, most often first. */
+        /** Everyone the platform showed speaking during the line, most often first. Empty when a part was not read. */
         speaking: z.array(z.string()),
+        /** Who the last good reads near the line showed when a part of it was not read: a hint, never a proof. */
+        lastKnownSpeaking: z.array(z.string()).optional(),
         speakingUnknown: z.boolean().optional(),
         indicatorIgnored: indicatorReason.optional(),
         indicatorReason: indicatorReason.optional(),
