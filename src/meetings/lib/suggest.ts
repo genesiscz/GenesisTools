@@ -2,7 +2,12 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { DEFAULT_APPLY_ABOVE, type SeatRetireMode, type WordsWitnessName } from "@genesiscz/utils/meetings/config";
 import type { RoomDevice } from "@genesiscz/utils/meetings/people";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
-import { type MeetingItem, type MeetingRecord, meetingItemSchema } from "@genesiscz/utils/meetings/record";
+import {
+    type MeetingItem,
+    type MeetingRecord,
+    meetingItemSchema,
+    microphoneOwner,
+} from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { roomSeatNames, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
 import type { DictionaryCandidate, MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
@@ -925,6 +930,7 @@ function buildSuggestions(
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
         presence: options.presence,
+        owner: microphoneOwner(record),
         transcript: spokenTranscript,
         candidates: [
             ...options.meeting.participants.map((person) => person.name),

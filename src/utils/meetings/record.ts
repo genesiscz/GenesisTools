@@ -879,6 +879,24 @@ export function selfMark(record: Pick<MeetingRecord, "recordedBy">): string {
     return record.recordedBy ? " (recorded the call)" : " (you)";
 }
 
+/** How a sentence names the person at a recording's microphone, to the user who reads it. */
+export interface MicrophoneOwner {
+    /** `you`, or the person who recorded an imported meeting: by name, else `the recorder`. */
+    who: string;
+    /** `your`, or the same person's: `Alice Example's`, `the recorder's`. */
+    whose: string;
+}
+
+/** The user of this Mac, or the person who recorded an imported meeting (`recordedBy`). */
+export function microphoneOwner(record: Pick<MeetingRecord, "recordedBy"> = {}): MicrophoneOwner {
+    if (!record.recordedBy) {
+        return { who: "you", whose: "your" };
+    }
+
+    const who = record.recordedBy.person ?? "the recorder";
+    return { who, whose: `${who}'s` };
+}
+
 /**
  * The participants with `self` on the user alone. In a meeting that somebody else recorded the mark is on the person at
  * that microphone: right for the lines of the meeting, wrong for every question about who the user is.

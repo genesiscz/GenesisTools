@@ -1,4 +1,4 @@
-import type { MeetingItem } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MicrophoneOwner, microphoneOwner } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { isAnonymousSpeaker } from "@genesiscz/utils/transcribe/apply";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
@@ -48,12 +48,16 @@ const needsAnswer = (voice: NamedVoice) =>
 const staysWeak = (voice: NamedVoice) => isOpen(voice) && !needsAnswer(voice);
 
 /** What the sound says of the voice. `microphone` is whose it is at a microphone that no seat describes. */
-function soundText({ sound }: NamedVoice["finding"], microphone: MicrophoneVoice["voice"] | undefined): string {
+function soundText(
+    { sound }: NamedVoice["finding"],
+    microphone: MicrophoneVoice["voice"] | undefined,
+    { whose }: MicrophoneOwner
+): string {
     if (!sound) {
         return microphone === "other"
-            ? "It is another person at your microphone."
+            ? `It is another person at ${whose} microphone.`
             : microphone === "unknown"
-              ? "It is one of several people at your microphone."
+              ? `It is one of several people at ${whose} microphone.`
               : "The voice sounds like nobody we know.";
     }
 
@@ -62,7 +66,7 @@ function soundText({ sound }: NamedVoice["finding"], microphone: MicrophoneVoice
     }
 
     if (sound.basis === "channel") {
-        return "It is the only voice left at your microphone.";
+        return `It is the only voice left at ${whose} microphone.`;
     }
 
     if (sound.basis === "answered") {
@@ -116,15 +120,17 @@ function textOf(
     lines: number,
     microphone: MicrophoneVoice["voice"] | undefined,
     transcript: TranscriptName | undefined,
-    self: string | undefined
+    self: string | undefined,
+    owner: MicrophoneOwner
 ): string {
     const { words, shownAs, sound, facts = [] } = voice.finding;
     const proposed = peopleOfFacts(voice.finding);
     // The name comes from the facts, or they name two people: then the sound itself has nothing to add.
     const factsOnly = proposed.length > 0 && (!sound || namedByFacts(voice.finding) || sound.basis === "channel");
-    const heard = [...(factsOnly ? [] : [soundText(voice.finding, microphone)]), ...factSentences(facts, self)].join(
-        " "
-    );
+    const heard = [
+        ...(factsOnly ? [] : [soundText(voice.finding, microphone, owner)]),
+        ...factSentences(facts, { self, owner }),
+    ].join(" ");
     // A name that only the owner's microphone gives is not something the words say.
     const pointed = words?.reasons.some((reason) => reason.rule !== "owner-microphone") ? words.person : undefined;
     const said = pointed ? `The words point to ${pointed}.` : "The words do not say who it is.";
@@ -142,7 +148,7 @@ function textOf(
         sameName(sound.person, person);
     if (proposes) {
         const isSelf = self !== undefined && sameName(person, self);
-        return `One voice speaks ${spoken}. ${heard}${called} Is it ${isSelf ? "you" : person}?`;
+        return `One voice speaks ${spoken}. ${heard}${called} Is it ${isSelf ? owner.who : person}?`;
     }
 
     return `${shownAs ?? "One voice"} speaks ${spoken}. ${heard} ${said}${called} Who is it?`;
@@ -255,7 +261,8 @@ function questionAbout(
             ranges.length,
             context.speakers?.microphone?.voices.get(voice.voice)?.voice,
             transcript,
-            context.voiceNames?.self
+            context.voiceNames?.self,
+            context.owner ?? microphoneOwner()
         ),
         choices: choicesOf(voice, transcript, context.voiceNames?.people ?? []),
         decides: ranges.map((range) => range.id),

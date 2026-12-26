@@ -262,7 +262,7 @@ function choiceRows(options: {
                   {
                       value: SPLIT,
                       label: "Several voices",
-                      hint: "cut at each line and each change between your microphone and the call, then ask each part",
+                      hint: "cut at each line and each change between the microphone and the call, then ask each part",
                       kind: "action" as const,
                       glyph: "⇆",
                       paint: pc.cyan,
@@ -828,7 +828,7 @@ class TerminalAdapter implements ListenAdapter {
 
         if (note.kind === "not-split") {
             ui.warn(
-                `${note.label}: no second line and no change between your microphone and the call to cut at, so it stays open. Answer it with "Something else…", for example "Novák, then Dvořák".`
+                `${note.label}: no second line and no change between the microphone and the call to cut at, so it stays open. Answer it with "Something else…", for example "Novák, then Dvořák".`
             );
             return;
         }
