@@ -23,6 +23,7 @@ import { localSpeechDuring } from "../local-speech";
 import { attendanceDetail, attendanceWarning, OpenedMeeting } from "../opened-meeting";
 import { answeredLines } from "../played-part";
 import { openQuestions } from "../questions";
+import { readQuestionQueue } from "../queue/source";
 import { compactEvidence, rawMeeting } from "../raw";
 import { screenTimeline } from "../screen-timeline";
 import { configShowRead, overviewRead, rowsRead, speakerStatsRead } from "../window-reads";
@@ -31,7 +32,7 @@ import { type MeetingsHandlerDeps, recordOf, refusal } from "./handlers";
 
 /**
  * The Meetings service's reads for the timeline and the settings (`meeting.speakers`, `meeting.screen`,
- * `meeting.waveform`, `meetings.overview`, `config.*`). Loaded by handlers.ts only when a call asks for one of them.
+ * `meeting.waveform`, `meetings.overview`, `questions.queue`, `config.*`). Loaded by handlers.ts only when a call asks for one of them.
  */
 
 interface SwapSkip {
@@ -490,6 +491,15 @@ export async function readWaveform(
 
 export async function readOverview(params: MeetingsParsedParams<"meetings.overview">, store: MeetingStore) {
     return overviewRead({ days: params.days ?? 14, now: new Date(), store });
+}
+
+export async function readQuestions(
+    params: MeetingsParsedParams<"questions.queue">,
+    store: MeetingStore,
+    deps: MeetingsHandlerDeps
+): Promise<MeetingsResult<"questions.queue">> {
+    const config = await (deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read());
+    return readQuestionQueue({ store, config, ...params });
 }
 
 /** The refusal `config show` prints for a path that names no setting, or a map key that is not there. */

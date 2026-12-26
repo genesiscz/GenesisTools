@@ -72,6 +72,7 @@
             "meeting.timeline",
             "meeting.waveform",
             "meetings.overview",
+            "questions.queue",
             "sourceAudio.plan",
             "sourceAudio.apply",
             "config.read",
@@ -154,7 +155,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "ff55afb7c3f6"
+          "version": "cf60ae503ca8"
         }
       }
     },
@@ -1554,6 +1555,7 @@
             "meeting.timeline",
             "meeting.waveform",
             "meetings.overview",
+            "questions.queue",
             "sourceAudio.plan",
             "sourceAudio.apply",
             "config.read",
@@ -1636,7 +1638,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "ff55afb7c3f6"
+          "version": "cf60ae503ca8"
         }
       }
     },
@@ -7516,6 +7518,7 @@
             "meeting.timeline",
             "meeting.waveform",
             "meetings.overview",
+            "questions.queue",
             "sourceAudio.plan",
             "sourceAudio.apply",
             "config.read",
@@ -7598,7 +7601,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "ff55afb7c3f6"
+          "version": "cf60ae503ca8"
         }
       }
     },
@@ -10479,6 +10482,143 @@
                 "speakerLabels": {}
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "method": "questions.queue",
+      "direction": "client→service",
+      "note": "The question whose answer names the most lines first; total counts all.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 180,
+        "method": "questions.queue",
+        "params": {
+          "limit": 1
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 180,
+        "result": {
+          "schema": 1,
+          "total": {
+            "questions": 3,
+            "settles": 5,
+            "meetings": 3
+          },
+          "questions": [
+            {
+              "key": "2026-11-05-1000-planning/i4",
+              "meeting": "2026-11-05-1000-planning",
+              "title": "Planning",
+              "start": "2026-11-05T09:00:00.000Z",
+              "question": "i4",
+              "label": "Q1",
+              "text": "Who is Speaker 2?",
+              "choices": [
+                "Alex Example",
+                "Dana Example"
+              ],
+              "suggested": "Alex Example",
+              "confidence": 0.4,
+              "fromSec": 60,
+              "toSec": 68,
+              "settles": 3,
+              "meetings": [
+                {
+                  "meeting": "2026-11-05-1000-planning",
+                  "title": "Planning",
+                  "start": "2026-11-05T09:00:00.000Z",
+                  "items": 3
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "questions.queue",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 181,
+        "method": "questions.queue",
+        "params": {
+          "project": "Atlas",
+          "limit": 500
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 181,
+        "result": {
+          "schema": 1,
+          "project": "Atlas",
+          "total": {
+            "questions": 1,
+            "settles": 1,
+            "meetings": 1
+          },
+          "questions": [
+            {
+              "key": "2026-11-04-1000-budget/i2",
+              "meeting": "2026-11-04-1000-budget",
+              "title": "Budget",
+              "start": "2026-11-04T09:00:00.000Z",
+              "project": "Atlas",
+              "question": "i2",
+              "label": "Q1",
+              "text": "Who is Speaker 2?",
+              "choices": [
+                "Alex Example",
+                "Dana Example"
+              ],
+              "suggested": "Alex Example",
+              "confidence": 0.4,
+              "fromSec": 60,
+              "toSec": 68,
+              "settles": 1,
+              "meetings": [
+                {
+                  "meeting": "2026-11-04-1000-budget",
+                  "title": "Budget",
+                  "start": "2026-11-04T09:00:00.000Z",
+                  "project": "Atlas",
+                  "items": 1
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "questions.queue",
+      "direction": "client→service",
+      "note": "No meeting has the project: a state, so the window shows no question.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 182,
+        "method": "questions.queue",
+        "params": {
+          "project": "Harbour"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 182,
+        "error": {
+          "code": 1100,
+          "message": "No meeting has the project \"Harbour\". Projects with meetings: Atlas.",
+          "data": {
+            "code": "no-project-meetings"
+          },
+          "stack": "<stack>",
+          "issue": {
+            "tool": "meetings"
           }
         }
       }

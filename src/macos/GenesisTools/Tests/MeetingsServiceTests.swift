@@ -544,6 +544,16 @@ final class MeetingsServiceTests: XCTestCase {
                 let event = try XCTUnwrap(MeetingsAPI.eventDecoders[method], "\(method) is in the event table")(notification)
                 XCTAssertEqual(event.meeting, Self.design, label)
                 if method != MeetingsAPI.CommentSent.name { XCTAssertNotNil(event.entry, label) }
+            case MeetingsAPI.QuestionsQueue.name:
+                try roundTrip(MeetingsAPI.QuestionsQueue.Params.self, params, label)
+                if let result {
+                    let answer = try MeetingsService.decode(MeetingsAPI.QuestionsQueue.Result.self, result)
+                    let first = try XCTUnwrap(answer.questions.first, label)
+                    XCTAssertEqual(first.key, "\(first.meeting)/\(first.question)", label)
+                    XCTAssertEqual(first.meetings.first?.meeting, first.meeting, "\(label): the meeting that asks stands first")
+                    XCTAssertEqual(first.meetings.map(\.items).reduce(0, +), first.settles, label)
+                    XCTAssertNotNil(MeetingsFormat.date(first.start), "\(label): the row says the day")
+                }
             case MeetingsAPI.DecisionPlan.name:
                 try roundTrip(MeetingsAPI.DecisionPlan.Params.self, params, label)
                 if let result { XCTAssertNotNil(try MeetingsService.decode(MeetingsAPI.DecisionPlan.Result.self, result).entry, label) }
@@ -2209,6 +2219,7 @@ extension MeetingsServiceTests {
         MeetingsAPI.ProjectsMode.self, MeetingsAPI.ProjectsPairFromMeetings.self, MeetingsAPI.ProjectsPreview.self,
         MeetingsAPI.ProjectsRemove.self, MeetingsAPI.ProjectsRename.self, MeetingsAPI.ProjectsRestore.self,
         MeetingsAPI.ProjectsSuggestions.self, MeetingsAPI.ProjectsUnpair.self, MeetingsAPI.Revisions.self,
+        MeetingsAPI.QuestionsQueue.self,
         MeetingsAPI.RoomDevices.self, MeetingsAPI.RuleNames.self, MeetingsAPI.SeatsSuggest.self, MeetingsAPI.Show.self,
         MeetingsAPI.Sources.self, MeetingsAPI.SpeakerStatsRead.self, MeetingsAPI.Subscribe.self, MeetingsAPI.Summary.self,
         MeetingsAPI.SummaryMake.self, MeetingsAPI.SummaryPreviewed.self, MeetingsAPI.ThresholdPreview.self,

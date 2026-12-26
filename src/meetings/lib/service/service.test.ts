@@ -4943,7 +4943,61 @@ async function captureExamples(): Promise<Example[]> {
         { meeting, action: { kind: "answer", question: "i2", answer: "Zita" } },
         "One word of nobody known stays a comment, and `check` asks back who it is."
     );
+    seedOpenQuestions(store);
+    await ask(
+        window,
+        "questions.queue",
+        { limit: 1 },
+        "The question whose answer names the most lines first; total counts all."
+    );
+    await ask(window, "questions.queue", { project: "Atlas", limit: 500 });
+    await ask(
+        window,
+        "questions.queue",
+        { project: "Harbour" },
+        "No meeting has the project: a state, so the window shows no question."
+    );
     return examples;
+}
+
+/** A meeting of a project with a question about one line, and one without a project whose question is about three. */
+function seedOpenQuestions(store: MeetingStore): void {
+    const seed = (options: { id: string; title: string; day: number; lines: number; project?: string }) => {
+        const base = { status: "suggested", confidence: 0.4, rules: [], suggestedAt: NOW.toISOString() };
+        const ranges = Array.from({ length: options.lines }, (_, at) => ({
+            ...base,
+            id: `i${at + 1}`,
+            kind: "speaker-range",
+            label: "Speaker 2",
+            fromSec: 60 * (at + 1),
+            toSec: 60 * (at + 1) + 8,
+            speaker: "Alex Example",
+        }));
+        const question = {
+            ...base,
+            id: `i${options.lines + 1}`,
+            kind: "question",
+            about: "speaker",
+            question: "Who is Speaker 2?",
+            choices: ["Alex Example", "Dana Example"],
+            decides: ranges.map(({ id }) => id),
+            fromSec: 60,
+            toSec: 68,
+        };
+        const at = `2026-11-0${options.day}T09:00:00.000Z`;
+        const record = { ...RETRO, id: options.id, title: options.title, start: at, createdAt: at };
+        mkdirSync(store.folder(options.id), { recursive: true });
+        writeFileSync(
+            store.path(options.id),
+            SafeJSON.stringify({
+                ...record,
+                ...(options.project ? { project: options.project } : {}),
+                items: [...ranges, question],
+            })
+        );
+    };
+    seed({ id: "2026-11-04-1000-budget", title: "Budget", day: 4, lines: 1, project: "Atlas" });
+    seed({ id: "2026-11-05-1000-planning", title: "Planning", day: 5, lines: 3 });
 }
 
 /** The sound of `seedTwoSides` without ffmpeg or a model: a wave on each channel, and one voice for each channel. */
@@ -5277,6 +5331,7 @@ describe("the protocol fixture (__fixtures__/meetings-protocol.json)", () => {
                 "meeting-not-found",
                 "meeting-ref",
                 "no-hello",
+                "no-project-meetings",
                 "no-transcript-source",
                 "protocol-mismatch",
                 "source-linked",

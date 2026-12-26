@@ -67,6 +67,7 @@ import {
 import type { MeetingsOverview } from "../overview";
 import { marksCheckParamsSchema, marksCheckReportSchema } from "../own-recording/marks-check-schema";
 import { ownWordsMadeSchema, ownWordsParamsSchema, ownWordsPlanSchema } from "../own-recording/words-schema";
+import { QUEUE_LIMIT, questionQueueSchema } from "../queue/schema";
 import { reviewRowSchema, reviewRowsPatchSchema, reviewRowsSchema } from "../review-row-schema";
 import { meetingSearchParamsSchema, meetingSearchResultSchema } from "../search-schema";
 import { LEAST_ID_LENGTH, unknownVoicesSchema } from "../shared-voices/report-schema";
@@ -981,6 +982,14 @@ const overview = defineMethod({
     result: z.custom<MeetingsOverview>((value) => typeof value === "object" && value !== null),
     resultName: "MeetingsOverview",
     doc: "The meetings of the last days (14 when absent) with what each waits for, as `overview --json` prints it.",
+    effect: "read",
+});
+
+export const questionsQueue = defineMethod({
+    name: "questions.queue",
+    params: z.object({ project: z.string().min(1).optional(), limit: z.number().int().min(1).optional() }).strict(),
+    result: questionQueueSchema,
+    doc: `The open speaker questions of every meeting, or the ones whose answer reaches a meeting of one project, as \`queue --json\` prints them: the one that reaches the most open lines first, ${QUEUE_LIMIT} unless limit says more, and total counts all of them. A project that no meeting has: \`no-project-meetings\`.`,
     effect: "read",
 });
 
@@ -2452,6 +2461,7 @@ export const meetingsApi = defineApi({
         meetingTimeline,
         meetingWaveform,
         overview,
+        questionsQueue,
         audioPlan,
         audioApply,
         configRead,

@@ -23,8 +23,7 @@ import { outputSchemaText } from "@app/meetings/lib/output-types";
 import { meetingsOverview } from "@app/meetings/lib/overview";
 import { readCallWindow } from "@app/meetings/lib/own-recording/call-window-report";
 import { confirmVoiceSample } from "@app/meetings/lib/person-door";
-import { QUEUE_LIMIT } from "@app/meetings/lib/queue/schema";
-import { questionQueue } from "@app/meetings/lib/queue/source";
+import { readQuestionQueue } from "@app/meetings/lib/queue/source";
 import { rawEvidence } from "@app/meetings/lib/raw-evidence";
 import { startMeetingRecording } from "@app/meetings/lib/record-start";
 import { meetingLiveId } from "@app/meetings/lib/recorder-shared";
@@ -476,11 +475,8 @@ export class MeetingsToolset extends ReplToolset {
                 },
                 open: (refText: string) => this.meeting(store, ref.parse({ ref: refText }).ref),
                 search: serviceCall("meetings.search"),
-                queue: async (input: z.input<typeof queueMethod.params> = {}) => {
-                    const { limit = QUEUE_LIMIT, ...rest } = queueMethod.params.parse(input);
-                    const { suggest } = (await new MeetingsConfigStore().read()).global;
-                    return questionQueue({ store, applyAbove: suggest.applyAbove, limit, ...rest });
-                },
+                queue: async (input: z.input<typeof queueMethod.params> = {}) =>
+                    readQuestionQueue({ store, ...queueMethod.params.parse(input) }),
                 summary: serviceCall("meeting.summary"),
                 summaryPreview: serviceCall("meeting.summary.preview"),
                 summaryMake: async (params: MeetingsParams<"meeting.summary.make">) =>

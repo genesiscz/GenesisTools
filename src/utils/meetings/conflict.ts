@@ -33,12 +33,14 @@ export class MeetingsConflictError extends Error {
 }
 
 /**
- * Why a meetings read cannot answer for one meeting: a state of that meeting, not a failure. The code leads the CLI's
+ * Why a meetings read has nothing to answer: a state of the meeting or of the project, not a failure. The code leads the CLI's
  * `✗ [code] sentence` line like a conflict's, so the Meetings window shows its empty state instead of an error.
  */
 export const MEETINGS_STATE_CODES = [
     /** The meeting has no linked source with a transcript (a screen recording only). */
     "no-transcript-source",
+    /** No meeting has the project that a read over all meetings names. */
+    "no-project-meetings",
 ] as const;
 export type MeetingsStateCode = (typeof MEETINGS_STATE_CODES)[number];
 

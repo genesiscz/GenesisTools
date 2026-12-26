@@ -25,6 +25,8 @@ export function queueLimit(text: string | undefined): number | undefined {
 const queueMeetingSchema = z.object({
     meeting: z.string(),
     title: z.string(),
+    /** When the meeting started (ISO). */
+    start: z.string(),
     project: z.string().optional(),
     /** The open lines there that the answer names or gives a guess. */
     items: z.number().int().nonnegative(),
@@ -35,6 +37,7 @@ export const queueQuestionSchema = z.object({
     key: z.string(),
     meeting: z.string(),
     title: z.string(),
+    start: z.string(),
     project: z.string().optional(),
     /** The question's item id, and its number as listen shows it. */
     question: z.string(),

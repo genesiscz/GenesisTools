@@ -886,6 +886,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         "meeting.timeline": async (params) => (await reads()).readTimeline(params, storeOf()),
         "meeting.waveform": async (params) => (await reads()).readWaveform(params, storeOf(), deps),
         "meetings.overview": async (params) => (await reads()).readOverview(params, storeOf()),
+        "questions.queue": async (params) => (await reads()).readQuestions(params, storeOf(), deps),
         "sourceAudio.plan": async () =>
             (await import("../source-audio-backfill")).planLocalSourceAudio({
                 store: storeOf(),
