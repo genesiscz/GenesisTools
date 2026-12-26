@@ -65,6 +65,10 @@ function soundText({ sound }: NamedVoice["finding"], microphone: MicrophoneVoice
         return "It is the only voice left at your microphone.";
     }
 
+    if (sound.basis === "answered") {
+        return `Lines of this voice are named ${sound.person}.`;
+    }
+
     return sound.basis === "transcript"
         ? `The transcript calls it ${sound.person}.`
         : `The voice sounds like ${sound.person}.`;
