@@ -221,7 +221,7 @@ function discoverySpans({
             return [];
         }
         const span = { index: line.index, fromSec: line.startSec, toSec: line.endSec };
-        const { choices } = speakersFor(span, {
+        const { choices, staleMutes } = speakersFor(span, {
             ...line,
             devices,
             micShare,
@@ -232,7 +232,8 @@ function discoverySpans({
             seats: channel.side === "mic" ? micSeats : saved,
             ignoredIndicator: ignored.has(line.index),
         });
-        return choices.length ? [{ ...span, seat: channel.side, eligible: choices }] : [];
+        // Where the mute list was wrong nobody knows who was there, so such a line is no witness for a seat.
+        return choices.length && !staleMutes ? [{ ...span, seat: channel.side, eligible: choices }] : [];
     });
 }
 
