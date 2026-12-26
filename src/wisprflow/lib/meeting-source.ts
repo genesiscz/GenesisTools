@@ -154,6 +154,7 @@ function toSourceMeeting(loaded: Sourced<Meeting>): SourceMeeting {
         speakers: meeting.participants,
         transcript: meeting.transcript,
         ...(meeting.transcriptDraft ? { draft: true as const } : {}),
+        ...(meeting.lineShifts ? { lineShifts: meeting.lineShifts } : {}),
         calendar,
         folders: meeting.folders.map((folder) => folder.name),
         ...(meeting.summary?.trim() ? { summary: meeting.summary } : {}),

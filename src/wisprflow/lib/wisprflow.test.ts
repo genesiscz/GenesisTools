@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { HOST, LOSS, shortFile } from "@app/meetings/lib/testing/short-file";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as removal from "@genesiscz/utils/rm";
@@ -26,7 +27,7 @@ import { Command } from "commander";
 import { registerMeetingsCommand } from "../commands/meetings";
 import { parseObservations, parseRoster, participantName, readEvidence } from "./evidence";
 import { ImportConflictError, importExport, importedMeetingFolder } from "./imported";
-import { completeTranscript, parseLive } from "./live";
+import { completeTranscript, finalTranscript, parseLive } from "./live";
 import * as local from "./local";
 import * as mcp from "./mcp";
 import { pageText, parseMcpTranscript } from "./mcp";
@@ -570,6 +571,36 @@ describe("output guard", () => {
         expect(writeGuarded({ path, content: generated, confirm: false, keepFrontmatter: true }).status).toBe(
             "unchanged"
         );
+    });
+});
+
+describe("finalTranscript", () => {
+    const self = { speakerId: 1, name: HOST, isSelf: true };
+
+    test("lines on the clock of a file with lost sound go back to when they were said, and none is there twice", () => {
+        const { asSaid, refined, live } = shortFile();
+        const { transcript, gap, shifts } = finalTranscript(refined, live, [self]);
+
+        expect(transcript).toEqual(asSaid);
+        expect(gap).toBeUndefined();
+        expect(shifts).toEqual([
+            { channel: "mic", fromSec: LOSS.fromSec, toSec: 690, shiftSec: LOSS.shiftSec, lines: 40 },
+        ]);
+    });
+
+    test("lines on the right clock are the same array", () => {
+        const { asSaid, live } = shortFile();
+        const { transcript, shifts } = finalTranscript(asSaid, live, [self]);
+
+        expect(transcript).toBe(asSaid);
+        expect(shifts).toEqual([]);
+    });
+
+    test("words of the recorder that stand before their line move nothing: lost sound only makes a clock run early", () => {
+        const { live } = shortFile();
+        const { refined } = shortFile(-LOSS.shiftSec);
+
+        expect(finalTranscript(refined, live, [self]).shifts).toEqual([]);
     });
 });
 

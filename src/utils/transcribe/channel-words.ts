@@ -26,7 +26,7 @@ export function spokenWords(text: string): string[] {
 }
 
 /** How many words both lists hold in the same order. */
-function sharedInOrder(a: readonly string[], b: readonly string[]): number {
+export function sharedInOrder(a: readonly string[], b: readonly string[]): number {
     let before = new Array<number>(b.length + 1).fill(0);
     for (const word of a) {
         const row = [0];

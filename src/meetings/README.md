@@ -658,6 +658,22 @@ command; no read of a meeting measures it. A voice sample that was cut before th
 it was cut from. Pictures, call readings, stays and captions follow a hole through the same file. The REPL has `meetings.audio.clock({ meeting, apply })`. Why and how:
 [ADR 0120](../../docs/adr/0120-meetings-the-clock-of-our-tracks-has-steps.md).
 
+### Lines that the source wrote too early
+
+A source can lose a piece of one side in its sound file, for example when somebody dictates with the same app during a
+call. It then writes the final lines of that side with the time of the short file, minutes before they were said. Its
+live lines keep the right time, so the engine moves the final lines back, together with every item on them and the sound
+of that side. A finish does that before it names lines. This does only the move:
+
+```bash
+./tools meetings audio lines <meeting>          # what would move; every meeting without one
+./tools meetings audio lines <meeting> --apply  # move it, after a backup of the meeting's folder
+```
+
+`meetings sources <meeting>` says how many lines stood too early and where a side has no sound. The REPL has
+`meetings.audio.lines({ meeting, apply })`. Why and how:
+[ADR 0133](../../docs/adr/0133-meetings-a-source-that-lost-sound-wrote-its-lines-too-early.md).
+
 ## The meeting record
 
 One folder per meeting, `~/.genesis-tools/meetings/<YYYY-MM-DD_HH-MM>-<title>/meeting.json`. A meeting is named by its

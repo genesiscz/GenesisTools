@@ -1,4 +1,5 @@
 import type { CalendarPerson } from "@genesiscz/utils/meetings/calendar-entry";
+import type { LineShift } from "@genesiscz/utils/transcribe/line-places";
 import type { Participant, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 
 /** Which source answered: the app's data on this Mac, an export imported from another Mac, or the MCP. */
@@ -32,6 +33,8 @@ export interface Meeting extends MeetingSummary {
     speakerRenamePending?: boolean;
     /** Set when the app's refined transcript stops before the recording does; the rest is unrefined live text. */
     transcriptGap?: TranscriptGap;
+    /** The refined lines that the app wrote on the clock of a sound file with lost sound, and that moved back. */
+    lineShifts?: LineShift[];
     /**
      * True while the app has only its live lines, or has recorded more since it last refined them. Once it is done it
      * replaces them: another number of lines, and speakers where the live lines name only the channel.

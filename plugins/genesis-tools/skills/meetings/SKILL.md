@@ -676,6 +676,11 @@ recording measured before 2026-12-22 then plays our microphone at the wrong seco
 than 0.1 s beside the source's sound (`moved`). `--apply` (`apply: true`) saves the new clock after a backup. A voice
 sample that was cut before still plays the sound that it was cut from. Every other recording stays as it is.
 
+When a source lost a piece of one side in its own sound file, it wrote the final lines of that side minutes too early.
+`sources <meeting>` says so. A finish moves them, with the items on them and the sound, before it names lines. `audio lines
+[<meeting>] --json` (REPL `meetings.audio.lines({ meeting })`) shows what would move, and `--apply` (`apply: true`) does
+only that move, after a backup of the folder.
+
 The kept frames are JPEG until the meeting's OCR is done. Then the watcher encodes them as WebP with
 `global.capture.frameCompression.maxKb` (400 KB) as the size target (a frame larger even at the lowest quality stays that
 larger WebP) at their own size in pixels, and the rows of `frames.jsonl` and
