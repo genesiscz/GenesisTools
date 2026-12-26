@@ -712,6 +712,47 @@ test("the user's answer names its line over a later agent's range; between agent
     });
 });
 
+test("a line names the voice as its source only where the voice supplied the name, with the score the voice measured", () => {
+    const range = (id: string, over: object) =>
+        item({
+            id,
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Speaker 2",
+            fromSec: 30,
+            toSec: 30,
+            speaker: "Alice Example",
+            confidence: 0.9,
+            rules: [MeetingRule.VoiceEmbedding],
+            evidence: { score: 0.76 },
+            ...over,
+        });
+    const shown = (items: ReturnType<typeof item>[], labels: Record<string, string> = {}) => {
+        const record = { ...base, items, speakers: { ...base.speakers, labels } };
+        const line = correctTranscript({ record, transcript, config, format: "json", withSuggested: true }).entries[3];
+        return { speaker: line?.speaker, nameSource: line?.nameSource, nameScore: line?.nameScore };
+    };
+    const byVoice = { speaker: "Alice Example", nameSource: "voice", nameScore: 0.76 } as const;
+    const byOther = { speaker: "Alice Example", nameSource: undefined, nameScore: undefined };
+    const stated = { rules: [MeetingRule.Agent], evidence: {} };
+
+    expect(shown([range("i1", {})])).toEqual(byVoice);
+    // The label already names the person: the voice agrees with it, above and under the apply threshold.
+    expect(shown([range("i1", {})], { "Speaker 2": "Alice Example" })).toEqual(byOther);
+    expect(shown([range("i1", { confidence: 0.5 })], { "Speaker 2": "Alice Example" })).toEqual(byOther);
+    expect(shown([range("i1", {})], { "Speaker 2": "Bob Example" })).toEqual(byVoice);
+    // The seat's confidence is no voice score.
+    expect(shown([range("i1", { rules: [MeetingRule.Attendance, MeetingRule.VoiceEmbedding], evidence: {} })])).toEqual(
+        {
+            ...byVoice,
+            nameScore: undefined,
+        }
+    );
+    // An agent's guess that the voice makes plain names the voice; an agent's own sure name does not.
+    expect(shown([range("i1", {}), range("i2", { ...stated, confidence: 0.5 })])).toEqual(byVoice);
+    expect(shown([range("i1", {}), range("i2", { ...stated, confidence: 0.95 })])).toEqual(byOther);
+});
+
 test("an agent's range under the threshold wins its line as a guess; the user's answer names it plainly at any confidence", () => {
     const stated = item({
         id: "i1",

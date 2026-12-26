@@ -1,5 +1,5 @@
 import { sha256Json } from "@genesiscz/utils/hash";
-import { fusedConfidence, namedByVoice } from "@genesiscz/utils/meetings/range-strength";
+import { fusedConfidence, namedByVoice, voiceScoreOf } from "@genesiscz/utils/meetings/range-strength";
 import {
     type MeetingItem,
     type MeetingRecord,
@@ -1275,10 +1275,7 @@ export function questionView(
                           ? [
                                 {
                                     nameSource: "voice" as const,
-                                    nameScore:
-                                        typeof item.evidence?.score === "number"
-                                            ? item.evidence.score
-                                            : item.confidence,
+                                    nameScore: voiceScoreOf(item),
                                 },
                             ]
                           : []
