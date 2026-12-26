@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { TranscriptionSegment } from "@genesiscz/utils/ai/types";
-import { cleanRepetitions } from "./repetition-cleanup";
+import { cleanRepetitions, cutWordLoops } from "./repetition-cleanup";
 
 describe("cleanRepetitions", () => {
     it("collapses a single-token loop (run >= 5) to one", () => {
@@ -54,5 +54,14 @@ describe("cleanRepetitions", () => {
             { text: "dobrý den", start: 1.5, end: 2.4, speaker: "SPEAKER_01" },
             { text: "Jak se máte?", start: 5, end: 6, speaker: "SPEAKER_00" },
         ]);
+    });
+
+    it("cuts one word written 8 or more times to 3, and keeps what a person can say", () => {
+        const loop = Array.from({ length: 11 }, () => "ne,").join(" ");
+        expect(cutWordLoops(`Ne, ${loop} to  nejde.`)).toBe("Ne, ne, ne, to  nejde.");
+        expect(cutWordLoops(`${loop.slice(0, -1)}.`)).toBe("ne, ne, ne.");
+        const said = "Jo, jo, jo, jo, jo, jo, jo. - - - - - - - - - Dál";
+        expect(cutWordLoops(said)).toBe(said);
+        expect(cutWordLoops("")).toBe("");
     });
 });

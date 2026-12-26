@@ -1,3 +1,4 @@
+import { cutWordLoops } from "@genesiscz/utils/ai/transcription/repetition-cleanup";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
 import { type LineShift, placeLines, standingLines } from "@genesiscz/utils/transcribe/line-places";
@@ -183,7 +184,7 @@ export function completeTranscript(
  * The final transcript of a meeting. The app can lose a piece of one channel in its sound file (seen after a dictation
  * during a meeting: 19 minutes of the microphone) and then writes the refined lines of that channel on the clock of the
  * short file. Its live lines keep the time of the recording, so the refined lines go back there first, and only then
- * is the end of the refined text known.
+ * is the end of the refined text known. A word that its speech model wrote in a loop is cut (`cutWordLoops`).
  */
 export function finalTranscript(
     refined: TranscriptEntry[],
@@ -191,7 +192,12 @@ export function finalTranscript(
     participants: Participant[]
 ): { transcript: TranscriptEntry[]; gap?: TranscriptGap; shifts: LineShift[] } {
     const { transcript, shifts } = placeLines(refined, liveSegments(live));
-    return { ...completeTranscript(transcript, live, participants), shifts };
+    const complete = completeTranscript(transcript, live, participants);
+    return {
+        ...complete,
+        transcript: complete.transcript.map((entry) => ({ ...entry, text: cutWordLoops(entry.text) })),
+        shifts,
+    };
 }
 
 /** The live lines that say when and on which channel they were heard. */
