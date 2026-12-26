@@ -2,14 +2,18 @@ import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tsvLine } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { type MeetingRecord, VOICE_JOIN } from "@genesiscz/utils/meetings/record";
 import { type MeetingSeats, seatSpan } from "@genesiscz/utils/meetings/seats";
 import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { channelEvidence } from "./channel-operation";
+import { voiceFindingOf } from "./engine/words/finding";
 import { decisionPeople } from "./from-decisions";
 import type { OpenedMeeting } from "./opened-meeting";
 import { personInitials } from "./person-initials";
 import type { RawMeeting } from "./raw";
+import { namelessVoice } from "./reason-words";
+import { lineOf } from "./transcript-corrections";
 import { previewVoices } from "./voices";
 
 /**
@@ -36,6 +40,8 @@ export interface LineTable {
     rows: LineTableRow[];
     /** Whether the voice and next columns hold the voice labeler's verdicts ("-" in every row when not read). */
     voices: boolean;
+    /** What each code of the voice column that is no person stands for; only the codes this table uses. */
+    voiceCodes: Array<{ code: string; means: string }>;
 }
 
 /** The voice labeler's verdict for one line (`voices preview`): the best person and score, and the runner-up. */
@@ -43,8 +49,21 @@ export interface VoiceVerdict {
     index: number;
     person?: string;
     score?: number;
+    /** Why the reading names nobody (`LineLabel.reason`). */
+    reason?: string;
     next?: { person: string; score: number };
 }
+
+/** The person whom a run named for the whole voice of a line, and what that name is worth on the line. */
+export interface WholeVoiceName {
+    person: string;
+    confidence?: number;
+}
+
+/** Stands before the name of the whole voice, on a line whose own sound names nobody. */
+const WHOLE_VOICE = "~";
+const WHOLE_VOICE_MEANS =
+    "The line's own sound names nobody. This is the person that the last speakers pass named for the whole voice of the line";
 
 /** One chunk file of a pack: its name, the first and last line index it holds, and its size. */
 export interface PackChunk {
@@ -183,19 +202,50 @@ class Legend {
     }
 }
 
+function percentOf(score: number): number {
+    return Math.round(score * 100);
+}
+
 /** A code with a rounded percent after it; a code that ends in a digit gets a colon, so "S1:81" never reads as S181. */
 function scored(code: string, score: number | undefined): string {
     if (score === undefined) {
         return code;
     }
 
-    const percent = Math.round(score * 100);
+    const percent = percentOf(score);
     return /\d$/.test(code) ? `${code}:${percent}` : `${code}${percent}`;
 }
 
 /**
+ * The names that the last speakers pass gave to whole voices, by transcript line: the open and the confirmed ones. Such
+ * a name reads every line of its voice and the words, so it can name a line that is too short to compare by itself.
+ */
+export function wholeVoiceNames(record: Pick<MeetingRecord, "items">): Map<number, WholeVoiceName> {
+    const names = new Map<number, WholeVoiceName>();
+    for (const item of record.items) {
+        const line = lineOf(item);
+        if (
+            item.kind === "speaker-range" &&
+            item.status !== "rejected" &&
+            item.speaker &&
+            item.fromSec === item.toSec &&
+            line !== undefined &&
+            voiceFindingOf(item.evidence)
+        ) {
+            names.set(line, {
+                person: item.speaker,
+                ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
+            });
+        }
+    }
+
+    return names;
+}
+
+/**
  * The table of a meeting's raw facts. Verdicts join by transcript index, never by time or order: two lines can start
- * in the same second. Without verdicts every voice cell is "-".
+ * in the same second. Without verdicts every voice cell is "-". A line whose own sound names nobody shows the name of
+ * its whole voice, marked, or else the code of the reason.
  */
 export function lineTable(options: {
     raw: RawMeeting;
@@ -204,14 +254,42 @@ export function lineTable(options: {
     /** The record's source labels named as people (`speakers.labels`). */
     labels?: Readonly<Record<string, string>>;
     verdicts?: readonly VoiceVerdict[];
+    /** The names of the whole voices (`wholeVoiceNames`); read only beside verdicts. */
+    whole?: ReadonlyMap<number, WholeVoiceName>;
 }): LineTable {
     const { raw, verdicts } = options;
     const legend = new Legend(raw, options.people ?? [], options.labels ?? {});
 
     const byIndex = new Map((verdicts ?? []).map((verdict) => [verdict.index, verdict]));
+    const voiceCodes = new Map<string, string>();
+    const voiceCell = (index: number): string => {
+        const verdict = byIndex.get(index);
+        if (verdict?.person) {
+            return scored(legend.personCode(verdict.person), verdict.score);
+        }
+
+        const whole = verdicts ? options.whole?.get(index) : undefined;
+        if (whole) {
+            voiceCodes.set(WHOLE_VOICE, WHOLE_VOICE_MEANS);
+            const people = whole.person.split(VOICE_JOIN).map((name) => legend.personCode(name));
+            return `${WHOLE_VOICE}${scored(people.join("+"), whole.confidence)}`;
+        }
+
+        if (!verdict) {
+            return "-";
+        }
+
+        const nameless = namelessVoice(verdict.reason);
+        if (!nameless) {
+            return "?";
+        }
+
+        voiceCodes.set(nameless.code, nameless.means);
+        return nameless.code;
+    };
     const rows = raw.lines.map((line): LineTableRow => {
         const verdict = byIndex.get(line.index);
-        const voice = !verdict ? "-" : verdict.person ? scored(legend.personCode(verdict.person), verdict.score) : "?";
+        const voice = voiceCell(line.index);
         return {
             idx: line.index,
             t: formatClock(line.fromSec),
@@ -225,7 +303,12 @@ export function lineTable(options: {
             text: line.text,
         };
     });
-    return { legend: legend.entries, rows, voices: verdicts !== undefined };
+    return {
+        legend: legend.entries,
+        rows,
+        voices: verdicts !== undefined,
+        voiceCodes: [...voiceCodes].map(([code, means]) => ({ code, means })),
+    };
 }
 
 function entryText(entry: LegendEntry, between: string): string {
@@ -235,8 +318,16 @@ function entryText(entry: LegendEntry, between: string): string {
     return `${entry.code}${between}${entry.name}${about ? ` (${about})` : ""}`;
 }
 
-function legendLine(legend: readonly LegendEntry[]): string {
-    return `# legend ${legend.map((entry) => entryText(entry, "=")).join("; ")}`.replace(/[\t\r\n]+/g, " ");
+/** What the TSV of a table prints. */
+type TableText = Pick<LineTable, "legend" | "rows"> & Partial<Pick<LineTable, "voiceCodes">>;
+
+function legendLine(table: TableText): string {
+    const people = table.legend.map((entry) => entryText(entry, "="));
+    const voice = (table.voiceCodes ?? []).map(({ code, means }) => `${code}=${means}`);
+    return `# legend ${people.join("; ")}${voice.length ? `; voice: ${voice.join("; ")}` : ""}`.replace(
+        /[\t\r\n]+/g,
+        " "
+    );
 }
 
 function rowLine(row: LineTableRow): string {
@@ -244,8 +335,8 @@ function rowLine(row: LineTableRow): string {
 }
 
 /** The table as TSV: the legend line, the header, then one row per line; `rows` prints a part with the same legend. */
-export function lineTableTsv(table: Pick<LineTable, "legend" | "rows">, rows = table.rows): string {
-    return [legendLine(table.legend), tsvLine(LINE_TABLE_COLUMNS), ...rows.map(rowLine)].join("\n");
+export function lineTableTsv(table: TableText, rows = table.rows): string {
+    return [legendLine(table), tsvLine(LINE_TABLE_COLUMNS), ...rows.map(rowLine)].join("\n");
 }
 
 /**
@@ -253,9 +344,9 @@ export function lineTableTsv(table: Pick<LineTable, "legend" | "rows">, rows = t
  * ends at the last change of label that keeps it within the size, when that holds at least half of it; else at the
  * first change of label up to 120 % of the size; else, when one speaker talks on, at the size.
  */
-export function chunkLineTable(table: Pick<LineTable, "legend" | "rows">, chunkChars: number): LineTableRow[][] {
+export function chunkLineTable(table: TableText, chunkChars: number): LineTableRow[][] {
     const { rows } = table;
-    const fixed = legendLine(table.legend).length + tsvLine(LINE_TABLE_COLUMNS).length + 2;
+    const fixed = legendLine(table).length + tsvLine(LINE_TABLE_COLUMNS).length + 2;
     const lengths = rows.map((row) => rowLine(row).length + 1);
     const turnAt = (index: number) => index < rows.length && rows[index]?.label !== rows[index - 1]?.label;
     const chunks: LineTableRow[][] = [];
@@ -302,15 +393,20 @@ export function chunkLineTable(table: Pick<LineTable, "legend" | "rows">, chunkC
 async function readTable(
     opened: OpenedMeeting,
     options: { window?: { fromSec: number; toSec: number }; withVoices?: boolean }
-): Promise<{ raw: RawMeeting; table: LineTable }> {
+): Promise<{ raw: RawMeeting; table: LineTable; refused?: string }> {
     const raw = await channelEvidence(opened, options.window);
-    const verdicts = options.withVoices
-        ? (await previewVoices({ store: opened.store, meeting: opened.record.id })).lines
-        : undefined;
     const record = opened.record;
+    const preview = options.withVoices ? await previewVoices({ store: opened.store, meeting: record.id }) : undefined;
     return {
         raw,
-        table: lineTable({ raw, people: decisionPeople(record), labels: record.speakers.labels, verdicts }),
+        table: lineTable({
+            raw,
+            people: decisionPeople(record),
+            labels: record.speakers.labels,
+            verdicts: preview?.lines,
+            whole: wholeVoiceNames(record),
+        }),
+        ...(preview?.refused ? { refused: preview.refused.reason } : {}),
     };
 }
 
@@ -341,6 +437,8 @@ export function packFacts(options: {
     table: LineTable;
     chunks: readonly PackChunk[];
     devices?: Record<string, unknown>;
+    /** Why the voices could not be read, when they were asked for. */
+    refused?: string;
 }): string {
     const { raw, table, chunks } = options;
     const meeting = raw.meeting;
@@ -361,7 +459,8 @@ export function packFacts(options: {
         `- Start: ${meeting.start}${meeting.end ? `, end: ${meeting.end}` : ""}${meeting.platform ? `, platform: ${meeting.platform}` : ""}`,
         `- Lines: ${table.rows.length} in ${chunks.length} chunks: ${chunks.map((chunk) => `${chunk.file} (idx ${chunk.fromIdx}–${chunk.toIdx}, ${chunk.rows} rows)`).join(", ")}`,
         `- Columns: ${LINE_TABLE_COLUMNS.join(" ")}. t is the line's start; mic is the microphone share 0..100 (empty when no audio covers the line); spk is who the speaking indicator showed, "+" joined ("?" unknown); voice is the best voice with its score ("?" named nobody, "-" no voice verdict for the line); next is the runner-up.`,
-        `- Voices: ${table.voices ? `read; ${table.rows.filter((row) => row.voice !== "-").length} of ${table.rows.length} lines have a voice verdict` : "not read (--no-voices); every voice cell is -"}`,
+        ...table.voiceCodes.map(({ code, means }) => `- Voice ${code}: ${means}.`),
+        `- Voices: ${options.refused ? `not read: ${options.refused}` : table.voices ? `read; ${table.rows.filter((row) => row.voice !== "-").length} of ${table.rows.length} lines have a voice verdict` : "not read (--no-voices); every voice cell is -"}`,
         `- Decisions name a person by a legend code or full name, or "?" (items from-decisions).`,
         "",
         "## Legend",
@@ -430,7 +529,7 @@ export async function packMeeting(
         );
     }
 
-    const { raw, table } = await readTable(opened, { withVoices: options.withVoices !== false });
+    const { raw, table, refused } = await readTable(opened, { withVoices: options.withVoices !== false });
     const devices = (await opened.evidence())?.devices;
     mkdirSync(options.out, { recursive: true });
     const chunks: PackChunk[] = [];
@@ -448,6 +547,9 @@ export async function packMeeting(
     }
 
     const facts = join(options.out, "facts.md");
-    await Bun.write(facts, packFacts({ raw, table, chunks, ...(devices ? { devices } : {}) }));
+    await Bun.write(
+        facts,
+        packFacts({ raw, table, chunks, ...(devices ? { devices } : {}), ...(refused ? { refused } : {}) })
+    );
     return { out: options.out, facts, chunks, rows: table.rows.length, voices: table.voices };
 }

@@ -334,9 +334,9 @@ export const lineTable = defineMethod({
         }),
     result: z.unknown(),
     resultName:
-        "{ legend: { code, name, seat?, self? }[], rows: { idx, t, label, mic, spk, voice, next, text }[], voices }",
+        "{ legend: { code, name, seat?, self?, named? }[], rows: { idx, t, label, mic, spk, voice, next, text }[], voices, voiceCodes: { code, means }[] }",
     effect: "read",
-    doc: `The line table for the speaker pass: one row per transcript line (or per line that starts between from and to, in seconds), keyed by its transcript index idx, with the label, the microphone share 0..100, who the speaking indicator showed ("+" joined, "?" unknown), the best voice with its score ("?" named nobody, "-" not read), the runner-up and the full text; every person is a legend code. withVoices measures the voices first. CLI twin: ${toolCommand("meetings", "evidence")} <meeting> --format tsv [--with-voices] [--from <t>] [--to <t>].`,
+    doc: `The line table for the speaker pass: one row per transcript line (or per line that starts between from and to, in seconds), keyed by its transcript index idx, with the label, the microphone share 0..100, who the speaking indicator showed ("+" joined, "?" unknown), the best voice with its score ("~" before the name of the line's whole voice when its own sound names nobody, "?" and a code of voiceCodes when nobody is named, "-" not read), the runner-up and the full text; every person is a legend code. withVoices measures the voices first. CLI twin: ${toolCommand("meetings", "evidence")} <meeting> --format tsv [--with-voices] [--from <t>] [--to <t>].`,
 });
 export const pack = defineMethod({
     name: "pack",
