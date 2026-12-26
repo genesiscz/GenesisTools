@@ -233,6 +233,7 @@ describe("comments post plan", () => {
         const good = { kind: "reply", bodyHash: stepHash(reply), at: "2026-10-07T05:00:00Z" };
         const requests: string[] = [];
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 requests.push(request.method);
@@ -416,6 +417,7 @@ describe("comments post plan", () => {
     test("a move whose old draft cannot be deleted removes the new one again, so a re-run does not duplicate it", async () => {
         const calls: string[] = [];
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 const path = new URL(request.url).pathname;
@@ -457,6 +459,7 @@ describe("comments post plan", () => {
     test("a move that reused a pending draft never deletes that draft when the old one cannot go", async () => {
         const calls: string[] = [];
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 const path = new URL(request.url).pathname;

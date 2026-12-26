@@ -342,7 +342,7 @@ describe("the session key check before Claude Code starts", () => {
     const KEY = "gts_fixture-key";
 
     async function check(answer: (req: Request) => Response): Promise<string | undefined> {
-        const server = Bun.serve({ port: 0, fetch: answer });
+        const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
 
         try {
             return await sessionKeyProblem({

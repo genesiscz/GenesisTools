@@ -140,6 +140,7 @@ describe("writeAnchoredDraft", () => {
         // GitLab answers the POST with every position field null; the DELETE fails with 502 once.
         const calls: string[] = [];
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 calls.push(request.method);
@@ -175,6 +176,7 @@ describe("writeAnchoredDraft", () => {
     test("posts the old path and old line of a renamed file's context line", async () => {
         const posted: unknown[] = [];
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             async fetch(request) {
                 if (request.method === "GET") {
@@ -211,6 +213,7 @@ describe("writeAnchoredDraft", () => {
     test("refuses a line outside the diff before any write", async () => {
         const calls: string[] = [];
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 calls.push(request.method);
@@ -293,6 +296,7 @@ describe("positioned drafts", () => {
     test("a draft GitLab stored on another line is deleted again", async () => {
         const calls: string[] = [];
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 calls.push(request.method);
@@ -332,6 +336,7 @@ describe("fetchAnchorViews", () => {
         // cwd is not a git checkout, so every view goes through the API fallback.
         const requested: string[] = [];
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 requested.push(new URL(request.url).pathname);
@@ -357,7 +362,7 @@ describe("fetchAnchorViews", () => {
     });
 
     test("keeps leading blank lines, so line 3 is still the file's line 3", async () => {
-        const server = Bun.serve({ port: 0, fetch: () => new Response("\n\nline three\n") });
+        const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("\n\nline three\n") });
 
         try {
             const { views } = await fetchAnchorViews({
@@ -398,6 +403,7 @@ describe("fetchTipViews", () => {
     test("a 404 means the file is not at the tip; any other failure leaves it unknown and warns", async () => {
         // cwd is not a git checkout, so every tip view goes through the files API.
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 const path = new URL(request.url).pathname;
@@ -444,6 +450,7 @@ describe("searchMrsByFiles retries", () => {
     test("a 401 fails at once instead of waiting through five retries", async () => {
         let requests = 0;
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch() {
                 requests += 1;
@@ -1083,6 +1090,7 @@ describe("local images in a draft", () => {
         const seen: Array<{ method: string; path: string; type: string | null }> = [];
         let fail = false;
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 seen.push({

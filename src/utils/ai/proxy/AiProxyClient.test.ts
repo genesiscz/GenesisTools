@@ -5,6 +5,7 @@ import { AiProxyClient } from "./AiProxyClient";
 /** Serve one SSE stream and record what the client asked for. */
 function serveSse(frames: string[]): { url: string; stop: () => void } {
     const server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch() {
             const encoder = new TextEncoder();
@@ -30,6 +31,7 @@ function serveSse(frames: string[]): { url: string; stop: () => void } {
 /** Serve a raw stream body verbatim, so a test can end it without a trailing newline. */
 function serveRaw(body: string): { url: string; stop: () => void } {
     const server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch() {
             return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
