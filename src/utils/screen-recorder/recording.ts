@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { abortableSleep } from "@genesiscz/utils/async";
@@ -69,6 +70,32 @@ import {
 } from "./types";
 
 const { log } = logger.scoped("screen-recorder-recording");
+
+/** When the continuous sound is tried again after the screen pieces took the sound over. */
+export interface SoundRetryTiming {
+    /** The wait before the first, second, … try; the last one repeats. Each try opens capture streams, so it backs off. */
+    delaysMs: readonly number[];
+    /** How long a try may take to show the first sample of every source. */
+    proofMs: number;
+    /** How long the system sound tap may stay without a sample when nothing plays: it gives none until something does. */
+    quietMs: number;
+    /** A continuous sound that ran this long before it stopped starts again at the first delay. */
+    healthyMs: number;
+}
+const SOUND_RETRY: SoundRetryTiming = {
+    delaysMs: [60_000, 120_000, 300_000, 600_000],
+    proofMs: 30_000,
+    quietMs: 5_000,
+    healthyMs: 600_000,
+};
+
+/** What a sound session may tell the recording. One on trial keeps its news until it takes the sound over. */
+interface SoundGate {
+    open: boolean;
+    retired: boolean;
+    microphone?: MicrophoneChange;
+    path?: AudioSystemPath;
+}
 
 function errorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -362,6 +389,8 @@ export interface RecorderConfig<S> {
     audio: AudioState;
     /** Unset preserves the shared core's continuous session behavior; Meetings passes its own setting. */
     audioMode?: "pieces" | "session";
+    /** Unset: the times of the recorder. */
+    soundRetry?: SoundRetryTiming;
     /** The microphone of the continuous sound follows the call or the default input. Unset: it stays. */
     microphoneFollow?: MicrophoneFollow;
     /** Capture only an independent audio session. Never open a display or fall back to frame pieces. */
@@ -457,6 +486,19 @@ export class FrameRecording<S = unknown> extends RecorderControl {
     /** Whether a continuous sound session ever ran, so the fallback note says "stopped" or "did not start". */
     private soundSessionRan = false;
     private readonly soundAbort = new AbortController();
+    /** When the running continuous sound took over, for the backoff of the next try (`performance.now()`). */
+    private soundSince?: number;
+    private soundRetryTimer?: ReturnType<typeof setTimeout>;
+    /** Set by a fallback that can pass, unlike a tool without `audio-record`. */
+    private soundRetryable = false;
+    /** Tries since the continuous sound last ran well; the next delay grows with them. */
+    private soundRetries = 0;
+    /** The running try of the continuous sound beside the pieces, and how to end it. */
+    private soundTrial?: { abort: AbortController; done: Promise<void> };
+    /** Mutes, microphone choices and pauses in progress: a try would start with the state of before them. */
+    private soundChanging = 0;
+    /** When a piece last recorded system sound that is not silence. */
+    private pieceHeardSystemAt = -Infinity;
     private readonly soundNotes: string[] = [];
     private currentSoundPath: RecordingSoundPath = { path: "pieces" };
     private readonly marked: RecordingMarker[] = [];
@@ -523,7 +565,15 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             },
             audioOwnership: config.pieces.audioOwnership,
             hooks: {
-                onLevels: config.hooks.onAudioLevels,
+                onLevels:
+                    config.hooks.onAudioLevels &&
+                    ((block) => {
+                        if (block.system) {
+                            this.pieceHeardSystemAt = performance.now();
+                        }
+
+                        config.hooks.onAudioLevels?.(block);
+                    }),
                 // The displays first: opening the interval saves the kind's state, which then names every display.
                 onStart: (capture) => {
                     this.syncDisplays();
@@ -849,7 +899,11 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         this.config.hooks.onCaptureBlockers?.(next);
     }
 
-    async pause(options?: PauseOptions): Promise<{ state: RecorderState }> {
+    pause(options?: PauseOptions): Promise<{ state: RecorderState }> {
+        return this.changingSound(() => this.pauseNow(options));
+    }
+
+    private async pauseNow(options?: PauseOptions): Promise<{ state: RecorderState }> {
         if (this.stopping) {
             throw new RpcError(RPC_ERRORS.alreadyStopped, "the recording is stopping");
         }
@@ -881,6 +935,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         this.update({ state: "recording" });
         this.config.hooks.onResumed?.();
         this.wake?.();
+        this.scheduleSoundRetry();
         return { state: "recording" };
     }
 
@@ -908,6 +963,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         this.update({ state: "stopping" });
         this.captures.abortAll();
         this.soundAbort.abort();
+        clearTimeout(this.soundRetryTimer);
         this.backoff.abort();
         this.wake?.();
 
@@ -986,7 +1042,11 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         }
     }
 
-    override async muteAudio(source: AudioSource, muted: boolean): Promise<AudioState> {
+    override muteAudio(source: AudioSource, muted: boolean): Promise<AudioState> {
+        return this.changingSound(() => this.applyMute(source, muted));
+    }
+
+    private async applyMute(source: AudioSource, muted: boolean): Promise<AudioState> {
         this.refuseWhileStopping();
         await this.startingSound;
 
@@ -998,14 +1058,14 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             return this.audio;
         }
 
-        const applyMute = () => {
+        const keepMute = () => {
             this.sound = { ...this.sound, muted: { ...this.sound.muted, [source]: muted } };
             this.config.hooks.onAudioChange?.({ kind: "mute", atMs: Date.now(), source, muted });
             return this.audio;
         };
         if (this.soundSession) {
             await this.soundSession.mute(source, muted);
-            return applyMute();
+            return keepMute();
         }
 
         // A capture muted live unmutes live; one started without the source adds it live when its recorder can
@@ -1013,10 +1073,10 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         if (!muted) {
             if (await this.captures.unmuteLive(source, source === "mic" ? this.sound.micDevice : undefined)) {
                 log.info({ id: this.config.live.id, source }, "audio unmuted live");
-                return applyMute();
+                return keepMute();
             }
 
-            const audio = applyMute();
+            const audio = keepMute();
             log.info({ id: this.config.live.id, source }, "audio unmuted; the piece restarts");
             this.captures.abortAll();
             return audio;
@@ -1049,7 +1109,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         const took = lanes.length > 0 ? await changeLanes(lanes, (live) => live.mute?.(source, true)) : [];
         const late = this.recordsUnreached(source, [...owners.map((one) => one.live), ...took]);
         log.info({ id: this.config.live.id, source, late }, "audio muted");
-        const audio = applyMute();
+        const audio = keepMute();
 
         if (late) {
             this.captures.abortAll();
@@ -1058,7 +1118,11 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         return audio;
     }
 
-    override async setAudioInput(deviceId: string): Promise<AudioState> {
+    override setAudioInput(deviceId: string): Promise<AudioState> {
+        return this.changingSound(() => this.chooseAudioInput(deviceId));
+    }
+
+    private async chooseAudioInput(deviceId: string): Promise<AudioState> {
         this.refuseWhileStopping();
         await this.startingSound;
 
@@ -1221,74 +1285,32 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         }
 
         if (!recordsAudioSession(recorder)) {
-            this.fallBackSound("the native recorder has no audio-record command");
+            this.fallBackSound("the native recorder has no audio-record command", { retry: false });
             return;
         }
 
         let session: AudioSession | undefined;
-        let retired = false;
         let startupFailureAt: number | undefined;
+        const gate: SoundGate = { open: true, retired: false };
 
         try {
             session = await recorder.startAudioSession({
-                folder: this.config.live.folder,
-                outDir: join(this.config.pieces.dir, `audio-session-${randomUUID()}`),
-                request: { sources: this.sound.sources, micDeviceId: this.sound.micDevice },
-                withoutScreen: this.config.soundOnly,
-                preferTap: this.neverCaptureSetup?.preferTap === true,
-                microphoneFollow: this.config.microphoneFollow,
-                onMicrophone: (change) => {
-                    if (!retired) {
-                        this.microphoneChanged(change);
-                    }
-                },
-                onSystemPath: (path) => {
-                    if (!retired) {
-                        this.noteNeverCapture({ sound: path });
-                    }
-                },
-                muted: this.sound.sources.filter((source) => this.sound.muted[source]),
+                ...this.soundOptions(gate),
                 paused: this.paused,
                 signal: this.soundAbort.signal,
-                onSegment: (segment) => hooks.onAudioSegment?.(segment),
-                onLevels:
-                    hooks.onAudioLevels &&
-                    ((block) => {
-                        if (!retired) {
-                            hooks.onAudioLevels?.(block);
-                        }
-                    }),
-                onWarning: (warning) => {
-                    if (!retired) {
-                        this.soundWarning(warning);
-                    }
-                },
                 onFailure: (error) => {
-                    if (retired || this.soundAbort.signal.aborted) {
+                    if (gate.retired || this.soundAbort.signal.aborted) {
                         return;
                     }
 
                     // A retired writer can still deliver its final files. A failure during startup rejects the start.
-                    retired = true;
+                    gate.retired = true;
                     if (!session) {
                         startupFailureAt = Date.now();
                         return;
                     }
 
-                    this.soundSession = undefined;
-                    log.warn({ error }, "the continuous sound session stopped");
-                    // Cleanup has its own deadline. A killed process must not delay opening the replacement.
-                    const closing = session.stop().then(
-                        () => undefined,
-                        (stopError: unknown) => log.debug({ stopError }, "failed audio session cleaned up")
-                    );
-                    this.closingSound.add(closing);
-                    void closing.finally(() => this.closingSound.delete(closing));
-                    this.startingSound = this.restartSound(error).catch((restartError: unknown) => {
-                        if (!this.soundAbort.signal.aborted) {
-                            this.fallBackSound(errorText(restartError));
-                        }
-                    });
+                    this.soundDied(session, error);
                 },
             });
             if (session) {
@@ -1296,11 +1318,10 @@ export class FrameRecording<S = unknown> extends RecorderControl {
                 if (session.failureReason) {
                     throw session.failureReason;
                 }
-                this.sound = { ...this.sound, sources: [...session.sources] };
             }
         } catch (error) {
             const atMs = startupFailureAt ?? Date.now();
-            retired = true;
+            gate.retired = true;
             await session
                 ?.stop()
                 .catch((stopError: unknown) => log.debug({ stopError }, "failed audio setup cleaned up"));
@@ -1314,16 +1335,323 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             return;
         }
 
-        this.soundSession = session;
         if (!session) {
-            retired = true;
-            this.fallBackSound("the native recorder has no audio-record command");
+            gate.retired = true;
+            this.fallBackSound("the native recorder has no audio-record command", { retry: false });
             return;
         }
 
+        this.adoptSoundSession(session);
+    }
+
+    /** What every sound session of this recording starts with, and where its news goes while `gate` is open. */
+    private soundOptions(gate: SoundGate): RecorderAudioOptions {
+        const { hooks } = this.config;
+        return {
+            folder: this.config.live.folder,
+            outDir: join(this.config.pieces.dir, `audio-session-${randomUUID()}`),
+            request: { sources: this.sound.sources, micDeviceId: this.sound.micDevice },
+            withoutScreen: this.config.soundOnly,
+            preferTap: this.neverCaptureSetup?.preferTap === true,
+            microphoneFollow: this.config.microphoneFollow,
+            muted: this.sound.sources.filter((source) => this.sound.muted[source]),
+            onMicrophone: (change) => {
+                gate.microphone = change;
+
+                if (gate.open && !gate.retired) {
+                    this.microphoneChanged(change);
+                }
+            },
+            onSystemPath: (path) => {
+                gate.path = path;
+
+                if (gate.open && !gate.retired) {
+                    this.noteNeverCapture({ sound: path });
+                }
+            },
+            onSegment: (segment) => hooks.onAudioSegment?.(segment),
+            onLevels:
+                hooks.onAudioLevels &&
+                ((block) => {
+                    if (gate.open && !gate.retired) {
+                        hooks.onAudioLevels?.(block);
+                    }
+                }),
+            onWarning: (warning) => {
+                if (gate.open && !gate.retired) {
+                    this.soundWarning(warning);
+                } else {
+                    log.debug({ warning }, "a sound session that is not in use warned");
+                }
+            },
+        };
+    }
+
+    private adoptSoundSession(session: AudioSession): void {
+        this.soundSession = session;
         this.soundSessionRan = true;
-        this.currentSoundPath = { path: "session", sources: [...this.sound.sources] };
-        hooks.onSoundPath?.(this.currentSoundPath);
+        this.soundSince = performance.now();
+        this.sound = { ...this.sound, sources: [...session.sources] };
+        this.currentSoundPath = { path: "session", sources: [...session.sources] };
+        this.config.hooks.onSoundPath?.(this.currentSoundPath);
+    }
+
+    /** The continuous sound in use stopped: one restart at once, else the screen pieces take the sound over. */
+    private soundDied(session: AudioSession, error: Error): void {
+        this.soundSession = undefined;
+        log.warn({ error }, "the continuous sound session stopped");
+        // Cleanup has its own deadline. A killed process must not delay opening the replacement.
+        const closing = session.stop().then(
+            () => undefined,
+            (stopError: unknown) => log.debug({ stopError }, "failed audio session cleaned up")
+        );
+        this.closingSound.add(closing);
+        void closing.finally(() => this.closingSound.delete(closing));
+        this.startingSound = this.restartSound(error).catch((restartError: unknown) => {
+            if (!this.soundAbort.signal.aborted) {
+                this.fallBackSound(errorText(restartError));
+            }
+        });
+    }
+
+    /** A try of the continuous sound copies the mutes and the microphone of its start, so a change of them ends it. */
+    private async changingSound<T>(change: () => Promise<T>): Promise<T> {
+        this.soundChanging += 1;
+        this.soundTrial?.abort.abort();
+
+        try {
+            return await change();
+        } finally {
+            this.soundChanging -= 1;
+        }
+    }
+
+    private get soundRetryTiming(): SoundRetryTiming {
+        return this.config.soundRetry ?? SOUND_RETRY;
+    }
+
+    /** The pieces hold the sound after a failure, and the continuous sound can still come back. */
+    private get soundCanReturn(): boolean {
+        return this.currentSoundPath.path === "pieces" && this.soundRetryable && !this.stopping;
+    }
+
+    private scheduleSoundRetry(): void {
+        // A paused recording gives no sample that could prove a try. The resume schedules it.
+        if (!this.soundCanReturn || this.paused || this.soundTrial) {
+            return;
+        }
+
+        const { delaysMs } = this.soundRetryTiming;
+        const delayMs = delaysMs[Math.min(this.soundRetries, delaysMs.length - 1)]!;
+        clearTimeout(this.soundRetryTimer);
+        this.soundRetryTimer = setTimeout(() => {
+            if (!this.soundCanReturn || this.paused) {
+                return;
+            }
+
+            if (this.soundChanging > 0) {
+                this.scheduleSoundRetry();
+                return;
+            }
+
+            const abort = new AbortController();
+            this.soundTrial = { abort, done: this.trySound(abort.signal) };
+            void this.soundTrial.done.finally(() => {
+                this.soundTrial = undefined;
+                this.scheduleSoundRetry();
+            });
+        }, delayMs);
+    }
+
+    /**
+     * Tries the continuous sound while the pieces record on, so a try that fails costs no sound. It takes over only
+     * once every source gave a sample. From that sample on its files own the source, and the pieces, which stop a
+     * moment later, are cut there (`cutAtHandover`): no second is missing and none counts twice.
+     */
+    private async trySound(cancelled: AbortSignal): Promise<void> {
+        const { recorder } = this.config;
+        const gate: SoundGate = { open: false, retired: false };
+        const options = this.soundOptions(gate);
+        const signal = AbortSignal.any([this.soundAbort.signal, cancelled]);
+        const heard = new Map<AudioSource, number>();
+        let news = Promise.withResolvers<void>();
+        const wake = () => {
+            news.resolve();
+            news = Promise.withResolvers<void>();
+        };
+        let session: AudioSession | undefined;
+        let tookOver = false;
+
+        try {
+            if (!recordsAudioSession(recorder)) {
+                return;
+            }
+
+            session = await recorder.startAudioSession({
+                ...options,
+                trial: true,
+                signal,
+                onFirstSound: (source, atMs) => {
+                    heard.set(source, atMs);
+                    wake();
+                },
+                onFailure: (error) => {
+                    if (tookOver && session && !gate.retired && !this.soundAbort.signal.aborted) {
+                        gate.retired = true;
+                        this.soundDied(session, error);
+                    }
+
+                    wake();
+                },
+            });
+
+            if (!session) {
+                return;
+            }
+
+            await this.soundProof({ session, heard, gate, signal, news: () => news.promise });
+            signal.throwIfAborted();
+            tookOver = true;
+            this.takeSoundOver({ session, heard, gate });
+        } catch (error) {
+            if (cancelled.aborted) {
+                log.info({ id: this.config.live.id }, "a change of the sound ended a try of the continuous sound");
+            } else if (!this.soundAbort.signal.aborted) {
+                this.soundRetries += 1;
+                log.warn(
+                    { error, tries: this.soundRetries, id: this.config.live.id },
+                    "the continuous sound cannot take over yet; the screen pieces record on"
+                );
+            }
+        } finally {
+            if (!tookOver) {
+                gate.retired = true;
+                await session?.stop().catch((error: unknown) => log.debug({ error }, "a sound try was cleaned up"));
+                // The pieces hold the same sound, and a file left here would be salvaged beside them.
+                rmSync(options.outDir, { recursive: true, force: true });
+            }
+        }
+    }
+
+    /** Settles once the session on trial records what the pieces record; throws when it does not in time. */
+    private async soundProof(trial: {
+        session: AudioSession;
+        heard: ReadonlyMap<AudioSource, number>;
+        gate: SoundGate;
+        signal: AbortSignal;
+        news: () => Promise<void>;
+    }): Promise<void> {
+        const { session, heard, gate, signal } = trial;
+        const { proofMs, quietMs } = this.soundRetryTiming;
+        const startedAt = performance.now();
+        let othersAt: number | undefined;
+
+        while (true) {
+            signal.throwIfAborted();
+
+            if (session.failureReason) {
+                throw session.failureReason;
+            }
+
+            const absent = this.sound.sources.find(
+                (source) => !this.sound.muted[source] && !session.sources.includes(source)
+            );
+
+            if (absent) {
+                throw new Error(`the continuous sound records no ${absent} sound`);
+            }
+
+            if (gate.microphone?.microphone === null) {
+                throw new Error(`the continuous sound has no microphone: ${gate.microphone.cause ?? "none is there"}`);
+            }
+
+            const silent = session.sources.filter((source) => !heard.has(source));
+            const now = performance.now();
+
+            if (silent.length === 0) {
+                return;
+            }
+
+            const left = startedAt + proofMs - now;
+
+            if (left <= 0) {
+                throw new Error(
+                    `the continuous sound gave no ${silent.join(" or ")} sample within ${proofMs / 1000} s`
+                );
+            }
+
+            let waitMs = left;
+
+            // The tap gives its first sample when something plays. A piece that heard something says the tap is deaf.
+            if (silent.every((source) => source === "system") && gate.path === "tap") {
+                othersAt ??= now;
+
+                if (this.pieceHeardSystemAt < startedAt) {
+                    const quietLeft = othersAt + quietMs - now;
+
+                    if (quietLeft <= 0) {
+                        return;
+                    }
+
+                    waitMs = Math.min(left, quietLeft);
+                }
+            }
+
+            const wait = new AbortController();
+            const stop = () => wait.abort();
+            signal.addEventListener("abort", stop, { once: true });
+            void trial.news().then(stop);
+            await abortableSleep(waitMs, wait.signal).catch(() => undefined);
+            signal.removeEventListener("abort", stop);
+        }
+    }
+
+    private takeSoundOver(trial: {
+        session: AudioSession;
+        heard: ReadonlyMap<AudioSource, number>;
+        gate: SoundGate;
+    }): void {
+        const { session, heard, gate } = trial;
+        const { hooks } = this.config;
+        const untilMs = Date.now();
+        this.soundTrial = undefined;
+        // Counts until it ran well, so a session that keeps dying after its take-over is tried less and less often.
+        this.soundRetries += 1;
+
+        gate.open = true;
+        this.adoptSoundSession(session);
+        // Before the handover is noted: a crash between the two then leaves doubled sound, never a hole.
+        session.accept();
+
+        for (const source of session.sources) {
+            const firstMs = heard.get(source);
+            hooks.onAudioChange?.({
+                kind: "handover",
+                source,
+                atMs: Math.min(firstMs ?? untilMs, untilMs),
+                untilMs,
+                ...(firstMs === undefined ? { quiet: true } : {}),
+            });
+        }
+
+        if (gate.path) {
+            this.noteNeverCapture({ sound: gate.path });
+        }
+
+        if (gate.microphone) {
+            this.microphoneChanged(gate.microphone);
+        }
+
+        this.soundWarning(`The continuous sound records again since ${clockTime(new Date(untilMs))}.`);
+        this.replaceCapturesForSound();
+    }
+
+    /** The running captures end with what they have, and the next pieces start with the sound of now. */
+    private replaceCapturesForSound(): void {
+        if (this.phase !== "stopping" && this.captures.running.size > 0) {
+            this.capturesReplacedForSound = new Set(this.captures.running.values());
+            this.captures.abortAll();
+        }
     }
 
     private microphoneChanged(change: MicrophoneChange): void {
@@ -1374,7 +1702,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         await this.startSound();
     }
 
-    private fallBackSound(reason: string): void {
+    private fallBackSound(reason: string, options: { retry?: boolean } = {}): void {
         if (this.config.soundOnly) {
             this.config.hooks.onError?.(new Error(`Sound recording failed: ${reason}`));
             this.requestStop();
@@ -1388,12 +1716,17 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         const now = new Date();
         const time = clockTime(now);
         this.currentSoundPath = { path: "pieces", since: now.toISOString(), reason };
+        this.soundRetryable = options.retry !== false;
+
+        if (this.soundSince !== undefined && performance.now() - this.soundSince >= this.soundRetryTiming.healthyMs) {
+            this.soundRetries = 0;
+        }
+
+        this.soundSince = undefined;
         // Each piece opens a microphone of its own and does not say which.
         this.sound = { ...this.sound, microphone: undefined };
-        if (this.phase === "recording" && this.captures.running.size > 0) {
-            this.capturesReplacedForSound = new Set(this.captures.running.values());
-            this.captures.abortAll();
-        }
+        // Also while it is paused: a capture without sound would go on without it after the resume.
+        this.replaceCapturesForSound();
         this.config.hooks.onSoundPath?.(this.currentSoundPath);
         // The pieces take the system sound with their display stream.
         this.noteNeverCapture({ sound: "stream" });
@@ -1403,6 +1736,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
                 ? `The continuous sound stopped at ${time} (${reason}). The sound is recorded inside the screen pieces since then; sound between two pieces can be missing.`
                 : `The continuous sound did not start at ${time} (${reason}). The sound is recorded inside the screen pieces; sound between two pieces can be missing.`
         );
+        this.scheduleSoundRetry();
     }
 
     private soundWarning(warning: string): void {
@@ -1457,6 +1791,8 @@ export class FrameRecording<S = unknown> extends RecorderControl {
                 hooks.onAudioChange?.({ kind: "stop", atMs: Date.now() });
             }
             this.soundAbort.abort();
+            clearTimeout(this.soundRetryTimer);
+            await this.soundTrial?.done;
             await this.startingSound?.catch((error: unknown) =>
                 log.debug({ error }, "audio startup ended with the loop")
             );

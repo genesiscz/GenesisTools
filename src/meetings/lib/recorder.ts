@@ -85,6 +85,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
             settings: run.settings,
             audio: run.audio,
             audioMode: run.audioMode,
+            soundRetry: deps.soundRetry,
             microphoneFollow: run.microphoneFollow,
             soundOnly: Boolean(state.withoutScreen),
             stopOnSignals: true,

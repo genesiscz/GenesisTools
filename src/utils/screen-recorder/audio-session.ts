@@ -67,8 +67,62 @@ export const audioCaptureChangeSchema = z.discriminatedUnion("kind", [
         lost: z.boolean().optional(),
     }),
     z.object({ kind: z.literal("mute"), source: z.enum(AUDIO_SOURCES), atMs: z.number(), muted: z.boolean() }),
+    /** The continuous sound took a source back from the screen pieces, which recorded on until it proved that it hears. */
+    z.object({
+        kind: z.literal("handover"),
+        source: z.enum(AUDIO_SOURCES),
+        /** The first sample of the continuous sound: the pieces own the source before it, and nothing from it on. */
+        atMs: z.number(),
+        /** When the pieces were told to stop. A piece that started from `atMs` to here holds only doubled sound. */
+        untilMs: z.number(),
+        /** Nothing had played yet, so the tap had no sample to show. Until its first file there is silence, no loss. */
+        quiet: z.boolean().optional(),
+    }),
 ]);
 export type AudioCaptureChange = z.infer<typeof audioCaptureChangeSchema>;
+export type SoundHandover = Extract<AudioCaptureChange, { kind: "handover" }>;
+
+interface PieceSound {
+    durationMs: number;
+    mutedSpans: Array<[number, number]>;
+    lostSpans?: Array<[number, number]>;
+    lostSpanReasons?: string[];
+}
+
+/**
+ * The sound of a screen piece without what the continuous sound recorded too, so each second has one owner. The file
+ * keeps its length; readers go by `durationMs`. Answers the same object when nothing is doubled.
+ */
+export function cutAtHandover<T extends PieceSound>(
+    piece: T,
+    options: { source: AudioSource; fromMs: number; changes: readonly AudioCaptureChange[] }
+): T {
+    const { source, fromMs, changes } = options;
+    let lengthMs = piece.durationMs;
+    for (const change of changes) {
+        if (change.kind === "handover" && change.source === source && fromMs <= change.untilMs) {
+            lengthMs = Math.min(lengthMs, Math.max(0, change.atMs - fromMs));
+        }
+    }
+
+    if (lengthMs === piece.durationMs) {
+        return piece;
+    }
+
+    const cut = (spans: Array<[number, number]>) =>
+        spans.flatMap(
+            ([from, to]): Array<[number, number]> => (from < lengthMs ? [[from, Math.min(to, lengthMs)]] : [])
+        );
+    return {
+        ...piece,
+        durationMs: lengthMs,
+        mutedSpans: cut(piece.mutedSpans),
+        ...(piece.lostSpans ? { lostSpans: cut(piece.lostSpans) } : {}),
+        ...(piece.lostSpans && piece.lostSpanReasons
+            ? { lostSpanReasons: piece.lostSpanReasons.filter((_, i) => piece.lostSpans![i]![0] < lengthMs) }
+            : {}),
+    };
+}
 
 const segmentStartedSchema = audioSegmentSchema.pick({ file: true, source: true, zeroAt: true }).extend({
     event: z.literal("segment-started"),
@@ -82,7 +136,14 @@ const AUDIO_LEDGER = "audio.jsonl";
  * two steps leaves this marker, and `finishAudioHandoffs` completes the step that did not happen.
  */
 const HANDOFF_SUFFIX = ".handoff.json";
+/** In the folder of a session on trial (`RecorderAudioOptions.trial`): the screen pieces hold the same sound. */
+const TRIAL_MARKER = "sound-trial";
 const handoffSchema = z.object({ from: z.string().min(1), row: audioSegmentSchema });
+
+/** Whether `file` lies in the folder of a session that was still on trial, so its sound is in the pieces too. */
+export function isSoundOnTrial(file: string): boolean {
+    return existsSync(join(dirname(file), TRIAL_MARKER));
+}
 
 function ledgerNames(folder: string, file: string): boolean {
     let text: string;
@@ -303,7 +364,11 @@ export interface RecorderAudioOptions {
     /** Applied by the native process before it accepts its first buffer. */
     muted?: AudioSource[];
     paused?: boolean;
+    /** Keeps closed files back until `accept()`: other captures still record the same sound. */
+    trial?: boolean;
     signal?: AbortSignal;
+    /** A source's first sample is in its file; `atMs` is that sample's wall-clock time. Once per source. */
+    onFirstSound?: (source: AudioSource, atMs: number) => void;
     onSegment?: (segment: AudioSegment) => void;
     onWarning?: (warning: string) => void;
     onFailure?: (error: Error) => void;
@@ -349,6 +414,9 @@ export class AudioSession {
     private stopping?: Promise<{ segments: number; warnings: string[] }>;
     private failure?: Error;
     private segments = 0;
+    /** Closed files of a session on trial; undefined once it was accepted. */
+    private held?: Array<{ from: string; row: AudioSegment }>;
+    private readonly heard = new Set<AudioSource>();
     private readonly prefix = randomUUID();
     private readonly abort = () => {
         void this.stop().catch((error: unknown) => log.warn({ error }, "audio stop failed"));
@@ -358,6 +426,10 @@ export class AudioSession {
         if ("outDir" in options) {
             mkdirSync(options.outDir, { recursive: true });
             mkdirSync(join(options.folder, "audio"), { recursive: true });
+            if (options.trial) {
+                this.held = [];
+                writeFileSync(join(options.outDir, TRIAL_MARKER), "");
+            }
         }
         const argv = [
             ...options.argv,
@@ -477,14 +549,45 @@ export class AudioSession {
         }
         if (started.success) {
             writeFileSync(join(this.options.outDir, `${row.file}.json`), SafeJSON.stringify(started.data));
+            if (!this.heard.has(row.source)) {
+                this.heard.add(row.source);
+                this.options.onFirstSound?.(row.source, Date.parse(started.data.zeroAt));
+            }
             return;
         }
-        const closed = audioSegmentSchema.parse(raw);
-        const file = `audio/${this.prefix}-${row.file}`;
-        const kept = { ...closed, file };
-        handOverSegment(this.options.outDir, this.options.folder, row.file, kept);
+        const closed = { from: row.file, row: audioSegmentSchema.parse(raw) };
+        if (this.held) {
+            this.held.push(closed);
+            return;
+        }
+        this.keep(closed);
+    }
+
+    private keep({ from, row }: { from: string; row: AudioSegment }): void {
+        if (!("outDir" in this.options)) {
+            return;
+        }
+        const kept = { ...row, file: `audio/${this.prefix}-${from}` };
+        handOverSegment(this.options.outDir, this.options.folder, from, kept);
         this.segments += 1;
         this.options.onSegment?.(kept);
+    }
+
+    /** Ends the trial: the files closed so far and every later one belong to the recording. */
+    accept(): void {
+        const held = this.held;
+        if (!held || !("outDir" in this.options)) {
+            return;
+        }
+        this.held = undefined;
+        rmSync(join(this.options.outDir, TRIAL_MARKER), { force: true });
+        try {
+            for (const segment of held) {
+                this.keep(segment);
+            }
+        } catch (error) {
+            this.fail(error);
+        }
     }
 
     private event(line: string): void {

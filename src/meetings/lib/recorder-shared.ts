@@ -24,6 +24,7 @@ import { absoluteFrameName, type JpegConverter, sipsJpeg } from "@genesiscz/util
 import { liveRecordingId } from "@genesiscz/utils/screen-recorder/live";
 import { recordedMicrophoneSchema } from "@genesiscz/utils/screen-recorder/microphone";
 import { FRAME_RECORDERS } from "@genesiscz/utils/screen-recorder/recorders";
+import type { SoundRetryTiming } from "@genesiscz/utils/screen-recorder/recording";
 import { CaptureError, type FrameRecorder } from "@genesiscz/utils/screen-recorder/types";
 import { z } from "zod";
 import { frameFiles } from "./frame-index";
@@ -215,6 +216,8 @@ export interface RecorderDeps {
     /** Where the live recording entry goes (the genesis-tools root's `recordings/live/` by default). */
     liveDir?: string;
     pieceSec: number;
+    /** When the continuous sound is tried again after it failed; unset: the times of the shared recorder. */
+    soundRetry?: SoundRetryTiming;
     failurePauseMs: number;
     /** How long the stop waits for the sound left in the piece folders (30 s by default). */
     salvageDeadlineMs?: number;

@@ -32,6 +32,7 @@ import {
     type AudioSegment,
     audioCaptureChangeSchema,
     finishAudioHandoffs,
+    isSoundOnTrial,
     salvagedAudioTiming,
 } from "@genesiscz/utils/screen-recorder/audio-session";
 import type { CaptureBlockersStatus, StreamReason } from "@genesiscz/utils/screen-recorder/capture-blockers";
@@ -660,6 +661,11 @@ export class MeetingRun {
             const stat = statSync(path, { throwIfNoEntry: false });
 
             if (!stat?.isFile() || stat.size === 0) {
+                continue;
+            }
+
+            if (isSoundOnTrial(path)) {
+                log.info({ meeting: this.meetingId, path }, "left out a sound try; the screen pieces hold its sound");
                 continue;
             }
 
