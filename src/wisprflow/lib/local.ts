@@ -642,7 +642,7 @@ export function dictionaryPhrases(): string[] {
 }
 
 /** A bound row limit: a positive integer, else the default 25 (`--limit abc` must not reach the SQL). */
-function rowLimit(limit: number | undefined): number {
+export function rowLimit(limit: number | undefined): number {
     return limit !== undefined && Number.isInteger(limit) && limit > 0 ? limit : 25;
 }
 

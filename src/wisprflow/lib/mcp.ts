@@ -2,6 +2,7 @@ import { data, isError, type Kit, text, withKit } from "@app/scripts/lib/kit";
 import { logger } from "@genesiscz/utils/logger";
 import { vaultPurpose, withVaultPurpose } from "@genesiscz/utils/security/vault-purpose";
 import type { Participant, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import { withoutWordLoops } from "./live";
 import { fillMentions } from "./speakers";
 import type { CalendarEvent, Folder, Meeting, MeetingSummary, ScratchpadNote } from "./types";
 
@@ -245,7 +246,7 @@ export async function getMcpMeeting(
             summary: fillMentions(head.summary ?? "", participants),
             notes: fillMentions(content, participants),
             participants,
-            transcript: parseMcpTranscript(transcript),
+            transcript: withoutWordLoops(parseMcpTranscript(transcript)),
         };
     }, `read Wispr Flow meeting ${id} from its MCP server through the mcp-manager gateway`);
 }
