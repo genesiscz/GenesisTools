@@ -23,6 +23,7 @@ describe.skipIf(skip.unlessMac)("WebViewPool integration (Alza-style bulk walk)"
     const html = `<!doctype html><html><head><title>fixture</title></head><body>${fixture}</body></html>`;
     // Ephemeral port (0) — Bun.serve assigns a free port; `server.port` is set once serve() returns.
     const server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch(_req: Request): Response {
             return new Response(html, {

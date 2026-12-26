@@ -89,6 +89,7 @@ describe("getText deadline", () => {
     // line still on screen.
     test("a stalled response aborts and reports rather than hanging", async () => {
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             // Never responds. The deadline is the only thing that can end this.
             fetch: () => new Promise<Response>(() => {}),
@@ -109,7 +110,7 @@ describe("getText deadline", () => {
     });
 
     test("a normal response is unaffected by the deadline", async () => {
-        const server = Bun.serve({ port: 0, fetch: () => new Response("hello") });
+        const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("hello") });
 
         try {
             const result = await getText(`http://127.0.0.1:${server.port}/ok`, { timeoutMs: 5000 });

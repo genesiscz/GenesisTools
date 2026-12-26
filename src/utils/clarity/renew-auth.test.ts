@@ -3,6 +3,7 @@ import { ClarityApi } from "./api.js";
 
 const seen: string[] = [];
 const server = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch(req) {
         const token = req.headers.get("authToken") ?? "";

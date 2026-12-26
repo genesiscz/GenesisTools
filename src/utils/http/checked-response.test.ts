@@ -2,11 +2,13 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { fetchWithCheckedRedirects } from "./checked-response";
 
 const echo = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch: (request) =>
         Response.json({ authorization: request.headers.get("authorization"), accept: request.headers.get("accept") }),
 });
 const origin = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch: (request) => {
         const path = new URL(request.url).pathname;

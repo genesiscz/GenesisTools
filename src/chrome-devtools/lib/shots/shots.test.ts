@@ -773,6 +773,7 @@ describe.skipIf(!HAS_CHROME)("running a shot book in headless Chrome", () => {
 
     beforeAll(() => {
         server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch: (request) =>
                 new URL(request.url).pathname === "/slow"
@@ -882,7 +883,7 @@ describe.skipIf(!HAS_CHROME)("running a shot book in headless Chrome", () => {
 
     test("a failed navigation and a page that never loads fail their shot with the URL, not as a later miss", async () => {
         // a port nobody listens on any more (port 1 is one Chrome refuses as unsafe, before it connects)
-        const closed = Bun.serve({ port: 0, fetch: () => new Response("") });
+        const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
         const refused = closed.port;
         closed.stop(true);
         const book = parseShotBook(

@@ -211,6 +211,7 @@ describe("triggerJenkinsBuild queue location", () => {
 function fakeJenkins(handler: (req: Request, path: string) => Response | Promise<Response>) {
     const requests: string[] = [];
     const server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch(req) {
             const url = new URL(req.url);
