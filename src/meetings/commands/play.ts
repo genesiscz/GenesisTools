@@ -446,6 +446,10 @@ async function play(ref: string, opts: PlayOptions): Promise<void> {
             } else {
                 opts.json ? out.result(SafeJSON.stringify(result, null, 2)) : out.println(result.path);
             }
+
+            if (result.cut && result.quiet && !opts.json) {
+                ui.warn(result.quiet);
+            }
             return;
         }
         const played = await playMeetingSound({
@@ -470,6 +474,10 @@ async function play(ref: string, opts: PlayOptions): Promise<void> {
                 ? `Would play ${record.id} from ${formatClock(played.fromSec)} on ${played.track} in ${played.player}: ${played.argv.join(" ")}`
                 : `Playing ${record.id} from ${formatClock(played.fromSec)} on ${played.track} in ${played.player}: ${basename(played.audioPath)}${later}.`
         );
+
+        if (played.quiet) {
+            ui.warn(played.quiet);
+        }
     } catch (err) {
         fail(new Error(momentFailure(err), { cause: err }));
     }

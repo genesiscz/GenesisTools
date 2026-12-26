@@ -1220,7 +1220,7 @@ export const play = defineMethod({
     resultName:
         "{ track, path, channel?, fileFromSec, fileToSec, clock, fromSec, audioPath?, plannedCut?, startSec, cut, cutParts?, parts, list?, player, argv, pid? }",
     effect: "reversible",
-    doc: `Play the meeting's sound from atSec (transcript seconds) in VLC or ffplay, on through the track's later pieces, or with toSec and track that range as one cut. Returns what plays (parts with their file seconds), the player's command line and, once started, its pid; start: false plans only. A future WAV appears under plannedCut with audioPath and cutParts, and cut is false. CLI twin: ${toolCommand("meetings", "play")} <meeting> <time> [--to <time> --track <kind>] --json [--no-start]. clip: true cuts the exact range without playing and save: true keeps it (--clip, --save); start: false plans the cut and writes nothing.`,
+    doc: `Play the meeting's sound from atSec (transcript seconds) in VLC or ffplay, on through the track's later pieces, or with toSec and track that range as one cut. Returns what plays (parts with their file seconds), the player's command line and, once started, its pid, and quiet when the chosen track is almost silent there; start: false plans only. A future WAV appears under plannedCut with audioPath and cutParts, and cut is false. CLI twin: ${toolCommand("meetings", "play")} <meeting> <time> [--to <time> --track <kind>] --json [--no-start]. clip: true cuts the exact range without playing and save: true keeps it (--clip, --save); start: false plans the cut and writes nothing.`,
 });
 
 export const diff = defineMethod({

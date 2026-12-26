@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { agentInstructionsResult, formatAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
+import { wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { addGlobalVerboseOption } from "@genesiscz/utils/cli/commander";
 import { suggestEnumFlag } from "@genesiscz/utils/cli/executor";
 import { registerRequestedTrees } from "@genesiscz/utils/cli/lazy-registrars";
@@ -1460,6 +1461,59 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
         process.exitCode = 0;
     }
 });
+
+test.skipIf(!Bun.which("ffmpeg"))(
+    "a clip of a track that is silent there says so, and one with sound does not",
+    async () => {
+        const store = new MeetingStore();
+        const record = await store.create(
+            { title: "Silent side", start: "2026-11-01T10:00:00Z", createdBy: "new" },
+            { command: "new", change: "fixture" }
+        );
+        const folder = store.folder(record.id);
+        const wav = (file: string, level: number) => {
+            const pcm = Buffer.alloc(16_000 * 2 * 2);
+            for (let frame = 0; frame < pcm.length / 2; frame++) {
+                pcm.writeInt16LE(Math.round(level * Math.sin(frame / 5)), frame * 2);
+            }
+            writeFileSync(join(folder, file), wavOfPcm16(pcm, 16_000));
+        };
+        wav("mic.wav", 6000);
+        wav("system.wav", 20);
+        const rows = (["mic", "system"] as const).map((source) => ({
+            file: `${source}.wav`,
+            source,
+            at: "1970-01-01T00:00:10Z",
+            durationMs: 2000,
+            mutedSpans: [],
+        }));
+        const sound = meetingSound({ folder, timelineZeroMs: 0, tracks: "best", rows });
+        const opened = spyOn(OpenedMeeting.prototype, "sound").mockResolvedValue(sound);
+        const printed = spyOn(out, "println").mockImplementation(() => {});
+        const warned = spyOn(ui, "warn").mockImplementation(() => {});
+        try {
+            for (const [track, warnings] of [
+                ["mic-raw", 0],
+                ["system", 1],
+            ] as const) {
+                const program = new Command().exitOverride();
+                await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "play" });
+                await program.parseAsync(["play", record.id, "--at", "10", "--to", "12", "--track", track, "--clip"], {
+                    from: "user",
+                });
+                expect(process.exitCode ?? 0).toBe(0);
+                expect(warned).toHaveBeenCalledTimes(warnings);
+            }
+
+            expect(warned.mock.calls.at(-1)?.[0]).toContain("system is almost silent for the first 2 s");
+        } finally {
+            opened.mockRestore();
+            printed.mockRestore();
+            warned.mockRestore();
+            process.exitCode = 0;
+        }
+    }
+);
 
 test("set refuses a seats conflict before the write warning, and finish warns for any ref to the original", async () => {
     const store = new MeetingStore();
