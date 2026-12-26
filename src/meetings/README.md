@@ -758,6 +758,7 @@ OCR is a second phase in a process of its own, so a stuck OCR never holds or sto
 each indexed frame that has no `ocr.jsonl` row yet, in index order, with Vision in the OCR languages of the meeting
 language (`languages.<global.language>.ocr`, `cs-CZ` and `en-US` for `cs`), appends its row (each names its
 `displayId`), and ends once the recording stopped and every frame has a row. A restart goes on where `ocr.jsonl` ends.
+A `--follow` worker and its OCR helper run at niceness 10, so the call goes first; a run by hand has normal priority.
 A read that throws is tried again; after 3 failed reads in a row the worker starts a fresh OCR helper (a long-lived
 one answered every read with `CRImageReaderError error 1` for an hour on 2026-11-11). When the fresh helper fails too,
 the worker reads a different frame right after: when that one reads, the first frame is bad and gets a row with
