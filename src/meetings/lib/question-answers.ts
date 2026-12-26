@@ -805,6 +805,14 @@ function answerSeveral(
  * (a range's speaker, a term's spelling, a join's speaker) or rejected when the answer is "none of these". Returns
  * the confirmed term and join corrections for the ledger. Mutates `record`.
  */
+/** Whom an answer to a question can name without a question back: its choices and the people who were there. */
+export function answerPeople(record: MeetingRecord, question: QuestionItem, more: readonly string[] = []): string[] {
+    return [...question.choices, ...recordPeople(record), ...more].filter(
+        (name) =>
+            question.choices.some((choice) => sameName(choice, name)) || personPresent(record, name, question.fromSec)
+    );
+}
+
 export function answerQuestion(
     record: MeetingRecord,
     id: string,
@@ -812,6 +820,8 @@ export function answerQuestion(
         answer: string;
         /** A journaled single-speaker name can be absent from this copy's current choice list. */
         knownSpeaker?: boolean;
+        /** A one-word name in the answer is a new person: somebody was asked and said so (`answerCheck`). */
+        newPerson?: boolean;
         comment?: string;
         now: string;
         except?: readonly string[];
@@ -844,10 +854,7 @@ export function answerQuestion(
         throw new Error("An empty answer decides nothing: answer with a person, word or comment");
     }
     const nameOf = options.name ?? ((name: string) => name);
-    const candidates = [...question.choices, ...recordPeople(record), ...(options.people ?? [])].filter(
-        (name) =>
-            question.choices.some((choice) => sameName(choice, name)) || personPresent(record, name, question.fromSec)
-    );
+    const candidates = answerPeople(record, question, options.people);
     const self = record.participants.find((person) => person.self)?.name;
     // The current name of each person first, then the stored one: either names the person.
     const people = [...candidates.map(nameOf), ...candidates];
@@ -857,7 +864,9 @@ export function answerQuestion(
             : undefined;
     const stated =
         known?.kind === "comment"
-            ? statedAnswer(known.text, (name) => people.find((person) => personKey(person) === personKey(name)))
+            ? statedAnswer(known.text, (name) => people.find((person) => personKey(person) === personKey(name)), {
+                  newPerson: options.newPerson,
+              })
             : undefined;
     if (stated && stated.kind !== "people") {
         if (stated.kind === "several") {

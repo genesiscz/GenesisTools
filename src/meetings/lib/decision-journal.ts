@@ -55,8 +55,10 @@ import { heardIn, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { prepareFindings } from "./add-findings";
+import { answerCheck } from "./answer-checks";
 import { ANSWER_LOG_FILE, type AnswerEvent, appendAnswerEvent, appendAnswerEvents, roundRunning } from "./answer-log";
 import {
+    type AnswerCheck,
     type AnswerRecheckAction,
     type CommentAction,
     type Decided,
@@ -229,6 +231,8 @@ interface ActionOutcome {
     stamps: boolean;
     /** Notes besides the skips (an added finding whose transcript anchor did not match). */
     warnings?: string[];
+    /** What an answer leaves to ask back (`answerCheck`). */
+    check?: AnswerCheck;
 }
 
 /** Read before the record's lock, for the actions that need more than the record (a split's transcript). */
@@ -292,6 +296,8 @@ function putField(record: MeetingRecord, field: FieldChange["field"], value: Fie
 
 interface ActionContext {
     now: string;
+    /** The token that the entry of this decision gets. */
+    token: string;
     longestClipSec: number;
     prepared: Prepared;
     /** A saved entry of this meeting by its token, for reopen and revert. */
@@ -1129,11 +1135,14 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
             }
 
             const asked = structuredClone(question);
+            // The suggestion is read before the answer changes the items it decides.
+            const before = { ...record, items: structuredClone(record.items) };
             let corrections: Correction[];
             try {
                 corrections = answerQuestion(record, question.id, {
                     answer: action.answer,
                     knownSpeaker: action.knownAnswer !== undefined,
+                    newPerson: action.newPerson,
                     transcript: context.prepared.transcript,
                     longestClipSec,
                     people: context.prepared.people,
@@ -1186,7 +1195,19 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 action.lookAlikes === "leave" || question.status !== "confirmed"
                     ? { settled: [], corrections: [] }
                     : settleLookAlikes(record, asked, { answer: question.answer ?? action.answer, now, except });
+            const check = action.knownAnswer
+                ? undefined
+                : answerCheck({
+                      before,
+                      asked,
+                      question,
+                      action,
+                      token: context.token,
+                      people: context.prepared.people,
+                      ...(context.prepared.name ? { name: context.prepared.name } : {}),
+                  });
             return {
+                ...(check ? { check } : {}),
                 history: { command: "listen", change: `${question.id} → ${action.answer}` },
                 settled: alike.settled,
                 corrections: [...undone, ...corrections, ...alike.corrections],
@@ -1605,7 +1626,13 @@ export function planAgentReverts(record: MeetingRecord, newestFirst: readonly Jo
         ACTIONS.revert.mutate(
             draft,
             { kind: "revert", token: entry.token },
-            { now: entry.at, entryOf: () => entry, prepared: {}, longestClipSec: DEFAULT_LONGEST_CLIP_SEC }
+            {
+                now: entry.at,
+                token: entry.token,
+                entryOf: () => entry,
+                prepared: {},
+                longestClipSec: DEFAULT_LONGEST_CLIP_SEC,
+            }
         );
         targets.push({ token: entry.token, at: entry.at, kind: entry.action.kind });
     }
@@ -2761,6 +2788,7 @@ export class DecisionJournal {
         let known: Map<string, JournalEntry> | undefined;
         const context: ActionContext = {
             now: at,
+            token,
             longestClipSec: this.options.longestClipSec ?? DEFAULT_LONGEST_CLIP_SEC,
             prepared,
             entryOf: (wanted) => {
@@ -2935,6 +2963,8 @@ export class DecisionJournal {
                 },
                 skipped: outcome.skipped ?? [],
                 ...warnings,
+                // A plan saves no entry, so there is nothing that a choice could replace.
+                ...(save && outcome.check ? { check: outcome.check } : {}),
             };
             return undefined;
         };

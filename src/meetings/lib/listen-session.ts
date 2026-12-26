@@ -3,7 +3,7 @@ import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
 import type { DecisionActor, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { type AnswerEvent, appendAnswerEvent, type RoundEndReason, roundRunning } from "./answer-log";
-import type { Decided, DecisionAction, DecisionSkip } from "./decision-actions";
+import type { AnswerAction, AnswerCheck, Decided, DecisionAction, DecisionSkip } from "./decision-actions";
 import { DecisionJournal, type JournalEntry, type MicShare, type SplitInputs } from "./decision-journal";
 import { personKey } from "./listen-answers";
 import { type KnownAnswer, KnownSpeakerAnswers } from "./listen-known";
@@ -55,6 +55,8 @@ export interface ListenAdapter {
     ask(asked: AskedQuestion): Promise<ListenOutcome>;
     /** Esc on the round's first question: true leaves the round. */
     confirmLeave(): Promise<boolean>;
+    /** Asks back once about a saved answer (`Decided.check`): the decision that replaces it, or undefined to keep it. */
+    settle?(check: AnswerCheck): Promise<AnswerAction | undefined>;
     note(note: SessionNote): void | Promise<void>;
 }
 
@@ -101,6 +103,8 @@ export interface ListenSessionOptions {
 interface Step {
     question: QuestionItem;
     token: string;
+    /** The token of the first answer that this one replaced after its check. */
+    replaced?: string;
     /** A comment can change the journal while leaving the question open. */
     status?: QuestionItem["status"];
     answer?: string;
@@ -413,7 +417,7 @@ export class ListenSession {
     }
 
     private async decide(question: QuestionItem, outcome: ListenAnswer | "skip", known?: KnownAnswer): Promise<void> {
-        const { entry, skipped } = await this.decisions.apply({
+        const first = await this.decisions.apply({
             meeting: this.options.meeting.id,
             action:
                 outcome === "skip"
@@ -428,6 +432,8 @@ export class ListenSession {
                       },
             ...(known ? { reason: `known answer from ${known.meeting} ${known.date}` } : this.reason()),
         });
+        const settled = await this.settle(first);
+        const { entry, skipped } = settled ?? first;
         this.lastSkipped = skipped;
 
         // The question was decided elsewhere while it was asked: that decision stays, and this one is dropped.
@@ -445,12 +451,17 @@ export class ListenSession {
             return;
         }
 
+        if (settled && first.entry) {
+            this.entries.push(first.entry);
+        }
+
         this.entries.push(entry);
         const saved = entry.changes.find((change) => change.id === question.id)?.after;
         const original = question.evidence?.originalSpeaker;
         this.steps.push({
             question,
             token: entry.token,
+            ...(settled && first.entry ? { replaced: first.entry.token } : {}),
             settled: entry.settled,
             ...(known ? { known: true } : {}),
             status: saved?.status,
@@ -471,10 +482,26 @@ export class ListenSession {
         await this.options.adapter.note({
             kind: "decided",
             label: questionLabel(record, question.id),
-            outcome,
+            outcome:
+                settled && entry.action.kind === "answer" && outcome !== "skip"
+                    ? { ...outcome, answer: entry.action.answer }
+                    : outcome,
             ...(known ? { knownDate: known.date } : {}),
             settled: entry.settled.map((id) => questionLabel(record, id)),
         });
+    }
+
+    /** The answer after its check, when the person picked something else than what was saved. */
+    private async settle({ check }: Decided): Promise<Decided | undefined> {
+        const action = check && (await this.options.adapter.settle?.(check));
+
+        if (!action) {
+            return undefined;
+        }
+
+        const meant = await this.decisions.apply({ meeting: this.options.meeting.id, action, ...this.reason() });
+        // A refused replacement leaves the first answer as it was saved.
+        return meant.entry ? meant : undefined;
     }
 
     /** Undoes the last decision through its journal token; returns its question, or nothing at the round's start. */
@@ -487,14 +514,17 @@ export class ListenSession {
         }
 
         try {
-            const { entry } = await this.decisions.revert({
-                meeting: this.options.meeting.id,
-                token: last.token,
-                ...this.reason(),
-            });
+            // An answer that replaced another one brings that one back, so both are undone, the newest first.
+            for (const token of [last.token, ...(last.replaced ? [last.replaced] : [])]) {
+                const { entry } = await this.decisions.revert({
+                    meeting: this.options.meeting.id,
+                    token,
+                    ...this.reason(),
+                });
 
-            if (entry) {
-                this.entries.push(entry);
+                if (entry) {
+                    this.entries.push(entry);
+                }
             }
         } catch (error) {
             if (!(error instanceof MeetingsConflictError)) {

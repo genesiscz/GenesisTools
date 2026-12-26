@@ -4387,10 +4387,23 @@ describe("listen answers without a service", () => {
             });
             expect((await run("Q3", "Erín"))[3]).toMatchObject({ answer: people[0], status: "confirmed" });
             expect((await run("Q4", "Casey"))[4]).toMatchObject({ comment: "Casey", status: "suggested" });
-            expect(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]))).toMatchObject({
-                candidates: people.slice(1),
+            const casey = SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0]));
+            expect(casey).toMatchObject({ candidates: people.slice(1), check: { kind: "new-person" } });
+            // Without a terminal the reply gives the command of each choice, and the last one needs none.
+            expect(casey.check.choices).toEqual([
+                { label: people[1], command: expect.stringContaining(`--replaces ${casey.token}`) },
+                { label: people[2], command: expect.stringContaining(`--replaces ${casey.token}`) },
+                { label: "Add Casey as a new person", command: expect.stringContaining("--new-person") },
+                { label: "Keep it as a comment" },
+            ]);
+            const added = await run("Q4", "Casey", "--new-person", "--replaces", casey.token);
+            expect(added[4]).toMatchObject({ answer: "Casey", status: "confirmed" });
+            expect(added[4]).not.toHaveProperty("comment");
+            const token = SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0])).token;
+            expect((await run("Q4", "reed", "--replaces", token))[4]).toMatchObject({
+                answer: people[2],
+                status: "confirmed",
             });
-            expect((await run("Q4", "reed"))[4]).toMatchObject({ answer: people[2], status: "confirmed" });
             expect((await run("Q5", "rose."))[5]).toMatchObject({ comment: "rose.", status: "suggested" });
             const journal = await import("./decision-journal");
             const relay = await import("../commands/relayed");

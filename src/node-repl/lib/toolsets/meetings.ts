@@ -38,6 +38,7 @@ import {
     acousticClip,
     acousticInspect,
     add,
+    answer,
     type applySeats,
     assignApply,
     assignAsk,
@@ -1026,6 +1027,16 @@ export class MeetingsToolset extends ReplToolset {
                 },
                 confirm: decideWith("confirmed"),
                 reject: decideWith("rejected"),
+                answer: async (input: z.input<typeof answer.params>) => {
+                    const { reason, ...given } = answer.params.parse(input);
+                    return withMeetingsClient((client) =>
+                        client.call("decision.apply", {
+                            meeting: id,
+                            action: { kind: "answer", ...given },
+                            ...(reason ? { reason } : {}),
+                        })
+                    );
+                },
                 reopen: async (input: z.input<typeof reopen.params>) => {
                     const options = reopen.params.parse(input);
                     const result = await reopenItems({ store, record: current(), ...options, ids: options.ids ?? [] });

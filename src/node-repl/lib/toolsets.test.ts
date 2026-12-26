@@ -283,6 +283,7 @@ interface MeetingHandle {
         fromDecisions(input: unknown): Promise<unknown>;
         confirm(input: unknown): Promise<{ decided: string[]; token?: string }>;
         reopen(input: unknown): Promise<{ reopened: string[] }>;
+        answer(input: unknown): Promise<Pick<MeetingsResult<"decision.apply">, "check">>;
         reject(input: unknown): Promise<{ decided: string[] }>;
         list(input?: unknown): unknown[];
     };
@@ -644,6 +645,57 @@ describe("toolset method names", () => {
         await expect(meetings.joinRepair({ meeting: "no-such-meeting", dryRun: true })).rejects.toThrow(
             'No meeting "no-such-meeting".'
         );
+    });
+
+    test("Meeting.items.answer relays an answer and asks back who a one-word name is, as listen --answer does", async () => {
+        const toolset = new MeetingsToolset();
+        expect(describeMethod([toolset.api], "meetings.Meeting.items.answer")).toContain("--new-person");
+        // An answer asks for a run of the engine, so its store is its own: the next test reads the queue.
+        const home = mkdtempSync(join(tmpdir(), "repl-answer-"));
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
+            const store = new MeetingStore();
+            const record = await store.create(
+                {
+                    title: "Answer door",
+                    start: "2026-11-01T10:00:00Z",
+                    createdBy: "new",
+                    items: [
+                        {
+                            id: "i2",
+                            kind: "speaker-range",
+                            status: "suggested",
+                            label: "Voice",
+                            fromSec: 0,
+                            toSec: 0,
+                            rules: [],
+                            suggestedAt: "2026-11-01T10:00:00Z",
+                        },
+                        {
+                            id: "i1",
+                            kind: "question",
+                            status: "suggested",
+                            about: "speaker",
+                            fromSec: 0,
+                            toSec: 5,
+                            question: "Who speaks?",
+                            choices: ["Alice Example"],
+                            decides: ["i2"],
+                            rules: [],
+                            suggestedAt: "2026-11-01T10:00:00Z",
+                        },
+                    ],
+                },
+                { command: "test", change: "fixture" }
+            );
+            const meetings = await loadMeetings();
+            const { items } = await meetings.open(record.id);
+            const { check } = await items.answer({ question: "Q1", answer: "Zita", reason: "the user said Zita" });
+            const [added] = check!.choices;
+            expect(added).toMatchObject({ label: "Add Zita as a new person", action: { newPerson: true } });
+            const { question, answer, newPerson, replaces } = added!.action!;
+            await items.answer({ question, answer, newPerson, replaces });
+            expect(store.read(record.id)?.items[1]).toMatchObject({ status: "confirmed", answer: "Zita" });
+        });
     });
 
     test("meetings.confirmRelayed names its CLI twin and, with nothing an agent relayed, stops with the reason", async () => {

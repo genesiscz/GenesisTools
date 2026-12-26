@@ -404,7 +404,9 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    then carry `"type": "answer"`), and the window names you as the listener while the command runs. Read each comment
    after acknowledging it with `tools meetings comments read <meeting> <id>`. If the user withdrew it first, skip it.
    `tools meetings rows <meeting> --json` shows the questions as the window does.
-   To relay an answer the user gives in chat: `tools meetings listen <meeting> --item Q12 --answer "<text>"`. A relayed answer (`listen --answer`, or
+   To relay an answer the user gives in chat: `tools meetings listen <meeting> --item Q12 --answer "<text>"` (REPL:
+   `meeting.items.answer({ question: "Q12", answer, reason })`). When the reply has a `check`, show its message and
+   choices to the user and send the choice that the user picks; never choose yourself. A relayed answer (`listen --answer`, or
    `items confirm|reject --relayed`) is saved as your answer, opens a window that asks the user whether the answer is
    theirs, and prints a FOR AGENTS STOP block. After the user answers that window, run `tools meetings listen <meeting>
    --confirm-relayed <items...>` (REPL: `meetings.confirmRelayed({ meeting, items })`); several of your answers go into
@@ -557,7 +559,9 @@ From the command line: `tools meetings listen <meeting> --item Q8 --answer "<A>,
 end. Name each person by the current name (after a rename or a people merge) or by the stored one: the current name is
 what the record keeps and every view shows.
 The full name of somebody new names that person, "several people" says so on the played lines, and "I cannot tell" skips
-the question. Any other unmatched prose remains a comment. The people picker matches accents and name order. Playback
+the question. One word that names nobody known ("Petr") stays a comment, and `listen` asks once who it is: a known Petr,
+or a new person (`--new-person`, REPL: `newPerson: true`). A comment that says "as suggested" beside another answer asks
+once which one is meant. Any other unmatched prose remains a comment. The people picker matches accents and name order. Playback
 pauses while typing; space pauses and resumes with choices focused. The progress bar marks the asked span and tone.
 
 `listen <meeting> --enrol-voices` explicitly uses an already installed model, calibrated channels and canonical remote

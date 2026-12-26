@@ -35,7 +35,7 @@ import { prepareFindings } from "../lib/add-findings";
 import { ANSWER_LOG_FILE, readAnswerEvents, runningRound, subscribeAnswers } from "../lib/answer-log";
 import { clipPlayer, cutClip, playClip } from "../lib/audio";
 import { MeetingComments } from "../lib/comments";
-import type { JournalEntry } from "../lib/decision-actions";
+import type { AnswerAction, AnswerCheck, JournalEntry } from "../lib/decision-actions";
 import { callerActor } from "../lib/decision-journal";
 import { contradictionOf } from "../lib/engine/review/contradiction";
 import { endAnswerWait } from "../lib/engine-jobs/request";
@@ -77,7 +77,13 @@ import {
 import { speakerAnswerScores } from "../lib/review-rows";
 import { openMeetingsClient } from "../lib/service/client";
 import { fail, TOOL, unknownMeetingText } from "../lib/shared";
-import { printRelayed, printRelayFailure, runConfirmRelayed, tryConfirmRelayed } from "./relayed";
+import {
+    confirmRelayedCommand,
+    printRelayed,
+    printRelayFailure,
+    runConfirmRelayed,
+    tryConfirmRelayed,
+} from "./relayed";
 
 /** What a count of open questions calls each group. */
 const GROUP_NOUNS: Record<QuestionGroup, string> = {
@@ -491,12 +497,50 @@ async function subscribe(meeting: MeetingRecord, store: MeetingStore, opts: List
     }
 }
 
+/** Asks back about a saved answer (`Decided.check`). Esc keeps what was saved, as the last choice does. */
+async function askCheck(check: AnswerCheck): Promise<AnswerAction | undefined> {
+    const picked = await p.select({
+        cancel: "back",
+        message: check.message,
+        options: check.choices.map((choice, index) => ({ value: index, label: choice.label })),
+    });
+    return p.isCancel(picked) ? undefined : check.choices[picked]?.action;
+}
+
+/** The same question for a caller without a terminal: the command that makes each choice. */
+function checkCommands(meeting: string, item: string, check: AnswerCheck): Array<{ label: string; command?: string }> {
+    return check.choices.map(({ label, action }) => ({
+        label,
+        ...(action
+            ? {
+                  command: suggestCommand(TOOL, {
+                      replaceCommand: [
+                          "listen",
+                          meeting,
+                          "--item",
+                          item,
+                          "--answer",
+                          action.answer,
+                          ...(action.comment ? ["--comment", action.comment] : []),
+                          ...(action.newPerson ? ["--new-person"] : []),
+                          ...(action.replaces ? ["--replaces", action.replaces] : []),
+                      ],
+                  }),
+              }
+            : // What an agent relayed is not the user's own yet: to keep it is to ask them for it, as after every answer.
+              check.kind === "as-suggested" && callerActor().kind === "agent"
+              ? { command: confirmRelayedCommand(meeting, [item]) }
+              : {}),
+    }));
+}
+
 interface ListenOptions {
     questions?: string;
     item?: string;
     answer?: string;
     spelling?: boolean;
     splitAtWord?: string[];
+    newPerson?: boolean;
     confirmRelayed?: string[];
     askAgain?: boolean;
     except?: string[];
@@ -722,6 +766,10 @@ class TerminalAdapter implements ListenAdapter {
             ...(nameOf ? { name: nameOf } : {}),
             header: `${choiceChip(view.label)} ${pc.dim(`${asked.position}/${asked.total}${part} · ${view.range}${priority}`)}`,
         });
+    }
+
+    settle(check: AnswerCheck): Promise<AnswerAction | undefined> {
+        return askCheck(check);
     }
 
     async confirmLeave(): Promise<boolean> {
@@ -1049,10 +1097,22 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
             fail("--spelling is only valid for a term question.");
             return;
         }
-        const typed =
-            target?.kind === "question" && !opts.spelling && opts.answer.trim().toLowerCase() !== NONE_OF_THESE
+        if (opts.newPerson && (target?.kind !== "question" || target.about !== "speaker")) {
+            fail("--new-person is only valid for a speaker question.");
+            return;
+        }
+        const matched =
+            target?.kind === "question" &&
+            !opts.spelling &&
+            !opts.newPerson &&
+            opts.answer.trim().toLowerCase() !== NONE_OF_THESE
                 ? typedChoice(meeting, target, opts.answer)
                 : { answer: opts.answer };
+        // A name that fits several people goes as it was typed: the reply asks which of them it is.
+        const typed =
+            matched.candidates && target?.kind === "question" && target.about === "speaker"
+                ? { answer: opts.answer, candidates: matched.candidates }
+                : matched;
         if (typed.comment && (opts.replaces || opts.learn || opts.splitAtWord?.length)) {
             fail("This answer does not select one choice. Give the exact choice or use --spelling for new wording.");
             return;
@@ -1060,7 +1120,9 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
         const note = [typed.comment, opts.comment].filter(Boolean).join("\n");
 
         if (typed.candidates?.length && !opts.json) {
-            ui.info(`Several choices match. Give one in full: ${typed.candidates.join(", ")}`);
+            if (target?.kind === "question" && target.about !== "speaker") {
+                ui.info(`Several choices match. Give one in full: ${typed.candidates.join(", ")}`);
+            }
         } else if (typed.comment && !opts.json) {
             ui.info("No choice matches. The text is kept as a comment. Give new wording with --spelling <text>.");
         }
@@ -1075,12 +1137,13 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
 
         const client = await openMeetingsClient({ role: "cli" });
         try {
-            const result = await client.call("decision.apply", {
+            const saved = await client.call("decision.apply", {
                 meeting: meeting.id,
                 action: {
                     kind: "answer",
                     question: opts.item,
                     answer: typed.answer,
+                    ...(opts.newPerson ? { newPerson: true as const } : {}),
                     ...(splitAtWords.length > 0 ? { splitAtWords } : {}),
                     ...(note ? { comment: note } : {}),
                     ...(opts.except ? { except: opts.except } : {}),
@@ -1089,15 +1152,21 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                 },
                 ...(opts.reason ? { reason: opts.reason } : {}),
             });
+            const asks = saved.check && !opts.json && isInteractive() && callerActor().kind !== "agent";
+            const meant = asks ? await askCheck(saved.check!) : undefined;
+            const replaced = meant && (await client.call("decision.apply", { meeting: meeting.id, action: meant }));
+            const result = replaced?.entry ? replaced : saved;
+            const check = asks ? undefined : result.check;
             // An agent relays what the user said: a window asks the user whether the answer is theirs (D443).
             const savedQuestion = result.entry?.changes.find((change) => change.id === result.entry?.question)?.after;
             const commentOnly = savedQuestion?.kind === "question" && savedQuestion.status === "suggested";
             const detail = {
+                ...(check ? { check: { ...check, choices: checkCommands(meeting.id, opts.item, check) } } : {}),
                 ...(commentOnly ? { outcome: "comment" } : {}),
                 ...(typed.candidates ? { candidates: typed.candidates } : {}),
             };
             const relay =
-                result.entry && !commentOnly && callerActor().kind === "agent"
+                result.entry && !commentOnly && !check && callerActor().kind === "agent"
                     ? await tryConfirmRelayed({ store, meeting: meeting.id, items: [opts.item] })
                     : undefined;
             const confirmation = relay?.relayed;
@@ -1120,6 +1189,7 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                         SafeJSON.stringify(
                             {
                                 ...result.entry,
+                                ...detail,
                                 relayed: rest,
                                 ...(instructions
                                     ? agentInstructionsResult({
@@ -1161,6 +1231,13 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                     `${opts.item} → ${confirmed ? `${confirmed.answer}${wordOutcome(now, confirmed, entry)}` : "comment saved; still open"}\n`
                 );
                 ui.dim(`  undo: ${TOOL} reopen ${meeting.id} --token ${result.entry.token}`);
+
+                if (check) {
+                    ui.info(check.message);
+                    for (const { label, command } of checkCommands(meeting.id, opts.item, check)) {
+                        ui.raw(command ? `  ${label}: ${command}` : `  ${label}: nothing to do`);
+                    }
+                }
 
                 if (relayed) {
                     printRelayed(relayed, { lead });
@@ -1437,6 +1514,10 @@ export function registerListenCommand(program: Command): void {
             (value: string, all: string[] = []) => [...all, value]
         )
         .option("--spelling", "with --answer on a term, use a new literal spelling instead of matching the choices")
+        .option(
+            "--new-person",
+            "with --answer on a speaker question: a one-word name (Petr) is a new person. Without it the answer stays a comment, and listen asks who it is"
+        )
         .option("--comment <text>", "with --answer: a note kept on the question")
         .option("--except <items...>", "with --answer: leave these item ids or question numbers out")
         .option("--replaces <token>", "with --answer: replace this earlier answer in one decision")

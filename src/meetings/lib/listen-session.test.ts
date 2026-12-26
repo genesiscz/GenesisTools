@@ -11,6 +11,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { ANSWER_LOG_FILE, readAnswerEvents } from "./answer-log";
 import type { cutClip } from "./audio";
 import { decideItems } from "./decide";
+import type { AnswerAction, AnswerCheck } from "./decision-actions";
 import { DecisionJournal } from "./decision-journal";
 import { duplicateMeeting } from "./duplicate";
 import { type BlindReviewObservation, prepareMeetingReview, reconcileBlindReview } from "./engine/review/blind";
@@ -52,10 +53,19 @@ class ScriptedAdapter implements ListenAdapter {
     readonly asked: AskedQuestion[] = [];
     readonly notes: SessionNote[] = [];
 
+    readonly checks: AnswerCheck[] = [];
+
     constructor(
         private readonly script: Scripted[],
-        private readonly leave = true
+        private readonly leave = true,
+        /** The choice that the person picks when a saved answer is asked back; the first one by default. */
+        private readonly pick = 0
     ) {}
+
+    async settle(check: AnswerCheck): Promise<AnswerAction | undefined> {
+        this.checks.push(check);
+        return check.choices[this.pick]?.action;
+    }
 
     async ask(asked: AskedQuestion): Promise<ListenOutcome> {
         this.asked.push(asked);
@@ -1478,6 +1488,26 @@ describe("listen session", () => {
         expect(
             suggested.map(({ heard, decides, evidence }) => ({ heard, decides, occurrences: evidence?.occurrences }))
         ).toEqual([{ heard: "Zorb", decides: ["i1", "i2"], occurrences: 4 }]);
+    });
+
+    test("a one-word name is asked back once in the round, and going back takes both answers off", async () => {
+        const { session, item } = await fixture([question("i1"), question("i2", { fromSec: 30, toSec: 40 })]);
+        const both = new ScriptedAdapter([
+            { answer: "Zita" },
+            async () => {
+                expect(item("i1")).toMatchObject({ status: "confirmed", answer: "Zita" });
+                return "back";
+            },
+            async () => {
+                expect(item("i1")).toMatchObject({ status: "suggested" });
+                expect(item("i1")).not.toHaveProperty("comment");
+                return { answer: "Alice Example" };
+            },
+        ]);
+        await session(both).run();
+        expect(both.checks.map((check) => check.kind)).toEqual(["new-person"]);
+        expect(both.notes.find((note) => note.kind === "decided")).toMatchObject({ outcome: { answer: "Zita" } });
+        expect(item("i1")).toMatchObject({ status: "confirmed", answer: "Alice Example" });
     });
 
     test("an answer decides its items, and a word answer settles the other question on the same heard words", async () => {

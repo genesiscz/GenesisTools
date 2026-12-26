@@ -130,3 +130,27 @@ still takes the refused names off the whole voice at once, because a refusal giv
 
 Rejected: let the one answer win, as before. Two cases are little evidence, but the price is one question, and only when a
 person and a sure voice disagree.
+
+## A saved answer can ask back once (added 2026-12-26 06:00)
+
+Two answers were taken in a way that the person did not mean, and nobody was told.
+
+- A new person typed as one word ("Petr") stayed a comment. One word is no safe name: it can be "Music", or a Petr whom
+  the meeting knows.
+- A comment said "exactly as you suggested", and the answer a moment later picked the other choice. The answer counted.
+
+1. **The answer is saved as before, and the reply carries a `check`** (`answer-checks.ts`): a short question and two or
+   more choices. A choice with an `action` is made by sending that action as a decision. It replaces the saved answer in
+   one entry (`replaces`), so one Undo brings the first answer back. A choice without an action keeps what was saved. A
+   client that does not know the field loses nothing.
+2. **One word that names nobody asks who it is**: each known person who has that name, then a new person. Only the action
+   with `newPerson` names a new person by one word. The word needs a capital letter and must not be one of the words
+   that no name has ("Unclear", "Nobody"). Two unknown words in one answer are asked together.
+3. **"As suggested" asks when the answer is not the suggestion.** The suggestion is the asker's proposal, or else the name
+   or the word of the engine. The comment can come with the answer or before it. A changed answer is a new decision, so
+   the comment of the first one does not count again.
+4. **Every door asks**: the listening round and `listen --answer` in a terminal, the reply of the service, and the REPL
+   (`items.answer`). An agent gets the command of each choice and shows them to the person.
+
+Rejected: refuse the answer until somebody replied, because an older window would lose the words. Also rejected: take one
+word as a new person at once, because every "Music" would be a person of the meeting.
