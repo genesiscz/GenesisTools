@@ -36,7 +36,7 @@ import { teamsAttendanceFromJson } from "./lib/platforms/teams";
 import { answerQuestion } from "./lib/question-answers";
 import { compactEvidence, rawMeeting } from "./lib/raw";
 import { rejectFilterIds } from "./lib/reject-filter";
-import { decidedSeatRanges, suggestSeats } from "./lib/seat-suggest";
+import { decidedSeatRanges, includeCallSpeakers, suggestSeats } from "./lib/seat-suggest";
 import { seatSuggestion } from "./lib/service/seat-handlers";
 import { assessIndicator } from "./lib/speaker-indicator";
 import { proposeSpeakerLabels } from "./lib/speaker-labels";
@@ -327,6 +327,44 @@ describe("seat suggestions", () => {
             )
         );
         expect(spoke.seats).toEqual(preview.seats);
+    });
+
+    test("people seen speaking with their own microphone on are seated on the call, unless their voice is at the microphone", () => {
+        const [owner, talks, quiet, once, desk] = ["Alice", "Wren", "Moss", "Pine", "Lake"].map((n) => `${n} Example`);
+        const meeting = (self: boolean) =>
+            meetingRecordSchema.parse({
+                ...record,
+                participants: [
+                    { name: owner, self, from: ["platform-roster"] },
+                    ...[talks, quiet, once, desk].map((name) => ({
+                        name,
+                        from: ["platform-roster"],
+                        firstSeenSec: 10,
+                    })),
+                ],
+                evidence: {
+                    indicator: [
+                        { tSec: 10, speaking: [talks, once, desk], muted: [quiet] },
+                        { tSec: 20, speaking: [talks, desk], muted: [quiet] },
+                        { tSec: 30, speaking: [quiet, once], muted: [quiet, once] },
+                        { tSec: 40, speaking: [quiet, quiet], muted: [], speakingUnknown: true },
+                    ],
+                },
+            });
+        const seatsOf = (self: boolean) => {
+            const input = { record: meeting(self), ranges: [], lines: [] };
+            const suggestion = suggestSeats(input);
+            const hints = [{ person: desk!, seat: "unsure" as const, mic: 1, call: 0, reason: "", confidence: 0 }];
+            includeCallSpeakers({ record: input.record, suggestion, hints });
+            return suggestion;
+        };
+        const seen = seatsOf(true);
+        expect(seen.seats).toEqual({ room: [owner!], remote: [{ name: talks!, fromSec: 10 }] });
+        expect(seen.people.find((person) => person.name === talks)?.reason).toBe(
+            "Seen speaking on the call with their own microphone on (2 reads)."
+        );
+        // Nobody knows whose microphone recorded it, so it can be the microphone of the one who speaks.
+        expect(seatsOf(false).seats).toEqual({ room: [], remote: [] });
     });
 
     test("the 80 percent hint needs explicit coverage and a quiet roster does not establish a physical seat", () => {
