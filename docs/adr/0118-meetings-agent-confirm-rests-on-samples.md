@@ -49,3 +49,5 @@ next run compares them with the samples that are left.
   time before.
 - A line whose source label already names the person still shows that name. The label is the source's own statement, and
   this decision says nothing about it.
+- Added 2026-12-26 04:55: a lost sample is no longer the only event that opens such a name. A sure whole voice that names
+  somebody else opens it too (ADR 0132).
