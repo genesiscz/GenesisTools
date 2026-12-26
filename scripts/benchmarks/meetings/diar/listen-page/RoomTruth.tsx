@@ -81,6 +81,13 @@ const OTHER = [
     { value: "cannot-tell", label: "Cannot tell" },
 ];
 
+/** "Someone else" with the name that was typed for this person: the name follows the mark in the stored answer. */
+const TYPED = "someone-else:";
+const typedName = (answer: string) => (answer.startsWith(TYPED) ? answer.slice(TYPED.length) : "");
+/** What an answer says: a typed name counts like a name of the list, and an empty one is only "Someone else". */
+const said = (answer: string | undefined) =>
+    answer?.startsWith(TYPED) ? typedName(answer).trim().replace(/\s+/g, " ") || "someone-else" : answer;
+
 const keyOf = (meeting: string, line: number) => `${meeting}#${line}`;
 
 /** FNV-1a: tells one clip's bytes from another's. */
@@ -109,15 +116,17 @@ const label = (name: string) =>
 const comparable = (saved: SavedName | undefined, answer: string | undefined) =>
     !!answer && answer !== "cannot-tell" && !!saved?.name;
 const matches = (saved: SavedName | undefined, answer: string | undefined) =>
-    comparable(saved, answer) && answer === saved?.name;
+    comparable(saved, answer) && said(answer) === saved?.name;
 const differs = (saved: SavedName | undefined, answer: string | undefined) =>
-    comparable(saved, answer) && answer !== saved?.name;
+    comparable(saved, answer) && said(answer) !== saved?.name;
 const changed = (item: Item) => item.savedBefore !== undefined && item.savedBefore.name !== (item.saved?.name ?? "");
 const every = data.meetings.flatMap((m) => m.items.map((item) => ({ item, key: answerKey(item) })));
 const hasSaved = every.some(({ item }) => item.saved !== undefined);
 const hasBefore = every.some(({ item }) => item.savedBefore !== undefined);
 const SAVED = data.savedLabel ?? (hasBefore ? "Saved after" : "Saved as");
 const SAVED_BEFORE = data.savedBeforeLabel ?? "Saved before";
+/** Every name of the page, for a voice that belongs to a person of another meeting. */
+const everybody = [...new Set(data.meetings.flatMap((m) => [...m.room, ...m.call]))].sort((a, b) => a.localeCompare(b));
 const total = data.meetings.reduce((sum, m) => sum + m.items.length, 0);
 const minutes =
     data.meetings.reduce((sum, m) => sum + m.items.reduce((s, i) => s + (i.seconds ?? i.to - i.from), 0), 0) / 60;
@@ -286,6 +295,8 @@ function Choice({
         { title: "On the call", options: meeting.call.map((name) => ({ value: name, label: label(name) })) },
         { title: "Other", options: OTHER },
     ].filter((group) => group.options.length > 0);
+    const typed = typedName(value);
+    const choice = value.startsWith(TYPED) ? "someone-else" : value;
     return (
         // A call with seven people is wider than the column: the names wrap, because a cut row hides the last ones.
         <div className="space-y-2 [&_[role=radiogroup]]:flex-wrap" data-line={item.line}>
@@ -294,10 +305,28 @@ function Choice({
                     key={group.title}
                     label={group.title}
                     options={group.options}
-                    value={group.options.some((option) => option.value === value) ? value : ""}
-                    onChange={onChange}
+                    value={group.options.some((option) => option.value === choice) ? choice : ""}
+                    onChange={(next) => {
+                        if (next !== choice) {
+                            onChange(next);
+                        }
+                    }}
                 />
             ))}
+            {choice === "someone-else" && (
+                <label className="flex flex-wrap items-center gap-2">
+                    <span>Who is it?</span>
+                    <input
+                        className="border rounded px-2 py-1 min-w-0"
+                        list="everybody"
+                        placeholder="Write the name if you know it"
+                        value={typed}
+                        onChange={(event) =>
+                            onChange(event.target.value ? `${TYPED}${event.target.value}` : "someone-else")
+                        }
+                    />
+                </label>
+            )}
         </div>
     );
 }
@@ -324,7 +353,7 @@ export default function RoomTruth() {
 
     const rows = data.meetings.flatMap((meeting) =>
         meeting.items.flatMap((item) => {
-            const answer = answers[answerKey(item)];
+            const answer = said(answers[answerKey(item)]);
             return answer
                 ? [{ meeting: meeting.meeting, line: item.line, from: item.from, to: item.to, side: item.side, answer }]
                 : [];
@@ -355,6 +384,11 @@ export default function RoomTruth() {
     let number = 0;
     return (
         <Page look="document" width="max-w-5xl" title={TITLE}>
+            <datalist id="everybody">
+                {everybody.map((name) => (
+                    <option key={name} value={name} />
+                ))}
+            </datalist>
             <Hero
                 kicker={`${total} lines from ${data.meetings.length} meetings · about ${Math.round(minutes)} minutes of line audio · ${data.purpose ?? "scoring only"}`}
                 title={TITLE}
