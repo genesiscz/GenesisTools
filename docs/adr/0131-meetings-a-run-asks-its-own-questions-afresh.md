@@ -1,6 +1,6 @@
 ---
 status: Accepted
-date: 2026-12-26 04:44
+date: 2026-12-26 04:29
 ---
 
 # A run asks its own questions afresh, and an agreeing agent does not own a finding

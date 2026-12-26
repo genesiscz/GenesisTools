@@ -5,6 +5,7 @@ import { join } from "node:path";
 async function niceAfter(from: number): Promise<string> {
     const code = `import { getPriority } from "node:os"; import { yieldAtLeast } from "${join(import.meta.dir, "priority.ts")}"; yieldAtLeast(10); console.log(getPriority());`;
     const proc = Bun.spawn(["nice", "-n", String(from), process.execPath, "-e", code], {
+        env: process.env,
         stdout: "pipe",
         stderr: "inherit",
     });
