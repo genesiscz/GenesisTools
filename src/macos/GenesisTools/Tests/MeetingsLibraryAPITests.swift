@@ -269,7 +269,7 @@ final class MeetingsEngineModeTests: XCTestCase {
         XCTAssertFalse(saved.choices.isEmpty)
         let cleared = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self, projects.required(1).result))
         XCTAssertNil(cleared.saved)
-        XCTAssertEqual(cleared.inheritTitle, "Default (suggest Legacy, finish Automatic)")
+        XCTAssertEqual(cleared.inheritTitle, "Default (Automatic)", "both commands run the same engine by default")
 
         // A2: a meeting that saves none in a project that saves automatic reads "Same as project (Automatic)".
         let inherits = EngineModeState.meeting(try MeetingsService.decode(MeetingsAPI.MeetingMode.Result.self, meetings.required(0).result))
