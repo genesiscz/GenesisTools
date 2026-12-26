@@ -1603,6 +1603,7 @@ describe("snapshotDeployment", () => {
     test("an asset the server says is gone is skipped, a failed fetch caches nothing", async () => {
         const root = mkdtempSync(join(tmpdir(), "gt-sourcemaps-snapshot-"));
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch(request) {
                 const path = new URL(request.url).pathname;

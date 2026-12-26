@@ -356,7 +356,7 @@ describe("classifyUpstreamFailure — a 502 must name its cause", () => {
 
 describe("fetchProxiedUpstream — retry accounting", () => {
     test("a first-try success reports one attempt", async () => {
-        const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+        const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") });
 
         try {
             const stats = { attempts: 0 };
@@ -383,6 +383,7 @@ describe("fetchProxiedUpstream — retry accounting", () => {
         // body got one attempt and a 502 blaming `upstream-error`.
         let seen = 0;
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch: () => {
                 seen += 1;
@@ -408,6 +409,7 @@ describe("fetchProxiedUpstream — retry accounting", () => {
         // the POST executed the mutation up to ten times.
         let seen = 0;
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch: () => {
                 seen += 1;
@@ -436,7 +438,7 @@ describe("fetchProxiedUpstream — retry accounting", () => {
     test("a POST body survives a connection-refused retry", async () => {
         // Nothing reached a handler, so this retry stays on for every method —
         // it is the make-before-break preview swap. The body must be replayable.
-        const probe = Bun.serve({ port: 0, fetch: () => new Response("probe") });
+        const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("probe") });
         const port = probe.port;
         probe.stop(true);
 
@@ -479,6 +481,7 @@ describe("fetchProxiedUpstream — retry accounting", () => {
             markAborted = resolve;
         });
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch: (req) =>
                 new Promise<Response>((resolve) => {
@@ -555,6 +558,7 @@ describe("fetchProxiedUpstream — body handling and discarded responses", () =>
         const chunk = new Uint8Array(1024 * 1024).fill(65);
         let received = 0;
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch: async (req) => {
                 received = (await req.arrayBuffer()).byteLength;

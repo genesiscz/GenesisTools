@@ -70,6 +70,7 @@ describe("GitLab comment receipts written with identity", () => {
     test("a receipt written from a resolved identity is found again by ledgerFor", async () => {
         let projectReads = 0;
         const server = Bun.serve({
+            hostname: "127.0.0.1",
             port: 0,
             fetch: () => {
                 projectReads++;

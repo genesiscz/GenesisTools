@@ -114,6 +114,7 @@ describe("getCommitDiff", () => {
     // 130 changed files, served 100 per page with GitLab's X-Next-Page header.
     const files = Array.from({ length: 130 }, (_, index) => ({ new_path: `f${index}.ts` }));
     const server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch(request) {
             const page = Number(new URL(request.url).searchParams.get("page") ?? 1);
@@ -138,6 +139,7 @@ describe("restWrite retries", () => {
     // Every request answers 502, the shape of a write GitLab committed and still failed to confirm.
     const hits: string[] = [];
     const server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch(request) {
             hits.push(request.method);

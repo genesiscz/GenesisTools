@@ -8,7 +8,7 @@ import {
     savedAuthDriver,
 } from "@app/clarity/lib/auth/drivers";
 
-const server = Bun.serve({ port: 0, fetch: () => new Response("", { status: 401 }) });
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("", { status: 401 }) });
 
 afterAll(() => {
     server.stop(true);
