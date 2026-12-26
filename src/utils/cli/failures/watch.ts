@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { format } from "node:util";
+import { isBrokenPipe } from "@genesiscz/utils/cli/stdout";
 import { moduleDir, requireSibling } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -449,10 +450,33 @@ function remember(chunk: unknown): void {
 }
 
 function tapStderr(): void {
+    // `2>&1 | head` takes its lines and leaves. A status line nobody reads must not fail the run, and Bun reports the
+    // closed pipe twice: the write throws, and the stream then emits the same error.
+    process.stderr.on("error", (error) => {
+        if (!isBrokenPipe(error)) {
+            throw error;
+        }
+    });
     const write = process.stderr.write;
     process.stderr.write = function (this: NodeJS.WriteStream, ...args: Parameters<typeof write>) {
         remember(args[0]);
-        return Reflect.apply(write, this, args);
+
+        try {
+            return Reflect.apply(write, this, args);
+        } catch (error) {
+            if (!isBrokenPipe(error)) {
+                throw error;
+            }
+
+            // A caller that asked how its write went still hears it.
+            const done: unknown = args.at(-1);
+
+            if (typeof done === "function") {
+                done(error);
+            }
+
+            return true;
+        }
     } as typeof write;
 
     const writeOut = process.stdout.write;
