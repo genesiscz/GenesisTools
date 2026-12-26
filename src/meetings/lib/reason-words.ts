@@ -73,6 +73,31 @@ export function labelerReasonSentence(evidence: ReasonEvidence): string | undefi
     return reason !== undefined && isLabelerReason(reason) ? LABELER_REASON_WORDS[reason](evidence) : undefined;
 }
 
+/** The reasons of a voice reading that names nobody. */
+type NamelessReason = Exclude<LabelerReason, "named" | "exclusion" | `seat-${string}`>;
+
+/** How a voice cell of the line table says why it holds no name; its legend words each code it uses. */
+const NAMELESS_CODES: Record<NamelessReason, string> = {
+    "exclusion-not-one-voice": "?mixed",
+    "exclusion-too-few-lines": "?lines",
+    "below-gate": "?close",
+    "no-rival-sample": "?rival",
+    "unsampled-present": "?sample",
+    "few-samples": "?few",
+    "not-the-seat-person": "?other",
+    "no-voice": "?short",
+};
+
+/** The cell code and the words of a voice reading that names nobody; nothing when the reading gave no such reason. */
+export function namelessVoice(reason: string | undefined): { code: string; means: string } | undefined {
+    if (reason === undefined || !isLabelerReason(reason) || !Object.hasOwn(NAMELESS_CODES, reason)) {
+        return undefined;
+    }
+
+    const code = NAMELESS_CODES[reason as NamelessReason];
+    return { code, means: LABELER_REASON_WORDS[reason]({}) };
+}
+
 type IndicatorReason = IndicatorAssessment["reasons"] extends Map<number, infer Reason> ? Reason : never;
 
 const INDICATOR_WORDS: Record<IndicatorReason, string> = {

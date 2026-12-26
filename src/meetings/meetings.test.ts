@@ -111,7 +111,14 @@ import {
     withRetirementsUndone,
 } from "./lib/join-retirements";
 import { joinedTranscript, mergedParticipants } from "./lib/joined-source";
-import { chunkLineTable, type LineTableRow, lineTable, lineTableTsv } from "./lib/line-table";
+import {
+    chunkLineTable,
+    type LineTableRow,
+    lineTable,
+    lineTableTsv,
+    packFacts,
+    wholeVoiceNames,
+} from "./lib/line-table";
 import { recordPeople } from "./lib/listen-answers";
 import { localSpeechDuring, localSpeechLines } from "./lib/local-speech";
 import { askProjectAtEnd } from "./lib/meeting-end";
@@ -8965,16 +8972,16 @@ test("the line table keeps two lines of one second in transcript order, each wit
         verdicts: [
             { index: 2, person: "Bob Example", score: 0.71 },
             { index: 1, person: "Alice Example", score: 0.812, next: { person: "Bob Example", score: 0.5 } },
-            { index: 3 },
+            { index: 3, reason: "no-voice" },
         ],
     });
     expect(lineTableTsv(table).split("\n")).toEqual([
-        "# legend A=Alice Example (room, self); B=Bob Example (remote 00:00–10:00); S2=Speaker 2 (named Bob Example)",
+        "# legend A=Alice Example (room, self); B=Bob Example (remote 00:00–10:00); S2=Speaker 2 (named Bob Example); voice: ?short=The line is too short or has no clear voice to compare",
         "idx\tt\tlabel\tmic\tspk\tvoice\tnext\ttext",
         "0\t00:00\tA\t\t?\t-\t\tFirst line.",
         "1\t01:01\tS2\t\tB\tA81\tB50\tSame second, one.",
         "2\t01:01\tS2\t\tB\tB71\t\tSame second, two.",
-        "3\t01:10\tB\t\tB\t?\t\tLast.",
+        "3\t01:10\tB\t\tB\t?short\t\tLast.",
     ]);
     expect(table.legend.filter((entry) => entry.code !== "S2").map((entry) => [entry.name, entry.code])).toEqual([
         ...personInitials(decisionPeople(seated)),
@@ -9020,6 +9027,77 @@ test("the evidence and the line table show a merged person once, under the name 
     const entry = legend.find((one) => one.name === "Robin Example");
     expect(entry?.seat).toStartWith("remote");
     expect(row).toMatchObject({ spk: entry?.code, voice: `${entry?.code}71` });
+});
+
+test("a voice cell without a name of its own shows the whole voice's name, or the code of the reason", () => {
+    const transcript = [
+        line("Speaker 1", 0, "Yes.", 1),
+        line("Speaker 1", 3, "No.", 2),
+        line("Speaker 1", 5, "A longer sentence that has a voice.", 3),
+        line("Speaker 1", 65, "Hm.", 4),
+        line("Speaker 1", 67, "Another reason.", 5),
+        line("Speaker 1", 69, "No reading.", 6),
+    ];
+    const named = (index: number, fromSec: number, status: "suggested" | "rejected", speaker = "Bob Example") => ({
+        id: `i${index}`,
+        kind: "speaker-range" as const,
+        label: "Speaker 1",
+        fromSec,
+        toSec: fromSec,
+        speaker,
+        status,
+        confidence: 0.69,
+        rules: ["voice-embedding"],
+        evidence: { transcriptLine: index, witnesses: { state: "agreed", people: "seats" } },
+        suggestedAt: "2026-12-20T10:00:00.000Z",
+    });
+    const known = meetingRecordSchema.parse({
+        ...record,
+        participants: [
+            { name: "Alice Example", self: true, from: [] },
+            { name: "Bob Example", from: [] },
+        ],
+        // The line's own sound names line 2, a name that was refused stays away, and an agent's range is no voice.
+        items: [
+            named(0, 0, "suggested"),
+            named(1, 3, "rejected"),
+            named(2, 5, "suggested"),
+            named(5, 69, "suggested", "Alice Example + Bob Example"),
+        ],
+    });
+    const raw = rawMeeting({
+        record: known,
+        meeting: { ...meeting, transcript },
+        evidence: { segments: [], speaking: [], files: [] },
+        points: [],
+    });
+    const table = lineTable({
+        raw,
+        people: decisionPeople(known),
+        whole: wholeVoiceNames(known),
+        verdicts: [
+            { index: 0, reason: "no-voice" },
+            { index: 1, reason: "no-voice" },
+            {
+                index: 2,
+                person: "Alice Example",
+                score: 0.8,
+                reason: "named",
+                next: { person: "Bob Example", score: 0.4 },
+            },
+            { index: 3, reason: "few-samples", next: { person: "Bob Example", score: 0 } },
+            { index: 4, reason: "below-gate" },
+        ],
+    });
+    expect(table.rows.map((row) => row.voice)).toEqual(["~B69", "?short", "A80", "?few", "?close", "~A+B69"]);
+    expect(table.voiceCodes.map(({ code }) => code)).toEqual(["~", "?short", "?few", "?close"]);
+    const facts = packFacts({ raw, table, chunks: [], refused: "Voice preview needs a project." });
+    expect(facts).toContain("- Voices: not read: Voice preview needs a project.");
+    expect(facts).toContain("- Voice ?few: Waits for more voice samples");
+
+    // Without a voice reading the column stays empty, stored names included.
+    const bare = lineTable({ raw, people: decisionPeople(known), whole: wholeVoiceNames(known) });
+    expect(new Set(bare.rows.map((row) => row.voice))).toEqual(new Set(["-"]));
 });
 
 test("a seat saved with no end stops at the person's recorded leave in the legend, and without a leave it stays open", () => {

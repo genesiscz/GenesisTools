@@ -3736,7 +3736,9 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         const out = join(mkdtempSync(join(tmpdir(), "meetings-pack-")), "pack");
         try {
             const meeting = (await loadMeetings()).open(record.id) as unknown as {
-                lineTable(input: unknown): Promise<{ legend: unknown[]; rows: unknown[]; voices: boolean }>;
+                lineTable(
+                    input: unknown
+                ): Promise<{ legend: unknown[]; rows: unknown[]; voices: boolean; voiceCodes: unknown[] }>;
                 pack(input: unknown): Promise<{ rows: number; chunks: Array<{ file: string; rows: number }> }>;
             };
             expect(await meeting.lineTable({ from: 10, to: 20 })).toEqual({
@@ -3754,6 +3756,7 @@ describe("live recording settings from the movies and meetings toolsets", () => 
                     },
                 ],
                 voices: false,
+                voiceCodes: [],
             });
             expect(measured.mock.calls.map((call) => call[1])).toEqual([{ fromSec: 10, toSec: 20 }]);
             const packed = await meeting.pack({ out, voices: false });
