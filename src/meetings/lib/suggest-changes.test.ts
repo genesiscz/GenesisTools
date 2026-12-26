@@ -1083,7 +1083,7 @@ describe("one planning boundary for all modes", () => {
         const { makeCall } = await import("./testing/scenarios");
         const { store, record, meeting } = await makeCall({ scenario: ordinary });
         const { runSuggest } = await import("./suggest-run");
-        await runSuggest({ store, record, rules: ["speakers"] });
+        await runSuggest({ store, record, rules: ["speakers"], mode: "legacy" });
         const prior = store.read(record.id)!;
         prior.items[1]!.status = "rejected";
         const snap = captureInputs({
@@ -1279,7 +1279,7 @@ test("automatic requests measured recording turns even without a voice library, 
     const { previewSuggestions } = await import("./suggest-run");
     const { record, store } = await makeCall({ scenario: ordinary });
     const options = { store, record, rules: ["speakers" as const, "evidence" as const], wordCheck: "off" as const };
-    const legacy = await previewSuggestions(options);
+    const legacy = await previewSuggestions({ ...options, mode: "legacy" });
     const automatic = await previewSuggestions({ ...options, mode: "automatic" });
     expect(legacy.warnings.some((w) => w.startsWith("The voices in the recording were not compared"))).toBe(false);
     expect(automatic.warnings.some((w) => w.startsWith("The voices in the recording were not compared"))).toBe(true);
@@ -1314,10 +1314,10 @@ test("resolveMode: the call's flag, then the meeting's mode, then its project's,
         project: "work",
     });
     expect(run("suggest", { project: "work" })).toMatchObject({ mode: "three-pass", from: "project" });
-    // Nothing saved anywhere: each command runs the mode it ran before modes could be saved.
-    expect(MODE_DEFAULTS).toEqual({ suggest: "legacy", finish: "automatic" });
+    // Nothing saved anywhere: both commands run the engine that finishes a recording.
+    expect(MODE_DEFAULTS).toEqual({ suggest: "automatic", finish: "automatic" });
     for (const record of [{}, { project: "shop" }, { project: "gone" }]) {
-        expect(run("suggest", record)).toMatchObject({ mode: "legacy", from: "default" });
+        expect(run("suggest", record)).toMatchObject({ mode: "automatic", from: "default" });
         expect(run("finish", record)).toMatchObject({ mode: "automatic", from: "default" });
     }
 });
@@ -1339,7 +1339,7 @@ test("a project's saved mode reaches suggest without a flag, and the meeting's o
         project: "mode-work",
         mode: "automatic",
         commands: { suggest: "automatic", finish: "automatic" },
-        defaults: { suggest: "legacy", finish: "automatic" },
+        defaults: { suggest: "automatic", finish: "automatic" },
     });
     // Every saved name is a choice with words, in the saved order, so a picker needs no list of its own.
     expect(saved.choices.map((choice) => choice.id)).toEqual([...MEETINGS_MODES]);

@@ -122,7 +122,7 @@ follow. Only a meeting whose voices are saved can follow (`jobs start <meeting>`
 
 Every step that plans a meeting (`suggest`, `finish`, the voice refresh, enrolment) runs one engine mode, decided the
 same way: the call's `--mode`, else the mode saved on the meeting, else its project's, else the command's default
-(`suggest` legacy, `finish` automatic). Set it once with the project, before working on its meetings:
+(`automatic` for both). Set it once with the project, before working on its meetings:
 `tools meetings projects mode <project> automatic` or `await meetings.projects.mode({ project, mode: "automatic" })`.
 A meeting's own mode wins: `tools meetings mode <meeting> three-pass` or `await meetings.open(id).mode({ mode })`.
 Without a mode both read what is saved and what each command runs; `--clear` (`clear: true`) removes it. Both answers

@@ -52,7 +52,7 @@ import { rawMeeting } from "../raw";
 import { reviewRow } from "../review-rows";
 import type { SpeakerFacts } from "../speaker-eligibility";
 import { suggestItems } from "../suggest";
-import { previewSuggestionRuns, runSuggest } from "../suggest-run";
+import { previewSuggestionRuns, runSuggest as runSuggestIn } from "../suggest-run";
 import { observeCall } from "../testing/behavior-driver";
 import { makeCall, ordinary } from "../testing/scenarios";
 import { correctTranscript } from "../transcript-corrections";
@@ -63,6 +63,9 @@ import { seatLabeler } from "./seat";
 import type { LabelContext, LineLabel, SpeakerLabelerId } from "./types";
 import { embeddedLineSource, voiceWorkerSettings, voiceWorkerStart } from "./voice";
 import { meetingVoiceSeeds } from "./voice-seeds";
+
+/** These tests pin the rules of the older mode, which a flag or a saved mode still runs. */
+const runSuggest = (options: Parameters<typeof runSuggestIn>[0]) => runSuggestIn({ mode: "legacy", ...options });
 
 const START = "2026-11-01T10:00:00.000Z";
 const spies: Array<{ mockRestore(): void }> = [];
@@ -965,7 +968,7 @@ describe("speaker-label integration", () => {
         const args = { store, record, rules: ["evidence" as const] };
         const bytes = readFileSync(store.path(record.id));
         const { previewSuggestions } = await import("../suggest-run");
-        const preview = await previewSuggestions(args);
+        const preview = await previewSuggestions({ ...args, mode: "legacy" });
         expect(readFileSync(store.path(record.id))).toEqual(bytes);
         const predicted = preview.changes.fresh.find((item) => item.kind === "speaker-range");
         expect(predicted).toMatchObject({ speaker: guest, rules: [MeetingRule.Voice] });

@@ -329,10 +329,7 @@ export function registerProjectsCommand(program: Command): void {
         .description(
             "Show or save the engine mode of a project: every step of its meetings runs it unless a meeting saves its own"
         )
-        .option(
-            "--clear",
-            "remove the project's mode, so each command runs its default (suggest legacy, finish automatic)"
-        )
+        .option("--clear", "remove the project's mode, so each command runs its default (automatic for both)")
         .option("--json", "print { project, mode?, commands } as JSON")
         .action(projectModeAction);
     projects
