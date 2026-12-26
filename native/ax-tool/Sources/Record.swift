@@ -510,6 +510,9 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var reusedFrames = 0
     /// `pause`: frames are counted but neither sampled, kept nor written to the movie.
     private var paused = false
+    private let pauseLock = NSLock()
+    /// `paused` under `pauseLock`.
+    private var pausedNow = false
     let stopped = DispatchSemaphore(value: 0)
     /// The open piece's folder: `--out`, then the folder of each rotate (`--until-stop`). On `queue`.
     private var outDir: String
@@ -607,8 +610,24 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
                 policy.restart(reason: "resume")
                 latestBuffer = nil
             }
+            let changed = paused != value
             paused = value
+            pauseLock.lock()
+            pausedNow = value
+            pauseLock.unlock()
+            // The stream stays open: stopping one can end another app's screen share, and a new one can take many
+            // seconds to give a frame. It only gets as slow as on a still screen.
+            if changed, options.videoOut == nil {
+                applyRate(value ? idleFps : rate.currentFps)
+            }
         }
+    }
+
+    /// Whether the recording is paused, without waiting for the frame queue: a feed asks before it takes a screenshot.
+    var isPausedNow: Bool {
+        pauseLock.lock()
+        defer { pauseLock.unlock() }
+        return pausedNow
     }
 
     /// Keep the focus transition even on a still desktop. The same metadata travels with every display's frames.
@@ -1085,7 +1104,7 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             idleFps = min(idle ?? idleFps, activeFps)
             rate = FrameRatePolicy(activeFps: activeFps, idleFps: idleFps,
                                    quietMs: options.quietMs)
-            applyRate(activeFps)
+            applyRate(paused && options.videoOut == nil ? idleFps : activeFps)
             return (activeFps, idleFps)
         }
     }

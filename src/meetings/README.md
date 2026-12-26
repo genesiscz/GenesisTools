@@ -221,8 +221,9 @@ A score alone cannot make this a speaker assignment or a voice sample.
 `show --json` lists the screen pauses with their start, duration and reported source.
 `overview` shows the latest gap. Older recordings can have an unknown cause.
 These gaps concern the screen and do not establish that the call transcript stopped.
-A pause also stops the sound of our own recording. One reminder comes per pause: from the watcher while the meeting it
-follows still runs, and from the recorder itself for a recording that you started.
+A pause also stops the sound of our own recording. The capture streams stay open while it lasts, so a resume does not
+wait for a new stream: the screen runs at its idle rate, and no screenshot is taken. One reminder comes per pause:
+from the watcher while the meeting it follows still runs, and from the recorder itself for a recording that you started.
 Set `sources.<source>.autoRecord.pauseReminderSec` (`wisprflow` or `recorder`) to change the default 120 seconds,
 or set it to zero to disable the reminder. A recording that you started uses the value of `recorder`. The source's
 notification switch also applies.

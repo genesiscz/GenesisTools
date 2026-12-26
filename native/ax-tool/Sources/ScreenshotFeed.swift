@@ -65,7 +65,7 @@ final class ScreenshotFeed: CaptureFeed {
     private var timer: DispatchSourceTimer?
     private var takingSince: Date?
     /// Which screenshot is on its way, so one that a tick gave up on cannot end a later one's turn.
-    private var shotNumber = 0
+    private(set) var shotNumber = 0
     private var failures = 0
     /// `stopCapture` ran: a screenshot still on its way must not end the recording another feed now carries.
     private var stopped = false
@@ -160,8 +160,11 @@ final class ScreenshotFeed: CaptureFeed {
         timer = next
     }
 
-    /// On `queue`. One screenshot at a time: a tick that finds one still on its way waits for the next tick.
-    private func tick() {
+    /// On `queue`. Nothing while the recording is paused; the first tick after the resume goes on. One screenshot at a
+    /// time: a tick that finds one still on its way waits for the next tick.
+    func tick() {
+        // Each screenshot draws the whole display, and a paused recording would drop it.
+        guard !recorder.isPausedNow else { return }
         if let takingSince {
             let waited = Date().timeIntervalSince(takingSince)
             guard waited > Self.stallSeconds else { return }
