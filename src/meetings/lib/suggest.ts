@@ -57,7 +57,7 @@ import { addQualityQuestions, longStretches, qualityLines, uncertainSharedCallRa
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
 import { retireLostGuesses } from "./lost-guesses";
 import type { NewItem } from "./new-item";
-import { personStays, rosterPresence, speechAfter } from "./person-stays";
+import { leaveHolds, personStays, rosterPresence } from "./person-stays";
 import {
     confirmedNames,
     DEFAULT_LISTEN_BELOW,
@@ -515,6 +515,7 @@ function buildSuggestions(
     const deriveStays = options.leaveSilenceMinutes !== undefined && selfNameForDeparture && durationSec > 0;
     const roster = deriveStays ? rosterPresence(record, durationSec, { rederiveLeaves: true }) : [];
     const matchedVoices = matchedCallVoices(record, departureLines, options.labels);
+    const sureVoices = matchedCallVoices(record, departureLines, options.labels, { sure: true });
     const departures =
         selfNameForDeparture && initialStats && departureLines.length
             ? identifiedDepartures({
@@ -533,16 +534,14 @@ function buildSuggestions(
                       selfName: selfNameForDeparture,
                       roomPeople: wholeMeetingRoomPeople(record.seats),
                   }).ignored,
-              }).filter(
-                  (event) =>
-                      !speechAfter({
-                          record,
-                          name: event.name,
-                          after: event.atSec + 5,
-                          lines: departureLines,
-                          speaking: evidence?.speaking,
-                          matchedVoices,
-                      })
+              }).filter((event) =>
+                  leaveHolds(event, {
+                      record,
+                      lines: departureLines,
+                      speaking: evidence?.speaking,
+                      matchedVoices,
+                      sureVoices,
+                  })
               )
             : [];
     if (deriveStays) {
@@ -553,6 +552,7 @@ function buildSuggestions(
             departures,
             speaking: evidence?.speaking,
             matchedVoices,
+            sureVoices,
             silenceMinutes: options.leaveSilenceMinutes,
             callSilent: record.evidence?.channels?.callSilent,
         });
@@ -565,7 +565,7 @@ function buildSuggestions(
     }
     if (options.rules.includes("speakers") || options.rules.includes("evidence")) {
         for (const departure of departures) {
-            if (departure.reason === "recorded-farewell") {
+            if (departure.reason === "recorded-farewell" || departure.reason === "label-ended") {
                 continue;
             }
             const line = departureLines.find((line) =>

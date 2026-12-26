@@ -30,7 +30,7 @@ import { attributeByChannel, channelEvidence } from "./lib/channel-operation";
 import { DecisionJournal } from "./lib/decision-journal";
 import { identifiedDepartures } from "./lib/departure";
 import { OpenedMeeting } from "./lib/opened-meeting";
-import { personStays, storedPresentAt } from "./lib/person-stays";
+import { leaveHolds, personStays, storedPresentAt } from "./lib/person-stays";
 import { MEETING_PLATFORMS } from "./lib/platforms";
 import { teamsAttendanceFromJson } from "./lib/platforms/teams";
 import { answerQuestion } from "./lib/question-answers";
@@ -1300,6 +1300,59 @@ describe("shared indicator and departure APIs", () => {
         expect(identifiedDepartures({ ...facts, lines: lines.map((l) => ({ ...l, label: other })) })).toEqual([]);
         expect(identifiedDepartures({ ...facts, roomPeople: [name] })).toEqual([]);
         expect(identifiedDepartures({ ...facts, ignoredIndicator: new Set([8]) })).toEqual([]);
+    });
+
+    test("a person whose own label ends with a goodbye left, also when a recording of the voice is played later", () => {
+        const [leaver, stayer] = ["Reed Example", "Elm Example"];
+        const spoken = (index: number, startSec: number, label: string, text: string): LineEvidence => ({
+            index,
+            startSec,
+            endSec: startSec + 5,
+            label,
+            text,
+            micShare: 0.3,
+            speaking: label === leaver && index < 6 ? { [leaver]: 1 } : {},
+        });
+        const talk = Array.from({ length: 24 }, (_, i) =>
+            spoken(i, i * 20, i % 8 === 7 ? stayer : leaver, "The timetable changed.")
+        );
+        const goodbye = spoken(24, 480, leaver, "Mějte se, čau.");
+        const after = Array.from({ length: 40 }, (_, i) => spoken(25 + i, 500 + i * 20, stayer, "And the invoices?"));
+        const facts = {
+            hints: [],
+            selfName: USER,
+            presence: [leaver, stayer].map((name) => ({ name, fromSec: 0, toSec: 1400, leftAtExact: false })),
+            speaking: [
+                { tSec: 20, speaking: [leaver] },
+                { tSec: 700, speaking: [stayer] },
+            ],
+            lines: [...talk, goodbye, ...after],
+        };
+        const ended = (change: Partial<Parameters<typeof identifiedDepartures>[0]> = {}) =>
+            identifiedDepartures({ ...facts, ...change });
+        const left = { name: leaver, atSec: 485, lineIndex: 24, reason: "label-ended" as const, confidence: 0.65 };
+        expect(ended()).toEqual([left]);
+        // No goodbye, a label that comes back, a meeting that ends soon, or a call window that still shows the person.
+        expect(ended({ lines: [...talk, { ...goodbye, text: "The room changed." }, ...after] })).toEqual([]);
+        expect(ended({ lines: [...facts.lines, spoken(65, 1300, leaver, "Yes.")] })).toEqual([]);
+        expect(ended({ lines: [...talk, goodbye, ...after.slice(0, 25)] })).toEqual([]);
+        expect(ended({ speaking: [...facts.speaking, { tSec: 900, speaking: [stayer], muted: [leaver] }] })).toEqual(
+            []
+        );
+        expect(ended({ speaking: [...facts.speaking, { tSec: 900, speaking: [leaver] }] })).toEqual([]);
+
+        const seed = meetingRecordSchema.parse({
+            ...record,
+            participants: [{ name: leaver, stays: [{ fromSec: 0, toSec: 1400, source: "attendance" }] }],
+            attendance: { from: "teams", people: facts.presence, at: record.createdAt },
+        });
+        const heardOn = (...indices: number[]) => new Map(indices.map((index) => [index, leaver]));
+        const holds = (sureVoices: Map<number, string>) =>
+            leaveHolds(left, { record: seed, lines: facts.lines, speaking: facts.speaking, sureVoices });
+        expect(holds(new Map())).toBe(true);
+        // Three lines within a minute can be a recording. The same voice again ten minutes later is the person.
+        expect(holds(heardOn(30, 31, 32))).toBe(true);
+        expect(holds(heardOn(30, 60))).toBe(false);
     });
 
     test("a remote goodbye under the user label identifies only independently known identity", () => {

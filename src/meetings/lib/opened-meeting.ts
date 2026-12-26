@@ -50,7 +50,7 @@ import type { ChannelEvidence } from "./engine/signal/ChannelEvidence";
 import { combinedEvidence, type SourceEvidence } from "./evidence-sources";
 import { clockMove, movedValue, toJoinedSec, toPartSec } from "./join-clock";
 import { writtenLayoutOf } from "./own-recording/two-channels";
-import { personStays, presenceOf, rosterPresence, speechAfter } from "./person-stays";
+import { leaveHolds, personStays, presenceOf, rosterPresence } from "./person-stays";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./platforms";
 import { missingProjectWarning } from "./project";
 import { loadMeetingSound, type MeetingSound, readSoundInputs, type SoundInputs } from "./sound";
@@ -588,6 +588,7 @@ export class OpenedMeeting {
                 lines,
                 speaking: evidence.speaking,
                 matchedVoices,
+                sureVoices: matchedCallVoices(record, lines, undefined, { sure: true }),
                 departures,
                 silenceMinutes,
                 callSilent: record.evidence?.channels?.callSilent,
@@ -615,6 +616,7 @@ export class OpenedMeeting {
         }
         const lines = lineEvidence(meeting.transcript, evidence, presence, (await this.energy()).share);
         const matchedVoices = matchedCallVoices(this.current, lines);
+        const sureVoices = matchedCallVoices(this.current, lines, undefined, { sure: true });
         const departures = identifiedDepartures({
             devices: this.roomDevices,
             record: this.current,
@@ -641,13 +643,12 @@ export class OpenedMeeting {
                     event.name === stay.name &&
                     event.atSec >= stay.fromSec &&
                     event.atSec < stay.toSec &&
-                    !speechAfter({
+                    leaveHolds(event, {
                         record: this.current,
-                        name: stay.name,
-                        after: event.atSec + 5,
                         lines,
                         speaking: evidence.speaking,
                         matchedVoices,
+                        sureVoices,
                     })
             );
             return departure ? { ...stay, toSec: departure.atSec } : stay;
