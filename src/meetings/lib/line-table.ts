@@ -64,6 +64,8 @@ export interface WholeVoiceName {
 const WHOLE_VOICE = "~";
 const WHOLE_VOICE_MEANS =
     "The line's own sound names nobody. This is the person that the last speakers pass named for the whole voice of the line";
+/** A pack prints the runner-up voice only when it is this near to the best one, or when the reading names nobody. */
+const NEAR_RUNNER_UP = 15;
 
 /** One chunk file of a pack: its name, the first and last line index it holds, and its size. */
 export interface PackChunk {
@@ -431,6 +433,23 @@ function deviceText(devices: Record<string, unknown>): string {
         .join("; ");
 }
 
+/**
+ * The rows of one chunk as a pack prints them, without what an agent pays for on every line and does not read: the hour
+ * and the minute stand on the first row and where they change (":37" is second 37 of the minute above), and the
+ * runner-up only where it could change the reading.
+ */
+export function packRows(rows: readonly LineTableRow[]): LineTableRow[] {
+    const percent = (cell: string) => Number(/(\d+)$/.exec(cell)?.[1] ?? Number.NaN);
+    let minute = "";
+    return rows.map((row) => {
+        const at = row.t.slice(0, -3);
+        const same = at === minute;
+        minute = at;
+        const far = !/^[?~-]/.test(row.voice) && percent(row.voice) - percent(row.next) > NEAR_RUNNER_UP;
+        return { ...row, ...(same ? { t: row.t.slice(-3) } : {}), ...(far ? { next: "" } : {}) };
+    });
+}
+
 /** facts.md of a pack: what the table's rows do not repeat on every line. */
 export function packFacts(options: {
     raw: RawMeeting;
@@ -458,10 +477,10 @@ export function packFacts(options: {
         "",
         `- Start: ${meeting.start}${meeting.end ? `, end: ${meeting.end}` : ""}${meeting.platform ? `, platform: ${meeting.platform}` : ""}`,
         `- Lines: ${table.rows.length} in ${chunks.length} chunks: ${chunks.map((chunk) => `${chunk.file} (idx ${chunk.fromIdx}–${chunk.toIdx}, ${chunk.rows} rows)`).join(", ")}`,
-        `- Columns: ${LINE_TABLE_COLUMNS.join(" ")}. t is the line's start; mic is the microphone share 0..100 (empty when no audio covers the line); spk is who the speaking indicator showed, "+" joined ("?" unknown); voice is the best voice with its score ("?" named nobody, "-" no voice verdict for the line); next is the runner-up.`,
+        `- Columns: ${LINE_TABLE_COLUMNS.join(" ")}. t is the line's start (":37" is second 37 of the minute above); mic is the microphone share 0..100 (empty when no audio covers the line); spk is who the speaking indicator showed, "+" joined ("?" unknown); voice is the best voice with its score ("?" named nobody, "-" no voice verdict for the line); next is the runner-up, where the reading names nobody or it is at most ${NEAR_RUNNER_UP} points behind.`,
         ...table.voiceCodes.map(({ code, means }) => `- Voice ${code}: ${means}.`),
         `- Voices: ${options.refused ? `not read: ${options.refused}` : table.voices ? `read; ${table.rows.filter((row) => row.voice !== "-").length} of ${table.rows.length} lines have a voice verdict` : "not read (--no-voices); every voice cell is -"}`,
-        `- Decisions name a person by a legend code or full name, or "?" (items from-decisions).`,
+        `- Decisions name a person by a legend code or full name, or "?" (items from-decisions). A decision for the person of the line's own label stores nothing, so write only the lines that change.`,
         "",
         "## Legend",
         "",
@@ -533,9 +552,10 @@ export async function packMeeting(
     const devices = (await opened.evidence())?.devices;
     mkdirSync(options.out, { recursive: true });
     const chunks: PackChunk[] = [];
+    // The cut reads the full rows, so a pack keeps its chunks when a cell gets shorter.
     for (const [index, rows] of chunkLineTable(table, chunkChars).entries()) {
         const file = `lines-${index + 1}.tsv`;
-        const text = `${lineTableTsv(table, rows)}\n`;
+        const text = `${lineTableTsv(table, packRows(rows))}\n`;
         await Bun.write(join(options.out, file), text);
         chunks.push({
             file,

@@ -117,6 +117,7 @@ import {
     lineTable,
     lineTableTsv,
     packFacts,
+    packRows,
     wholeVoiceNames,
 } from "./lib/line-table";
 import { recordPeople } from "./lib/listen-answers";
@@ -9091,6 +9092,16 @@ test("a voice cell without a name of its own shows the whole voice's name, or th
     });
     expect(table.rows.map((row) => row.voice)).toEqual(["~B69", "?short", "A80", "?few", "?close", "~A+B69"]);
     expect(table.voiceCodes.map(({ code }) => code)).toEqual(["~", "?short", "?few", "?close"]);
+
+    // A pack prints the minute where it changes, and a runner-up only where it is near or the reading names nobody.
+    expect(packRows(table.rows).map(({ t, next }) => [t, next])).toEqual([
+        ["00:00", ""],
+        [":03", ""],
+        [":05", ""],
+        ["01:05", "B0"],
+        [":07", ""],
+        [":09", ""],
+    ]);
     const facts = packFacts({ raw, table, chunks: [], refused: "Voice preview needs a project." });
     expect(facts).toContain("- Voices: not read: Voice preview needs a project.");
     expect(facts).toContain("- Voice ?few: Waits for more voice samples");
