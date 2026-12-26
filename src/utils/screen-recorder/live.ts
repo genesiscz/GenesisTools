@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
 import type { JobInfo } from "@genesiscz/utils/jobs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -707,6 +708,11 @@ export class RecorderClient extends RecorderControl {
     close(): void {
         this.transport.close();
     }
+}
+
+/** Who pauses a recording from this process, for its record. A process that only relays a call must not ask. */
+export function pauseCaller(): PauseOptions {
+    return { requestedBy: whoIsCallingHere().isInAgent ? "agent" : "cli" };
 }
 
 /** Connects (through the recorder service while one runs), makes one call, and closes: what a CLI command needs. */

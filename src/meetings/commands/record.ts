@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -17,7 +16,7 @@ import {
     type RecorderStatus,
     RpcError,
 } from "@genesiscz/utils/screen-recorder/control";
-import { callRecorder, RecorderClient } from "@genesiscz/utils/screen-recorder/live";
+import { callRecorder, pauseCaller, RecorderClient } from "@genesiscz/utils/screen-recorder/live";
 import { microphoneReasonText } from "@genesiscz/utils/screen-recorder/microphone";
 import { createBoxTable } from "@genesiscz/utils/table";
 import { formatClock, localTime, parseClock } from "@genesiscz/utils/transcribe/render";
@@ -121,9 +120,7 @@ async function callRunning<T>(
 
 async function pauseOrResume(command: "pause" | "resume"): Promise<void> {
     const answer = await callRunning(new MeetingStore(), (recorder) =>
-        command === "pause"
-            ? recorder.pause({ requestedBy: whoIsCallingHere().isInAgent ? "agent" : "cli" })
-            : recorder.resume()
+        command === "pause" ? recorder.pause(pauseCaller()) : recorder.resume()
     );
 
     if (answer) {

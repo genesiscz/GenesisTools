@@ -22,6 +22,7 @@ import {
     LIVE_EVENTS,
     type LiveNotification,
     listLiveRecordings,
+    pauseCaller,
     RecorderClient,
 } from "@genesiscz/utils/screen-recorder/live";
 import { type RecordedMicrophone, recordedMicrophoneSchema } from "@genesiscz/utils/screen-recorder/microphone";
@@ -589,7 +590,7 @@ export class RecordingHandle {
     }
 
     pause() {
-        return this.check("pause", () => this.client.pause());
+        return this.check("pause", () => this.client.pause(pauseCaller()));
     }
 
     resume() {

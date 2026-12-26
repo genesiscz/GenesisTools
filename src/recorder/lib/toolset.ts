@@ -76,7 +76,7 @@ import { VOICEOVER_CARDS, type VoiceoverCard } from "@genesiscz/utils/recording-
 import { ReplToolset, type ToolsetContext } from "@genesiscz/utils/repl/toolset";
 import { recorderSetSchema, settingsPatchOf } from "@genesiscz/utils/repl/toolsets/recorder";
 import { readRecordingManifest, renameRecording } from "@genesiscz/utils/screen-recorder/library";
-import { callRecorder, type LiveEntry, listLiveRecordings } from "@genesiscz/utils/screen-recorder/live";
+import { callRecorder, type LiveEntry, listLiveRecordings, pauseCaller } from "@genesiscz/utils/screen-recorder/live";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { hasAudio, type MediaFacts, readMediaFacts } from "@genesiscz/utils/video/media-facts";
@@ -3040,7 +3040,7 @@ export class MovieRecording {
     }
 
     pause() {
-        return callRecorder({ id: this.id, method: "pause" });
+        return callRecorder({ id: this.id, method: "pause", params: pauseCaller() });
     }
 
     resume() {

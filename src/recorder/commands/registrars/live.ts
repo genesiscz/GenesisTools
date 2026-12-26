@@ -7,7 +7,7 @@ import {
 } from "@app/recorder/lib/library";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
-import { callRecorder, type LiveEntry, listLiveRecordings } from "@genesiscz/utils/screen-recorder/live";
+import { callRecorder, type LiveEntry, listLiveRecordings, pauseCaller } from "@genesiscz/utils/screen-recorder/live";
 import type { Command } from "commander";
 
 const LIVE_ID_HELP = `a live recording id or its end (${toolCommand("recorder list --live")}), or the recording's library id as start and list print it`;
@@ -72,7 +72,7 @@ export function register(program: Command): void {
                     const answer = await callRecorder({
                         id: entry.id,
                         method,
-                        params: method === "stop" ? { wait: true } : undefined,
+                        params: method === "stop" ? { wait: true } : method === "pause" ? pauseCaller() : undefined,
                     });
                     // The live id controls it; the library id and folder are what every later command takes.
                     const reply = answer !== null && typeof answer === "object" ? answer : { answer };
