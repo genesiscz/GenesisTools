@@ -433,6 +433,13 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
         }
     }
 
+    // The call sounds here, so not everybody on it is muted: such a list is out of date. It is carried for minutes after
+    // its reading, and a window that is not read again never corrects it. One muted person alone proves nothing: the
+    // sound can be a notice of the call.
+    if (choices.length === 0 && muted.size > 1 && !device && isPredominantlyCall(channel)) {
+        return { ...speakersFor(line, { ...facts, muted: undefined }), reviewOnly: true };
+    }
+
     // A sole survivor on an open roster is still only an elimination. A separate positive identity can be
     // assessed by the naming rule. Here only the confirmed occupancy of an input can stand on its own.
     const knownInput = channel.side === "mic" ? room.size > 0 : device !== undefined && facts.endpoint !== undefined;

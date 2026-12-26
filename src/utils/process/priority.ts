@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { getPriority, setPriority } from "node:os";
 import { libSystem } from "@genesiscz/utils/fs/native/libsystem";
 
 /**
@@ -80,4 +81,15 @@ export function priorityShellArgv(
     }
 
     return shell;
+}
+
+/**
+ * Lets the rest of the Mac go first: this process gets at least this nice value. One that is already nicer (it was
+ * started from a niced shell or service) stays as it is, because only root may take a nice value back and asking for
+ * it throws.
+ */
+export function yieldAtLeast(nice: number): void {
+    if (getPriority() < nice) {
+        setPriority(nice);
+    }
 }

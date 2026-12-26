@@ -2255,6 +2255,11 @@ test("automatic counts a physical reading once and requires a measured voice riv
     const seat = { ...energy, evidence: { labeler: "seat", reason: "seat-of-one", score: 0.55 } };
     expect(automatic.combine(seat, one).confidence).toBe(0.55);
     expect(automatic.combine(one, seat).confidence).toBe(0.55);
+
+    const alone = { ...energy, confidence: 0.95, evidence: { labeler: "seat", reason: "seat-of-one" } };
+    const secondVoice = { ...energy, confidence: 0.7, rules: [MeetingRule.Channel, MeetingRule.LocalVoice] };
+    expect(new LegacyAgreement().combine(alone, secondVoice).confidence).toBe(0.7);
+    expect(new LegacyAgreement().combine(secondVoice, alone).confidence).toBe(0.7);
 });
 
 test("the selected term adapter needs a declared and observed acronym, and a rival spelling suppresses the proposal", async () => {

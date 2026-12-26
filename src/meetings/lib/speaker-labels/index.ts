@@ -257,6 +257,7 @@ async function labelContext({
                         toSec,
                         seat: share > ENERGY_CALL_LEANS ? "mic" : "call",
                         energyMic,
+                        sourceLabel: line.label,
                         ...(eligibility.channel.side === "mixed"
                             ? { eligible: [], guessEligible: eligibility.choices }
                             : { eligible: eligibility.choices }),

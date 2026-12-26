@@ -34,6 +34,14 @@ interface BaselineStay {
 }
 
 /**
+ * When the roster was read for the first time. The recording user is in the call as long as it is recorded, so the
+ * reading that first shows them is the first one, and it says nothing about when the people on it joined.
+ */
+function firstRosterSec(record: MeetingRecord): number {
+    return record.participants.find((person) => person.self)?.firstSeenSec ?? 0;
+}
+
+/**
  * The stays a person's presence starts from, one rule for every reader (the stored stays, the opened meeting's
  * presence, the answers a question offers): their hand-corrected stays, else the platform's attendance, else their
  * stored stays, else from when the roster first saw them. Undefined when the record knows nothing of them.
@@ -61,8 +69,11 @@ export function baselineStays(record: MeetingRecord, name: string): BaselineStay
         );
     }
 
+    const started = (stay: Stay): Stay =>
+        stay.source === "platform-roster" && stay.fromSec <= firstRosterSec(record) ? { ...stay, fromSec: 0 } : stay;
+
     if (person?.stays) {
-        return person.stays.map((stay) => ({
+        return person.stays.map(started).map((stay) => ({
             stay:
                 stay.toSec !== undefined &&
                 (stay.source === "hand" || stay.source === "attendance") &&
@@ -74,7 +85,7 @@ export function baselineStays(record: MeetingRecord, name: string): BaselineStay
 
     return person?.firstSeenSec === undefined
         ? undefined
-        : [{ stay: { fromSec: person.firstSeenSec, source: "platform-roster", confidence: 1 } }];
+        : [{ stay: started({ fromSec: person.firstSeenSec, source: "platform-roster", confidence: 1 }) }];
 }
 
 /**

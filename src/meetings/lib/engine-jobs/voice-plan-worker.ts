@@ -1,8 +1,8 @@
-import { setPriority } from "node:os";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { yieldAtLeast } from "@genesiscz/utils/process/priority";
 import { planVoiceRound } from "./voice-plan";
 import { VoiceRounds } from "./voice-round";
 
@@ -14,7 +14,7 @@ const NICE = 10;
  * reads every meeting, which would stop the service from answering for seconds. The plan is the last line on stdout.
  */
 if (import.meta.main) {
-    setPriority(NICE);
+    yieldAtLeast(NICE);
     const { round, usable } = new VoiceRounds().read();
 
     if (!round) {

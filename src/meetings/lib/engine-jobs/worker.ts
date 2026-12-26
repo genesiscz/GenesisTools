@@ -1,8 +1,7 @@
-import { setPriority } from "node:os";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
-import { clearOwnBackground } from "@genesiscz/utils/process/priority";
+import { clearOwnBackground, yieldAtLeast } from "@genesiscz/utils/process/priority";
 import { errorText } from "../shared";
 import { type GuessEvent, runGuess } from "./guess";
 import { type EngineJobTrigger, engineJobSchema } from "./job";
@@ -34,7 +33,7 @@ async function main(meeting: string, trigger: EngineJobTrigger, serviceDir?: str
         process.stdout.write(`${SafeJSON.stringify(event, { strict: true })}\n`);
     };
     clearOwnBackground();
-    setPriority(NICE);
+    yieldAtLeast(NICE);
 
     try {
         tell({

@@ -615,3 +615,37 @@ test("a muted account leaves a person who is in the call with a second account a
     // The second account had left before the line, so it cannot carry the voice.
     expect(choices([work], [stay(work), stay(personal, 10)])).toEqual([]);
 });
+
+test("a call that sounds while everybody on it is muted has an out-of-date mute list", async () => {
+    const { speakersFor } = await eligibility();
+    const onCall = { ...facts, micShare: 0.02, energyMic: 0.02 };
+
+    expect(speakersFor(line, { ...onCall, muted: [remote] }).choices).toEqual([guest]);
+
+    const everybody = speakersFor(line, { ...onCall, muted: [remote, guest] });
+    expect(everybody.choices).toEqual([remote, guest]);
+    expect(everybody.reviewOnly).toBe(true);
+});
+
+test("the first reading of the roster is no join time, and a later one is", async () => {
+    const { baselineStays, storedPresentAt } = await import("./person-stays");
+    const seen = (name: string, firstSeenSec: number, self = false) => ({
+        name,
+        self,
+        firstSeenSec,
+        from: ["platform-roster"],
+        stays: [{ fromSec: firstSeenSec, source: "platform-roster", confidence: 1 }],
+    });
+    const record = meetingRecordSchema.parse({
+        id: "late-roster",
+        title: "Test",
+        start: "2026-02-02T10:00:00.000Z",
+        createdAt: "2026-02-02T10:00:00.000Z",
+        createdBy: "new",
+        participants: [seen(room, 2598, true), seen(remote, 2598), seen(guest, 2700)],
+    });
+
+    expect(baselineStays(record, room)?.[0]?.stay.fromSec).toBe(0);
+    expect(storedPresentAt(record, remote, 60)).toBe(true);
+    expect(storedPresentAt(record, guest, 60)).toBe(false);
+});

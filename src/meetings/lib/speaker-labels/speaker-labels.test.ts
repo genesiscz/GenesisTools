@@ -752,6 +752,38 @@ describe("seat labeler", () => {
         expect(seatLabeler.rule).toBe(MeetingRule.Attendance);
     });
 
+    test("without measured sound a lone seat is only a guess where the source heard another voice", async () => {
+        const context = labelContext([alice, bob]);
+        const labelled = (labels: string[], energyMic?: number) => ({
+            ...context,
+            lines: labels.map((sourceLabel, index) => ({
+                index,
+                fromSec: index,
+                toSec: index + 1,
+                seat: "mic" as const,
+                sourceLabel,
+                energyMic,
+            })),
+        });
+        const scores = async (labels: string[], energyMic?: number) =>
+            (await seatLabeler.propose(labelled(labels, energyMic))).map((label) => [label.person, label.score]);
+
+        // Another attendee by name, however many lines carry it.
+        expect(await scores(["Bob Example", "Bob Example", "Alice Example"])).toEqual([
+            ["Alice Example", 0.6],
+            ["Alice Example", 0.6],
+            ["Alice Example", undefined],
+        ]);
+        // One person gives one voice: a second label beside the main one is a doubt.
+        expect(await scores(["Speaker 1", "Speaker 1", "Speaker 2"])).toEqual([
+            ["Alice Example", undefined],
+            ["Alice Example", undefined],
+            ["Alice Example", 0.6],
+        ]);
+        // Measured sound settles it.
+        expect(await scores(["Bob Example"], 0.99)).toEqual([["Alice Example", undefined]]);
+    });
+
     test("two people sharing a seat name none of that seat's lines", async () => {
         const labels = await seatLabeler.propose(labelContext([alice, { ...alice, person: "Carol Example" }, bob]));
         expect(labels.filter((label) => label.seat === "mic").map((label) => [label.person, label.reason])).toEqual([

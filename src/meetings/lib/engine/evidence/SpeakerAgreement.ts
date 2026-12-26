@@ -26,6 +26,19 @@ function seatLimit(item: NewItem) {
         : Infinity;
 }
 
+/**
+ * With a second person at the microphone (R18) the seat's one person is worth 0.7 at most on every line, as the rule
+ * says for the owner's own lines: that finding takes the seat away as a proof and never adds to it.
+ */
+const SECOND_VOICE_SEAT_MAX = 0.7;
+
+function secondVoiceLimit(first: NewItem, second: NewItem) {
+    const seat = [first, second].some((item) => item.evidence?.reason === "seat-of-one");
+    return seat && [first, second].some((item) => item.rules.includes(MeetingRule.LocalVoice))
+        ? SECOND_VOICE_SEAT_MAX
+        : Infinity;
+}
+
 /** Preserve the established scoring arithmetic for the release control. */
 export class LegacyAgreement {
     protected score(first: NewItem, second: NewItem, _options: Options) {
@@ -33,7 +46,13 @@ export class LegacyAgreement {
             b = second.confidence;
         return a === undefined || b === undefined
             ? (a ?? b)
-            : Math.min(FUSED_MAX, seatLimit(first), seatLimit(second), Math.round((1 - (1 - a) * (1 - b)) * 100) / 100);
+            : Math.min(
+                  FUSED_MAX,
+                  seatLimit(first),
+                  seatLimit(second),
+                  secondVoiceLimit(first, second),
+                  Math.round((1 - (1 - a) * (1 - b)) * 100) / 100
+              );
     }
 
     protected positive(item: NewItem, options: Options) {

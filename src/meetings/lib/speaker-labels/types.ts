@@ -93,6 +93,8 @@ export interface LabelContext {
         /** Cut the voice from this track, and from no other one, when a proof names it. */
         track?: TrackKind;
         energyMic?: number;
+        /** The name the source wrote on the line. */
+        sourceLabel?: string;
         eligible?: string[];
         /** Who may have spoken a line whose channel is not certain. Only a guess from its main voice reads this. */
         guessEligible?: string[];
