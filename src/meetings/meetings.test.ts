@@ -9092,6 +9092,11 @@ test("a voice cell without a name of its own shows the whole voice's name, or th
     });
     expect(table.rows.map((row) => row.voice)).toEqual(["~B69", "?short", "A80", "?few", "?close", "~A+B69"]);
     expect(table.voiceCodes.map(({ code }) => code)).toEqual(["~", "?short", "?few", "?close"]);
+    expect(table.legend.map(({ code, person }) => [code, person])).toEqual([
+        ["A", true],
+        ["B", true],
+        ["S1", undefined],
+    ]);
 
     // A pack prints the minute where it changes, and a runner-up only where it is near or the reading names nobody.
     expect(packRows(table.rows).map(({ t, next }) => [t, next])).toEqual([
@@ -9104,6 +9109,7 @@ test("a voice cell without a name of its own shows the whole voice's name, or th
     ]);
     const facts = packFacts({ raw, table, chunks: [], refused: "Voice preview needs a project." });
     expect(facts).toContain("- Voices: not read: Voice preview needs a project.");
+    expect(facts).toContain("Codes no decision can name (a source label, or a voice outside this meeting): S1");
     expect(facts).toContain("- Voice ?few: Waits for more voice samples");
 
     // Without a voice reading the column stays empty, stored names included.

@@ -31,6 +31,8 @@ export interface LegendEntry {
     /** "room", "remote" or "remote 00:00–1:10:00" from the saved seats; absent for a name no seat holds. */
     seat?: string;
     self?: boolean;
+    /** A person of the meeting, whom a decision can name by this code. */
+    person?: true;
     /** The person the meeting names this source label as (`set --label`), when it is not the label itself. */
     named?: string;
 }
@@ -152,7 +154,7 @@ class Legend {
             if (isListed || this.entries.some((entry) => sameName(entry.name, person))) {
                 this.taken.add(code.toLowerCase());
             } else {
-                this.add(person, code);
+                this.add(person, code, true);
             }
         }
 
@@ -186,7 +188,7 @@ class Legend {
         return code;
     }
 
-    private add(name: string, code: string): void {
+    private add(name: string, code: string, isPerson = false): void {
         const person = this.raw.people.find((one) => sameName(one.name, name));
         const last = person?.stays.at(-1);
         const names = [name, ...(person?.aliases ?? [])];
@@ -198,6 +200,7 @@ class Legend {
             name,
             ...(seat ? { seat } : {}),
             ...(self ? { self } : {}),
+            ...(isPerson ? { person: true } : {}),
             ...(named && !sameName(named, name) ? { named } : {}),
         });
         this.taken.add(code.toLowerCase());
@@ -471,6 +474,7 @@ export function packFacts(options: {
         perLabel.set(row.label, (perLabel.get(row.label) ?? 0) + 1);
     }
 
+    const sourceCodes = table.legend.filter((entry) => !entry.person).map((entry) => entry.code);
     const nameOf = (code: string) => table.legend.find((entry) => entry.code === code)?.name ?? code;
     const lines = [
         `# ${meeting.title} (${meeting.id})`,
@@ -481,6 +485,11 @@ export function packFacts(options: {
         ...table.voiceCodes.map(({ code, means }) => `- Voice ${code}: ${means}.`),
         `- Voices: ${options.refused ? `not read: ${options.refused}` : table.voices ? `read; ${table.rows.filter((row) => row.voice !== "-").length} of ${table.rows.length} lines have a voice verdict` : "not read (--no-voices); every voice cell is -"}`,
         `- Decisions name a person by a legend code or full name, or "?" (items from-decisions). A decision for the person of the line's own label stores nothing, so write only the lines that change.`,
+        ...(sourceCodes.length
+            ? [
+                  `- Codes no decision can name (a source label, or a voice outside this meeting): ${sourceCodes.join(", ")}`,
+              ]
+            : []),
         "",
         "## Legend",
         "",
