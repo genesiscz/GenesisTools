@@ -69,11 +69,11 @@ final class MeetingsReviewRowTests: XCTestCase {
 
     func testRepeatedWordRowsDecodeCountsAndKeepTheEngineOrderAfterAnAnswer() throws {
         var rows = try JSONDecoder().decode(ReviewRows.self, from: Self.rowsJSON).rows
-        rows[0].group = "words"
-        rows[0].occurrences = 31
-        rows[1].group = "words"
-        rows[1].occurrences = 18
-        rows[0].status = "confirmed"
+        try rows.change(0) { $0.group = "words" }
+        try rows.change(0) { $0.occurrences = 31 }
+        try rows.change(1) { $0.group = "words" }
+        try rows.change(1) { $0.occurrences = 18 }
+        try rows.change(0) { $0.status = "confirmed" }
         XCTAssertEqual(ItemsTab.wordRows(rows, items: []).map(\.id), ["q1", "i2", "i3"])
         let json = #"{"id":"q","label":"Q1","kind":"question","kindWord":"Question","status":"suggested","group":"words","occurrences":31,"what":"What is zorb?","parts":[],"choices":[],"edit":"answer","sources":[],"target":{"kind":"item","id":"q"}}"#
         let row = try JSONDecoder().decode(ReviewRow.self, from: Data(json.utf8))
@@ -874,7 +874,7 @@ final class MeetingsReviewRowTests: XCTestCase {
 
     /// At the window's smallest size a folded line had 15 pt for its text and its status: one character and an
     /// ellipsis. Each narrower shape drops one thing, and a question keeps its answer to the last.
-    func testAFoldedLineDropsItsStatusThenItsRevertWordsThenAQuestionsText() {
+    func testAFoldedLineDropsItsStatusThenItsRevertWordsThenAQuestionsText() throws {
         let question = ReviewRowView.foldedShapes(isQuestion: true)
         XCTAssertEqual(question.map(\.words), [true, false, false], "who decided it goes first: the mark says it is decided")
         XCTAssertEqual(question.map(\.revertWords), [true, true, false], "then Revert and edit becomes its glyph")

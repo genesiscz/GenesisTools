@@ -1958,7 +1958,7 @@ extension MeetingsServiceTests {
         var changed = speakersObject
         var speakers = try XCTUnwrap(changed["speakers"] as? [[String: Any]])
         XCTAssertFalse(speakers.isEmpty)
-        speakers[0]["label"] = "Alex Example"
+        try speakers.change(0) { $0["label"] = "Alex Example" }
         changed["speakers"] = speakers
         let after = try MeetingsService.decode(MeetingsAPI.MeetingSpeakers.Result.self, changed)
         XCTAssertNotEqual(before, after)

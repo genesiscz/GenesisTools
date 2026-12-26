@@ -179,7 +179,7 @@ final class MeetingsEngineJobsTests: XCTestCase {
         XCTAssertEqual(call.costText, "$0.0049 list price, paid by the subscription")
         XCTAssertEqual(call.tokens?.read, 1500)
         XCTAssertNil(call.texts)
-        let refused = answer.calls[1]
+        let refused = try answer.calls.required(1)
         XCTAssertTrue(refused.isRefused)
         XCTAssertEqual(refused.outcomeText, "No server exists yet.")
         XCTAssertNil(refused.costText)
@@ -541,22 +541,22 @@ final class MeetingsEngineJobsTests: XCTestCase {
         let global = settings(project: nil, jobs: EngineJSON.jobsSettings(), models: EngineJSON.modelsSettings())
         await global.load()
         XCTAssertTrue(global.isSettled)
-        let battery = global.rows(.jobs)[1]
+        let battery = try global.rows(.jobs).required(1)
         XCTAssertNil(global.saved(battery))
         XCTAssertEqual(global.inheritTitle(battery), "Default (Wait for power)")
         XCTAssertEqual(global.source(battery), "The default: Wait for power.")
         let finish = try XCTUnwrap(global.rows(.jobs).first { $0.key == "engine.afterFinish" })
         XCTAssertEqual(finish.choices?.map(\.id), ["off", "summary"])
         XCTAssertEqual(global.source(finish), "The default: Do nothing.")
-        let name = global.rows(.models)[2]
+        let name = try global.rows(.models).required(2)
         XCTAssertNil(name.choices)
         XCTAssertEqual(global.inheritTitle(name), "Default")
 
         let project = settings(project: "orchard", jobs: EngineJSON.jobsSettings(project: true), models: EngineJSON.modelsSettings(project: true))
         await project.load()
-        XCTAssertEqual(project.saved(project.rows(.jobs)[0]), "off")
-        XCTAssertEqual(project.source(project.rows(.jobs)[0]), "Saved on this project.")
-        let witness = project.rows(.models)[0]
+        XCTAssertEqual(try project.saved(project.rows(.jobs).required(0)), "off")
+        XCTAssertEqual(try project.source(project.rows(.jobs).required(0)), "Saved on this project.")
+        let witness = try project.rows(.models).required(0)
         XCTAssertNil(project.saved(witness))
         XCTAssertEqual(project.inheritTitle(witness), "Same as every project (Rules, then a model)")
         XCTAssertEqual(project.source(witness), "From the setting for every project: Rules, then a model.")
@@ -570,10 +570,10 @@ final class MeetingsEngineJobsTests: XCTestCase {
             return try EngineJSON.decode(EngineSettingsReport.self, EngineJSON.jobsSettings())
         }
         await model.load()
-        await model.save(model.rows(.jobs)[0], nil, in: .jobs)
+        try await model.save(model.rows(.jobs).required(0), nil, in: .jobs)
         XCTAssertEqual(written.last?.1, EngineSettingChange(key: "engine.afterRecording", value: nil, clear: true, project: "orchard"))
-        XCTAssertNil(model.saved(model.rows(.jobs)[0]))
-        let name = model.rows(.models)[2]
+        XCTAssertNil(try model.saved(model.rows(.jobs).required(0)))
+        let name = try model.rows(.models).required(2)
         await model.save(name, "claude-sonnet-5-6", in: .models)
         XCTAssertEqual(model.failures["models.name"]?.sentence, "This account is an API account.")
         XCTAssertNil(model.saved(name))
@@ -605,10 +605,10 @@ final class MeetingsEngineJobsTests: XCTestCase {
         let model = settings(project: nil, jobs: EngineJSON.jobsSettings(), models: EngineJSON.modelsSettings())
         await model.load()
         let rows = model.rows(.models)
-        XCTAssertTrue(model.costsMoney(rows[1], "all"))
-        XCTAssertFalse(model.costsMoney(rows[1], "subscriptions"))
-        XCTAssertFalse(model.costsMoney(rows[1], nil), "the default is subscriptions only")
-        XCTAssertFalse(model.costsMoney(rows[0], "all"))
+        XCTAssertTrue(try model.costsMoney(rows.required(1), "all"))
+        XCTAssertFalse(try model.costsMoney(rows.required(1), "subscriptions"))
+        XCTAssertFalse(try model.costsMoney(rows.required(1), nil), "the default is subscriptions only")
+        XCTAssertFalse(try model.costsMoney(rows.required(0), "all"))
     }
 
     /// A project that clears its own value runs the value of every project: when that is "all", the clear asks first.
@@ -806,12 +806,12 @@ final class MeetingsSummaryTests: XCTestCase {
     func testAGuessedOwnerAndAGuessedSpeakerStayGuesses() throws {
         let summary = try XCTUnwrap(read(SummaryJSON.current).summary)
         XCTAssertEqual(summary.asks.map { $0.owner?.who }, [.name("Alice"), .guess("Dana", percent: nil), nil])
-        XCTAssertEqual(summary.decisions[0].lines.map(\.who), [.name("Alice"), .guess("Bob", percent: 60)])
-        XCTAssertEqual(summary.asks[1].lines[0].who, .open(label: "Speaker 5", candidates: ["Dana", "Carol"]))
-        XCTAssertEqual(summary.asks[2].lines[0].who, .guess("Dana", percent: nil))
-        XCTAssertEqual(SummaryCitedLine.spoken(summary.decisions[0].lines[1]),
+        XCTAssertEqual(try summary.decisions.required(0).lines.map(\.who), [.name("Alice"), .guess("Bob", percent: 60)])
+        XCTAssertEqual(try summary.asks.required(1).lines.required(0).who, .open(label: "Speaker 5", candidates: ["Dana", "Carol"]))
+        XCTAssertEqual(try summary.asks.required(2).lines.required(0).who, .guess("Dana", percent: nil))
+        XCTAssertEqual(try SummaryCitedLine.spoken(summary.decisions.required(0).lines.required(1)),
                        "Bob, a guess, 60 percent: Yes, Thursday, when the release check is green.")
-        XCTAssertEqual(SummaryPointView.times(summary.asks[2].lines), "no time")
+        XCTAssertEqual(try SummaryPointView.times(summary.asks.required(2).lines), "no time")
     }
 
     func testTheMarkdownHoldsOwnersTimesAndTheMarkOfAGuess() throws {
@@ -830,11 +830,11 @@ final class MeetingsSummaryTests: XCTestCase {
     func testTheQuestionSaysWhatGoesWhereAndTheHighestPrice() throws {
         let rows = SummaryQuestion.rows(try EngineJSON.decode(SummaryPreview.self, SummaryJSON.replacing))
         XCTAssertEqual(rows.map(\.title), ["Sends", "Account", "Model", "At most", "Price", "Replaces"])
-        XCTAssertEqual(rows[0].text, "214 lines, the whole transcript")
-        XCTAssertTrue(rows[1].text.hasPrefix("work (") && rows[1].text.hasSuffix(", subscription)"), rows[1].text)
-        XCTAssertEqual(rows[3].text, "About 12,840 tokens in and 8,192 out")
-        XCTAssertEqual(rows[4].text, "At most about $0.1614 at list price, paid by the subscription")
-        XCTAssertTrue(rows[5].text.hasSuffix("The transcript did not change since"), rows[5].text)
+        XCTAssertEqual(try rows.required(0).text, "214 lines, the whole transcript")
+        XCTAssertTrue(try rows.required(1).text.hasPrefix("work (") && rows.required(1).text.hasSuffix(", subscription)"))
+        XCTAssertEqual(try rows.required(3).text, "About 12,840 tokens in and 8,192 out")
+        XCTAssertEqual(try rows.required(4).text, "At most about $0.1614 at list price, paid by the subscription")
+        XCTAssertTrue(try rows.required(5).text.hasSuffix("The transcript did not change since"))
     }
 
     func testACitedLineIsFoundByItsNumberInTheSource() {

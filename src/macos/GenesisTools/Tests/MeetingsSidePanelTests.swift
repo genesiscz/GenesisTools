@@ -366,7 +366,7 @@ final class MeetingsSidePanelTests: XCTestCase {
     }
 
     /// D1: how a play link reaches the window is a setting, opening the window and keeping the keyboard by default.
-    func testThePlayLinkRowsDefaultToOpenAndKeepAndWriteTheirPaths() {
+    func testThePlayLinkRowsDefaultToOpenAndKeepAndWriteTheirPaths() throws {
         let empty = SidePanelCatalog.windowPlaySection(.null)
         XCTAssertEqual(empty.rows.map(\.id), ["global.playback.window.mode", "global.playback.window.focus"])
         XCTAssertEqual(empty.rows.map(\.value), [.text("open"), .text("keep")])
@@ -374,7 +374,7 @@ final class MeetingsSidePanelTests: XCTestCase {
         let saved = SidePanelCatalog.windowPlaySection(.object(["mode": .string("running"), "focus": .string("take")]))
         XCTAssertEqual(saved.rows.map(\.valueTitle), ["Play in the terminal", "Moves to Meetings"])
         XCTAssertFalse(saved.isDefault)
-        XCTAssertEqual(SidePanelCatalog.enginePick(.text("running"), for: empty.rows[0]), .set(.string("running")))
+        XCTAssertEqual(try SidePanelCatalog.enginePick(.text("running"), for: empty.rows.required(0)), .set(.string("running")))
         XCTAssertEqual(saved.enginePaths, ["global.playback.window.mode", "global.playback.window.focus"])
     }
 
