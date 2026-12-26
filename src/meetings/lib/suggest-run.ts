@@ -230,7 +230,7 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
     using _run = prof.section("run");
     const warnings: string[] = [];
     options.signal?.throwIfAborted();
-    const source = prof.measure("open", () => OpenedMeeting.of(store, store.read(record.id) ?? record));
+    const source = prof.measure("open", () => OpenedMeeting.forChange(store, store.read(record.id) ?? record));
     const collectedFrom = captureSuggestionRevision({ store, record: source.record });
     const collected = options.keptVoicesOnly
         ? source.record
@@ -253,7 +253,7 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
             attempt === 1 &&
             Bun.deepEquals(snapshot, source.record) &&
             collectedFrom.digest === captureSuggestionRevision({ store, record: snapshot }).digest;
-        const opened = reusable ? source : OpenedMeeting.of(store, snapshot);
+        const opened = reusable ? source : OpenedMeeting.forChange(store, snapshot);
         let saved: Awaited<ReturnType<typeof suggestFromSnapshot>>;
 
         try {

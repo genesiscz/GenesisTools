@@ -87,7 +87,8 @@ export async function attributeByChannel(options: {
     input: ByChannelOptions;
 }) {
     const input = byChannelOptionsSchema.parse(options.input);
-    const opened = OpenedMeeting.of(options.store, options.record);
+    const open = input.dryRun ? OpenedMeeting.of : OpenedMeeting.forChange;
+    const opened = open(options.store, options.record);
     const lines = await channelLines(opened);
     const plan = planByChannel({ lines, seats: options.record.seats, input, devices: opened.roomDevices });
     if (input.dryRun) {
