@@ -2959,6 +2959,55 @@ describe("several voices at a microphone that no seat describes", () => {
         expect(await shown(0.6, 0, owner)).toEqual(await shown(0.6));
     });
 
+    test("an answer about a voice itself stands against the owner's samples, and takes his name off it", async () => {
+        const { data, voiceAt } = scene({
+            microphoneGroups: [
+                { group: "mine", seconds: 20, owner: 0.6 },
+                { group: "theirs", seconds: 200, owner: 0.84 },
+            ],
+        });
+        const line = 1;
+        const answeredAs = async (answer: string) => {
+            const none = answer === "none of these";
+            const item = { status: none ? "rejected" : "confirmed", rules: [MeetingRule.User], suggestedAt: now };
+            const record = structuredClone(data.record);
+            record.items.push(
+                ...[
+                    {
+                        ...item,
+                        id: "i900",
+                        kind: "speaker-range",
+                        label: data.meeting.transcript[line]!.speaker,
+                        speaker: none ? owner : answer,
+                        fromSec: line * 5,
+                        toSec: line * 5,
+                    },
+                    {
+                        ...item,
+                        id: "i901",
+                        kind: "question",
+                        status: "confirmed",
+                        about: "speaker",
+                        fromSec: line * 5,
+                        toSec: line * 5 + 4,
+                        question: "Who is it?",
+                        choices: [owner, guest],
+                        decides: ["i900"],
+                        priority: 3,
+                        answer,
+                        evidence: { microphoneVoice: { voice: "unclear", group: "theirs" } },
+                    },
+                ].map((one) => meetingItemSchema.parse(one))
+            );
+            const { entries } = await run({ ...data, record });
+            const rows = entries.filter((_, index) => voiceAt(index) === "theirs" && index !== line);
+            return [...new Set(rows.map((row) => row.suggestedSpeaker ?? row.speaker))];
+        };
+
+        expect(await answeredAs(guest)).toEqual([guest]);
+        expect(await answeredAs("none of these")).not.toContain(owner);
+    });
+
     test("one person at the microphone, a short second voice, or a declared seat changes nothing", async () => {
         const plan = async (data: SuggestInputs) => (await run(data)).record.items;
         const alone = scene({ voices: ["mine", "mine", undefined] }).data;

@@ -405,17 +405,17 @@ export function itemChanges(before: MeetingItem[], after: MeetingItem[]): ItemCh
 const GUESS_FIELDS = ["speaker", "candidates", "confidence", "rules", "evidence", "voices", "segments"] as const;
 
 /**
- * Whether an action lent a line its name as a guess, and only runs of the engine changed that guess since. The new
- * confidence and rules then belong to the lent name, and must not stay under the name from before.
+ * Whether an answer changed the guess of a line that nobody heard, and only runs of the engine changed it since. What
+ * the runs wrote rests on that answer, so none of it stays under the name from before.
  */
 function lentGuess(item: MeetingItem, before: MeetingItem, after: MeetingItem | undefined): boolean {
     return (
         item.kind === "speaker-range" &&
         before.kind === "speaker-range" &&
         after?.kind === "speaker-range" &&
+        after.evidence?.notPlayedBy !== undefined &&
         [item, before, after].every((one) => one.status === "suggested" && !one.decision) &&
-        rangeStrength(item) === RangeStrength.Automatic &&
-        item.speaker === after.speaker
+        rangeStrength(item) === RangeStrength.Automatic
     );
 }
 
