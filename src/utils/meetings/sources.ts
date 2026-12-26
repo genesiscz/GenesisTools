@@ -97,6 +97,11 @@ export interface MeetingEvidence {
     devices?: Record<string, unknown>;
     /** The meeting's audio, for playing a moment back before confirming a voice. */
     audioPath?: string;
+    /**
+     * Where the call was recorded, but `audioPath` has none of its sound (a damaged, cut or lost file, a muted call). The
+     * microphone may hold the call from the loudspeakers there, so its share of the sound proves nobody.
+     */
+    callLost?: EvidenceSpan[];
     /** The files the evidence came from, with their sizes, for a doctor view. */
     files: Array<{ name: string; bytes: number }>;
     /**

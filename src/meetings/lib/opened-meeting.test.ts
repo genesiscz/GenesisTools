@@ -261,6 +261,21 @@ describe("OpenedMeeting", () => {
         expect(segmentsEndSec((await before.evidence())!.segments)).toBe(2386);
         expect(segmentsEndSec((await after.evidence())!.segments)).toBe(2400);
         expect(await share(before)).toBeLessThan(0.6);
+        // Where the sound of the call is lost, a loud microphone proves nobody: the call can come from the loudspeakers.
+        const callLost = [{ fromSec: late.startSec, toSec: late.endSec }];
+        const lossy = OpenedMeeting.of(store, record, {
+            source: fakeSource({ evidence: { ...evidence, callLost } }),
+            sourceMeetingId: "abc",
+        });
+        const first = turns.find((turn) => turn.mic)!;
+        for (const [meeting, expected] of [
+            [after, 1],
+            [lossy, 0.6],
+        ] as const) {
+            const { raw } = (await meeting.energy()).share!;
+            expect(raw!(late.startSec, late.endSec)).toBeCloseTo(expected, 1);
+            expect(raw!(first.startSec, first.endSec)).toBeCloseTo(1, 1);
+        }
 
         // The recorder connects again: its last segments before that are later still, as the final text says.
         const wordsOf = (i: number) => Array.from({ length: 6 }, (_, at) => `w${i}x${at}`).join(" ");

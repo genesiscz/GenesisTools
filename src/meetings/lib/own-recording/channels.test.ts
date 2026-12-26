@@ -172,6 +172,7 @@ describe.skipIf(!Bun.which("ffmpeg"))("speech on our own tracks", () => {
             { fromSec: 100, toSec: 124 },
             { fromSec: 128, toSec: 130 },
         ]);
+        expect(found?.callLost).toEqual([]);
         expect(readOwnChannels(folder, tracks)).toEqual(found);
     });
 
@@ -280,6 +281,12 @@ describe.skipIf(!Bun.which("ffmpeg"))("speech on our own tracks", () => {
         const found = await measureOwnChannels({ folder, tracks, listener });
         expect(spoken(found, "mic")).toEqual([[1, 3]]);
         expect(found?.coverage).toEqual([]);
+        // The microphone may hold the call there, also when the file is gone. A meeting in a room has no call to lose.
+        const lost = [{ fromSec: 0, toSec: 6 }];
+        expect(found?.callLost).toEqual(lost);
+        const gone = track("system", [{ ...broken, path: join(folder, "audio", "gone.m4a") }]);
+        expect(readOwnChannels(folder, [tracks[0]!, gone])?.callLost).toEqual(lost);
+        expect(readOwnChannels(folder, [tracks[0]!])?.callLost).toEqual([]);
 
         await Bun.write(join(folder, OWN_CHANNELS_FILE), '{"version":1,');
         expect(readOwnChannels(folder, tracks)).toBeUndefined();
