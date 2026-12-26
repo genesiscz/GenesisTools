@@ -25,6 +25,7 @@ import { recordExport } from "./export-age";
 import { joinGaps } from "./join-clock";
 import { playLinksFor } from "./link";
 import { OpenedMeeting } from "./opened-meeting";
+import { lineNotes } from "./own-recording/words";
 import { type CorrectedTranscript, correctTranscript, type NameDeciders } from "./transcript-corrections";
 import { markUnconfirmed, transcriptDocument } from "./transcript-document";
 
@@ -37,6 +38,8 @@ export interface TranscriptMarkdownOptions {
     dictionary?: boolean;
     /** The people book's merges, so a merged-away name reads as the merge's name (`meetingNamer`). */
     merges?: readonly PeopleMerge[];
+    /** What the lines lack (`lineNotes`): the document opens with it. */
+    notes?: readonly string[];
     /** Who made the line assignments and renames (`DecisionJournal.nameDeciders`). */
     deciders?: NameDeciders;
     frontmatter: boolean;
@@ -79,6 +82,7 @@ export function transcriptMarkdown(options: TranscriptMarkdownOptions): {
         guesses: applied.guesses,
         unattributed: applied.unattributed,
         unconfirmed,
+        ...(options.notes ? { notes: options.notes } : {}),
         frontmatter: options.frontmatter,
         timestamps: options.timestamps || options.playLinks,
         ...(links ? { playLink: links.link } : {}),
@@ -268,6 +272,7 @@ export async function exportMeeting(options: {
         transcript,
         config,
         deciders: new DecisionJournal({ store }).nameDeciders(record),
+        notes: lineNotes(store, record),
         frontmatter: true,
         timestamps: true,
         playLinks: true,

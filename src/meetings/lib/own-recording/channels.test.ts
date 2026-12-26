@@ -14,6 +14,7 @@ import { appendAudioRow, type SoundPiece, type SoundTrack } from "../sound";
 import { saveSoundClock } from "../sound-clock";
 import { sourceRefOf } from "../sources";
 import { DECODE_RATE, noise, writePcm16 } from "../testing/signals";
+import { correctedTranscriptRead } from "../window-reads";
 import { prepareOwnRecording } from "./after-recording";
 import { measureOwnChannels, readOwnChannels } from "./channels";
 import { ECHO_CELL_SEC, ECHO_RATE, echoShares } from "./echo-path";
@@ -24,6 +25,7 @@ import { appendCallReading } from "./readings";
 import { ownRecordingSource } from "./source";
 import { TrackSound } from "./track-sound";
 import { writeTwoChannels } from "./two-channels";
+import { UnreadFiles, unreadSentence } from "./unread";
 import { clipsOf, planOwnWords, readOwnWords, transcribeOwnRecording } from "./words";
 import { type OpenSpeechWriter, openModelWriter } from "./write-down";
 
@@ -734,6 +736,117 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
         expect(told).toEqual([["meeting.changed", { meeting: id, parts: ["show"] }]]);
     });
 
+    /** Adds a file behind the ones of `recorded`; `bytes` replaces its sound with what no decoder reads. */
+    async function addPiece(options: {
+        folder: string;
+        source: "mic" | "system";
+        atSec: number;
+        samples: Float32Array;
+        bytes?: string;
+        /** The length the recorder noted, when the file holds less. */
+        notedSec?: number;
+    }) {
+        const { folder, source, atSec, samples, bytes } = options;
+        const file = join("audio", `${source}-${atSec}.wav`);
+        await writePcm16(join(folder, file), [samples]);
+
+        if (bytes !== undefined) {
+            writeFileSync(join(folder, file), bytes);
+        }
+
+        const at = new Date(Date.parse(START) + atSec * 1000).toISOString();
+        const durationMs = (options.notedSec ?? samples.length / DECODE_RATE) * 1000;
+        appendAudioRow(folder, { file, source, at, durationMs, mutedSpans: [] });
+    }
+
+    test("a damaged file costs only its own words, and the transcript and the job say which", async () => {
+        const all = await recorded({ mic: mic(), call: call() });
+        const { store, id, folder, opened } = all;
+        const later = tones(20, [[5, 9, ROOM_HZ, 0.3]]);
+        await addPiece({ folder, source: "mic", atSec: 40, samples: later });
+        await addPiece({ folder, source: "system", atSec: 40, samples: later, bytes: "no sound at all" });
+        const done = await prepareOwnRecording({
+            store,
+            record: store.read(id)!,
+            config: meetingsConfigSchema.parse({}),
+            signal: new AbortController().signal,
+            onProgress: () => undefined,
+            transcribe: (options) =>
+                transcribeOwnRecording({
+                    ...options,
+                    listener: new ToneListener(),
+                    openWriter: toneWriter().open,
+                }),
+        });
+        const sentence =
+            "The sound of the call from 00:40 to 01:00 could not be read, so the words said there are missing.";
+        expect(done).toMatchObject({ lines: true, notes: [expect.stringContaining("4 lines"), sentence] });
+        expect(said((await opened().meeting()).transcript)).toEqual([
+            [1, "Speaker 1", "room"],
+            [8, "Speaker 2", "call"],
+            [30, "Speaker 1", "room"],
+            [45, "Speaker 1", "room"],
+        ]);
+        const { markdown, notes } = await correctedTranscriptRead({
+            store,
+            record: store.read(id)!,
+            format: "md",
+            flags: {},
+        });
+        expect(notes).toEqual([sentence]);
+        expect(markdown?.markdown).toContain(sentence);
+
+        // The file comes back: its words come too, and the sound that the engine hears is written again.
+        const silent = store.read(id)!.audio!.sources!.recorder!.path;
+        await writePcm16(join(folder, "audio", "system-40.wav"), [tones(20, [[12, 15, CALL_HZ, 0.3]])]);
+        expect(await all.run(toneWriter().open)).toMatchObject({ unread: [] });
+        expect(said((await opened().meeting()).transcript).at(-1)).toEqual([52, "Speaker 2", "call"]);
+        expect(store.read(id)!.audio!.sources!.recorder!.path).not.toBe(silent);
+    });
+
+    test("one whole side that does not decode leaves the words of the other, and a cut file says where it ends", async () => {
+        const { folder, run } = await recorded({ mic: mic(), call: call() });
+        writeFileSync(join(folder, "audio", "system.wav"), "no sound at all");
+        await addPiece({
+            folder,
+            source: "mic",
+            atSec: 40,
+            samples: tones(12, [[5, 9, ROOM_HZ, 0.3]]),
+            notedSec: 60,
+        });
+        const { transcript, unread } = await run(toneWriter().open);
+        // At 8 the microphone hears the call from the loudspeakers: without the call's own file these are its only words.
+        expect(said(transcript).map(([atSec]) => atSec)).toEqual([1, 8, 30, 45]);
+        expect(unreadSentence(unread)).toBe(
+            "The sound of the microphone from 00:52 to 01:40 and of the call from 00:00 to 00:40 could not be read, so the words said there are missing."
+        );
+    });
+
+    test("a run that hears nothing says the true cause and what to do", async () => {
+        const { id, folder, opened, run } = await recorded({ mic: mic() });
+        const again = `meetings transcribe ${id}`;
+        const listener = Object.assign(new ToneListener(), {
+            available: () => false,
+            install: async () => {
+                throw new Error("Unable to connect");
+            },
+        });
+        const offline = transcribeOwnRecording({ opened: opened(), listener, openWriter: toneWriter().open });
+        await expect(offline).rejects.toThrow(
+            /not on this Mac, and it could not be downloaded \(Unable to connect\)\. Connect this Mac to the internet/
+        );
+        await expect(offline).rejects.toThrow(again);
+
+        writeFileSync(join(folder, "audio", "mic.wav"), "no sound at all");
+        const damaged = run(toneWriter().open);
+        await expect(damaged).rejects.toThrow(
+            "None of the 1 sound files of this recording can be read: they are damaged"
+        );
+        await expect(damaged).rejects.toThrow(again);
+        // A decoder that was stopped says nothing about the file, so nobody may take its time for silence.
+        expect(new UnreadFiles().add("mic.wav", new Error("Audio window decode stopped by SIGKILL"))).toBe(false);
+    });
+
     test("a run that stopped goes on with the clips that are left, and changes nothing before its end", async () => {
         const { store, id, folder, opened, run } = await recorded({ mic: mic(), call: call() });
         const before = readFileSync(store.path(id), "utf8");
@@ -790,7 +903,7 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
                 ...(segments ? { linked: { ...all.other, source: { ...all.other.source, evidence } } } : {}),
                 transcribe: async () => {
                     asked.push("words");
-                    return { transcript: [], model: "fake", madeAt: START, use: "nothing", readSec: 0 };
+                    return { transcript: [], model: "fake", madeAt: START, use: "nothing", readSec: 0, unread: [] };
                 },
                 measure: async ({ tracks }) => {
                     asked.push(`channels of ${tracks.length}`);

@@ -65,6 +65,14 @@ export async function toFloat32AudioWindow(
     return decodeFloat32(inputPath, options, duration, tracks);
 }
 
+/** The decoder read the file and refused it. A stopped or missing decoder is another error: the file may be good. */
+export class AudioUnreadableError extends Error {
+    constructor(code: number | null, detail: string) {
+        super(`Audio window decode failed (exit ${code}): ${detail}`);
+        this.name = "AudioUnreadableError";
+    }
+}
+
 /** The decoder gave no sound for this long, so it was stopped. The file itself may be good. */
 export class AudioDecodeStalledError extends Error {
     constructor(stallMs: number) {
@@ -208,8 +216,12 @@ async function decodeFloat32(
         throw new AudioDecodeStalledError(stallMs!);
     }
 
+    if (proc.signalCode) {
+        throw new Error(`Audio window decode stopped by ${proc.signalCode}: ${stderr.slice(-1500)}`);
+    }
+
     if (code !== 0 || bytes.byteLength % 4 !== 0) {
-        throw new Error(`Audio window decode failed (exit ${code}): ${stderr.slice(-1500)}`);
+        throw new AudioUnreadableError(code, stderr.slice(-1500));
     }
     if (endianness() === "LE") {
         const { buffer, byteOffset, byteLength } = bytes;

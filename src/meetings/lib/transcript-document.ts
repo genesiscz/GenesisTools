@@ -36,6 +36,8 @@ export interface TranscriptDocumentInput {
     unattributed: Array<{ name: string; lines: number }>;
     /** The names `markUnconfirmed` marked in `turns`, with their line counts; the document explains the mark. */
     unconfirmed?: Array<{ name: string; lines: number }>;
+    /** Sentences about the whole transcript, above its first turn. */
+    notes?: readonly string[];
     frontmatter: boolean;
     timestamps: boolean;
     playLink?: (startSec: number) => string | null;
@@ -44,7 +46,10 @@ export interface TranscriptDocumentInput {
 /** The `tools meetings transcript` Markdown file: front matter, the title and the turns. */
 export function transcriptDocument(input: TranscriptDocumentInput): string {
     const { record, turns, speakers, guesses, unattributed, unconfirmed = [] } = input;
-    const blocks = transcriptBlocks(turns, input.timestamps, { playLink: input.playLink });
+    const blocks = [
+        ...(input.notes ?? []).map((note) => ({ p: `*${note}*` })),
+        ...transcriptBlocks(turns, input.timestamps, { playLink: input.playLink }),
+    ];
 
     return json2md(unconfirmed.length > 0 ? [{ p: `*${UNCONFIRMED_LEGEND}*` }, ...blocks] : blocks, {
         title: record.title || "Untitled meeting",

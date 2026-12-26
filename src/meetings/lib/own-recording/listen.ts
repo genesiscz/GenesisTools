@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
+import { ensureDiarizationModels, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
 import { env } from "@genesiscz/utils/env";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -27,6 +27,8 @@ export interface Listener {
     readonly id: string;
     /** False: a part of it is not installed on this Mac. */
     available(): boolean;
+    /** Brings what `available` misses to this Mac. */
+    install?(): Promise<unknown>;
     /** The speech of each clip (`SPEECH_RATE`, one channel), in seconds of that clip. Each clip is heard alone. */
     speech(clips: readonly Float32Array[], signal?: AbortSignal): Promise<Stretch[][]>;
     /** `echoShares` of each pair. */
@@ -78,6 +80,10 @@ export class FrameModelListener implements Listener {
 
     available(): boolean {
         return existsSync(SEGMENTATION_MODEL.file);
+    }
+
+    install(): Promise<unknown> {
+        return ensureDiarizationModels();
     }
 
     /**

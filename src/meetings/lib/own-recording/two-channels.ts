@@ -8,6 +8,7 @@ import type { PreservedSourceAudio } from "@genesiscz/utils/meetings/record";
 import { AUDIO_FOLDER, pieceSpan, type SoundTrack } from "../sound";
 import { SPEECH_RATE } from "./listen";
 import { TrackSound } from "./track-sound";
+import type { UnreadFiles } from "./unread";
 
 const FILE_NAME = "two-channels-";
 
@@ -58,6 +59,8 @@ export async function writeTwoChannels(options: {
     sourceMeetingId: string;
     tracks: readonly SoundTrack[];
     signal?: AbortSignal;
+    /** Files that give no sound. Their time is silence, so every other second keeps its place. */
+    unread?: UnreadFiles;
     /** Tests pass a stalled encoder and a short deadline. */
     encoder?: string[];
     deadlineMs?: number;
@@ -70,7 +73,7 @@ export async function writeTwoChannels(options: {
 
     const own = tracks.filter((track) => track.from.kind === "recorder");
     const channels = (["mic-raw", "system"] as const).map(
-        (kind) => new TrackSound(own.find((track) => track.kind === kind)?.pieces ?? [], signal)
+        (kind) => new TrackSound(own.find((track) => track.kind === kind)?.pieces ?? [], signal, options.unread)
     );
     const endSec = Math.max(0, ...own.flatMap((track) => track.pieces.map((piece) => pieceSpan(piece).toSec)));
     const pending = join(folder, AUDIO_FOLDER, `.${FILE_NAME}${randomUUID()}.ogg`);

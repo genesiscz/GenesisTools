@@ -33,6 +33,8 @@ export interface OwnChannels {
      */
     coverage: EvidenceSpan[];
     detector: string;
+    /** Files that gave less sound than was recorded into them: a cut one ends early. */
+    cut: Array<{ path: string; heardSec: number }>;
 }
 
 type Side = EvidenceSegment["channel"];
@@ -55,6 +57,9 @@ const fileSchema = z.object({ version: z.literal(1), detector: z.string(), piece
 
 /** A pause shorter than this does not end a stretch of speech, and a shorter sound is no speech: the engine's own limits. */
 const { minDurationOff: MIN_PAUSE_SEC, minDurationOn: MIN_SPEECH_SEC } = settings;
+
+/** Of 830 files of eight recordings none gave less than 0.4 ms below its length (2026-12-26). */
+const CUT_SEC = 1;
 
 interface OwnPiece {
     side: Side;
@@ -173,6 +178,9 @@ function ownChannels(pieces: readonly OwnPiece[], saved: ReadonlyMap<string, Sav
             ([fromSec, toSec]): EvidenceSpan[] => (toSec > 0 ? [{ fromSec: Math.max(0, fromSec), toSec }] : [])
         ),
         detector,
+        cut: measured
+            .filter(({ own, row }) => own.piece.durationSec - row.heardSec > CUT_SEC)
+            .map(({ own, row }) => ({ path: own.piece.path, heardSec: row.heardSec })),
     };
 }
 
@@ -304,8 +312,10 @@ export async function measureOwnChannels(options: {
     listener?: Listener;
     /** After each saved batch, so a caller with a deadline hears that a long measurement goes on. */
     onMeasured?: () => void;
+    /** A file that gave no sound, and why. The coverage lacks it with and without a listener here. */
+    onUnread?: (path: string, error: unknown) => void;
 }): Promise<OwnChannels | undefined> {
-    const { folder, tracks, signal, listener = new FrameModelListener(), onMeasured } = options;
+    const { folder, tracks, signal, listener = new FrameModelListener(), onMeasured, onUnread } = options;
     const placedPieces = ownPieces(folder, tracks);
     // A file that a step of the clock cuts has a piece on each side, and it is measured once, as a file.
     const pieces = [...new Map(placedPieces.toReversed().map((own) => [own.file, own])).values()].toReversed();
@@ -330,17 +340,27 @@ export async function measureOwnChannels(options: {
         const batch = open.slice(at, at + BATCH);
         const mics = batch.filter(({ side }) => side === "mic");
         const needed = [...new Set([...batch, ...mics.flatMap((mic) => callBeside(mic, pieces))])];
+        const failed = new Map<OwnPiece, unknown>();
         const decoded = await concurrentMap({
             items: needed,
             concurrency: DECODERS,
             fn: ({ piece }) => decodePiece(piece, signal),
-            onError: ({ file }, error) => {
+            onError: (own, error) => {
+                const { file } = own;
+                failed.set(own, error);
+
                 if (!signal?.aborted) {
                     log.warn({ error, file }, "a piece of our own recording does not decode");
                 }
             },
         });
         signal?.throwIfAborted();
+        for (const own of batch) {
+            if (failed.has(own)) {
+                onUnread?.(own.piece.path, failed.get(own));
+            }
+        }
+
         const unheard = batch.filter((own) => decoded.has(own) && !speechOf(own));
         const speech = await listener.speech(
             unheard.map((own) => decoded.get(own)!),

@@ -1066,6 +1066,7 @@ async function transcript(
             markdown,
             applied,
             config: read,
+            notes,
         } = await correctedTranscriptRead({
             store,
             record,
@@ -1089,7 +1090,11 @@ async function transcript(
             const { meetingWordTimingCache } = await import("../lib/word-timings");
             const { timedTranscriptView } = await import("../lib/window-reads");
             const view = timedTranscriptView(record, applied);
-            const timed = { meeting: view.meeting, ...meetingWordTimingCache(record.id).read(view.entries) };
+            const timed = {
+                meeting: view.meeting,
+                ...meetingWordTimingCache(record.id).read(view.entries),
+                ...(notes.length ? { notes } : {}),
+            };
             out.result(windowJson(withJob(timed)));
             return;
         }
@@ -1102,7 +1107,13 @@ async function transcript(
         const { entries, unconfirmed } = read.global.export.markUnconfirmed
             ? markUnconfirmed(applied.entries)
             : { entries: applied.entries, unconfirmed: [] };
-        const head = [record.title, localTime(record.start), ...(unconfirmed.length ? [UNCONFIRMED_LEGEND] : []), ""];
+        const head = [
+            record.title,
+            localTime(record.start),
+            ...(unconfirmed.length ? [UNCONFIRMED_LEGEND] : []),
+            ...notes,
+            "",
+        ];
         const turns = turnsWithGaps(groupTurns(entries), joinGaps(record));
         out.print(`${[...head, ...transcriptTextLines(turns, opts.timestamps === true)].join("\n").trimEnd()}\n`);
     } catch (err) {
