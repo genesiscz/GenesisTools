@@ -55,6 +55,7 @@ import {
     trimMomentCache,
 } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
+import { undeclaredOutputKeys } from "./output-types";
 import { askedSpotSec, heardClip, type QuestionItem } from "./questions";
 import * as screenBoxes from "./screen-boxes";
 import { preservedSourceAudio, preserveSourceAudio, recordSourceAudio } from "./source-audio";
@@ -1637,6 +1638,13 @@ test("a Who says clip reads the word timing cache with the corrected lines the c
             },
         });
         expect(clip).toMatchObject({ fromSec: 12.3, toSec: 13.1, padSec: 1.5 });
+
+        // What `transcript --json` prints, with word times, is declared for `meetings schema transcript`.
+        const view = timedTranscriptView(fixture.saved, applied);
+        const printed = { meeting: view.meeting, ...cache.read(view.entries), notes: ["a note"] };
+        expect(printed.wordTimings).toBeDefined();
+        expect(undeclaredOutputKeys("transcript", printed)).toEqual([]);
+        expect(undeclaredOutputKeys("transcript", { ...printed, surprise: 1 })).toHaveLength(1);
     } finally {
         rmSync(cache.folder, { recursive: true, force: true });
     }
@@ -2032,6 +2040,7 @@ describe("a joined meeting is one record of sound (join --repair moves the later
         const dry = await repairJoin({ store: fx.store, ref: fx.record.id, open: fx.open, dryRun: true, judge });
         expect(dry.transcript).toBeDefined();
         expect(dry.retirements).toBeUndefined();
+        expect(dry.retirementsLater).toBe(1);
         expect(asked).toEqual([]);
 
         const done = await repairJoin({ store: fx.store, ref: fx.record.id, open: fx.open, backupRoot, encode, judge });
