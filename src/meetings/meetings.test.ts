@@ -1886,7 +1886,11 @@ test("record start chooses frames only on a positive live grant and preserves th
 
 describe("recorderReports", () => {
     const child = (code: string) =>
-        Bun.spawn([process.execPath, "-e", code], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
+        Bun.spawn([process.execPath, "-e", code], {
+            detached: true,
+            env: process.env,
+            stdio: ["ignore", "ignore", "ignore"],
+        });
 
     test("a recorder that never reports is stopped, so a failed start does not record", async () => {
         const proc = child("setInterval(() => {}, 1000)");
