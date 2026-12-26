@@ -5,14 +5,16 @@ import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { LOST_GUESS_RETIREMENT } from "../../lost-guesses";
 import type { NewItem } from "../../new-item";
-import { type NewQuestion, questionKey } from "../../questions";
+import { type NewQuestion, type QuestionItem, questionKey } from "../../questions";
 import { LABEL_VOICE } from "../../speaker-labels/types";
 import { anchorScores, speakerScoresOf } from "../../speaker-scores";
 import { hearsEvery } from "../../voice-turns";
 import { CHANNEL_CUT_RETIREMENT } from "../identity/ChannelCuts";
+import { closedByRun } from "../review/ClosedQuestions";
 import { voiceFindingOf } from "../words/finding";
 import { type AttributionContext, type AttributionPolicy, eligibleRanges } from "./AttributionPolicy";
 import { guardedSpeakerReview } from "./attribution";
+import { automated } from "./automated";
 import { microphoneVoiceOf } from "./SharedMicrophone";
 import { SOURCE_NAME_RETIREMENT } from "./SourceNames";
 import type { FusionSettings } from "./SpeakerAgreement";
@@ -156,16 +158,6 @@ export function confidentVoiceName(item: NewItem, applyAbove: number): boolean {
     );
 }
 
-/** A guess that only rules made. A later run may change it, and nothing else. */
-export function automated(item: MeetingItem) {
-    return (
-        item.rules.length > 0 &&
-        !item.decision &&
-        !item.rules.includes(MeetingRule.Agent) &&
-        !item.rules.includes(MeetingRule.User)
-    );
-}
-
 /** `evidence.retired` of a range that comes back when a later run finds it again. */
 const REVIVED: ReadonlySet<unknown> = new Set([
     "speaker-eligibility",
@@ -230,10 +222,45 @@ export class ProposalReconciler {
         return saved.id;
     }
 
+    /**
+     * Puts what this run found in the place of an earlier item, which keeps its id and its age. It changes the item
+     * itself, because the seat draft (`OccupancyDraft`) holds the same objects.
+     */
+    private renew(item: MeetingItem, content: NewItem) {
+        const renewed = meetingItemSchema.parse({ ...content, id: item.id, suggestedAt: item.suggestedAt });
+
+        for (const field of Object.keys(item)) {
+            Reflect.deleteProperty(item, field);
+        }
+
+        Object.assign(item, renewed);
+        return renewed.id;
+    }
+
+    /**
+     * Adds a question, or opens the same one again under its id when only a run had closed it (`closedByRun`). False
+     * when the meeting has the question already: open, answered, skipped or closed for a reason that still holds.
+     */
     ask(question: NewQuestion, focus?: NewItem) {
         const key = questionKey(question);
         if (this.known.has(key)) {
-            return false;
+            const closed = this.taken.find(
+                (item): item is QuestionItem =>
+                    item.kind === "question" && closedByRun(item) && questionKey(item) === key
+            );
+
+            if (!closed) {
+                return false;
+            }
+
+            const [point] = this.taken.filter(({ id }) => focus && closed.decides.includes(id));
+
+            if (focus && point) {
+                question.decides = [this.renew(point, focus)];
+            }
+
+            this.renew(closed, question);
+            return true;
         }
         this.known.add(key);
         if (focus) {

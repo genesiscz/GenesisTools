@@ -18,6 +18,7 @@ import { anchorScores, speakerScoresOf } from "../../speaker-scores";
 import { voiceTurnAsks } from "../../voice-turn-retirement";
 import { hearsEvery } from "../../voice-turns";
 import { CHANNEL_CUT_RETIREMENT, CHANNEL_PLACEMENT, channelCutLine, retireStaleCuts } from "../identity/ChannelCuts";
+import { rulesOfFinding } from "./automated";
 import { confidentVoiceName, ownVoiceName, statedNames } from "./ProposalReconciler";
 import { retireStaleDoubts, type SourceDoubt, sourceDoubtLine } from "./SourceNames";
 import { type FusionSettings, type LegacyAgreement, ledRival } from "./SpeakerAgreement";
@@ -516,7 +517,7 @@ export function labeledItems(options: {
             };
         }
 
-        proposed.set(label.index, item);
+        proposed.set(label.index, { ...item, rules: rulesOfFinding(item.rules) });
     }
 
     for (const [index, { reason, person, confidence }] of doubts ?? []) {

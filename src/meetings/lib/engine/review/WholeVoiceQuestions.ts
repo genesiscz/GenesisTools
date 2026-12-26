@@ -19,6 +19,7 @@ import type { CleanWindow } from "../learning/material";
 import { voiceFindingOf } from "../words/finding";
 import { type NamedVoice, soundIsSure } from "../words/VoiceNames";
 import { factSentences, namedByFacts, peopleOfFacts } from "../words/why";
+import { VOICE_SETTLED } from "./ClosedQuestions";
 
 /**
  * A voice with less speech than this asks nothing: it shows its guess or its number. In seven meetings the shortest
@@ -300,7 +301,7 @@ export function refreshVoiceQuestions(items: readonly MeetingItem[], context: Qu
             shareQuestion(question, shared?.askedIn?.answer === undefined ? shared : undefined);
         } else {
             question.status = "rejected";
-            question.evidence = { ...question.evidence, retired: "voice-names" };
+            question.evidence = { ...question.evidence, retired: VOICE_SETTLED };
         }
     }
 }
