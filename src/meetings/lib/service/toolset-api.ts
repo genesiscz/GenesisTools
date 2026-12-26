@@ -594,7 +594,7 @@ export const projectsMode = defineMethod({
     result: z.unknown(),
     resultName: "{ project, mode?, commands: { suggest, finish }, choices, defaults }",
     effect: "reversible",
-    doc: `A project's engine mode: every step (suggest, finish, the voice refresh, enrolment) of its meetings runs it unless the meeting saves its own. With only project it reads; mode saves; clear removes it, so each command runs its default again (suggest legacy, finish automatic). The answer lists every mode as choices (id, title, description) and the defaults. An unknown project is refused. CLI twin: ${toolCommand("meetings projects mode")} <project> [${MEETINGS_MODES.join("|")}] [--clear].`,
+    doc: `A project's engine mode: every step (suggest, finish, the voice refresh, enrolment) of its meetings runs it unless the meeting saves its own. With only project it reads; mode saves; clear removes it, so each command runs its default again (automatic for both). The answer lists every mode as choices (id, title, description) and the defaults. An unknown project is refused. CLI twin: ${toolCommand("meetings projects mode")} <project> [${MEETINGS_MODES.join("|")}] [--clear].`,
 });
 
 const modelSettingKey = z.enum(MODEL_SETTING_KEYS);
