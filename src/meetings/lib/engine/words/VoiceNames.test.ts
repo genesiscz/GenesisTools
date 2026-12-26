@@ -890,6 +890,7 @@ describe("saved voices without a project", () => {
             measured?: LineEvidence[];
             witnesses?: Parameters<typeof nameMeetingVoices>[0]["witnesses"];
             answered?: AnsweredVoice;
+            withoutAnswers?: GroupName[];
         } = {}
     ) => {
         const { names, search, taught } = await nameMeetingVoices({
@@ -920,6 +921,7 @@ describe("saved voices without a project", () => {
             }),
             groups: options.groups ?? { ...groups, voices },
             sound: [],
+            withoutAnswers: options.withoutAnswers,
             microphone: new Map([
                 ["R1", { voice: "owner", name: { person: OWNER, confidence: OWNER_VOICE_CONFIDENCE } }],
                 ["R2", { voice: "other" }],
@@ -950,13 +952,27 @@ describe("saved voices without a project", () => {
         const c1 = async (answered?: AnsweredVoice) => (await heard({}, { answered })).names.voices.get("C1")!.name;
         const { confidence } = await c1();
         expect(confidence).toBeGreaterThan(0.8);
-        const answer = { confidence: 0.67, whole: true, refused: [] };
+        const answer = { confidence: 0.67, whole: true, answers: 1, refused: [] };
         expect(await c1({ ...answer, person: ALICE })).toMatchObject({ person: ALICE, confidence });
         expect(await c1({ ...answer, person: TOMAS, refused: [ALICE] })).toMatchObject({
             person: TOMAS,
             confidence: 0.67,
         });
         expect((await c1({ ...answer, refused: [ALICE] })).person).toBeUndefined();
+    });
+
+    test("one answer against a voice that is sure of somebody else names no other line before a second clip", async () => {
+        const alone = { group: "C1", person: ALICE, cosine: 0.9, normalised: 9, lead: 5, outcome: "guess" } as const;
+        const c1 = async (answers: number, confidence: number) => {
+            const answered = { confidence: 0.67, whole: true, answers, refused: [], person: TOMAS };
+            const { names } = await heard({}, { answered, withoutAnswers: [{ ...alone, confidence }] });
+            const { name, contested } = names.voices.get("C1")!;
+            return { person: name.person, sure: name.confidence > 0.6, contested };
+        };
+        expect(await c1(1, 0.9)).toEqual({ person: ALICE, sure: false, contested: 1 });
+        // A second answer decides, and so does one answer against a voice that is not sure.
+        expect(await c1(2, 0.9)).toEqual({ person: TOMAS, sure: true, contested: undefined });
+        expect(await c1(1, 0.7)).toEqual({ person: TOMAS, sure: true, contested: undefined });
     });
 
     test("another voice at a microphone without seats takes the name of its saved voice, or the source's name", async () => {
@@ -2114,7 +2130,7 @@ describe("suggestions from whole voices", () => {
             const [second, ...others] = open(doubted);
             expect(others).toEqual([]);
             expect(second!.question).toStartWith(
-                `You gave the last clip of this voice to ${TOMAS}, but that clip does not sound like the rest of the voice.`
+                `You gave the last clip of this voice to ${TOMAS}, but the rest of the voice sounds like somebody else.`
             );
             expect(second!.clip!.fromSec).not.toBe(clip!.fromSec);
             // Another run keeps the one question and its reason.
