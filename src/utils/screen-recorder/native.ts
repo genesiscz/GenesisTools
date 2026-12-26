@@ -55,6 +55,7 @@ export const NATIVE_OPTIONAL_FLAGS = [
     "--quiet-ms",
     "--heartbeat-sec",
     "--max-mb",
+    "--frame-jpeg",
     "--control-stdin",
     // One process and one stream for a whole recording: its pieces rotate over `--control-stdin`.
     "--until-stop",
@@ -314,6 +315,7 @@ export function nativeArgv(options: {
         ["--quiet-ms", request.quietMs],
         ["--heartbeat-sec", request.heartbeatSec],
         ["--max-mb", request.maxMb],
+        ["--frame-jpeg", request.frameJpegQuality],
     ];
 
     for (const [flag, value] of optional) {
@@ -370,7 +372,7 @@ function salvagedFrames(outDir: string, displayId: number | undefined): CaptureR
     }
 
     const kept = readdirSync(outDir)
-        .filter((name) => /^keep-\d+\.png$/.test(name))
+        .filter((name) => /^keep-\d+\.(png|jpg)$/.test(name))
         .sort()
         .map((name) => ({ path: join(outDir, name), mtimeMs: statSync(join(outDir, name)).mtimeMs }));
     const first = kept[0];

@@ -439,7 +439,8 @@ export class FrameOutput {
             this.dirTightened = true;
         }
 
-        if (format.kind === "jpeg") {
+        // A recorder that was asked for JPEGs (`CaptureRequest.frameJpegQuality`) wrote one of this quality already.
+        if (format.kind === "jpeg" && extname(frame.path) !== ".jpg") {
             await (this.options.convert ?? sipsJpeg)(frame.path, path, format.quality);
         } else if (existsSync(frame.path)) {
             renameSync(frame.path, path);

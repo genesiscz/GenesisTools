@@ -45,7 +45,8 @@ if (args[0] === "--help") {
     }
 
     process.stdout.write(
-        "capture: [--display-id ID] [--follow-focus] [--max-long-side PX] [--control-stdin] mute/unmute | set-mic | set-fps | set-threshold | set-max-long-side\n  [--audio system,mic] [--mic-device UID] [--audio-sidecar]\n  ax-tool audio-devices\n" +
+        `capture: ${fixtureMode === "--fixture-no-frame-jpeg" ? "" : "[--frame-jpeg Q] "}` +
+            "[--display-id ID] [--follow-focus] [--max-long-side PX] [--control-stdin] mute/unmute | set-mic | set-fps | set-threshold | set-max-long-side\n  [--audio system,mic] [--mic-device UID] [--audio-sidecar]\n  ax-tool audio-devices\n" +
             (fixtureMode === "--fixture-no-audio-session"
                 ? ""
                 : `  ax-tool audio-record --sources mic,system --segment-sec 60 [--without-screen] [--prefer-tap]${fixtureMode === "--fixture-no-mic-follow" ? "" : " [--mic-follow call]"} [--monitor] [--levels]\n`) +
@@ -447,7 +448,7 @@ const capturedAt = latePng ? Number(latePng[2]) : soundReturns ? Date.now() : un
 mkdirSync(outDir, { recursive: true });
 
 const keep = (sample: { reason: string; timestampMs?: number; changePercent?: number }) => {
-    const file = `keep-${String(frames.length + 1).padStart(4, "0")}.png`;
+    const file = `keep-${String(frames.length + 1).padStart(4, "0")}.${args.includes("--frame-jpeg") ? "jpg" : "png"}`;
     const path = join(pieceDir, file);
     writeFileSync(path, "png");
     const frame = {
