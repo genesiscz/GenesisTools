@@ -27,6 +27,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingsConflictError, MeetingsStateError } from "@genesiscz/utils/meetings/conflict";
+import type { AcousticShare } from "@genesiscz/utils/meetings/echo";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import { ContactsPeopleSource } from "@genesiscz/utils/meetings/people-contacts";
 import { MEETING_FILE, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
@@ -516,6 +517,33 @@ test("screen look parses only the requested window and viable display baselines 
     }
 });
 
+test("look marks a share that was read before the echo of the recording was measured", async () => {
+    const { store, linkedSource } = scratchStore();
+    const record = store.read(REVIEW.id)!;
+    const opened = OpenedMeeting.of(store, record, linkedSource(record));
+    const open = spyOn(OpenedMeeting, "of").mockReturnValue(opened);
+    const calibration = { layout: "left-mic" as const, segments: { mic: 4, system: 4 } };
+    const energy = spyOn(opened, "energy");
+    const shares = async (share: AcousticShare) => {
+        energy.mockResolvedValue({ share, calibration });
+        return lookMeeting(store, { meeting: record.id, from: 0, to: 25 });
+    };
+
+    try {
+        const raw = await shares(Object.assign(() => undefined, { raw: () => 0.25 }));
+        expect(raw.lines[0]).toMatchObject({ micShare: 0.25, micShareRaw: true });
+        expect(renderLook(raw)).toContain("mic 25% raw");
+        expect(renderLook(raw)).toContain("--rules speakers measures it");
+
+        const measured = await shares(Object.assign(() => 0.95, { raw: () => 0.25 }));
+        expect(measured.lines[0]).toMatchObject({ micShare: 0.95 });
+        expect(measured.lines[0]).not.toHaveProperty("micShareRaw");
+        expect(renderLook(measured)).not.toContain("raw");
+    } finally {
+        energy.mockRestore();
+        open.mockRestore();
+    }
+});
 test("the text look escapes source controls and can render a large section", () => {
     const answer: Parameters<typeof renderLook>[0] = {
         meeting: "meeting-fixture",

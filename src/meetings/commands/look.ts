@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { MeetingStore, SEVERAL_VOICES } from "@genesiscz/utils/meetings/record";
@@ -13,7 +14,7 @@ export function renderLook(answer: Awaited<ReturnType<typeof lookMeeting>>): str
     const rows = [`${safe(answer.meeting)}  ${span(answer.fromSec, answer.toSec)}`, "", "Transcript"];
     for (const line of answer.lines) {
         const mic = typeof line.micShare === "number" ? `${Math.round(100 * line.micShare)}%` : line.micShare;
-        const details = [`mic ${mic ?? "unmeasured"}`];
+        const details = [`mic ${mic ?? "unmeasured"}${line.micShareRaw ? " raw" : ""}`];
         if (line.suggestedName) {
             details.push(`suggested ${line.suggestedName}`);
         }
@@ -41,6 +42,11 @@ export function renderLook(answer: Awaited<ReturnType<typeof lookMeeting>>): str
         );
     }
 
+    if (answer.lines.some((line) => line.micShareRaw)) {
+        rows.push(
+            `mic … raw: the echo of this recording is not measured, so the share can be wrong by a lot; ${toolCommand("meetings", "suggest")} ${safe(answer.meeting)} --rules speakers measures it`
+        );
+    }
     rows.push("", "Attendance");
     if (answer.attendance === null) {
         rows.push("Attendance unavailable");
