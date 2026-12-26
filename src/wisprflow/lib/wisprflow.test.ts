@@ -1451,6 +1451,9 @@ describe("an export imported from another Mac", () => {
             importExport({ folder: exportFolder("Fixture sync, second"), force: true }),
         ]);
         expect(results.map((result) => result.status)).toEqual(["replaced", "replaced"]);
-        expect(readFileSync(join(importedMeetingFolder(meetingId)!, "meeting.json"), "utf8")).toContain("second");
+        // Either import can get the first turn. The one that ends last leaves its meeting whole.
+        const saved = readFileSync(join(importedMeetingFolder(meetingId)!, "meeting.json"), "utf8");
+        const { meeting } = SafeJSON.parse(saved, { strict: true }) as { meeting: { title: string } };
+        expect(["Fixture sync, first", "Fixture sync, second"]).toContain(meeting.title);
     });
 });
