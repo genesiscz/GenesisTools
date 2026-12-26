@@ -229,9 +229,13 @@ export function readEvidence(folder: string, selfName: string | undefined): Meet
         ? readdirSync(folder).map((name) => ({ name, bytes: statSync(join(folder, name)).size }))
         : [];
     const livePath = join(folder, "live.ndjson");
-    const segments: EvidenceSegment[] = existsSync(livePath)
-        ? liveSegments(parseLive(readFileSync(livePath, "utf8"))).map(({ line: { speaker }, ...segment }) => ({
+    const live = existsSync(livePath) ? parseLive(readFileSync(livePath, "utf8")) : [];
+    // Nearly every recording has one connection, and then the mark says nothing.
+    const reconnected = live.some((line) => line.upstreamEpoch);
+    const segments: EvidenceSegment[] = live.length
+        ? liveSegments(live).map(({ line: { speaker, upstreamEpoch }, ...segment }) => ({
               ...segment,
+              ...(reconnected ? { connection: upstreamEpoch ?? 0 } : {}),
               ...(speaker?.id !== undefined ? { voiceId: speaker.id } : {}),
               ...(segment.channel === "system" && speaker?.name ? { liveName: participantName(speaker.name) } : {}),
           }))

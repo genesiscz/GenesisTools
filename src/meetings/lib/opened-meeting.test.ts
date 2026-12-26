@@ -29,14 +29,16 @@ import { speakerStatsRead } from "./window-reads";
 
 let stores = 0;
 
-function fakeSource(options: { evidence?: MeetingEvidence | null; clock?: string | null } = {}): TranscriptSource {
+function fakeSource(
+    options: { evidence?: MeetingEvidence | null; clock?: string | null; transcript?: SourceMeeting["transcript"] } = {}
+): TranscriptSource {
     const meeting: SourceMeeting = {
         sourceMeetingId: "abc",
         title: "Planning",
         start: "2026-11-02T15:00:00.000Z",
         participants: [{ name: "Alice Example", self: true, from: ["fake"] }],
         speakers: [],
-        transcript: [
+        transcript: options.transcript ?? [
             { speaker: "Alice Example", startSec: 0, text: "Ahoj." },
             { speaker: "Speaker 2", startSec: 10, text: "Čau." },
         ],
@@ -259,6 +261,45 @@ describe("OpenedMeeting", () => {
         expect(segmentsEndSec((await before.evidence())!.segments)).toBe(2386);
         expect(segmentsEndSec((await after.evidence())!.segments)).toBe(2400);
         expect(await share(before)).toBeLessThan(0.6);
+
+        // The recorder connects again: its last segments before that are later still, as the final text says.
+        const wordsOf = (i: number) => Array.from({ length: 6 }, (_, at) => `w${i}x${at}`).join(" ");
+        const lateBy = new Map([
+            [500, 30],
+            [501, 40],
+            [502, 45],
+        ]);
+        const again = segments.slice(0, 520).flatMap((segment, i) => {
+            const shiftSec = lateBy.get(i) ?? 0;
+            return i > 502 && i < 515
+                ? []
+                : [
+                      {
+                          ...segment,
+                          startSec: segment.startSec + 14 - (shiftSec || 14),
+                          endSec: segment.endSec + 14 - (shiftSec || 14),
+                          channel: "system" as const,
+                          text: wordsOf(i),
+                          connection: i < 510 ? 0 : 1,
+                      },
+                  ];
+        });
+        const lines = turns.map((turn, i) => ({ speaker: "Speaker 1", startSec: turn.startSec, text: wordsOf(i) }));
+        const reconnected = OpenedMeeting.of(store, record, {
+            source: fakeSource({
+                evidence: { ...evidence, segments: again },
+                transcript: lines,
+            }),
+            sourceMeetingId: "abc",
+        });
+        const found = (await reconnected.evidence())!;
+        // Every segment here is on the call, so the energy finds no offset, and the words give the whole way.
+        expect(found.segmentShifts).toEqual([
+            { channel: "call", fromSec: 450 * 4 - 14, toSec: 502 * 4 - 45, shiftSec: 14, toShiftSec: 45, segments: 53 },
+        ]);
+        const startOf = (i: number) => found.segments.find(({ text }) => text === wordsOf(i))?.startSec;
+        expect([460, 500, 501, 502].map(startOf)).toEqual([1840, 2000, 2004, 2008]);
+        expect(startOf(515)).toBe(515 * 4 - 14);
     });
 
     test("a bot in the call and a control of the call app are nobody who was there", async () => {

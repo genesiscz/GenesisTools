@@ -1456,6 +1456,31 @@ describe("an export imported from another Mac", () => {
         }
     });
 
+    test("the segments say which connection wrote them, only when the app connected again", () => {
+        const folder = mkdtempSync(join(tmpdir(), "wispr-epoch-"));
+        const write = (epochs: (number | undefined)[]) =>
+            writeFileSync(
+                join(folder, "live.ndjson"),
+                epochs
+                    .map((upstreamEpoch, i) =>
+                        SafeJSON.stringify({
+                            text: `line ${i}`,
+                            speaker: { id: 1, source: "mic" },
+                            startRecordingMs: i * 1000,
+                            endRecordingMs: i * 1000 + 500,
+                            ...(upstreamEpoch ? { upstreamEpoch } : {}),
+                        })
+                    )
+                    .join("\n")
+            );
+        const connections = () => readEvidence(folder, undefined).segments.map(({ connection }) => connection);
+
+        write([undefined, undefined, 1]);
+        expect(connections()).toEqual([0, 0, 1]);
+        write([undefined, undefined]);
+        expect(connections()).toEqual([undefined, undefined]);
+    });
+
     test("a word loop is cut in an import with no known clock shift, and in one that has its shifts already", async () => {
         const loop = `Bob, ${"ne, ".repeat(12)}to nejde.`;
         const transcript = [entry("Alice Example", 1, loop), entry("Bob Example", 3, "Hi Alice.")];

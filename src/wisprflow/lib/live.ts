@@ -13,6 +13,8 @@ export interface LiveLine {
     speaker?: { id?: number; source?: string; name?: string | null };
     startRecordingMs?: number;
     endRecordingMs?: number;
+    /** Counts the app's new connections to its recognizer on this channel; absent on the first one. */
+    upstreamEpoch?: number;
 }
 
 /** The refined pass is allowed to end this much before the live recording without counting as cut off. */
