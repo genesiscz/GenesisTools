@@ -117,3 +117,16 @@ was answered 18 times with what somebody heard on one judged line, and the engin
   heard a line of somebody else in that voice.
 - Three voices of 148, 364 and 53 lines whose question was answered against the engine: the refused name is on no line of
   the voice after the run. Before, it was back at up to 97 %.
+
+## One answer against a voice that is sure of somebody else (added 2026-12-26 05:39)
+
+The samples of other meetings alone can be sure of a voice (80 % or more), and one answer about its clip can name
+somebody else. The clip is one line, and a voice of an hour can hold a line of another person. In the 18 answers that were
+replayed on 8 judged meetings two were of this kind, and both put a wrong name on a line that was right.
+
+Such an answer names the line that was played. The voice keeps its name at 60 % at most, and one more question plays
+another clip (`doubtedAnswers`, `secondClipQuestions`). The second answer decides, whichever way it goes. "None of these"
+still takes the refused names off the whole voice at once, because a refusal gives nobody a wrong name.
+
+Rejected: let the one answer win, as before. Two cases are little evidence, but the price is one question, and only when a
+person and a sure voice disagree.

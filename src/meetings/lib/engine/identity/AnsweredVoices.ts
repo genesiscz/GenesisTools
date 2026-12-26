@@ -7,7 +7,7 @@ import { majority, type samePerson, type Vote, voteOf } from "../learning/heard-
 import { voiceFindingOf } from "../words/finding";
 import { peopleOfFacts } from "../words/why";
 import { answeredShare } from "./GroupAnchors";
-import type { GroupName } from "./GroupNaming";
+import { type GroupName, SURE_CONFIDENCE } from "./GroupNaming";
 import { provesItsVoice } from "./LineVoice";
 import { farLine } from "./MainVoice";
 
@@ -21,11 +21,14 @@ export interface AnsweredVoice {
     readonly confidence: number;
     /** The answer was about the voice, not about one line of it. It then counts more than every saved sample. */
     readonly whole: boolean;
+    /** How many answers were about the voice itself. */
+    readonly answers: number;
     /** Whom the voice is not: the names that its question proposed, or offered to somebody who took none of them. */
     readonly refused: readonly string[];
     /**
-     * The question was answered, and the line that it played does not sound like the voice. So the answer says nothing of
-     * the other lines, and the names it refused are in doubt until another clip is heard.
+     * The question was answered, and the line that it played does not sound like the voice, or the voice is sure of
+     * somebody else (`doubtedAnswers`). So the answer says nothing of the other lines, and the names it refused are in
+     * doubt until another clip is heard.
      */
     readonly unproven?: { readonly answers: number };
 }
@@ -187,6 +190,7 @@ export function answeredVoices(input: {
                         ...(person === undefined ? {} : { person }),
                         confidence: answeredShare(count, Math.max(count, acts.length)),
                         whole: last?.person !== undefined,
+                        answers: answers.length,
                         refused: doubted?.refused ?? refused,
                         ...(doubted ? { unproven: { answers: answers.length } } : {}),
                     } satisfies AnsweredVoice,
@@ -194,6 +198,36 @@ export function answeredVoices(input: {
             ];
         })
     );
+}
+
+/**
+ * One answer against a name of which the voice is sure without any answer of this meeting. The clip was one line, and it
+ * can be a line of somebody else in this voice: both such answers of the judged meetings put a wrong name on a right line
+ * elsewhere. So the answer names its line, and another clip is asked before it names the voice (`secondClipQuestions`).
+ */
+export function doubtedAnswers(
+    answered: ReadonlyMap<string, AnsweredVoice> | undefined,
+    alone: readonly GroupName[],
+    same: (a: string, b: string) => boolean
+): { voices: ReadonlyMap<string, AnsweredVoice> | undefined; doubted: readonly GroupName[] } {
+    const doubted = alone.filter(({ group, person, confidence }) => {
+        const said = answered?.get(group);
+        return (
+            person !== undefined &&
+            confidence >= SURE_CONFIDENCE &&
+            said?.whole === true &&
+            said.answers === 1 &&
+            said.person !== undefined &&
+            !same(said.person, person)
+        );
+    });
+    const voices = new Map(answered);
+    for (const { group, person } of doubted) {
+        const { person: _person, ...said } = voices.get(group)!;
+        voices.set(group, { ...said, whole: false, refused: [person!], unproven: { answers: said.answers } });
+    }
+
+    return { voices: answered && voices, doubted };
 }
 
 /** Whether a person took this name off the voice. A name that is only in doubt stays, as a guess. */

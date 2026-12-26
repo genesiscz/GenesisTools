@@ -9,7 +9,7 @@ import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { LocalSpeech } from "../../local-speech";
 import type { OpenedMeeting } from "../../opened-meeting";
 import type { VoiceGroups } from "../../voice-names";
-import { type AnsweredVoice, refusedFor, withAnsweredVoices } from "../identity/AnsweredVoices";
+import { type AnsweredVoice, doubtedAnswers, refusedFor, withAnsweredVoices } from "../identity/AnsweredVoices";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import type { GroupName } from "../identity/GroupNaming";
 import { nameGroupsByLibrary } from "../identity/LibraryNames";
@@ -145,14 +145,17 @@ export async function nameMeetingVoices(options: {
             personName,
         });
     const written = peopleWith();
-    const { voices: answered, same = sameName } = options.answered ?? {};
-    const refused = refusedFor(answered, same);
-    const call = nameGroupsByCall({
+    const { voices: said, same = sameName } = options.answered ?? {};
+    const calledBy = nameGroupsByCall({
         groups: options.groups,
         lines: options.measured,
         selfName: options.selfName,
         personName,
-    }).filter(({ group, person }) => person !== undefined && !excluded(person) && !refused(group, person));
+    }).filter(({ person }) => person !== undefined && !excluded(person));
+    const alone = withCallNames(options.withoutAnswers ?? [], calledBy);
+    const { voices: answered, doubted } = doubtedAnswers(said, alone, same);
+    const refused = refusedFor(answered, same);
+    const call = calledBy.filter(({ group, person }) => !refused(group, person));
     const heard = withCallNames(options.sound, call);
     const library = namesByLibrary({
         project: record.project,
@@ -167,7 +170,9 @@ export async function nameMeetingVoices(options: {
     const saved = library.names.filter(({ group, person }) => !refused(group, person));
     // The answers come after every comparison: an answered voice is compared too, so an answer that agrees with a saved
     // voice keeps the higher of the two percentages.
-    const matched = withAnsweredVoices(joinSound(heard, saved), answered, {
+    const inDoubt = new Map(doubted.map((name) => [name.group, name]));
+    const joined = joinSound(heard, saved).map((name) => inDoubt.get(name.group) ?? name);
+    const matched = withAnsweredVoices(joined, answered, {
         same,
         ownRule: (voice) => options.microphone?.has(voice) ?? false,
     });
@@ -177,7 +182,7 @@ export async function nameMeetingVoices(options: {
         excluded,
         personName,
     });
-    let said: Said[] = [];
+    let heardSaid: Said[] = [];
     let sound: GroupName[];
     if (witnesses && witnesses.use !== "off") {
         const room = roomSeatNames(record.seats);
@@ -208,7 +213,7 @@ export async function nameMeetingVoices(options: {
             usable: ({ voice, person }) =>
                 (options.microphone?.get(voice)?.voice !== "other" || !isOwner(person)) && !refused(voice, person),
         });
-        said = heardFacts.said;
+        heardSaid = heardFacts.said;
         sound = heardFacts.names;
     } else {
         const called = nameGroupsByTranscript({
@@ -238,7 +243,7 @@ export async function nameMeetingVoices(options: {
         withoutAnswers: withCallNames(options.withoutAnswers ?? [], call),
         microphone: options.microphone,
         ...(answered ? { answered, same } : {}),
-        said,
+        said: heardSaid,
         sampled: witnesses?.sampled,
         scope: {
             meeting: record.id,

@@ -5,7 +5,7 @@ import { aboutVoice, wholeVoiceQuestions } from "./WholeVoiceQuestions";
 const answeredAbout = (item: MeetingItem, voice: string): item is QuestionItem =>
     aboutVoice(item) && item.status === "confirmed" && item.evidence?.voiceGroup === voice;
 
-/** Why the voice asks again: the answer was about a clip that does not sound like the rest of the voice. */
+/** Why the voice asks again: the answer does not fit the rest of the voice. */
 function reasonOf(items: readonly MeetingItem[], voice: string): string | undefined {
     const answer = items.findLast((item) => answeredAbout(item, voice))?.answer;
     if (answer === undefined) {
@@ -16,13 +16,13 @@ function reasonOf(items: readonly MeetingItem[], voice: string): string | undefi
         answer.toLowerCase() === NONE_OF_THESE
             ? "You said that the last clip of this voice is nobody of these people"
             : `You gave the last clip of this voice to ${answer}`;
-    return `${said}, but that clip does not sound like the rest of the voice. This is another clip.`;
+    return `${said}, but the rest of the voice sounds like somebody else. This is another clip.`;
 }
 
 /**
- * One more question about a voice whose answer was about a line that does not sound like it. The answer names that line
- * and no other, so without this question the name that somebody just refused would stay on the rest of the voice for
- * good. The played line is decided, so the question plays another one. After the second answer nothing asks again.
+ * One more question about a voice whose answer does not fit the rest of it (`AnsweredVoice.unproven`). The answer names
+ * that line and no other, so without this question the name that somebody just refused would stay on the rest of the
+ * voice for good. The played line is decided, so the question plays another one. After the second answer nothing asks again.
  */
 export function secondClipQuestions(items: readonly MeetingItem[], context: QuestionContext): NewQuestion[] {
     const contested = [...(context.voiceNames?.voices.values() ?? [])].filter((voice) => voice.contested === 1);
