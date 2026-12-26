@@ -7,3 +7,13 @@ extension RandomAccessCollection where Index == Int {
         try XCTUnwrap(indices.contains(index) ? self[index] : nil, "no element \(index) among \(count)", file: file, line: line)
     }
 }
+
+extension MutableCollection where Self: RandomAccessCollection, Index == Int {
+    /// Changes the element at `index`, or fails the test where `self[index] = …` would trap.
+    mutating func change(_ index: Int, file: StaticString = #filePath, line: UInt = #line,
+                         _ body: (inout Element) throws -> Void) throws {
+        var element = try required(index, file: file, line: line)
+        try body(&element)
+        self[index] = element
+    }
+}

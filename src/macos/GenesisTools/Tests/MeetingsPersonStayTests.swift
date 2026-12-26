@@ -66,16 +66,16 @@ final class MeetingsPersonStayTests: XCTestCase {
                        .init(meeting: "m", name: "Dana Example", action: "remove", fromSec: nil, toSec: nil, atMic: nil, via: nil))
     }
 
-    func testTheSeatsSheetTakesTheSameClockTimes() {
+    func testTheSeatsSheetTakesTheSameClockTimes() throws {
         var seats = MeetingSeats()
         seats.remote = [.init(name: "Dana Example", label: nil, fromSec: 75, toSec: nil)]
         var draft = MeetingSeatsDraft(seats)
         XCTAssertEqual(draft.joins, ["01:15"])
-        draft.joins[0] = "1:"
+        try draft.joins.change(0) { $0 = "1:" }
         XCTAssertEqual(try draft.joins.required(0), "1:", "a half-typed time stays while it is typed")
         XCTAssertEqual(draft.problem, "Dana Example: Write a time as 12:04 or 1:05:30, or leave it empty.")
-        draft.joins[0] = "1:05"
-        draft.leaves[0] = "1:00:00"
+        try draft.joins.change(0) { $0 = "1:05" }
+        try draft.leaves.change(0) { $0 = "1:00:00" }
         XCTAssertNil(draft.problem)
         XCTAssertEqual(draft.parsed.remote.first?.fromSec, 65)
         XCTAssertEqual(draft.parsed.remote.first?.toSec, 3600)
@@ -153,7 +153,7 @@ final class MeetingsPersonStayTests: XCTestCase {
 
     /// w_sbxfmxen: the seats sheet seats picked people and picks a device; nothing is typed as an id or a comma list,
     /// and Save writes the engine's shape (`self`, `device:<owner>` with the owner, room or remote members only).
-    func testTheSeatsSheetSeatsPickedPeopleOnDevicesItOffers() {
+    func testTheSeatsSheetSeatsPickedPeopleOnDevicesItOffers() throws {
         var draft = MeetingSeatsDraft(MeetingSeats())
         draft.seatInRoom("Alice Example")
         draft.seatInRoom("Bob Example")
@@ -205,13 +205,13 @@ final class MeetingsPersonStayTests: XCTestCase {
         XCTAssertFalse(draft.carriesRoom(1))
     }
 
-    func testChangingOneSeatTimePreservesTheOtherStoredSecond() {
+    func testChangingOneSeatTimePreservesTheOtherStoredSecond() throws {
         let seats = MeetingSeats(remote: [.init(name: "Dana Example", fromSec: 2.044, toSec: 9.811)])
         var draft = MeetingSeatsDraft(seats)
         XCTAssertEqual(draft.parsed, seats)
-        draft.leaves[0] = "2"
+        try draft.leaves.change(0) { $0 = "2" }
         XCTAssertEqual(draft.problem, "Dana Example: The leave comes before the join.")
-        draft.leaves[0] = "6"
+        try draft.leaves.change(0) { $0 = "6" }
         XCTAssertNil(draft.problem)
         XCTAssertEqual(draft.parsed.remote.first?.fromSec, 2.044)
         XCTAssertEqual(draft.parsed.remote.first?.toSec, 6)
