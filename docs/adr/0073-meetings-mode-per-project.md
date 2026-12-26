@@ -51,3 +51,13 @@ to print it.
 - The settings preview of thresholds (`previewSuggestionRuns`) plans in the mode of the meeting's next finish. It reads
   the recording once and never starts the detector, so a meeting that no finish has heard yet is previewed without voices.
 - The Swift window has no picker for the mode yet; it is tracked as a work item.
+
+## Update 2026-12-26: `suggest` runs `automatic` too
+
+The default of `suggest` stayed `legacy` so that a store with nothing saved ran as before. By then every recording was
+finished by `automatic`, so the button "Run the rules again" and the command `suggest` changed the engine of a finished
+meeting. On one meeting of 274 lines this showed another name or number on 49 lines, and the open speaker questions
+went from 5 to 41, with a limit of 12. With the mode saved as `automatic` the same run changed no line.
+
+`MODE_DEFAULTS` now holds `automatic` for both commands. A saved mode and `--mode legacy` work as before. The cost is
+that `suggest` reads the recording. The sound of a recording that the engine already heard comes from its cache.

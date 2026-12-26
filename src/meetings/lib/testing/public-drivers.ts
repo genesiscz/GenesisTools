@@ -45,6 +45,10 @@ export function isolatedRoutes() {
 export async function publicCall(store = new MeetingStore()) {
     const { record } = await makeCall({ store, scenario: ordinary });
     const id = record.id;
+    // The older mode names both lines from the seats alone; the routes under test carry whatever a mode found.
+    await store.update(id, { command: "test", change: "mode" }, (current) => {
+        current.mode = "legacy";
+    });
     async function check(confirmed = false) {
         const reopened = new MeetingStore(store.storage);
         const result = await observeCall({ store: reopened, record: reopened.read(id)! });

@@ -7,11 +7,12 @@ const { log } = logger.scoped("meetings-mode");
 
 /**
  * The commands that plan a meeting, each with the mode it runs when neither the call, the meeting nor its project names
- * one. These are the modes each command ran before modes could be saved, so a store with nothing saved runs as before.
- * The voice refresh and the voice enrolment run `suggest`, so they take its row.
+ * one. Both run `automatic`: `suggest` once ran `legacy`, and on a meeting that the engine had finished it renamed lines
+ * and added questions past the limit (ADR 0073). The voice refresh and the voice enrolment run `suggest`, so they take
+ * its row.
  */
 export const MODE_DEFAULTS = {
-    suggest: "legacy",
+    suggest: "automatic",
     finish: "automatic",
 } as const satisfies Record<string, MeetingsModeName>;
 export type ModeCommand = keyof typeof MODE_DEFAULTS;

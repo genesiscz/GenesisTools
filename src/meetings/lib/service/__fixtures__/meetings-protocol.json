@@ -5529,7 +5529,7 @@
             }
           ],
           "defaults": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           }
         }
@@ -5593,7 +5593,7 @@
             }
           ],
           "defaults": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           }
         }
@@ -5659,7 +5659,7 @@
             }
           ],
           "defaults": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           }
         }
@@ -5724,7 +5724,7 @@
             }
           ],
           "defaults": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           }
         }
@@ -5749,7 +5749,7 @@
         "result": {
           "project": "Atlas",
           "commands": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           },
           "choices": [
@@ -5775,7 +5775,7 @@
             }
           ],
           "defaults": {
-            "suggest": "legacy",
+            "suggest": "automatic",
             "finish": "automatic"
           }
         }

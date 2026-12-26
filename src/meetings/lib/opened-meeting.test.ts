@@ -811,6 +811,7 @@ describe("suggest attendance resilience", () => {
                     rules: ["terms"],
                     attendance: "teams",
                     wordCheck: "off",
+                    mode: "legacy",
                 });
                 const { attendanceDetail } = await import("./opened-meeting");
                 const saved = new MeetingStore(store.storage).read(record.id)!;
