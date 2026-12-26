@@ -80,6 +80,11 @@ struct DecisionAction: Codable, Equatable, Hashable {
     var except: [String]?
     /// answer: the token of the question's earlier answer this one replaces (a changed answer, one Undo).
     var replaces: String?
+    /// answer: the words where the next named voice starts, what the dictionary learns, and that a one-word name is a new
+    /// person. The window sends the last one only from a choice of `AnswerCheck`, and keeps the others of that choice.
+    var splitAtWords: [Int]?
+    var learn: String?
+    var newPerson: Bool?
     /// rename: a diarization label and its name for this meeting.
     var label: String?
     var name: String?
@@ -306,6 +311,21 @@ struct DecisionResult: Decodable, Equatable {
     let skipped: [DecisionSkip]
     let warnings: [String]?
     var rows: ReviewRowsPatch? = nil
+    /// What a saved answer leaves to ask back, once.
+    var check: AnswerCheck? = nil
+}
+
+/// `answerCheckSchema`: a short question about an answer that is saved already ("Add Robin as a new person?"). A choice
+/// with an action is made by sending it; the one without keeps what was saved.
+struct AnswerCheck: Decodable, Equatable {
+    struct Choice: Decodable, Equatable {
+        let label: String
+        let action: DecisionAction?
+    }
+
+    let kind: String
+    let message: String
+    let choices: [Choice]
 }
 
 /// What a planned decision reaches beyond the items it names (`DecisionReach`): look-alikes it settles, the lines a

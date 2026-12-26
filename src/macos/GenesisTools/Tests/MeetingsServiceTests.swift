@@ -2329,6 +2329,54 @@ extension MeetingsServiceTests {
         XCTAssertNil(window.people.pendingAssign, "the sheet closes")
     }
 
+    /// The service saved a one-word name as a comment and asks who it is. The window asks it once, sends the picked
+    /// choice's action whole, and "Keep it as a comment" sends nothing.
+    func testAQuestionAfterASavedAnswerOffersItsChoicesAndSendsThePickedOne() async throws {
+        try writeServiceEntry()
+        let example = try XCTUnwrap(MeetingsFixture.examples().first {
+            guard $0["method"] as? String == "decision.apply", let reply = $0["reply"] as? [String: Any],
+                  let result = reply["result"] as? [String: Any] else { return false }
+            return result["entry"] is [String: Any] && result["rows"] is [String: Any]
+        })
+        var result = try XCTUnwrap((example["reply"] as? [String: Any])?["result"] as? [String: Any])
+        let plain = try MeetingsService.decode(DecisionResult.self, result)
+        XCTAssertNil(plain.check, "most answers leave nothing to ask")
+        let patch = try XCTUnwrap(plain.rows)
+        let row = try XCTUnwrap(patch.changes.first?.before)
+        let picked: [String: Any] = ["kind": "answer", "question": row.id, "answer": "Robin", "replaces": "t-1", "newPerson": true,
+                                     "splitAtWords": [5], "learn": "none", "lookAlikes": "leave"]
+        result["check"] = ["kind": "new-person", "message": "Add Robin as a new person? Nobody in this meeting has that name.",
+                           "choices": [["label": "Add Robin as a new person", "action": picked], ["label": "Keep it as a comment"]]] as [String: Any]
+        fake.answers["decision.apply"] = ["result": result]
+        let service = makeService()
+        defer { service.disconnect() }
+        let detail = MeetingDetailModel(id: patch.meeting, window: nil, service: service)
+        defer { detail.cancelReads() }
+        detail.rows = .loaded(.init(meeting: patch.meeting, rows: [row], hidden: patch.hidden.before))
+        detail.decide(row, .answer(row.id, "Robin"), askReach: false)
+        let asked = try await WindowWriteControls.until("the question") {
+            detail.notices.notices.first { $0.text.hasPrefix("Add Robin") }
+        }
+        XCTAssertEqual(asked.actions.map(\.label), ["Add Robin as a new person", "Keep it as a comment"])
+        XCTAssertEqual(asked.lasting, .untilDismissed, "a question does not fade")
+        let text = try MeetingQuestionPicture.text(
+            NoticeStackView(detail.notices).frame(height: 260, alignment: .bottom), name: "answer-check", native: true)
+        XCTAssertTrue(text.contains("Keep it as a comment"), text)
+
+        let sends = fake.count("decision.apply")
+        detail.notices.press(try asked.actions.required(1), of: asked.id)
+        XCTAssertFalse(detail.notices.notices.contains { $0.id == asked.id })
+        XCTAssertEqual(fake.count("decision.apply"), sends, "keeping the answer sends nothing")
+
+        fake.answers["decision.apply"] = ["result": ["skipped": [] as [Any]]]
+        let again = detail.notices.push(asked)
+        detail.notices.press(try asked.actions.required(0), of: again)
+        let sent = try await WindowWriteControls.until("the choice") {
+            fake.received.filter { $0["method"] as? String == "decision.apply" }.dropFirst(sends).first?["params"] as? [String: Any]
+        }
+        XCTAssertEqual(try XCTUnwrap(sent["action"]) as? NSDictionary, picked as NSDictionary, "no member of the action is lost")
+    }
+
     /// A page's rows write through `config.set` on their own path, and a row whose key has no default takes it out.
     func testTheSettingsRowsWriteAndResetTheirOwnPaths() async throws {
         try writeServiceEntry()
