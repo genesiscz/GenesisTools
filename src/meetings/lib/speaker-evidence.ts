@@ -34,7 +34,15 @@ import {
 } from "./speaker-eligibility";
 import { assessIndicator } from "./speaker-indicator";
 import { ATTENDANCE_CONFIDENCE, ENERGY_CALL_LEANS, ENERGY_MIC_LEANS, seatConfidence } from "./speaker-labels/seat";
-import { addPolish, lineTallies, type SamePerson, type SpeakerScore, scoreCandidates } from "./speaker-scores";
+import {
+    addPolish,
+    anchorScores,
+    lineTallies,
+    type SamePerson,
+    type SpeakerScore,
+    scoreCandidates,
+    speakerScoresOf,
+} from "./speaker-scores";
 
 const { log } = logger.scoped("meetings-suggest");
 
@@ -339,6 +347,10 @@ export function scoresEvidence(scores: SpeakerScore[]): { candidateScores?: Spea
     return scores.length > 0 ? { candidateScores: scores } : {};
 }
 
+function voiceAgreed(seat: MeetingItem & { kind: "speaker-range" }) {
+    return seat.evidence?.agreeing !== undefined || seat.rules.includes(MeetingRule.VoiceEmbedding);
+}
+
 /**
  * An outstanding automatic seat answer can predate calibration. Leave decisions and unrelated ranges alone. With
  * `mode` `contradicted`, an answer the calibrated share no longer supports stays unless another range on the line or
@@ -386,16 +398,30 @@ export function retireContradictedSeats(options: {
         if (!line || line.label !== item.label || line.startSec !== item.fromSec) {
             continue;
         }
-        if (
-            seatConfidence({
-                seat: evidence.seat,
-                energyMic: line.energyMic ?? line.energyMicRaw,
-                applyAbove: options.applyAbove,
-            }) === undefined &&
-            (!onlyContradicted || namesSomeoneElse(item, line))
-        ) {
-            item.status = "rejected";
-            item.evidence = { ...evidence, retired: "calibrated-seat" };
+        const measured = seatConfidence({
+            seat: evidence.seat,
+            energyMic: line.energyMic ?? line.energyMicRaw,
+            applyAbove: options.applyAbove,
+        });
+
+        if (measured === undefined) {
+            if (!onlyContradicted || namesSomeoneElse(item, line)) {
+                item.status = "rejected";
+                item.evidence = { ...evidence, retired: "calibrated-seat" };
+            }
+
+            continue;
+        }
+
+        // The seat rule stays silent on a line that several people may have spoken, so nothing else lowers its older
+        // answer there. A voice that agreed with the seat gave its own share of the confidence, which stays.
+        if (item.speaker && !voiceAgreed(item) && (item.confidence ?? 1) > measured) {
+            item.confidence = measured;
+            item.evidence = {
+                ...evidence,
+                score: measured,
+                candidateScores: anchorScores(speakerScoresOf(item), item.speaker, measured),
+            };
         }
     }
 }

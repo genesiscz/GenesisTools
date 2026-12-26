@@ -292,6 +292,17 @@ describe("per-line speaker evidence", () => {
         ]);
         // Negative control: a share that still supports the seat retires nothing in either mode.
         expect(statusAfter({ line: quiet(0.9) })).toEqual(["suggested", undefined]);
+
+        // A share that only leans to the seat keeps the name at the share, unless a voice agreed with the seat.
+        const confidenceAfter = (evidence: Record<string, unknown> = {}) => {
+            const record = seatRecord();
+            const [seat] = record.items;
+            seat!.evidence = { ...seat!.evidence, ...evidence };
+            retireContradictedSeats({ record, lines: [quiet(0.55)] });
+            return [seat?.status, seat?.confidence];
+        };
+        expect(confidenceAfter()).toEqual(["suggested", 0.55]);
+        expect(confidenceAfter({ agreeing: { voice: 0.8 } })).toEqual(["suggested", 0.95]);
     });
 });
 
