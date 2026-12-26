@@ -239,6 +239,7 @@ final class MeetingsWindow: NSObject, NSWindowDelegate {
         apply(request, to: model)
         switch Self.presentation(for: request) {
         case .activate:
+            if request.playRequest != nil, !NSApp.isActive { MeetingsQuitKeyGuard.shared.tookKeyboard() }
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         case .front:

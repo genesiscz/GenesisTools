@@ -486,4 +486,36 @@ extension MeetingsSidePanelTests {
         let text = try MeetingQuestionPicture.text(apps, name: "settings-neverCaptureApps", native: true, width: 700)
         XCTAssertTrue(text.contains("dimmer") || text.contains("Add an app"), text)
     }
+
+    // MARK: ⌘Q
+
+    /// A play link brings the window forward while another app is typed in: a ⌘Q meant for that app must not end this one.
+    func testQuitAsksAgainOnlyAfterALinkTookTheKeyboard() throws {
+        let keys = MeetingsQuitKeyGuard()
+        XCTAssertFalse(keys.holdsBack("q", setting: .afterLink, at: 100), "an app the user opened quits at once")
+        keys.tookKeyboard(at: 100)
+        XCTAssertTrue(keys.holdsBack("q", setting: .afterLink, at: 101))
+        XCTAssertTrue(keys.holdsBack("q", setting: .afterLink, isRepeat: true, at: 101.5), "a held key is no second press")
+        XCTAssertFalse(keys.holdsBack("q", setting: .afterLink, at: 102), "the second press quits")
+        XCTAssertTrue(keys.holdsBack("w", setting: .afterLink, at: 102.5), "⌘W closes the window the same way")
+        XCTAssertFalse(keys.holdsBack("q", setting: .afterLink, at: 104), "three seconds later nobody types into the old app")
+
+        XCTAssertFalse(MeetingsQuitKeyGuard().holdsBack("w", setting: .always, at: 100), "always is about quitting")
+        let always = MeetingsQuitKeyGuard()
+        XCTAssertTrue(always.holdsBack("q", setting: .always, at: 100))
+        XCTAssertTrue(always.holdsBack("q", setting: .always, at: 104), "a late second press asks again")
+        let never = MeetingsQuitKeyGuard()
+        never.tookKeyboard(at: 100)
+        XCTAssertFalse(never.holdsBack("q", setting: .never, at: 100.5))
+    }
+
+    func testTheQuitKeyIsASettingOfTheWindow() throws {
+        let (defaults, suite) = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(MeetingsPreferences.Panes.quitKey.value(defaults), .afterLink)
+        let row = try XCTUnwrap(SidePanelCatalog.windowSections(defaults).flatMap(\.rows).first { $0.id == "meetings.window.quitKey" })
+        XCTAssertEqual(row.choices.map(\.title), ["Twice after a play link", "Always twice", "Once"])
+        SidePanelCatalog.write(.text("never"), key: row.id, to: defaults)
+        XCTAssertEqual(MeetingsPreferences.Panes.quitKey.value(defaults), .never)
+    }
 }

@@ -228,6 +228,7 @@ enum SidePanelWords {
     static let keyedTitles: [String: [String: String]] = [
         MeetingsPreferences.typedAnswerKey: ["always": "On every question", "noChoices": "Without choices"],
         MeetingsPreferences.Transcript.timingModel.key: [MeetingsPreferences.Transcript.TimingModel.whisperTurbo.rawValue: "Whisper large v3 turbo"],
+        MeetingsPreferences.Panes.quitKey.key: ["afterLink": "Twice after a play link", "always": "Always twice", "never": "Once"],
         MeetingsPreferences.Transcript.timingLanguage.key: ["meeting": "The meeting's language", "detect": "Detect it",
                                                             "cs": "Czech", "en": "English"],
     ]
@@ -406,6 +407,7 @@ enum SidePanelCatalog {
             row(Panes.engineResult, value: Panes.engineResult.value(defaults)),
             row(Panes.summaryLines, value: Panes.summaryLines.value(defaults)),
             row(Panes.sourcesOpen, value: Panes.sourcesOpen.value(defaults)),
+            row(Panes.quitKey, value: Panes.quitKey.value(defaults)),
             row(Panes.frameBoxes, value: Panes.frameBoxes.value(defaults)),
             row(Panes.frameFocusSingle, value: Panes.frameFocusSingle.value(defaults)),
             row(Panes.frameAutoDisplay, value: Panes.frameAutoDisplay.value(defaults)),
