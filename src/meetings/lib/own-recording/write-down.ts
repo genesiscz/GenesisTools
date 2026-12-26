@@ -36,8 +36,25 @@ export const languageSharesSchema = z.record(z.string(), z.number());
 export const writeAnswerSchema = z.union([
     z.object({ said: z.array(saidSchema) }),
     z.object({ languages: languageSharesSchema }),
-    z.object({ error: z.string() }),
+    z.object({
+        error: z.string(),
+        /** The model or the provider is behind a network that does not answer. */
+        offline: z.boolean().optional(),
+    }),
 ]);
+
+/** The words need the internet and this Mac has none: the model is not here yet, or a provider on a server writes them. */
+export class SpeechOfflineError extends Error {
+    constructor({ provider, model }: Pick<SpeechWriterOptions, "provider" | "model">, cause: string) {
+        const what =
+            provider === LOCAL_PROVIDER
+                ? `The speech model ${model} is not on this Mac, and it could not be downloaded`
+                : `The speech provider ${provider} could not be reached`;
+        super(`${what} (${cause.replace(/[.?!]+$/, "")}). Connect this Mac to the internet.`);
+        this.name = "SpeechOfflineError";
+    }
+}
+
 /** Stands for the language in a line that asks for the languages. */
 export const ASKS_LANGUAGES = "?";
 
@@ -110,7 +127,9 @@ export const openModelWriter = (
                 }
 
                 if ("error" in answer.data) {
-                    throw new Error(answer.data.error);
+                    throw answer.data.offline
+                        ? new SpeechOfflineError({ provider, model }, answer.data.error)
+                        : new Error(answer.data.error);
                 }
 
                 limitMs = CLIP_MS;

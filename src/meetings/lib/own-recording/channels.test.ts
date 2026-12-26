@@ -495,6 +495,22 @@ test("a speech model that reads nothing is stopped, also while its first clip st
     }
 });
 
+test("a speech model that is not here and cannot be downloaded says so", async () => {
+    const answer = SafeJSON.stringify({ error: "Unable to connect. Is it there?", offline: true }, { strict: true });
+    const writer = openModelWriter(
+        { provider: "local-hf", model: "some/model" },
+        { command: [process.execPath, "-e", `console.log(${SafeJSON.stringify(answer, { strict: true })})`] }
+    );
+
+    try {
+        await expect(writer.write(new Float32Array(16_000), "cs")).rejects.toThrow(
+            "The speech model some/model is not on this Mac, and it could not be downloaded (Unable to connect. Is it there). Connect this Mac to the internet."
+        );
+    } finally {
+        writer.close();
+    }
+});
+
 describe("the language of a recording", () => {
     const clips = (side: "mic" | "system", ...shares: LanguageShares[]) => shares.map((one) => ({ side, shares: one }));
     const cs = { cs: 0.97, en: 0.02 };
