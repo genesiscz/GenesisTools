@@ -236,6 +236,7 @@ async function labelContext({
         meeting,
         presence,
         selfName: record.participants.find((p) => p.self)?.name ?? evidence?.selfName,
+        heard: "unnamed",
     });
     const context: LabelContext = {
         attributionMode,

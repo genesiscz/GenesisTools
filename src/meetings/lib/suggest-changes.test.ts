@@ -22,7 +22,7 @@ import { addQualityQuestions } from "./listen-quality";
 import { GUESS_LOST_NOTE, LOST_GUESS_RETIREMENT, openGuess } from "./lost-guesses";
 import type { NewItem } from "./new-item";
 import { groupSpeakerQuestions, type QuestionItem, questionFor, refreshSpeakerQuestions } from "./questions";
-import { LineSpeakers } from "./speaker-evidence";
+import { heardPeople, LineSpeakers } from "./speaker-evidence";
 import type { LineLabel } from "./speaker-labels/types";
 import { applySuggestionChanges, planSuggestions, type SuggestInputs } from "./suggest";
 import { compareObservations, exercise, expectedChange, legacyDriver } from "./testing/behavior-driver";
@@ -766,7 +766,7 @@ describe("callers read line eligibility when it is given", () => {
             meeting,
             lines: [callLine()],
             presence: [{ name: "Bob Example", fromSec: 0, toSec: 200 }],
-            people: [joined],
+            heard: heardPeople([{ person: joined, index: 0 }]),
         });
         expect(both.choices([0])).toEqual(plain.choices([0]));
         expect(both.eligibility.get(0)).toEqual(plain.eligibility.get(0));

@@ -188,6 +188,8 @@ export interface Eligibility {
     reviewOnly: boolean;
     /** Everybody on the call was listed as muted while it sounded, so the list was not used. */
     staleMutes?: boolean;
+    /** The one choice is somebody whom only a voice of the recording shows, so nobody is left by elimination. */
+    onlyHeard?: boolean;
 }
 
 /** A known input with a full-span sole occupant needs calibrated energy before its seat can identify speech. */
