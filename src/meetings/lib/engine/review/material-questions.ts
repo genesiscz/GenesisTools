@@ -13,6 +13,7 @@ import {
     reviewEvidenceOf,
     reviewTargetBounds,
 } from "../../questions";
+import { closedByRun } from "./ClosedQuestions";
 import { RecurringReview, reviewTargetVersion, voiceReviewScope } from "./RecurringReview";
 
 export const REVIEW_DEFERRAL_REASONS = ["budget", "priority", "low-consequence", "already-resolved"] as const;
@@ -56,7 +57,11 @@ export function previouslyAskedReviewTargets(items: readonly MeetingItem[], reco
     const versions = new Map<string, string>();
     const covered = new Set<string>();
     for (const question of items) {
-        if (question.kind !== "question" || question.evidence?.retired === "speaker-eligibility") {
+        if (
+            question.kind !== "question" ||
+            question.evidence?.retired === "speaker-eligibility" ||
+            closedByRun(question)
+        ) {
             continue;
         }
 

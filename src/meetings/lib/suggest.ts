@@ -31,6 +31,7 @@ import type { TaughtSpelling } from "./dictionary-suggest";
 import { type TermSelection, termSelectors } from "./engine/context/TermSelection";
 import { type AttributionPolicy, tiedSpeakerRows } from "./engine/evidence/AttributionPolicy";
 import type { AttributionMode } from "./engine/evidence/attribution";
+import { releaseAgreedFindings } from "./engine/evidence/automated";
 import { inOneSpelling, labeledItems } from "./engine/evidence/label-proposals";
 import { OccupancyDraft } from "./engine/evidence/OccupancyDraft";
 import { ProposalReconciler, retireGoneVoices } from "./engine/evidence/ProposalReconciler";
@@ -45,7 +46,9 @@ import { actionMentions } from "./engine/review/ActionMentions";
 import { contradictedAnswers, refreshContradictions } from "./engine/review/ContradictedAnswers";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
+import { retireGoneLines, setAsideLineQuestions } from "./engine/review/StaleQuestions";
 import {
+    aboutVoice,
     ownedByVoice,
     refreshVoiceQuestions,
     settleLineQuestions,
@@ -438,6 +441,7 @@ function buildSuggestions(
         : [];
     // A stretch a person rejected (or any decision already made on it) is never manufactured again for this run.
     const ties = assignment.addressParts ? tiedSpeakerRows(options.meeting.transcript) : undefined;
+    releaseAgreedFindings(record.items);
     const proposals = new ProposalReconciler({ existing: record.items, now: options.now, ties, reserved });
     const prehistory = indicated.filter((item) => !proposals.has(item));
     const unlabeled = unlabeledView(
@@ -917,6 +921,12 @@ function buildSuggestions(
         points: options.points ?? [],
     };
     if (options.rules.some((rule) => rule !== "terms")) {
+        retireGoneLines(taken, spokenTranscript);
+
+        if (policy.material) {
+            setAsideLineQuestions(record);
+        }
+
         refreshSpeakerQuestions(record.items, context);
         refreshVoiceQuestions(taken, context);
         settleLineQuestions(record.items, context, taken);
@@ -1010,21 +1020,27 @@ function buildSuggestions(
 
     // One budget for speakers and terms together, for the meeting and not per run: a question still open counts, so a
     // second suggest asks nothing new until some are answered (MC4: a second run added 11, 23 open of a cap of 12).
-    const open = openQuestions(record).filter((question) => (question.group ?? "rules") === "rules").length;
-    let budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open);
-    // `ask` adds the question at once, so the budget is checked before it. A question without a place comes in a later
-    // run, when some of the open ones are answered.
-    const askWithinBudget = (questions: readonly NewQuestion[]) => {
+    const cap = options.questionBudget ?? Number.POSITIVE_INFINITY;
+    const open = openQuestions(record).filter((question) => (question.group ?? "rules") === "rules");
+    // `ask` adds the question at once, so the places are checked before it. A question without a place comes in a
+    // later run, when some of the open ones are answered.
+    const askWithin = (places: number, questions: readonly NewQuestion[]) => {
+        let asked = 0;
+
         for (const question of questions) {
-            if (budget > 0 && proposals.ask(question)) {
-                budget--;
+            if (asked < places && proposals.ask(question)) {
+                asked++;
             }
         }
+
+        return asked;
     };
-    // A question about a whole voice decides the most lines, so it takes its place in the budget first.
-    askWithinBudget(wholeVoiceQuestions(taken, context));
+    // A question about a whole voice decides the most lines. Only questions of its own kind take its place: a meeting
+    // with a dozen open questions about single lines and words never asked about a voice of an hour.
+    const askedVoices = askWithin(cap - open.filter(aboutVoice).length, wholeVoiceQuestions(taken, context));
+    let budget = Math.max(0, cap - open.length - askedVoices);
     if (contradictions) {
-        askWithinBudget(contradictedAnswers(taken, contradictions));
+        budget -= askWithin(budget, contradictedAnswers(taken, contradictions));
     }
 
     const review = policy.schedule({

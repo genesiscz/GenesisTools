@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
-import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
 import { Storage } from "@genesiscz/utils/storage/storage";
@@ -1371,6 +1371,121 @@ describe("suggestions from whole voices", () => {
         expect((await planned({ questionBudget: 1, items: first.items })).questions).toHaveLength(1);
         const both = await planned({ questionBudget: 2, items: first.items });
         expect(both.questions.map((question) => question.evidence?.voiceGroup).sort()).toEqual(["C2", "C3"]);
+    });
+
+    /** A question about the speaker of one line, as an earlier run or somebody else left it open. */
+    const askedOf = (id: string, line: number, decides: string, more: Record<string, unknown> = {}) => ({
+        id,
+        kind: "question",
+        status: "suggested",
+        about: "speaker",
+        suggestedAt: START,
+        fromSec: line * 10,
+        toSec: line * 10 + 8,
+        question: "Who says this?",
+        choices: [ALICE, TOMAS],
+        decides: [decides],
+        rules: ["E1"],
+        ...more,
+    });
+    const statesOf = (items: readonly MeetingItem[], ids: readonly string[]) =>
+        ids.map((id) => {
+            const item = items.find((one) => one.id === id);
+            return [item?.status, item?.evidence?.retired];
+        });
+
+    test("open questions about words and single lines take no place of a question about a whole voice", async () => {
+        const first = await planned({ questionBudget: 0 });
+        const line = first.items.find((item) => item.kind === "speaker-range" && item.evidence?.transcriptLine === 7)!;
+        const others = ["i901", "i902", "i903"].map((id) => askedOf(id, 7, line.id, { rules: ["agent"], comment: id }));
+        const full = await planned({ questionBudget: 2, items: [...first.items, ...others] });
+        const voices = full.questions.flatMap(({ evidence }) => evidence?.voiceGroup ?? []);
+        expect(voices.sort()).toEqual(["C2", "C3"]);
+    });
+
+    test("a question about a voice that a run closed opens again under its id when the voice needs an answer again", async () => {
+        const first = await planned();
+        const asked = first.questions.find((question) => question.evidence?.voiceGroup === "C2")!;
+        const agreed = HEARD.map((one) => (one.group === "C2" ? sound("C2", ALICE) : one));
+        const closed = await planned({ items: first.items, sound: agreed });
+        expect(statesOf(closed.items, [asked.id])).toEqual([["rejected", "voice-names"]]);
+        const again = await planned({ items: closed.items });
+        expect(statesOf(again.items, [asked.id])).toEqual([["suggested", undefined]]);
+        expect(again.questions).toHaveLength(first.questions.length);
+        // A person who skipped it was asked, so nobody asks again.
+        const skip = { token: "t", previous: { status: "suggested" }, actor: { kind: "window" } };
+        const skipped = closed.items.map((item) =>
+            item.id === asked.id ? { ...item, decision: skip, decidedAt: START } : item
+        );
+        expect(statesOf((await planned({ items: skipped })).items, [asked.id])).toEqual([["rejected", "voice-names"]]);
+    });
+
+    test("a run closes the questions that earlier runs left about single lines, and keeps what somebody wrote", async () => {
+        const first = await planned();
+        const at = (line: number) =>
+            first.items.find((item) => item.kind === "speaker-range" && item.evidence?.transcriptLine === line)!.id;
+        // The voice has its name, so the run finds no reason for any of these.
+        const old = [
+            askedOf("i901", 0, at(0), { evidence: { reason: "mute-elimination" } }),
+            askedOf("i902", 2, at(2), { evidence: { reason: "mute-elimination" }, comment: "I know this voice." }),
+            askedOf("i903", 4, at(4), { evidence: { reason: "mute-elimination" }, rules: ["agent"] }),
+        ];
+        const later = await planned({ items: [...first.items, ...old] });
+        expect(statesOf(later.items, ["i901", "i902", "i903"])).toEqual([
+            ["rejected", "asked-afresh"],
+            ["suggested", undefined],
+            ["suggested", undefined],
+        ]);
+    });
+
+    test("a guess and a question about lines that the transcript no longer has under their label close", async () => {
+        const first = await planned();
+        const gone = {
+            id: "i900",
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: START,
+            label: "A label of an older transcript",
+            fromSec: 0,
+            toSec: 0,
+            speaker: ALICE,
+            confidence: 0.6,
+            rules: ["E1"],
+        };
+        const old = [gone, askedOf("i901", 0, "i900", { rules: ["agent"] })];
+        const later = await planned({ items: [...first.items, ...old] });
+        expect(statesOf(later.items, ["i900", "i901"])).toEqual([
+            ["rejected", "lines-gone"],
+            ["rejected", "lines-gone"],
+        ]);
+    });
+
+    test("an older range of an agent that agrees never holds the name of a sure voice low, nor keeps a later run away", async () => {
+        const alone = await planned();
+        const named = (items: readonly MeetingItem[]) =>
+            items.find((item) => item.evidence?.transcriptLine === 1 && item.evidence.labeler === "voice")!;
+        const stated = {
+            id: "i900",
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: START,
+            label: meeting.transcript[1]!.speaker,
+            fromSec: 0,
+            toSec: 60,
+            speaker: TOMAS,
+            confidence: 0.8,
+            rules: ["agent"],
+        };
+        const fresh = named((await planned({ items: [stated] })).items);
+        expect(fresh.rules).not.toContain("agent");
+        expect(fresh.confidence).toBeGreaterThanOrEqual(0.95);
+        // An earlier run saved the agent's mark and the low number on its own finding.
+        const held = alone.items.map((item) =>
+            item.id === named(alone.items).id ? { ...item, confidence: 0.69, rules: [...item.rules, "agent"] } : item
+        );
+        const released = named((await planned({ items: [...held, stated] })).items);
+        expect(released).toMatchObject({ id: named(alone.items).id, confidence: fresh.confidence! });
+        expect(released.rules).not.toContain("agent");
     });
 
     test("a guess goes away when a later run hears that side again without its voice, and comes back with the voice", async () => {
