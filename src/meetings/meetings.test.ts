@@ -123,6 +123,7 @@ import {
 import { recordPeople } from "./lib/listen-answers";
 import { localSpeechDuring, localSpeechLines } from "./lib/local-speech";
 import { askProjectAtEnd } from "./lib/meeting-end";
+import { relaunchAppsOfDeadRecorder } from "./lib/never-capture";
 import type { NewItem } from "./lib/new-item";
 import { OpenedMeeting } from "./lib/opened-meeting";
 import { personInitials } from "./lib/person-initials";
@@ -5398,6 +5399,65 @@ describe("the meetings recorder loop", () => {
                 quit: [{ name: "Dimmer", bundleId: "com.example.dimmer", path: "/Applications/Dimmer.app" }],
             });
             expect(run.state.warning ?? "").not.toContain("Never-capture");
+        });
+
+        const killed = async (store: MeetingStore, id: string) =>
+            void (await Bun.write(
+                recorderFiles(store).state,
+                SafeJSON.stringify({
+                    meetingId: id,
+                    pid: 999_999,
+                    startedAt: "2026-11-03T11:00:00.000Z",
+                    display: "main",
+                    frames: 0,
+                    bytes: 0,
+                    quitApps: [{ name: "Dimmer", bundleId: "com.example.dimmer", path: "/Applications/Dimmer.app" }],
+                })
+            ));
+        const quitDimmer = { action: "quit", quitApps: ["com.example.dimmer", "com.example.shade"] } as const;
+
+        test("the state file names the quit apps while it records, and an app of a killed recorder starts again", async () => {
+            const run = await recordWith({
+                displays: [[builtIn]],
+                steps: ["hang"],
+                blockers: { reads: [[dimmer], []] },
+                neverCapture: { ...quitDimmer, quitApps: [...quitDimmer.quitApps] },
+                actions: [
+                    async (send, { files }) => {
+                        const { quitApps } = SafeJSON.parse(readFileSync(files.state, "utf8"));
+                        await send("stop");
+                        return quitApps;
+                    },
+                ],
+            });
+            expect(run.answers[0]).toMatchObject([{ name: "Dimmer", bundleId: "com.example.dimmer" }]);
+            expect(run.recorder.launchCalls).toEqual([["Dimmer"]]);
+            expect(run.state.quitApps).toBeUndefined();
+
+            // This recording keeps the app, so it starts at once and only once.
+            const kept = await recordWith({ displays: [[builtIn]], steps: ["frames"], prepare: killed });
+            expect(kept.recorder.launchCalls).toEqual([["Dimmer"]]);
+
+            // This one would quit it again: it stays closed until the end, together with what this recording quits.
+            const again = await recordWith({
+                displays: [[builtIn]],
+                steps: ["frames"],
+                prepare: killed,
+                blockers: { reads: [[shade], []] },
+                neverCapture: { ...quitDimmer, quitApps: [...quitDimmer.quitApps] },
+            });
+            expect(again.recorder.launchCalls).toEqual([["Dimmer", "Shade"]]);
+        });
+
+        test("a killed recording that nobody starts again gives its apps back once", async () => {
+            const { recorder, store } = await recordWith({ displays: [[builtIn]], steps: ["frames"] });
+            const before = recorder.launchCalls.length;
+            const config = meetingsConfigSchema.parse({});
+            await killed(store, "m1");
+            expect(await relaunchAppsOfDeadRecorder({ store, recorder, config })).toEqual([]);
+            expect(await relaunchAppsOfDeadRecorder({ store, recorder, config })).toEqual([]);
+            expect(recorder.launchCalls.slice(before)).toEqual([["Dimmer"]]);
+            expect(existsSync(recorderFiles(store).pid)).toBe(false);
         });
 
         test("quit with relaunch off leaves the quit app closed; an app outside the list is never quit", async () => {

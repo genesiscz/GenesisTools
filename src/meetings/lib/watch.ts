@@ -14,6 +14,7 @@ import { assignSweep, hasOpenAssignSteps } from "./assign";
 import { requestAfterRecording } from "./engine-jobs/request";
 import { startDueFrameCompression } from "./frame-compress";
 import { linkSource } from "./link";
+import { relaunchAppsOfDeadRecorder } from "./never-capture";
 import { ensureOcrWorkers } from "./ocr-worker";
 import { interruptedRecording } from "./recorder-adapters";
 import { lastRecordingActivity, readRecorderState } from "./recorder-shared";
@@ -157,6 +158,9 @@ function defaultDeps(store: MeetingStore): WatchDeps {
                     current.recording = interruptedRecording(current.recording, at);
                 }
             });
+            await relaunchAppsOfDeadRecorder({ store, config: await current() }).catch((error: unknown) =>
+                log.warn({ error, meetingId }, "the apps that the dead recorder quit could not be started again")
+            );
             await requestAfterRecording(store, meetingId);
         },
         inbox: startFailureDelivery.inbox,
