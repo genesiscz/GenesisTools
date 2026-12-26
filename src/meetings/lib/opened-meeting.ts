@@ -11,7 +11,11 @@ import {
     channelEnergy,
     type SilentCallSpan,
 } from "@genesiscz/utils/meetings/energy";
-import { participantNamer, unifyParticipants } from "@genesiscz/utils/meetings/participant-names";
+import {
+    participantNamer,
+    unifyParticipants,
+    withoutRosterControls,
+} from "@genesiscz/utils/meetings/participant-names";
 import {
     type DeviceDecision,
     isRosterControl,
@@ -24,6 +28,7 @@ import {
     JOIN_SOUND_MERGED,
     type JoinPart,
     MEETING_UNCHANGED,
+    type MeetingParticipant,
     type MeetingRecord,
     MeetingStore,
 } from "@genesiscz/utils/meetings/record";
@@ -49,6 +54,7 @@ import {
 import type { ChannelEvidence } from "./engine/signal/ChannelEvidence";
 import { combinedEvidence, type SourceEvidence } from "./evidence-sources";
 import { clockMove, movedValue, toJoinedSec, toPartSec } from "./join-clock";
+import { ownerOfRecordings } from "./own-recording/people";
 import { writtenLayoutOf } from "./own-recording/two-channels";
 import { leaveHolds, personStays, presenceOf, rosterPresence } from "./person-stays";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./platforms";
@@ -1189,7 +1195,8 @@ export class OpenedMeeting {
     /**
      * One participant per person, saved: the roster named the recording user by the account while the call was live,
      * and the source's own label names the user; a calendar lists a person by the email beside the roster's name. The
-     * person keeps the name, the other names become aliases, and the seats follow. True when the record changed.
+     * person keeps the name, the other names become aliases, and the seats follow. A control of the call window that an
+     * older record holds as the user becomes the user (`withoutRosterControls`). True when the record changed.
      */
     async joinParticipantNames(): Promise<boolean> {
         const selfLabel = (await this.evidence())?.selfName;
@@ -1198,7 +1205,17 @@ export class OpenedMeeting {
             .then((meeting) => meeting.speakers.map((speaker) => speaker.name))
             .catch(() => []);
 
-        if (!unifyParticipants(this.current.participants, selfLabel, labels)) {
+        const owner = this.current.participants.some((person) => isRosterControl(person.name))
+            ? selfLabel && !isRosterControl(selfLabel)
+                ? selfLabel
+                : ownerOfRecordings(this.store)
+            : undefined;
+        const joinedNames = (participants: readonly MeetingParticipant[]) => {
+            const people = withoutRosterControls(participants, owner);
+            return unifyParticipants(people ?? participants, selfLabel, labels) ?? people;
+        };
+
+        if (!joinedNames(this.current.participants)) {
             return false;
         }
 
@@ -1207,7 +1224,7 @@ export class OpenedMeeting {
             this.current.id,
             { command: "collect", change: "join the names of one person into one participant" },
             (next) => {
-                const unified = unifyParticipants(next.participants, selfLabel, labels);
+                const unified = joinedNames(next.participants);
 
                 if (!unified) {
                     return MEETING_UNCHANGED;
@@ -1218,7 +1235,9 @@ export class OpenedMeeting {
                 const personName = participantNamer(unified);
 
                 if (next.seats) {
-                    next.seats = renameSeats(next.seats, personName);
+                    next.seats = renameSeats(next.seats, (name) =>
+                        owner && isRosterControl(name) ? owner : personName(name)
+                    );
                 }
             }
         );

@@ -1,3 +1,4 @@
+import { isRosterControl } from "@genesiscz/utils/meetings/people";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import type { MeetingParticipant, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
@@ -25,7 +26,7 @@ export function ownerOfRecordings(store: MeetingStore): string | undefined {
     for (const { participants, recordedBy } of store.list()) {
         const self = participants.find((person) => person.self)?.name;
 
-        if (!self || recordedBy) {
+        if (!self || recordedBy || isRosterControl(self)) {
             continue;
         }
 

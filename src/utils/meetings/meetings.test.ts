@@ -31,7 +31,13 @@ import { collectEcho, correlateEcho, echoForRange, readEchoCache } from "./echo"
 import { calibrateChannels, calibrateRange, channelEnergy, micShare } from "./energy";
 import { sampleItemIn } from "./join-items";
 import { meetingNamer } from "./meeting-names";
-import { aliasRenames, participantNamer, sameParticipant, unifyParticipants } from "./participant-names";
+import {
+    aliasRenames,
+    participantNamer,
+    sameParticipant,
+    unifyParticipants,
+    withoutRosterControls,
+} from "./participant-names";
 import type { PeopleMerge } from "./people-book";
 import { DEFAULT_POLISHED_PHRASES, POLISHED_PHRASES_BY_LANGUAGE } from "./polished";
 import {
@@ -2324,6 +2330,25 @@ describe("one participant per person", () => {
         expect(unifyParticipants(unified!, "Jan Novák")).toBeUndefined();
     });
 
+    test("a control of the call window that stands as the recording user gives its place to the user", () => {
+        const control = {
+            ...roster("Has control of production tools", { self: true, firstSeenSec: 20 }),
+            aliases: ["user@example.com"],
+        };
+
+        expect(withoutRosterControls([control, roster("Ann Lee")], "Jan Novák")).toMatchObject([
+            { name: "Jan Novák", self: true, aliases: ["user@example.com"], firstSeenSec: 20 },
+            { name: "Ann Lee" },
+        ]);
+        // The meeting names the user too: one entry, and it sits at the microphone.
+        expect(withoutRosterControls([roster("Jan Novák", { firstSeenSec: 5 }), control], "Jan Novák")).toMatchObject([
+            { name: "Jan Novák", self: true, firstSeenSec: 5 },
+        ]);
+        // Nobody knows the user: the entry stays, because the microphone needs somebody.
+        expect(withoutRosterControls([control, roster("Ann Lee")])).toBeUndefined();
+        expect(withoutRosterControls([roster("Has control of production tools"), roster("Ann Lee")])).toHaveLength(1);
+        expect(withoutRosterControls([roster("Ann Lee")], "Jan Novák")).toBeUndefined();
+    });
     test("a person listed by name and by email is one participant with the earliest first-seen time", () => {
         const unified = unifyParticipants([
             roster("Lee Ann", { firstSeenSec: 40 }),

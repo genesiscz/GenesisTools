@@ -333,6 +333,37 @@ describe("OpenedMeeting", () => {
         expect((await opened.presence())?.map(({ name }) => name)).toEqual(["alice@example.com"]);
     });
 
+    test("a control of the call window that stands as the user gives name and seat to the owner of the other meetings", async () => {
+        const control = "Has control of production tools";
+        const { store, record } = await newRecord({
+            participants: [
+                { name: control, aliases: ["alice@example.com"], self: true, from: ["platform-roster"] },
+                { name: "Carol Example", from: ["platform-roster"] },
+            ],
+            seats: { room: [control, "Carol Example"], remote: [] },
+        });
+        await store.create(
+            {
+                title: "Another",
+                start: "2026-11-03T15:00:00.000Z",
+                createdBy: "new",
+                participants: [{ name: "Alice Example", self: true, from: ["fake"] }],
+            },
+            { command: "new", change: "test" }
+        );
+        const source = fakeSource({ evidence: null });
+        const opened = OpenedMeeting.of(store, record, { source, sourceMeetingId: "abc" });
+
+        expect(await opened.joinParticipantNames()).toBe(true);
+        const saved = store.read(record.id)!;
+        expect(saved.participants).toMatchObject([
+            { name: "Alice Example", aliases: ["alice@example.com"], self: true },
+            { name: "Carol Example" },
+        ]);
+        expect(saved.seats?.room).toEqual(["Alice Example", "Carol Example"]);
+        expect(await opened.joinParticipantNames()).toBe(false);
+    });
+
     test("reading the source, evidence, presence and energy never writes the record", async () => {
         const { store, record } = await newRecord({
             attendance: {
