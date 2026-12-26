@@ -175,8 +175,8 @@ struct MeetingsRootView: View {
                 }
             }
             .navigationTitle("\(project) · Voices")
-            .safeAreaPadding(.bottom, dockHeight)
             .noticeStack(model.notices, alignment: model.noticePlace.alignment)
+            .safeAreaPadding(.bottom, dockHeight)
         }
     }
 
