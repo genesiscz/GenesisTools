@@ -186,6 +186,8 @@ export interface Eligibility {
     choices: string[];
     excluded: Array<{ person: string; reason: string }>;
     reviewOnly: boolean;
+    /** Everybody on the call was listed as muted while it sounded, so the list was not used. */
+    staleMutes?: boolean;
 }
 
 /** A known input with a full-span sole occupant needs calibrated energy before its seat can identify speech. */
@@ -437,7 +439,7 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
     // its reading, and a window that is not read again never corrects it. One muted person alone proves nothing: the
     // sound can be a notice of the call.
     if (choices.length === 0 && muted.size > 1 && !device && isPredominantlyCall(channel)) {
-        return { ...speakersFor(line, { ...facts, muted: undefined }), reviewOnly: true };
+        return { ...speakersFor(line, { ...facts, muted: undefined }), reviewOnly: true, staleMutes: true };
     }
 
     // A sole survivor on an open roster is still only an elimination. A separate positive identity can be
