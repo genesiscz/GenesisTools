@@ -2946,6 +2946,7 @@ export class DecisionJournal {
 
         let takeBack = (): void => {};
         let moved: Pick<VoiceTransition, "removed" | "added" | "notRestored"> | undefined;
+        let stayOut: string[] = [];
         const unwrite = () => revertDictionaryChanges(this.dictionaryConfig(), dictionary, meeting);
 
         try {
@@ -2969,7 +2970,9 @@ export class DecisionJournal {
                                 project: current.project ?? "",
                                 meeting: () => copiedMeeting(current, this.options.store),
                             });
-                            const undoVoices = voices.rollback;
+                            const undoVoices = () => {
+                                stayOut = voices.rollback();
+                            };
                             moved = voices;
                             const people = [...new Set(voices.notRestored.map((change) => change.person))];
                             if (people.length) {
@@ -3006,6 +3009,12 @@ export class DecisionJournal {
             );
         } catch (error) {
             await unwrite();
+
+            if (stayOut.length > 0 && error instanceof Error) {
+                // The same error, so a caller still knows its kind.
+                error.message += ` Nothing was decided, but older voice samples of ${stayOut.join(", ")} could not be put back, because the voice library now uses another model. Cut them again: ${toolCommand("meetings voices backfill", meeting)}`;
+            }
+
             throw error;
         }
 

@@ -779,7 +779,8 @@ function liveBeforePrint(before: VoicePrint, newestFirst: readonly JournalEntry[
 }
 
 export interface VoiceTransition {
-    rollback: () => void;
+    /** Undoes the change. Returns the people whose older sample stays out, because another model holds the library now. */
+    rollback: () => string[];
     /** Withdrawn legacy confirmations whose replaced print stayed out, since its own confirmation is not live. */
     notRestored: VoicePrintChange[];
     /** The samples that left the library, and how many came into it. */
@@ -932,7 +933,8 @@ export function transitionAnsweredVoiceSamples(options: {
             return result?.status === "added" ? [{ ...change, id: result.id }] : [];
         });
     }
-    return { rollback: batch.rollback, notRestored, removed: batch.removed, added: batch.added };
+    const rollback = () => [...new Set(batch.rollback().notRestored.map((sample) => sample.owner.name))];
+    return { rollback, notRestored, removed: batch.removed, added: batch.added };
 }
 
 export function replayAnsweredVoiceSamples(entries: readonly JournalEntry[]): void {

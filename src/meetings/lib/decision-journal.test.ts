@@ -127,6 +127,7 @@ import { correctTranscript, renameKey } from "./transcript-corrections";
 import { type LearningRun, looksLikeOnePerson } from "./voice-backfill";
 import { enrolRemoteVoices, remoteStays, scoreRemoteLines } from "./voice-enrolment";
 import { nameByVoice } from "./voice-names";
+import * as voiceSamplesModule from "./voice-samples";
 import { answeredVoiceTargets, replayAnsweredVoiceSamples, transitionAnsweredVoiceSamples } from "./voice-samples";
 
 const now = "2026-11-09T18:00:00.000Z";
@@ -742,6 +743,62 @@ describe("speaker answers and their project voice prints", () => {
             } finally {
                 fx.restore();
             }
+        }
+    });
+
+    test("a backfill into an empty library keeps to the model of its first sample, and skips the other one", async () => {
+        const { learnMeetingVoices } = await import("./voice-backfill");
+        const fx = await voiceAnswerFixture();
+        const usual = fx.embed.getMockImplementation()!;
+        fx.embed.mockImplementation(async (options) =>
+            (await usual(options)).map((line) => ({
+                ...line,
+                channels: line.channels.map((channel) =>
+                    channel.quality === "ready" && line.index > 0 ? { ...channel, model: "other-model" } : channel
+                ),
+            }))
+        );
+        try {
+            await fx.answer();
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+            const [row] = await learnMeetingVoices({
+                access: { store: fx.store, config: async () => meetingsConfigSchema.parse({}) },
+                record: fx.store.read(fx.meeting.id)!,
+                project: fx.project,
+                dryRun: false,
+                job: { acquiredBy: "backfill", hear: async () => ({ cleanWindows: new Map(), mains: new Map() }) },
+            });
+            expect(row).toMatchObject({
+                added: 1,
+                skipped: { "sample uses a different voice model from the project": 1 },
+            });
+            const { library } = readVoiceLibrary();
+            expect(library.samples.filter((sample) => sample.project === fx.project)).toHaveLength(1);
+            expect(library.model).toBe("fixture-model");
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a decision that cannot be saved says whose older voice samples it could not put back", async () => {
+        const fx = await fixture(lookAlikes());
+        const answer = { kind: "answer", question: "Q1", answer: "ADO" } as const;
+        const people = ["Alice Example"];
+        const transition = spyOn(voiceSamplesModule, "transitionAnsweredVoiceSamples").mockImplementation(() => ({
+            rollback: () => people,
+            notRestored: [],
+            removed: [],
+            added: 0,
+        }));
+        const apply = () => fx.journal.apply({ meeting: fx.meeting.id, action: answer, actor: person });
+        // A folder where the journal file goes: the append fails after the voices changed.
+        mkdirSync(fx.journal.path(fx.meeting.id));
+        try {
+            await expect(apply()).rejects.toThrow(/older voice samples of Alice Example .*voices backfill/);
+            people.length = 0;
+            await expect(apply()).rejects.not.toThrow("older voice samples");
+        } finally {
+            transition.mockRestore();
         }
     });
 
