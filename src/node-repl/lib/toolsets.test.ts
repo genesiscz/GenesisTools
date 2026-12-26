@@ -85,6 +85,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as ocr from "@genesiscz/utils/macos/ocr";
 import { MEETINGS_MODES, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
@@ -1088,6 +1089,20 @@ describe("toolset method names", () => {
                 reviewOnly: true,
             });
             await expect(meetings.lineEligibility({ meeting, line: 2 })).rejects.toThrow("line 2");
+            // Two names of one person, joined by the people book, are one candidate.
+            const book = new PeopleBook();
+            const { token } = await book.merge({
+                name: "Ash Example",
+                people: [{ name: "Ash Example" }, { name: "Pine Example" }],
+            });
+            try {
+                expect(await meetings.lineEligibility({ meeting, line: 1 })).toMatchObject({
+                    choices: ["Ash Example"],
+                    excluded: [],
+                });
+            } finally {
+                await book.unmerge(token);
+            }
             const cli = new Command().exitOverride();
             registerEvidenceCommand(cli);
             await cli.parseAsync(["evidence", meeting, "--line-eligibility", "1", "--json"], { from: "user" });

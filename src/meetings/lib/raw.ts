@@ -4,8 +4,10 @@ import type { EchoMetric } from "@genesiscz/utils/meetings/echo";
  * was in the call, and per line what was said, under which label, on which channel, and what the platform showed.
  * No rule, no weight, no confidence: the agent decides, and writes items with its own reasons.
  */
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import { participantNamer } from "@genesiscz/utils/meetings/participant-names";
 import type { PairedPerson } from "@genesiscz/utils/meetings/people";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import {
     type MeetingSeats,
@@ -113,6 +115,8 @@ export function rawMeeting(options: {
     callSilent?: Array<{ fromSec: number; toSec: number }>;
     points: SummaryPoint[];
     people?: PairedPerson[];
+    /** The people book's merges: a merged person is one entry under the merge's name, with the old names as aliases. */
+    merges?: readonly PeopleMerge[];
     terms?: RawTerms;
     screen?: ScreenRecordFacts;
     /** Only the lines that start in this window, measured and listed (`evidence --table --from/--to`). */
@@ -132,10 +136,12 @@ export function rawMeeting(options: {
     );
     // One person per human: the roster account of the recording user and the name the source's own label gives the
     // user are one entry, under the name.
-    const personName = participantNamer(record.participants, {
+    const participantName = participantNamer(record.participants, {
         selfLabel: meeting.speakers.find((speaker) => speaker.origin === "self")?.name,
         labels: meeting.speakers.map((speaker) => speaker.name),
     });
+    const mergedName = options.merges?.length ? meetingNamer(record, options.merges) : undefined;
+    const personName = (name: string) => mergedName?.(participantName(name)) ?? participantName(name);
     const participantOf = (name: string) =>
         record.participants.find((one) => personName(one.name) === name || sameName(one.name, name));
     const rosterSelf = record.participants.find((person) => person.self)?.name;
@@ -199,8 +205,9 @@ export function rawMeeting(options: {
             const aliases = [
                 ...new Set([
                     ...(details?.aliases ?? []),
-                    ...(person?.aliases ?? []),
-                    ...(person && person.name !== name ? [person.name] : []),
+                    ...record.participants
+                        .filter((one) => one === person || personName(one.name) === name)
+                        .flatMap((one) => [...(one.aliases ?? []), ...(one.name === name ? [] : [one.name])]),
                 ]),
             ];
             return {
