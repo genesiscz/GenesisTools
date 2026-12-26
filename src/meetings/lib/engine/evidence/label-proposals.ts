@@ -23,7 +23,14 @@ import { CHANNEL_CUT_RETIREMENT, CHANNEL_PLACEMENT, channelCutLine, retireStaleC
 import { SURE_CONFIDENCE } from "../identity/GroupNaming";
 import { voiceFindingOf } from "../words/finding";
 import { automated, rulesOfFinding } from "./automated";
-import { confidentVoiceName, ownVoiceName, statedNames, statedRanges, VOICE_RULES } from "./ProposalReconciler";
+import {
+    confidentVoiceName,
+    ownVoiceName,
+    refusedOneComparison,
+    statedNames,
+    statedRanges,
+    VOICE_RULES,
+} from "./ProposalReconciler";
 import { retireStaleDoubts, SOURCE_NAME_RETIREMENT, type SourceDoubt, sourceDoubtLine } from "./SourceNames";
 import { type FusionSettings, type LegacyAgreement, ledRival } from "./SpeakerAgreement";
 
@@ -346,6 +353,19 @@ export function labeledItems(options: {
                 same(one.speaker, label.person!) &&
                 madeAt(one) < madeAt(guess)
         );
+    /** Whether the reconciler keeps this name off the line, because somebody refused the same finding there. */
+    const refusedBefore = (speaker: string, at: number, index: number, name: string) =>
+        (storedByLabel.get(speaker) ?? []).some(
+            (one) =>
+                one.kind === "speaker-range" &&
+                one.status === "rejected" &&
+                !!one.decision &&
+                one.fromSec === one.toSec &&
+                covers(one, speaker, at, index) &&
+                !!one.speaker &&
+                same(one.speaker, name) &&
+                !refusedOneComparison(one)
+        );
     // The lines a range covers: a binary search over the lines by start, then its own label.
     const coveredLines = (item: Extract<NewItem, { kind: "speaker-range" }>) =>
         spans
@@ -390,11 +410,15 @@ export function labeledItems(options: {
                 continue;
             }
         } else {
-            const others = guessesAt(entry.speaker, at, label.index).filter(
-                ({ speaker }) => !label.person || !same(speaker!, label.person)
-            );
+            const guesses = guessesAt(entry.speaker, at, label.index);
+            const others = guesses.filter(({ speaker }) => !label.person || !same(speaker!, label.person));
 
             if (others.some((one) => !surerThanGuess(label, one) || knew(one, label, entry.speaker, at))) {
+                continue;
+            }
+
+            // A name that somebody refused on this line does not come back, so the line keeps what the agent said.
+            if (guesses.length > 0 && label.person && refusedBefore(entry.speaker, at, label.index, label.person)) {
                 continue;
             }
 

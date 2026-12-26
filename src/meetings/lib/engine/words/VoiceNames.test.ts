@@ -1635,6 +1635,25 @@ describe("suggestions from whole voices", () => {
         const first = await planned();
         const knew = await planned({ items: [...first.items, stated(1, { suggestedAt: LATER })] });
         expect(statesOf(knew.items, ["i900"])).toEqual([["suggested", undefined]]);
+        // The user refused the name of the voice there, so the line keeps the only name that is left.
+        const no = {
+            id: "i901",
+            speaker: TOMAS,
+            status: "rejected",
+            decidedAt: START,
+            decision: { token: "t", previous: { status: "suggested" }, actor: { kind: "window" } },
+        };
+        const refused = await planned({ items: [stated(1), stated(1, no)] });
+        expect(namesOn(refused.items, 1)).toEqual([ALICE]);
+        // An agent's range gives line 1 to the voice. It keeps line 3, where an agent refused a rule's guess of the
+        // same name and nobody else is surer.
+        const range = stated(1, { toSec: meeting.transcript[3]!.startSec, confidence: 0.9, evidence: {} });
+        const guess = { ...stated(3, no), speaker: ALICE, rules: ["voice-embedding", "agent"] };
+        const agents = { ...no.decision, actor: { kind: "agent", harness: "claude-code", session: "s" } };
+        const cut = await planned({ items: [range, { ...guess, decision: agents }] });
+        expect(namesOn(cut.items, 1)).toEqual([TOMAS]);
+        expect(namesOn(cut.items, 3)).toEqual([ALICE]);
+        expect((await planned({ items: cut.items })).items).toEqual(cut.items);
         // The user's own word is no guess.
         const told = await planned({ items: [stated(1, { rules: ["agent", "user"] })] });
         expect(namesOn(told.items, 1)).toEqual([ALICE]);
