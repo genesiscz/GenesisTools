@@ -292,6 +292,17 @@ describe("per-line speaker evidence", () => {
         ]);
         // Negative control: a share that still supports the seat retires nothing in either mode.
         expect(statusAfter({ line: quiet(0.9) })).toEqual(["suggested", undefined]);
+
+        // A share that only leans to the seat keeps the name at the share, unless a voice agreed with the seat.
+        const confidenceAfter = (evidence: Record<string, unknown> = {}) => {
+            const record = seatRecord();
+            const [seat] = record.items;
+            seat!.evidence = { ...seat!.evidence, ...evidence };
+            retireContradictedSeats({ record, lines: [quiet(0.55)] });
+            return [seat?.status, seat?.confidence];
+        };
+        expect(confidenceAfter()).toEqual(["suggested", 0.55]);
+        expect(confidenceAfter({ agreeing: { voice: 0.8 } })).toEqual(["suggested", 0.95]);
     });
 });
 
@@ -419,20 +430,6 @@ describe("several voices at a microphone without seats", () => {
         expect(heardBy([]).microphone?.at(20)?.voice).toBe("unknown");
     });
 
-    test("a short answered owner voice leaves no other voice to be the owner by elimination", () => {
-        const { microphone } = heardBy([said("i1", dana, 200), said("i2", eli, 0)]);
-        expect(microphone?.voices.get("brief")?.voice).toBe("owner");
-        expect(microphone?.voices.get("guest-one")?.voice).toBe("other");
-        expect(microphone?.at(1)?.voice).toBe("other");
-    });
-
-    test("a short answered owner voice does not take the owner's name from the voice that his samples match", () => {
-        const near = [{ ...groups[0]!, owner: 0.9 }, { ...groups[1]!, owner: 0.1 }, groups[2]!];
-        const { microphone } = heardBy([said("i1", dana, 200)], hearings, lines, near);
-        expect(["brief", "guest-one"].map((voice) => microphone?.voices.get(voice)?.voice)).toEqual(["owner", "owner"]);
-        expect(microphone?.voices.get("guest-two")?.voice).toBe("other");
-    });
-
     test("a short voice that is far from the owner's own one, and not far enough for a stranger, is only maybe the owner", () => {
         const rows = [own(0, "self"), own(1, "self"), own(2, "second"), own(3, "second"), own(4, "second")];
         const transcript = lines.slice(0, 5);
@@ -466,6 +463,20 @@ describe("several voices at a microphone without seats", () => {
         // One answer decides it.
         expect(at(0.47, [said("i1", dana, 20)])?.at(3)).toMatchObject({ voice: "owner", group: "second" });
         expect(at(0.47, [said("i1", flo, 20)])?.at(3)).toMatchObject({ voice: "other", named: { person: flo } });
+    });
+
+    test("a short answered owner voice leaves no other voice to be the owner by elimination", () => {
+        const { microphone } = heardBy([said("i1", dana, 200), said("i2", eli, 0)]);
+        expect(microphone?.voices.get("brief")?.voice).toBe("owner");
+        expect(microphone?.voices.get("guest-one")?.voice).toBe("other");
+        expect(microphone?.at(1)?.voice).toBe("other");
+    });
+
+    test("a short answered owner voice does not take the owner's name from the voice that his samples match", () => {
+        const near = [{ ...groups[0]!, owner: 0.9 }, { ...groups[1]!, owner: 0.1 }, groups[2]!];
+        const { microphone } = heardBy([said("i1", dana, 200)], hearings, lines, near);
+        expect(["brief", "guest-one"].map((voice) => microphone?.voices.get(voice)?.voice)).toEqual(["owner", "owner"]);
+        expect(microphone?.voices.get("guest-two")?.voice).toBe("other");
     });
 
     test("one answer that names many lines of a voice counts once for how sure the voice is", () => {
