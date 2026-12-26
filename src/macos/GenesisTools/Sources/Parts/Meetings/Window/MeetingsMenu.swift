@@ -114,6 +114,7 @@ enum MeetingsPlaybackKeys {
     }
 
     private static func handle(_ event: NSEvent) -> Bool {
+        if MeetingsQuitKeyGuard.shared.takes(event) { return true }
         guard let window = event.window, window.frameAutosaveName == windowName, window.attachedSheet == nil,
               !(window.firstResponder is NSText),
               let key = key(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags,
@@ -176,6 +177,55 @@ enum MeetingsPlaybackKeys {
         guard let from else { return forward ? 0 : seconds.count - 1 }
         if forward { return seconds.firstIndex { $0 > from + 0.001 } }
         return seconds.lastIndex { $0 < from - 0.001 }
+    }
+}
+
+/// ⌘Q and ⌘W typed for another app must not end this window. With `playback.window.focus` at `take` a play link moves the
+/// keyboard here while the reader types elsewhere, and the key that was meant for that app then quit Meetings. For
+/// `seconds` after such a move the first press only says what a second one does; the menu's own items, clicked, act at once.
+@MainActor
+final class MeetingsQuitKeyGuard {
+    typealias Setting = MeetingsPreferences.Panes.QuitKey
+    static let shared = MeetingsQuitKeyGuard()
+    static let seconds: TimeInterval = 3
+
+    private var tookKeyboardAt: TimeInterval?
+    private var asked: (key: Character, at: TimeInterval)?
+
+    /// A play link made this app the active one while another app had the keyboard.
+    func tookKeyboard(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) { tookKeyboardAt = now }
+
+    /// Whether this press of ⌘`key` ("q" or "w") is held back. A held key repeats: its repeats never count as the second
+    /// press.
+    func holdsBack(_ key: Character, setting: Setting, isRepeat: Bool = false, at now: TimeInterval) -> Bool {
+        let moved = tookKeyboardAt.map { now - $0 < Self.seconds } ?? false
+        let guarded = switch setting {
+        case .never: false
+        case .afterLink: moved
+        case .always: key == "q" || moved
+        }
+        if let asked, asked.key == key, now - asked.at < Self.seconds {
+            guard !isRepeat else { return true }
+            self.asked = nil
+            return false
+        }
+        guard guarded else { return false }
+        asked = (key, now)
+        return true
+    }
+
+    /// The window's key monitor asks this before the menu sees the key.
+    func takes(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+              let key = event.charactersIgnoringModifiers?.lowercased().first, key == "q" || key == "w" else { return false }
+        let model = MeetingsMenuTarget.shared.model
+        let setting = MeetingsPreferences.Panes.quitKey.value(model?.defaults ?? .standard)
+        guard holdsBack(key, setting: setting, isRepeat: event.isARepeat, at: event.timestamp) else { return false }
+        if !event.isARepeat {
+            (model?.detail?.notices ?? model?.notices)?.push(StackedNotice(
+                text: key == "q" ? "Press ⌘Q again to quit Meetings" : "Press ⌘W again to close this window", tone: .warning))
+        }
+        return true
     }
 }
 
