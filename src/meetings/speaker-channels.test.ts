@@ -19,7 +19,9 @@ import {
 } from "@genesiscz/utils/meetings/seats";
 import type { MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { embedVoice, VoiceUnavailableError } from "@genesiscz/utils/meetings/voice";
+import * as voiceFeatures from "@genesiscz/utils/meetings/voice-features";
 import { clusterVoices, lineVoices, measureVoice, voiceFrames } from "@genesiscz/utils/meetings/voice-features";
+import { collectVoiceFrames } from "@genesiscz/utils/meetings/voice-frame-cache";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { type LineEvidence, lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
@@ -2155,6 +2157,26 @@ test.skipIf(!Bun.which("ffmpeg"))(
         writeFileSync(file, wav);
         const frames = await voiceFrames({ audioPath: file });
         expect(frames.length).toBe(40);
+        // The cache gives the same frames without a decode, and never the bytes of a damaged or a grown file.
+        const cachePath = join(folder, "voice-frames.bin");
+        const decode = spyOn(voiceFeatures, "voiceFrames").mockResolvedValue(frames);
+        try {
+            expect(await collectVoiceFrames({ audioPath: file, cachePath })).toEqual(frames);
+            const saved = readFileSync(cachePath);
+            const damaged = Buffer.from(saved);
+            damaged[damaged.length - 1]! ^= 1;
+            const files = [saved, damaged, Buffer.concat([saved, saved.subarray(0, 80)]), saved.subarray(0, 40)];
+            const decodes: number[] = [];
+            for (const bytes of files) {
+                writeFileSync(cachePath, bytes);
+                decode.mockClear();
+                expect(await collectVoiceFrames({ audioPath: file, cachePath })).toEqual(frames);
+                decodes.push(decode.mock.calls.length);
+            }
+            expect(decodes).toEqual([0, 1, 1, 1]);
+        } finally {
+            decode.mockRestore();
+        }
         const lines = lineVoices({
             frames,
             spans: [
