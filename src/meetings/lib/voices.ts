@@ -83,7 +83,7 @@ import {
     SAMPLE_LOST_NOTE,
 } from "./voice-confirms";
 import { learntVoices } from "./voice-quality";
-import { voiceReadiness } from "./voice-readiness";
+import { VOICE_PASS_HISTORY, voiceReadiness } from "./voice-readiness";
 import type { VoicePrintChange } from "./voice-samples";
 
 const { log } = logger.scoped("meetings-voices");
@@ -749,15 +749,22 @@ function sampleReach(options: VoicesAccess & VoiceScopes, view: VoiceLibrarySnap
     };
 }
 
+/** When a run of this meeting compared its voices last. Undefined: no run said so, and nothing is known. */
+function comparedVoicesAt({ history }: MeetingRecord): string | undefined {
+    return history.findLast((row) => row.change === VOICE_PASS_HISTORY)?.at;
+}
+
 /** The names that rest on the samples that a correction changes. A sample that somebody gains supported none of them. */
 function impact(records: Iterable<MeetingRecord>, receipt: Correction, reach: SampleReach): Affected[] {
     const lost = lostSamples(receipt);
     const gone = new Set(lost.map(({ sample }) => sample.id));
     // A guess that was checked against a removed sample opens, also when the sample could not teach any more. The
-    // engine's last look at the usable samples says which ones a guess could have counted.
-    const looked = new Set(new VoiceRounds().read().usable?.map(({ id }) => id));
-    const usable = (sample: VoiceSample) =>
-        (gone.has(sample.id) && looked.has(sample.id)) || reach.guesses.usable(sample);
+    // engine's looks at the usable samples say which ones a guess could have counted.
+    const rounds = new VoiceRounds();
+    const looks = rounds.read();
+    const usable = (sample: VoiceSample, record: MeetingRecord) =>
+        (gone.has(sample.id) && rounds.supported(sample.id, comparedVoicesAt(record), looks)) ||
+        reach.guesses.usable(sample, record);
     return namesOnSamples(
         records,
         { changed: receipt.before, lost },
@@ -1088,10 +1095,13 @@ async function openNames(options: {
 }): Promise<string[]> {
     const { store, entry, lost, view, late } = options;
     const rounds = new VoiceRounds();
+    const looks = rounds.read();
     const counted = new Map(lost.map((sample) => [sample.id, late || rounds.counted(sample)]));
     const { guesses, ...rest } = sampleReach({ store, ...(await voiceScopes(options)) }, view);
     // The library does not hold these samples any more, so nothing can check them again.
-    const reach = { ...rest, guesses: { ...guesses, usable: ({ id }: VoiceSample) => counted.get(id) !== false } };
+    const usable = ({ id }: VoiceSample, record: MeetingRecord) =>
+        counted.get(id) !== false || rounds.supported(id, comparedVoicesAt(record), looks);
+    const reach = { ...rest, guesses: { ...guesses, usable } };
     const find = (records: MeetingRecord[]) =>
         namesOnSamples(records, { changed: lost, lost: lost.map((sample) => ({ sample })) }, reach);
     const affected = find(store.list().filter((record) => record.id !== entry.meeting));

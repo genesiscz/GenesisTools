@@ -23,6 +23,7 @@ import type { JournalEntry } from "./decision-actions";
 import { DecisionJournal } from "./decision-journal";
 import { GUESS_LOST_NOTE } from "./lost-guesses";
 import { SAMPLE_LOST_NOTE } from "./voice-confirms";
+import { VOICE_PASS_HISTORY } from "./voice-readiness";
 import { editVoice, followSamples, payOwedFollows, recheckVoiceConfirms } from "./voices";
 
 let original: string;
@@ -356,6 +357,21 @@ describe("the guesses that a correction reaches", () => {
         ]);
         expect(await opens(store, unusable)).toContainEqual([record.id, "i1"]);
         expect(await opens(store, later)).toEqual([]);
+
+        // It stopped counting before the next look. The guess is from before that, so it can still rest on the sample.
+        await new VoiceRounds().close({ since: at, last: at, meetings: {} }, []);
+        expect(await opens(store, unusable)).toContainEqual([record.id, "i1"]);
+        // A run that compared the voices after that made the guess without it, and the other meeting had none.
+        await store.update(record.id, { command: "suggest", change: VOICE_PASS_HISTORY }, () => {});
+        const open = await opens(store, unusable);
+        expect(open).not.toContainEqual([record.id, "i1"]);
+        expect(open).toContainEqual([own.id, "i1"]);
+        // It counts again, and then it does for every guess.
+        await new VoiceRounds().close({ since: at, last: at, meetings: {} }, [
+            { id: unusable, owner: { name: alice } },
+        ]);
+        expect(new VoiceRounds().read().stopped).toBeUndefined();
+        expect(await opens(store, unusable)).toContainEqual([record.id, "i1"]);
     });
 
     test("a move takes nothing from the person who gains the sample", async () => {
