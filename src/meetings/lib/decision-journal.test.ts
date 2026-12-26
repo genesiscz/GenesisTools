@@ -10019,6 +10019,11 @@ describe("one question for a voice of several meetings", () => {
                 [`${thu}/i2`, 1, [thu]],
             ]);
             expect(questionQueueSchema.parse(queue)).toEqual(queue);
+            // Two meetings of one title differ by their day.
+            expect(queue.questions[0]!.meetings.map((at) => at.start)).toEqual(
+                [tue, mon, wed].map((id) => store.read(id)!.start)
+            );
+            expect(queue.questions[0]!.start).toBe(store.read(tue)!.start);
             // The same queue after the look that lets one meeting ask for all.
             await settle();
             const settled = await questionQueue({ store });
@@ -10034,9 +10039,10 @@ describe("one question for a voice of several meetings", () => {
             // The question is asked in a meeting without a project, and its answer reaches one of Harbour.
             expect(queue.questions.map(({ meeting }) => meeting)).toEqual([ids[1]!]);
             expect(queue.total.questions).toBe(2);
-            await expect(questionQueue({ store, project: "Quay" })).rejects.toThrow(
-                'No meeting has the project "Quay". Projects with meetings: Harbour.'
-            );
+            await expect(questionQueue({ store, project: "Quay" })).rejects.toMatchObject({
+                code: "no-project-meetings",
+                message: 'No meeting has the project "Quay". Projects with meetings: Harbour.',
+            });
         });
 
         /** A decider that says what the script says, and keeps what it was asked and told. */

@@ -2,14 +2,13 @@ import { suggestCommand } from "@genesiscz/utils/cli";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
-import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { createBoxTable } from "@genesiscz/utils/table";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import type { Command } from "commander";
 import { QUEUE_LIMIT, type QuestionQueue, queueLimit } from "../lib/queue/schema";
-import { questionQueue } from "../lib/queue/source";
+import { readQuestionQueue } from "../lib/queue/source";
 import { fail, TOOL } from "../lib/shared";
 
 interface QueueOptions {
@@ -56,12 +55,9 @@ async function showQueue(opts: QueueOptions): Promise<void> {
     }
 
     try {
-        const limit = queueLimit(opts.limit) ?? QUEUE_LIMIT;
-        const { suggest } = (await new MeetingsConfigStore().read()).global;
-        const queue = await questionQueue({
+        const queue = await readQuestionQueue({
             store: new MeetingStore(),
-            applyAbove: suggest.applyAbove,
-            limit,
+            limit: queueLimit(opts.limit),
             ...(opts.project ? { project: opts.project } : {}),
         });
 

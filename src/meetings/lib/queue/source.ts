@@ -1,3 +1,5 @@
+import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { MeetingsStateError } from "@genesiscz/utils/meetings/conflict";
 import type { MeetingItem, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { engineSuggestion } from "../answer-checks";
 import {
@@ -11,7 +13,7 @@ import {
 import { askerOf } from "../shared-voices/plan";
 import type { MeetingVoice } from "../shared-voices/read";
 import { isCopy, openVoices, sharedGroups } from "../shared-voices/settle";
-import { QUEUE_SCHEMA, type QuestionQueue, type QueueQuestion } from "./schema";
+import { QUEUE_LIMIT, QUEUE_SCHEMA, type QuestionQueue, type QueueQuestion } from "./schema";
 
 const keyOf = (meeting: string, question: string) => `${meeting}/${question}`;
 
@@ -58,7 +60,8 @@ export async function questionQueue(options: {
     const projects = new Set([...records.values()].flatMap((record) => record.project ?? []));
 
     if (project !== undefined && !projects.has(project)) {
-        throw new Error(
+        throw new MeetingsStateError(
+            "no-project-meetings",
             `No meeting has the project "${project}". Projects with meetings: ${[...projects].sort().join(", ") || "none"}.`
         );
     }
@@ -87,6 +90,7 @@ export async function questionQueue(options: {
     const place = (record: MeetingRecord, lines: readonly string[]): QueueQuestion["meetings"][number] => ({
         meeting: record.id,
         title: record.title || record.id,
+        start: record.start,
         ...(record.project ? { project: record.project } : {}),
         items: lines.length,
     });
@@ -136,6 +140,7 @@ export async function questionQueue(options: {
                 key: keyOf(record.id, item.id),
                 meeting: record.id,
                 title: record.title || record.id,
+                start: record.start,
                 ...(record.project ? { project: record.project } : {}),
                 question: item.id,
                 label: questionLabel(record, item.id),
@@ -150,4 +155,16 @@ export async function questionQueue(options: {
             };
         }),
     };
+}
+
+/** The queue as the command, the service and the REPL read it: the apply line of the config, and a page by default. */
+export async function readQuestionQueue(options: {
+    store: MeetingStore;
+    project?: string;
+    limit?: number;
+    config?: MeetingsConfig;
+}): Promise<QuestionQueue> {
+    const { config, limit = QUEUE_LIMIT, ...rest } = options;
+    const { suggest } = (config ?? (await new MeetingsConfigStore().read())).global;
+    return questionQueue({ ...rest, limit, applyAbove: suggest.applyAbove });
 }
