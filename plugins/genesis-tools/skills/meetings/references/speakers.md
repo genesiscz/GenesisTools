@@ -184,11 +184,26 @@ markers lean to Pavel (-2 for Petr). For Petr, `net = 5 + 3 - 2 = 6` over weight
 
 `tools meetings transcript --with-suggested` shows a stored range's name plainly at 70 % or more by default
 (`global.suggest.applyAbove`) and a lower named guess as `[<name>: NN %]`. A range you state (`items add`) wins its line
-over a rule's range at any confidence, but under 70 % the line still shows your guess with your confidence, so give an
-honest one rather than raising it to get the name shown: only the user's answer or a confirmation makes a name plain at
+over a rule's range, with one exception: the name of a whole voice takes the line when the voice is sure (80 % or more)
+or surer than you were, unless you could read that name and stated another one after it. Under 70 % the line still
+shows your guess with your confidence, so give an honest one rather than raising it to get the name shown: only the user's answer or a confirmation makes a name plain at
 any confidence. A guess for the person the line's own label (a platform name, or a rename) already gives stays plain,
 because it agrees with the label; a label item that says the label tracks no one person, or an open question on the
 line, keeps the guess. Under 60 % (`listenBelow`) a range that matters is a question candidate (below).
+
+What your confidence is worth, measured 2026-12-26 on 182 readings of agents about lines that people judged by ear:
+
+| Stated confidence | Right |
+|---|---|
+| 90 % or more | 11 of 12 |
+| 80 % to 89 % | 18 of 22 |
+| 70 % to 79 % | 31 of 36 |
+| 60 % to 69 % | 30 of 43 |
+| Under 60 % | 30 of 69 |
+
+So a name under 60 % is wrong more often than right. Do not state it: store a question, or the `label` finding with
+`meaningless`. Where a sure voice and an agent named different people, the voice was right on 35 of 38 lines. Name
+somebody else than a sure voice only when the words prove it, and write those words in the reason.
 
 A finding from other evidence that agrees with your range counts with it (`speakerLabels.fusion.mode`, `independent`
 by default). After a speakers pass, a one-line range you stated for the person that the seat or a voice match with a

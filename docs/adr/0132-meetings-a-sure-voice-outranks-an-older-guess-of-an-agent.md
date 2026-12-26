@@ -45,3 +45,22 @@ of one comparison with one sample were refused, and that refusal then blocked th
 - **A third strength between the two in `RangeStrength`.** Every reader would have to know which voice is sure, and two
   open names would stay on one line. A confirm of everything above a threshold would then confirm both.
 - **Drop the open ranges of all earlier agents.** Where no voice is sure they are right more often than wrong.
+
+## What an agent reads before it judges, and what its confidence is worth (added 2026-12-26 06:23)
+
+The line table that a polishing agent reads (`pack`) showed only the comparison of each line with the saved samples. In
+three long meetings 42 % of the lines had a bare `?` there, and the name of the whole voice stayed hidden. So the agent
+guessed from the words and stated a second name beside a better one.
+
+- A line whose own sound names nobody now shows `~` and the name of its whole voice from the last speakers pass. On the
+  lines that people judged by ear, this name was right on 29 of 36 such lines. The line's own name stays first: no
+  judged line had the two in disagreement.
+- Any other `?` carries a code for its reason, and the legend line gives the words of each code.
+- 182 readings of agents about judged lines show that a stated confidence orders the names from 60 % up (70 % to 92 %
+  right). Under 60 % the agent was right on 30 of 69. The skill now says to store a question there, not a name.
+
+An earlier benchmark had found 2 of 28 right at 70 % to 80 %. It counted record truth, where one answer named many
+lines that nobody heard. By ear the same band is right on 31 of 36.
+
+Rejected: refuse a stated name under 60 %. A person who reviews the meeting can still use the guess, and it shows its
+percentage.
