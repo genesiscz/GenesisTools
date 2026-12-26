@@ -36,6 +36,7 @@ import {
     FrameRecorder,
 } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { createCanvas } from "@napi-rs/canvas";
 import { printClocks } from "../commands/audio";
 import { CallTimeline } from "./call-timeline";
 import { captionSegments } from "./editor-project";
@@ -53,7 +54,8 @@ import { screenCaptureCoverage } from "./screen";
 import { meetingScreen, type OcrRow, readScreenRecord } from "./screen-boxes";
 import { termScreenConflict } from "./screen-leads";
 import { writeScreenNote } from "./screen-note";
-import { alignScreenContext } from "./screen-timeline";
+import { alignScreenContext, screenTimeline } from "./screen-timeline";
+import { readScreen } from "./service/reads-handlers";
 import { showText } from "./show-text";
 import * as soundModule from "./sound";
 import {
@@ -1845,6 +1847,22 @@ describe("every time of our recorder after a hole that the source closed", () =>
         ];
         expect(coverage.recordingSpans).toEqual(split);
         expect(coverage.displaySpans).toEqual(split.map((part) => ({ displayId: 1, ...part })));
+
+        // The Screen tab and a Moment keep the picture at its place and say that no second is its time.
+        mkdirSync(join(folder, "frames"), { recursive: true });
+        for (const { file } of rows) {
+            writeFileSync(join(folder, file), createCanvas(20, 10).toBuffer("image/png"));
+        }
+
+        const timeline = await screenTimeline({ store, record });
+        const places: Array<{ file: string; meetingSec: number; inPause: true | undefined }> = [
+            { file: "frames/agenda.jpg", meetingSec: 237, inPause: undefined },
+            { file: "frames/lobby.jpg", meetingSec: 242, inPause: true },
+            { file: "frames/budget.jpg", meetingSec: 242, inPause: undefined },
+        ];
+        expect(timeline.frames.map(({ file, meetingSec, inPause }) => ({ file, meetingSec, inPause }))).toEqual(places);
+        const screen = await readScreen({ meeting: record.id }, new MeetingStore(store.storage));
+        expect(screen.frames.map(({ file, meetingSec, inPause }) => ({ file, meetingSec, inPause }))).toEqual(places);
 
         const context = alignScreenContext({
             read: readScreenRecord({ store, record, zeroMs: start, savedOnly: true }),

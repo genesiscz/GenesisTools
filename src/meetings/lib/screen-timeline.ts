@@ -15,6 +15,7 @@ import {
     type ScreenTextRegion,
     screenTextRegions,
 } from "./screen-boxes";
+import type { LineClock } from "./sound-clock";
 
 const { log } = logger.scoped("meetings-screen-timeline");
 
@@ -235,8 +236,10 @@ export interface TimelineFrame {
     /** Its absolute path. */
     path: string;
     at: string;
-    /** Seconds on the transcript clock. */
+    /** Seconds on the transcript clock; with `inPause`, only the place of the frame between the others. */
     meetingSec: number;
+    /** Taken while the source had stopped: no second of the transcript is its time, `meetingSec` is where the lines go on. */
+    inPause?: true;
     displayId?: number;
     /** The focused display when this frame was captured; absent in older recordings. */
     focusedDisplayId?: number;
@@ -250,6 +253,15 @@ export interface TimelineFrame {
     lines?: OcrBox[];
     /** The OCR worker has not read this frame yet: it has no lines so far. */
     pending?: true;
+}
+
+/** Where a picture stands on the transcript clock, and whether it was taken while the source had stopped. */
+export function framePlace(clock: LineClock, at: string): Pick<TimelineFrame, "meetingSec" | "inPause"> {
+    const atMs = Date.parse(at);
+    return {
+        meetingSec: Math.round(clock.secAt(atMs) * 10) / 10,
+        ...(clock.holds(atMs) ? {} : { inPause: true }),
+    };
 }
 
 export interface DisplayFocusSpan {
@@ -380,7 +392,7 @@ export async function screenTimeline(options: {
             file: row.file,
             path,
             at: row.at,
-            meetingSec: Math.round(clock.secAt(Date.parse(row.at)) * 10) / 10,
+            ...framePlace(clock, row.at),
             ...(row.displayId !== undefined ? { displayId: row.displayId } : {}),
             ...(row.focusedDisplayId !== undefined ? { focusedDisplayId: row.focusedDisplayId } : {}),
             width: size.width,

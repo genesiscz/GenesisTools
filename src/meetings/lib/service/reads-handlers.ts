@@ -391,6 +391,7 @@ export async function readScreen(
             file: frame.file,
             path: frame.path,
             meetingSec: frame.meetingSec,
+            ...(frame.inPause ? { inPause: true as const } : {}),
             ...(frame.displayId === undefined ? {} : { displayId: frame.displayId }),
             ...(frame.focusedDisplayId === undefined ? {} : { focusedDisplayId: frame.focusedDisplayId }),
             width: frame.width,

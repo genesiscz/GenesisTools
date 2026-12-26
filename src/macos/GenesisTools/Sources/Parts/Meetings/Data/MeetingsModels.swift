@@ -492,9 +492,12 @@ struct TimelineFrame: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let height: Double
     let lineCount: Int
     var focusedDisplayId: Int? = nil
+    /// Taken while the source had stopped: no second of the transcript is its time, `meetingSec` only its place.
+    var inPause: Bool? = nil
     let changed: [OcrBox]
     let lines: [OcrBox]?
     var id: String { file }
+    var timeText: String { inPause == true ? "in a pause" : MeetingsFormat.clock(meetingSec) }
 }
 
 struct ScreenTimeline: Decodable, Equatable {

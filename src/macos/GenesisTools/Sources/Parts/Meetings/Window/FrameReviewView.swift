@@ -58,7 +58,7 @@ struct FrameReviewView: View {
     private var toolbar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Text(model.previewFrame.map { "\(model.hoveredMatch == nil ? "Frame" : "Preview") at \(MeetingsFormat.clock($0.meetingSec))" } ?? "Screen recording").font(.headline)
+                Text(model.previewFrame.map { "\(model.hoveredMatch == nil ? "Frame" : "Preview") \($0.inPause == true ? "" : "at ")\($0.timeText)" } ?? "Screen recording").font(.headline)
                 if let displays = model.timeline.value?.displays, displays.count > 1 {
                     Picker("Display", selection: Binding(get: { model.displayChoice }, set: { model.chooseDisplay($0) })) {
                         Text(model.automaticDisplayName.map { "Auto: \($0)" } ?? "Auto").tag(-2)

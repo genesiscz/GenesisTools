@@ -77,8 +77,10 @@ export interface MomentFrame {
     path: string;
     /** Wall time of the frame. */
     at: string;
-    /** Seconds on the transcript clock. */
+    /** Seconds on the transcript clock; with `inPause`, the second where the lines go on. */
     meetingSec: number;
+    /** Taken while the source had stopped: no second of the transcript is its time. */
+    inPause?: true;
     displayId?: number;
     /**
      * Where the Moment's words show on this frame (G-SCR-4): the OCR block's text and its box, normalized 0 to 1 with
@@ -901,6 +903,7 @@ export async function momentFrames(
     try {
         // Loaded here: listen asks for Moments without a screen and should not load the OCR readers.
         const { meetingScreen } = await import("./screen-boxes");
+        const { framePlace } = await import("./screen-timeline");
         const { foldText } = await import("@genesiscz/utils/macos/ocr-boxes");
         const wanted = words.map(foldText).filter(Boolean);
         // The words' blocks come from the rows this lookup reads anyway: a second read of ocr.jsonl grew with the recording.
@@ -920,7 +923,7 @@ export async function momentFrames(
                           file: frame.file,
                           path: join(folder, frame.file),
                           at: frame.at,
-                          meetingSec: Math.round(clock.secAt(Date.parse(frame.at)) * 10) / 10,
+                          ...framePlace(clock, frame.at),
                           ...(frame.displayId === undefined ? {} : { displayId: frame.displayId }),
                       },
                   ]

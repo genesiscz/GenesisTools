@@ -109,6 +109,7 @@ export const momentFrameSchema = z.object({
     path: z.string(),
     at: z.string(),
     meetingSec: z.number(),
+    inPause: z.literal(true).optional(),
     displayId: z.number().optional(),
     hit: z
         .object({
