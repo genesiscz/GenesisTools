@@ -14,7 +14,7 @@ import {
 } from "@genesiscz/utils/transcribe/render";
 import { type Command, Option } from "commander";
 import pc from "picocolors";
-import { ImportConflictError, importExport, listImportedMeetings } from "../lib/imported";
+import { ImportConflictError, importExport, listImportedMeetings, removeImport } from "../lib/imported";
 import { listLocalMeetings, localAvailable, rowLimit } from "../lib/local";
 import { listMcpMeetings, listMcpSeries } from "../lib/mcp";
 import { sourcedCalendar } from "../lib/meeting-source";
@@ -423,6 +423,21 @@ async function importMeeting(folder: string, opts: { force?: boolean; json?: boo
     }
 }
 
+async function forgetImport(id: string, opts: { json?: boolean }): Promise<void> {
+    try {
+        const removed = await removeImport(id);
+
+        if (opts.json) {
+            out.result(SafeJSON.stringify(removed, null, 2));
+            return;
+        }
+
+        ui.ok(`removed from the import store: ${removed.title} (${removed.meetingId})`);
+        ui.dim(`A meeting that ${toolCommand("meetings")} made from it keeps its own copy of what it read.`);
+    } catch (err) {
+        fail(errorText(err));
+    }
+}
 async function series(ref: string, opts: Record<string, unknown>): Promise<void> {
     const format = await pickEnumFlag({
         tool: TOOL,
@@ -543,6 +558,13 @@ export function registerMeetingsCommand(program: Command): void {
         .option("--force", "replace an earlier import of the same meeting that differs")
         .option("--json", "print the result as JSON")
         .action(importMeeting);
+
+    meetings
+        .command("import-remove")
+        .argument("<meeting>", "the id of an imported meeting")
+        .description("Move one import into the trash; the app's own recordings are never touched")
+        .option("--json", "print the result as JSON")
+        .action(forgetImport);
 
     meetings
         .command("series")

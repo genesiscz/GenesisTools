@@ -26,7 +26,14 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { Command } from "commander";
 import { registerMeetingsCommand } from "../commands/meetings";
 import { parseObservations, parseRoster, participantName, readEvidence } from "./evidence";
-import { ImportConflictError, importExport, importedMeetingFolder, readImportedExport } from "./imported";
+import {
+    ImportConflictError,
+    importExport,
+    importedMeetingFolder,
+    listImportedMeetings,
+    readImportedExport,
+    removeImport,
+} from "./imported";
 import { completeTranscript, finalTranscript, parseLive } from "./live";
 import * as local from "./local";
 import * as mcp from "./mcp";
@@ -1416,6 +1423,17 @@ describe("an export imported from another Mac", () => {
         expect(left.filter((name) => /\.(replaced|staging)-/.test(name))).toEqual([]);
     });
 
+    test("a removed import leaves the store, and the same export can be imported again", async () => {
+        await importExport({ folder: exportFolder(), force: true });
+        const folder = importedMeetingFolder(meetingId)!;
+
+        expect(await removeImport(meetingId)).toMatchObject({ meetingId, title: "Fixture sync", folder });
+        expect(existsSync(folder)).toBe(false);
+        expect(listImportedMeetings({}).map((meeting) => meeting.id)).not.toContain(meetingId);
+        await expect(removeImport(meetingId)).rejects.toThrow("is not an imported export");
+        await expect(removeImport("../elsewhere")).rejects.toThrow("is not an imported export");
+        expect((await importExport({ folder: exportFolder() })).status).toBe("imported");
+    });
     test("a replacement cut off between its renames gets the previous import back", async () => {
         await importExport({ folder: exportFolder(), force: true });
         const target = importedMeetingFolder(meetingId)!;
