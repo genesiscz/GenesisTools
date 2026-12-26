@@ -459,7 +459,7 @@ describe("meetings config", () => {
 
     test("each new key refuses a value outside its bound", () => {
         const refused = [
-            { suggest: { words: { minOccurrences: 1 } } },
+            { suggest: { words: { minOccurrences: 0 } } },
             { suggest: { words: { minOccurrences: 51 } } },
             { suggest: { words: { minOccurrences: 2.5 } } },
             { speakerLabels: { seat: { enabled: "yes" } } },

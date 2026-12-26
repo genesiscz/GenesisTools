@@ -31,8 +31,10 @@ import {
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { contextEntryText } from "./context-file";
 import { CORRECTION_REPEATS, type TaughtSpelling } from "./dictionary-suggest";
+import { automated } from "./engine/evidence/automated";
+import { ASKED_AFRESH } from "./engine/review/ClosedQuestions";
 import type { NewItem } from "./new-item";
-import { DEFAULT_WORD_MIN_OCCURRENCES, heardTimes } from "./questions";
+import { DEFAULT_WORD_MIN_OCCURRENCES, heardTimes, isCodeName } from "./questions";
 
 const { log } = logger.scoped("meetings-suggest");
 
@@ -157,6 +159,16 @@ function strongMeetingCandidate(heard: string, evidence: unknown, threshold: num
                     score.confidence >= threshold
             )
     );
+}
+
+/**
+ * An unknown word that nobody can act on: heard once, no proposal, and no code name. No question asks about it
+ * (`draftQuestion`, `wordQuestions`), and a person who meets it in a list has nothing to confirm. `evidence --raw` still
+ * lists every unknown word with its weak candidates, for the agent that reads the transcript. With
+ * `global.suggest.words.minOccurrences` at 1 such a word is asked, so it keeps its item.
+ */
+function lonelyWord(heard: string, occurrences: number, minOccurrences = DEFAULT_WORD_MIN_OCCURRENCES): boolean {
+    return occurrences < Math.min(2, minOccurrences) && !isCodeName(heard);
 }
 
 /** The words the dictionary settles: kept, fixed as one word, or a term's spoken form; lower case. */
@@ -409,6 +421,8 @@ function documentEvidence(options: TermSources, docs: ReturnType<typeof contextD
 }
 
 const spokenOnPurposeRetirement = (heard: string) => `"${heard}" is said on purpose (a word family or an English root)`;
+/** `evidence.retired` of a term item of an earlier run that this run, with its rules and dictionaries, does not make. */
+const staleTermRetirement = "a later run does not propose this term";
 const settledQuestionRetirement = "every item it decides is settled";
 
 /** Reopen only automatic spoken-on-purpose retirements whose saved evidence reaches the current cutoff. */
@@ -511,6 +525,89 @@ export function settledTermItems(options: {
     return settled;
 }
 
+/** The rules that read the transcript's words alone: a run with the word check on makes their items afresh. */
+const WORD_RULES: ReadonlySet<string> = new Set([
+    MeetingRule.PhoneticTerm,
+    MeetingRule.DictionaryFuzzy,
+    MeetingRule.UnknownWord,
+    MeetingRule.FixedBefore,
+    MeetingRule.SummaryName,
+]);
+
+/**
+ * Brings the open term items of earlier runs in line with what this run proposes, as a run does for its own questions
+ * (ADR 0131, 0134). An item this run does not make closes, with the open questions that decide only such items. An
+ * unknown word that has a proposal now takes it and keeps its id. An item that a run closed this way opens again when
+ * this run makes it. An item that a person or an agent wrote or decided stays as it is.
+ */
+export function refreshTermItems(options: {
+    items: MeetingItem[];
+    proposed: readonly NewItem[];
+    /** Whether the source's own dictionary could be read: without it, its proposals say nothing about older ones. */
+    sourceWords: boolean;
+    now: string;
+}): void {
+    const { items, proposed, now } = options;
+    const keyOf = (item: { heard: string; proposed?: string }) => `${item.heard.toLowerCase()}\n${item.proposed ?? ""}`;
+    const terms = proposed.flatMap((item) => (item.kind === "term" ? [item] : []));
+    const made = new Set(terms.map(keyOf));
+    const unknown = new Map(
+        terms.flatMap((item) =>
+            item.rules.includes(MeetingRule.UnknownWord) ? [[item.heard.toLowerCase(), item] as const] : []
+        )
+    );
+    const changed = new Set<string>();
+
+    for (const item of items) {
+        if (item.kind !== "term" || item.decision || !item.rules.every((rule) => WORD_RULES.has(rule))) {
+            continue;
+        }
+
+        const fresh = item.rules.includes(MeetingRule.UnknownWord) ? unknown.get(item.heard.toLowerCase()) : undefined;
+        const closed = item.status === "rejected" && item.evidence?.retired === staleTermRetirement;
+
+        if (closed && (fresh || made.has(keyOf(item)))) {
+            item.status = "suggested";
+            delete item.decidedAt;
+            delete item.evidence?.retired;
+        }
+
+        if (item.status !== "suggested") {
+            continue;
+        }
+
+        if (fresh && fresh.proposed !== item.proposed) {
+            if (fresh.proposed) {
+                item.proposed = fresh.proposed;
+            } else {
+                delete item.proposed;
+            }
+
+            item.confidence = fresh.confidence;
+            item.evidence = fresh.evidence;
+            changed.add(item.id);
+        } else if (!fresh && !made.has(keyOf(item)) && (options.sourceWords || item.evidence?.source !== "source")) {
+            item.status = "rejected";
+            item.decidedAt = now;
+            item.evidence = { ...item.evidence, retired: staleTermRetirement };
+            changed.add(item.id);
+        }
+    }
+
+    for (const item of items) {
+        if (
+            item.kind === "question" &&
+            item.status === "suggested" &&
+            automated(item) &&
+            item.decides.length > 0 &&
+            item.decides.every((id) => changed.has(id))
+        ) {
+            item.status = "rejected";
+            item.evidence = { ...item.evidence, retired: ASKED_AFRESH };
+        }
+    }
+}
+
 export interface TermThresholds {
     phonetic: number;
     unknownCandidate: number;
@@ -541,7 +638,10 @@ function taughtItems(options: TermSources & { wordCheck?: WordCheck }, keep: Set
     const known = knownWord(wordCheck);
     const decided = new Set(
         record.items.flatMap((item) =>
-            item.kind === "term" && item.status !== "suggested" ? [item.heard.toLowerCase()] : []
+            // An item that a run itself put away is no answer (`refreshTermItems`).
+            item.kind === "term" && item.status !== "suggested" && item.evidence?.retired !== staleTermRetirement
+                ? [item.heard.toLowerCase()]
+                : []
         )
     );
     const vocabulary = new Set(
@@ -755,29 +855,36 @@ export function termItems(
             ];
         }),
         // Weak phonetic matches remain evidence; an observed one-edit match can be proposed.
-        ...unknown.map((word): NewItem => {
+        ...unknown.flatMap((word): NewItem[] => {
             const proposed = word.candidates.find((candidate) => candidate.confidence / 100 >= unknownCandidate);
-            return {
-                kind: "term",
-                status: "suggested",
-                heard: word.heard,
-                ...(proposed ? { proposed: proposed.term } : {}),
-                ...(word.examples[0]?.atSec !== undefined ? { atSec: word.examples[0].atSec } : {}),
-                confidence: proposed ? proposed.confidence / 100 : UNKNOWN_WORD_CONFIDENCE,
-                rules: [MeetingRule.UnknownWord],
-                evidence: {
-                    occurrences: word.occurrences,
-                    examples: word.examples,
-                    verdict: word.verdict,
-                    wordCheck: wordCheck?.provider,
-                    candidateSources: word.candidates.map((candidate) => ({
-                        term: candidate.term,
-                        source: candidate.source,
-                    })),
-                    candidates: word.candidates.map((candidate) => `${candidate.term} ${candidate.confidence} %`),
-                    candidateScores: candidateScoresOf(word.candidates),
+
+            if (!proposed && lonelyWord(word.heard, word.occurrences, minOccurrences)) {
+                return [];
+            }
+
+            return [
+                {
+                    kind: "term",
+                    status: "suggested",
+                    heard: word.heard,
+                    ...(proposed ? { proposed: proposed.term } : {}),
+                    ...(word.examples[0]?.atSec !== undefined ? { atSec: word.examples[0].atSec } : {}),
+                    confidence: proposed ? proposed.confidence / 100 : UNKNOWN_WORD_CONFIDENCE,
+                    rules: [MeetingRule.UnknownWord],
+                    evidence: {
+                        occurrences: word.occurrences,
+                        examples: word.examples,
+                        verdict: word.verdict,
+                        wordCheck: wordCheck?.provider,
+                        candidateSources: word.candidates.map((candidate) => ({
+                            term: candidate.term,
+                            source: candidate.source,
+                        })),
+                        candidates: word.candidates.map((candidate) => `${candidate.term} ${candidate.confidence} %`),
+                        candidateScores: candidateScoresOf(word.candidates),
+                    },
                 },
-            };
+            ];
         }),
     ];
 }

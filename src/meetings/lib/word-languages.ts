@@ -152,6 +152,14 @@ export function clearLanguage(text: string): string | undefined {
 const SPEAKER_MIN_LINES = 3;
 
 /**
+ * Every language some line of a meeting is clearly in, whoever said it. One such line is enough: it shows that somebody
+ * there speaks the language, also when the label of the line is wrong or the person said little.
+ */
+export function meetingLanguages(lines: Array<{ text: string }>): string[] {
+    return [...new Set(lines.flatMap((line) => clearLanguage(line.text) ?? []))];
+}
+
+/**
  * The languages of each line, its main one first: the line's own when the text is clear, else its speaker's most
  * common one, else `DEFAULT_WORD_LANGUAGE`; then every other language its speaker speaks, since a line that mixes
  * Slovak words into Czech ones rarely leads clearly.

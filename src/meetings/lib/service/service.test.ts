@@ -572,7 +572,7 @@ test("threshold CLI lists sources, previews without saving and commits multiple 
         expect(String(result.mock.lastCall?.[0])).toContain("project Atlas dictionary.fuzzy.suggest");
         await run(["--set", "fuzzy.suggest=0.7", "--preview"]);
         expect(readFileSync(config.path)).toEqual(bytes);
-        await expect(run(["--set", "term.applyAbove=0.8", "words.minOccurrences=1"])).rejects.toThrow(
+        await expect(run(["--set", "term.applyAbove=0.8", "words.minOccurrences=0"])).rejects.toThrow(
             "words.minOccurrences"
         );
         expect(readFileSync(config.path)).toEqual(bytes);

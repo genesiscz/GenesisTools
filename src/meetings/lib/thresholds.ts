@@ -84,8 +84,9 @@ const catalog = [
         name: "words.minOccurrences",
         path: "suggest.words.minOccurrences",
         title: "Word repetitions",
-        meaning: "Ask about an unfamiliar word after this many occurrences.",
-        min: 2,
+        meaning:
+            "Ask about an unfamiliar word after this many occurrences. At 1, a word heard once is listed and asked too.",
+        min: 1,
         max: 50,
         step: 1,
     }),

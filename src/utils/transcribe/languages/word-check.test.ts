@@ -184,6 +184,61 @@ describe("word check", () => {
         words.dispose();
     });
 
+    test("a borrowed verb, a colloquial case and a spoken ending pass, and their misheard neighbours stay unknown", () => {
+        const words = createWordCheck({
+            provider: "test",
+            language: "cs",
+            rules: CZECH,
+            engine: engine([
+                "schéma",
+                "migrovat",
+                "mapovat",
+                "klikat",
+                "víkendový",
+                "servisní",
+                "ohýbal",
+                "neohýbal",
+                "neřeší",
+                "složitěji",
+                "sekcemi",
+                "zub",
+                "stále",
+            ]),
+            loanEngine: engine(["merge", "push", "steer", "bump", "review", "revert", "tool", "web"]),
+            counts: new Map(),
+            loanWords: new Set(DEV_WORDS.map((word) => word.toLowerCase())),
+        });
+        const classes = (list: string) =>
+            Object.fromEntries(list.split(" ").map((word) => [word, words.verdict(word).class]));
+
+        expect(
+            new Set(
+                Object.values(
+                    classes(
+                        "nepushujte zamergeováno nereviewnutý revertovalo steeruj bumplo toolík webař TypeScriptu Figmu"
+                    )
+                )
+            )
+        ).toEqual(new Set(["loan"]));
+        expect(
+            new Set(
+                Object.values(
+                    classes("schému schémy migrátor promapovává mapovacích klikatelný víkendovka meziservisní")
+                )
+            )
+        ).toEqual(new Set(["derived"]));
+        expect(new Set(Object.values(classes("nevohejbal neřešej složitějc sekcema")))).toEqual(new Set(["spoken"]));
+        // A noun ending vouches only for an English stem, and "ne" only for an English verb.
+        const wrong = "zubář ustálelo newebový čidech";
+        expect(new Set(Object.values(classes(wrong)))).toEqual(new Set(["unknown"]));
+        expect(
+            findUnknownWords({ entries: [entry(wrong)], vocab: [], wordCheck: words })
+                .map((word) => word.heard)
+                .sort()
+        ).toEqual(["newebový", "ustálelo", "zubář", "čidech"].sort());
+        words.dispose();
+    });
+
     test("a name written as one word passes when its parts are known and it is no plain pair of words", () => {
         const words = createWordCheck({
             provider: "test",

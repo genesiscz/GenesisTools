@@ -1104,8 +1104,11 @@ const storedConfigSchema = z
                         /** Unknown words heard again and again become one word question each. */
                         words: z
                             .object({
-                                /** A word is asked about once it is heard at least this many times in one meeting. */
-                                minOccurrences: z.number().int().min(2).max(50).default(2),
+                                /**
+                                 * A word is asked about once it is heard at least this many times in one meeting. At 1,
+                                 * a word heard once gets an item and a question too.
+                                 */
+                                minOccurrences: z.number().int().min(1).max(50).default(2),
                             })
                             .prefault({}),
                     })

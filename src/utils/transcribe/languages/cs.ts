@@ -43,19 +43,26 @@ export function stemOf(word: string): string {
     return ending ? plain.slice(0, -ending.length) : plain;
 }
 
-/** Spoken Czech endings and the written endings they stand for ("jakej" for "jaký", "navrhnem" for "navrhneme"). */
+/**
+ * Spoken Czech endings and the written endings they stand for ("jakej" for "jaký", "navrhnem" for "navrhneme", "neřešej"
+ * for "neřeší", "složitějc" for "složitěji", "sekcema" for "sekcemi", "klientoj" for "klientovi").
+ */
 const SPOKEN_ENDINGS: Array<[RegExp, string[]]> = [
     [/ejch$/u, ["ých"]],
     [/ejma$/u, ["ými"]],
     [/ejm$/u, ["ým"]],
     [/ýho$/u, ["ého"]],
     [/ýmu$/u, ["ému"]],
-    [/ej$/u, ["ý", "é"]],
+    [/ej$/u, ["ý", "é", "í"]],
+    [/ějc$/u, ["ěji"]],
+    [/ejc$/u, ["eji"]],
+    [/oj$/u, ["ovi"]],
     [/ý$/u, ["é"]],
     [/ěj$/u, ["í"]],
     [/aj$/u, ["ají"]],
     [/em$/u, ["eme"]],
     [/ama$/u, ["ami", "y"]],
+    [/ema$/u, ["emi", "i"]],
 ];
 
 const SPOKEN_WORDS = new Map([
@@ -87,14 +94,13 @@ function writtenForms(word: string): string[] {
         }
     }
 
-    // A spoken "v" before an initial "o" ("vočůrat", "von").
-    if (/^vo\p{L}{3,}/u.test(lower)) {
-        forms.add(lower.slice(1));
-    }
+    // A spoken "v" before an initial "o" ("vočůrat", "von"), also after the negation ("nevohejbal").
+    const plain = lower.replace(/^(ne)?v(?=o\p{L}{3,})/u, "$1");
+    forms.add(plain);
 
     // A spoken "ej" for "ý" inside the word ("zamejšlel", "bejt"), one place at a time.
-    for (const match of lower.matchAll(/ej(?=\p{L})/gu)) {
-        forms.add(`${lower.slice(0, match.index)}ý${lower.slice(match.index + 2)}`);
+    for (const match of plain.matchAll(/ej(?=\p{L})/gu)) {
+        forms.add(`${plain.slice(0, match.index)}ý${plain.slice(match.index + 2)}`);
     }
 
     forms.delete(lower);
@@ -153,6 +159,7 @@ const LOAN_PREFIXES = [
     "neuro",
     "foto",
     "auto",
+    "mezi",
     "tele",
     "info",
     "bio",
@@ -244,6 +251,7 @@ const LOAN_ENDINGS = [
     "ech",
     "ama",
     "ami",
+    "ích",
     "ům",
     "em",
     "ou",
@@ -264,58 +272,143 @@ const LOAN_ENDINGS = [
     "o",
 ];
 const LOAN_MIN_STEM = 3;
+/** The case endings of a borrowed name in "-a" ("Figmu" and "Figmě" are "Figma"). */
+const FEMININE_ENDINGS = ["u", "y", "ě", "ou", "ách", "ama", "ami"];
 /**
  * The endings of a borrowed verb made with "-it" ("buildit", "hejtili", "zaflexit"). Czech has many "-it" verbs of its
  * own, so the English stem must be longer and never an acronym ("menil" is a misspelled "měnil", not "men").
  */
 const LOAN_VERB_ENDINGS = ["ili", "ila", "ilo", "il", "it"];
 const LOAN_VERB_MIN_STEM = 4;
+/**
+ * The other forms of a borrowed verb in "-ovat" and "-nout" ("revertovalo", "assignujte", "merge" in "zamergeováno",
+ * "freeznulo", "pushnuto"). Only a verb takes the Czech negation before an English stem ("nepushujte"), so these are the
+ * only endings that {@link loanStems} reads after "ne": a negated adjective is as often a misheard word.
+ */
+const LOAN_VERB_FORMS = [
+    ...[
+        "t",
+        "l",
+        "la",
+        "lo",
+        "li",
+        "ly",
+        "ní",
+        "ním",
+        "no",
+        "na",
+        "ny",
+        "ný",
+        "ná",
+        "né",
+        "nej",
+        "nýho",
+        "ných",
+    ].flatMap((end) => (end.startsWith("n") ? [`ová${end}`, `ova${end}`] : [`ova${end}`])),
+    ...["", "te", "me", "u", "i", "eš", "e", "eme", "em", "ete", "ou", "í"].map((end) => `uj${end}`),
+    ...["lo", "li", "la"],
+    ...["out", "ul", "ula", "ulo", "uli", "uly", "uto", "utý", "utá", "uté", "utej", "utou", "utých", "utelný"].map(
+        (end) => `n${end}`
+    ),
+    ...["u", "eš", "e", "eme", "em", "ete", "ou", "i", "ěte"].map((end) => `n${end}`),
+].sort((a, b) => b.length - a.length);
+/** The Czech negation, alone and with the verb prefix that follows it ("nepushujte", "nezamergoval"). */
+const NEGATED_PREFIXES = ["", "na", "za", "pře", "od", "vy", "do", "po", "pro", "u", "z", "s"].map((one) => `ne${one}`);
+
+/**
+ * The endings that make a new noun or a spoken adjective on an English stem ("endpointík", "webař", "widgetovejma"). Only
+ * an English stem vouches for them: on a Czech one the word is as often a misheard one ("zubář", "čusík").
+ */
+const LOAN_DERIVATIONS = [
+    "ovejch",
+    "ovejm",
+    "ovejma",
+    "ovýho",
+    "ovi",
+    "íčko",
+    "íčka",
+    "íčku",
+    "íkem",
+    "íky",
+    "íku",
+    "ík",
+    "áře",
+    "ářem",
+    "ářů",
+    "ář",
+    "aře",
+    "ařem",
+    "aři",
+    "ař",
+];
 
 /** "UI" in "UIčko", "ID" in "IDčkem": a stem in capitals stays short. */
 function isAcronym(stem: string): boolean {
     return /^\p{Lu}{2,}$/u.test(stem);
 }
 
-function loanStems(word: string): string[] {
-    const stems = new Set<string>();
+const ALL_PREFIXES = ["", ...LOAN_ONLY_PREFIXES, ...LOAN_PREFIXES];
+
+/** The stems left once one of `endings`, and maybe a Czech prefix, is gone. */
+function stemsWithout(word: string, endings: readonly string[]): string[] {
     const lower = word.toLowerCase();
 
-    // An English plural said as it is ("booleans").
-    if (/[^s]s$/u.test(lower) && word.length > 4) {
-        stems.add(word.slice(0, -1));
-    }
-
-    for (const prefix of ["", ...LOAN_ONLY_PREFIXES, ...LOAN_PREFIXES]) {
-        if (!lower.startsWith(prefix)) {
-            continue;
-        }
-
+    return ALL_PREFIXES.filter((prefix) => lower.startsWith(prefix)).flatMap((prefix) => {
         const rest = word.slice(prefix.length);
 
-        for (const ending of LOAN_ENDINGS) {
+        return endings.flatMap((ending) => {
             const stem = rest.slice(0, rest.length - ending.length);
 
-            if (rest.toLowerCase().endsWith(ending) && stem.length >= (isAcronym(stem) ? 2 : LOAN_MIN_STEM)) {
-                stems.add(stem);
-
-                // The English word often ends in a silent "e" the Czech form drops: "mergovat", "featuru".
-                if (!isAcronym(stem)) {
-                    stems.add(`${stem}e`);
-                }
+            if (!rest.toLowerCase().endsWith(ending) || stem.length < (isAcronym(stem) ? 2 : LOAN_MIN_STEM)) {
+                return [];
             }
-        }
 
-        for (const ending of LOAN_VERB_ENDINGS) {
-            const stem = rest.slice(0, rest.length - ending.length);
+            // The English word often ends in a silent "e" the Czech form drops: "mergovat", "featuru".
+            return isAcronym(stem) ? [stem] : [stem, `${stem}e`];
+        });
+    });
+}
 
-            if (rest.toLowerCase().endsWith(ending) && stem.length >= LOAN_VERB_MIN_STEM && !isAcronym(stem)) {
-                stems.add(stem);
-                stems.add(`${stem}e`);
-            }
-        }
-    }
+/** The stems a word may be a plain inflected form of, with its Czech case ending and prefix gone. */
+export function caseStems(word: string): string[] {
+    const lower = word.toLowerCase();
+    // An English plural said as it is ("booleans").
+    const plural = /[^s]s$/u.test(lower) && word.length > 4 ? [word.slice(0, -1)] : [];
+    const verbs = ALL_PREFIXES.filter((prefix) => lower.startsWith(prefix)).flatMap((prefix) =>
+        LOAN_VERB_ENDINGS.flatMap((ending) => {
+            const stem = word.slice(prefix.length, word.length - ending.length);
+            return lower.endsWith(ending) && stem.length >= LOAN_VERB_MIN_STEM && !isAcronym(stem)
+                ? [stem, `${stem}e`]
+                : [];
+        })
+    );
 
-    return [...stems];
+    return [...new Set([...plural, ...stemsWithout(word, LOAN_ENDINGS), ...verbs])];
+}
+
+function loanStems(word: string): string[] {
+    const lower = word.toLowerCase();
+    const feminine = FEMININE_ENDINGS.flatMap((ending) => {
+        const stem = word.slice(0, word.length - ending.length);
+        return lower.endsWith(ending) && stem.length >= MIN_STEM && !isAcronym(stem) ? [`${stem}a`] : [];
+    });
+    const verbs = [...ALL_PREFIXES, ...(lower.startsWith("ne") ? NEGATED_PREFIXES : [])].flatMap((prefix) =>
+        lower.startsWith(prefix) ? verbStems(word.slice(prefix.length)) : []
+    );
+
+    return [...new Set([...caseStems(word), ...stemsWithout(word, LOAN_DERIVATIONS), ...feminine, ...verbs])];
+}
+
+/** The English stems a borrowed verb form may stand on; none when the word has no such ending. */
+function verbStems(word: string): string[] {
+    const lower = word.toLowerCase();
+
+    return LOAN_VERB_FORMS.flatMap((ending) => {
+        const stem = word.slice(0, word.length - ending.length);
+        return lower.endsWith(ending) && stem.length >= LOAN_VERB_MIN_STEM - 1 && !isAcronym(stem)
+            ? [stem, `${stem}e`, stem.replace(/e$/u, "")]
+            : [];
+    });
 }
 
 /**
@@ -370,8 +463,11 @@ const ADJECTIVE_ENDINGS = "(?:ý|á|é|ou|ého|ému|ých|ým|ými|ýho|ýmu|ej|e
 /**
  * The endings that derive a Czech word from a base the dictionary may hold when it lacks the derived form, with the
  * base endings they stand for: the diminutives ("otazníčkem" on "otazník", "nástěnečku" on "nástěnka", "lavičce" on
- * "lavice", "videjka" on "video"), the passive participles ("kliknutý" on "kliknout", "projité" on "projít", "krytý" on "krýt") and a noun
- * of action ("personalizace" on "personalizovat"). A closed set of word-formation rules.
+ * "lavice", "videjka" on "video"), the passive participles ("kliknutý" on "kliknout", "projité" on "projít", "krytý" on
+ * "krýt"), a noun of action or of a doer ("personalizace" on "personalizovat", "migrátor" on "migrovat"), the adjectives
+ * on a verb ("klikatelný" on "klikat", "mapovací" on "mapovat"), a repeated action ("mapovávat" on "mapovat"), a short
+ * noun on its adjective ("víkendovka" on "víkendový"), and a neuter noun in "-ma" that people decline as a feminine one
+ * ("schému" on "schéma"). A closed set of word-formation rules.
  */
 const DERIVED_ENDINGS: Array<[RegExp, string[]]> = [
     [/íč(?:ek|k\p{L}{0,3}|c[eií])$/u, ["ík"]],
@@ -382,6 +478,12 @@ const DERIVED_ENDINGS: Array<[RegExp, string[]]> = [
     [new RegExp(`it${ADJECTIVE_ENDINGS}$`, "u"), ["ít"]],
     [new RegExp(`yt${ADJECTIVE_ENDINGS}$`, "u"), ["ýt"]],
     [/ac(?:e|i|í|emi|ích|ím)$/u, ["ovat"]],
+    [/ac(?:í|ích|ího|ímu|ím|ími)$/u, ["at"]],
+    [/(?<=[áéíóú]m)(?:u|y|ou|ě|ám|ách|ama|ami)$/u, ["a"]],
+    [/átor(?:a|u|y|em|ovi|ů|ům|ech|ama)?$/u, ["ovat"]],
+    [new RegExp(`(?<=[aei])teln${ADJECTIVE_ENDINGS}$`, "u"), ["t"]],
+    [/ováv(?:at|á|ám|áš|áme|áte|ají|al|ala|alo|ali|aly)$/u, ["ovat"]],
+    [/ovk(?:a|y|u|ou|ám|ách|ama|ami)$/u, ["ový", "ové"]],
 ];
 /** A base shorter than this is too loose to vouch for a word. */
 const DERIVED_MIN_STEM = 3;
