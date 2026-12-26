@@ -462,6 +462,18 @@ describe("suggest runner word settings", () => {
             dispose: () => undefined,
         };
         spies.push(spyOn(opened, "wordCheck").mockResolvedValue({ check }));
+        // Both words are said in the meeting, so each run finds them again.
+        spies.push(
+            spyOn(terms, "findUnknownWords").mockReturnValue(
+                ["deployovat", "deployovali"].map((heard) => ({
+                    heard,
+                    occurrences: 1,
+                    examples: [],
+                    verdict: { class: "unknown", count: 0 },
+                    candidates: [{ term: "Deploy", confidence: 85, source: "meeting" }],
+                }))
+            )
+        );
         const term = {
             kind: "term" as const,
             heard: "deployovat",

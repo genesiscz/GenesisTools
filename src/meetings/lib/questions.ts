@@ -755,7 +755,7 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
 
     if (item.kind === "term" && item.atSec !== undefined) {
         const occurrences = typeof item.evidence?.occurrences === "number" ? item.evidence.occurrences : 1;
-        const identifier = /\p{Lu}.*\p{Lu}|\d|[_./]/u.test(item.proposed ?? item.heard);
+        const identifier = isCodeName(item.proposed ?? item.heard);
         const atLine = context.transcript.find(
             (entry) => entry.startSec !== undefined && Math.abs(entry.startSec - item.atSec!) < 1
         );
@@ -793,6 +793,11 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
 }
 
 type TermItem = Extract<MeetingItem, { kind: "term" }>;
+
+/** A spelling that reads as a code name or an acronym: two capitals, a digit, or a joint ("JRZ", "data.tile"). */
+export function isCodeName(text: string): boolean {
+    return /\p{Lu}.*\p{Lu}|\d|[_./]/u.test(text);
+}
 
 /** The clip around a term's heard word in the line it addresses; none when the word is not found there. */
 export function termClip(item: TermItem, atSec: number, transcript: readonly TranscriptEntry[] | TranscriptLines) {

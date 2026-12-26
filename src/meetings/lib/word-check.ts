@@ -3,7 +3,7 @@ import { DEFAULT_SPELL_PROVIDER, SPELL_PROVIDER_IDS } from "@genesiscz/utils/tra
 import type { WordCheck, WordVerdict } from "@genesiscz/utils/transcribe/languages/word-check";
 import { transcriptWords } from "@genesiscz/utils/transcribe/terms";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
-import { DEFAULT_WORD_LANGUAGE, lineLanguages, WORD_LANGUAGES } from "./word-languages";
+import { DEFAULT_WORD_LANGUAGE, lineLanguages, meetingLanguages, WORD_LANGUAGES } from "./word-languages";
 
 /** The word checks `--word-check` offers: each spell provider, or none. */
 export const WORD_CHECKS = [...SPELL_PROVIDER_IDS, "off"] as const;
@@ -31,7 +31,8 @@ export function configuredWordChecks(config: Pick<MeetingsConfig, "languages">):
 /**
  * One check over a transcript in several languages: a word is checked in the languages of the lines it occurs in,
  * and is unknown only when every one of them has a check and none knows it. A word heard in lines of a language
- * without a check is never flagged.
+ * without a check is never flagged. A word that is still unknown is looked up in the dictionary of each other language
+ * of the meeting (`spoken`): a line with the wrong speaker, or a short one, hides who speaks Slovak.
  */
 class LanguageWordCheck implements WordCheck {
     readonly provider: string;
@@ -39,7 +40,8 @@ class LanguageWordCheck implements WordCheck {
 
     constructor(
         private readonly checks: Map<string, WordCheck>,
-        private readonly languagesOf: Map<string, Set<string>>
+        private readonly languagesOf: Map<string, Set<string>>,
+        private readonly spoken: string[]
     ) {
         const first = [...checks.values()][0];
         this.provider = first?.provider ?? "none";
@@ -64,6 +66,14 @@ class LanguageWordCheck implements WordCheck {
             }
 
             unknown ??= verdict;
+        }
+
+        for (const code of this.spoken) {
+            const verdict = codes.has(code) ? undefined : this.checks.get(code)?.verdict(word);
+
+            if (verdict?.class === "dictionary") {
+                return verdict;
+            }
         }
 
         return unknown ?? { class: "unknown", count: 0 };
@@ -92,6 +102,7 @@ export async function wordCheckFor(
     }
 
     const codes = lineLanguages(transcript);
+    const spoken = meetingLanguages(transcript);
     const wordsOf = new Map<string, Set<string>>();
     const languagesOf = new Map<string, Set<string>>();
 
@@ -134,5 +145,5 @@ export async function wordCheckFor(
         return { reason: reasons.join("; ") || "no words to check" };
     }
 
-    return { check: new LanguageWordCheck(checks, languagesOf) };
+    return { check: new LanguageWordCheck(checks, languagesOf, spoken) };
 }

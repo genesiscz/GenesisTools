@@ -115,6 +115,7 @@ import { chunkLineTable, type LineTableRow, lineTable, lineTableTsv } from "./li
 import { recordPeople } from "./lib/listen-answers";
 import { localSpeechDuring, localSpeechLines } from "./lib/local-speech";
 import { askProjectAtEnd } from "./lib/meeting-end";
+import type { NewItem } from "./lib/new-item";
 import { OpenedMeeting } from "./lib/opened-meeting";
 import { personInitials } from "./lib/person-initials";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./lib/platforms";
@@ -170,7 +171,14 @@ import {
 } from "./lib/speaker-scores";
 import { printSpeakerStats } from "./lib/speakers-view";
 import { suggestItems } from "./lib/suggest";
-import { restartedWords, settledTermItems, spokenOnPurpose, termWords, wordFamily } from "./lib/suggest-terms";
+import {
+    refreshTermItems,
+    restartedWords,
+    settledTermItems,
+    spokenOnPurpose,
+    termWords,
+    wordFamily,
+} from "./lib/suggest-terms";
 import { checkDocumentOutput, checkScreenEffects } from "./lib/testing/document-checks";
 import { correctionsOf } from "./lib/transcript-corrections";
 import { transcriptDocument } from "./lib/transcript-document";
@@ -8356,7 +8364,7 @@ describe("suggest: words said on purpose", () => {
         ]);
     });
 
-    test("a word cut and said again in full, and a word of a multi-word term, get no item; a lone misheard word stays", () => {
+    test("a word cut and said again in full, and a word of a multi-word term, get no item, and a misheard word needs a second time", () => {
         const spoken: SourceMeeting = {
             ...meeting,
             transcript: [
@@ -8364,9 +8372,10 @@ describe("suggest: words said on purpose", () => {
                 line("Carol Example", 20, "Je to kvelbr.", 2),
                 line("Carol Example", 25, "kvelbrion.io.", 2),
                 line("Alice Example", 40, "Nahrávám to přes Plinko Flow a tu přimluhá.", 1),
+                line("Alice Example", 50, "Jednou kvapímu, jednou KVPM a zase přimluhá.", 1),
             ],
         };
-        const unknown = ["zorbovac", "kvelbr", "plinko", "přimluhá"];
+        const unknown = ["zorbovac", "kvelbr", "plinko", "přimluhá", "kvapímu", "kvpm"];
         const terms = suggestItems({
             record,
             meeting: spoken,
@@ -8385,7 +8394,8 @@ describe("suggest: words said on purpose", () => {
             now: meeting.start,
         }).flatMap((item) => (item.kind === "term" ? [item.heard] : []));
 
-        expect(terms).toEqual(["přimluhá"]);
+        // Heard once with nothing that resembles it, "kvapímu" gives nobody anything to do; an acronym is still asked.
+        expect(terms).toEqual(["přimluhá", "KVPM"]);
         expect([...restartedWords(spoken.transcript)]).toEqual(["zorbovac", "kvelbr"]);
         expect([
             ...termWords([
@@ -8436,7 +8446,6 @@ describe("suggest: words said on purpose", () => {
             ["words", "zorbbe", 2],
         ]);
         expect(items.flatMap((item) => (item.kind === "term" ? [item.heard] : [])).sort()).toEqual([
-            "kvapímu",
             "zorb-fe",
             "zorbbe",
         ]);
@@ -8558,6 +8567,78 @@ describe("suggest: words said on purpose", () => {
         });
 
         expect([...settled.keys()].sort()).toEqual(["i1", "i3"]);
+    });
+
+    test("a run closes the term items it does not make, gives a known word its new proposal, and opens a closed one again", () => {
+        const term = (id: string, heard: string, more: Record<string, unknown> = {}) => ({
+            id,
+            kind: "term",
+            status: "suggested",
+            heard,
+            atSec: 10,
+            confidence: 0.3,
+            rules: [MeetingRule.UnknownWord],
+            evidence: { occurrences: 1 },
+            suggestedAt: meeting.start,
+            ...more,
+        });
+        const { items } = meetingRecordSchema.parse({
+            ...record,
+            items: [
+                term("i1", "schému"),
+                term("i2", "zorbax je", { proposed: "Zorbax.js", rules: [MeetingRule.PhoneticTerm] }),
+                term("i3", "KVPD"),
+                term("i4", "zelnworp", { rules: [MeetingRule.Agent] }),
+                term("i5", "plinko", {
+                    proposed: "Plinko Flow",
+                    rules: [MeetingRule.PhoneticTerm],
+                    evidence: { source: "source" },
+                }),
+                {
+                    id: "i6",
+                    kind: "question",
+                    status: "suggested",
+                    about: "term",
+                    fromSec: 0,
+                    toSec: 4,
+                    question: "What is it?",
+                    heard: "KVPD",
+                    choices: [],
+                    decides: ["i3"],
+                    rules: [MeetingRule.UnknownWord],
+                    suggestedAt: meeting.start,
+                },
+            ],
+        });
+        const acronym: NewItem = {
+            kind: "term",
+            status: "suggested",
+            heard: "KVPD",
+            proposed: "KVPT",
+            confidence: 0.8,
+            rules: [MeetingRule.UnknownWord],
+        };
+        const refresh = (proposed: NewItem[]) =>
+            refreshTermItems({ items, proposed, sourceWords: false, now: meeting.start });
+        const open = () => items.filter((item) => item.status === "suggested").map((item) => item.id);
+
+        refresh([acronym]);
+        // What an agent wrote stays, and so does a proposal of the source while its dictionary cannot be read.
+        expect(open()).toEqual(["i3", "i4", "i5"]);
+        expect(items[2]).toMatchObject({ proposed: "KVPT", confidence: 0.8 });
+
+        refresh([
+            acronym,
+            {
+                kind: "term",
+                status: "suggested",
+                heard: "zorbax je",
+                proposed: "Zorbax.js",
+                rules: [MeetingRule.PhoneticTerm],
+            },
+        ]);
+        expect(open()).toEqual(["i2", "i3", "i4", "i5"]);
+        expect(items[1]?.evidence?.retired).toBeUndefined();
     });
 
     test("a proposal with a strong meeting candidate stays through the next run's retirement", () => {

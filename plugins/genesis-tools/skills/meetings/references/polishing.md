@@ -88,8 +88,8 @@ word gets one verdict, and the raw dump shows it:
 |---|---|---|
 | `dictionary` | The spelling dictionary knows it. A rare one (under 200 in the subtitles) is still compared with the vocabulary. | "kategorie" |
 | `spoken` | People say it: 5 or more times in the OpenSubtitles word list, or a spoken ending whose written form the dictionary knows. | "jakej", "bysme" |
-| `derived` | A Czech prefix on a known word. | "vysdílím" |
-| `loan` | An English word, bare or under a Czech prefix and ending, or a developer word, or a meeting term. | "backendový", "UIčko" |
+| `derived` | A Czech prefix or a word-forming ending on a known word. | "vysdílím", "schému", "migrátor" |
+| `loan` | An English word, bare or under a Czech prefix and ending, or a developer word, or a meeting term. | "backendový", "UIčko", "nepushujte" |
 | `code` | A name or number from a screen. Ask what was shown. | "data.tile", "40px" |
 | `fragment` | A word cut off mid-way. | "teoreti-" |
 | `unknown` | No layer accepts it: misheard, a new term, or a spoken form the layers miss. | "proklizuje" |
@@ -101,7 +101,8 @@ term rules skip every word with a Czech letter, as before.
 
 The language is a second axis (`src/meetings/lib/word-languages.ts`, one class per language: Czech, Slovak). Each line
 gets its languages from its marker words and letters, and from its speaker: a speaker with three clear lines in a
-language has all their lines checked in it too. A word is unknown only when every language of its lines has a check
+language has all their lines checked in it too. A word that is still unknown is looked up in the dictionary of each other
+language that some line of the meeting is clearly in. A word is unknown only when every language of its lines has a check
 and none knows it. Slovak uses the dictionary-sk Hunspell files (GPL-2.0, LGPL-2.1 or MPL-1.1, downloaded on first
 use), or the macOS checker with `--word-check macos` when it has Slovak. A language without a check never flags a word.
 

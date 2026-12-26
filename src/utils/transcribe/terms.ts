@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { levenshteinDistance, similarityScore } from "@genesiscz/utils/fuzzy-match";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { CZECH, CZECH_ENDINGS, MIN_STEM, stemOf } from "./languages/cs";
+import { CZECH, CZECH_ENDINGS, caseStems, MIN_STEM, stemOf } from "./languages/cs";
 import type { WordCheck, WordVerdict } from "./languages/word-check";
 import { heardPattern, LINE_AT_TOLERANCE_SEC } from "./lines";
 import type { TranscriptEntry } from "./types";
@@ -714,7 +714,7 @@ function isCzechSpeech(verdict: WordVerdict): boolean {
 
 function knownCzechForm(word: string, check: WordCheck): boolean {
     const known = (form: string) => isCzechSpeech(check.verdict(form));
-    return known(word) || CZECH.loanStems(word).some(known);
+    return known(word) || caseStems(word).some(known);
 }
 
 /** Known Czech forms stay as heard. Unknown acronyms need a spelling attested in the same meeting. */

@@ -531,6 +531,39 @@ describe("the word check provider per language", () => {
         }
     });
 
+    test("a Slovak word under a Czech speaker's label is known when somebody in the meeting speaks Slovak", async () => {
+        const { WORD_LANGUAGES } = await import("./word-languages");
+        const { wordCheckFor } = await import("./word-check");
+        const checkOf = (language: string, known: string[]) => ({
+            available: true as const,
+            check: {
+                provider: "fixture",
+                language,
+                verdict: (word: string) => ({
+                    class: known.includes(word) ? ("dictionary" as const) : ("unknown" as const),
+                    count: 0,
+                }),
+                dispose: () => {},
+            },
+        });
+        const cs = spyOn(WORD_LANGUAGES.cs!, "open").mockResolvedValue(checkOf("cs", []));
+        const sk = spyOn(WORD_LANGUAGES.sk!, "open").mockResolvedValue(checkOf("sk", ["rovnaký"]));
+        const czech = { speaker: "A", startSec: 10, text: "ještě rovnaký zelnworp" };
+        try {
+            const mixed = await wordCheckFor("hunspell", [
+                { speaker: "B", startSec: 0, text: "ľahký môžem ďalej" },
+                czech,
+            ]);
+            expect(mixed.check?.verdict("rovnaký").class).toBe("dictionary");
+            expect(mixed.check?.verdict("zelnworp").class).toBe("unknown");
+            const alone = await wordCheckFor("hunspell", [czech]);
+            expect(alone.check?.verdict("rovnaký").class).toBe("unknown");
+        } finally {
+            cs.mockRestore();
+            sk.mockRestore();
+        }
+    });
+
     test("each language uses its languages.<code>.wordCheck, and an unknown or missing one the default", async () => {
         const { configuredWordCheck, DEFAULT_WORD_CHECK, wordCheckFor } = await import("./word-check");
         const config = meetingsConfigSchema.parse({

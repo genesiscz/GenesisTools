@@ -85,7 +85,13 @@ import { assessIndicator } from "./speaker-indicator";
 import { ATTENDANCE_CONFIDENCE } from "./speaker-labels/seat";
 import type { LineLabel } from "./speaker-labels/types";
 import { type CandidateTallies, lineTallies, rosterTallies, type SamePerson, scoreCandidates } from "./speaker-scores";
-import { knownWord, restoreThresholdRetirements, settledTermItems, type TermThresholds } from "./suggest-terms";
+import {
+    knownWord,
+    refreshTermItems,
+    restoreThresholdRetirements,
+    settledTermItems,
+    type TermThresholds,
+} from "./suggest-terms";
 import { unlabeledStretches, unlabeledView } from "./unlabeled";
 import { retireByVoiceTurns } from "./voice-turn-retirement";
 
@@ -846,7 +852,19 @@ function buildSuggestions(
 
     if (options.rules.includes("terms")) {
         using _terms = prof.section("rule.terms");
-        found.push(...terms.propose(options));
+        const proposed = terms.propose(options);
+
+        // Without a word check a run makes fewer items, so it says nothing about the older ones.
+        if (options.retireTerms && options.wordCheck) {
+            refreshTermItems({
+                items: record.items,
+                proposed,
+                sourceWords: options.sourceWords.length > 0,
+                now: options.now,
+            });
+        }
+
+        found.push(...proposed);
     }
 
     // Recheck, combine and address proposals before the review policy chooses its targets.

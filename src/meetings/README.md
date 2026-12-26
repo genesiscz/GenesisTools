@@ -1182,7 +1182,10 @@ malformed attendance files still fail.
 - `term` from the word check (rule `unknown-word`, 30 % without a strong proposal): a word no dictionary layer knows.
   A one-edit match to a scoped term also spoken correctly, or a stronger acronym spelling observed in this meeting,
   supplies a proposal at 80 %. Weak matches stay in `evidence.candidates`. A word said on purpose
-  gets no item: a word family heard in two or more forms (`wordFamily`, the first four letters of the stem after one
+  gets no item, and neither does a word heard once with no proposal, unless it reads as an acronym or a code name
+  (`global.suggest.words.minOccurrences` at 1 lists and asks those too; `evidence --raw` lists every unknown word). A
+  run closes the open term items of the word rules that it does not make any more (ADR 0134). Said on purpose is
+  a word family heard in two or more forms (`wordFamily`, the first four letters of the stem after one
   Czech prefix: "mokovaný", "namokovat", "nemokovaný"), or a Czech form of a known English word ("mokovat" from
   "mock"). A `keep` entry covers every form of its family.
 - `term`: a misheard term and its proposed spelling, a passage read aloud from a context file (its quote and line),
