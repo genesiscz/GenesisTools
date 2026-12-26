@@ -40,6 +40,8 @@ interface PlayerResult {
 interface Exported {
     check: string;
     answers: Array<{ meeting: string; line: number; from: number; to: number; answer: string; side?: string }>;
+    /** Answers about the cut of a line. They name no speaker, so they stand apart. */
+    cuts?: Array<{ meeting: string; line: number; answer: string }>;
 }
 
 const { values: args } = parseArgs({
@@ -56,28 +58,33 @@ interface PageItems {
         meeting: string;
         room: string[];
         call: string[];
-        items: Array<{ line: number; side: string }>;
+        items: Array<{ line: number; side: string; cut?: unknown }>;
     }>;
 }
+
+const CUT_ANSWERS = ["right", "moved", "swapped", "only-first", "only-second", "other", "cannot-tell"];
 
 /**
  * The answer to give each line and the side of its clip. Neighbouring lines answer differently, so a moved one shows.
  * Every second "Someone else" gets a typed name (`typed`), and the export has to hold that name.
  */
-function expectations(file: string): Map<string, { choice: number; answer: string; side: string; typed?: string }> {
+function expectations(
+    file: string
+): Map<string, { choice: number; answer: string; side: string; typed?: string; cut: boolean }> {
     const data = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true }) as PageItems;
     let at = 0;
     let others = 0;
     return new Map(
         data.meetings.flatMap((meeting) => {
-            const options = [...meeting.room, ...meeting.call, "someone-else", "several", "cannot-tell"];
+            const speakers = [...meeting.room, ...meeting.call, "someone-else", "several", "cannot-tell"];
             return meeting.items.map((item) => {
+                const options = item.cut ? CUT_ANSWERS : speakers;
                 const choice = at++ % options.length;
                 const typed =
                     options[choice] === "someone-else" && others++ % 2 === 0 ? `Invented Person ${others}` : undefined;
                 return [
                     `${meeting.meeting}#${item.line}`,
-                    { choice, answer: typed ?? options[choice]!, side: item.side, typed },
+                    { choice, answer: typed ?? options[choice]!, side: item.side, typed, cut: item.cut !== undefined },
                 ] as const;
             });
         })
@@ -374,11 +381,12 @@ async function main(): Promise<void> {
         ]);
         const file = await download.path();
         const exported = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true }) as Exported;
-        const keys = new Set(exported.answers.map((answer) => `${answer.meeting}#${answer.line}`));
+        const given = [...exported.answers, ...(exported.cuts ?? []).map((cut) => ({ ...cut, side: undefined }))];
+        const keys = new Set(given.map((answer) => `${answer.meeting}#${answer.line}`));
         const missing = items.filter((item) => !keys.has(item));
-        const wrong = exported.answers.filter((answer) => {
+        const wrong = given.filter((answer) => {
             const asked = expected.get(`${answer.meeting}#${answer.line}`);
-            return asked?.answer !== answer.answer || asked.side !== answer.side;
+            return asked?.answer !== answer.answer || (!asked.cut && asked.side !== answer.side);
         });
         const unbound = await unboundAnswers(browser, url, items);
         const widths = await overflow(main);
@@ -428,7 +436,7 @@ async function main(): Promise<void> {
             answersSurviveReload: after,
             exportCheck: exported.check,
             exportFile: download.suggestedFilename(),
-            exportCount: exported.answers.length,
+            exportCount: given.length,
             exportMissing: missing.length,
             widths,
             network: watch.network,
