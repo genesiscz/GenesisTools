@@ -45,6 +45,7 @@ import {
     OWNER_NOT_ALONE,
     ownerIsNotAlone,
 } from "./engine/evidence/SharedMicrophone";
+import { answeredVoices, refusedFor } from "./engine/identity/AnsweredVoices";
 import { channelCutLabels, undoneCuts } from "./engine/identity/ChannelCuts";
 import { type GroupName, groupBand } from "./engine/identity/GroupNaming";
 import { savedLines, savedPeople } from "./engine/identity/SavedLines";
@@ -907,6 +908,17 @@ async function nameHeardVoices(options: {
               });
     let whole: VoiceNames | undefined;
     let witnessed: readonly WitnessedVoice[] = [];
+    const same = samePerson(opened.peopleMerges);
+    const answered =
+        engine.wholeVoices && grouped.groups
+            ? answeredVoices({
+                  items: record.items,
+                  hearings: inputs.hearings,
+                  transcript: inputs.measuredLines ?? [],
+                  groups: grouped.groups.voices.keys(),
+                  same,
+              })
+            : undefined;
     const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
     if (engine.wholeVoices && grouped.groups && enabled && words !== "off") {
         const witness = askModel ? words : "rules";
@@ -919,6 +931,7 @@ async function nameHeardVoices(options: {
                 config,
                 groups: grouped.groups,
                 sound,
+                ...(answered ? { answered: { voices: answered, same } } : {}),
                 withoutAnswers,
                 microphone:
                     selfName !== undefined && inputs.microphoneGroups
@@ -945,7 +958,7 @@ async function nameHeardVoices(options: {
                     sampled: sampledPeople({
                         // Without a project the first read gives nothing, and the read of everybody holds the whole voices.
                         views: [tiers.library(), ...(guess ? [guess.voiceLibrary()] : [])],
-                        same: samePerson(opened.peopleMerges),
+                        same,
                     }),
                 },
                 signal: options.signal,
@@ -961,7 +974,7 @@ async function nameHeardVoices(options: {
     }
     if (engine.wholeVoices && enabled && !options.learning) {
         const saved = tiers.everybody()?.voiceLibrary();
-        const same = samePerson(opened.peopleMerges);
+        const refused = refusedFor(answered, same);
         const seated = { mic: roomSeatNames(record.seats), call: remoteSeatNames(record.seats) };
         if (saved) {
             inputs.labels = savedLines({
@@ -970,7 +983,8 @@ async function nameHeardVoices(options: {
                 hearings: [...inputs.hearings, ...(inputs.energyHearings ?? [])],
                 people: savedPeople(saved, meetingNamer(record, opened.peopleMerges)),
                 model: saved.library.model,
-                elsewhere: (person, seat) =>
+                elsewhere: (person, seat, voice) =>
+                    refused(voice, person) ||
                     (seat === "call" && selfName !== undefined && same(person, selfName)) ||
                     (seated[seat === "mic" ? "call" : "mic"].some((name) => same(name, person)) &&
                         !seated[seat].some((name) => same(name, person))),

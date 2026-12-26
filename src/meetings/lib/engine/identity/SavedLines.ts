@@ -51,8 +51,11 @@ export function savedLines(input: {
     people: readonly SavedPerson[];
     /** The model of the saved voices. A vector of another one does not compare. */
     model: string | undefined;
-    /** Somebody who cannot be heard on this side: the owner on the call, or a person whose seat is on the other one. */
-    elsewhere: (person: string, seat: Seat) => boolean;
+    /**
+     * Somebody who cannot be heard on this side: the owner on the call, or a person whose seat is on the other one. Or in
+     * this voice, because a person took their name off it: the same samples would bring it back line by line.
+     */
+    elsewhere: (person: string, seat: Seat, voice: string) => boolean;
     limits?: LineVoiceLimits;
 }): LineLabel[] {
     const { saved: limits } = input.limits ?? lineVoiceLimits;
@@ -73,7 +76,9 @@ export function savedLines(input: {
 
         const [first, second] = input.people
             .flatMap((person) => {
-                const cosine = input.elsewhere(person.person, voice.seat) ? undefined : nearness(person, voice);
+                const cosine = input.elsewhere(person.person, voice.seat, main.group)
+                    ? undefined
+                    : nearness(person, voice);
                 return cosine === undefined ? [] : [{ person: person.person, cosine }];
             })
             .sort((a, b) => b.cosine - a.cosine);

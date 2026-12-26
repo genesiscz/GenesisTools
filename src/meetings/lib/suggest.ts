@@ -46,6 +46,7 @@ import { actionMentions } from "./engine/review/ActionMentions";
 import { contradictedAnswers, refreshContradictions } from "./engine/review/ContradictedAnswers";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
+import { explainSecondClips, secondClipQuestions } from "./engine/review/SecondClip";
 import { retireGoneLines, setAsideLineQuestions } from "./engine/review/StaleQuestions";
 import {
     aboutVoice,
@@ -929,6 +930,7 @@ function buildSuggestions(
 
         refreshSpeakerQuestions(record.items, context);
         refreshVoiceQuestions(taken, context);
+        explainSecondClips(taken, context);
         settleLineQuestions(record.items, context, taken);
     }
     // Without the recording's voices nothing can contradict an answer, and nothing closes a question about one.
@@ -1037,7 +1039,10 @@ function buildSuggestions(
     };
     // A question about a whole voice decides the most lines. Only questions of its own kind take its place: a meeting
     // with a dozen open questions about single lines and words never asked about a voice of an hour.
-    const askedVoices = askWithin(cap - open.filter(aboutVoice).length, wholeVoiceQuestions(taken, context));
+    const askedVoices = askWithin(cap - open.filter(aboutVoice).length, [
+        ...wholeVoiceQuestions(taken, context),
+        ...secondClipQuestions(taken, context),
+    ]);
     let budget = Math.max(0, cap - open.length - askedVoices);
     if (contradictions) {
         budget -= askWithin(budget, contradictedAnswers(taken, contradictions));

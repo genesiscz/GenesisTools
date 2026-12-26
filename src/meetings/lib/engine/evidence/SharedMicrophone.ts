@@ -8,6 +8,7 @@ import {
 } from "@genesiscz/utils/meetings/voice-library";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { z } from "zod";
+import { answeredVoices, rangeHolds, refusedFor } from "../identity/AnsweredVoices";
 import { answeredShare, groupAnchors } from "../identity/GroupAnchors";
 import { dotOf, type GroupName, poolVoice, unitOf } from "../identity/GroupNaming";
 import { lendsItsName, mainVoiceConfidence } from "../identity/MainVoice";
@@ -260,25 +261,43 @@ export class SharedMicrophone {
         );
         const same = samePerson(input.merges ?? []);
         const isOwner = (person: string) => same(person, selfName);
-        const answers = answeredVoices({ ...input, heard, same });
+        const answers = namedVoices({ ...input, heard, same });
+        const said = answeredVoices({
+            items: input.record.items,
+            hearings: heard,
+            transcript: input.transcript,
+            groups: groups.map((row) => row.group),
+            same,
+        });
+        const about = new Set<string>();
+        for (const [group, { person, confidence, whole }] of said) {
+            if (whole && person !== undefined) {
+                answers.set(group, { person, confidence });
+                about.add(group);
+            }
+        }
+
+        const refused = refusedFor(said, same);
+        const notOwner = new Set(groups.flatMap(({ group }) => (refused(group, selfName) ? [group] : [])));
         const lines = new Map<number, MicrophoneLine>();
         const all = new Map<string, MicrophoneVoice>();
         const open: UnnamedVoice[] = [];
         for (const [recording, voices] of Map.groupBy(lasting, (row) => row.recording)) {
             const own = groups.filter((row) => row.recording === recording);
             // A person's answer makes a voice the owner's however short it is. Only a voice that nobody named must last.
-            const said = own.flatMap(({ group }) => {
+            const owners = own.flatMap(({ group }) => {
                 const answer = answers.get(group);
                 return answer && isOwner(answer.person) ? [group] : [];
             });
             const lone = voices.length === 1 ? voices[0]! : undefined;
-            const doubt = lone && doubtOfLone(lone, answers, said);
+            const doubt = lone && doubtOfLone(lone, { answers, about, notOwner, said: owners });
             if (lone && !doubt) {
                 continue;
             }
 
             // Beside one lasting voice of somebody else, a short voice can be all that the owner said.
-            const owned = new Set([...ownersVoices(lone ? own : voices, answers, said), ...said]);
+            const candidates = (lone ? own : voices).filter(({ group }) => !notOwner.has(group));
+            const owned = new Set([...ownersVoices(candidates, answers, owners), ...owners]);
             const here = new Set(own.map((row) => row.group));
             // A voice with many lines of its own is another person's, however it sounds beside the owner's.
             const doubtful = new Set(
@@ -378,15 +397,25 @@ export class SharedMicrophone {
 /**
  * The one voice that lasts at a microphone is the owner's, as the channel says, until a person says something else: they
  * named it (`other`), or they gave another voice there to the owner (`unclear`). It keeps the owner when his samples match
- * it: one line of another voice can be in it. A person's name for the voice itself stands against a weak match.
+ * it: one line of another voice can be in it. A person's name for one line stands against a weak match, and their answer
+ * about the voice itself (`about`, `notOwner`) against every match.
  */
 function doubtOfLone(
     { group, owner = -1 }: MicrophoneGroup,
-    answers: ReadonlyMap<string, NamedVoice>,
-    said: readonly string[]
+    options: {
+        answers: ReadonlyMap<string, NamedVoice>;
+        about: ReadonlySet<string>;
+        notOwner: ReadonlySet<string>;
+        said: readonly string[];
+    }
 ): "other" | "unclear" | undefined {
+    const { answers, about, notOwner, said } = options;
     if (said.includes(group)) {
         return undefined;
+    }
+
+    if (about.has(group) || notOwner.has(group)) {
+        return "other";
     }
 
     if (answers.has(group)) {
@@ -448,7 +477,7 @@ function lineOf(
  * Whom the decisions of a person give each voice of the microphone, and how sure that makes the rest of the voice's
  * lines. A line named by ear counts before an answer.
  */
-function answeredVoices(input: {
+function namedVoices(input: {
     record: MeetingRecord;
     heard: readonly Hearing[];
     transcript: readonly LineEvidence[];
@@ -472,13 +501,7 @@ function answeredVoices(input: {
         }
 
         for (const { item, vote } of decided) {
-            const address = item.evidence?.transcriptLine;
-            if (
-                item.label === line.label &&
-                item.fromSec <= line.startSec &&
-                item.toSec >= line.startSec &&
-                (item.fromSec !== item.toSec || typeof address !== "number" || address === line.index)
-            ) {
+            if (rangeHolds(item, line)) {
                 votes.set(row.group, [...(votes.get(row.group) ?? []), vote]);
             }
         }

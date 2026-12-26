@@ -18,6 +18,7 @@ import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
+import { VOICE_RULES } from "./engine/evidence/ProposalReconciler";
 import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
 import { answeredShare } from "./engine/identity/GroupAnchors";
 import { linesOfRange } from "./engine/learning/heard-voice";
@@ -535,7 +536,8 @@ function stretchOf(range: RangeItem, run: readonly number[], lines: TranscriptLi
  * lines; the other lines get a range of their own, which stays open with its guess. A range with no played line leaves
  * the question. Of 18 lines that older answers named without playing them and that somebody judged by ear later, 7 were
  * right (2026-12-22). With `voice` the question is about one whole voice: its other lines take the answer as a guess,
- * as sure as so many heard lines of a voice make it. Mutates `record` only when at least one line was played.
+ * as sure as so many heard lines of a voice make it, or as sure as they were when they had this name. With `nobodyOf`
+ * they lose the guess of anybody whom the answer refused. Mutates `record` only when at least one line was played.
  */
 function keepPlayedLines(
     record: MeetingRecord,
@@ -546,6 +548,8 @@ function keepPlayedLines(
         now: string;
         /** Whose voice it is, when the question asks about a voice and the answer is one person. */
         voice?: string;
+        /** Whom the voice is not, when the question asks about a voice and the answer takes nobody that it offered. */
+        nobodyOf?: readonly string[];
     }
 ): void {
     const { longestClipSec } = options;
@@ -580,6 +584,7 @@ function keepPlayedLines(
         heard: heard.reduce((sum, run) => sum + Math.max(1, run.lines.length), 0),
         now: options.now,
         ...(options.voice ? { voice: options.voice } : {}),
+        ...(options.nobodyOf ? { nobodyOf: options.nobodyOf } : {}),
         guessOf: (range) => range,
     });
 }
@@ -600,15 +605,36 @@ export function cutToPlayed(options: {
     now: string;
     /** Whose voice it is, when the question asks about a voice and the answer is one person. */
     voice?: string;
+    /** Whom the voice is not, when the answer about it takes nobody that the question offered. */
+    nobodyOf?: readonly string[];
     guessOf: (range: RangeItem) => RangeItem | undefined;
 }): void {
-    const { record, question, lines, voice } = options;
+    const { record, question, lines, voice, nobodyOf } = options;
     const asOpen = (range: RangeItem): RangeItem => {
         range.evidence = { ...range.evidence, notPlayedBy: question.id };
 
+        if (range.status === "suggested" && nobodyOf?.some((name) => range.speaker && sameName(name, range.speaker))) {
+            // Nobody heard this line, so it is not refused: it only loses the guess. The next run gives it a number.
+            delete range.speaker;
+            delete range.confidence;
+            delete range.candidates;
+            const { candidateScores: _scores, ...evidence } = range.evidence;
+            range.evidence = { ...evidence, propagatedFrom: question.id };
+        }
+
         if (voice && range.status === "suggested") {
-            const confidence = answeredShare(options.heard, options.heard);
+            const lent = answeredShare(options.heard, options.heard);
+            // An answer that agrees with the guess never makes it less certain.
+            const agrees = range.speaker !== undefined && sameName(range.speaker, voice);
+            const confidence = agrees ? Math.max(lent, range.confidence ?? 0) : lent;
             const scores = speakerScoresOf(range);
+            if (!agrees) {
+                // The reasons for the name from before say nothing of this one.
+                const own = range.rules.filter((rule) => VOICE_RULES.has(rule));
+                range.rules = own.length > 0 ? own : range.rules;
+                range.candidates = [voice];
+            }
+
             range.speaker = voice;
             range.confidence = confidence;
             range.evidence.propagatedFrom = question.id;
@@ -843,12 +869,14 @@ export function answerQuestion(
             now: options.now,
         });
     } else if (question.about === "speaker" && !turn && !contradiction) {
-        const oneVoice = !none && (voices?.length ?? 1) === 1 && (aboutVoice(question) || microphoneVoiceOf(question));
+        const wholeVoice = aboutVoice(question) || microphoneVoiceOf(question) !== undefined;
+        const oneVoice = !none && (voices?.length ?? 1) === 1 && wholeVoice;
         keepPlayedLines(record, question, {
             transcript: options.transcript,
             longestClipSec,
             now: options.now,
             ...(oneVoice ? { voice: answer } : {}),
+            ...(none && wholeVoice ? { nobodyOf: question.choices } : {}),
         });
     }
 

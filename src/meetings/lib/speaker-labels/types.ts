@@ -51,6 +51,10 @@ export interface LineLabel {
     groupBasis?: "answered";
     /** Group naming with the words witness: what the sound and the words say about the voice of this line. */
     witnesses?: VoiceFinding;
+    /** Whom a person took off the voice of this line: no other finding may give the line to them. */
+    refused?: readonly string[];
+    /** Somebody answered against `person`, about a line that does not sound like the voice. Nothing makes it surer. */
+    contested?: boolean;
     /**
      * Group naming of a line heard as several voices: the person of each piece, from the word it starts at, named by
      * the voice group of its turn. `person` joins the voices (`VOICE_JOIN`); the line is a guess, never applied.

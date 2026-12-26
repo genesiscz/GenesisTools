@@ -177,7 +177,8 @@ export class LineSpeakers {
 
     /**
      * Whether the name of a whole voice may stand on a line that the channel, the seats or the attendance do not offer
-     * it for. At a microphone without seats they offer the owner alone, and another voice there is never the owner.
+     * it for. At a microphone without seats they offer the owner alone, and another voice there is never the owner. A
+     * person who answered who the voice is knows more than each of the three.
      */
     takesVoiceName(index: number, name: string, finding: VoiceFinding | undefined): boolean {
         if (!finding) {
@@ -185,7 +186,9 @@ export class LineSpeakers {
         }
 
         const voice = this.microphoneLine(index)?.voice;
-        return voice === "other" ? !this.isOwner(name) : voice === "unknown" || namedPastSeats(finding);
+        return voice === "other"
+            ? !this.isOwner(name)
+            : voice === "unknown" || namedPastSeats(finding) || finding.sound?.basis === "answered";
     }
 
     /** The owner's highest confidence on the range, when no one clear voice speaks its first line. */
