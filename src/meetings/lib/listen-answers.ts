@@ -181,6 +181,81 @@ export function parsePersonAnswer(options: { text: string; people: string[]; sel
     return people.length > 0 && rest.length === 0 ? { kind: "people", people } : { kind: "comment", text };
 }
 
+/** An answer that names somebody whom the meeting does not know, or nobody, and still decides the question. */
+export type StatedAnswer = { kind: "several" } | { kind: "cannot-tell" } | { kind: "people"; people: string[] };
+
+/** The whole answer in these words, without accents and signs: anything more is prose, and prose stays a comment. */
+const SEVERAL_ANSWERS = new Set(
+    [
+        ...["several", "multiple", "more", "two", "vice", "vic", "nekolik"].flatMap((many) =>
+            ["people", "persons", "voices", "speakers", "lidi", "hlasu"].map((who) => `${many} ${who}`)
+        ),
+        "several",
+        "more than one person",
+        "more than one voice",
+    ].flatMap((words) => [words, `there are ${words}`])
+);
+const CANNOT_TELL_ANSWERS = new Set(
+    ["cannot tell", "can not tell", "can t tell", "cant tell", "do not know", "don t know", "dont know"]
+        .flatMap((words) => [words, `i ${words}`])
+        .concat("nevim", "nepoznam", "nepoznam to", "nelze poznat", "neda se poznat")
+);
+
+/** Words that start an answer with a capital letter and belong to no name. */
+const NO_NAME_WORDS = new Set(
+    [
+        "not no yes nobody somebody someone anybody everybody maybe probably perhaps likely possibly certainly surely",
+        "both either neither or nor but the this these those there here he she they we you other another different same",
+        "unknown unclear unsure person people voice voices speaker speakers sounds seems could might should",
+        "ne ano nikdo nekdo mozna asi snad urcite nebo ani oba obe ten ta ti jiny jina jini stejny neznamy hlas osoba",
+    ]
+        .join(" ")
+        .split(" ")
+);
+const NAME_PARTICLES = new Set("van von der den de da di du del la le el al bin ben ter ten".split(" "));
+
+/**
+ * Whether a text is a person's full name and nothing else: two to four words with a capital letter each. One word can be
+ * "Music", and a sentence can hold a name and say that it is not that person.
+ */
+function isFullName(text: string): boolean {
+    const words = text.split(/\s+/);
+    const capital = (word: string | undefined) =>
+        word !== undefined && /^\p{Lu}(?:\.|[\p{L}\p{M}'’-]*\p{L})$/u.test(word);
+    return (
+        words.length <= 4 &&
+        words.filter(capital).length >= 2 &&
+        capital(words[0]) &&
+        capital(words.at(-1)) &&
+        words.every((word) => capital(word) || NAME_PARTICLES.has(word)) &&
+        !foldWords(text).some((word) => NO_NAME_WORDS.has(word) || SELF_WORDS.has(word))
+    );
+}
+
+/** Between two names of an answer: "Alice, then Bob", "Alice + Bob", "Alice and Bob". */
+const NAME_JOIN = /\s*,\s*(?:then|potom|pak)\s+|\s+(?:then|potom|pak|and|a)\s+|\s*[+,]\s*/u;
+
+/**
+ * What an answer says that names not only people whom the meeting knows: several people, "I cannot tell", or full names,
+ * alone or joined with others. `known` gives the known person of one name.
+ */
+export function statedAnswer(answer: string, known: (name: string) => string | undefined): StatedAnswer | undefined {
+    const text = answer.trim().replace(/[.!]+$/u, "");
+    const folded = foldWords(text).join(" ");
+    if (SEVERAL_ANSWERS.has(folded)) {
+        return { kind: "several" };
+    }
+
+    if (CANNOT_TELL_ANSWERS.has(folded)) {
+        return { kind: "cannot-tell" };
+    }
+
+    const people = text.split(NAME_JOIN).map((name) => known(name) ?? (isFullName(name) ? name : undefined));
+    return people.every((name) => name !== undefined)
+        ? { kind: "people", people: [...new Set(people.map((name) => name.replace(/\s+/g, " ")))] }
+        : undefined;
+}
+
 /** The user's own words for themselves, which name `self` in a person answer. */
 const SELF_WORDS = new Set(["me", "myself", "ja"]);
 

@@ -1659,6 +1659,11 @@ function answerEventOf(entry: JournalEntry, reverted: JournalEntry | undefined):
         return undefined;
     }
 
+    // "I cannot tell" is a skip in words. "Several people" also closes the question, and says something of its lines.
+    if (question.status === "rejected" && !entry.assignments?.length) {
+        return { event: "skipped", at, item };
+    }
+
     return {
         event: "answered",
         at,

@@ -1786,9 +1786,11 @@ changes. `--prepare-only` saves questions without playback. `--group rules|spot-
 The native Items tab has the same preparation controls, group counts, sample result and history. Preparation counts
 are adjustable there. `global.suggest.longStretchWords` sets automatic long-stretch preparation.
 
-A speaker answer must match a known person. Accents, name order and parenthetical affiliations do not affect matching.
-Unmatched prose is kept as a comment and the question remains open. Somebody else chooses a person; Something else
-writes a comment. Multiple names in speaking order store ordered voices; sentence boundaries split turns when they
+A speaker answer is matched with the people whom the meeting knows. Accents, name order and parenthetical affiliations do
+not affect matching. The full name of somebody new (two to four words, each with a capital letter) names that person.
+"Several people" says so on the lines that the clip played, and names nobody there. "I cannot tell" skips the question.
+Any other prose, and one word that matches nobody, is kept as a comment and the question remains open. Somebody else
+chooses a person; Something else writes a comment. Multiple names in speaking order store ordered voices; sentence boundaries split turns when they
 are available. Native Two voices also accepts an explicit word boundary. Ambiguous boundaries retain both names in
 an unclear mark. Space pauses/resumes the terminal clip at its current position; entering text pauses playback.
 Split clips use saved acoustic word timings when available, otherwise a bounded quiet-gap search, with at least

@@ -24,7 +24,14 @@ import { answeredShare } from "./engine/identity/GroupAnchors";
 import { linesOfRange } from "./engine/learning/heard-voice";
 import { type Contradiction, contradictionOf, settleContradiction } from "./engine/review/contradiction";
 import { aboutVoice } from "./engine/review/WholeVoiceQuestions";
-import { parsePersonAnswer, personPresent, recordPeople, sentenceSegments } from "./listen-answers";
+import {
+    parsePersonAnswer,
+    personKey,
+    personPresent,
+    recordPeople,
+    sentenceSegments,
+    statedAnswer,
+} from "./listen-answers";
 import { DEFAULT_LONGEST_CLIP_SEC, type PlayedPart, playedEnough, playedPart } from "./played-part";
 import {
     heardKey,
@@ -40,6 +47,7 @@ import {
     TERM_CLIP_SEC,
     wordPriority,
 } from "./questions";
+import { putAssignments } from "./speaker-assign";
 import { anchorScores, speakerScoresOf } from "./speaker-scores";
 import { decisionLedger, ledgerEntryFor } from "./transcript-corrections";
 
@@ -207,12 +215,12 @@ function heardLines(question: QuestionItem, transcript: TranscriptLines): number
     return startSec !== undefined && (transcript.end(running) ?? startSec) >= question.fromSec ? [running] : [];
 }
 
-/** Gives a speaker question without targets the lines it is about, or refuses when it has none. Mutates `record`. */
-function targetHeardLines(
+/** The lines that a speaker question without targets is about and that its clip plays, or the refusal when it has none. */
+function untargetedLines(
     record: MeetingRecord,
     question: QuestionItem,
-    options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number; now: string }
-): void {
+    options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number }
+): { lines: TranscriptLines; heard: number[] } {
     const label = questionLabel(record, question.id);
 
     if (!options.transcript) {
@@ -241,6 +249,17 @@ function targetHeardLines(
         );
     }
 
+    return { lines, heard };
+}
+
+/** Gives a speaker question without targets the lines it is about, or refuses when it has none. Mutates `record`. */
+function targetHeardLines(
+    record: MeetingRecord,
+    question: QuestionItem,
+    options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number; now: string }
+): void {
+    const { lines, heard } = untargetedLines(record, question, options);
+
     // The answer to another part of the same line made its range already.
     const turn = lineTurnSchema.safeParse(question.evidence?.lineTurn).data;
     const earlier = turn
@@ -259,7 +278,7 @@ function targetHeardLines(
     }
 
     for (const index of heard) {
-        const source = options.transcript[index]!;
+        const source = lines.entries[index]!;
         const target = meetingItemSchema.parse({
             id: nextId("i", record.items),
             kind: "speaker-range",
@@ -732,6 +751,50 @@ function proposedSplit(
 }
 
 /**
+ * "Several people speak here": each line that the clip played says so and names nobody (ADR 0115). The other lines of
+ * the question keep their guess, and nothing asks about the clip again. Mutates `record`.
+ */
+function answerSeveral(
+    record: MeetingRecord,
+    question: QuestionItem,
+    options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number; now: string }
+): void {
+    if (contradictionOf(question) || lineTurnSchema.safeParse(question.evidence?.lineTurn).success) {
+        throw new AnswerWithoutLineError(
+            `${questionLabel(record, question.id)} asks about one voice: answer it with one person, or skip it`
+        );
+    }
+
+    const { transcript, longestClipSec } = options;
+    const ranges = record.items.filter(
+        (item): item is RangeItem => item.kind === "speaker-range" && question.decides.includes(item.id)
+    );
+    const lines = transcript && new TranscriptLines(transcript);
+    let heard: number[];
+    if (ranges.length === 0 || !lines) {
+        ({ heard } = untargetedLines(record, question, options));
+    } else {
+        const part = playedPart({ record, question, lines, longestSec: longestClipSec });
+        heard = ranges.flatMap((range) =>
+            runsOf({ range, lines, part }).runs.flatMap((run) => (run.heard ? run.lines : []))
+        );
+        if (heard.length === 0) {
+            throw nothingPlayed(record, question, part);
+        }
+    }
+
+    putAssignments(
+        record,
+        [...new Set(heard)].map((index) => {
+            const { speaker: label, startSec } = transcript![index]!;
+            return { label, fromSec: startSec!, toSec: startSec!, several: true as const, transcriptLine: index };
+        }),
+        options.now
+    );
+    skipQuestion(record, question.id, options.now);
+}
+
+/**
  * Writes an answer into the record: the question is confirmed, and each item it decides is confirmed with the answer
  * (a range's speaker, a term's spelling, a join's speaker) or rejected when the answer is "none of these". Returns
  * the confirmed term and join corrections for the ledger. Mutates `record`.
@@ -780,15 +843,35 @@ export function answerQuestion(
             question.choices.some((choice) => sameName(choice, name)) || personPresent(record, name, question.fromSec)
     );
     const self = record.participants.find((person) => person.self)?.name;
-    const parsed =
+    // The current name of each person first, then the stored one: either names the person.
+    const people = [...candidates.map(nameOf), ...candidates];
+    const known =
         question.about === "speaker" && !options.knownSpeaker && answer.toLowerCase() !== NONE_OF_THESE
-            ? parsePersonAnswer({
-                  text: answer,
-                  // The current name of each person first, then the stored one: either names the person.
-                  people: [...candidates.map(nameOf), ...candidates],
-                  self: self === undefined ? undefined : nameOf(self),
-              })
+            ? parsePersonAnswer({ text: answer, people, self: self === undefined ? undefined : nameOf(self) })
             : undefined;
+    const stated =
+        known?.kind === "comment"
+            ? statedAnswer(known.text, (name) => people.find((person) => personKey(person) === personKey(name)))
+            : undefined;
+    if (stated && stated.kind !== "people") {
+        if (stated.kind === "several") {
+            answerSeveral(record, question, {
+                transcript: options.transcript,
+                longestClipSec: options.longestClipSec ?? DEFAULT_LONGEST_CLIP_SEC,
+                now: options.now,
+            });
+        } else {
+            skipQuestion(record, question.id, options.now);
+        }
+
+        if (options.comment?.trim()) {
+            question.comment = [question.comment, options.comment.trim()].filter(Boolean).join("\n");
+        }
+
+        return [];
+    }
+
+    const parsed = stated ?? known;
     if (parsed?.kind === "comment") {
         question.comment = [question.comment, parsed.text, options.comment].filter(Boolean).join("\n");
         return [];
