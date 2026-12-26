@@ -85,10 +85,12 @@ public enum MonitorJSON {
     /// BEFORE anything fails, so quoting the head of stderr showed only timings: the usage popup read
     /// `ai-spend monitor failed (exit 1): [profile:ai-spend] pr…` and the real error, three lines
     /// down, never reached the screen (2026-10-05). Those lines go; if nothing else was printed the
-    /// timings are all there is to quote.
+    /// timings are all there is to quote. A warning printed on the way hides the error the same way
+    /// (`quota: WARN: …`, 2026-12-26), so the quote starts at the first error line when there is one.
     public static func failureReason(_ stderr: String, limit: Int = 200) -> String {
         let lines = stderr.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("[profile:") }
-        let reason = preview(lines.joined(separator: "\n"), limit: limit)
+        let start = lines.firstIndex { $0.hasPrefix("ERROR") || $0.hasPrefix("error:") } ?? lines.startIndex
+        let reason = preview(lines[start...].joined(separator: "\n"), limit: limit)
         return reason.isEmpty ? preview(stderr, limit: limit) : reason
     }
 

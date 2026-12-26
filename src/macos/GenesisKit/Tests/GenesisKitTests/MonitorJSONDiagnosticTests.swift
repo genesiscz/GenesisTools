@@ -72,6 +72,14 @@ final class MonitorJSONDiagnosticTests: XCTestCase {
         XCTAssertEqual(MonitorJSON.failureReason(""), "")
     }
 
+    func testAFailureReasonStartsAtTheErrorAndNotAtAWarningBeforeIt() {
+        XCTAssertEqual(
+            MonitorJSON.failureReason("WARN: usage fetch unavailable\n    err: {}\nERROR: ENOSPC: no space left"),
+            "ERROR: ENOSPC: no space left"
+        )
+        XCTAssertEqual(MonitorJSON.failureReason("WARN: only a warning"), "WARN: only a warning")
+    }
+
     func testAFailureReasonWithoutProfilerLinesIsThePlainPreview() {
         XCTAssertEqual(MonitorJSON.failureReason("boom\nsecond"), "boom ⏎ second")
     }
