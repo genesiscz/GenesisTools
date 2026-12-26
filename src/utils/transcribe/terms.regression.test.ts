@@ -116,6 +116,21 @@ describe("meeting term regressions", () => {
         expect(found[0]?.candidates[0]?.term).toBe("merge requesty");
     });
 
+    test("a phrase heard once is caught, and a term that was heard right takes no word beside it", () => {
+        const vocab = ["merge request", "TanStack", "ALL / ORG"].map((term) => ({ term, source: "dictionary" }));
+        const found = (text: string) =>
+            findSuspectTerms({ entries: [entry(text)], vocab, wordCheck: check }).map((one) => [
+                one.heard,
+                one.candidates[0]?.term,
+                one.occurrences,
+            ]);
+
+        expect(found("merge questy")).toEqual([["merge questy", "merge requesty", 1]]);
+        // The two words of "ten TanStack" sound like "Tan" and "Stack", and "a" like "ALL".
+        expect(found("ten TanStack")).toEqual([]);
+        expect(found("a ORG")).toEqual([]);
+    });
+
     test("one explicit stem fix preserves five endings and rejects unrelated longer words", () => {
         const fix = {
             heard: "i na browser",

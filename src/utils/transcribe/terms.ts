@@ -258,11 +258,20 @@ function partsMatch(run: RunKeys, term: IndexedTerm): boolean {
     let next = 0;
 
     for (const word of run.run.split(" ")) {
+        // The term itself inside a longer run ("ten TanStack") was heard right, and the word beside it is not part of it.
+        if (compact(word) === term.compact) {
+            return false;
+        }
+
         const key = phoneticKey(word);
         let found = -1;
 
         for (let part = next; part < term.partKeys.length; part++) {
-            if (similarityScore(key, term.partKeys[part]!) >= PART_MIN) {
+            // One sound says nothing about a longer part: "a" is no misheard "ALL".
+            if (
+                key === term.partKeys[part] ||
+                (key.length > 1 && similarityScore(key, term.partKeys[part]!) >= PART_MIN)
+            ) {
                 found = part;
                 break;
             }
