@@ -1,14 +1,19 @@
+import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore, type NeverCaptureSettings } from "@genesiscz/utils/meetings/config";
+import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import {
     type CaptureBlockersStatus,
     type LaunchFailure,
+    type LaunchTarget,
     type NeverCaptureAction,
     neverCapturePlan,
 } from "@genesiscz/utils/screen-recorder/capture-blockers";
 import type { NeverCaptureSetup } from "@genesiscz/utils/screen-recorder/recording";
 import type { CaptureBlocker, FrameRecorder } from "@genesiscz/utils/screen-recorder/types";
-import { frameRecorderFor } from "./recorder-shared";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { claimRecorderPid } from "./recorder-adapters";
+import { frameRecorderFor, readRecorderState, recorderFiles } from "./recorder-shared";
 
 const { log } = logger.scoped("meetings-never-capture");
 
@@ -70,6 +75,8 @@ export async function startNeverCapture(options: {
     settings: NeverCaptureSettings;
     /** How the recording takes the system sound: in its continuous session (the tap is possible), in the pieces, or not. */
     systemSound: "session" | "pieces" | "none";
+    /** Before the first app is asked to quit: a recorder killed during the quit still owes them. */
+    beforeQuit?: (apps: CaptureBlocker[]) => void;
     onQuit?: (apps: CaptureBlocker[]) => void;
 }): Promise<NeverCaptureStart | undefined> {
     const { recorder, settings } = options;
@@ -122,6 +129,7 @@ export async function startNeverCapture(options: {
 
             if (planned.length > 0) {
                 let confirmed: CaptureBlocker[] = [];
+                options.beforeQuit?.(planned);
 
                 try {
                     confirmed = (await recorder.quitApps(planned)).gone;
@@ -193,7 +201,7 @@ function ignoreNote(blockers: readonly CaptureBlocker[]): string {
 /** Starts the apps a recording quit again; answers a note per app that did not start. Never throws. */
 export async function relaunchQuitApps(options: {
     recorder: FrameRecorder;
-    apps: readonly CaptureBlocker[];
+    apps: readonly LaunchTarget[];
 }): Promise<string[]> {
     if (options.apps.length === 0) {
         return [];
@@ -217,6 +225,54 @@ export async function relaunchQuitApps(options: {
     }
 
     return failures.map((failure) => `${failure.app.name} did not start again after the recording: ${failure.reason}`);
+}
+
+/**
+ * Starts the apps again that a recorder quit before it was killed, for a recording that nobody starts again. The list is
+ * taken from the state file under the recorder's own claim, so a recorder that starts meanwhile keeps it instead.
+ * Answers a note per app that did not start.
+ */
+export async function relaunchAppsOfDeadRecorder(options: {
+    store: MeetingStore;
+    recorder?: FrameRecorder;
+    config?: MeetingsConfig;
+}): Promise<string[]> {
+    const { store } = options;
+
+    if (!readRecorderState(store).state?.quitApps?.length) {
+        return [];
+    }
+
+    const files = recorderFiles(store);
+    let apps: LaunchTarget[];
+
+    try {
+        const claim = await claimRecorderPid(files.pid);
+
+        try {
+            const { state } = readRecorderState(store);
+            apps = state?.quitApps ?? [];
+
+            if (state) {
+                atomicWriteFileSync(files.state, SafeJSON.stringify({ ...state, quitApps: undefined }, null, 2));
+            }
+        } finally {
+            claim.release();
+        }
+    } catch (error) {
+        log.debug({ error }, "a recorder runs, so it starts the quit apps again itself");
+        return [];
+    }
+
+    const { recorder, settings } = await neverCaptureContext(options);
+
+    if (!settings.relaunch) {
+        return [];
+    }
+
+    const failures = await relaunchQuitApps({ recorder, apps });
+    log.info({ apps: apps.map((app) => app.name), failures }, "started the apps of a killed recorder again");
+    return failures;
 }
 
 /** The `record status` lines of a recording's never-capture status. */

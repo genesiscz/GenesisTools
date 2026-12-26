@@ -14,6 +14,7 @@ import {
     RecorderFailedError,
     type RecorderState,
     type RunRecorderOptions,
+    readRecorderState,
     recorderFiles,
     STOP_ANSWER_MS,
 } from "@app/meetings/lib/recorder-shared";
@@ -447,7 +448,9 @@ export async function runRecorder(options: MeetingRecorderOptions): Promise<Reco
 
     try {
         const initial = store.read(meetingId);
-        const run = new MeetingRun({ ...options, deps, initial, stateFile });
+        // The claim is ours, so a state file that is still here belongs to a recorder that was killed.
+        const quitApps = readRecorderState(store).state?.quitApps;
+        const run = new MeetingRun({ ...options, deps, initial, stateFile, quitApps });
         const callWindow = options.callWindow?.({
             folder: run.folder,
             onNote: (text) => {

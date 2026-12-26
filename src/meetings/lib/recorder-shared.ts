@@ -107,6 +107,10 @@ const recorderStateSchema = z.object({
     stopReason: z.enum(RECORDING_STOP_REASONS).optional(),
     /** The never-capture windows the recording found, the path frames and sound take, and the apps it quit. */
     captureBlockers: captureBlockersStatusSchema.optional(),
+    /** The apps to start again at the recording's end. A state that nobody retired still owes them: its recorder died. */
+    quitApps: z
+        .array(z.object({ name: z.string(), bundleId: z.string().optional(), path: z.string().optional() }))
+        .optional(),
 });
 export type RecorderState = z.infer<typeof recorderStateSchema>;
 
