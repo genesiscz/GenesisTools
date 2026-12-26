@@ -9,6 +9,7 @@ import { voiceReports } from "@app/meetings/lib/engine/words/report";
 import { compressFrames } from "@app/meetings/lib/frame-compress";
 import { findingsFromDecisions } from "@app/meetings/lib/from-decisions";
 import { liveMeetingLevels, savedMeetingLevels } from "@app/meetings/lib/levels";
+import { repairLines } from "@app/meetings/lib/line-repair";
 import { packMeeting, readLineTable } from "@app/meetings/lib/line-table";
 import { lookMeeting } from "@app/meetings/lib/look";
 import { matchPreview } from "@app/meetings/lib/match-preview";
@@ -43,6 +44,7 @@ import {
     assignLines,
     audioApply,
     audioClock,
+    audioLines,
     audioPlan,
     autostartMethod,
     type backfillVoices,
@@ -430,6 +432,14 @@ export class MeetingsToolset extends ReplToolset {
                     clock: async (input: z.input<typeof audioClock.params> = {}) => {
                         const { meeting, apply } = audioClock.params.parse(input);
                         return recheckSoundClocks({
+                            store,
+                            records: meeting ? [recordOf(store, meeting)] : store.list(),
+                            ...(apply ? { apply } : {}),
+                        });
+                    },
+                    lines: async (input: z.input<typeof audioLines.params> = {}) => {
+                        const { meeting, apply } = audioLines.params.parse(input);
+                        return repairLines({
                             store,
                             records: meeting ? [recordOf(store, meeting)] : store.list(),
                             ...(apply ? { apply } : {}),

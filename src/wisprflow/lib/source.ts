@@ -4,7 +4,7 @@ import { withVaultPurpose } from "@genesiscz/utils/security/vault-purpose";
 import { readImportedExport } from "./imported";
 import { getLocalMeeting, localAvailable, localMeetingIdForShareSlug } from "./local";
 import { getMcpMeeting, McpUnavailableError, resolveMcpShareLink } from "./mcp";
-import { transcriptGapNote } from "./render";
+import { lineShiftNote, transcriptGapNote } from "./render";
 import type { Meeting, SourceChoice, Sourced } from "./types";
 
 const { log } = logger.scoped("wisprflow-source");
@@ -88,6 +88,8 @@ export async function loadMeeting(
                 notes.push("A speaker rename is on this Mac only; the MCP still returns the old names.");
             }
 
+            notes.push(...(local.lineShifts ?? []).map(lineShiftNote));
+
             if (local.transcriptGap) {
                 notes.push(transcriptGapNote(local.transcriptGap));
             }
@@ -100,6 +102,8 @@ export async function loadMeeting(
 
         if (imported) {
             notes.push("The meeting was imported from an export.");
+
+            notes.push(...(imported.lineShifts ?? []).map(lineShiftNote));
 
             if (imported.transcriptGap) {
                 notes.push(transcriptGapNote(imported.transcriptGap));

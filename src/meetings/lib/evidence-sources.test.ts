@@ -404,6 +404,23 @@ describe("what each source of a meeting gave", () => {
         expect(nothing.incomplete).toContain("sound");
         expect(nothing.incomplete).toContain("speaking");
     });
+    test("a side that its file lacks is said with its times, although the file is as long as the meeting", () => {
+        const report = describeOf([
+            reported({
+                id: "wisprflow",
+                label: "Wispr Flow",
+                ownsWords: true,
+                tracks: soundOf(0, LENGTH, ["mic", "call"]),
+                soundGaps: { mic: [{ fromSec: 40 * MINUTE, toSec: LENGTH }], call: [] },
+            }),
+        ]);
+        expect(report.sources[0]!.facts.find(({ fact }) => fact === "sound")).toMatchObject({
+            state: "part",
+            text: "The microphone for 40 of 58 minutes, the call for all 58 minutes. The file has no sound of the microphone from 40:00 to 58:00.",
+        });
+        expect(report.incomplete).toContain("sound");
+    });
+
     test("a source whose evidence failed still tells its words and its sound", () => {
         const texts = textsOf([
             reported({

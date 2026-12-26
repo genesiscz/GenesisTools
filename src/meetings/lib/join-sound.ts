@@ -40,7 +40,7 @@ import { sourceRefOf } from "./sources";
 const { log } = logger.scoped("meetings-join");
 
 /** Caches the readers build from the record's one source file: built again from the joined file. */
-const SOUND_CACHES = [
+export const SOUND_CACHES = [
     "energy.bin",
     "echo.json",
     "voice-lines.json",

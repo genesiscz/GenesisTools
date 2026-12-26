@@ -110,6 +110,14 @@ export async function finishMeeting(params: FinishParams, context: FinishContext
         throw new Error(`A review requires three-pass mode; this finish runs ${describeMode(resolved)}.`);
     }
 
+    const record = input.review ? undefined : context.store.resolve(input.ref);
+
+    if (record) {
+        // Before the finish reads the record: names given to lines at a wrong time would be names of other lines.
+        const { repairLinesBefore } = await import("./line-repair");
+        await repairLinesBefore(context.store, record);
+    }
+
     const result = await runFinishIntent({ ...input, mode: runnable.data }, context);
 
     // The finish is saved and published by now, so a failure here must not turn its result into an error.

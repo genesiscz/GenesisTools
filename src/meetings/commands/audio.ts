@@ -2,7 +2,9 @@ import { readFile } from "node:fs/promises";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { formatClock } from "@genesiscz/utils/transcribe/render";
 import type { Command } from "commander";
+import { type LineRepair, repairLines } from "../lib/line-repair";
 import { recordOf } from "../lib/service/handlers";
 import { fail } from "../lib/shared";
 import { hasClockStep, type SoundClock } from "../lib/sound-clock";
@@ -43,6 +45,48 @@ export function printClocks(result: SoundRecheck): void {
     }
 }
 
+function printLines(result: LineRepair): void {
+    out.println(`Checked ${result.checked} meetings.`);
+
+    for (const one of result.meetings) {
+        const verb = result.applied ? "moved" : "would move";
+        out.println(`  ${one.meeting}`);
+
+        for (const { channel, lines, shiftSec, fromSec } of one.shifts) {
+            const side = channel === "mic" ? "microphone" : "call";
+            out.println(
+                `    ${lines} lines of the ${side} from ${formatClock(fromSec)} on were said ${shiftSec} s later`
+            );
+        }
+
+        if (one.lines) {
+            const { moved, split, dropped, unplaced } = one.items;
+            out.println(`    items: ${moved} ${verb}, ${split} in several parts, ${dropped} dropped, ${unplaced} stay`);
+            out.println(`    lines that stood there twice: ${one.repeated}`);
+        }
+
+        if (one.sound) {
+            out.println(`    the sound of that side ${result.applied ? "is" : "would be"} put at the same time`);
+        }
+
+        if (one.samples > 0) {
+            out.println(`    ${one.samples} voice samples keep their old seconds`);
+        }
+
+        if (one.backup) {
+            out.println(`    the folder as it was: ${one.backup}`);
+        }
+    }
+
+    for (const { meeting, reason } of result.skipped) {
+        out.println(`  not checked, ${meeting}: ${reason}`);
+    }
+
+    if (result.meetings.length > 0 && !result.applied) {
+        out.println("Nothing was written. Add --apply to move them.");
+    }
+}
+
 export function registerAudioCommands(program: Command): void {
     const audio = program.command("audio").description("Permanent local source audio and explicit backfill");
     audio
@@ -78,6 +122,32 @@ export function registerAudioCommands(program: Command): void {
                     out.result(result);
                 } else {
                     printClocks(result);
+                }
+            } catch (error) {
+                fail(error);
+            }
+        });
+    audio
+        .command("lines")
+        .argument("[meeting]", "meeting id, a unique prefix, last, or wisprflow:<id>; every meeting when absent")
+        .description(
+            "Find meetings whose source lost sound of one side and wrote the lines of that side too early, and move them back"
+        )
+        .option("--apply", "move the lines, the items on them and the sound of that side, after a backup")
+        .option("--json", "print the result as JSON")
+        .action(async (meeting: string | undefined, opts: { apply?: boolean; json?: boolean }) => {
+            try {
+                const store = new MeetingStore();
+                const result = await repairLines({
+                    store,
+                    records: meeting ? [recordOf(store, meeting)] : store.list(),
+                    ...(opts.apply ? { apply: true } : {}),
+                });
+
+                if (opts.json) {
+                    out.result(result);
+                } else {
+                    printLines(result);
                 }
             } catch (error) {
                 fail(error);

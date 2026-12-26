@@ -25,6 +25,7 @@ import {
 import { dictionaryEntrySchema } from "@genesiscz/utils/transcribe/dictionary";
 import { DEFAULT_SPAN_GAP_SEC } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
+import { lineRepairSchema } from "../line-repair-schema";
 import { meetingTimeRangeSchema } from "../moment-schema";
 import { callWindowOptionsSchema } from "../own-recording/call-window-report";
 import { soundRecheckSchema } from "../sound-recheck";
@@ -831,6 +832,15 @@ export const audioClock = defineMethod({
     effect: "reversible",
     doc: `Compares our own tracks with the sound of the source and returns the recordings where they play the wrong seconds: a track lies more than 0.1 s beside the source (moved: by how many seconds each track moves), or the source stopped and went on (clock.later: a correction after each step). Each has its saved clock (before) and the measured one (clock). Writes only with apply: true, after a backup of the old clock. Without a meeting it reads every recording, a few seconds each. CLI twin: ${toolCommand("meetings", "audio", "clock")} [<meeting>] [--apply] --json.`,
 });
+export const audioLines = defineMethod({
+    name: "audio.lines",
+    params: z.object({ meeting: z.string().min(1).optional(), apply: z.boolean().optional() }).strict(),
+    result: lineRepairSchema,
+    resultName:
+        "{ checked, meetings: { meeting, shifts, lines, repeated, items, journal, sound, samples, backup? }[], skipped, applied }",
+    effect: "reversible",
+    doc: `Finds meetings whose source lost sound of one side in its own file and wrote the final lines of that side too early (shifts: channel, old times, shiftSec, number of lines). With apply: true it moves the lines, the items, the decision journal and the answers on them (moved, split, dropped, unplaced) and the sound of that side, after a backup of the folder. A finish does the same by itself before it names lines. Without a meeting it reads every one. CLI twin: ${toolCommand("meetings", "audio", "lines")} [<meeting>] [--apply] --json.`,
+});
 
 export const configGet = defineMethod({
     name: "config.get",
@@ -1477,6 +1487,7 @@ export const meetingsToolsetApi = defineApi({
         audioPlan,
         audioApply,
         audioClock,
+        audioLines,
         configSet,
         captureCostMethod,
         captureBlockersMethod,

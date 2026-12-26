@@ -12,6 +12,7 @@ import type {
     TranscriptSource,
 } from "@genesiscz/utils/meetings/sources";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 
 const { log } = logger.scoped("meetings-source-copy");
@@ -226,7 +227,13 @@ export async function captureSourceCopy(options: {
     meeting: SourceMeeting;
 }): Promise<void> {
     const { folder, source, meeting } = options;
-    saveSourceCopy(folder, "meeting", { sourceId: source.id, sourceMeetingId: meeting.sourceMeetingId }, meeting);
+    const ref = { sourceId: source.id, sourceMeetingId: meeting.sourceMeetingId };
+    const lines = heldLines(readSourceCopy(folder, "meeting", ref)?.value, meeting);
+
+    if (lines.write) {
+        saveSourceCopy(folder, "meeting", ref, lines.value);
+    }
+
     await captureEvidenceAndClock({ folder, source, sourceMeetingId: meeting.sourceMeetingId });
 }
 
@@ -299,7 +306,33 @@ function keptLines(folder: string, ref: SourceCopyRef, meeting: SourceMeeting): 
         }
     }
 
-    return { value: meeting, write: true };
+    // The same answer as last time needs no look at the saved lines.
+    return copyHeader(folder, "meeting", ref)?.sha256 === digest(withoutProviderAudio(meeting))
+        ? { value: meeting, write: true }
+        : heldLines(readSourceCopy(folder, "meeting", ref)?.value, meeting);
+}
+
+/**
+ * Every saved item names its line by the time and the number that the copy has. When the source now gives the same
+ * lines at other times (`SourceMeeting.lineShifts`), the copy's lines are the answer until the copy and the items move
+ * together (`repairLines`). Lines that moved stay moved, also when the source has lost the live lines that proved it.
+ * A copy without these lines (a draft, a first read) holds nothing back.
+ */
+export function heldLines(saved: SourceMeeting | undefined, fresh: SourceMeeting): Kept<SourceMeeting> {
+    const { lineShifts, ...meeting } = fresh;
+
+    if (!saved || !(lineShifts || saved.lineShifts) || !hasLinesElsewhere(saved.transcript, fresh.transcript)) {
+        return { value: fresh, write: true };
+    }
+
+    const shifts = saved.lineShifts ? { lineShifts: saved.lineShifts } : { heldLineShifts: lineShifts };
+    return { value: { ...meeting, transcript: saved.transcript, speakers: saved.speakers, ...shifts }, write: false };
+}
+
+/** Whether the same line, by the source's own id, starts at another time. */
+export function hasLinesElsewhere(saved: readonly TranscriptEntry[], fresh: readonly TranscriptEntry[]): boolean {
+    const starts = new Map(fresh.flatMap(({ id, startSec }) => (id === undefined ? [] : [[id, startSec]])));
+    return saved.some(({ id, startSec }) => id !== undefined && starts.has(id) && starts.get(id) !== startSec);
 }
 
 function keep<P extends "evidence" | "clock">(

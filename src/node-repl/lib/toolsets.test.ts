@@ -326,7 +326,7 @@ interface MeetingsHandle {
     show(input: unknown): Promise<unknown>;
     voiceReadiness(input: unknown): Promise<unknown>;
     items: Record<"recheck" | "undoRecheck", (input: unknown) => Promise<unknown>>;
-    audio: { clock(input?: unknown): Promise<unknown> };
+    audio: { clock(input?: unknown): Promise<unknown>; lines(input?: unknown): Promise<unknown> };
     voices: ((input: unknown) => Promise<MeetingsResult<"voices.list">>) & VoiceDoors;
     lineEligibility(input: { meeting: string; line: number }): Promise<unknown>;
     join(input: { meetings: string[]; dryRun?: boolean }): Promise<unknown>;
@@ -616,6 +616,14 @@ describe("toolset method names", () => {
         const meetings = await loadMeetings();
         await expect(meetings.audio.clock({ meeting: "no-such-a" })).rejects.toThrow('No meeting "no-such-a"');
         expect(await meetings.audio.clock()).toMatchObject({ meetings: [], applied: false });
+    });
+
+    test("meetings.audio.lines names its CLI twin and refuses a meeting that does not exist", async () => {
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.audio.lines")).toContain("meetings audio lines");
+        const meetings = await loadMeetings();
+        await expect(meetings.audio.lines({ meeting: "no-such-a" })).rejects.toThrow('No meeting "no-such-a"');
+        expect(await meetings.audio.lines()).toMatchObject({ meetings: [], applied: false });
     });
 
     test("meetings.join names its CLI twin and joins through the same core as tools meetings join", async () => {

@@ -8,7 +8,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { CalendarPerson } from "@genesiscz/utils/meetings/calendar-entry";
 import { speakerLabel } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
-import { completeTranscript, type LiveLine, parseLive } from "./live";
+import { finalTranscript, type LiveLine, parseLive } from "./live";
 import { fillMentions, resolveSpeakers, selfName } from "./speakers";
 import type { CalendarEvent, Folder, Meeting, MeetingSummary, ScratchpadNote } from "./types";
 
@@ -299,9 +299,9 @@ export function getLocalMeeting(id: string, dir = WISPR_DIR): Meeting | undefine
             speaker: speakerLabel(participants, line.speaker?.id),
             text: (line.id ? edits.get(line.id) : undefined) ?? line.text!.trim(),
         }));
-        const { transcript, gap } = completeTranscript(refined, readLive(id, dir), participants);
+        const { transcript, gap, shifts } = finalTranscript(refined, readLive(id, dir), participants);
         log.debug(
-            { id, entries: transcript.length, corrections: edits.size, speakers: participants.length, gap },
+            { id, entries: transcript.length, corrections: edits.size, speakers: participants.length, gap, shifts },
             "read local meeting"
         );
         const draft = isDraft(row, refined.length, transcript.length);
@@ -314,6 +314,7 @@ export function getLocalMeeting(id: string, dir = WISPR_DIR): Meeting | undefine
             transcript,
             speakerRenamePending: row.speakerMapPendingPush === 1,
             transcriptGap: gap,
+            ...(shifts.length ? { lineShifts: shifts } : {}),
             ...(draft ? { transcriptDraft: true } : {}),
         };
     }, dir);

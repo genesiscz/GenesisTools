@@ -5,6 +5,7 @@ import {
     type SourceFact,
     type TranscriptSource,
 } from "@genesiscz/utils/meetings/sources";
+import type { LineShift } from "@genesiscz/utils/transcribe/line-places";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { answered, byTime, longSilences, united, validUntil } from "./evidence-sources";
 import { pieceSpan, type Seat, type SoundTrack } from "./sound";
@@ -22,6 +23,8 @@ export interface ReportedSource {
     failure?: string;
     /** Its own tracks whose files are there. */
     tracks: readonly SoundTrack[];
+    /** Where a side has no sound inside its files (`soundGaps`). */
+    soundGaps?: Record<Seat, readonly EvidenceSpan[]>;
     /** What it knows of its microphones, in sentences: which ones it used and where one heard the person badly. */
     microphones?: readonly string[];
 }
@@ -30,7 +33,15 @@ export interface SourceReportInput {
     meeting: string;
     lengthSec: number;
     /** The lines of the meeting; a text says why there are none. */
-    lines: { count: number; fromSec: number; toSec: number } | { missing: string };
+    lines:
+        | {
+              count: number;
+              fromSec: number;
+              toSec: number;
+              /** Lines that the source wrote too early: moved to their time, or still at the old one (`held`). */
+              shifts?: { lines: readonly LineShift[]; held: boolean };
+          }
+        | { missing: string };
     /** Why the call shows nobody as speaking and lists nobody; absent when it can. */
     noCallWindow?: string;
     sources: readonly ReportedSource[];
@@ -152,8 +163,33 @@ function readGaps(evidence: MeetingEvidence, lengthSec: number): Array<{ reason:
         .sort((a, b) => b.sec - a.sec);
 }
 
+const SIDES: Record<Seat, string> = { mic: "the microphone", call: "the call" };
+
+function shiftSentence({ channel, lines, shiftSec }: LineShift, held: boolean, amounts: Amounts): string {
+    const which = `${lines} lines of ${channel === "mic" ? SIDES.mic : SIDES.call}`;
+    return held
+        ? `${which} stand ${amounts.of(shiftSec)} before they were said, because the source lost sound. The next finish moves them.`
+        : `${which} were written ${amounts.of(shiftSec)} too early, because the source lost sound, and stand where they were said.`;
+}
+
+/** The spans without the gaps in them. */
+function without(spans: readonly EvidenceSpan[], gaps: readonly EvidenceSpan[]): EvidenceSpan[] {
+    return gaps.reduce<EvidenceSpan[]>(
+        (left, gap) =>
+            left.flatMap(({ fromSec, toSec }) =>
+                [
+                    { fromSec, toSec: Math.min(toSec, gap.fromSec) },
+                    { fromSec: Math.max(fromSec, gap.toSec), toSec },
+                ].filter((part) => part.toSec > part.fromSec)
+            ),
+        [...spans]
+    );
+}
+
 const READERS: Record<ReportedFact, FactReader> = {
-    words: ({ ownsWords }, { lines, sources }, { lengthSec }) => {
+    words: ({ ownsWords }, { lines, sources }, amounts) => {
+        const { lengthSec } = amounts;
+
         if ("missing" in lines) {
             return none(lines.missing);
         }
@@ -163,15 +199,20 @@ const READERS: Record<ReportedFact, FactReader> = {
             return none(owner ? `The transcript has the words of ${owner}.` : "It gave no words.");
         }
 
-        const { count, fromSec, toSec } = lines;
-        return count === 0
-            ? { ...none("The transcript is empty."), count }
-            : {
-                  state: "whole",
-                  count,
-                  coveredSec: lengthOf([{ fromSec, toSec }], lengthSec),
-                  text: `${count} ${count === 1 ? "line" : "lines"}, from ${formatClock(Math.max(0, fromSec))} to ${formatClock(toSec)}.`,
-              };
+        const { count, fromSec, toSec, shifts } = lines;
+
+        if (count === 0) {
+            return { ...none("The transcript is empty."), count };
+        }
+
+        const all = `${count} ${count === 1 ? "line" : "lines"}, from ${formatClock(Math.max(0, fromSec))} to ${formatClock(toSec)}.`;
+        const moved = shifts?.lines.map((one) => shiftSentence(one, shifts.held, amounts)) ?? [];
+        return {
+            state: shifts?.held ? "part" : "whole",
+            count,
+            coveredSec: lengthOf([{ fromSec, toSec }], lengthSec),
+            text: [all, ...moved].join(" "),
+        };
     },
     channels: ({ evidence }, _input, amounts) => {
         const spans = evidence ? answered(evidence, "channels", amounts.lengthSec) : [];
@@ -220,13 +261,16 @@ const READERS: Record<ReportedFact, FactReader> = {
             ? none(noCallWindow ?? "Nobody was read from the call.")
             : { state: "whole", count, text: `${count} ${count === 1 ? "person" : "people"}.` };
     },
-    sound: ({ tracks }, _input, amounts) => {
+    sound: ({ tracks, soundGaps }, _input, amounts) => {
         const spans = (seat: Seat) =>
-            tracks.filter((track) => track.seat === seat).flatMap((track) => track.pieces.map(pieceSpan));
+            without(
+                tracks.filter((track) => track.seat === seat).flatMap((track) => track.pieces.map(pieceSpan)),
+                soundGaps?.[seat] ?? []
+            );
         const seats = { mic: spans("mic"), call: spans("call") };
         const sides = [
-            { name: "the microphone", sec: lengthOf(seats.mic, amounts.lengthSec) },
-            { name: "the call", sec: lengthOf(seats.call, amounts.lengthSec) },
+            { name: SIDES.mic, sec: lengthOf(seats.mic, amounts.lengthSec) },
+            { name: SIDES.call, sec: lengthOf(seats.call, amounts.lengthSec) },
         ];
         const [mic, call] = sides.map(({ sec }) => amounts.share(sec));
         const kept = sides.filter(({ sec }) => sec > 0);
@@ -236,6 +280,12 @@ const READERS: Record<ReportedFact, FactReader> = {
             return none("None on this Mac.");
         }
 
+        const holes = (["mic", "call"] as const).flatMap((seat) =>
+            united(soundGaps?.[seat] ?? []).map(
+                ({ fromSec, toSec }) =>
+                    `The file has no sound of ${SIDES[seat]} from ${formatClock(Math.max(0, fromSec))} to ${formatClock(Math.min(toSec, amounts.lengthSec))}.`
+            )
+        );
         const text =
             kept.length === 1
                 ? `Only ${kept[0]!.name}, for ${amounts.share(kept[0]!.sec)}.`
@@ -246,7 +296,7 @@ const READERS: Record<ReportedFact, FactReader> = {
             state: amounts.isWhole(coveredSec) ? "whole" : "part",
             coveredSec: kept.length === 1 ? kept[0]!.sec : coveredSec,
             seats,
-            text,
+            text: [text, ...holes].join(" "),
         };
     },
 };

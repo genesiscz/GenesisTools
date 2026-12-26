@@ -1,4 +1,6 @@
 import { SafeJSON } from "@genesiscz/utils/json";
+import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
+import { type LineShift, placeLines } from "@genesiscz/utils/transcribe/line-places";
 import { speakerLabel } from "@genesiscz/utils/transcribe/speakers";
 import type { Participant, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import type { TranscriptGap } from "./types";
@@ -169,4 +171,41 @@ export function completeTranscript(
         transcript: [...refined, ...tail],
         gap: { refinedUntilSec, liveUntilSec: Math.floor(liveUntilSec), appendedLines: tail.length },
     };
+}
+
+/**
+ * The final transcript of a meeting. The app can lose a piece of one channel in its sound file (seen after a dictation
+ * during a meeting: 19 minutes of the microphone) and then writes the refined lines of that channel on the clock of the
+ * short file. Its live lines keep the time of the recording, so the refined lines go back there first, and only then
+ * is the end of the refined text known.
+ */
+export function finalTranscript(
+    refined: TranscriptEntry[],
+    live: LiveLine[],
+    participants: Participant[]
+): { transcript: TranscriptEntry[]; gap?: TranscriptGap; shifts: LineShift[] } {
+    const { transcript, shifts } = placeLines(refined, liveSegments(live));
+    return { ...completeTranscript(transcript, live, participants), shifts };
+}
+
+/** The live lines that say when and on which channel they were heard. */
+export function liveSegments(live: LiveLine[]): Array<EvidenceSegment & { line: LiveLine }> {
+    return live.flatMap((line) => {
+        const source = line.speaker?.source;
+
+        if ((source !== "mic" && source !== "system") || line.endRecordingMs === undefined) {
+            return [];
+        }
+
+        const text = line.text?.trim();
+        return [
+            {
+                startSec: line.startRecordingMs! / 1000,
+                endSec: line.endRecordingMs / 1000,
+                channel: source,
+                ...(text ? { text } : {}),
+                line,
+            },
+        ];
+    });
 }
