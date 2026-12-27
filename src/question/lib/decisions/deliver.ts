@@ -49,6 +49,7 @@ import { sendT3ThreadMessage, t3CliPath } from "@genesiscz/utils/t3code/thread-c
 import { workerSourceHome } from "@genesiscz/utils/worker/delivery";
 import type { WorkerMetaStore } from "@genesiscz/utils/worker/meta-store";
 import { z } from "zod";
+import { EXTERNAL_SESSION_ID } from "../inbox/unread";
 import { DeliveryUnknownError, NotDeliveredError } from "./delivery-errors";
 import { deliverySentence } from "./delivery-text";
 
@@ -871,6 +872,13 @@ async function steerCodexWorker(
     };
 }
 
+/**
+ * A post without a session (`EXTERNAL_SESSION_ID`) names no recipient. Its placeholder id used to be searched like a
+ * real one and matched three panes that show the word, so an answer could have reached a stranger.
+ */
+const NO_SESSION_REASON =
+    "No session asked this, so no agent can receive the answer. Copy it to the agent that needs it.";
+
 /** How one harness's answers travel before the cmux pane. */
 export interface HarnessAnswer {
     /** The routes, tried in order; the cmux pane comes after them. */
@@ -1058,6 +1066,10 @@ export async function locateDelivery(
     { session, provider, sourceHome }: { session: string; provider?: string; sourceHome?: string },
     deps: DeliverDeps = {}
 ): Promise<LocatedDelivery | NoTarget> {
+    if (session === EXTERNAL_SESSION_ID) {
+        return { kind: "none", reason: NO_SESSION_REASON };
+    }
+
     const edges = edgesOf(deps);
     const harness = nativeHarness(provider);
 
@@ -1104,6 +1116,10 @@ export async function deliverToSession(
     },
     deps: DeliverDeps = {}
 ): Promise<DeliveryResult> {
+    if (session === EXTERNAL_SESSION_ID) {
+        return { channel: "queued", delivered: false, error: NO_SESSION_REASON };
+    }
+
     const edges = edgesOf(deps);
     const harness = nativeHarness(provider);
     const queueTarget: { provider: AccountProviderAlias; sessionId: string; sourceHome: string } | undefined =

@@ -28,7 +28,7 @@ export interface WidgetInboxGroup {
     /** A `message` item's stored markdown, cut to `MESSAGE_PREVIEW_CHARS` + 1 so the reader can tell it was cut. */
     messageText?: string | null;
     reply?: InboxReply;
-    /** A `message` item's sender label, else its source (`cli`). */
+    /** The sender label of a `message` item, or of any item no session sent; else its source (`cli`). */
     sender?: string | null;
     /** Items after the window's `clearedAt`. */
     afterClear: number;
@@ -67,8 +67,8 @@ const INBOX_COLUMNS = `id, COALESCE(NULLIF(session_id,''),id) AS sessionId,
              WHEN agent IN ('codex','grok') THEN agent ELSE 'unknown' END AS provider,
         COALESCE(session_title,session_id,id) AS title, COALESCE(project,'') AS project,
         COALESCE(cwd,'') AS cwd, ts AS at, substr(question,1,400) AS itemTitle, tag AS itemTag, CASE WHEN tag = 'message' THEN 1 ELSE 0 END AS messageKind,
-        CASE WHEN session_id='unknown' AND tag='message' THEN project END AS externalProject,
-        CASE WHEN session_id='unknown' AND tag='message' THEN COALESCE(NULLIF(trim(agent_label),''),source) END AS externalSender`;
+        CASE WHEN session_id='unknown' THEN project END AS externalProject,
+        CASE WHEN session_id='unknown' THEN COALESCE(NULLIF(trim(agent_label),''),source) END AS externalSender`;
 /** An entry the inbox can list: not superseded, and not the stored answer of a pending form. */
 const INBOX_LISTED = "superseded_by IS NULL AND NOT EXISTS (SELECT 1 FROM qa_pending WHERE entry_id=entries.id)";
 
@@ -77,10 +77,10 @@ const UNSEEN = `unseen AS (
     FROM entries WHERE read_at IS NULL AND ${INBOX_LISTED}
 )`;
 
-/** The session id the Q→A log files a message under when no session sent it (an external sender). */
+/** The session id the Q→A log files an entry under when no session sent it: a script, a daemon, a monitor. */
 export const EXTERNAL_SESSION_ID = "unknown";
 
-/** Who wrote a message no session sent: its project and sender label, the words the widget and the hub show. */
+/** Who wrote an entry no session sent: its project and sender label, the words the widget and the hub show. */
 export function externalMessageOrigin(project: string, sender?: string | null): string {
     return [project, sender].filter(Boolean).join(" · ") || "External sender";
 }
@@ -153,8 +153,15 @@ export interface InboxGroupEntry {
     question: string;
     text: string;
     more?: true;
+    /** Read already, by itself or by "Mark all read". */
+    read?: true;
 }
 
+/**
+ * The entries before `id` in its inbox group (one session or one external sender, answers or messages), unread ones
+ * first. The anchor may be read: the widget marks an entry read the moment it is opened, which is when it asks. The
+ * read ones fill the page, so a group that was counted never answers "none remain".
+ */
 export function readInboxGroupEntries({
     id,
     limit,
@@ -175,11 +182,10 @@ export function readInboxGroupEntries({
         read: (db) => {
             runMigrations(db, PENDING_MIGRATIONS, { tableName: "qa_pending" });
             const anchor = db
-                .query<{ sessionId: string; provider: string; cwd: string }, [string, number]>(`
-                WITH ${UNSEEN}
-                SELECT sessionId,provider,cwd FROM unseen WHERE id=?1 AND at>?2 AND messageKind=0
+                .query<{ sessionId: string; provider: string; cwd: string }, [string]>(`
+                SELECT sessionId,provider,cwd FROM (SELECT ${INBOX_COLUMNS} FROM entries WHERE id=?1 AND ${INBOX_LISTED})
             `)
-                .get(id, window.clearedAt);
+                .get(id);
 
             if (!anchor) {
                 return [];
@@ -187,23 +193,37 @@ export function readInboxGroupEntries({
 
             const staleBefore = sessionIsFresh?.(anchor) ? 0 : window.staleBefore;
             const rows = db
-                .query<{ id: string; at: number; question: string; answer: string }, [string, number, number, number]>(`
-                WITH RECURSIVE ${UNSEEN}, earlier AS (
-                    SELECT item.id,item.at FROM unseen anchor JOIN unseen item
+                .query<
+                    { id: string; at: number; isRead: number; question: string | null; answer: string | null },
+                    [string, number, number, number]
+                >(`
+                WITH RECURSIVE listed AS (
+                    SELECT ${INBOX_COLUMNS}, (read_at IS NOT NULL OR ts<=?2) AS isRead
+                    FROM entries WHERE ts>=?3 AND ${INBOX_LISTED}
+                ), anchor AS (
+                    SELECT ${INBOX_COLUMNS} FROM entries WHERE id=?1
+                ), earlier AS (
+                    SELECT item.id,item.at,item.isRead FROM anchor JOIN listed item
                         ON item.sessionId=anchor.sessionId AND item.provider=anchor.provider
-                    WHERE anchor.id=?1 AND item.messageKind=0 AND item.at>?2 AND item.at>=?3
-                        AND (item.at,item.id)<(anchor.at,anchor.id)
-                    ORDER BY item.at DESC,item.id DESC LIMIT ?4
+                        AND item.messageKind=anchor.messageKind
+                        AND item.externalProject IS anchor.externalProject AND item.externalSender IS anchor.externalSender
+                    WHERE (item.at,item.id)<(anchor.at,anchor.id)
+                    ORDER BY item.isRead,item.at DESC,item.id DESC LIMIT ?4
                 ), preview_source AS (
                     SELECT earlier.id,question,answer_md AS answer FROM earlier JOIN entries USING(id)
                 ), ${PREVIEW_PROJECTION}
-                SELECT earlier.id,earlier.at,q.text AS question,a.text AS answer FROM earlier
-                    JOIN previews q ON q.id=earlier.id AND q.field='question'
-                    JOIN previews a ON a.id=earlier.id AND a.field='answer'
-                ORDER BY earlier.at DESC,earlier.id DESC
+                SELECT earlier.id,earlier.at,earlier.isRead,q.text AS question,a.text AS answer FROM earlier
+                    LEFT JOIN previews q ON q.id=earlier.id AND q.field='question'
+                    LEFT JOIN previews a ON a.id=earlier.id AND a.field='answer'
+                ORDER BY earlier.isRead,earlier.at DESC,earlier.id DESC
             `)
                 .all(id, window.clearedAt, staleBefore, limit);
-            return rows.map((row) => ({ id: row.id, at: row.at, ...visibleReply(row.question, row.answer) }));
+            return rows.map((row) => ({
+                id: row.id,
+                at: row.at,
+                ...visibleReply(row.question ?? "", row.answer ?? ""),
+                ...(row.isRead ? { read: true as const } : {}),
+            }));
         },
     });
 }
@@ -267,7 +287,7 @@ export function readRecentlyReadEntries({
                 SELECT seen.id,sessionId,provider,title,seen.project,seen.cwd,at,itemTitle,itemTag,
                     q.text AS questionText, a.text AS answerText,
                     CASE WHEN messageKind=1 THEN substr(msg.answer_md,1,${MESSAGE_PREVIEW_CHARS + 1}) END AS messageText,
-                    CASE WHEN messageKind=1 THEN COALESCE(NULLIF(trim(msg.agent_label),''),msg.source) END AS sender
+                    CASE WHEN messageKind=1 OR sessionId='unknown' THEN COALESCE(NULLIF(trim(msg.agent_label),''),msg.source) END AS sender
                   FROM seen LEFT JOIN entries msg ON msg.id=seen.id
                     LEFT JOIN previews q ON q.id=seen.id AND q.field='question'
                     LEFT JOIN previews a ON a.id=seen.id AND a.field='answer'
@@ -315,7 +335,7 @@ export function readInboxData(window: WidgetInboxWindow): WidgetInboxData {
                     recentAfterClearTotal, recentAnswers, recentMessages,
                     q.text AS questionText, a.text AS answerText,
                     CASE WHEN messageKind=1 THEN substr(msg.answer_md,1,${MESSAGE_PREVIEW_CHARS + 1}) END AS messageText,
-                    CASE WHEN messageKind=1 THEN COALESCE(NULLIF(trim(msg.agent_label),''),msg.source) END AS sender
+                    CASE WHEN messageKind=1 OR sessionId='unknown' THEN COALESCE(NULLIF(trim(msg.agent_label),''),msg.source) END AS sender
                   FROM newest LEFT JOIN entries msg ON msg.id=newest.id
                     LEFT JOIN previews q ON q.id=newest.id AND q.field='question'
                     LEFT JOIN previews a ON a.id=newest.id AND a.field='answer'

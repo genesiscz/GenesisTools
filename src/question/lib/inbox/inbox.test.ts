@@ -2250,11 +2250,16 @@ test("the head and its earlier answers use the same unread partition and clear w
         expect(readInboxGroupEntries({ id: "a4", limit: 5, window })).toEqual([
             { id: "a3", at: 3, question: "Question 3", text: "Answer 3" },
             { id: "a2", at: 2, question: "Question 2", text: "Answer 2" },
+            // Before the last "Mark all read": it is listed as read, behind every unread one.
+            { id: "a1", at: 1, question: "Question 1", text: "Answer 1", read: true },
         ]);
-        expect(readInboxGroupEntries({ id: "a3", limit: 5, window })).toEqual([
+        expect(readInboxGroupEntries({ id: "a3", limit: 1, window })).toEqual([
             { id: "a2", at: 2, question: "Question 2", text: "Answer 2" },
         ]);
-        expect(readInboxGroupEntries({ id: "note", limit: 5, window })).toEqual([]);
+        // Messages have earlier ones too, and never an answer of the same session.
+        expect(readInboxGroupEntries({ id: "note", limit: 5, window })).toEqual([
+            { id: "older-note", at: 6, question: "Older note", text: "Earlier message" },
+        ]);
         expect(readInboxGroupEntries({ id: "a4", limit: 5, window: { ...window, staleBefore: 3 } })).toHaveLength(1);
         expect(
             readInboxGroupEntries({
@@ -2263,9 +2268,47 @@ test("the head and its earlier answers use the same unread partition and clear w
                 window: { ...window, staleBefore: 3 },
                 sessionIsFresh: () => true,
             })
-        ).toHaveLength(2);
+        ).toHaveLength(3);
     });
 });
+test("an opened answer still finds its earlier ones: unread first, then the read ones, within its own sender", async () => {
+    const root = mkdtempSync(join(tmpdir(), "inbox-opened-"));
+    await env.testing.withOverrides({ GENESIS_TOOLS_HOME: root, QUESTION_LOG_BASE: join(root, "log") }, () => {
+        const db = openReadModel(toolDataDir("question", "qa.db"));
+        try {
+            const insert = db.query(
+                "INSERT INTO entries (id, ts, session_id, agent, agent_label, project, question, answer_md, tag, read_at) VALUES (?, ?, 'unknown', 'unknown', ?, 'Orchard', ?, 'Body', 'action', ?)"
+            );
+            // The widget marks an answer read the moment it is opened, so the start of the group is a read one.
+            insert.run("sweep-4", 40, "night sweep", "Sweep 4?", 41);
+            insert.run("sweep-3", 30, "night sweep", "Sweep 3?", 42);
+            insert.run("sweep-2", 20, "night sweep", "Sweep 2?", null);
+            insert.run("other-1", 25, "door watch", "Door?", null);
+        } finally {
+            db.close();
+        }
+
+        const window = { clearedAt: 0, staleBefore: 0 };
+        const entries = readInboxGroupEntries({ id: "sweep-4", limit: 5, window });
+        expect(entries.map((entry) => [entry.id, entry.read])).toEqual([
+            ["sweep-2", undefined],
+            ["sweep-3", true],
+        ]);
+        // "Mark all read" clears the unread count; the earlier answers stay readable.
+        expect(
+            readInboxGroupEntries({ id: "sweep-4", limit: 5, window: { ...window, clearedAt: 50 } }).map(
+                (entry) => entry.read
+            )
+        ).toEqual([true, true]);
+        // Two scripts without a session are two senders, never one "No session" group.
+        const heads = readInboxData(window).answers;
+        expect(heads.map((head) => [head.id, head.sender, head.count]).toSorted()).toEqual([
+            ["other-1", "door watch", 1],
+            ["sweep-2", "night sweep", 1],
+        ]);
+    });
+});
+
 test("the read entries of a window come newest first, bounded in SQL, and the unread read never lists them", async () => {
     const root = mkdtempSync(join(tmpdir(), "inbox-read-"));
     await env.testing.withOverrides({ GENESIS_TOOLS_HOME: root, QUESTION_LOG_BASE: join(root, "log") }, () => {
