@@ -3,6 +3,7 @@ import {
     cleanVisibleContext,
     EXTERNAL_SESSION_ID,
     externalMessageOrigin,
+    externalProject,
     inboxReply,
     MESSAGE_PREVIEW_CHARS,
     type RecentlyReadEntry,
@@ -1095,7 +1096,13 @@ export async function widgetSnapshot({
 
         return found;
     };
-    const addSession = (target: WidgetTarget, title: string, project: string, activityAt: number): WidgetSession => {
+    const addSession = (given: WidgetTarget, title: string, project: string, activityAt: number): WidgetSession => {
+        // Every post without a session shares one row, whatever harness or folder it came from: three rows, each named
+        // "No session", stood in the session list.
+        const target: WidgetTarget =
+            given.sessionId === EXTERNAL_SESSION_ID
+                ? { ...given, provider: "unknown", sourceHome: "", cwd: "" }
+                : given;
         const key = widgetSessionKey(target);
         const existing = sessions.get(key);
         if (existing) {
@@ -1104,7 +1111,7 @@ export async function widgetSnapshot({
         // The item stores of `tools question` file a poster without a session under "unknown". That is no session,
         // and its items come from many folders, so the first item's project (Rewind for five projects, 2026-11-05)
         // must not name it.
-        const unnamed = target.sessionId === "unknown";
+        const unnamed = target.sessionId === EXTERNAL_SESSION_ID;
         const hiddenByFilter =
             (state.preferences.projects.length > 0 && !state.preferences.projects.includes(target.cwd)) ||
             (state.preferences.sessions.length > 0 && !state.preferences.sessions.includes(key)) ||
@@ -1843,7 +1850,7 @@ export async function widgetSnapshot({
             id: `answer:${row.id}`,
             kind: "answer",
             ...(row.sessionId === EXTERNAL_SESSION_ID
-                ? { messageOrigin: externalMessageOrigin(row.project, row.agentLabel?.trim() || row.source) }
+                ? { messageOrigin: externalMessageOrigin(externalProject(row), row.agentLabel?.trim() || row.source) }
                 : {}),
             ...(!inboxKind(kinds, row.tag === "message" ? "message" : "answer").show
                 ? { hiddenFromInbox: true as const }
