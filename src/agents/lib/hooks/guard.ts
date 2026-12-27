@@ -54,7 +54,8 @@ const OUTCOME_RANK: Record<HookOutcome, number> = { allow: 0, context: 1, warn: 
 export const DEFAULT_CONTEXT_CAP = 3;
 
 export interface EvaluateOptions {
-    model?: string | null;
+    /** A function is asked once, and only when a rule fired: finding a session's model reads its transcript. */
+    model?: string | (() => string);
     harness?: HarnessName;
     /** Context notes already shown this session, per rule. */
     contextCounts?: Record<string, number>;
@@ -110,7 +111,6 @@ export function evaluateCommand(command: string, config: HooksConfig, options: E
     const cap = guard.contextCapPerSession ?? DEFAULT_CONTEXT_CAP;
     const counts = options.contextCounts ?? {};
     const harness = options.harness ?? "claude";
-    const model = options.model ?? "";
     // The length downgrade lives in `resolveOutcome`, so the `rules test` diagnostic and
     // this hot path can never disagree. `demoted` is read back off the trace rather than
     // re-applied here, which is what a second implementation would silently drift from.
@@ -118,6 +118,8 @@ export function evaluateCommand(command: string, config: HooksConfig, options: E
     const found = detectShellViolations(command, options.rules, { cwd: options.cwd })
         .map((violation) => inspect(violation))
         .filter((inspected) => inspected !== null);
+    const asked = found.length > 0 ? options.model : undefined;
+    const model = typeof asked === "function" ? asked() : (asked ?? "");
     const graded = found.map(({ violation, mustShow = false }) => {
         const resolution = resolveOutcome({
             ruleId: violation.ruleId,
@@ -267,8 +269,8 @@ export function guardCommand(command: string, config: HooksConfig, options: Eval
 }
 
 /**
- * The model is only resolved when a `models` glob exists, because reading a transcript tail
- * on every Bash call would buy nothing while the config names no model.
+ * The model of the agent that made the call: a subagent's payload names the main session's transcript, so its own is
+ * asked for (`hookCallerFacts`), or a Sonnet subagent would be judged by its Opus parent's rules.
  */
 function modelFor(payload: HookPayload, config: HooksConfig): string {
     if (payload.model.length > 0) {
@@ -279,7 +281,7 @@ function modelFor(payload: HookPayload, config: HooksConfig): string {
         return "";
     }
 
-    const resolved = resolveModel(payload.harness, payload.transcriptPath);
+    const resolved = resolveModel(payload.harness, hookCallerFacts(payload).transcriptPath);
 
     return resolved.model ?? "";
 }
@@ -390,7 +392,7 @@ export function evaluateGuard(
     const loop = guardLoop(payload);
     const explainedEarlier = explainedEarlierIn(payload, state?.explained[loop] ?? {});
     const verdict = guardCommand(command, config, {
-        model: modelFor(payload, config),
+        model: () => modelFor(payload, config),
         harness: payload.harness,
         contextCounts: state?.contextNotes ?? {},
         cwd,

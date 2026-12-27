@@ -176,7 +176,7 @@ function installerOf(harness: InstallableHarness): HookInstaller {
 /** The harnesses with a hook file of their own, in the canonical order. */
 const INSTALLABLE: readonly InstallableHarness[] = HARNESS_NAMES.filter((name) => HOOK_INSTALLERS.of(name) !== null);
 
-/** Rules switched off for every harness, and rules only some harnesses allow. */
+/** Rules switched off for every harness, and rules only some harnesses or models allow. */
 function ruleOverrides(config: HooksConfig, rules: readonly ShellRule[]): { off: string; perHarness: string } {
     const states = rules.map((rule) => ({ id: rule.id, state: ruleState(config, rule.id) }));
 

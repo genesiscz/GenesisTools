@@ -38,9 +38,9 @@ export function matchesGlob(value: string, pattern: string): boolean {
 }
 
 /**
- * Order: the rule's own severity, then `default`, then `harnesses.<name>`, then the
- * first matching `models` glob. Finally the length downgrade, which only ever
- * softens a `misread`.
+ * Order: the rule's own severity, then `default`, then `harnesses.<name>`, then every
+ * matching `models` glob in the order they are written, the last one winning. Finally the
+ * length downgrade, which only ever softens a `misread`.
  */
 export function resolveOutcome(input: OutcomeInput): OutcomeResult {
     const { ruleId, ruleSeverity, kind, harness, model, command, config } = input;
@@ -61,8 +61,8 @@ export function resolveOutcome(input: OutcomeInput): OutcomeResult {
         trace.push([`harnesses.${harness}`, outcome]);
     }
 
-    // First MATCHING pattern wins and ends the search, even when it carries no override
-    // for this rule. A later pattern that also matches is deliberately not consulted.
+    // A user's pattern is written after the shipped ones, so it wins over them for the rules it names and leaves the
+    // others alone.
     if (model.length > 0) {
         for (const [pattern, rules] of Object.entries(config.models ?? {})) {
             if (!matchesGlob(model, pattern)) {
@@ -75,8 +75,6 @@ export function resolveOutcome(input: OutcomeInput): OutcomeResult {
                 outcome = override;
                 trace.push([`models.${pattern}`, outcome]);
             }
-
-            break;
         }
     }
 

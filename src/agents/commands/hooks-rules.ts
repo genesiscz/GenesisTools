@@ -38,12 +38,16 @@ function sourceLabel(set: RuleSet, ruleId: string): string {
     return source === BUILT_IN_SOURCE ? source : shortPath(source);
 }
 
-/** `on`, `off`, and any harness that allows the rule on its own. */
+/** `on`, `off`, and any harness or model pattern that allows the rule on its own. */
 export function ruleState(config: HooksConfig, ruleId: string): string {
     const allowedFor = HARNESS_NAMES.filter((harness) => config.guard.harnesses[harness]?.[ruleId] === "allow");
+    const allowedModels = Object.entries(config.guard.models)
+        .filter(([, rules]) => rules[ruleId] === "allow")
+        .map(([pattern]) => `models ${pattern}`);
+    const allowed = [...allowedFor, ...allowedModels];
     const state = ruleEnabled(config, ruleId) ? "on" : "off";
 
-    return allowedFor.length > 0 && state === "on" ? `on (allowed for ${allowedFor.join(", ")})` : state;
+    return allowed.length > 0 && state === "on" ? `on (allowed for ${allowed.join(", ")})` : state;
 }
 
 /** Every custom-rule problem as one warning line each, so a broken module is never silent. */
