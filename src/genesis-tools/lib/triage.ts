@@ -8,7 +8,7 @@ import { readLastLines } from "@genesiscz/utils/fs/read-lines";
 import { logger } from "@genesiscz/utils/logger";
 import { captureSync } from "@genesiscz/utils/process/capture";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
-import { crashReports } from "./crash-reports";
+import { type CrashReport, crashReports } from "./crash-reports";
 import { type EnvironmentReport, environmentMarkdown, gatherEnvironment } from "./environment";
 import { loadFailures } from "./failures";
 
@@ -50,7 +50,7 @@ export interface TriageReport {
     faces: TriagePart<Array<{ face: string; pid: number; startedAt: string | null }>>;
     failures: TriagePart<Array<TriageFailure>>;
     slowCalls: TriagePart<string[]>;
-    crashes: TriagePart<Array<{ process: string; at: string; path: string }>>;
+    crashes: TriagePart<CrashReport[]>;
     disk: TriagePart<{ freeGb: number; totalGb: number }>;
 }
 
@@ -71,7 +71,7 @@ export interface TriageSources {
     hubServer: () => Promise<HubServerState>;
     failures: (since: Date, until: Date) => Array<TriageFailure>;
     perfLogTail: () => string[];
-    crashes: (since: Date, until: Date) => Array<{ process: string; at: string; path: string }>;
+    crashes: (since: Date, until: Date) => CrashReport[];
     disk: () => { freeGb: number; totalGb: number };
 }
 
@@ -331,7 +331,7 @@ export function triageMarkdown(report: TriageReport): string {
 
     if (report.crashes.ok && report.crashes.value.length > 0) {
         lines.push(
-            `- **Crash reports, last 24 h:** ${report.crashes.value.map((crash) => `${crash.process} at ${clock(crash.at, zone)} (\`${crash.path}\`)`).join(", ")}`
+            `- **Crash reports, last 24 h:** ${report.crashes.value.map((crash) => `${crash.process} at ${clock(crash.at, zone)}: ${crash.summary} (\`${crash.path}\`)`).join("; ")}`
         );
     } else if (!report.crashes.ok) {
         failed("Crash reports", report.crashes.error);

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { identifyCrash } from "@genesiscz/utils/macos/crash-report";
 import type { TimeWindow } from "./window";
 
 /** The processes GenesisTools runs as: the app's faces, the Genesis apps, and bun under every `tools` command. */
@@ -10,6 +11,8 @@ export interface CrashReport {
     path: string;
     process: string;
     at: string;
+    /** The signal, the crashed function, and the script and session that ran. */
+    summary: string;
 }
 
 export function crashReportsDir(home = homedir()): string {
@@ -17,7 +20,11 @@ export function crashReportsDir(home = homedir()): string {
 }
 
 /** macOS crash and hang reports of GenesisTools processes written inside the window, newest first. */
-export function crashReports(window: TimeWindow, dir = crashReportsDir()): CrashReport[] {
+export function crashReports(
+    window: TimeWindow,
+    dir = crashReportsDir(),
+    options: { marksDir?: string } = {}
+): CrashReport[] {
     if (!existsSync(dir)) {
         return [];
     }
@@ -31,7 +38,14 @@ export function crashReports(window: TimeWindow, dir = crashReportsDir()): Crash
                 return [];
             }
 
-            return [{ path, process: name.replace(/[-_ ]\d{4}-\d{2}-\d{2}.*$/, ""), at: mtime.toISOString() }];
+            return [
+                {
+                    path,
+                    process: name.replace(/[-_ ]\d{4}-\d{2}-\d{2}.*$/, ""),
+                    at: mtime.toISOString(),
+                    summary: identifyCrash(path, options).summary,
+                },
+            ];
         })
         .sort((a, b) => b.at.localeCompare(a.at));
 }

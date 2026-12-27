@@ -1,4 +1,9 @@
-preload = ["./src/utils/bun/preload-solid-scoped.ts", "./src/utils/search/stores/sqlite-vec-preload.ts"]
+preload = [
+    # First: it names the process for a crash report, also when a later preload is what crashes.
+    "./src/utils/bun/preload-process-mark.ts",
+    "./src/utils/bun/preload-solid-scoped.ts",
+    "./src/utils/search/stores/sqlite-vec-preload.ts",
+]
 
 [install]
 # Supply-chain delay: refuse package versions younger than 7 days (604800s)
@@ -24,6 +29,8 @@ minimumReleaseAgeExcludes = [
 
 [test]
 preload = [
+    # One line per test file, so a crashed worker names the file it ran.
+    "./src/utils/bun/preload-process-mark.ts",
     # First and before any Database exists: the [test] list REPLACES the global
     # preload, which silently dropped the extension-capable-SQLite swap and made
     # every sqlite-vec suite fail with "no such module: vec0" whenever another
