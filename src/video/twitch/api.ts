@@ -181,7 +181,7 @@ export function parseTwitchTarget(input: string): ClipTarget {
     return { kind: "channel", channel: first.toLowerCase(), ...(isRange(range) ? { range } : {}) };
 }
 
-async function gql<T>({
+export async function gql<T>({
     query,
     pick,
     clientId = WEB_CLIENT_ID,
@@ -236,7 +236,7 @@ async function gql<T>({
     return parsed.data;
 }
 
-function literal(value: string): string {
+export function literal(value: string): string {
     return SafeJSON.stringify(value);
 }
 

@@ -1,3 +1,5 @@
+import type { ChannelProfile } from "../channel/types";
+
 /**
  * The sites `tools video` reads clips and VODs from. Adding one is a folder, its id here and its entry in
  * `CLIP_PROVIDERS` (`providers.ts`), plus its HTTPS CDN hosts in `MEDIA_HOSTS` (`files.ts`). The registry's key type checks coverage.
@@ -144,6 +146,8 @@ export interface ClipProvider {
     /** The part of a clip file name that names the clip, and back; a rerun finds its file by it. */
     clipFileId(clip: Clip): string;
     clipIdFromFileName(name: string): string | null;
+    /** What the channel says about itself; a source that fails is named in `failed`. Throws when the channel is unknown. */
+    readChannel(channel: string, signal?: AbortSignal): Promise<ChannelProfile>;
     listVods(channel: string, signal?: AbortSignal): Promise<Vod[]>;
     /** One VOD by the id in its URL. */
     fetchVod(id: string, signal?: AbortSignal): Promise<Vod>;

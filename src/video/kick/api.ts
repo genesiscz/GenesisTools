@@ -8,7 +8,7 @@ import { requireProviderMediaUrl, validateProviderPlaylist } from "../clips/file
 import type { FetchedText } from "../clips/hls";
 import { CLIP_RANGES, type Clip, type ClipRange, type ClipTarget, type Vod } from "../clips/types";
 
-const API_ROOT = "https://kick.com/api/v2";
+export const API_ROOT = "https://kick.com/api/v2";
 /**
  * The API kick.com's own pages read clips and VODs from. On 2026-12-27 the v2 clip routes of kick.com knew no clip made
  * after about 2026-12-16 (their list answered empty pages, their detail 404), its VOD detail knew no VOD at all, and its VOD list named dead ids
@@ -344,7 +344,7 @@ export async function fetchKickText(url: string, signal?: AbortSignal): Promise<
     return { text: answer.text, url: answer.url };
 }
 
-async function getJson<T>({
+export async function getKickJson<T>({
     url,
     schema,
     signal,
@@ -407,7 +407,7 @@ function toVod(raw: z.infer<typeof vodSchema>): KickVodInfo {
 
 /** The web API takes a channel by its number only. */
 async function kickChannelId(channel: string, signal?: AbortSignal): Promise<number> {
-    const { id } = await getJson({
+    const { id } = await getKickJson({
         url: `${API_ROOT}/channels/${encodeURIComponent(channel)}`,
         schema: channelIdSchema,
         signal,
@@ -421,7 +421,11 @@ export async function listKickVods(channel: string, signal?: AbortSignal): Promi
 }
 
 async function vodsOfChannel(channelId: number, signal?: AbortSignal): Promise<Vod[]> {
-    const { data } = await getJson({ url: `${WEB_ROOT}/channels/${channelId}/videos`, schema: vodListSchema, signal });
+    const { data } = await getKickJson({
+        url: `${WEB_ROOT}/channels/${channelId}/videos`,
+        schema: vodListSchema,
+        signal,
+    });
     return data.map((raw) => toVod(raw).vod);
 }
 
@@ -429,7 +433,7 @@ async function vodsOfChannel(channelId: number, signal?: AbortSignal): Promise<V
 export async function fetchKickVod(uuid: string, signal?: AbortSignal): Promise<KickVodInfo> {
     try {
         // The route wants a channel id but finds the VOD by its uuid alone, and a VOD URL gives no channel id.
-        const { data } = await getJson({
+        const { data } = await getKickJson({
             url: `${WEB_ROOT}/channels/0/videos/${encodeURIComponent(uuid)}`,
             schema: vodDetailSchema,
             signal,
@@ -455,7 +459,7 @@ export async function fetchKickVod(uuid: string, signal?: AbortSignal): Promise<
 }
 
 export async function fetchKickClip(id: string, signal?: AbortSignal): Promise<Clip> {
-    const { data } = await getJson({
+    const { data } = await getKickJson({
         url: `${WEB_ROOT}/clips/${encodeURIComponent(id)}`,
         schema: clipDetailSchema,
         signal,
@@ -467,7 +471,7 @@ export async function fetchKickClip(id: string, signal?: AbortSignal): Promise<C
 
     // The VOD is gone, so no VOD id groups the clip with others; the old stream number still does.
     try {
-        const { clip: old } = await getJson({
+        const { clip: old } = await getKickJson({
             url: `${API_ROOT}/clips/${encodeURIComponent(id)}`,
             schema: oldClipDetailSchema,
             signal,
@@ -524,7 +528,7 @@ export async function listKickClips({
 
     while (clips.size < max) {
         const params = new URLSearchParams({ sort: WEB_SORT[sort], time: range, cursor: cursor ?? "" });
-        const { data: page }: z.infer<typeof clipListSchema> = await getJson({
+        const { data: page }: z.infer<typeof clipListSchema> = await getKickJson({
             url: `${WEB_ROOT}/channels/${channelId}/clips?${params}`,
             schema: clipListSchema,
             signal,
