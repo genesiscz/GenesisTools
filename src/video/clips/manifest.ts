@@ -272,10 +272,44 @@ export function recordClips({
     }
 }
 
+/**
+ * Moves the records of a stream to its new key when the site renamed it: in December 2026 Kick gave its VODs new ids and
+ * its web API dropped the stream number these manifests were keyed by. One channel starts one stream at one instant.
+ */
+function adoptRenamedStream(section: ProviderSection, vod: Vod): void {
+    const before = Object.values(section.vods).find(
+        (known) =>
+            known.streamId !== vod.streamId &&
+            known.channel === vod.channel &&
+            Date.parse(known.startedAt) === Date.parse(vod.startedAt)
+    );
+
+    if (!before) {
+        return;
+    }
+
+    delete section.vods[before.streamId];
+    section.vods[vod.streamId] = { ...before, id: vod.id, streamId: vod.streamId, pageUrl: vod.pageUrl };
+    const ids = { streamId: vod.streamId, vodId: vod.id, vodPageUrl: vod.pageUrl };
+
+    for (const clip of Object.values(section.clips)) {
+        if (clip.source?.streamId === before.streamId) {
+            clip.source = { ...clip.source, ...ids };
+        }
+    }
+
+    for (const part of Object.values(section.vodParts)) {
+        if (part.streamId === before.streamId) {
+            Object.assign(part, ids);
+        }
+    }
+}
+
 export function recordVods(section: ProviderSection, vods: Array<{ vod: Vod; playback: VodPlayback | null }>): void {
     const now = new Date().toISOString();
 
     for (const { vod, playback } of vods) {
+        adoptRenamedStream(section, vod);
         section.vods[vod.streamId] = {
             id: vod.id,
             streamId: vod.streamId,

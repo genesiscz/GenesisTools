@@ -134,7 +134,7 @@ export function placeBySpan({
     };
 }
 
-/** The VODs of the clips' streams from the channels' VOD lists, each with its default variant when Kick serves it. */
+/** The VODs of the clips, each with its default variant when Kick serves it. A clip whose VOD is gone names none. */
 async function readKickVods({
     clips,
     jobs,
@@ -144,27 +144,22 @@ async function readKickVods({
     jobs: number;
     signal?: AbortSignal;
 }): Promise<Array<{ vod: Vod; playback: VodPlayback | null }>> {
-    const infoByStream = new Map<string, KickVodInfo>();
-
-    // Only a clip with a stream id can use the channel's VOD list.
-    for (const channel of new Set(clips.filter((clip) => clip.streamId).map((clip) => clip.channel))) {
-        try {
-            for (const info of await listKickVods(channel, signal)) {
-                infoByStream.set(info.vod.streamId, info);
-            }
-        } catch (error) {
-            signal?.throwIfAborted();
-            logger.warn({ error, channel }, "Kick VOD list failed; the clips get stream times only");
-        }
-    }
-
-    const streams = new Set(clips.map((clip) => clip.streamId).filter((id) => id !== null));
-    const used = [...infoByStream.values()].filter((info) => streams.has(info.vod.streamId));
-    return mapPool({
-        items: used,
+    const ids = new Set(clips.flatMap(({ streamId }) => (streamId && isKickVodId(streamId) ? [streamId] : [])));
+    const read = await mapPool({
+        items: [...ids],
         jobs,
         signal,
-        task: async (info) => {
+        task: async (id) => {
+            let info: KickVodInfo;
+
+            try {
+                info = await fetchKickVod(id, signal);
+            } catch (error) {
+                signal?.throwIfAborted();
+                logger.warn({ error, vod: id }, "Kick VOD unreadable; its clips get stream times only");
+                return null;
+            }
+
             if (!info.playlistUrl) {
                 return { vod: info.vod, playback: null };
             }
@@ -178,18 +173,56 @@ async function readKickVods({
                 return { vod: info.vod, playback };
             } catch (error) {
                 signal?.throwIfAborted();
-                logger.warn(
-                    { error, vod: info.vod.id },
-                    "Kick VOD playlist unreadable; offsets count from the stream start"
-                );
+                logger.warn({ error, vod: id }, "Kick VOD playlist unreadable; offsets count from the stream start");
                 return { vod: info.vod, playback: null };
+            }
+        },
+    });
+    return read.filter((entry) => entry !== null);
+}
+
+/** Fills what the clip list leaves out (the VOD of a clip older than the VOD list, every offset) from the clip detail. */
+async function completeClips({
+    clips,
+    incomplete,
+    jobs,
+    signal,
+}: {
+    clips: Clip[];
+    incomplete: (clip: Clip) => boolean;
+    jobs: number;
+    signal?: AbortSignal;
+}): Promise<Clip[]> {
+    return mapPool({
+        items: clips,
+        jobs,
+        signal,
+        task: async (clip) => {
+            if (!incomplete(clip)) {
+                return clip;
+            }
+
+            try {
+                const detail = await fetchKickClip(clip.id, signal);
+                return {
+                    ...clip,
+                    streamId: clip.streamId ?? detail.streamId,
+                    vodOffsetSec: clip.vodOffsetSec ?? detail.vodOffsetSec,
+                };
+            } catch (error) {
+                signal?.throwIfAborted();
+                logger.warn(
+                    { error, clip: clip.id },
+                    "Kick clip detail unreadable; placing it with what the list says"
+                );
+                return clip;
             }
         },
     });
 }
 
 async function placeKickClips({
-    clips,
+    clips: listed,
     jobs,
     signal,
     vod: known,
@@ -199,9 +232,18 @@ async function placeKickClips({
     signal?: AbortSignal;
     vod?: { vod: Vod; playback: VodPlayback };
 }): Promise<PlacedClips> {
+    const withVod = await completeClips({ clips: listed, incomplete: (clip) => clip.streamId === null, jobs, signal });
     // A cut already read its VOD and the variant it cuts: that variant's start is the origin of the cut's offsets.
-    const vods = known ? [known] : await readKickVods({ clips, jobs, signal });
+    const vods = known ? [known] : await readKickVods({ clips: withVod, jobs, signal });
     const vodByStream = new Map(vods.map((entry) => [entry.vod.streamId, entry]));
+    // Only a clip whose VOD playlist gives no start needs the site's offset.
+    const clips = await completeClips({
+        clips: withVod,
+        incomplete: ({ streamId, vodOffsetSec }) =>
+            streamId !== null && vodOffsetSec === null && !vodByStream.get(streamId)?.playback?.startAt,
+        jobs,
+        signal,
+    });
     const spans = new Map<string, StreamSpan | null>();
 
     await mapPool({
@@ -299,43 +341,18 @@ export const kickProvider: ClipProvider = {
         const ulid = name.match(FILE_CLIP_ID)?.[1];
         return ulid ? `clip_${ulid.toUpperCase()}` : null;
     },
-    listVods: async (channel, signal) => (await listKickVods(channel, signal)).map((info) => info.vod),
+    listVods: listKickVods,
     fetchVod: async (id, signal) => (await fetchKickVod(id, signal)).vod,
     vodOfClip: async (clip, signal) => {
-        if (!clip.streamId) {
-            throw new Error(`Kick names no stream for clip ${clip.id}`);
+        if (!clip.streamId || !isKickVodId(clip.streamId)) {
+            throw new Error(`Kick names no VOD for clip ${clip.id}: the VOD expired or was removed`);
         }
 
-        const listed = (await listKickVods(clip.channel, signal)).find((info) => info.vod.streamId === clip.streamId);
-
-        if (!listed) {
-            // Kick's clip names only the numeric stream id, and the VOD detail route takes only the VOD's uuid.
-            throw new Error(
-                `The VOD list of ${clip.channel} has no VOD of stream ${clip.streamId} (clip ${clip.id}); Kick finds an older VOD only by its URL: pass it as [vod]`
-            );
-        }
-
-        return listed.vod;
+        return (await fetchKickVod(clip.streamId, signal)).vod;
     },
     vodPlayback: async ({ vod, quality, signal }) => {
-        if (vod.access !== "public") {
-            // A VOD the caller already knows is closed stays closed, whatever the channel list says.
-            return readVodPlayback({
-                masterUrl: playlistOf({ vod, playlistUrl: null }),
-                quality,
-                fetchText: fetchKickText,
-                signal,
-            });
-        }
-
-        const listed = (await listKickVods(vod.channel, signal)).find((info) => info.vod.streamId === vod.streamId);
-        // The list gives a playlist only from the stream's own record; the VOD detail also has the video's. A VOD the
-        // list calls closed stays closed; one it lists open without a playlist is asked for in detail.
-        const closed = listed !== undefined && listed.vod.access !== "public";
-        const info =
-            listed?.playlistUrl || closed || !isKickVodId(vod.id)
-                ? (listed ?? { vod, playlistUrl: null })
-                : await fetchKickVod(vod.id, signal);
+        // A VOD the caller already knows is closed stays closed.
+        const info = vod.access === "public" ? await fetchKickVod(vod.id, signal) : { vod, playlistUrl: null };
         return readVodPlayback({ masterUrl: playlistOf(info), quality, fetchText: fetchKickText, signal });
     },
     placeClips: placeKickClips,
