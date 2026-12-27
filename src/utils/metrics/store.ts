@@ -226,7 +226,14 @@ export class MetricsStore {
         return new MetricsStore(db, path, undefined, tables.has("checkpoints"));
     }
 
+    /**
+     * The held statements go first: `db.close()` postpones the real close while a `db.prepare()` statement lives, and
+     * bun then checkpoints the connection at the process exit, which dies with a bus error when the file's volume is
+     * gone by then (`.claude/rules/database.md`).
+     */
     close(): void {
+        this.insertEvent.finalize();
+        this.writeCursor.finalize();
         this.db.close();
     }
 

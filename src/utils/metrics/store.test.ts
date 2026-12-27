@@ -1,4 +1,8 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { checkEvent, MetricsInputError } from "./dims";
 import { MetricsStore } from "./store";
 import type { StoredEvent } from "./types";
@@ -40,6 +44,18 @@ function seeded(percentiles?: "native" | "window"): MetricsStore {
 }
 
 describe("metrics store", () => {
+    test("close() ends the connection at once; a held statement does not keep it open until the process exits", () => {
+        const path = join(mkdtempSync(join(tmpdir(), "mx-close-")), "metrics.db");
+        const store = MetricsStore.open({ path });
+        store.insert([event(1, { agent: "main" })]);
+        store.close();
+
+        // Leaving WAL mode needs the file for one connection alone, so it is refused while the store's still lives.
+        const next = new Database(path);
+        expect(next.query("PRAGMA journal_mode = DELETE").get()).toEqual({ journal_mode: "delete" });
+        next.close();
+    });
+
     test("an event for an unknown project and metric creates both", () => {
         const store = seeded();
         const [entry] = store.catalog();
