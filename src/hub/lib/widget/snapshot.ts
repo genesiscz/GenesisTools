@@ -990,7 +990,11 @@ export async function widgetSnapshot({
         read("answer sessions", () => sources.answers(), []),
     ]);
     // Older injected sources return only rows and cannot attest to read integrity.
-    const decisions = Array.isArray(decisionRead) ? decisionRead : decisionRead.rows;
+    // An answered decision no session asked can reach nobody: it stood under "No session" as "Waiting to send" for seven
+    // weeks. One that still waits stays, because reading and answering it is the user's to do.
+    const decisions = (Array.isArray(decisionRead) ? decisionRead : decisionRead.rows).filter(
+        (row) => row.sessionId !== EXTERNAL_SESSION_ID || kindOf(row) !== "decision" || waitsOnHuman(row)
+    );
     const decisionsComplete = !Array.isArray(decisionRead) && decisionRead.complete;
     const inboxWindow = widgetInboxWindow(state.inboxClearedAt, now);
     const inboxSource = sources.inboxData;

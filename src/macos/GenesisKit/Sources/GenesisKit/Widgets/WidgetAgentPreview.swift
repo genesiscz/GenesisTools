@@ -176,6 +176,7 @@ struct AgentWidgetPreview: View {
             if cmuxPanelKey != nil { cmuxPanelKey = nil; model.cmuxPopoverOpen = false }
             model.closePreviewEntry()
             model.releaseKeptPreviewItems()
+            model.resetPreviewWidth()
         }
         .onChange(of: showsItems) { _, items in
             if items {
@@ -205,7 +206,7 @@ struct AgentWidgetPreview: View {
                 WidgetInboxStatusFailure(error: model.error) { model.retryInbox() }.padding(.horizontal, 5)
             }
         } else {
-            FittedScroll(maxHeight: 360, initialHeight: model.previewListHeight,
+            FittedScroll(maxHeight: model.previewListMaxHeight, initialHeight: model.previewListHeight,
                          measured: { if $0 > 0 { model.previewListHeight = $0 } }) {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     if model.inboxFeeds.all.isEmpty {
@@ -237,6 +238,11 @@ struct AgentWidgetPreview: View {
         let open = model.previewOpenItemID == item.id
         return WidgetInboxEntry(model: model, item: item, open: open, focused: false,
                                 context: context, compact: true, surface: surface) {
+            if !open {
+                var still = Transaction(animation: nil)
+                still.disablesAnimations = true
+                withTransaction(still) { model.widenPreview() }
+            }
             GenMotion.perform(expanding: !open, reduceMotion: reduceMotion) {
                 model.togglePreviewEntry(item)
             }

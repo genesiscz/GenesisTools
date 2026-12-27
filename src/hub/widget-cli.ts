@@ -47,7 +47,7 @@ widget
     });
 widget
     .command("answer-group <id>")
-    .description("Read earlier unread answers in the same inbox group")
+    .description("Read the earlier entries of an inbox group: the unread ones first, then the read ones")
     .option("--limit <n>", "Maximum earlier answers (1 to 20)", "5")
     .action(async (id: string, options: { limit: string }, command) => {
         const root = command.optsWithGlobals().stateRoot;

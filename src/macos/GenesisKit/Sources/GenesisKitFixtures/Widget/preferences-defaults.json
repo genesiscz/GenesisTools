@@ -59,6 +59,7 @@
     "ownAnswerEmptyReturn": "send",
     "dialogAnswer": "press",
     "previewWidth": 324,
+    "previewEntryWidth": "wide",
     "stagedReminder": true,
     "stagedOnLeave": "ask",
     "sendCloseSeconds": 2.5,

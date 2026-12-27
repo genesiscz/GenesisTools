@@ -744,6 +744,15 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
             let compact = compactHeight(moduleIDs(for: surface))
             return (compact, compact)
         }
+        // What the agents hover list may take: the display less the other side panels at their smallest.
+        let gaps = CGFloat(max(0, sideSurfaces.count - 1)) * 12
+        let sideMinimum = compactRequests.reduce(0) { $0 + $1.minimum }
+        model.previewRoom = panels.keys.filter { selectedModule(for: $0)?.id == "agents" }.map { surface in
+            guard surface.edge != .top, let index = sideSurfaces.firstIndex(of: surface) else {
+                return screen.visibleFrame.height - 20 - topHeaderHeight
+            }
+            return screen.visibleFrame.height - gaps - sideMinimum + compactRequests[index].minimum
+        }.min() ?? .greatestFiniteMagnitude
         for (index, surface) in sideSurfaces.enumerated() {
             var requests = compactRequests
             requests[index].preferred = max(requests[index].minimum, expandedContentHeight(

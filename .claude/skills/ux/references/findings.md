@@ -8,6 +8,25 @@ its general lesson goes to checklist.md or motion.md as well.
 An entry is specific: it names the screen and the element by the words on them, quotes what the screen showed, and
 gives the code line that drew it. An entry that could describe another app stops nobody from making the mistake again.
 
+- 2026-12-27 01:40 — **The widget's hover list, one answer of a monitor: a count over an empty list, a button to a place without
+  the message, and a 324 pt column for a long text.** The owner opened "AWS leak sweep …" and met four defects in a row:
+  - *"5 earlier answers" stood over "No earlier unread answers remain."* Opening an entry marks it read, and the reader
+    of its group (`readInboxGroupEntries`, unread.ts) took its start only from the unread entries: the open itself
+    emptied the list. Messages never had one. Now the start may be read, and read entries fill the page, marked "read".
+    Look for: a list that is asked for by the same click that changes what it filters by.
+  - *"Open in its session" led to "No session · Claude Code · idle 1mo ago"* with a composer, five old decisions and no
+    message. A post without a session is filed under a placeholder id, and only messages carried their sender; answers
+    were treated as a session's. Now every such post names its sender, offers no session, and opens in the inbox of
+    every session with the post on top (`WidgetModel.requestedItem`). Look for: every button that says where it leads;
+    press it and find the thing you came for on the next screen, also when that thing is read or old.
+  - *The placeholder's screen offered Conversation, Changes, a terminal and "Reply to Claude…"*, and an answered decision
+    waited there seven weeks with "3 cmux panes match this session": the pane search looked for the word "unknown". Now
+    `WidgetSession.hasNoAgent` drops them, and a delivery to nobody is refused before any search. Look for: a stand-in
+    id that flows into a lookup as if it were real.
+  - *A long answer read in a 324 pt column, 8 lines at a time.* The list now grows to 640 pt while an entry was opened,
+    and stays so until it closes: narrowing on fold would leave the pointer outside and close the list
+    (`previewEntryWidth`).
+
 - 2026-12-16 03:04 — **Native Work screen: the first check of the installed app found 8 defects (one major) that 145 kit
   tests and 40 hub tests had passed, and 23 of its 52 checks could not run.** The app was built from `a46804336e`;
   the fixes are `a48ad50285` on the unified branch. Kinds of the web round came back on the native screen, and the

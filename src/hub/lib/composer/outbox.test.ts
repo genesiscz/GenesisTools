@@ -2134,6 +2134,7 @@ test("staging keys default to Return stages, ⌘ does the other, and a reminder 
     expect(defaults.ownAnswerReturn).toBe("stage");
     expect(defaults.ownAnswerEmptyReturn).toBe("send");
     expect(defaults.previewWidth).toBe(324);
+    expect(defaults.previewEntryWidth).toBe("wide");
     expect(widgetPreferencesSchema.safeParse({ previewWidth: 900 }).success).toBe(false);
     expect(widgetPreferencesSchema.safeParse({ ownAnswerEmptyReturn: "later" }).success).toBe(false);
     expect(defaults.stagedReminder).toBe(true);
@@ -6932,6 +6933,9 @@ describe("inbox card images and agent messages", () => {
                     );
                     insert.run("notice-a", now, "Orchard", null, "Monitor", "Monitor\nSecond line\n\nThird line");
                     insert.run("notice-b", now + 1, "Harbor", "backup", "Backup delayed", markdown);
+                    db.query(
+                        "INSERT INTO entries (id,ts,session_id,agent,project,cwd,agent_label,tag,source,question,answer_md,refs_json) VALUES ('sweep',?,'unknown','unknown','Orchard','/fixture','night sweep','action','cli','Sweep?','All rows seen.','[]')"
+                    ).run(now - 1);
                 } finally {
                     db.close();
                 }
@@ -6963,6 +6967,9 @@ describe("inbox card images and agent messages", () => {
                 expect(snapshot.cards.find((card) => card.sourceId === "notice-a")?.messageOrigin).toBe(
                     "Orchard · cli"
                 );
+                const answer = items.find((item) => item.sourceId === "sweep");
+                expect(answer?.reply).toMatchObject({ text: "All rows seen.", origin: "Orchard · night sweep" });
+                expect(answer?.message).toBeUndefined();
             }
         );
     });
@@ -7295,6 +7302,17 @@ test("the widget names the bucket of posts without a session No session, and no 
         title: "No session",
         project: "",
     });
+
+    // An answered one can reach nobody: it stood there as "Waiting to send" for seven weeks.
+    const answered = await widgetSnapshot({
+        root: directory,
+        sources: {
+            ...emptySources,
+            decisions: () => [{ ...unnamed(1, "Rewind"), state: "answered", option: "a" }],
+        },
+    });
+    expect(answered.sessions).toEqual([]);
+    expect(answered.cards).toEqual([]);
 });
 
 test("an answer whose send ended unknown is read back: not in the conversation, the widget shows it not delivered and Retry sends it", async () => {

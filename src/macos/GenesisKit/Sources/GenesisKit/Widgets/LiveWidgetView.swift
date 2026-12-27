@@ -446,6 +446,8 @@ public struct LiveWidgetView: View {
                         .font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     if model.inboxOverview {
                         Text("Every session").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    } else if noAgent {
+                        Text("Posts from scripts and monitors").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                     } else if let selected = model.selected {
                         WidgetSessionFacts(session: selected,
                             contextTokens: WidgetModel.contextTokens(model.transcript) ?? model.contextTokens[selected.key],
@@ -479,7 +481,7 @@ public struct LiveWidgetView: View {
                 IconButton(systemName: "tray.full", tooltip: "Inbox items from every session") {
                     model.inboxOverview = true
                 }.accessibilityLabel("Inbox from every session")
-                if let selected = model.selected {
+                if let selected = model.selected, !noAgent {
                     WidgetCmuxButton(model: model, session: selected, size: 12)
                 }
             }
@@ -487,10 +489,12 @@ public struct LiveWidgetView: View {
             if !model.inboxOverview {
                 IconButton(systemName: "pin.slash", tooltip: "Unpin this session from the widget", action: model.unpinSelected)
                     .accessibilityLabel("Unpin selected session")
-                IconButton(systemName: "rectangle.on.rectangle", tooltip: "Open this session in Hub") {
-                    model.openHub?(model.selected)
+                if !noAgent {
+                    IconButton(systemName: "rectangle.on.rectangle", tooltip: "Open this session in Hub") {
+                        model.openHub?(model.selected)
+                    }
+                    .accessibilityLabel("Open session in Hub")
                 }
-                .accessibilityLabel("Open session in Hub")
             }
             IconButton(systemName: "slider.horizontal.3", tooltip: "Widget settings and filters") {
                 model.showSettings?()
@@ -501,9 +505,13 @@ public struct LiveWidgetView: View {
         }
     }
 
+    /// The open entry is no session: it has no conversation, no changes, no terminal and nobody to reply to.
+    private var noAgent: Bool { model.selected?.hasNoAgent == true }
+
     private var sectionItems: [GenSegmentedTabs<String>.Item] {
-        var items: [GenSegmentedTabs<String>.Item] = [.init("Inbox", "Inbox"), .init("Sessions", "Sessions"),
-                                                      .init("Conversation", "Conversation")]
+        var items: [GenSegmentedTabs<String>.Item] = [.init("Inbox", "Inbox"), .init("Sessions", "Sessions")]
+        if noAgent { return items }
+        items.append(.init("Conversation", "Conversation"))
         if model.snapshot?.state.preferences.showChanges == true { items.append(.init("Changes", "Changes")) }
         return items
     }
@@ -512,7 +520,7 @@ public struct LiveWidgetView: View {
 
     /// A decision card that holds the draft for an own answer parks the composer in its place (`composer(ownAnswer:)`).
     private var showsComposer: Bool {
-        !model.inboxOverview && section != "Sessions"
+        !model.inboxOverview && section != "Sessions" && !noAgent
     }
 
     /// The inbox's composer sits under the tabs unless the user moved it to the bottom (Widgets → Sessions).
@@ -564,7 +572,7 @@ public struct LiveWidgetView: View {
 
     /// A sender that is no session (an external message): its small row opens the inbox of every session.
     private func senderRow(_ entry: WidgetInboxSession) -> some View {
-                    let source = entry.latest?.message?.origin ?? "Unknown session"
+                    let source = entry.latest?.origin ?? "Unknown session"
                     return Button {
                         model.overviewFilterPick = "all"
                         model.inboxOverview = true
@@ -627,6 +635,9 @@ public struct LiveWidgetView: View {
     }
 
     @ViewBuilder private var inbox: some View {
+        if let requested = model.requestedOutsideList {
+            WidgetRequestedEntry(model: model, item: requested, context: .ownSession).id("requested-" + requested.id)
+        }
         if !model.cards.isEmpty {
             let shown = Self.filtered(shownCards, by: model.inboxFilter)
             if shown.isEmpty {
@@ -640,9 +651,10 @@ public struct LiveWidgetView: View {
             ProgressView("Loading this session’s inbox…")
                 .controlSize(.small).font(.system(size: 11)).padding(.vertical, 12)
                 .accessibilityIdentifier("widget.inbox.loading")
-        } else {
-            WidgetEmptyState(size: .regular, text: "No inbox items for this session.", actionTitle: "See conversation",
-                             action: { section = "Conversation" })
+        } else if model.requestedOutsideList == nil {
+            WidgetEmptyState(size: .regular, text: noAgent ? "No posts from scripts." : "No inbox items for this session.",
+                             actionTitle: noAgent ? nil : "See conversation",
+                             action: noAgent ? nil : { section = "Conversation" })
                 .frame(maxWidth: .infinity).padding(.vertical, 18)
         }
     }
@@ -769,7 +781,7 @@ public struct LiveWidgetView: View {
                         }
                         Button("Mark complete") { holdMove(card, to: "implemented") }
                         LegacyWidgetTodoDismissButton(card: card, model: model)
-                    } else if card.kind == "decision" && card.status == "answered" {
+                    } else if card.kind == "decision" && card.status == "answered" && !noAgent {
                         // "Waiting to send": the answer waits for the session's next prompt; this sends it now.
                         let sending = model.sendingDecisionIDs.contains(card.sourceId)
                         Button(sending ? "Sending…" : "Send again") { model.resendAnswers([WidgetModel.inboxItem(card)]) }

@@ -366,6 +366,168 @@ final class WidgetInboxFeedTests: XCTestCase {
         XCTAssertEqual(calls.count, beforeClose, "closing the preview sends no additional read: \(calls)")
     }
 
+    /// A script's post: the hub files it under the placeholder session and names its sender.
+    private static let scripts = WidgetSession(
+        key: "local:claude:unknown:", target: .init(hostId: "local", provider: "claude", sessionId: "unknown", sourceHome: "", cwd: "/fixture"),
+        title: "No session", project: "", activityAt: 5000, status: "recent", pinned: false, visible: true, hiddenByFilter: false)
+
+    private static func scriptAnswer(count: Int? = nil, read: Bool? = nil) -> WidgetInboxItem {
+        let text = "The harvest monitor sees no orchard since 1 Dec 15:25. " + String(repeating: "Every row of trees was asked and none answered. ", count: 8)
+        var item = WidgetInboxItem(reply: .init(question: "Harvest monitor is blind since 1 Dec 15:25", text: text, origin: "Orchard · night sweep"),
+                                   id: "answer:s6", sourceId: "s6", kind: "answer", key: scripts.key, at: 6000, needsAnswer: false,
+                                   title: "Harvest monitor is blind since 1 Dec 15:25", count: count)
+        item.read = read
+        return item
+    }
+
+    private func press(_ words: String, in window: NSWindow, host: NSView, file: StaticString = #filePath, line: UInt = #line) throws {
+        WidgetInboxRender.settle()
+        let drawn = Self.recognized(host)
+        let row = try XCTUnwrap(drawn.first { $0.text.contains(words) }, drawn.map(\.text).description, file: file, line: line)
+        Self.click(row.box, in: window, host: host)
+        WidgetInboxRender.settle()
+    }
+
+    /// Martin, 2026-12-27: "click on it -> it can widen the window / expand it automatically".
+    func testAnOpenedItemWidensTheHoverListAndItStaysWideUntilItCloses() throws {
+        for (setting, width) in [("wide", WidgetModel.widePreviewWidth), ("same", WidgetModel.defaultPreviewWidth)] {
+            var prefs = WidgetPreferences.hubDefaults
+            prefs.previewView = "items"
+            prefs.previewEntryWidth = setting
+            let model = try WidgetInboxRender.model(sessions: [Self.scripts], items: [Self.scriptAnswer()], preferences: prefs)
+            defer { model.stop() }
+            model.actionRunner = { _ in ["ok": true] }
+            var resizes = 0
+            model.presentationChanged = { resizes += 1 }
+            XCTAssertEqual(model.agentsPreviewWidth, WidgetModel.defaultPreviewWidth)
+            let size = CGSize(width: 680, height: 620)
+            let view = AgentWidgetPreview(model: model, surface: .init(edge: .right))
+            let (window, host) = Self.clickableHost(WidthOfPreview(model: model) { view }, size: size)
+            defer { window.close() }
+            try press("Harvest monitor", in: window, host: host)
+            if let folder = ProcessInfo.processInfo.environment["WIDGET_SHOTS"], let shot = HostedShot.bitmap(host) {
+                try shot.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: folder).appendingPathComponent("hover-entry-\(setting).png"))
+            }
+            XCTAssertTrue(model.previewEntryOpen)
+            XCTAssertEqual(model.agentsPreviewWidth, width, setting)
+            XCTAssertGreaterThan(resizes, 0)
+            try press("Harvest monitor", in: window, host: host)
+            XCTAssertFalse(model.previewEntryOpen)
+            XCTAssertEqual(model.agentsPreviewWidth, width, "folding must not pull the list from under the pointer")
+            model.resetPreviewWidth()
+            XCTAssertEqual(model.agentsPreviewWidth, WidgetModel.defaultPreviewWidth)
+        }
+    }
+
+    /// The panel's own frame around the list, which follows the model's width (`WidgetHostView.previewPane`).
+    private struct WidthOfPreview<Content: View>: View {
+        @ObservedObject var model: WidgetModel
+        @ViewBuilder let content: () -> Content
+        var body: some View { content().frame(width: model.agentsPreviewWidth) }
+    }
+
+    func testTheWideListKeepsItsFooterOnASmallDisplay() throws {
+        let model = try makeModel(view: "items")
+        defer { model.stop() }
+        XCTAssertEqual(model.previewListMaxHeight, 360)
+        model.widenPreview()
+        XCTAssertEqual(model.previewListMaxHeight, 560)
+        model.previewRoom = 600
+        XCTAssertEqual(model.previewListMaxHeight, 450, "the rows scroll inside what the display leaves")
+        model.previewRoom = 300
+        XCTAssertEqual(model.previewListMaxHeight, 360)
+    }
+
+    /// Martin, 2026-12-27: "5 earlier answers" stood over "No earlier unread answers remain."
+    func testEarlierAnswersListTheReadOnesToo() throws {
+        var prefs = WidgetPreferences.hubDefaults
+        prefs.previewView = "items"
+        let model = try WidgetInboxRender.model(sessions: [Self.scripts], items: [Self.scriptAnswer(count: 3)], preferences: prefs)
+        defer { model.stop() }
+        model.actionRunner = { _ in ["ok": true] }
+        var asked: [String] = []
+        model.answerGroupReader = { id, limit in
+            asked.append("\(id) \(limit)")
+            return [.init(id: "s5", at: 5000, question: "Sweep five?", text: "Pears missing.", more: nil),
+                    .init(id: "s4", at: 4000, question: "Sweep four?", text: "Plums missing.", more: nil, read: true),
+                    .init(id: "s3", at: 3000, question: "Sweep three?", text: "Not counted.", more: nil, read: true)]
+        }
+        model.widenPreview()
+        let view = AgentWidgetPreview(model: model, surface: .init(edge: .right)).frame(width: 640)
+        let (window, host) = Self.clickableHost(view, size: CGSize(width: 680, height: 900))
+        defer { window.close() }
+        try press("Harvest monitor", in: window, host: host)
+        try press("2 earlier answers", in: window, host: host)
+        let text = Self.recognized(host).map(\.text).joined(separator: " ")
+        XCTAssertEqual(asked, ["s6 5"])
+        XCTAssertTrue(text.contains("Pears missing") && text.contains("Plums missing"), text)
+        XCTAssertTrue(text.contains(" read"), text)
+        XCTAssertFalse(text.contains("Not counted"), "the list holds as many as its title says: " + text)
+        XCTAssertFalse(text.contains("No earlier"), text)
+    }
+
+    /// Martin, 2026-12-27: "'open in its session' shown me some space where the message is nowhere to be found".
+    func testAScriptsAnswerOpensInTheInboxOfEverySessionAndOffersNoSession() throws {
+        let item = Self.scriptAnswer()
+        XCTAssertEqual(item.openTitle, "Read answer")
+        XCTAssertEqual(WidgetFeedRunHeader(run: WidgetInboxFeed.runs([item], by: "session") { _ in nil }[0],
+                                           model: try makeModel()).title, "Orchard · night sweep")
+        // Read already, so no list of the snapshot holds it.
+        let model = try WidgetInboxRender.model(sessions: [Self.scripts, alpha], items: [items[0]])
+        defer { model.stop() }
+        model.actionRunner = { _ in ["ok": true] }
+        model.entryBodyReader = { _ in .init(body: item.reply?.text ?? "", question: nil) }
+        let side = WidgetSurfaceID(edge: .right)
+        model.openAlert(item, on: side)
+        XCTAssertTrue(model.inboxOverview, "its place is the inbox of every session, not a session screen")
+        XCTAssertEqual(model.requestedItem?.id, item.id)
+        XCTAssertEqual(model.requestedItem?.isRead, true, "opening it is reading it")
+        let list = WidgetInboxOverview(model: model, viewport: { content in AnyView(ScrollView { content }) })
+        let lines = try WidgetInboxRender.draw(list, size: CGSize(width: 640, height: 520), name: "script-answer-opened")
+        let text = lines.joined(separator: " ")
+        XCTAssertTrue(text.contains("sees no orchard"), text)
+        XCTAssertTrue(text.contains("night sweep"), text)
+        XCTAssertFalse(text.contains("Open in its session") || text.contains("Session unavailable"), text)
+        XCTAssertTrue(text.contains("Pick a basket"), "the rest of the inbox stays below it: " + text)
+        model.toggleInboxOverview(on: side, filter: "needs")
+        XCTAssertNil(model.requestedItem)
+    }
+
+    func testASessionShowsTheItemItWasOpenedForWhenItsListDoesNotHoldIt() throws {
+        var old = WidgetInboxItem(reply: .init(question: "When do we pick?", text: "Pick the pears today."),
+                                  id: "answer:old", sourceId: "old", kind: "answer", key: alpha.key,
+                                  at: 100, needsAnswer: false, title: "When do we pick?")
+        old.read = true
+        let model = try WidgetInboxRender.model(sessions: [alpha, beta, gamma], items: items)
+        defer { model.stop() }
+        model.actionRunner = { _ in ["ok": true] }
+        model.entryBodyReader = { _ in .init(body: "Pick the pears today.", question: "When do we pick?") }
+        model.openInboxItem(old, on: .init(edge: .right))
+        XCTAssertEqual(model.requestedItem?.id, old.id)
+        if !model.inboxLoading { XCTAssertEqual(model.requestedOutsideList?.id, old.id) }
+        model.select(beta.key)
+        XCTAssertNil(model.requestedItem, "another session ends the request")
+    }
+
+    /// The placeholder session has no agent: no conversation, no terminal, nobody to reply to.
+    func testTheScriptsScreenOffersNothingThatNeedsAnAgent() throws {
+        let model = try WidgetInboxRender.model(sessions: [Self.scripts, alpha], items: [Self.scriptAnswer()])
+        defer { model.stop() }
+        model.actionRunner = { _ in ["ok": true] }
+        model.section = "Conversation"
+        for (session, agent) in [(Self.scripts, false), (alpha, true)] {
+            model.select(session.key)
+            model.open(.right)
+            let view = LiveWidgetView(model: model, edge: .right)
+            let text = try WidgetInboxRender.draw(view, size: CGSize(width: 640, height: 520), name: agent ? "agent-screen" : "scripts-screen")
+                .joined(separator: " ")
+            XCTAssertEqual(text.contains("Conversation"), agent, text)
+            XCTAssertEqual(text.contains("Posts from scripts and monitors"), !agent, text)
+            XCTAssertEqual(text.contains("Reply to") || text.contains("Message"), agent, text)
+        }
+    }
+
     /// Decision 30 a: the Items list also lists the messages and answers already read, grey and below the unread ones
     /// (a newer read message too), for the setting's hours. No count has them, and one still opens with its text.
     func testItemsListsReadMessagesBelowTheUnreadOnesAndCountsNone() throws {
