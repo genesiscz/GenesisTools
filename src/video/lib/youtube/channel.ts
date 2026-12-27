@@ -1,4 +1,6 @@
+import { abortableSleep } from "@genesiscz/utils/async";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { fetchSourceText, SourceError, uniqueLinks } from "../../channel/source";
 import type { ChannelProfile } from "../../channel/types";
@@ -94,16 +96,45 @@ export function parseJoinedDay(text: string): string | null {
     return Number.isNaN(at) ? null : new Date(at).toISOString().slice(0, 10);
 }
 
-export async function readYoutubeChannel(input: string, signal?: AbortSignal): Promise<ChannelProfile> {
-    const url = youtubeChannelUrl(input);
-    let html: string;
+/** YouTube now and then answers a channel page without its "about" panel (seen 2026-12-27), and with it a second later. */
+const PAGE_ATTEMPTS = 3;
 
-    try {
-        html = await fetchSourceText({
+async function readAboutPage(url: string, signal?: AbortSignal) {
+    for (let attempt = 1; ; attempt++) {
+        const html = await fetchSourceText({
             url: `${url}/about?hl=en&gl=US`,
             headers: { "accept-language": "en-US,en;q=0.9", accept: "text/html", cookie: CONSENT_COOKIE },
             signal,
         });
+        const data = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/)?.[1];
+        const page: unknown = data ? SafeJSON.parse(data, { strict: true }) : null;
+        const about = aboutSchema.safeParse(findValue(page, "aboutChannelViewModel"));
+
+        if (about.success) {
+            return { page, about: about.data };
+        }
+
+        logger.debug(
+            { url, attempt, bytes: html.length, hasData: Boolean(data), issues: about.error.issues.slice(0, 3) },
+            "YouTube channel page without a readable about panel"
+        );
+
+        if (attempt === PAGE_ATTEMPTS) {
+            throw new Error(
+                `${url}: YouTube's page has no readable "about" panel after ${attempt} tries (its shape changed, or it asks for a check)`
+            );
+        }
+
+        await abortableSleep(1000 * attempt, signal);
+    }
+}
+
+export async function readYoutubeChannel(input: string, signal?: AbortSignal): Promise<ChannelProfile> {
+    const url = youtubeChannelUrl(input);
+    let read: Awaited<ReturnType<typeof readAboutPage>>;
+
+    try {
+        read = await readAboutPage(url, signal);
     } catch (error) {
         if (error instanceof SourceError && error.status === 404) {
             throw new Error(`YouTube has no channel ${url}`);
@@ -112,17 +143,8 @@ export async function readYoutubeChannel(input: string, signal?: AbortSignal): P
         throw error;
     }
 
-    const data = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/)?.[1];
-    const page: unknown = data ? SafeJSON.parse(data, { strict: true }) : null;
-    const about = aboutSchema.safeParse(findValue(page, "aboutChannelViewModel"));
-
-    if (!about.success) {
-        throw new Error(
-            `${url}: YouTube's page has no readable "about" panel (its shape changed, or it asks for a check)`
-        );
-    }
-
-    const { description, subscriberCountText, joinedDateText, links } = about.data;
+    const { page, about } = read;
+    const { description, subscriberCountText, joinedDateText, links } = about;
     const metadata = z.object({ title: z.string() }).safeParse(findValue(page, "channelMetadataRenderer"));
     return {
         site: "youtube",
