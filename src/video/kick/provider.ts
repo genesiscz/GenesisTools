@@ -15,6 +15,7 @@ import {
     listKickVods,
     parseKickTarget,
 } from "./api";
+import { readKickChannel } from "./channel";
 
 /** The 26 character ULID of a clip id (`clip_<ULID>`), which ends every Kick clip file name. */
 const FILE_CLIP_ID = /-([0-9A-HJKMNP-TV-Z]{26})\.mp4$/i;
@@ -341,6 +342,7 @@ export const kickProvider: ClipProvider = {
         const ulid = name.match(FILE_CLIP_ID)?.[1];
         return ulid ? `clip_${ulid.toUpperCase()}` : null;
     },
+    readChannel: readKickChannel,
     listVods: listKickVods,
     fetchVod: async (id, signal) => (await fetchKickVod(id, signal)).vod,
     vodOfClip: async (clip, signal) => {

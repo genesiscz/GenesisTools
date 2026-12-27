@@ -19,6 +19,7 @@ import { logger, out } from "@genesiscz/utils/logger";
 import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { createBoxTable, formatDotStatus, truncateDisplay } from "@genesiscz/utils/table";
 import type { Command } from "commander";
+import { registerChannelCommand } from "../channel/command";
 import { type ClipDownloadRow, downloadClips } from "./download";
 import { regularFileBytes } from "./files";
 import {
@@ -845,6 +846,20 @@ export function registerClipCommands(program: Command, provider: ClipProvider): 
             .option("--force", "Download a clip again even when its file exists")
     ).action(async (inputs: string[], flags: DownloadFlags) => {
         await runDownload(provider, inputs, flags);
+    });
+
+    registerChannelCommand({
+        root,
+        label: provider.label,
+        read: async (input, signal) => {
+            const target = provider.parseTarget(input);
+
+            if (target.kind !== "channel") {
+                throw new Error(`"${input}" is not a ${provider.label} channel`);
+            }
+
+            return provider.readChannel(target.channel, signal);
+        },
     });
 
     root.command("vods <channel>")
