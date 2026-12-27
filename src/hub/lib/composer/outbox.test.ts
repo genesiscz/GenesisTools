@@ -7295,13 +7295,15 @@ test("the widget names the bucket of posts without a session No session, and no 
     });
     const snapshot = await widgetSnapshot({
         root: directory,
-        sources: { ...emptySources, decisions: () => [unnamed(1, "Rewind"), unnamed(2, "Front")] },
+        sources: {
+            ...emptySources,
+            decisions: () => [unnamed(1, "Rewind"), { ...unnamed(2, "Front"), provider: "codex" }],
+        },
     });
 
-    expect(snapshot.sessions.find((session) => session.target.sessionId === "unknown")).toMatchObject({
-        title: "No session",
-        project: "",
-    });
+    expect(snapshot.sessions.filter((session) => session.target.sessionId === "unknown")).toMatchObject([
+        { title: "No session", project: "", target: { cwd: "" } },
+    ]);
 
     // An answered one can reach nobody: it stood there as "Waiting to send" for seven weeks.
     const answered = await widgetSnapshot({

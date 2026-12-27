@@ -61,13 +61,26 @@ const INBOX_WINDOW_COUNTS = `SUM(CASE WHEN at > ?1 THEN 1 ELSE 0 END) OVER (${IN
                         SUM(CASE WHEN at > ?1 AND at >= ?2 THEN 1 ELSE 0 END) OVER (${INBOX_GROUP}) AS recentAfterClear,
                         SUM(CASE WHEN at > ?1 AND at >= ?2 THEN 1 ELSE 0 END) OVER (PARTITION BY messageKind) AS recentAfterClearTotal`;
 
+/**
+ * A daemon task runs in a private folder that is new for each run (`daemonTaskCwdDir`, utils/daemon/config.ts), and
+ * the folder's name is stored as the entry's project. It names no project: every usage alert was a sender of its own,
+ * "ai-usage-poll-20d45242-x8SAzT · AI usage alerts" (2026-12-27). `_` matches either path separator.
+ */
+const DAEMON_TASK_CWD = /[\\/]daemon[\\/]task-cwd[\\/]/;
+const ENTRY_PROJECT = `CASE WHEN session_id='unknown' AND cwd LIKE '%_daemon_task-cwd_%' THEN '' ELSE COALESCE(project,'') END`;
+
+/** The project that heads an entry no session sent; empty when it ran in a daemon task's private folder. */
+export function externalProject({ project, cwd }: { project: string; cwd?: string | null }): string {
+    return DAEMON_TASK_CWD.test(cwd ?? "") ? "" : project;
+}
+
 /** The columns every inbox read takes from a Q→A entry. */
 const INBOX_COLUMNS = `id, COALESCE(NULLIF(session_id,''),id) AS sessionId,
         CASE WHEN agent IN ('claude','claude-code') THEN 'claude'
              WHEN agent IN ('codex','grok') THEN agent ELSE 'unknown' END AS provider,
-        COALESCE(session_title,session_id,id) AS title, COALESCE(project,'') AS project,
+        COALESCE(session_title,session_id,id) AS title, ${ENTRY_PROJECT} AS project,
         COALESCE(cwd,'') AS cwd, ts AS at, substr(question,1,400) AS itemTitle, tag AS itemTag, CASE WHEN tag = 'message' THEN 1 ELSE 0 END AS messageKind,
-        CASE WHEN session_id='unknown' THEN project END AS externalProject,
+        CASE WHEN session_id='unknown' THEN ${ENTRY_PROJECT} END AS externalProject,
         CASE WHEN session_id='unknown' THEN COALESCE(NULLIF(trim(agent_label),''),source) END AS externalSender`;
 /** An entry the inbox can list: not superseded, and not the stored answer of a pending form. */
 const INBOX_LISTED = "superseded_by IS NULL AND NOT EXISTS (SELECT 1 FROM qa_pending WHERE entry_id=entries.id)";

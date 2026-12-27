@@ -2301,11 +2301,36 @@ test("an opened answer still finds its earlier ones: unread first, then the read
             )
         ).toEqual([true, true]);
         // Two scripts without a session are two senders, never one "No session" group.
+        // (A daemon task's private folder is another matter: see the next test.)
         const heads = readInboxData(window).answers;
         expect(heads.map((head) => [head.id, head.sender, head.count]).toSorted()).toEqual([
             ["other-1", "door watch", 1],
             ["sweep-2", "night sweep", 1],
         ]);
+    });
+});
+
+test("the runs of one daemon task are one sender, though each ran in a folder of its own", async () => {
+    const root = mkdtempSync(join(tmpdir(), "inbox-daemon-"));
+    await env.testing.withOverrides({ GENESIS_TOOLS_HOME: root, QUESTION_LOG_BASE: join(root, "log") }, () => {
+        const db = openReadModel(toolDataDir("question", "qa.db"));
+        try {
+            const insert = db.query(
+                "INSERT INTO entries (id, ts, session_id, agent, agent_label, project, cwd, question, answer_md, tag) VALUES (?, ?, 'unknown', 'unknown', 'Usage alerts', ?, ?, 'Runs out', 'Body', 'message')"
+            );
+            insert.run("run-1", 10, "usage-poll-a1", "/home/u/.genesis-tools/daemon/task-cwd/usage-poll-a1");
+            insert.run("run-2", 20, "usage-poll-b2", "/home/u/.genesis-tools/daemon/task-cwd/usage-poll-b2");
+            insert.run("by-hand", 30, "Orchard", "/home/u/Orchard");
+        } finally {
+            db.close();
+        }
+
+        const window = { clearedAt: 0, staleBefore: 0 };
+        expect(readInboxData(window).answers.map((head) => [head.id, head.project, head.count])).toEqual([
+            ["by-hand", "Orchard", 1],
+            ["run-2", "", 2],
+        ]);
+        expect(readInboxGroupEntries({ id: "run-2", limit: 5, window }).map((entry) => entry.id)).toEqual(["run-1"]);
     });
 });
 
