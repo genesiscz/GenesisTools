@@ -16,6 +16,7 @@ import {
     parseKickTarget,
 } from "./api";
 import { readKickChannel } from "./channel";
+import { openKickChat } from "./chat";
 
 /** The 26 character ULID of a clip id (`clip_<ULID>`), which ends every Kick clip file name. */
 const FILE_CLIP_ID = /-([0-9A-HJKMNP-TV-Z]{26})\.mp4$/i;
@@ -356,6 +357,15 @@ export const kickProvider: ClipProvider = {
         // A VOD the caller already knows is closed stays closed.
         const info = vod.access === "public" ? await fetchKickVod(vod.id, signal) : { vod, playlistUrl: null };
         return readVodPlayback({ masterUrl: playlistOf(info), quality, fetchText: fetchKickText, signal });
+    },
+    fetchPlaylist: fetchKickText,
+    openChat: async (vod, signal) => {
+        const info = await fetchKickVod(vod.id, signal);
+        // The stream starts a few seconds after the VOD's first frame, so only a closed VOD counts from the stream start.
+        const playback = info.playlistUrl
+            ? await readVodPlayback({ masterUrl: info.playlistUrl, fetchText: fetchKickText, signal })
+            : null;
+        return openKickChat({ channel: vod.channel, startAt: playback?.startAt ?? vod.startedAt, signal });
     },
     placeClips: placeKickClips,
 };

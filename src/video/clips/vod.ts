@@ -4,6 +4,7 @@ import { formatBytes, formatTimecode } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { slugify } from "@genesiscz/utils/string";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
+import { discardParts, partsDirFor } from "../stream/download";
 import {
     copyToMp4Command,
     fileNamePart,
@@ -12,7 +13,10 @@ import {
     requireProviderMediaUrl,
     writeThenPublish,
 } from "./files";
+import type { FetchText } from "./hls";
+import type { DownloadProgress } from "./progress";
 import type { Vod, VodPlayback } from "./types";
+import { downloadVodParts, readPartsPlaylist, savedPartsBytes, type VodHole } from "./vod-parts";
 
 /** Free space left on the disk after the estimated file, so a whole VOD never fills it. */
 const DISK_RESERVE_BYTES = 2 * 1024 ** 3;
@@ -22,10 +26,15 @@ const DISK_RESERVE_BYTES = 2 * 1024 ** 3;
  */
 const UNKNOWN_BITRATE_BPS = 12_000_000;
 
+/** A cut this long is saved part by part, so a stopped download goes on where it was; a shorter one is one ffmpeg copy. */
+const PARTS_FROM_SEC = 10 * 60;
+
 export interface VodPartResult {
     output: string;
     status: "saved" | "exists";
     bytes: number;
+    /** Stretches the site no longer has, or serves without sound. */
+    holes: VodHole[];
 }
 
 /** `1-02-03`, with milliseconds when the boundary has them (`1-02-03.250`), so two different cuts never share a name. */
@@ -67,9 +76,11 @@ export function vodPartFileName({
 /**
  * Cuts `fromSec`..`toSec` of the VOD into an MP4 with `ffmpeg -ss … -t … -c copy`, so the cut starts at the
  * keyframe at or before `fromSec`. ffmpeg writes into a private folder and the file takes its final name only after
- * ffmpeg exits 0 (see `writeThenPublish`); a failed or cancelled cut leaves nothing behind. Refuses a cut whose
- * estimated size (variant bitrate times length, a high bitrate when the playlist names none) does not fit on the disk
- * with 2 GB to spare.
+ * ffmpeg exits 0 (see `writeThenPublish`); a failed or cancelled short cut leaves nothing behind. From 10 minutes on,
+ * the VOD's segments are first saved in `<output>.parts/` (see `downloadVodParts`), which a stopped run leaves for the
+ * next one and which goes to the `tools rm` trash once the file is there. Refuses a cut whose estimated size (variant
+ * bitrate times length, a high bitrate when the playlist names none), for a long cut twice that, does not fit on the
+ * disk with 2 GB to spare.
  */
 export async function downloadVodPart({
     vod,
@@ -78,7 +89,10 @@ export async function downloadVodPart({
     toSec,
     outDir,
     force,
+    fetchPlaylist,
+    jobs,
     signal,
+    onProgress,
 }: {
     vod: Vod;
     playback: VodPlayback;
@@ -86,7 +100,11 @@ export async function downloadVodPart({
     toSec: number;
     outDir: string;
     force: boolean;
+    fetchPlaylist: FetchText;
+    /** Parts fetched at once. */
+    jobs: number;
     signal?: AbortSignal;
+    onProgress?: (progress: DownloadProgress) => void;
 }): Promise<VodPartResult> {
     const name = vodPartFileName({
         vod,
@@ -99,12 +117,20 @@ export async function downloadVodPart({
     const present = force ? 0 : regularFileBytes(output);
 
     if (present > 0) {
-        return { output, status: "exists", bytes: present };
+        return { output, status: "exists", bytes: present, holes: [] };
     }
 
     const lengthSec = toSec - fromSec;
+    const partsDir = partsDirFor(output);
+    const playlist =
+        lengthSec >= PARTS_FROM_SEC
+            ? await readPartsPlaylist({ url: playback.variantUrl, fetchPlaylist, signal })
+            : null;
     const bitsPerSec = playback.bandwidth > 0 ? playback.bandwidth : UNKNOWN_BITRATE_BPS;
-    const estimate = (bitsPerSec / 8) * lengthSec;
+    // The parts and the joined file are on the disk together for a while.
+    const estimate = playlist
+        ? Math.max(0, (bitsPerSec / 8) * lengthSec * 2 - savedPartsBytes(partsDir))
+        : (bitsPerSec / 8) * lengthSec;
     const disk = statfsSync(outDir);
     const free = disk.bavail * disk.bsize;
 
@@ -115,6 +141,38 @@ export async function downloadVodPart({
         );
     }
 
+    // A CDN copy runs far faster than real time; the length itself is a deadline no healthy copy reaches.
+    const timeoutMs = Math.max(10 * 60_000, lengthSec * 1000);
+
+    if (playlist) {
+        const { playlistPath, startSec, holes } = await downloadVodParts({
+            playlist,
+            provider: vod.provider,
+            fromSec,
+            toSec,
+            partsDir,
+            jobs,
+            signal,
+            onProgress,
+        });
+        const whole = fromSec <= 0 && toSec >= playback.durationSec;
+        const cut = whole ? undefined : { fromSec: Math.max(0, fromSec - startSec), lengthSec };
+        const joined = await writeThenPublish({
+            output,
+            force,
+            write: (part) =>
+                runVideoCommand({
+                    command: copyToMp4Command({ input: playlistPath, output: part, cut, local: true }),
+                    signal,
+                    timeoutMs,
+                }),
+        });
+        discardParts(partsDir);
+        const size = statSync(output).size;
+        logger.debug({ provider: vod.provider, vod: vod.id, output, fromSec, toSec, size, holes }, "VOD parts joined");
+        return { output, status: joined, bytes: size, holes };
+    }
+
     const input = requireProviderMediaUrl(playback.variantUrl, vod.provider);
     const status = await writeThenPublish({
         output,
@@ -123,11 +181,10 @@ export async function downloadVodPart({
             runVideoCommand({
                 command: copyToMp4Command({ input, output: part, cut: { fromSec, lengthSec } }),
                 signal,
-                // A CDN copy runs far faster than real time; the length itself is a deadline no healthy copy reaches.
-                timeoutMs: Math.max(10 * 60_000, lengthSec * 1000),
+                timeoutMs,
             }),
     });
     const bytes = statSync(output).size;
     logger.debug({ provider: vod.provider, vod: vod.id, output, fromSec, toSec, bytes, status }, "VOD part saved");
-    return { output, status, bytes };
+    return { output, status, bytes, holes: [] };
 }

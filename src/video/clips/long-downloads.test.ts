@@ -1,0 +1,227 @@
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type HlsMediaPlaylist, parsePlaylist } from "@genesiscz/utils/hls/playlist";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { readKickEmotes } from "../kick/chat";
+import { openTwitchChat } from "../twitch/chat";
+import { downloadChat } from "./chat";
+import type { ChatMessage, ChatReader, Vod } from "./types";
+import { downloadVodParts, partCandidates } from "./vod-parts";
+
+let dir: string;
+
+beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "video-long-"));
+});
+
+afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+});
+
+function stubFetch(run: (url: string, init?: RequestInit) => Response) {
+    const fake = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => run(String(input), init);
+    return spyOn(globalThis, "fetch").mockImplementation(Object.assign(fake, { preconnect: fetch.preconnect }));
+}
+
+const VOD: Vod = {
+    provider: "twitch",
+    id: "123456",
+    streamId: "123456",
+    title: "stream",
+    channel: "desk",
+    startedAt: "2026-01-01T00:00:00Z",
+    durationSec: 1200,
+    live: false,
+    access: "public",
+    pageUrl: null,
+};
+
+describe("downloadChat", () => {
+    const message = (offsetSec: number): ChatMessage => ({
+        id: `m${offsetSec}`,
+        offsetSec,
+        sentAt: "2026-01-01T00:00:00Z",
+        type: "message",
+        user: null,
+        text: "hi",
+        emotes: [],
+    });
+
+    /** One message a minute; `failFrom` makes the ranges from there on fail. */
+    function minuteReader(reads: number[], failFrom = Number.POSITIVE_INFINITY): ChatReader {
+        return {
+            stretchSec: 300,
+            read: async ({ fromSec, toSec }) => {
+                reads.push(fromSec);
+
+                if (fromSec >= failFrom) {
+                    throw new Error("the site is down");
+                }
+
+                return Array.from({ length: (toSec - fromSec) / 60 }, (_, minute) => message(fromSec + minute * 60));
+            },
+        };
+    }
+
+    const run = (reader: ChatReader, output: string, toSec = 1200) =>
+        downloadChat({ vod: VOD, reader, fromSec: 0, toSec, output, force: false, jobs: 1 });
+
+    it("goes on after the last saved stretch, also when the run was killed in the middle of a write", async () => {
+        const output = join(dir, "chat.jsonl");
+        await expect(run(minuteReader([], 600), output)).rejects.toThrow("the site is down");
+        expect(existsSync(output)).toBe(false);
+        writeFileSync(`${output}.part`, `${readFileSync(`${output}.part`, "utf8")}{"id":"m600","offs`);
+
+        const reads: number[] = [];
+        const result = await run(minuteReader(reads), output);
+
+        expect(reads).toEqual([600, 900]);
+        const offsets = readFileSync(output, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => SafeJSON.parse(line, { strict: true }).offsetSec);
+        expect(offsets).toEqual(Array.from({ length: 20 }, (_, minute) => minute * 60));
+        expect(result.messages).toBe(20);
+        expect(readdirSync(dir)).toEqual(["chat.jsonl"]);
+    });
+
+    it("refuses to go on with a stopped download of another range", async () => {
+        const output = join(dir, "chat.jsonl");
+        await expect(run(minuteReader([], 600), output)).rejects.toThrow("the site is down");
+        await expect(run(minuteReader([]), output, 900)).rejects.toThrow("another chat or range");
+    });
+});
+
+describe("chat messages", () => {
+    it("shows a Kick emote as its name", () => {
+        expect(readKickEmotes("ok [emote:37226:KEKW][emote:1:x]")).toEqual({
+            text: "ok KEKWx",
+            emotes: [
+                { id: "37226", name: "KEKW" },
+                { id: "1", name: "x" },
+            ],
+        });
+    });
+
+    it("reads Twitch pages until the range ends, and keeps only the range", async () => {
+        const edge = (at: number) => ({
+            cursor: `c${at}`,
+            node: {
+                id: `m${at}`,
+                contentOffsetSeconds: at,
+                createdAt: "2026-01-01T00:00:00Z",
+                commenter: null,
+                message: { fragments: [{ text: "hi " }, { text: "Kappa", emote: { emoteID: "25" } }] },
+            },
+        });
+        const pages = [
+            [edge(95), edge(100)],
+            [edge(110), edge(120)],
+        ];
+        const queries: string[] = [];
+        const fake = stubFetch((_url, init) => {
+            queries.push(String(init?.body));
+            const edges = pages[queries.length - 1];
+            return Response.json({ data: { video: { comments: { edges, pageInfo: { hasNextPage: true } } } } });
+        });
+
+        try {
+            const messages = await openTwitchChat("123456").read({ fromSec: 100, toSec: 120 });
+            expect(messages.map(({ offsetSec }) => offsetSec)).toEqual([100, 110]);
+            expect(messages[0]).toMatchObject({ text: "hi Kappa", emotes: [{ id: "25", name: "Kappa" }], user: null });
+            expect(queries).toHaveLength(2);
+            expect(queries[1]).toContain("c100");
+        } finally {
+            fake.mockRestore();
+        }
+    });
+});
+
+describe("downloadVodParts", () => {
+    const BASE = "https://vod.ttvnw.net/x/";
+    const packet = Uint8Array.from({ length: 188 }, (_, index) => (index === 0 ? 0x47 : 0));
+
+    function playlistOf(text: string): HlsMediaPlaylist {
+        const playlist = parsePlaylist(`#EXTM3U\n#EXT-X-TARGETDURATION:10\n${text}`, `${BASE}index.m3u8`);
+
+        if (playlist.kind !== "media") {
+            throw new Error("not a media playlist");
+        }
+
+        return playlist;
+    }
+
+    const playlist = playlistOf(
+        "#EXTINF:10,\n0.ts\n#EXTINF:10,\n1.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:10,\n2-unmuted.ts\n#EXTINF:10,\n3.ts\n"
+    );
+    const run = (partsDir: string) =>
+        downloadVodParts({ playlist, provider: "twitch", fromSec: 0, toSec: 40, partsDir, jobs: 1 });
+
+    it("names the lost and the muted stretches, and asks only for the parts that are not on disk", async () => {
+        const partsDir = join(dir, "vod.mp4.parts");
+        mkdirSync(partsDir);
+        writeFileSync(join(partsDir, "000000-0.ts"), packet);
+        // Cut off in the middle of a packet, as a crash of the Mac leaves it.
+        writeFileSync(join(partsDir, "000003-3.ts"), packet.slice(0, 100));
+        const asked: string[] = [];
+        const fake = stubFetch((url) => {
+            const name = url.slice(BASE.length);
+            asked.push(name);
+            return name === "3.ts" || name === "2-muted.ts"
+                ? new Response(packet)
+                : new Response("no", { status: name === "1.ts" ? 404 : 403 });
+        });
+
+        try {
+            const parts = await run(partsDir);
+            expect(asked).toEqual(["1.ts", "2.ts", "2-unmuted.ts", "2-muted.ts", "3.ts"]);
+            expect(parts.holes).toEqual([
+                { kind: "lost", fromSec: 10, toSec: 20 },
+                { kind: "muted", fromSec: 20, toSec: 30 },
+            ]);
+            expect(readFileSync(parts.playlistPath, "utf8").split("\n").slice(4, -1)).toEqual([
+                "#EXTINF:10,",
+                "000000-0.ts",
+                "#EXT-X-DISCONTINUITY",
+                "#EXTINF:10,",
+                "000002-2-muted.ts",
+                "#EXTINF:10,",
+                "000003-3.ts",
+                "#EXT-X-ENDLIST",
+            ]);
+        } finally {
+            fake.mockRestore();
+        }
+    });
+
+    it("asks for the silent file only when the ones with sound are gone", () => {
+        expect(partCandidates(`${BASE}12-unmuted.ts?a=1`)).toEqual([
+            `${BASE}12.ts?a=1`,
+            `${BASE}12-unmuted.ts?a=1`,
+            `${BASE}12-muted.ts?a=1`,
+        ]);
+        expect(partCandidates(`${BASE}12.ts`)).toEqual([`${BASE}12.ts`]);
+    });
+
+    it("tries a broken part again", async () => {
+        const answers = [
+            new Response(packet),
+            new Response("<html>"),
+            new Response(packet),
+            ...Array.from({ length: 4 }, () => new Response(packet)),
+        ];
+        let asked = 0;
+        const fake = stubFetch(() => answers[asked++]);
+
+        try {
+            const parts = await run(join(dir, "again.parts"));
+            // Part 1 took two requests; part 2 came with its sound at the first name.
+            expect(asked).toBe(5);
+            expect(parts.holes).toEqual([]);
+        } finally {
+            fake.mockRestore();
+        }
+    });
+});

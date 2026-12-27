@@ -15,7 +15,7 @@ const WEB_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
  * For lists: GQL refuses page 2 to the web client id without a browser's integrity token ("failed integrity check"). It
  * pages for this id, the one TwitchDownloader sends (measured 2026-12-27: 760 clips and chat replay, no login).
  */
-const PAGING_CLIENT_ID = "kd1unb4b3q4t58fwlpcbzcbnm76a8fp";
+export const PAGING_CLIENT_ID = "kd1unb4b3q4t58fwlpcbzcbnm76a8fp";
 const REQUEST_TIMEOUT_MS = 20_000;
 const PAGE_SIZE = 100;
 const PLAYER_PARAMS = '{platform: "web", playerBackend: "mediaplayer", playerType: "site"}';
