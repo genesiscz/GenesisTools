@@ -160,6 +160,9 @@ async function enqueue(directory: string, text: string, destination = target, as
 }
 
 describe("video dispatch media bounds", () => {
+    // The first run of a cold checkout loads the watch's modules inside these waits: on a loaded Mac one took over 3 s.
+    // The limit only catches a hang; an abort that never comes still fails here.
+    const COLD_START_MS = 15_000;
     test("cancelling queued preparation aborts its actual worker job and permits a fresh queued attempt", async () => {
         const directory = await root();
         const id = randomUUID();
@@ -244,20 +247,20 @@ describe("video dispatch media bounds", () => {
             },
         });
         try {
-            await withTimeout(started, 3000);
+            await withTimeout(started, COLD_START_MS);
             await changeOutgoing({ root: directory, id: message.id, action: "cancel" });
-            await withTimeout(stopped, 3000);
+            await withTimeout(stopped, COLD_START_MS);
             expect((await readWidgetState(directory)).outgoing[0]?.state).toBe("cancelled");
             expect(sends).toBe(0);
             await enqueue(directory, "Fresh attempt", target, [id]);
-            await withTimeout(again, 3000);
+            await withTimeout(again, COLD_START_MS);
             expect(starts).toBe(2);
             expect(sends).toBe(0);
         } finally {
             controller.abort();
-            await withTimeout(worker, 3000);
+            await withTimeout(worker, COLD_START_MS);
         }
-    });
+    }, 60_000);
     test("oversized video sheets cannot cross dispatch, while a small manifest still sends", async () => {
         const directory = await root();
         const id = randomUUID();
