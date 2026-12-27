@@ -322,6 +322,23 @@ describe("the worktree service's cooldown and CPU share", () => {
         }
     });
 
+    it("an evicted root ends its daemon watch; the ones open at dispose keep theirs", async () => {
+        const driver = fakeDriver();
+        const service = createWorktreeService({ drivers: { watchman: driver }, maxRoots: 1 });
+        const other = await TestRepo.create({ prefix: "worktree-evict-" });
+
+        try {
+            await ready(service);
+            await service.snapshot({ root: other.dir, driver: "watchman" }, live);
+            expect(driver.closeCalls).toEqual([{ root: realpathSync(repo.dir), end: true }]);
+            await service.dispose();
+            expect(driver.closeCalls.slice(1).every((call) => !call.end)).toBe(true);
+        } finally {
+            await service.dispose();
+            other.cleanup();
+        }
+    });
+
     it("a watch whose stream failed is retired, so the next call opens a new one", async () => {
         const driver = fakeDriver();
         const service = createWorktreeService({ drivers: { watchman: driver } });

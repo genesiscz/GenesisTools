@@ -273,6 +273,32 @@ describe("the watchman driver releases only the idle watches it added", () => {
         expect(daemon.commands.filter(([name]) => name === "watch-del")).toEqual([["watch-del", "/deleted"]]);
     });
 
+    it("ends a watch it added at once when the close asks for it, unless someone still holds it", async () => {
+        const { daemon, ledger, driver } = setup();
+        daemon.roots.add("/theirs");
+        const openRoot = async (root: string) => {
+            const opened = await driver.open({ root, gitDir: `${root}/.git` });
+
+            if (!opened.ok) {
+                throw new Error(opened.detail);
+            }
+
+            return opened.watched;
+        };
+        const [first, second] = [await openRoot("/ours"), await openRoot("/ours")];
+        const [theirs, metro, kept] = [await openRoot("/theirs"), await openRoot("/metro"), await openRoot("/kept")];
+        daemon.subscribed.add("/metro");
+
+        await first.close({ end: true });
+        expect(daemon.roots.has("/ours")).toBe(true);
+        await second.close({ end: true });
+        await theirs.close({ end: true });
+        await metro.close({ end: true });
+        await kept.close();
+        expect([...daemon.roots].sort()).toEqual(["/kept", "/metro", "/theirs"]);
+        expect(Object.keys(ledger.read()).sort()).toEqual(["/kept", "/metro"]);
+    });
+
     it("keeps a root another client holds only by a trigger", async () => {
         const { daemon, driver } = setup();
         const opened = await driver.open({ root: "/built", gitDir: "/built/.git" });

@@ -216,8 +216,15 @@ export function watchmanDriver(
         }
     };
 
-    const release: WatchDriver["release"] = async (options): Promise<WatchRelease> => {
-        const roots = ledgerOf().read();
+    /** `release`, for every root of the ledger or for the one in `only`. */
+    const releaseRoots = async (options: {
+        idleMs: number;
+        dryRun?: boolean;
+        only?: string;
+    }): Promise<WatchRelease> => {
+        const roots = Object.fromEntries(
+            Object.entries(ledgerOf().read()).filter(([root]) => options.only === undefined || root === options.only)
+        );
         const released: Extract<WatchRelease, { ok: true }>["released"] = [];
         const kept: Extract<WatchRelease, { ok: true }>["kept"] = [];
         const forgotten: string[] = [];
@@ -439,7 +446,7 @@ export function watchmanDriver(
                     return lossOf(error);
                 }
             },
-            async close() {
+            async close(closing) {
                 if (closed) {
                     return;
                 }
@@ -454,6 +461,14 @@ export function watchmanDriver(
                 }
 
                 ledgerOf().touch(watchRoot, now());
+
+                if (closing?.end && holders <= 0) {
+                    const outcome = await releaseRoots({ idleMs: 0, only: watchRoot });
+
+                    if (!outcome.ok) {
+                        log.debug({ root: watchRoot, detail: outcome.detail }, "ending a closed watch failed");
+                    }
+                }
             },
         };
 
@@ -482,7 +497,7 @@ export function watchmanDriver(
             return { ok: true, version: run.stdout.toString().trim() };
         },
         open,
-        release,
+        release: (options) => releaseRoots(options),
         async dispose() {
             const current = client;
             client = null;

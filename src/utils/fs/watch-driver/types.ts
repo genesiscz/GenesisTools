@@ -39,8 +39,11 @@ export interface WatchedRoot {
     readonly instance: string;
     /** A synchronized boundary now, and every path with an event after `since`. `since: null`: the boundary only. */
     changesSince(since: string | null, options: { fenceMs: number; signal?: AbortSignal }): Promise<WatchChanges>;
-    /** Stops what this process owns. Never deletes a watch another program may use. */
-    close(): Promise<void>;
+    /**
+     * Stops what this process owns. Never deletes a watch another program may use. `end` also ends the daemon's watch
+     * now, under the rules of `release` with no idle time, instead of one idle time later.
+     */
+    close(options?: { end?: boolean }): Promise<void>;
 }
 
 export type WatchOpen =

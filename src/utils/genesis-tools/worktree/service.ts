@@ -64,7 +64,7 @@ function markPrefix(entry: RootEntry): string {
  *
  * After a call, at most once per `releaseEveryMs` (5 min) per driver, the service asks the driver to `release` the
  * watches it added that no process used for `releaseIdleMs` (the caller's value, else 30 min; 0 turns it off) or whose
- * folder is gone. A root this service evicted is idle from then on, so its daemon watch ends one idle time later.
+ * folder is gone. A root this service evicts ends its daemon watch at once, so `maxRoots` bounds the daemon too.
  *
  * `cost.cpuMs` adds the service's own CPU over the call to the Git children's. `cost.cpuShared` says that other service
  * work (another call, a background seed or reconcile) ran during it, so that share may hold some of theirs; the
@@ -121,13 +121,13 @@ export function createWorktreeService(
         return driver;
     };
 
-    const closeEntry = (key: string, entry: RootEntry) => {
+    const closeEntry = (key: string, entry: RootEntry, options: { end?: boolean } = {}) => {
         roots.delete(key);
         entry.closed = true;
         const watched = entry.watched;
         entry.watched = null;
         entry.inventory = null;
-        void watched?.close().catch((error) => log.debug({ error, root: entry.root }, "closing a watch failed"));
+        void watched?.close(options).catch((error) => log.debug({ error, root: entry.root }, "closing a watch failed"));
     };
 
     const makeRoom = (driver: WatchDriverId): boolean => {
@@ -145,7 +145,9 @@ export function createWorktreeService(
             return false;
         }
 
-        closeEntry(idle[0], idle[1]);
+        // The daemon's watch ends with the entry: kept for the idle time, evicted roots grew to 119 watches behind a limit
+        // of 16, and fseventsd checks every event against each of them.
+        closeEntry(idle[0], idle[1], { end: true });
         return true;
     };
 
