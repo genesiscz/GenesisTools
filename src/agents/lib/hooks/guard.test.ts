@@ -36,6 +36,7 @@ const MISREADS_BLOCK: HooksConfig = {
     guard: {
         ...DEFAULT_HOOKS_CONFIG.guard,
         default: { "stderr-discarded-then-counted": "block", "exit-code-after-pipeline": "block" },
+        models: {},
     },
 };
 
@@ -50,7 +51,7 @@ describe("resolveOutcome", () => {
             harness: "claude",
             model: "claude-opus-5",
             command: longCommand,
-            config: DEFAULT_HOOKS_CONFIG.guard,
+            config: MISREADS_BLOCK.guard,
         });
 
         expect(result.outcome).toBe("warn");
@@ -83,6 +84,33 @@ describe("resolveOutcome", () => {
         });
 
         expect(result.outcome).toBe("allow");
+    });
+
+    it("applies every matching model pattern in order, so a later one wins for the rules it names", () => {
+        const outcomeFor = (model: string, ruleId: string) =>
+            resolveOutcome({
+                ruleId,
+                ruleSeverity: "warn",
+                kind: "misread",
+                harness: "claude",
+                model,
+                command: "x",
+                config: {
+                    ...DEFAULT_HOOKS_CONFIG.guard,
+                    models: {
+                        ...DEFAULT_HOOKS_CONFIG.guard.models,
+                        "claude-opus-5-6": { "pipestatus-under-zsh": "warn" },
+                    },
+                },
+            }).outcome;
+
+        expect(outcomeFor("claude-opus-5-6", "stderr-discarded-then-counted")).toBe("allow");
+        expect(outcomeFor("claude-opus-5-6", "exit-code-after-pipeline")).toBe("allow");
+        expect(outcomeFor("claude-opus-5-6", "pipestatus-under-zsh")).toBe("warn");
+        expect(outcomeFor("claude-sonnet-5-6", "stderr-discarded-then-counted")).toBe("warn");
+        expect(outcomeFor("claude-sonnet-5-6", "pipestatus-under-zsh")).toBe("allow");
+        expect(outcomeFor("gpt-6.3-astra", "exit-code-after-pipeline")).toBe("warn");
+        expect(outcomeFor("", "stderr-discarded-then-counted")).toBe("warn");
     });
 
     it("matches a model glob", () => {
@@ -145,6 +173,38 @@ describe("evaluateGuard", () => {
         expect(verdict?.outcome).toBe("allow");
         expect(verdict?.violations.map((violation) => violation.ruleId)).toContain("pipestatus-index-mismatch");
         expect(verdict?.message).toBe("");
+    });
+
+    it("judges a subagent by its own model, not by the main session's", () => {
+        const project = mkdtempSync(join(tmpdir(), "guard-model-"));
+        const lead = join(project, "s-1.jsonl");
+        const row = (model: string) => `${SafeJSON.stringify({ type: "assistant", message: { model } })}\n`;
+
+        try {
+            mkdirSync(join(project, "s-1", "subagents"), { recursive: true });
+            writeFileSync(lead, row("claude-opus-5-6"));
+            writeFileSync(join(project, "s-1", "subagents", "agent-a7.jsonl"), row("claude-sonnet-5-6"));
+
+            const call = { command: "find logs 2>/dev/null | wc -l", model: "", transcriptPath: lead };
+
+            expect(evaluateGuard(payload(call), DEFAULT_HOOKS_CONFIG)).toBeNull();
+            expect(evaluateGuard(payload({ ...call, agentId: "a7" }), DEFAULT_HOOKS_CONFIG)?.outcome).toBe("warn");
+        } finally {
+            rmSync(project, { recursive: true, force: true });
+        }
+    });
+
+    it("asks for the model only when a rule fired", () => {
+        let asked = 0;
+        const model = () => {
+            asked += 1;
+            return "claude-opus-5-6";
+        };
+
+        evaluateCommand("git status --short", DEFAULT_HOOKS_CONFIG, { model });
+        expect(asked).toBe(0);
+        evaluateCommand("find logs 2>/dev/null | wc -l", DEFAULT_HOOKS_CONFIG, { model });
+        expect(asked).toBe(1);
     });
 
     it("passes a clean command", () => {

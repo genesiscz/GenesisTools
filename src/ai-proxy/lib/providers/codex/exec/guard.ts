@@ -26,8 +26,13 @@ export async function shellGuard(
         return ALLOW_ALL;
     }
 
-    if (!options.model && Object.keys(config.guard.models).length > 0) {
-        throw new Error("exec: the shell guard requires the session model when model rules are configured");
+    // Without the model an `allow` is only lost (one note more), but a stricter outcome would be skipped in silence.
+    const stricter = Object.values(config.guard.models).some((byRule) =>
+        Object.values(byRule).some((outcome) => outcome !== "allow")
+    );
+
+    if (!options.model && stricter) {
+        throw new Error("exec: the shell guard requires the session model when a model rule warns or blocks");
     }
 
     const rules = options.rules ?? (await guardRules(config)).rules;

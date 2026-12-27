@@ -218,3 +218,9 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | Number | Decision | Status | Date |
 | --- | --- | --- | --- |
 | 0108 | [YouTube downloads drive yt-dlp with one process per track](0108-youtube-download-per-track-yt-dlp.md) | Accepted | 2026-12-07 |
+
+## Agent hooks
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0138 | [A shell rule is off for a model that does not need it](0138-hooks-shell-rules-per-model.md) | Accepted | 2026-12-28 |

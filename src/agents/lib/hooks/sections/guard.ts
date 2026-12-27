@@ -25,7 +25,14 @@ const DEFAULT_GUARD: GuardConfig = {
     harnesses: byHarnessWhere((id) =>
         harnessHooks(id).honoursBareGlobQualifier ? { "zsh-glob-qualifier": "allow" } : undefined
     ),
-    models: {},
+    // Measured 2026-12-28 on headless sessions that ran a command whose output hid a failure, with and without the note.
+    // No Claude model took the exit code of `tail` for the check's (48 of 48 without the note, Haiku 5.5 included).
+    // Opus 5.5 and 5.6 noticed every hidden error behind a count (33 of 33); Sonnet 5.6, Haiku 5.5 and Fable 5.2 often
+    // reported the wrong count, and the note took Sonnet from 1 of 9 to 8 of 9, so they keep it.
+    models: {
+        "claude-*": { "exit-code-after-pipeline": "allow", "pipestatus-under-zsh": "allow" },
+        "*opus*": { "stderr-discarded-then-counted": "allow" },
+    },
     longCommand: { lines: 30, chars: 2500 },
     // On the guard's last 1,000 warns and blocks (2026-11-11) a 200-character whole command and a 400-character part
     // cut the corrected commands from 416k to 88k characters, and the change itself is never cut.
@@ -49,6 +56,17 @@ function mergeHarnesses(
         if (rules) {
             merged[harness] = { ...base[harness], ...rules };
         }
+    }
+
+    return merged;
+}
+
+/** Each stored pattern's rules merged over the shipped ones for that pattern; a new pattern comes after the shipped ones. */
+function mergeModels(base: GuardConfig["models"], stored: GuardConfig["models"] | undefined): GuardConfig["models"] {
+    const merged: GuardConfig["models"] = { ...base };
+
+    for (const [pattern, rules] of Object.entries(stored ?? {})) {
+        merged[pattern] = { ...base[pattern], ...rules };
     }
 
     return merged;
@@ -82,7 +100,7 @@ function merge(value: unknown, problems: string[]): GuardConfig {
         // `zsh-glob-qualifier: allow`, so both harnesses started refusing a valid `(N)`.
         default: { ...base.default, ...guard?.default },
         harnesses: mergeHarnesses(base.harnesses, guard?.harnesses),
-        models: { ...base.models, ...guard?.models },
+        models: mergeModels(base.models, guard?.models),
         // `longCommand` is merged FIELD BY FIELD. A shallow spread let a hand-edited
         // `hooks.json` that sets only `guard.longCommand.lines` blank `chars`, and
         // `chars >= undefined` is always false, so the character threshold silently
@@ -151,6 +169,8 @@ const GUARD_KEYS: ReadonlySet<string> = new Set([
 ]);
 const RULE_KEY = /^rules\.(.+)$/;
 const HARNESS_RULE_KEY = /^harnesses\.([^.]+)\.(.+)$/;
+// The pattern may hold dots (`gpt-6.3*`); a rule id holds none.
+const MODEL_RULE_KEY = /^models\.(.+)\.([^.]+)$/;
 
 function set(current: GuardConfig, key: string, value: string, { ruleIds }: HookSetContext): GuardConfig {
     const next: GuardConfig = {
@@ -211,6 +231,22 @@ function set(current: GuardConfig, key: string, value: string, { ruleIds }: Hook
         return next;
     }
 
+    const perModel = MODEL_RULE_KEY.exec(key);
+
+    if (perModel?.[1] && perModel[2]) {
+        const [, pattern, modelRule] = perModel;
+
+        if (!ruleIds.has(modelRule)) {
+            throw new Error(`no such rule: ${modelRule}`);
+        }
+
+        next.models = {
+            ...current.models,
+            [pattern]: { ...current.models[pattern], [modelRule]: asOutcome(key, value) },
+        };
+        return next;
+    }
+
     const perHarness = HARNESS_RULE_KEY.exec(key);
     const harness = ACCOUNT_PROVIDER_ALIASES.find((name) => name === perHarness?.[1]);
     const ruleId = perHarness?.[2] ?? "";
@@ -244,8 +280,9 @@ export const GUARD_HOOK_SECTION: HookConfigSection<GuardConfig, HookDoctorFacts,
         "guard.customRules",
         "rules.<rule-id>",
         `harnesses.<${ACCOUNT_PROVIDER_ALIASES.join("|")}>.<rule-id>`,
+        "models.<pattern>.<rule-id>",
     ],
-    owns: (key) => GUARD_KEYS.has(key) || RULE_KEY.test(key) || HARNESS_RULE_KEY.test(key),
+    owns: (key) => GUARD_KEYS.has(key) || RULE_KEY.test(key) || HARNESS_RULE_KEY.test(key) || MODEL_RULE_KEY.test(key),
     set,
     // The guard runs in the one PreToolUse process the diff capture shares.
     entries: () => ["bash-pre"],
@@ -253,7 +290,7 @@ export const GUARD_HOOK_SECTION: HookConfigSection<GuardConfig, HookDoctorFacts,
         ["guard.enabled", String(guard.enabled)],
         ["guard rules", `${facts.rules.builtIn} built-in, ${facts.rules.custom} custom`],
         ["rules switched off", facts.rules.off || "none"],
-        ["rules allowed per harness", facts.rules.perHarness || "none"],
+        ["rules allowed per harness or model", facts.rules.perHarness || "none"],
         ["longCommand", `${guard.longCommand.lines} lines / ${guard.longCommand.chars} chars`],
         [
             "corrected command",

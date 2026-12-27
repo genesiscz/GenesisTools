@@ -523,15 +523,29 @@ fi
 
 Each rule has a kind (`misread` or `destructive`) and a severity (`block`, `warn` or `context`). The outcome of a rule
 for one call is resolved in this order: the rule's own severity, then `rules.<id>` (the `default` map), then
-`harnesses.<harness>.<id>`, then the first matching `models` glob (`opus` matches exactly; `opus[*` and `*sonnet*`
-are globs; case-insensitive). The first matching model pattern ends the search, even when it has no override for this
-rule. Last comes the length downgrade: at or above `guard.longCommand.lines` (30) or `guard.longCommand.chars`
+`harnesses.<harness>.<id>`, then every matching `models` glob in the order they are written, the last one winning
+(`opus` matches exactly; `opus[*` and `*sonnet*` are globs; case-insensitive). A subagent is judged by its own model.
+Last comes the length downgrade: at or above `guard.longCommand.lines` (30) or `guard.longCommand.chars`
 (2,500), a `misread` block becomes a warn, because re-running a long script over one line costs more than reading the
 note. A `destructive` rule always blocks, whatever the length.
 
 The outcomes are `allow`, `context` (a note to the model), `warn` and `block`. A `context` note is shown at most
 `guard.contextCapPerSession` (3) times per rule per session, then the rule goes quiet. Codex and Grok ship with
 `zsh-glob-qualifier` allowed, because their own zsh honours `(N)`; only Claude Code sets `NO_BARE_GLOB_QUAL`.
+
+**Rules per model.** A rule that teaches a model what it already knows is noise. Shipped: `exit-code-after-pipeline` and
+`pipestatus-under-zsh` are off for `claude-*`, and `stderr-discarded-then-counted` is off for `*opus*`. Everything else
+is the same for every model. Measured 2026-12-28 with headless sessions on commands whose output hid a failure: without
+a note, no Claude model misread the exit code (48 of 48), and Opus 5.5 and 5.6 noticed every hidden error behind a count
+(33 of 33). Sonnet 5.6 found the folder that a count had skipped in 1 of 9 runs without the note and in 8 of 9 with it. Your
+own pattern comes after the shipped ones, so it wins for the rules it names. A model rule also wins over
+`rules.<rule-id>`, so a rule turned on for everyone still needs the model key for a model that ships with it off.
+
+```bash
+tools agents hooks config set 'models.*sonnet*.stderr-discarded-then-counted' allow --write   # off for Sonnet
+tools agents hooks config set 'models.*opus*.stderr-discarded-then-counted' warn --write      # back on for Opus
+tools agents hooks rules test 'find logs 2>/dev/null | wc -l' --model claude-sonnet-5-6       # which layer decided
+```
 
 A **deny** prints the rule's wrong and right forms, and the corrected command when the guard can derive it safely. A
 **warn** or a note means the command already ran, and one stated part of its output cannot be trusted.
@@ -1398,6 +1412,7 @@ the config in effect. `doctor` reports a value that does not parse, and the defa
 | `enabled` / `guard.enabled` | `true` | The shell guard. |
 | `rules.<rule-id>` | rule severity | `allow`, `context`, `warn` or `block` for every harness. |
 | `harnesses.<harness>.<rule-id>` | | The same for one harness. |
+| `models.<pattern>.<rule-id>` | see the guard | The same for the models a glob matches. |
 | `guard.longCommand.lines` / `.chars` | `30` / `2500` | Long-command downgrade. |
 | `guard.corrected.wholeMaxChars` / `.partMaxChars` | `200` / `400` | How much of a corrected command a message prints. |
 | `guard.contextCapPerSession` | `3` | Context notes per rule per session. |
@@ -1439,8 +1454,7 @@ the config in effect. `doctor` reports a value that does not parse, and the defa
 | `mods.*` | see above | See [The Claude Code mods](#the-claude-code-mods). |
 
 `config set --help` prints the full key list. Keys in the file that `set` does not take: `logPath` (the decision log,
-default `~/.genesis-tools/logs/agents-hooks.jsonl`; the fired log sits beside it), `guard.models` (model globs, see
-the guard), `diff.categories`, `diff.watchNamedPaths`, `diff.maxNamedPaths`, `diff.namedPathsShowCreated`,
+default `~/.genesis-tools/logs/agents-hooks.jsonl`; the fired log sits beside it), `diff.categories`, `diff.watchNamedPaths`, `diff.maxNamedPaths`, `diff.namedPathsShowCreated`,
 `diff.dedupeAcrossSessions`, `diff.standDownWhenNative`, `diff.contextLines` (3), `diff.maxRoots` (4),
 `diff.maxCaptureFiles` (400) and `diff.untrackedExpansionCap` (200). `diff.standDownWhenNative` (on) skips a file that
 Claude Code's own Bash diff already drew for the same call, so it is not printed twice.

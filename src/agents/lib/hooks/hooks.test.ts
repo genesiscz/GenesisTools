@@ -669,7 +669,7 @@ describe("the hook sections", () => {
             "guard.enabled",
             "guard rules",
             "rules switched off",
-            "rules allowed per harness",
+            "rules allowed per harness or model",
             "longCommand",
             "corrected command",
             "contextCapPerSession",
@@ -741,6 +741,16 @@ describe("applySetting", () => {
 
         expect(next.guard.harnesses.grok?.["find-from-root"]).toBe("warn");
         expect(next.guard.harnesses.grok?.["zsh-glob-qualifier"]).toBe("allow");
+    });
+
+    it("sets an outcome for a model pattern, dots included, and keeps the shipped ones", () => {
+        const next = applySetting(DEFAULT_HOOKS_CONFIG, "models.gpt-6.3*.find-from-root", "warn");
+        const back = applySetting(next, "models.*opus*.stderr-discarded-then-counted", "warn");
+
+        expect(back.guard.models["gpt-6.3*"]).toEqual({ "find-from-root": "warn" });
+        expect(back.guard.models["*opus*"]).toEqual({ "stderr-discarded-then-counted": "warn" });
+        expect(DEFAULT_HOOKS_CONFIG.guard.models["*opus*"]).toEqual({ "stderr-discarded-then-counted": "allow" });
+        expect(() => applySetting(DEFAULT_HOOKS_CONFIG, "models.*opus*.nope", "allow")).toThrow("no such rule");
     });
 
     it("refuses an unknown rule, an unknown harness, an unknown key and a bad value", () => {
