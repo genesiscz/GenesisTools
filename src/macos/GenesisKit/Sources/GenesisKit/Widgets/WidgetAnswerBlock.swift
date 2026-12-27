@@ -28,6 +28,7 @@ struct WidgetGroupEntry: Decodable, Identifiable, Sendable {
     let question: String
     let text: String
     let more: Bool?
+    var read: Bool? = nil
 }
 
 struct WidgetAnswerBlock: View, Equatable {

@@ -2,6 +2,25 @@ import SwiftUI
 
 enum WidgetInboxRowContext {
     case inlineSource, sessionHeader, projectHeader, list
+    /// In the inbox of the item's own session, which is open: nothing names it or leads to it.
+    case ownSession
+}
+
+/// The item an explicit open asked for, above a list that does not hold it (`WidgetModel.requestedItem`). It is open
+/// from the start, because reading it is why the reader came.
+struct WidgetRequestedEntry: View {
+    @ObservedObject var model: WidgetModel
+    let item: WidgetInboxItem
+    let context: WidgetInboxRowContext
+    @State private var open = true
+    @GenReduceMotion private var reduceMotion
+
+    var body: some View {
+        WidgetInboxEntry(model: model, item: item, open: open, focused: false, context: context) {
+            GenMotion.perform(expanding: !open, reduceMotion: reduceMotion) { open.toggle() }
+        }
+        .accessibilityIdentifier("widget.requested." + item.id)
+    }
 }
 
 /// The same item opens in the overview and in the hover list. The parent owns selection and keyboard focus.
@@ -17,7 +36,7 @@ struct WidgetInboxEntry: View {
     let toggle: () -> Void
 
     var body: some View {
-        let session = item.message?.origin == nil ? model.session(forKey: item.key) : nil
+        let session = item.origin == nil ? model.session(forKey: item.key) : nil
         let stage = stagedLine(item)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 2) {
@@ -43,8 +62,8 @@ struct WidgetInboxEntry: View {
     }
 
     private func sourceLabel(_ session: WidgetSession?) -> String? {
-        if context == .sessionHeader { return nil }
-        if let sender = item.message?.origin { return sender }
+        if context == .sessionHeader || context == .ownSession { return nil }
+        if let sender = item.origin { return sender }
         guard let session else { return "Unknown session" }
         let title = WidgetInboxOverview.title(item)
         var parts: [String] = []
@@ -79,6 +98,11 @@ struct WidgetInboxEntryDetail: View {
     @State private var groupAttempt = 0
     @State private var groupLimit = 5
     @State private var loadedLimit = 0
+
+    /// The hover list grew for this item: it has the room of the inbox of every session.
+    private var narrow: Bool { compact && !model.previewWide }
+    private var clamp: Int { narrow ? 8 : 14 }
+    private var imageHeight: CGFloat { narrow ? 64 : 96 }
 
     /// An open decision on the shared decision body: its summary, or its card's text and sections while that session's
     /// cards are cached here, its options (each staging or sending, by the setting), the compact own answer and the
@@ -117,12 +141,12 @@ struct WidgetInboxEntryDetail: View {
                 summary(item)
             }
             if let message = item.message {
-                WidgetOverviewMessage(message: message, clamp: compact ? 8 : 14, imageHeight: compact ? 64 : 96,
+                WidgetOverviewMessage(message: message, clamp: clamp, imageHeight: imageHeight,
                                       showMedia: { model.showMedia?($0) }, load: { try await model.messageBody(for: item) })
             } else if let reply = item.reply {
                 WidgetReceiptBlock(question: reply.question, preview: reply.text, more: reply.more == true,
-                                   headTitle: item.title, label: "Answer", clamp: compact ? 8 : 14,
-                                   imageHeight: compact ? 64 : 96, showMedia: { model.showMedia?($0) },
+                                   headTitle: item.title, label: "Answer", clamp: clamp,
+                                   imageHeight: imageHeight, showMedia: { model.showMedia?($0) },
                                    load: { try await model.messageBody(for: item) })
                     .accessibilityIdentifier("widget.overview.answer." + item.id)
             } else if item.kind == "decision", !item.needsAnswer, item.option != nil || item.answer != nil {
@@ -147,21 +171,24 @@ struct WidgetInboxEntryDetail: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            HStack(spacing: 8) {
-                if item.message?.origin == nil {
-                    Button(session == nil ? "Session unavailable" : item.openTitle) { model.openInboxItem(item, on: surface) }
-                        .buttonStyle(.genHover(accent: item.needsAnswer ? .orange : KitTheme.accent))
-                        .disabled(session == nil)
-                        .accessibilityIdentifier("widget.overview.open." + item.id)
-                }
-                if let session {
-                    if context == .projectHeader || context == .list {
-                        Button("Whole inbox") { model.openSessionInbox(session, on: surface) }.buttonStyle(.genHover())
+            // A script's post has no session, so it has no row of buttons: an empty one left a gap under the text.
+            if item.origin == nil {
+                HStack(spacing: 8) {
+                    if context != .ownSession {
+                        Button(session == nil ? "Session unavailable" : item.openTitle) { model.openInboxItem(item, on: surface) }
+                            .buttonStyle(.genHover(accent: item.needsAnswer ? .orange : KitTheme.accent))
+                            .disabled(session == nil)
+                            .accessibilityIdentifier("widget.overview.open." + item.id)
                     }
-                    Spacer(minLength: 0)
-                    WidgetCmuxButton(model: model, session: session, size: 12)
-                }
-            }.font(.caption)
+                    if let session {
+                        if context == .projectHeader || context == .list {
+                            Button("Whole inbox") { model.openSessionInbox(session, on: surface) }.buttonStyle(.genHover())
+                        }
+                        Spacer(minLength: 0)
+                        WidgetCmuxButton(model: model, session: session, size: 12)
+                    }
+                }.font(.caption)
+            }
         }
     }
 
@@ -175,16 +202,20 @@ struct WidgetInboxEntryDetail: View {
                 if loadedLimit > 0 {
                     ForEach(entries) { entry in
                         VStack(alignment: .leading, spacing: 3) {
-                            LiveAgo(date: Date(timeIntervalSince1970: entry.at / 1000), style: .spelled)
-                                .font(.caption2).foregroundStyle(.secondary)
+                            LiveAgo(date: Date(timeIntervalSince1970: entry.at / 1000), style: .spelled) {
+                                entry.read == true ? $0 + " · read" : $0
+                            }
+                            .font(.caption2).foregroundStyle(.secondary)
                             WidgetReceiptBlock(question: message ? nil : entry.question, preview: entry.text, more: entry.more == true,
                                                headTitle: nil, label: message ? "Message" : "Answer", clamp: 4, imageHeight: 56,
                                                showMedia: { model.showMedia?($0) }, earlier: true,
                                                load: { try await model.entryBody(id: entry.id) })
                         }
+                        .opacity(entry.read == true ? 0.72 : 1)
                     }
                     if entries.isEmpty {
-                        Text("No earlier unread " + noun + "s remain.").font(.caption).foregroundStyle(.secondary)
+                        // The hub lists read ones too, so an empty page means they were deleted or are too old.
+                        Text("They are no longer in the inbox.").font(.caption).foregroundStyle(.secondary)
                     } else if entries.count >= loadedLimit, count > entries.count {
                         if groupLimit < 20 {
                             Button("Show " + Plural.count(min(5, count - entries.count), "more " + noun)) {
@@ -209,7 +240,7 @@ struct WidgetInboxEntryDetail: View {
                 guard loadedLimit < groupLimit else { return }
                 groupFailure = nil
                 do {
-                    entries = try await model.answerGroup(for: item, limit: groupLimit)
+                    entries = Array(try await model.answerGroup(for: item, limit: groupLimit).prefix(count))
                     loadedLimit = groupLimit
                 }
                 catch {

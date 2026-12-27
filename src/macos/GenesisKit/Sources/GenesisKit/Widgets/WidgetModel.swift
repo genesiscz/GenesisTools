@@ -121,6 +121,17 @@ public final class WidgetModel: ObservableObject {
     private var inboxSessionPulses: [String: Int] = [:]
     private var inboxWatermarks: [String: (at: Double, id: String)] = [:]
     private var openingInbox: WidgetInboxItem?
+    /// The item an explicit open asked for, until the reader goes elsewhere. The screen it leads to must show it, and
+    /// its list may not hold it: a read post, or one behind the session's newest 80 (Martin, 2026-12-27: "some space
+    /// where the message is nowhere to be found").
+    @Published private(set) var requestedItem: WidgetInboxItem?
+    /// That item while the open session's list does not hold it; the list then draws it on top.
+    var requestedOutsideList: WidgetInboxItem? {
+        guard let item = requestedItem, item.origin == nil, !inboxOverview, item.key == selectedKey, !inboxLoading,
+              !Self.filteredOut(kind: WidgetCardKind(rawValue: item.kind), by: inboxFilter),
+              !cards.contains(where: { $0.id == item.id }) else { return nil }
+        return item
+    }
     private var inboxReadRequests: Set<String> = []
     @Published public var selectedKey = ""
     /// The expanded agents pane shows the inbox entries of every session instead of one session (the inbox button).
@@ -265,6 +276,18 @@ public final class WidgetModel: ObservableObject {
         didSet { if oldValue != nil && previewOpenItemID == nil { resumeHoverExit() } }
     }
     public var previewEntryOpen: Bool { previewOpenItemID != nil }
+    /// The hover list grew for an item opened in it (`previewEntryWidth`). It stays so until the list closes: folding
+    /// the item must not pull the panel away from under the pointer, which would close it.
+    @Published private(set) var previewWide = false {
+        didSet { if previewWide != oldValue { presentationChanged?() } }
+    }
+
+    /// Called before the item's own reveal and outside its animation, so the text wraps once, at the final width.
+    func widenPreview() {
+        if preferences.previewEntryWidth == "wide" { previewWide = true }
+    }
+
+    func resetPreviewWidth() { previewWide = false }
     /// The unread answers and results the reader opened in the hover list's Items view, by id, drawn read in their
     /// own place until the reader leaves that list (`releaseKeptPreviewItems`). Opening one marks it read, and the
     /// next snapshot lists it only among the read entries below every unread one, or nowhere once it is older than
@@ -542,6 +565,7 @@ public final class WidgetModel: ObservableObject {
     @Published private var composerGeneration = 0
     var actionRunner: ((WidgetJSON) async throws -> WidgetJSON)?
     var entryBodyReader: ((String) async throws -> WidgetEntryBody)?
+    var answerGroupReader: ((String, Int) async throws -> [WidgetGroupEntry])?
     private var submittedAssets: Set<String> = []
     private var submittedCards: Set<String> = []
     private var lastSelected: WidgetSession?
@@ -609,7 +633,22 @@ public final class WidgetModel: ObservableObject {
     @Published public var livePreviewWidth: CGFloat? { didSet { if livePreviewWidth != oldValue { presentationChanged?() } } }
     /// The hover list's width: the slider's while it moves, else Settings → "Hover list width" (`previewWidth`).
     public var agentsPreviewWidth: CGFloat {
-        WidgetModel.clampedPreviewWidth(livePreviewWidth ?? (snapshot?.state.preferences.previewWidth).map { CGFloat($0) })
+        let resting = WidgetModel.clampedPreviewWidth(
+            livePreviewWidth ?? (snapshot?.state.preferences.previewWidth).map { CGFloat($0) })
+        return previewWide && livePreviewWidth == nil ? max(resting, Self.widePreviewWidth) : resting
+    }
+    /// An answer's text at about 90 characters per line.
+    nonisolated static let widePreviewWidth: CGFloat = 640
+    /// The hover list's rows scroll above this height.
+    nonisolated static let previewListLimit: CGFloat = 360
+    nonisolated static let widePreviewListLimit: CGFloat = 560
+    /// The header, the tabs and the footer around the hover list's rows, rounded up.
+    nonisolated static let previewChromeHeight: CGFloat = 150
+    /// The tallest the coordinator can make the hover list on this display beside the other side panels.
+    var previewRoom: CGFloat = .greatestFiniteMagnitude
+    var previewListMaxHeight: CGFloat {
+        guard previewWide else { return Self.previewListLimit }
+        return max(Self.previewListLimit, min(Self.widePreviewListLimit, previewRoom - Self.previewChromeHeight))
     }
     nonisolated public static let previewWidthRange: ClosedRange<CGFloat> = 260...560
     nonisolated public static let defaultPreviewWidth: CGFloat = 324
@@ -1851,6 +1890,7 @@ public final class WidgetModel: ObservableObject {
 
     /// Open the session's entire inbox even when the previous visit had a narrower filter.
     public func openSessionInbox(_ session: WidgetSession, on surface: WidgetSurfaceID? = nil) {
+        requestedItem = nil
         listOrigin = .overview
         select(session.key)
         inboxFilterPicked = true
@@ -1862,6 +1902,18 @@ public final class WidgetModel: ObservableObject {
     public func openInboxItem(_ item: WidgetInboxItem, on surface: WidgetSurfaceID? = nil) {
         guard !stopping else { return }
         listOrigin = .overview
+        requestedItem = item
+        if item.origin != nil {
+            // No session posted it, so its place is the inbox of every session.
+            overviewFilterPick = "all"
+            stagedView = nil
+            inboxOverview = true
+            section = "Inbox"
+            if let surface { openModule("agents", on: surface) }
+            markPreviewItemRead(item)
+            if item.isUnreadEntry { requestedItem?.read = true }
+            return
+        }
         openingInbox = item
         select(item.key)
         selectedCardID = item.id
@@ -1892,6 +1944,7 @@ public final class WidgetModel: ObservableObject {
     /// The staged decisions of every session, in the inbox (the staged reminder's Show them).
     public func openStaged(on surface: WidgetSurfaceID) {
         guard !stopping else { return }
+        requestedItem = nil
         inboxOverview = true
         section = "Inbox"
         stagedView = "all"
@@ -1906,6 +1959,7 @@ public final class WidgetModel: ObservableObject {
             return
         }
 
+        requestedItem = nil
         overviewFilterPick = filter
         stagedView = nil
         inboxOverview = true
@@ -1928,11 +1982,13 @@ public final class WidgetModel: ObservableObject {
 
     private func acknowledgeOpenedInbox() {
         guard !stopping, let item = openingInbox, expanded != nil, activeModuleID == "agents", section == "Inbox",
-            selectedKey == item.key, let displayed = cards.first(where: { $0.id == item.id }), displayed.at == item.at
+            selectedKey == item.key
         else { return }
+        let displayed = cards.first { $0.id == item.id }
+        guard displayed.map({ $0.at == item.at }) ?? (requestedOutsideList?.id == item.id) else { return }
         selectedCardID = item.id
         if item.kind == "todo" { openingInbox = nil; return }
-        if !displayed.needsAnswer && displayed.read { openingInbox = nil; return }
+        if displayed.map({ !$0.needsAnswer && $0.read }) ?? item.isRead { openingInbox = nil; return }
         let token = item.key + "|" + item.id + "|" + String(item.at)
         guard inboxReadRequests.insert(token).inserted else { openingInbox = nil; return }
         openingInbox = nil
@@ -1952,6 +2008,7 @@ public final class WidgetModel: ObservableObject {
         cancelHoverPrewarm()
         agentFitFloor = nil
         openingInbox = nil
+        requestedItem = nil
         followedTranscript = nil
         hoveredSurface = nil
         hoverTask?.cancel()
@@ -1972,10 +2029,12 @@ public final class WidgetModel: ObservableObject {
         if selectedKey != key { composerGeneration += 1 }
         sendCloseRevision += 1
         if openingInbox?.key != key { openingInbox = nil }
+        if requestedItem?.key != key || requestedItem?.origin != nil { requestedItem = nil }
         inboxOverview = false
         selectedKey = key
         choiceFocus = nil
         lastSelected = snapshot?.sessions.first { $0.key == key }
+        if lastSelected?.hasNoAgent == true, section != "Sessions" { section = "Inbox" }
         if expanded != nil { refreshContext() }
         selectedCardID = nil
         if inboxLoading {
@@ -3184,6 +3243,7 @@ public final class WidgetModel: ObservableObject {
     }
 
     func answerGroup(for item: WidgetInboxItem, limit: Int = 5) async throws -> [WidgetGroupEntry] {
+        if let answerGroupReader { return try await answerGroupReader(item.sourceId, limit) }
         struct Response: Decodable { let entries: [WidgetGroupEntry] }
         let result = try await bridge.run(subcommand: "hub",
             args: widgetArgs + ["answer-group", item.sourceId, "--limit", String(limit)], timeoutSeconds: 8)

@@ -82,6 +82,9 @@ public struct WidgetSession: Codable, Identifiable, Equatable, Sendable {
     public var toolCalls: Int?
     public var agentStatus: String?
     public var id: String { key }
+    /// The posts of scripts and monitors, which the hub lists under one placeholder session (`EXTERNAL_SESSION_ID` in
+    /// src/question/lib/inbox/unread.ts): no conversation, no terminal, nobody to reply to.
+    public var hasNoAgent: Bool { target.sessionId == "unknown" }
     public var visualStatus: AgentWidgetStatus {
         switch status {
         case "working": return .working
@@ -480,6 +483,7 @@ private extension KeyedDecodingContainer {
         case "inboxFeedHeaders": return .init(wrappedValue: defaults.inboxFeedHeaders)
         case "previewView": return .init(wrappedValue: defaults.previewView)
         case "markReadOn": return .init(wrappedValue: defaults.markReadOn)
+        case "previewEntryWidth": return .init(wrappedValue: defaults.previewEntryWidth)
         default: throw DecodingError.keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Missing inbox preference"))
         }
     }
@@ -568,6 +572,8 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
     /// What marks the message or answer the widget shows as read: "click" (default, a click on its card) or
     /// "panel-open" (also the panel opening on it). "Mark all read" marks every item either way.
     @WidgetInboxPreference public var markReadOn: String = "click"
+    /// The hover list while an item was opened in it: "wide" (default, wider and taller until it closes) or "same".
+    @WidgetInboxPreference public var previewEntryWidth: String = "wide"
     /// The filter a session's inbox opens with: "all" (default), "inbox" or "decisions".
     public var inboxFilter: String
     /// The filter the inbox of every session opens with: "all" (default), "needs" or "unread".
@@ -674,6 +680,7 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
             stagedOnLeave: "ask",
             sendCloseSeconds: 2.5,
             markReadOn: "click",
+            previewEntryWidth: "wide",
             inboxFilter: "all",
             overviewFilter: "all",
             overviewSummary: true,
@@ -898,11 +905,14 @@ public struct WidgetInboxItem: Codable, Equatable, Sendable {
         public var question: String
         public var text: String
         public var more: Bool?
+        public var origin: String?
     }
     public var reply: Reply? = nil
     public var message: Message? = nil
+    /// Who posted it when no agent session did: a script, a daemon, a monitor. Such an item has no session to open.
+    var origin: String? { message?.origin ?? reply?.origin }
     var openTitle: String {
-        if message?.origin != nil { return "Read message" }
+        if origin != nil { return message == nil ? "Read answer" : "Read message" }
         return needsAnswer && (options ?? []).isEmpty ? "Answer in its session" : "Open in its session"
     }
     public var id: String

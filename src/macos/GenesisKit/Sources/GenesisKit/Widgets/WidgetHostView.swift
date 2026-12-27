@@ -729,7 +729,7 @@ struct WidgetPeekView: View {
                 }
                 WidgetFoldedText(text: Text(title), lines: 3, identifier: "widget.peek.title")
                     .font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.leading)
-                if let origin = item.message?.origin {
+                if let origin = item.origin {
                     Text(origin).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 } else if !isReminder, let session = model.session(forKey: item.key) {
                     Text([session.title, session.project].filter { !$0.isEmpty }.joined(separator: " · "))

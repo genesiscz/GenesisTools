@@ -8,7 +8,7 @@ struct WidgetFeedRun: Equatable, Identifiable {
 
     /// An external sender or a single session is named by the run's header. A project shared by several sessions is not.
     var spansSessions: Bool {
-        guard let first = items.first, first.message?.origin == nil else { return false }
+        guard let first = items.first, first.origin == nil else { return false }
         return items.dropFirst().contains { $0.key != first.key }
     }
 }
@@ -23,7 +23,7 @@ enum WidgetInboxFeed {
         var result: [WidgetFeedRun] = []
         for item in items.sorted(by: newer) {
             let key: String
-            if let sender = item.message?.origin {
+            if let sender = item.origin {
                 key = "sender/" + sender
             } else if by == "project", let name = project(item), !name.isEmpty {
                 key = "project/" + name
@@ -125,7 +125,7 @@ struct WidgetFeedRunHeader: View, Equatable {
     @MainActor init(run: WidgetFeedRun, model: WidgetModel, surface: WidgetSurfaceID? = nil) {
         id = run.id
         let first = run.items.first
-        let external = first?.message?.origin
+        let external = first?.origin
         let session = external == nil ? first.flatMap { model.session(forKey: $0.key) } : nil
         let sessions = run.sessionCount
         provider = run.spansSessions ? nil : session?.target.provider

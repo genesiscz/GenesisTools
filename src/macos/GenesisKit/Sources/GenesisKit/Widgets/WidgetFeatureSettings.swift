@@ -798,6 +798,13 @@ private struct WidgetSessionSettings: View {
                     }.labelsHidden().frame(width: 150, alignment: .trailing)
                         .accessibilityIdentifier("widget.settings.previewReadHours")
                 }
+                NativeSettingsSegmented(
+                    "An opened item", detail: "Wider list: the list grows for the item's text, up to 640 pt wide, and stays so until it closes.",
+                    identifier: "widget.settings.previewEntryWidth",
+                    options: [.init("wide", "Wider list"), .init("same", "Same width")],
+                    selection: Binding(get: { prefs.previewEntryWidth }, set: { width in
+                        model.writePreferences { $0.previewEntryWidth = width }
+                    }))
             }
             if prefs.previewView == "sessions" {
                 NativeSettingsSegmented(

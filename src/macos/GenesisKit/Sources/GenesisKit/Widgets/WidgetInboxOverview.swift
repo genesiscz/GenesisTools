@@ -19,8 +19,14 @@ struct WidgetInboxOverview: View {
 
     private var filter: String { model.overviewFilterPick ?? model.preferences.overviewFilter }
 
+    /// The script's or monitor's item an explicit open asked for: drawn once, open, above the list.
+    private var requested: WidgetInboxItem? {
+        model.requestedItem.flatMap { $0.origin == nil ? nil : $0 }
+    }
+
     private var items: [WidgetInboxItem] {
-        let all = model.inboxOverviewItems
+        let requestedID = requested?.id
+        let all = model.inboxOverviewItems.filter { $0.id != requestedID }
         switch filter {
         // A decision a send took no longer waits, though a snapshot from before the send still says so.
         case "needs": return all.filter(model.waitsForAnswer)
@@ -33,10 +39,11 @@ struct WidgetInboxOverview: View {
     /// stored per snapshot, while a send changes between snapshots.
     private var feedRuns: [WidgetFeedRun] {
         let runs = model.inboxFeeds[filter]
-        guard filter == "needs" else { return runs }
+        let requestedID = requested?.id
+        guard filter == "needs" || requestedID != nil else { return runs }
         return runs.compactMap { run in
             var kept = run
-            kept.items = run.items.filter(model.waitsForAnswer)
+            kept.items = run.items.filter { $0.id != requestedID && (filter != "needs" || model.waitsForAnswer($0)) }
             return kept.items.isEmpty ? nil : kept
         }
     }
@@ -235,7 +242,13 @@ struct WidgetInboxOverview: View {
                     belowTop = scrolled
                     readingBoundary = feed && scrolled ? feedRuns.first?.items.first : nil
                 }
-            if items.isEmpty {
+            if let requested {
+                WidgetRequestedEntry(model: model, item: requested, context: .list).id("requested-" + requested.id)
+                    .padding(.bottom, 12)
+            }
+            if items.isEmpty, requested != nil {
+                EmptyView()
+            } else if items.isEmpty {
                 let showAll: (() -> Void)? = !model.inboxOverviewItems.isEmpty && filter != "all" ? {
                     model.holdAgentFit()
                     model.overviewFilterPick = "all"
@@ -319,7 +332,7 @@ struct WidgetInboxOverview: View {
         var order: [String] = []
         var byKey: [String: [WidgetInboxItem]] = [:]
         for item in items {
-            let key = item.message?.origin.map { "sender/" + $0 } ?? item.key
+            let key = item.origin.map { "sender/" + $0 } ?? item.key
             if byKey[key] == nil { order.append(key) }
             byKey[key, default: []].append(item)
         }
@@ -334,7 +347,7 @@ struct WidgetInboxOverview: View {
             if let session {
                 AIProviderGlyph(meta: AIProviders.meta(for: session.target.provider), size: 14)
             }
-            Text(items.first?.message?.origin ?? session?.title ?? "Unknown session")
+            Text(items.first?.origin ?? session?.title ?? "Unknown session")
                 .font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
             if items.count > 1 {
                 Text([Plural.count(total, "item"), waiting > 0 ? WidgetWords.waitingShort(waiting) : nil]
@@ -358,8 +371,8 @@ struct WidgetInboxOverview: View {
     static func summary(_ items: [WidgetInboxItem], waits: (WidgetInboxItem) -> Bool = \.needsAnswer, hidden: Int = 0) -> String {
         let waiting = items.reduce(0) { $0 + (waits($1) ? $1.representedCount : 0) }
         let total = items.reduce(0) { $0 + $1.representedCount }
-        let sessions = Set(items.filter { $0.message?.origin == nil }.map(\.key)).count
-        let senders = Set(items.compactMap { $0.message?.origin }).count
+        let sessions = Set(items.filter { $0.origin == nil }.map(\.key)).count
+        let senders = Set(items.compactMap(\.origin)).count
         let sources = [sessions > 0 ? Plural.count(sessions, "session") : nil,
                        senders > 0 ? Plural.count(senders, "sender") : nil].compactMap { $0 }.joined(separator: " and ")
         return [Plural.count(total, "item"), waiting > 0 ? WidgetWords.waiting(waiting) : nil,

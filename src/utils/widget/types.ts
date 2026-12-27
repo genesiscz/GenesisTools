@@ -125,6 +125,11 @@ export const widgetPreferencesSchema = z.object({
     dialogAnswer: z.enum(["press", "refuse"]).default("press"),
     /** Width in points of the rail's hover list (the agents preview). */
     previewWidth: z.number().min(260).max(560).default(324),
+    /**
+     * An item opened in the hover list: the list grows wider and taller and stays so until it closes ("wide"), or
+     * keeps its width ("same").
+     */
+    previewEntryWidth: z.enum(["wide", "same"]).default("wide"),
     tasks: z
         .object({
             /** How claimed handoffs appear when Tasks opens. An unset preference starts each handoff folded. */
