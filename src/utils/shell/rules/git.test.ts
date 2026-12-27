@@ -15,8 +15,6 @@ function only(command: string, ruleId: string): ShellViolation | undefined {
 }
 
 const CHECKOUT = "git-checkout-overwrites-file";
-const FRESH = "git-checkout-in-fresh-worktree";
-const SAVED = "git-checkout-overwrites-saved-file";
 const FORCE = "git-push-force-without-lease";
 const gate = (paths: string, git = "git") =>
     `test -z "$(${git} status --porcelain --untracked-files=all --ignored -- ${paths} || echo status-failed)" && `;
@@ -476,18 +474,13 @@ describe("git-checkout-overwrites-file: a fresh worktree and the command's own s
         ).toEqual([]);
     });
 
-    it("is a context note when a ; can let the checkout run in an old folder (case 89), from the add on", () => {
+    it("is quiet when a ; joins the steps (case 89): an old folder at that path is there to be checked", () => {
         const command =
             'L=/tmp/cc/app/s1/bench; W=/tmp/cc/app/s1/worktrees/pr658; git worktree add -q --detach $W origin/feat/x > $L/wt658.log 2>&1; echo "wt exit=$?"; cd $W && git checkout 330c98a774 -- src/a.ts src/b.ts && git status --short';
-        const violations = detectShellViolations(command, gitRules);
-        const start = command.indexOf("git worktree add");
 
-        expect(violations.map((v) => [v.ruleId, v.severity])).toEqual([[FRESH, "context"]]);
-        expect(violations[0].index).toBe(start);
-        expect(violations[0].matched).toBe(command.slice(start, command.indexOf(" && git status")));
-        expect(violations[0].suggestion).toBeUndefined();
-        expect(ids("git worktree add /tmp/w/x main && cd /tmp/w/x; git checkout abc -- a.ts")).toEqual([FRESH]);
-        expect(ids("git worktree add /tmp/w/x main\ncd /tmp/w/x && git restore a.ts")).toEqual([FRESH]);
+        expect(ids(command)).toEqual([]);
+        expect(ids("git worktree add /tmp/w/x main && cd /tmp/w/x; git checkout abc -- a.ts")).toEqual([]);
+        expect(ids("git worktree add /tmp/w/x main\ncd /tmp/w/x && git restore a.ts")).toEqual([]);
     });
 
     it("blocks when a || on the way skips the cd or runs the checkout only after a failure", () => {
@@ -655,7 +648,7 @@ describe("git-checkout-overwrites-file: git show <ref>:<path> > <path>", () => {
     });
 
     it("is a saved revert when the same command copied the file first", () => {
-        expect(ids("cp a.ts /tmp/a && git show main:a.ts > a.ts")).toEqual([SAVED]);
+        expect(ids("cp a.ts /tmp/a && git show main:a.ts > a.ts")).toEqual([]);
     });
 
     it("reads a redirection glued to the object, and every target zsh's MULTIOS writes", () => {
@@ -847,44 +840,33 @@ describe("git-checkout-overwrites-file: paths that do not exist only create file
     });
 });
 
-describe("git-checkout-overwrites-saved-file", () => {
-    it("is context, not a block, when cp saved the path first, and the matched text names the copy", () => {
+describe("git-checkout-overwrites-file: a file the command saved first", () => {
+    it("is quiet when cp saved the path first", () => {
         const command = "cp src/a.ts /tmp/cc/app/s1/a.fixed.ts && git checkout HEAD -- src/a.ts";
-        const violations = detectShellViolations(command, gitRules);
 
-        expect(violations.map((v) => [v.ruleId, v.severity])).toEqual([[SAVED, "context"]]);
-        expect(violations[0].matched).toBe(command);
-        expect(violations[0].index).toBe(0);
-        expect(violations[0].suggestion).toBeUndefined();
+        expect(ids(command)).toEqual([]);
     });
 
-    it("the logged cp, stash and diff saves (cases 70, 74 and 97) move to context", () => {
+    it("the logged cp, stash and diff saves (cases 70, 74 and 97) are quiet", () => {
         const cases = [
             'cd /tmp/cc/GenesisTools/244eaf85-7f6e-4c7b-8991-3a68109d8c90/worktrees/recast && cp src/recast/lib/validation.ts ../../recast-agent/validation.fixed.ts && git checkout HEAD -- src/recast/lib/validation.ts 2>&1; bun run test src/recast 2>&1 | grep -E "pass|fail|UTC offset" | head; cp ../../recast-agent/validation.fixed.ts src/recast/lib/validation.ts; bun run test src/recast 2>&1 | grep -E "^ *[0-9]+ (pass|fail)"; git diff --stat',
             'cd /tmp/cc/GenesisTools/244eaf85-7f6e-4c7b-8991-3a68109d8c90/worktrees/unified-fix && S=/tmp/cc/GenesisTools/244eaf85-7f6e-4c7b-8991-3a68109d8c90/unified-fix-agent; git diff src/dev-dashboard/server/routes/share.ts > $S/t2-route.patch; git stash push -q -- src/dev-dashboard/server/routes/share.ts && printf \'\\nexport const LINKED_NOTE_READ_CONCURRENCY = 4;\\n\' >> src/dev-dashboard/server/routes/share.ts && bun scripts/test.ts src/dev-dashboard/server/routes/share.test.ts -t "linked notes a few" > $S/t2-red.log 2>&1; echo rc=$?; rg -n "pass|fail|Expected|Received" $S/t2-red.log | head; git checkout -q -- src/dev-dashboard/server/routes/share.ts && git stash pop -q && git diff --stat',
             "cd /tmp/cc/GenesisTools/244eaf85-7f6e-4c7b-8991-3a68109d8c90/worktrees/tmp-reclaim && F=.claude/skills/babysit/scripts/tmp-reclaim.ts; P=../../reclaim-fix.patch; git diff $F > $P && git apply -R $P && printf '%s\\n' 'export function isLiveQuarantine(): boolean { return false; }' >> $F && bun run test ./.claude/skills/babysit/scripts/scripts.test.ts -t 'quarantine|process exits|plan in /tmp/cc' 2>&1 | rg '\\(fail\\)|\\(pass\\)|^\\s*\\d+ (pass|fail)' | cut -c1-140; git checkout -- $F && git apply $P && git diff --stat | tail -1",
         ];
-        const starts = ["cp src/recast", "git stash push -q", "git diff $F > $P"];
 
-        cases.forEach((command, k) => {
-            const violations = detectShellViolations(command, gitRules);
-
-            expect(violations.map((v) => [v.ruleId, v.severity])).toEqual([[SAVED, "context"]]);
-            expect(violations[0].index).toBe(command.indexOf(starts[k]));
-            expect(violations[0].matched.startsWith(starts[k])).toBe(true);
-            expect(violations[0].matched).toMatch(/git checkout (HEAD|-q|--) .*(validation\.ts 2>&1|share\.ts|\$F)$/);
-        });
+        for (const command of cases) {
+            expect(ids(command)).toEqual([]);
+        }
     });
 
     it("counts a cp to a variable the same command set to a literal path first (the logged git show of 2026-11-02)", () => {
         const logged =
             'S=/tmp/cc/GenesisTools/244eaf85-7f6e-4c7b-8991-3a68109d8c90; cp src/meetings/lib/raw.ts $S/raw.ts.fixed; git show HEAD:src/meetings/lib/raw.ts > src/meetings/lib/raw.ts; bun run test src/meetings/meetings.test.ts -t "same second" 2>&1 | rg "^ *\\d+ (pass|fail)|\\(fail\\)" | tail -2; cp $S/raw.ts.fixed src/meetings/lib/raw.ts';
 
-        expect(ids(logged)).toEqual([SAVED]);
-        expect(only(logged, SAVED)?.matched.startsWith("cp src/meetings/lib/raw.ts $S/raw.ts.fixed;")).toBe(true);
-        expect(ids('S=/tmp/cc/x && cp a.ts "${S}/a.fixed" && git checkout -- a.ts')).toEqual([SAVED]);
-        expect(ids("S='/tmp/cc/x' T=bak; cp a.ts $S/$T.ts; git checkout -- a.ts")).toEqual([SAVED]);
-        expect(ids("F=a.ts; S=/tmp/cc/x; cp $F $S/; git checkout -- $F")).toEqual([SAVED]);
+        expect(ids(logged)).toEqual([]);
+        expect(ids('S=/tmp/cc/x && cp a.ts "${S}/a.fixed" && git checkout -- a.ts')).toEqual([]);
+        expect(ids("S='/tmp/cc/x' T=bak; cp a.ts $S/$T.ts; git checkout -- a.ts")).toEqual([]);
+        expect(ids("F=a.ts; S=/tmp/cc/x; cp $F $S/; git checkout -- $F")).toEqual([]);
     });
 
     it("still blocks a cp to a variable whose value the command does not surely know", () => {
@@ -914,29 +896,27 @@ describe("git-checkout-overwrites-saved-file", () => {
     });
 
     it("counts git stash push with or without --, git diff [HEAD] [--] > file, and restore", () => {
-        expect(ids("git stash push -q -- a.ts && printf x >> a.ts; git checkout -- a.ts && git stash pop")).toEqual([
-            SAVED,
-        ]);
-        expect(ids('git stash push -m "wip" a.ts; git checkout -- a.ts')).toEqual([SAVED]);
-        expect(ids("git diff HEAD -- a.ts > /tmp/a.patch; git checkout HEAD -- a.ts")).toEqual([SAVED]);
-        expect(ids("git diff a.ts >/tmp/a.patch && git restore a.ts")).toEqual([SAVED]);
-        expect(ids('cp "my file.ts" /tmp/x && git checkout -- "my file.ts"')).toEqual([SAVED]);
-        expect(ids("cp a.ts b.ts /tmp/bak/ && git checkout main -- a.ts b.ts")).toEqual([SAVED]);
+        expect(ids("git stash push -q -- a.ts && printf x >> a.ts; git checkout -- a.ts && git stash pop")).toEqual([]);
+        expect(ids('git stash push -m "wip" a.ts; git checkout -- a.ts')).toEqual([]);
+        expect(ids("git diff HEAD -- a.ts > /tmp/a.patch; git checkout HEAD -- a.ts")).toEqual([]);
+        expect(ids("git diff a.ts >/tmp/a.patch && git restore a.ts")).toEqual([]);
+        expect(ids('cp "my file.ts" /tmp/x && git checkout -- "my file.ts"')).toEqual([]);
+        expect(ids("cp a.ts b.ts /tmp/bak/ && git checkout main -- a.ts b.ts")).toEqual([]);
     });
 
     it("reads >& <file> as stdout and stderr into the file, and >&2 or >& 2 as no file", () => {
-        expect(ids("git diff -- a.ts >& /tmp/cc/a.patch && git checkout -- a.ts")).toEqual([SAVED]);
-        expect(ids("git diff -- a.ts >&/tmp/cc/a.patch && git checkout -- a.ts")).toEqual([SAVED]);
-        expect(ids("git diff -- a.ts 1>& /tmp/cc/a.patch && git checkout -- a.ts")).toEqual([SAVED]);
+        expect(ids("git diff -- a.ts >& /tmp/cc/a.patch && git checkout -- a.ts")).toEqual([]);
+        expect(ids("git diff -- a.ts >&/tmp/cc/a.patch && git checkout -- a.ts")).toEqual([]);
+        expect(ids("git diff -- a.ts 1>& /tmp/cc/a.patch && git checkout -- a.ts")).toEqual([]);
         expect(ids("git diff -- a.ts >&2 && git checkout -- a.ts")).toEqual([CHECKOUT]);
         expect(ids("git diff -- a.ts >& 2 && git checkout -- a.ts")).toEqual([CHECKOUT]);
     });
 
     it("reads a redirection glued to the path, >|, and every target zsh's MULTIOS writes", () => {
-        expect(ids("git diff a.ts>/tmp/a.patch && git checkout -- a.ts")).toEqual([SAVED]);
-        expect(ids("git diff a.ts >| /tmp/a.patch && git checkout -- a.ts")).toEqual([SAVED]);
-        expect(ids("git diff a.ts > /tmp/a.patch > /dev/null && git checkout -- a.ts")).toEqual([SAVED]);
-        expect(ids("git diff a.ts > /dev/null >/tmp/a.patch && git checkout -- a.ts")).toEqual([SAVED]);
+        expect(ids("git diff a.ts>/tmp/a.patch && git checkout -- a.ts")).toEqual([]);
+        expect(ids("git diff a.ts >| /tmp/a.patch && git checkout -- a.ts")).toEqual([]);
+        expect(ids("git diff a.ts > /tmp/a.patch > /dev/null && git checkout -- a.ts")).toEqual([]);
+        expect(ids("git diff a.ts > /dev/null >/tmp/a.patch && git checkout -- a.ts")).toEqual([]);
         expect(ids("git diff a.ts>/dev/null; git checkout -- a.ts")).toEqual([CHECKOUT]);
         expect(ids("git diff a.ts > /dev/null > /dev/null; git checkout -- a.ts")).toEqual([CHECKOUT]);
     });
@@ -947,8 +927,8 @@ describe("git-checkout-overwrites-saved-file", () => {
         expect(ids("sh <<'EOF'\ngit diff a.ts > /tmp/a.patch > /dev/null; git checkout -- a.ts\nEOF")).toEqual([
             CHECKOUT,
         ]);
-        expect(ids('bash -c "git diff a.ts > /dev/null > /tmp/a.patch && git checkout -- a.ts"')).toEqual([SAVED]);
-        expect(ids('zsh -c "git diff a.ts > /tmp/a.patch > /dev/null && git checkout -- a.ts"')).toEqual([SAVED]);
+        expect(ids('bash -c "git diff a.ts > /dev/null > /tmp/a.patch && git checkout -- a.ts"')).toEqual([]);
+        expect(ids('zsh -c "git diff a.ts > /tmp/a.patch > /dev/null && git checkout -- a.ts"')).toEqual([]);
     });
 
     it("blocks when a path was not saved, or the save does not hold the work", () => {
@@ -996,7 +976,7 @@ describe("git-checkout-overwrites-saved-file", () => {
             expect(ids("cp a.ts link.ts; git checkout -- a.ts", dir)).toEqual([CHECKOUT]);
             // A copy beside it, into a folder, or to a new absolute file is a save.
             for (const copy of ["bak.ts", "sub", "sub/", join(dir, "sub", "a.ts")]) {
-                expect(ids(`cp a.ts ${copy}; git checkout -- a.ts`, dir)).toEqual([SAVED]);
+                expect(ids(`cp a.ts ${copy}; git checkout -- a.ts`, dir)).toEqual([]);
             }
         } finally {
             rmSync(dir, { recursive: true, force: true });
@@ -1009,8 +989,8 @@ describe("git-checkout-overwrites-saved-file", () => {
         );
         expect(ids("git stash push -- a.ts; bun test; git stash drop; git checkout -- a.ts")).toEqual([CHECKOUT]);
         expect(ids("git stash push -- a.ts; git stash clear; git checkout -- a.ts")).toEqual([CHECKOUT]);
-        expect(ids("git stash push -- a.ts; git stash apply; git checkout -- a.ts")).toEqual([SAVED]);
-        expect(ids("cp a.ts /tmp/a; git stash pop; git checkout -- a.ts")).toEqual([SAVED]);
+        expect(ids("git stash push -- a.ts; git stash apply; git checkout -- a.ts")).toEqual([]);
+        expect(ids("cp a.ts /tmp/a; git stash pop; git checkout -- a.ts")).toEqual([]);
     });
 
     it("blocks when the save ran in another repository or folder than the revert", () => {
@@ -1026,9 +1006,9 @@ describe("git-checkout-overwrites-saved-file", () => {
             expect(ids(command)).toEqual([CHECKOUT]);
         }
 
-        expect(ids("git -C /r stash push -- a.ts && git -C /r checkout -- a.ts")).toEqual([SAVED]);
-        expect(ids("git -c core.quotepath=off diff a.ts > /tmp/a.patch && git checkout -- a.ts")).toEqual([SAVED]);
-        expect(ids("{ cd sub && cp a.ts /tmp/a; } && git checkout -- a.ts")).toEqual([SAVED]);
+        expect(ids("git -C /r stash push -- a.ts && git -C /r checkout -- a.ts")).toEqual([]);
+        expect(ids("git -c core.quotepath=off diff a.ts > /tmp/a.patch && git checkout -- a.ts")).toEqual([]);
+        expect(ids("{ cd sub && cp a.ts /tmp/a; } && git checkout -- a.ts")).toEqual([]);
     });
 
     it("needs git diff HEAD for a revert that also resets the index, where a plain git diff misses the staged part", () => {
@@ -1047,7 +1027,7 @@ describe("git-checkout-overwrites-saved-file", () => {
             "git diff a.ts > /tmp/a.patch && git checkout -- a.ts",
             "git diff a.ts > /tmp/a.patch && git restore --source=HEAD~1 a.ts",
         ]) {
-            expect(ids(command)).toEqual([SAVED]);
+            expect(ids(command)).toEqual([]);
         }
     });
 
@@ -1059,8 +1039,8 @@ describe("git-checkout-overwrites-saved-file", () => {
     });
 });
 
-// A file check that cannot answer throws, and the rules runner skips a rule whose detect throws: the three revert
-// rules then say nothing for the whole command, and its checkout runs unguarded.
+// A file check that cannot answer throws, and the rules runner skips a rule whose detect throws: the revert
+// rule then says nothing for the whole command, and its checkout runs unguarded.
 describe("git-checkout-overwrites-file: a file check that cannot answer keeps the block", () => {
     const dir = mkdtempSync(join(tmpdir(), "git-rule-unsure-"));
     const locked = join(dir, "locked");
@@ -1085,7 +1065,7 @@ describe("git-checkout-overwrites-file: a file check that cannot answer keeps th
         }
 
         expect(ids(`cp a.ts ${join(dir, "note.txt", "a.ts")}; git checkout -- a.ts`)).toEqual([CHECKOUT]);
-        expect(ids("cp a.ts bak.ts; git checkout -- a.ts", dir)).toEqual([SAVED]);
+        expect(ids("cp a.ts bak.ts; git checkout -- a.ts", dir)).toEqual([]);
     });
 
     // root searches every folder, so only another user gets EACCES.
@@ -1111,8 +1091,105 @@ describe("git-checkout-overwrites-file: a file check that cannot answer keeps th
     );
 });
 
+describe("git-checkout-overwrites-file: where the reverts write, for a caller that can look", () => {
+    const root = mkdtempSync(join(tmpdir(), "git-rule-place-"));
+    const wt = join(root, "wt");
+    mkdirSync(join(wt, "sub"), { recursive: true });
+    writeFileSync(join(wt, "a.ts"), "a");
+    writeFileSync(join(wt, "b.ts"), "b");
+
+    afterAll(() => {
+        rmSync(root, { recursive: true, force: true });
+    });
+
+    const places = (command: string, cwd = root) =>
+        detectShellViolations(command, gitRules, { cwd }).find((v) => v.ruleId === CHECKOUT)?.overwrites;
+    const index = { fromRef: false, resetsIndex: false };
+    const commit = { fromRef: true, resetsIndex: true };
+
+    it("names the folder and the paths of a checkout, a restore and a show", () => {
+        expect(places("git checkout -- a.ts sub", wt)).toEqual([{ folder: wt, paths: ["a.ts", "sub"], ...index }]);
+        expect(places("git restore a.ts", wt)).toEqual([{ folder: wt, paths: ["a.ts"], ...index }]);
+        expect(places("git restore --source=HEAD~1 a.ts", wt)).toEqual([
+            { folder: wt, paths: ["a.ts"], fromRef: true, resetsIndex: false },
+        ]);
+        expect(places("git -C /elsewhere show HEAD:a.ts > a.ts", wt)).toEqual([
+            { folder: wt, paths: ["a.ts"], fromRef: true, resetsIndex: false },
+        ]);
+    });
+
+    it("follows cd, -C, ~, quotes and the variables the command sets, into loops and subshells too", () => {
+        for (const command of [
+            "cd wt && git checkout HEAD -- a.ts",
+            `cd '${root}'/wt; git checkout HEAD -- "a.ts"`,
+            `S=${root}; W=$S/wt; cd "$W" && git checkout HEAD -- a.ts`,
+            `S=${root}; git -C $S/wt checkout HEAD -- a.ts`,
+            "cd wt; for n in 1 2; do git checkout HEAD -- a.ts; done",
+            "cd wt; (git checkout HEAD -- a.ts)",
+            "H=$(git rev-parse HEAD); cd wt; git checkout HEAD -- a.ts; cd ..",
+        ]) {
+            expect([command, places(command)]).toEqual([command, [{ folder: wt, paths: ["a.ts"], ...commit }]]);
+        }
+
+        expect(places("bash -c 'git checkout HEAD -- a.ts'", wt)).toEqual([{ folder: wt, paths: ["a.ts"], ...commit }]);
+    });
+
+    it("gives no paths when only the shell knows them, so the caller reads the whole repository", () => {
+        for (const command of [
+            "for f in a.ts b.ts; do git checkout HEAD -- $f; done",
+            "git checkout HEAD -- 'src/*.ts'",
+            "git checkout HEAD -- a.ts $MORE",
+        ]) {
+            expect([command, places(command, wt)]).toEqual([command, [{ folder: wt, paths: null, ...commit }]]);
+        }
+
+        expect(places('git show HEAD:"$f" > "$f"', wt)).toEqual([
+            { folder: wt, paths: null, fromRef: true, resetsIndex: false },
+        ]);
+    });
+
+    it("lists every revert of the command, and none when one of them cannot be placed", () => {
+        expect(places("git checkout -- a.ts; git checkout -- b.ts", wt)?.map((o) => o.paths)).toEqual([
+            ["a.ts"],
+            ["b.ts"],
+        ]);
+        expect(places("git checkout -- a.ts; git -C $X checkout -- b.ts", wt)).toBeUndefined();
+        expect(only("git checkout -- a.ts; git -C $X checkout -- b.ts", CHECKOUT)?.severity).toBe("block");
+    });
+
+    it("places nothing when the folder is not certain, or a stash pop brings work back first", () => {
+        for (const command of [
+            "cd $X && git checkout -- a.ts",
+            "cd missing; git checkout -- a.ts",
+            "(cd wt); git checkout -- a.ts",
+            "true || cd wt; git checkout -- a.ts",
+            "cd wt & git checkout -- a.ts",
+            "for d in wt; do git checkout -- a.ts; cd $d; done",
+            'eval "$MOVE"; git checkout -- a.ts',
+            ". ./env.sh; git checkout -- a.ts",
+            "GIT_WORK_TREE=/other git checkout -- a.ts",
+            "ls | xargs git checkout --",
+            "git stash pop; git checkout -- a.ts",
+        ]) {
+            expect([command, ids(command, root)]).toEqual([command, [CHECKOUT]]);
+            expect([command, places(command)]).toEqual([command, undefined]);
+        }
+    });
+
+    it("says nothing about /dev/null", () => {
+        expect(ids("git checkout -p -- /dev/null", wt)).toEqual([]);
+    });
+});
+
 describe("git-commit-piped", () => {
     const PIPED = "git-commit-piped";
+
+    it("is quiet when a later git log of the same tree shows the commit", () => {
+        expect(ids('git commit -m "x" 2>&1 | tail -1; git log -1 --format="%h %s"')).toEqual([]);
+        expect(ids('git -C /r commit -m "x" | tail -1 && git -C /r log --oneline -1 | cat')).toEqual([]);
+        expect(ids('git log -1; git commit -m "x" | tail -1')).toEqual([PIPED]);
+        expect(ids('git -C /r commit -m "x" | tail -1; git log -1')).toEqual([PIPED]);
+    });
 
     it("a commit piped into tail, head or grep warns: the pipeline hides the commit's status", () => {
         const v = only('git commit -m "fix: x" 2>&1 | tail -1; git rev-parse --short HEAD', PIPED);

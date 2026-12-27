@@ -8,7 +8,6 @@ import {
     cleanedBody,
     commandTokenIndex,
     commandWord,
-    nextRawArgument,
     originalSlice,
     RESERVED_PREFIX,
     type ShellScan,
@@ -42,10 +41,6 @@ const STATUS_MEANINGLESS = new Set([
     "more",
 ]);
 
-// Filters whose status is meaningful in SOME usages (`grep` exits 1 on no match,
-// `jq -e`, an awk `exit 1`), so `$?` after them may be exactly what was wanted.
-const STATUS_AMBIGUOUS = new Set(["grep", "egrep", "fgrep", "rg", "jq", "sed", "awk", "yq"]);
-
 const EXIT_STATUS_REF = /\$\?|\$\{\?\}/;
 const PIPESTATUS_REF = /pipestatus/i;
 // One element's status, with a literal index: `$pipestatus[2]`, `${pipestatus[2]}`.
@@ -74,21 +69,9 @@ const REDIRECT = /^\d*&?[<>]/;
 const TYPED_WORD = /(?:'[^']*'|"(?:[^"\\]|\\.)*"|\$\([^()]*\)|\\.|[^\s'"\\])+/g;
 const BASH_WORD = /(^|[\s;&|(])(bash|sh)(\s|$)/;
 
-// A label in front of the `$?` that names the filter or a match: `grep_exit=`, `count-rc=`, `match-exit=`.
-const MATCH_LABEL =
-    /(^|[^A-Za-z])(grep|egrep|fgrep|rg|jq|yq|awk|sed|match(es|ed)?|found|hits?|count|search)(?![A-Za-z])/gi;
-const MATCH_WORD = /^(match(es|ed)?|found|hits?|count|search)$/i;
-const STDERR_REDIRECT = /2>|&>|>&/;
-
 // The Bash tool runs zsh. A `-c` argument or a heredoc names its own shell.
 const OUTER_SHELL = "zsh";
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
-// The first pipeline element's status in each shell. dash and ksh93 keep none.
-const LEFT_STATUS: ReadonlyMap<string, string> = new Map([
-    ["zsh", "${pipestatus[1]}"],
-    ["bash", "${PIPESTATUS[0]}"],
-    ["sh", "${PIPESTATUS[0]}"],
-]);
 
 // A pipeline, its elements, the next statement, which reads `$?`, and the statements after that.
 interface PipelineRead {
@@ -517,155 +500,11 @@ function elementWords(element: Span): Set<string> {
     );
 }
 
-// curl -s fails without a word on stderr unless -S / --show-error brings the error back.
-function silentCurl(scan: ShellScan, element: Span): boolean {
-    if (simpleCommandWord(element, scan.command) !== "curl") {
-        return false;
-    }
-
-    const flags = tokenize(element).map((token) => token.text);
-    const short = (letter: string) => flags.some((flag) => /^-[A-Za-z0-9]+$/.test(flag) && flag.includes(letter));
-    return (flags.includes("--silent") || short("s")) && !(flags.includes("--show-error") || short("S"));
-}
-
-// The words that name what an element runs: its command word, and a git subcommand (`git grep`).
-function runWords(command: string, element: Span): string[] {
-    const tokens = tokenize(element);
-    const index = commandTokenIndex(tokens, command);
-
-    if (index === -1) {
-        return [];
-    }
-
-    const word = commandWord(tokens[index].text);
-
-    if (word !== "git") {
-        return [word];
-    }
-
-    // `-C dir` and `-c name=value` take a value before the subcommand.
-    for (let k = index + 1; k < tokens.length; k++) {
-        if (tokens[k].text === "-C" || tokens[k].text === "-c") {
-            k++;
-        } else if (!tokens[k].text.startsWith("-")) {
-            return [word, tokens[k].text];
-        }
-    }
-
-    return [word];
-}
-
-// A deliberate match test: the label in front of the `$?` names the filter or a match, and a
-// failure on the left still prints its own error, because no left element discards or merges
-// stderr and none is a silent curl. The note adds nothing there and would spend one of the
-// rule's context slots for the session. A label that names a command on the left instead
-// (`jq_exit=` after `jq … | grep x`) asks for that command's status, which this `$?` is not.
-function deliberateMatchTest(scan: ShellScan, read: PipelineRead): boolean {
-    const ref = EXIT_STATUS_REF.exec(read.consumer.text);
-    // The cleaned text blanks quoted text, so the label is read from the raw command.
-    const label = scan.command.slice(read.consumer.start, read.consumer.start + (ref?.index ?? 0));
-    const left = read.elements.slice(0, -1);
-    const filter = simpleCommandWord(read.elements[read.elements.length - 1], scan.command);
-    const leftWords = new Set(left.flatMap((element) => runWords(scan.command, element)));
-    const words = [...label.matchAll(MATCH_LABEL)].map((m) => m[2].toLowerCase());
-    return (
-        words.length > 0 &&
-        words.every((word) => MATCH_WORD.test(word) || word === filter || !leftWords.has(word)) &&
-        !read.pipeline.text.includes("|&") &&
-        left.every((element) => !STDERR_REDIRECT.test(element.text) && !silentCurl(scan, element))
-    );
-}
-
-// Whether the end of `text` sits inside an unclosed `$(( … ))`.
-function insideArithmetic(text: string): boolean {
-    for (let at = text.indexOf("$(("); at !== -1; at = text.indexOf("$((", at + 1)) {
-        let depth = 0;
-
-        for (const ch of text.slice(at)) {
-            depth += ch === "(" ? 1 : ch === ")" ? -1 : 0;
-        }
-
-        if (depth > 0) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// Whether the `$?` at `ref` sits inside printf's format argument, the first one after `-v NAME` and `--`.
-function inPrintfFormat(command: string, consumer: Span, ref: number): boolean {
-    const tokens = tokenize(consumer);
-    const word = tokens[commandTokenIndex(tokens, command)];
-    let from = word.start + word.text.length;
-    let isName = false;
-
-    for (let arg = nextRawArgument(command, from); arg !== null; arg = nextRawArgument(command, from)) {
-        const start = command.indexOf(arg, from);
-        from = start + arg.length;
-
-        if (isName) {
-            isName = false;
-        } else if (arg === "-v") {
-            isName = true;
-        } else if (arg !== "--") {
-            return ref >= start && ref < from;
-        }
-    }
-
-    return false;
-}
-
-// pipefail cannot correct a grep-family read: it returns the rightmost failure, and a filter that
-// matched nothing already exits 1. So the corrected command prints the left status beside the
-// filter's, read in the same statement and spelled for the shell that runs it: right after the
-// first `$?` of an echo, or of a printf when that `$?` is inside the format (printf reuses its
-// format for an extra argument), or after a lone `NAME=$?`. A `$?` inside `$(( … ))`, any other
-// consumer, and a shell with no such array get none.
-function leftStatusSuggestion(scan: ShellScan, consumer: Span): string | undefined {
-    const ref = EXIT_STATUS_REF.exec(consumer.text);
-    const refStart = consumer.start + (ref?.index ?? 0);
-    const status = LEFT_STATUS.get(shellAt(scan, refStart));
-
-    if (!ref || !status) {
-        return undefined;
-    }
-
-    // The `$?` reaches its shell through the backslashes it is typed with (`\$?` in a double-quoted body,
-    // more in a body nested in one), and the inserted `$` needs the same ones.
-    const left = `${/\\*$/.exec(scan.command.slice(0, refStart))?.[0] ?? ""}${status}`;
-    const word = simpleCommandWord(consumer, scan.command);
-    let at = refStart + ref[0].length;
-    let insert = ` left_exit=${left}`;
-
-    if (word === "echo" || word === "printf") {
-        if (
-            insideArithmetic(scan.command.slice(consumer.start, refStart)) ||
-            (word === "printf" && !inPrintfFormat(scan.command, consumer, refStart))
-        ) {
-            return undefined;
-        }
-    } else {
-        const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=(\\*"?)\\*(?:\$\?|\$\{\?\})\2/.exec(
-            scan.command.slice(consumer.start)
-        );
-
-        if (!assignment || consumer.text.slice(assignment[0].length).trim() !== "") {
-            return undefined;
-        }
-
-        at = consumer.start + assignment[0].length;
-        insert = ` left_${assignment[1]}=${left}`;
-    }
-
-    return scan.command.slice(0, at) + insert + scan.command.slice(at);
-}
-
 export const exitCodeAfterPipeline: ShellRule = {
     id: "exit-code-after-pipeline",
     kind: "misread",
     title: "$? read right after a pipeline reports the last filter's status, not the command's",
-    severity: "block",
+    severity: "warn",
     why:
         "A pipeline's $? is the exit status of its LAST element. head, tail, wc, tee, cat, sort and friends " +
         "exit 0 whenever they could read their input, so the command that failed on the left reads as " +
@@ -676,40 +515,14 @@ export const exitCodeAfterPipeline: ShellRule = {
     right: 'tsgo --noEmit > /tmp/tsgo.log 2>&1; echo "exit=$?"; tail -20 /tmp/tsgo.log   # or: set -o pipefail; … | tail; echo $?   # or: echo $pipestatus[1]   # not after head, which can stop the producer early (141)',
     evidence:
         "1,629 calls in 90 days of Claude Code transcripts, 45 sampled, none legitimate. CLAUDE.md: " +
-        'a false "the CLI exits 0 on bad arguments" claim on 2026-08-13 came from `mytool … | head; $?`.',
+        'a false "the CLI exits 0 on bad arguments" claim on 2026-08-13 came from `mytool … | head; $?`. ' +
+        "A warn since 2026-12-27: of 74 blocked commands that ran again, about 8 had a real non-zero exit.",
     detect(scan) {
         // pipefail changes nothing for a `$?` that the shell around the body expanded first.
         const read = pipelineFollowedByExitStatus(
             scan,
             STATUS_MEANINGLESS,
             (candidate) => checkedLater(scan, candidate) || readOutside(scan, candidate)
-        );
-        return read ? pipefailMatch(scan, read) : null;
-    },
-};
-
-export const exitCodeAfterPipelineChecked: ShellRule = {
-    id: "exit-code-after-pipeline-checked",
-    kind: "misread",
-    title: "$? read right after a pipeline is the last filter's status; a later statement re-checks the outcome",
-    severity: "context",
-    why:
-        "The number is still the LAST element's status (tail, head, wc and friends exit 0), so it does not " +
-        "say whether the command on the left worked. A later statement of the same command checks whether " +
-        "the path that command created, moved or removed exists, and that shows the real outcome, so the call runs.",
-    wrong: 'git worktree remove /tmp/wt/pr-1 2>&1 | tail -2; echo "exit=$?"; git worktree list | rg pr-1',
-    right: 'git worktree remove /tmp/wt/pr-1 > /tmp/rm.log 2>&1; echo "exit=$?"; tail -2 /tmp/rm.log; git worktree list | rg pr-1',
-    evidence:
-        "Audit of 71 logged exit-code-after-pipeline blocks (2026-11-01): 2 re-checked the removal right " +
-        "after with `git worktree list | rg`, so the block cost a retry for a number nothing relied on.",
-    detect(scan) {
-        // A read that nothing re-checks blocks the whole call, and this note would add nothing to it.
-        if (exitCodeAfterPipeline.detect(scan)) {
-            return null;
-        }
-
-        const read = pipelineFollowedByExitStatus(scan, STATUS_MEANINGLESS, (candidate) =>
-            readOutside(scan, candidate)
         );
         return read ? pipefailMatch(scan, read) : null;
     },
@@ -816,47 +629,11 @@ export const pipestatusIndexMismatch: ShellRule = {
     },
 };
 
-export const exitCodeAfterGrep: ShellRule = {
-    id: "exit-code-after-grep",
-    kind: "misread",
-    title: "$? read right after a pipeline ending in grep/rg/jq/sed/awk is that filter's status",
-    severity: "context",
-    why:
-        "The status is grep's (1 = no match), rg's, jq's or awk's, not the command's on the left. That is " +
-        "sometimes what was wanted (a match test), so this only adds context: if the number was meant to " +
-        "say whether the left-hand command succeeded, it does not.",
-    wrong: 'bun test 2>&1 | rg "fail"; echo "tests exit=$?"',
-    right: 'bun test > /tmp/t.log 2>&1; echo "tests exit=$?"; rg "fail" /tmp/t.log',
-    evidence: '340 calls in 90 days; several were deliberate (`echo "grep-exit:$?"`), hence context, not block.',
-    detect(scan) {
-        const read = pipelineFollowedByExitStatus(scan, STATUS_AMBIGUOUS, (candidate) =>
-            deliberateMatchTest(scan, candidate)
-        );
-
-        if (!read) {
-            return null;
-        }
-
-        const { pipeline, consumer } = read;
-        const suggestion = leftStatusSuggestion(scan, consumer);
-        return {
-            matched: originalSlice(scan, pipeline.start, pipeline.start + pipeline.text.length),
-            index: pipeline.start,
-            ...(suggestion !== undefined ? { suggestion } : {}),
-        };
-    },
-};
-
 export const pipestatusUnderZsh: ShellRule = {
     id: "pipestatus-under-zsh",
     kind: "misread",
     title: "${PIPESTATUS[0]} is empty here: the Bash tool runs zsh",
-    // Block, decided 2026-09-16 (D11b): there is no reading of this shape under
-    // zsh that is not wrong, the corrected line is offered verbatim, and a
-    // context note is capped at 3 per session while the corpus shows ~16 uses a
-    // day, so after the cap the same empty `exit=` would be read as success
-    // again and again.
-    severity: "block",
+    severity: "warn",
     why:
         "PIPESTATUS is a bash array. The Bash tool runs zsh, which has no such variable, so " +
         '${PIPESTATUS[0]} expands to an empty string and `echo "exit=${PIPESTATUS[0]}"` prints `exit=` ' +
@@ -865,8 +642,8 @@ export const pipestatusUnderZsh: ShellRule = {
     right: 'cmd 2>&1 | tail -20; echo "exit=${pipestatus[1]}"   # or: set -o pipefail; … ; echo $?',
     evidence:
         "703 calls in 90 days (480 in 30), 15 sampled, every one printed `exit=` with nothing after it. Verified " +
-        'live: `false | true; echo "${PIPESTATUS[0]}|$pipestatus[1]"` prints `|1`. Promoted from context to block ' +
-        "2026-09-16: the corrected command is offered verbatim, so the retry is a copy.",
+        'live: `false | true; echo "${PIPESTATUS[0]}|$pipestatus[1]"` prints `|1`. A warn since 2026-12-27: ' +
+        "the empty number is visible in the output, and each of 13 blocks in six days stopped a whole command for it.",
     detect(scan) {
         if (BASH_WORD.test(scan.cleaned)) {
             return null;
@@ -888,10 +665,4 @@ export const pipestatusUnderZsh: ShellRule = {
     },
 };
 
-export const pipelineRules: readonly ShellRule[] = [
-    exitCodeAfterPipeline,
-    exitCodeAfterPipelineChecked,
-    pipestatusIndexMismatch,
-    exitCodeAfterGrep,
-    pipestatusUnderZsh,
-];
+export const pipelineRules: readonly ShellRule[] = [exitCodeAfterPipeline, pipestatusIndexMismatch, pipestatusUnderZsh];

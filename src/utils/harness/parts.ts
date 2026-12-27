@@ -329,6 +329,11 @@ export interface HookFacts {
     subagentTranscript(sessionTranscript: string, subagentId: string): string | null;
     /** Its shell honours a bare zsh glob qualifier such as `(N)`, so the guard allows `zsh-glob-qualifier` there. */
     readonly honoursBareGlobQualifier: boolean;
+    /**
+     * Variables that its shell commands carry and a person's own shell does not, as `~/.zshenv` can test them to set
+     * options for agents only. Empty when none is established.
+     */
+    readonly shellMarkers: readonly string[];
     /** It renders a hook message with ANSI colour and in full, so the diff hook shows its diffs there. */
     readonly rendersAnsiDiffs: boolean;
     /** Its change-log turn is the id of the prompt row that started it, so a blame line can show the prompt. */

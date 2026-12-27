@@ -197,16 +197,6 @@ describe("scanShell", () => {
             "false | tail -1; echo \\$pipestatus[2]"
         );
         expect(by('zsh -c "false | tail -1; echo $pipestatus[2]"', "pipestatus-index-mismatch")).toBeUndefined();
-        // The inserted `$` gets the backslash too, or the outer shell would expand it to nothing.
-        expect(by('bash -c "false | rg x; echo \\$?"', "exit-code-after-grep")?.suggestion).toBe(
-            'bash -c "false | rg x; echo \\$? left_exit=\\${PIPESTATUS[0]}"'
-        );
-        expect(by('zsh -c "false | rg x; rc=\\$?"', "exit-code-after-grep")?.suggestion).toBe(
-            'zsh -c "false | rg x; rc=\\$? left_rc=\\${pipestatus[1]}"'
-        );
-        expect(by('zsh -c "false | rg x; rc=\\"\\$?\\""', "exit-code-after-grep")?.suggestion).toBe(
-            'zsh -c "false | rg x; rc=\\"\\$?\\" left_rc=\\${pipestatus[1]}"'
-        );
 
         // The outer shell expands these `$?` before the body runs, so pipefail in the body changes nothing.
         for (const command of [

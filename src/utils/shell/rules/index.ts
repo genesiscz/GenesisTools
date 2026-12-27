@@ -88,6 +88,7 @@ export function detectShellViolations(
             index: match.index,
             ...(match.suggestion !== undefined ? { suggestion: match.suggestion } : {}),
             ...(match.detail !== undefined ? { detail: match.detail } : {}),
+            ...(match.overwrites !== undefined ? { overwrites: match.overwrites } : {}),
         });
     }
 

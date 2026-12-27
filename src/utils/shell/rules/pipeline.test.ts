@@ -5,16 +5,16 @@ import { detectShellViolations, renderViolation, type ShellViolation } from "./i
 // Ported from the deleted exitCodeGuard.test.ts (e98cae4). Every case runs the
 // WHOLE registry, as the live hook does, so a fixture that trips a second rule
 // says so here rather than only in production. Ids map as: pipe-status:block →
-// exit-code-after-pipeline:block, pipe-status:warn → exit-code-after-grep:context,
-// pipestatus-zsh:warn → pipestatus-under-zsh:context, promoted to block on 2026-09-16 (D11b).
+// exit-code-after-pipeline, pipe-status:warn → exit-code-after-grep,
+// pipestatus-zsh:warn → pipestatus-under-zsh. Both are warns since 2026-12-27, and the grep rule is gone.
 
 function tags(command: string): string[] {
     return detectShellViolations(command).map((v) => `${v.ruleId}:${v.severity}`);
 }
 
-function blocks(command: string): string[] {
+function warned(command: string): string[] {
     return detectShellViolations(command)
-        .filter((v) => v.severity === "block")
+        .filter((v) => v.severity === "warn")
         .map((v) => v.ruleId);
 }
 
@@ -23,16 +23,14 @@ function violation(command: string, ruleId: string): ShellViolation | undefined 
 }
 
 const PIPE = "exit-code-after-pipeline";
-const CHECKED = "exit-code-after-pipeline-checked";
 const INDEX = "pipestatus-index-mismatch";
-const GREP = "exit-code-after-grep";
 const ZSH = "pipestatus-under-zsh";
 
 // ---------------------------------------------------------------------------
 // exit-code-after-pipeline: `$?` consumed right after a pipeline
 // ---------------------------------------------------------------------------
 
-describe("exit-code-after-pipeline: blocks when the last element's status is meaningless", () => {
+describe("exit-code-after-pipeline: warns when the last element's status is meaningless", () => {
     const filters = [
         "head",
         "tail",
@@ -54,59 +52,59 @@ describe("exit-code-after-pipeline: blocks when the last element's status is mea
     ];
 
     for (const filter of filters) {
-        it(`blocks \`cmd | ${filter}; echo $?\``, () => {
-            expect(tags(`cmd | ${filter}; echo $?`)).toEqual([`${PIPE}:block`]);
+        it(`warns about \`cmd | ${filter}; echo $?\``, () => {
+            expect(tags(`cmd | ${filter}; echo $?`)).toEqual([`${PIPE}:warn`]);
             expect(violation(`cmd | ${filter}; echo $?`, PIPE)?.matched).toBe(`cmd | ${filter}`);
         });
     }
 
-    it("blocks the canonical tsgo shape from the corpus", () => {
-        expect(tags('tsgo --noEmit 2>&1 | tail -20; echo "tsgo exit: $?"')).toEqual([`${PIPE}:block`]);
+    it("warns about the canonical tsgo shape from the corpus", () => {
+        expect(tags('tsgo --noEmit 2>&1 | tail -20; echo "tsgo exit: $?"')).toEqual([`${PIPE}:warn`]);
     });
 
-    it("blocks the canonical tee shape from the corpus", () => {
+    it("warns about the canonical tee shape from the corpus", () => {
         expect(tags('git rebase origin/feature/next 2>&1 | tee /tmp/rebase.log; echo "EXIT=$?"')).toEqual([
-            `${PIPE}:block`,
+            `${PIPE}:warn`,
         ]);
     });
 
-    it("blocks head with a count and tail with a count", () => {
-        expect(blocks('bunx tsc --noEmit 2>&1 | head -20; echo "TSC_DONE=$?"')).toEqual([PIPE]);
-        expect(blocks('bun run typecheck 2>&1 | tail -10; echo "main=$?"')).toEqual([PIPE]);
+    it("warns about head with a count and tail with a count", () => {
+        expect(warned('bunx tsc --noEmit 2>&1 | head -20; echo "TSC_DONE=$?"')).toEqual([PIPE]);
+        expect(warned('bun run typecheck 2>&1 | tail -10; echo "main=$?"')).toEqual([PIPE]);
     });
 
-    it("blocks when the filter is reached through a path", () => {
-        expect(blocks("cmd | /usr/bin/tail -3; echo $?")).toEqual([PIPE]);
+    it("warns about when the filter is reached through a path", () => {
+        expect(warned("cmd | /usr/bin/tail -3; echo $?")).toEqual([PIPE]);
     });
 
-    it("blocks when the filter is wrapped in sudo, timeout or an env assignment", () => {
-        expect(blocks("cmd | sudo tee /etc/x; echo $?")).toEqual([PIPE]);
-        expect(blocks("cmd | timeout 5 tail -3; echo $?")).toEqual([PIPE]);
-        expect(blocks("cmd | LC_ALL=C sort; echo $?")).toEqual([PIPE]);
+    it("warns about when the filter is wrapped in sudo, timeout or an env assignment", () => {
+        expect(warned("cmd | sudo tee /etc/x; echo $?")).toEqual([PIPE]);
+        expect(warned("cmd | timeout 5 tail -3; echo $?")).toEqual([PIPE]);
+        expect(warned("cmd | LC_ALL=C sort; echo $?")).toEqual([PIPE]);
     });
 
-    it("blocks a three-element pipeline whose last element is a filter", () => {
-        expect(blocks('cmd 2>&1 | rg -v noise | tail -5; echo "exit=$?"')).toEqual([PIPE]);
+    it("warns about a three-element pipeline whose last element is a filter", () => {
+        expect(warned('cmd 2>&1 | rg -v noise | tail -5; echo "exit=$?"')).toEqual([PIPE]);
         expect(violation('cmd 2>&1 | rg -v noise | tail -5; echo "exit=$?"', PIPE)?.matched).toBe(
             "cmd 2>&1 | rg -v noise | tail -5"
         );
     });
 
-    it("blocks with a 2>&1 redirect before the pipe", () => {
-        expect(blocks("bun test 2>&1 | tail -3; echo $?")).toEqual([PIPE]);
+    it("warns about with a 2>&1 redirect before the pipe", () => {
+        expect(warned("bun test 2>&1 | tail -3; echo $?")).toEqual([PIPE]);
     });
 
-    it("blocks with |& (pipe both streams)", () => {
-        expect(blocks("bun test |& tail -3; echo $?")).toEqual([PIPE]);
+    it("warns about with |& (pipe both streams)", () => {
+        expect(warned("bun test |& tail -3; echo $?")).toEqual([PIPE]);
     });
 
-    it("blocks when the pipeline is a subshell or a brace group", () => {
-        expect(blocks("(cmd | tail -5); echo $?")).toEqual([PIPE]);
-        expect(blocks("{ cmd | tail -5; }; echo $?")).toEqual([PIPE]);
+    it("warns about when the pipeline is a subshell or a brace group", () => {
+        expect(warned("(cmd | tail -5); echo $?")).toEqual([PIPE]);
+        expect(warned("{ cmd | tail -5; }; echo $?")).toEqual([PIPE]);
     });
 
-    it("blocks when the pipeline output is redirected to a file", () => {
-        expect(blocks("cmd | tail -20 > /tmp/out.txt; echo $?")).toEqual([PIPE]);
+    it("warns about when the pipeline output is redirected to a file", () => {
+        expect(warned("cmd | tail -20 > /tmp/out.txt; echo $?")).toEqual([PIPE]);
     });
 
     it("points at the pipeline in the ORIGINAL command and offers pipefail", () => {
@@ -186,58 +184,58 @@ describe("exit-code-after-pipeline: the pipefail correction", () => {
 
 describe("exit-code-after-pipeline: the many ways $? gets consumed", () => {
     it("echo with text around it", () => {
-        expect(blocks('cmd | tail; echo "--- exit $? ---"')).toEqual([PIPE]);
+        expect(warned('cmd | tail; echo "--- exit $? ---"')).toEqual([PIPE]);
     });
 
     it("an assignment", () => {
-        expect(blocks("cmd | tail; rc=$?; echo $rc")).toEqual([PIPE]);
+        expect(warned("cmd | tail; rc=$?; echo $rc")).toEqual([PIPE]);
     });
 
     it("a test expression", () => {
-        expect(blocks("cmd | tail; [ $? -ne 0 ] && echo failed")).toEqual([PIPE]);
-        expect(blocks("cmd | tail; test $? -eq 0 || exit 1")).toEqual([PIPE]);
+        expect(warned("cmd | tail; [ $? -ne 0 ] && echo failed")).toEqual([PIPE]);
+        expect(warned("cmd | tail; test $? -eq 0 || exit 1")).toEqual([PIPE]);
     });
 
     it("exit $?", () => {
-        expect(blocks("cmd | tail; exit $?")).toEqual([PIPE]);
+        expect(warned("cmd | tail; exit $?")).toEqual([PIPE]);
     });
 
     it("${?} braces", () => {
-        expect(blocks("cmd | tail; echo ${?}")).toEqual([PIPE]);
+        expect(warned("cmd | tail; echo ${?}")).toEqual([PIPE]);
     });
 
     it("printf", () => {
-        expect(blocks("cmd | tail; printf 'exit=%s\\n' $?")).toEqual([PIPE]);
+        expect(warned("cmd | tail; printf 'exit=%s\\n' $?")).toEqual([PIPE]);
     });
 
     it("$? appended to a log file", () => {
-        expect(blocks('(bun run start:debug 2>&1 | tee /tmp/b.log; echo "EXIT:$?" >> /tmp/b.log)')).toEqual([PIPE]);
+        expect(warned('(bun run start:debug 2>&1 | tee /tmp/b.log; echo "EXIT:$?" >> /tmp/b.log)')).toEqual([PIPE]);
     });
 });
 
 describe("exit-code-after-pipeline: statement separators", () => {
     it("semicolon", () => {
-        expect(blocks("cmd | tail; echo $?")).toEqual([PIPE]);
+        expect(warned("cmd | tail; echo $?")).toEqual([PIPE]);
     });
 
     it("newline", () => {
-        expect(blocks("cmd | tail\necho $?")).toEqual([PIPE]);
+        expect(warned("cmd | tail\necho $?")).toEqual([PIPE]);
     });
 
     it("blank lines between", () => {
-        expect(blocks("cmd | tail\n\n\necho $?")).toEqual([PIPE]);
+        expect(warned("cmd | tail\n\n\necho $?")).toEqual([PIPE]);
     });
 
     it("a comment line between", () => {
-        expect(blocks("cmd | tail\n# now the status\necho $?")).toEqual([PIPE]);
+        expect(warned("cmd | tail\n# now the status\necho $?")).toEqual([PIPE]);
     });
 
     it("&& (the status is still the pipeline's)", () => {
-        expect(blocks('cmd | tail -5 && echo "ok $?"')).toEqual([PIPE]);
+        expect(warned('cmd | tail -5 && echo "ok $?"')).toEqual([PIPE]);
     });
 
     it("|| (the status is still the pipeline's)", () => {
-        expect(blocks('cmd | tail -5 || echo "failed $?"')).toEqual([PIPE]);
+        expect(warned('cmd | tail -5 || echo "failed $?"')).toEqual([PIPE]);
     });
 
     it("a multi-line script with the status three lines later but adjacent", () => {
@@ -245,205 +243,11 @@ describe("exit-code-after-pipeline: statement separators", () => {
 git cherry-pick a b c 2>&1 | tail -20
 echo "EXIT=$?"`;
 
-        expect(blocks(command)).toEqual([PIPE]);
+        expect(warned(command)).toEqual([PIPE]);
     });
 
     it("backslash line continuation inside the pipeline", () => {
-        expect(blocks("cmd \\\n  | tail -3\necho $?")).toEqual([PIPE]);
-    });
-});
-
-describe("exit-code-after-grep: context when the last element's status might be intended", () => {
-    const ambiguous = ["grep", "egrep", "fgrep", "rg", "jq", "sed", "awk", "yq"];
-
-    for (const filter of ambiguous) {
-        it(`context for \`cmd | ${filter} x; echo $?\``, () => {
-            expect(tags(`cmd | ${filter} x; echo $?`)).toEqual([`${GREP}:context`]);
-        });
-    }
-
-    it("context for the deliberate grep-exit shape from the corpus", () => {
-        expect(tags('timeout 90 tsgo --noEmit 2>&1 | rg "dev-dashboard"; echo "grep-exit:$?"')).toEqual([
-            `${GREP}:context`,
-        ]);
-    });
-
-    it("context, not block, for `| rg -q x; echo $?`", () => {
-        expect(tags("cmd | rg -q x; echo $?")).toEqual([`${GREP}:context`]);
-    });
-});
-
-describe("exit-code-after-grep: the corrected command reads the left status from $pipestatus", () => {
-    it("inserts left_exit right after the first $?, inside the same quotes", () => {
-        const command = 'tools mcp-manager list --json 2>/dev/null | rg -i alza; echo "exit-rg=$?"';
-
-        expect(violation(command, GREP)?.suggestion).toBe(
-            'tools mcp-manager list --json 2>/dev/null | rg -i alza; echo "exit-rg=$? left_exit=${pipestatus[1]}"'
-        );
-    });
-
-    it("unquoted echo, printf with $? in its format, and the ${?} spelling", () => {
-        expect(violation("cmd | grep x; echo $?", GREP)?.suggestion).toBe(
-            "cmd | grep x; echo $? left_exit=${pipestatus[1]}"
-        );
-        expect(violation('cmd | rg x; printf "rc=$?\\n"', GREP)?.suggestion).toBe(
-            'cmd | rg x; printf "rc=$? left_exit=${pipestatus[1]}\\n"'
-        );
-        expect(violation('cmd | jq .a; echo "status=${?}"', GREP)?.suggestion).toBe(
-            'cmd | jq .a; echo "status=${?} left_exit=${pipestatus[1]}"'
-        );
-    });
-
-    it("offers none when printf takes $? as a separate argument, since printf reuses its format for it", () => {
-        expect(violation('seq 3 | grep 9; printf "rc=%d\\n" $?', GREP)?.suggestion).toBeUndefined();
-        expect(violation("cmd | rg x; printf 'rc=%s\\n' $?", GREP)?.suggestion).toBeUndefined();
-        expect(violation('cmd | rg x; printf -v out "%s" "$?"', GREP)?.suggestion).toBeUndefined();
-    });
-
-    it("offers none when $? sits inside $(( )), where the text would break the arithmetic", () => {
-        expect(violation("seq 3 | grep 9; echo $(( $? + 0 ))", GREP)?.suggestion).toBeUndefined();
-        expect(violation('seq 3 | grep 9; echo "n=$(( $? * 2 ))"', GREP)?.suggestion).toBeUndefined();
-        expect(violation('seq 3 | grep 9; echo "$(( 1 + 1 )) rc=$?"', GREP)?.suggestion).toBe(
-            'seq 3 | grep 9; echo "$(( 1 + 1 )) rc=$? left_exit=${pipestatus[1]}"'
-        );
-    });
-
-    it("spells the left status for the shell that runs the consumer", () => {
-        const bash = violation("bash -c 'seq 3 | grep 9; echo \"rc=$?\"'", GREP);
-        const sh = violation("sh -c 'seq 3 | grep 9; rc=$?; echo $rc'", GREP);
-
-        expect(bash?.suggestion).toBe("bash -c 'seq 3 | grep 9; echo \"rc=$? left_exit=${PIPESTATUS[0]}\"'");
-        expect(sh?.suggestion).toBe("sh -c 'seq 3 | grep 9; rc=$? left_rc=${PIPESTATUS[0]}; echo $rc'");
-        expect(violation("/bin/bash -c 'cmd | rg x; echo $?'", GREP)?.suggestion).toBe(
-            "/bin/bash -c 'cmd | rg x; echo $? left_exit=${PIPESTATUS[0]}'"
-        );
-        expect(violation("zsh -c 'cmd | grep x; echo \"rc=$?\"'", GREP)?.suggestion).toBe(
-            "zsh -c 'cmd | grep x; echo \"rc=$? left_exit=${pipestatus[1]}\"'"
-        );
-        expect(violation("bash <<'E'\ncmd | grep x\necho \"rc=$?\"\nE", GREP)?.suggestion).toBe(
-            "bash <<'E'\ncmd | grep x\necho \"rc=$? left_exit=${PIPESTATUS[0]}\"\nE"
-        );
-        // A backtick body runs in the shell around it.
-        expect(violation("bash -c 'x=`cmd | grep y; echo $?`'", GREP)?.suggestion).toBe(
-            "bash -c 'x=`cmd | grep y; echo $? left_exit=${PIPESTATUS[0]}`'"
-        );
-    });
-
-    it("offers none where no shell spelling fits: dash, ksh93, or a body the outer shell expands first", () => {
-        for (const command of [
-            "dash -c 'cmd | grep x; echo \"rc=$?\"'",
-            "ksh -c 'cmd | grep x; echo \"rc=$?\"'",
-            'zsh -c "cmd | grep x; echo rc=$?"',
-            'bash <<E\ncmd | grep x\necho "rc=$?"\nE',
-        ]) {
-            const v = violation(command, GREP);
-
-            expect(v?.severity).toBe("context");
-            expect(v?.suggestion).toBeUndefined();
-        }
-    });
-
-    it("inserts after the first live $? only", () => {
-        expect(violation('cmd | grep x; echo "a=$? b=$?"', GREP)?.suggestion).toBe(
-            'cmd | grep x; echo "a=$? left_exit=${pipestatus[1]} b=$?"'
-        );
-        expect(violation("cmd | grep x; echo '$?' \"rc=$?\"", GREP)?.suggestion).toBe(
-            "cmd | grep x; echo '$?' \"rc=$? left_exit=${pipestatus[1]}\""
-        );
-    });
-
-    it("appends left_NAME after an assignment NAME=$?", () => {
-        expect(violation("cmd | grep x; rc=$?; echo $rc", GREP)?.suggestion).toBe(
-            "cmd | grep x; rc=$? left_rc=${pipestatus[1]}; echo $rc"
-        );
-        expect(violation('cmd | sed s/a/b/; code="$?"', GREP)?.suggestion).toBe(
-            'cmd | sed s/a/b/; code="$?" left_code=${pipestatus[1]}'
-        );
-    });
-
-    it("offers no corrected command for any other consumer, and never the pipefail wrapper", () => {
-        const test = violation("cmd | grep x; [ $? -eq 0 ] && echo ok", GREP);
-
-        expect(test?.severity).toBe("context");
-        expect(test?.suggestion).toBeUndefined();
-        expect(violation("cmd | rg x; exit $?", GREP)?.suggestion).toBeUndefined();
-        expect(violation("cmd | rg x; rc=$? other=1", GREP)?.suggestion).toBeUndefined();
-
-        for (const command of ["cmd | grep x; echo $?", "cmd | awk '{print}'; rc=$?", "cmd | rg x; exit $?"]) {
-            expect(violation(command, GREP)?.suggestion ?? "").not.toContain("pipefail");
-        }
-    });
-
-    it("the corrected command fires nothing", () => {
-        for (const command of [
-            "cmd | grep x; echo $?",
-            'bun test 2>&1 | rg "fail"; echo "tests exit=$?"',
-            "cmd | grep x; rc=$?; echo $rc",
-            "bash -c 'seq 3 | grep 9; echo \"rc=$?\"'",
-            "sh -c 'seq 3 | grep 9; rc=$?; echo $rc'",
-            "/bin/bash -c 'cmd | rg x; echo $?'",
-            "bash <<'E'\ncmd | grep x\necho \"rc=$?\"\nE",
-        ]) {
-            const suggestion = violation(command, GREP)?.suggestion;
-
-            expect(suggestion).toBeDefined();
-            expect(tags(suggestion as string)).toEqual([]);
-        }
-    });
-});
-
-describe("exit-code-after-grep: a deliberate match test is silent", () => {
-    it("the label names the filter or a match, and every left element keeps stderr on screen", () => {
-        expect(tags('git worktree list | grep feature-x; echo "grep_exit=$?"')).toEqual([]);
-        expect(tags('cmd | rg -c x; echo "count-rc=$?"')).toEqual([]);
-        expect(tags('cmd | rg x; echo "match-exit=$?"')).toEqual([]);
-        expect(tags('git ls-tree -r origin/x | rg -i template; echo "template search exit=$?"')).toEqual([]);
-        expect(tags('curl -fsSL https://example.com | rg x; echo "match=$?"')).toEqual([]);
-    });
-
-    it("still fires when the label names no filter or match, or names the left command", () => {
-        expect(tags('bun test 2>&1 | rg fail; echo "tests exit=$?"')).toEqual([`${GREP}:context`]);
-        expect(tags('ls node_modules | rg -i alza; echo "node_modules exit=$?"')).toEqual([`${GREP}:context`]);
-        expect(tags("cmd | grep x; echo $?")).toEqual([`${GREP}:context`]);
-        expect(tags('cmd | grep x; echo "$? = grep exit"')).toEqual([`${GREP}:context`]);
-    });
-
-    it("still fires when the label names a filter that runs on the left, not the last element", () => {
-        expect(tags('jq .a in.json | grep x; echo "jq_exit=$?"')).toEqual([`${GREP}:context`]);
-        expect(tags('sed -n 1,5p f.txt | grep x; echo "sed_exit=$?"')).toEqual([`${GREP}:context`]);
-        expect(tags('git grep foo | rg bar; echo "git-grep exit=$?"')).toEqual([`${GREP}:context`]);
-        expect(tags("awk '{print $1}' f.txt | rg x; echo \"awk rc=$?\"")).toEqual([`${GREP}:context`]);
-        expect(tags('jq . f.json | grep x; echo "jq count=$?"')).toEqual([`${GREP}:context`]);
-    });
-
-    it("stays silent when the label names the last filter or a match, whatever runs on the left", () => {
-        expect(tags('jq .a in.json | grep x; echo "grep_exit=$?"')).toEqual([]);
-        expect(tags('grep -r foo src | grep -v test; echo "grep_exit=$?"')).toEqual([]);
-        expect(tags('sed -n 1,5p f.txt | rg x; echo "match=$?"')).toEqual([]);
-    });
-
-    it("still fires when a left element discards or merges stderr", () => {
-        expect(tags('tools x list 2>/dev/null | rg -i alza; echo "exit-rg=$?"')).toEqual([
-            `${GREP}:context`,
-            "stderr-discarded-then-read:context",
-        ]);
-        expect(tags('cmd 2>&1 | grep x; echo "grep=$?"')).toEqual([`${GREP}:context`]);
-        expect(tags('cmd |& grep x; echo "grep=$?"')).toEqual([`${GREP}:context`]);
-        expect(tags('cmd &>/tmp/x | grep x; echo "grep=$?"')).toEqual([`${GREP}:context`]);
-        expect(tags('cmd 2>/tmp/e | sort | grep x; echo "grep=$?"')).toEqual([`${GREP}:context`]);
-    });
-
-    it("still fires when a left curl fails silently", () => {
-        expect(tags('curl -s https://example.com | rg x; echo "match=$?"')).toEqual([`${GREP}:context`]);
-        expect(tags('curl --silent -L https://example.com | rg x; echo "match=$?"')).toEqual([`${GREP}:context`]);
-        expect(tags('curl -sL https://example.com | rg x; echo "match=$?"')).toEqual([`${GREP}:context`]);
-    });
-
-    it("a deliberate test does not hide a later misread in the same command", () => {
-        const command = 'git worktree list | grep feat; echo "grep_exit=$?"; cmd 2>&1 | rg fail; echo "tests exit=$?"';
-
-        expect(tags(command)).toEqual([`${GREP}:context`]);
-        expect(violation(command, GREP)?.matched).toBe("cmd 2>&1 | rg fail");
+        expect(warned("cmd \\\n  | tail -3\necho $?")).toEqual([PIPE]);
     });
 });
 
@@ -471,8 +275,8 @@ describe("exit-code-after-pipeline: does not fire", () => {
         expect(tags("cmd | tail; echo $pipestatus[1]")).toEqual([]);
         expect(tags('cmd | tail; echo "rc=${pipestatus[1]}"')).toEqual([]);
         // PIPESTATUS itself is a different rule under zsh, not this one.
-        expect(tags("cmd | tail; echo ${PIPESTATUS[0]}")).toEqual([`${ZSH}:block`]);
-        expect(tags('cmd | tail; echo "rc=${PIPESTATUS[0]} tail=$?"')).toEqual([`${ZSH}:block`]);
+        expect(tags("cmd | tail; echo ${PIPESTATUS[0]}")).toEqual([`${ZSH}:warn`]);
+        expect(tags('cmd | tail; echo "rc=${PIPESTATUS[0]} tail=$?"')).toEqual([`${ZSH}:warn`]);
     });
 
     it("when pipefail is set earlier in the same shell", () => {
@@ -546,20 +350,8 @@ console.log(out);
     });
 });
 
-describe("exit-code-after-pipeline-checked: a later existence check of the same path turns the block into context", () => {
+describe("exit-code-after-pipeline: a later existence check of the same path makes it quiet", () => {
     const remove = 'git worktree remove /tmp/wt/pr-1 2>&1 | tail -2; echo "remove exit=$?"';
-
-    it("notes, without blocking, a read that a later git worktree list | rg re-checks", () => {
-        const command = `${remove}; git worktree list | rg pr-1 || echo gone`;
-        const v = violation(command, CHECKED);
-
-        expect(tags(command)).toEqual([`${CHECKED}:context`]);
-        expect(v?.matched).toBe("git worktree remove /tmp/wt/pr-1 2>&1 | tail -2");
-        expect(v?.suggestion).toBe(
-            '(set -o pipefail; git worktree remove /tmp/wt/pr-1 2>&1 | tail -2); echo "remove exit=$?"; git worktree list | rg pr-1 || echo gone'
-        );
-        expect(tags(v?.suggestion as string)).toEqual([]);
-    });
 
     it("accepts every existence check, with the checked name quoted or not", () => {
         for (const check of [
@@ -571,7 +363,7 @@ describe("exit-code-after-pipeline-checked: a later existence check of the same 
             "test -f /tmp/wt/pr-1/.git",
             "ls -d /tmp/wt/pr-1",
         ]) {
-            expect(tags(`${remove}; ${check}`)).toEqual([`${CHECKED}:context`]);
+            expect(tags(`${remove}; ${check}`)).toEqual([]);
         }
     });
 
@@ -584,11 +376,11 @@ describe("exit-code-after-pipeline-checked: a later existence check of the same 
             "git worktree remove -f /tmp/wt/pr-1 2>&1 | tail -2; echo $?; git worktree list | rg pr-1",
             "mkdir -p /tmp/x/out 2>&1 | head -1; echo $?; [ -d /tmp/x/out ]",
         ]) {
-            expect(tags(command)).toEqual([`${CHECKED}:context`]);
+            expect(tags(command)).toEqual([]);
         }
     });
 
-    it("still blocks when the first element only reads the path, or the check names another path", () => {
+    it("still warns when the first element only reads the path, or the check names another path", () => {
         for (const command of [
             // Logged: the diff reads the folder, and ls shows the folder, not whether the diff worked.
             'git diff --stat daab7a248..HEAD -- database/migrations database/schema | cat; echo "rc=$?"; ls database/schema 2>&1 | head',
@@ -601,8 +393,7 @@ describe("exit-code-after-pipeline-checked: a later existence check of the same 
             "git worktree remove /tmp/wt/pr-1 2>&1 | tail -2; echo $?; ls /tmp 2>/tmp/pr-1.err",
             "git worktree remove /tmp/wt/pr-1 2>&1 | tail -2; echo $?; ls /tmp 2> /tmp/wt/pr-1",
         ]) {
-            expect(violation(command, CHECKED)).toBeUndefined();
-            expect(blocks(command)).toContain(PIPE);
+            expect(warned(command)).toContain(PIPE);
         }
     });
 
@@ -611,26 +402,26 @@ describe("exit-code-after-pipeline-checked: a later existence check of the same 
             tags(
                 'git -C /tmp/wt/pr-9 status --short | head -3; git worktree remove /tmp/wt/pr-9 2>&1 | tail -2; echo "remove exit=$?"; git worktree list | rg \'pr-9\' || echo "pr-9 worktree gone"'
             )
-        ).toEqual([`${CHECKED}:context`]);
+        ).toEqual([]);
         expect(
             tags(
                 "bun hooks/worktree-lock.ts release /tmp/wt/pr-7 --session 0000-test 2>&1 | tail -3; echo rc=$?; git worktree list | rg -c pr-7; date '+%H:%M'"
             )
-        ).toEqual([`${CHECKED}:context`]);
+        ).toEqual([]);
     });
 
-    it("still blocks without a later check, or with a check that comes before the read", () => {
-        expect(tags(remove)).toEqual([`${PIPE}:block`]);
-        expect(tags(`ls /tmp/wt/pr-1; ${remove}`)).toEqual([`${PIPE}:block`]);
-        expect(tags(`${remove}; git worktree list | rg pr-2`)).toEqual([`${PIPE}:block`]);
-        expect(tags(`${remove}; [ -n /tmp/wt/pr-1 ]`)).toEqual([`${PIPE}:block`]);
-        expect(tags(`${remove}; git branch | rg pr-1`)).toEqual([`${PIPE}:block`]);
+    it("still warns without a later check, or with a check that comes before the read", () => {
+        expect(tags(remove)).toEqual([`${PIPE}:warn`]);
+        expect(tags(`ls /tmp/wt/pr-1; ${remove}`)).toEqual([`${PIPE}:warn`]);
+        expect(tags(`${remove}; git worktree list | rg pr-2`)).toEqual([`${PIPE}:warn`]);
+        expect(tags(`${remove}; [ -n /tmp/wt/pr-1 ]`)).toEqual([`${PIPE}:warn`]);
+        expect(tags(`${remove}; git branch | rg pr-1`)).toEqual([`${PIPE}:warn`]);
     });
 
-    it("still blocks when the path is no positional path argument of the first element", () => {
+    it("still warns when the path is no positional path argument of the first element", () => {
         // An env-assignment prefix (the logged crash-fixture shape): ls checks the crash log, not the status.
         expect(
-            blocks(
+            warned(
                 'S=/tmp/s; GENESIS_TOOLS_HOME=$S/crash-home bun -e "throw new Error(1)" 2>&1 | head -15; echo rc=$?; ls -R $S/crash-home'
             )
         ).toContain(PIPE);
@@ -642,15 +433,14 @@ describe("exit-code-after-pipeline-checked: a later existence check of the same 
             "cmd remove > /tmp/wt/pr-1 | tail -1; echo $?; ls /tmp/wt/pr-1",
             "tools x release pr-1 2>&1 | tail -2; echo $?; git worktree list | rg pr-1",
         ]) {
-            expect(violation(command, CHECKED)).toBeUndefined();
-            expect(blocks(command)).toContain(PIPE);
+            expect(warned(command)).toContain(PIPE);
         }
     });
 
     it("a re-checked read does not hide a later unchecked misread, which blocks alone", () => {
         const command = `${remove}; git worktree list | rg pr-1; bun test 2>&1 | tail -3; echo $?`;
 
-        expect(tags(command)).toEqual([`${PIPE}:block`]);
+        expect(tags(command)).toEqual([`${PIPE}:warn`]);
         expect(violation(command, PIPE)?.matched).toBe("bun test 2>&1 | tail -3");
     });
 });
@@ -783,7 +573,7 @@ describe("pipefail is decided for each pipeline, in the shell and scope that run
     });
 
     it("a -c body does not inherit the outer pipefail: it is a new shell", () => {
-        expect(blocks("set -o pipefail; zsh -c 'cmd | tail; echo $?'")).toEqual([PIPE]);
+        expect(warned("set -o pipefail; zsh -c 'cmd | tail; echo $?'")).toEqual([PIPE]);
     });
 
     it("a shell started with its own pipefail option runs its -c body under it", () => {
@@ -808,16 +598,16 @@ describe("pipefail is decided for each pipeline, in the shell and scope that run
             "bash -o pipefail +o pipefail -c 'false | tail -1; echo \"rc=$?\"'",
             "bash -o errexit -c 'false | tail -1; echo \"rc=$?\"'",
         ]) {
-            expect(blocks(command)).toEqual([PIPE]);
+            expect(warned(command)).toEqual([PIPE]);
         }
     });
 
     it("a heredoc fed to a shell is a new shell: pipefail neither leaks out of it nor into it", () => {
         const leaksOut = "bash <<'E'\nset -o pipefail\ntrue | tail -1\nE\nfalse | tail -1; echo \"rc=$?\"";
 
-        expect(blocks(leaksOut)).toEqual([PIPE]);
+        expect(warned(leaksOut)).toEqual([PIPE]);
         expect(violation(leaksOut, PIPE)?.matched).toBe("false | tail -1");
-        expect(blocks("set -o pipefail\nbash <<'E'\ncmd | tail\necho $?\nE")).toEqual([PIPE]);
+        expect(warned("set -o pipefail\nbash <<'E'\ncmd | tail\necho $?\nE")).toEqual([PIPE]);
         expect(tags("bash <<'E'\nset -o pipefail\ncmd | tail\necho $?\nE")).toEqual([]);
         expect(tags("bash -o pipefail <<'E'\ncmd | tail\necho $?\nE")).toEqual([]);
         // The `)` of a case pattern in the body does not close the outer subshell.
@@ -825,30 +615,30 @@ describe("pipefail is decided for each pipeline, in the shell and scope that run
     });
 
     it("a heredoc fed to a program is data, so a pipefail in it counts for nothing", () => {
-        expect(blocks("cat <<'E'\nset -o pipefail\nE\ncmd | tail; echo $?")).toEqual([PIPE]);
+        expect(warned("cat <<'E'\nset -o pipefail\nE\ncmd | tail; echo $?")).toEqual([PIPE]);
     });
 
     it("a pipefail scoped to a closed subshell does not cover a later pipeline", () => {
         const command = '(set -o pipefail; true | tail -1); false | tail -1; echo "rc=$?"';
 
-        expect(blocks(command)).toEqual([PIPE]);
+        expect(warned(command)).toEqual([PIPE]);
         expect(violation(command, PIPE)?.matched).toBe("false | tail -1");
-        expect(tags('(set -o pipefail; true | grep x); cmd | grep y; echo "rc=$?"')).toEqual([`${GREP}:context`]);
-        expect(blocks("zsh -c '(set -o pipefail; true | tail -1); false | tail -1; echo \"rc=$?\"'")).toEqual([PIPE]);
+        expect(tags('(set -o pipefail; true | grep x); cmd | grep y; echo "rc=$?"')).toEqual([]);
+        expect(warned("zsh -c '(set -o pipefail; true | tail -1); false | tail -1; echo \"rc=$?\"'")).toEqual([PIPE]);
     });
 
     it("a pipefail set after the pipeline does not cover it", () => {
         const command = 'bun a.ts 2>&1 | tail -5; echo "a=$?"; (set -o pipefail; bun b.ts | tail -1); echo "b=$?"';
 
-        expect(blocks(command)).toEqual([PIPE]);
+        expect(warned(command)).toEqual([PIPE]);
         expect(violation(command, PIPE)?.matched).toBe("bun a.ts 2>&1 | tail -5");
     });
 
     it("turning pipefail off again ends the exemption", () => {
-        expect(blocks("set +o pipefail; false | tail -1; echo $?")).toEqual([PIPE]);
-        expect(blocks("set -o pipefail; set +o pipefail; cmd | tail; echo $?")).toEqual([PIPE]);
-        expect(blocks("setopt pipefail; unsetopt pipefail; cmd | tail; echo $?")).toEqual([PIPE]);
-        expect(blocks("set -o pipefail; setopt no_pipe_fail; cmd | tail; echo $?")).toEqual([PIPE]);
+        expect(warned("set +o pipefail; false | tail -1; echo $?")).toEqual([PIPE]);
+        expect(warned("set -o pipefail; set +o pipefail; cmd | tail; echo $?")).toEqual([PIPE]);
+        expect(warned("setopt pipefail; unsetopt pipefail; cmd | tail; echo $?")).toEqual([PIPE]);
+        expect(warned("set -o pipefail; setopt no_pipe_fail; cmd | tail; echo $?")).toEqual([PIPE]);
     });
 
     it("every spelling that turns it on counts", () => {
@@ -862,8 +652,8 @@ describe("pipefail is decided for each pipeline, in the shell and scope that run
     it("a command substitution inherits the setting before it, and its own setting stays inside", () => {
         expect(tags("set -o pipefail; x=$(cmd | tail -1; echo $?); echo $x")).toEqual([]);
         expect(tags("set -o pipefail; x=`cmd | tail -1; echo $?`; echo $x")).toEqual([]);
-        expect(blocks("x=$(cmd | tail -1; echo $?); echo $x")).toEqual([PIPE]);
-        expect(blocks("x=$(set -o pipefail; true); cmd | tail; echo $?")).toEqual([PIPE]);
+        expect(warned("x=$(cmd | tail -1; echo $?); echo $x")).toEqual([PIPE]);
+        expect(warned("x=$(set -o pipefail; true); cmd | tail; echo $?")).toEqual([PIPE]);
     });
 
     it("the pipefail correction itself stays silent, also inside a -c body", () => {
@@ -873,18 +663,18 @@ describe("pipefail is decided for each pipeline, in the shell and scope that run
 });
 
 describe("exit-code-after-pipeline: heredocs fed to a shell are code", () => {
-    it("blocks inside a bash heredoc", () => {
+    it("warns about inside a bash heredoc", () => {
         const command = `bash <<'BASH'
 cd /tmp/x
 bun run check 2>&1 | tail -10
 echo "exit=$?"
 BASH`;
 
-        expect(blocks(command)).toEqual([PIPE]);
+        expect(warned(command)).toEqual([PIPE]);
     });
 
-    it("blocks inside a zsh heredoc", () => {
-        expect(blocks("zsh <<'Z'\ncmd | tail\necho $?\nZ")).toEqual([PIPE]);
+    it("warns about inside a zsh heredoc", () => {
+        expect(warned("zsh <<'Z'\ncmd | tail\necho $?\nZ")).toEqual([PIPE]);
     });
 
     it("does not scan a heredoc fed to a non-shell", () => {
@@ -893,7 +683,7 @@ BASH`;
     });
 
     it("scans the rest of the line after a heredoc operator", () => {
-        expect(blocks("bun cli.ts <<'SPEC' 2>&1 | tail -3; echo \"rc=$?\"\n@@ f\nSPEC")).toEqual([PIPE]);
+        expect(warned("bun cli.ts <<'SPEC' 2>&1 | tail -3; echo \"rc=$?\"\n@@ f\nSPEC")).toEqual([PIPE]);
     });
 });
 
@@ -1004,27 +794,27 @@ describe("exit-code-after-pipeline: the escapes the shell around a body removes 
 // ---------------------------------------------------------------------------
 
 describe("pipestatus-under-zsh", () => {
-    it("blocks ${PIPESTATUS[0]}", () => {
-        expect(tags('cmd 2>&1 | tail -3; echo "exit=${PIPESTATUS[0]}"')).toEqual([`${ZSH}:block`]);
+    it("warns about ${PIPESTATUS[0]}", () => {
+        expect(tags('cmd 2>&1 | tail -3; echo "exit=${PIPESTATUS[0]}"')).toEqual([`${ZSH}:warn`]);
     });
 
-    it("blocks the corpus tee shape", () => {
+    it("warns about the corpus tee shape", () => {
         expect(tags('python check.py 2>&1 | tee /tmp/x.log; echo "EXIT=${PIPESTATUS[0]}" >> /tmp/x.log')).toEqual([
-            `${ZSH}:block`,
+            `${ZSH}:warn`,
         ]);
     });
 
-    it("blocks the defaulted form, which silently falls back to $?", () => {
-        expect(tags('rsync a b 2>&1 | tail -2\necho "rsync exit: ${PIPESTATUS[0]:-$?}"')).toEqual([`${ZSH}:block`]);
+    it("warns about the defaulted form, which silently falls back to $?", () => {
+        expect(tags('rsync a b 2>&1 | tail -2\necho "rsync exit: ${PIPESTATUS[0]:-$?}"')).toEqual([`${ZSH}:warn`]);
     });
 
-    it("blocks $PIPESTATUS and ${PIPESTATUS[*]}", () => {
-        expect(tags("cmd | tail; echo $PIPESTATUS")).toEqual([`${ZSH}:block`]);
-        expect(tags("cmd | tail; echo ${PIPESTATUS[*]}")).toEqual([`${ZSH}:block`]);
+    it("warns about $PIPESTATUS and ${PIPESTATUS[*]}", () => {
+        expect(tags("cmd | tail; echo $PIPESTATUS")).toEqual([`${ZSH}:warn`]);
+        expect(tags("cmd | tail; echo ${PIPESTATUS[*]}")).toEqual([`${ZSH}:warn`]);
     });
 
-    it("blocks even with pipefail set (pipefail does not define PIPESTATUS)", () => {
-        expect(tags('set -o pipefail\ncmd | tail -12; echo "exit: ${PIPESTATUS[0]}"')).toEqual([`${ZSH}:block`]);
+    it("warns about even with pipefail set (pipefail does not define PIPESTATUS)", () => {
+        expect(tags('set -o pipefail\ncmd | tail -12; echo "exit: ${PIPESTATUS[0]}"')).toEqual([`${ZSH}:warn`]);
     });
 
     it("rewrites the index to the 1-based zsh spelling in the suggestion", () => {
@@ -1072,16 +862,13 @@ describe("pipestatus-under-zsh", () => {
 
 describe("combinations", () => {
     it("returns blocks before context", () => {
-        expect(tags('rg -n foo 2>/dev/null | head -5; echo "--- exit $? ---"')).toEqual([
-            `${PIPE}:block`,
-            "stderr-discarded-then-read:context",
-        ]);
+        expect(tags('rg -n foo 2>/dev/null | head -5; echo "--- exit $? ---"')).toEqual([`${PIPE}:warn`]);
     });
 
     it("returns one violation per rule, ordered by index within a severity", () => {
         const command = "a | tail; echo $?\nb | head; echo $?\nls x 2>/dev/null | wc -l; ls y 2>/dev/null | wc -l";
 
-        expect(tags(command)).toEqual([`${PIPE}:block`, "stderr-discarded-then-counted:block"]);
+        expect(tags(command)).toEqual([`${PIPE}:warn`, "stderr-discarded-then-counted:warn"]);
     });
 
     it("keeps the first match of a rule", () => {
@@ -1103,13 +890,13 @@ describe("combinations", () => {
     it("finds a block inside a substitution and context outside it", () => {
         const command = 'echo "n=$(ls a 2>/dev/null | wc -l)"; ls b 2>/dev/null | head';
 
-        expect(tags(command)).toEqual(["stderr-discarded-then-counted:block", "stderr-discarded-then-read:context"]);
+        expect(tags(command)).toEqual(["stderr-discarded-then-counted:warn"]);
     });
 
     it("reports the pipeline rule and the PIPESTATUS rule together when both shapes appear", () => {
         const command = 'a | tail; echo $?\nb | tail; echo "${PIPESTATUS[0]}"';
 
-        expect(tags(command)).toEqual([`${PIPE}:block`, `${ZSH}:block`]);
+        expect(tags(command)).toEqual([`${PIPE}:warn`, `${ZSH}:warn`]);
     });
 });
 
@@ -1133,7 +920,7 @@ describe("robustness", () => {
     });
 
     it("still finds the bug in an unbalanced double quote", () => {
-        expect(tags('cmd | tail; echo "exit=$?')).toEqual([`${PIPE}:block`]);
+        expect(tags('cmd | tail; echo "exit=$?')).toEqual([`${PIPE}:warn`]);
     });
 
     it("scans deeply nested substitutions", () => {
@@ -1144,7 +931,7 @@ describe("robustness", () => {
         }
 
         expect(() => detectShellViolations(command)).not.toThrow();
-        expect(blocks(command)).toEqual([PIPE]);
+        expect(warned(command)).toEqual([PIPE]);
     });
 });
 
@@ -1155,66 +942,66 @@ describe("robustness", () => {
 
 describe("corpus fixtures that must fire", () => {
     const cases: Array<[string, string[]]> = [
-        ['bash scripts/ci/placeholder-check.sh 2>&1 | tail -10; echo "placeholder-exit=$?"', [`${PIPE}:block`]],
+        ['bash scripts/ci/placeholder-check.sh 2>&1 | tail -10; echo "placeholder-exit=$?"', [`${PIPE}:warn`]],
         [
             'cd wt && echo "=== remaining ===" && grep -rn "dev.foltyn" --include="*" . 2>&1 | grep -v node_modules | head -30; echo "=== exit $? ==="',
-            [`${PIPE}:block`],
+            [`${PIPE}:warn`],
         ],
-        ['bunx tsc --noEmit 2>&1 | tail -3; echo "tsc exit=$?"; bun run build 2>&1 | tail -2', [`${PIPE}:block`]],
-        ['timeout 40 bun run tools claude list 2>&1 | tail -8; echo "exit: $?"', [`${PIPE}:block`]],
+        ['bunx tsc --noEmit 2>&1 | tail -3; echo "tsc exit=$?"; bun run build 2>&1 | tail -2', [`${PIPE}:warn`]],
+        ['timeout 40 bun run tools claude list 2>&1 | tail -8; echo "exit: $?"', [`${PIPE}:warn`]],
         [
             'xcrun simctl spawn UDID log show --last 90m 2>/dev/null | rg -N "E2E|Injected" | tail -8; echo "exit: $?"',
-            [`${PIPE}:block`, "stderr-discarded-then-read:context"],
+            [`${PIPE}:warn`],
         ],
-        ['pgrep -lf "appium" | grep -v "appium-mcp" | cut -c1-140; echo "--- (exit $?)"', [`${PIPE}:block`]],
+        ['pgrep -lf "appium" | grep -v "appium-mcp" | cut -c1-140; echo "--- (exit $?)"', [`${PIPE}:warn`]],
         [
             'cd repo && : > /tmp/b.log && (bun run start:debug 2>&1 | tee /tmp/b.log; echo "EXIT:$?" >> /tmp/b.log)',
-            [`${PIPE}:block`],
+            [`${PIPE}:warn`],
         ],
         [
             'echo "=== doctor piped ==="; tools doctor 2>&1 | cat | head -20; echo "exit=$?"; echo "---"; tools port --help 2>&1 | cat | head -10',
-            [`${PIPE}:block`],
+            [`${PIPE}:warn`],
         ],
-        ['git worktree remove .worktrees/pr594 2>&1 | head -2; echo "pr594 exit=$?"', [`${PIPE}:block`]],
+        ['git worktree remove .worktrees/pr594 2>&1 | head -2; echo "pr594 exit=$?"', [`${PIPE}:warn`]],
         [
             `cd repo
 git checkout -b feat/x origin/master --no-track 2>&1 | tail -1
 echo "=== cherry-pick ==="
 git cherry-pick 2fd54fd23 1f21c97b3 2>&1 | tail -20
 echo "EXIT=$?"`,
-            [`${PIPE}:block`],
+            [`${PIPE}:warn`],
         ],
         [
             'cd wt && bunx biome check --write src >/dev/null 2>&1; bun run typecheck:all 2>&1 | tail -2; echo "typecheck:all EXIT=$?"; bun run test src/clarity/ 2>&1 | grep -E "^ *[0-9]+ (pass|fail)"; bunx biome check src >/dev/null 2>&1; echo "BIOME_EXIT=$?"',
-            [`${PIPE}:block`],
+            [`${PIPE}:warn`],
         ],
         [
             'echo "=== stdout writers ==="; xargs rg --heading -n \'console\\.log\\(\' < /tmp/files.txt | head -40; echo "--- exit $? ---"',
-            [`${PIPE}:block`],
+            [`${PIPE}:warn`],
         ],
         [
             'S=scripts/reconcile.ts\nbun $S --vendor src/x.ts --dry-run 2>&1 | head -4; echo "exit=${PIPESTATUS[0]}"',
-            [`${ZSH}:block`],
+            [`${ZSH}:warn`],
         ],
         [
             'bun rohlik.ts alert --quiet 2>&1 | grep -E "^Alert|sent"; echo "exit=${PIPESTATUS[0]}"; tools say "Alert sent" --app claude',
-            [`${ZSH}:block`],
+            [`${ZSH}:warn`],
         ],
         [
             'cd demo-tools && tsgo --noEmit 2>&1 | tee /tmp/demotools-tsgo.log | tail -30; echo "tsgo exit=${PIPESTATUS[0]}"',
-            [`${ZSH}:block`],
+            [`${ZSH}:warn`],
         ],
         [
             'timeout 180 bun --bun src/youtube/index.ts extension build 2>&1 | tee /tmp/ext-build.log | tail -20\necho "EXIT: ${PIPESTATUS[0]}"',
-            [`${ZSH}:block`],
+            [`${ZSH}:warn`],
         ],
         [
             'set -o pipefail\necho "=== peekaboo ==="\npeekaboo list --json-output 2>&1 | tools json 2>/dev/null | rg -i "error" | head -5\ntimeout 60 bun run src/control/index.ts capture preflight 2>&1 | tail -12; echo "exit: ${PIPESTATUS[0]}"',
-            [`${ZSH}:block`, "stderr-discarded-then-read:context"],
+            [`${ZSH}:warn`],
         ],
         [
             "rg -n --pcre2 '\\x00' ~/.agents/skills/spotify/scripts/lib/*.ts 2>/dev/null | head -20; echo \"--- exit $? ---\"",
-            [`${PIPE}:block`, "stderr-discarded-then-read:context"],
+            [`${PIPE}:warn`],
         ],
     ];
 
@@ -1275,7 +1062,7 @@ describe("corpus fixtures that must stay context", () => {
         const command =
             'cd wt && bunx biome check --write src/x 2>&1 | tail -20 && bun test src/x/ 2>&1 | tail -10 && timeout 90 tsgo --noEmit 2>&1 | rg "dev-dashboard"; echo "grep-exit:$?"; bunx biome check src/x 2>&1 | tail -20';
 
-        expect(tags(command)).toEqual([`${GREP}:context`]);
+        expect(tags(command)).toEqual([]);
     });
 
     it("`| rg` then $? where 1 means clean", () => {
@@ -1292,31 +1079,31 @@ describe("corpus fixtures that must stay context", () => {
 
 describe("adversarial: $? in control flow after a pipeline", () => {
     it("if [ $? -ne 0 ]", () => {
-        expect(blocks("cmd | tail\nif [ $? -ne 0 ]; then echo failed; fi")).toEqual([PIPE]);
+        expect(warned("cmd | tail\nif [ $? -ne 0 ]; then echo failed; fi")).toEqual([PIPE]);
     });
 
     it("[[ $? -eq 0 ]]", () => {
-        expect(blocks("cmd | tail; [[ $? -eq 0 ]] && echo ok")).toEqual([PIPE]);
+        expect(warned("cmd | tail; [[ $? -eq 0 ]] && echo ok")).toEqual([PIPE]);
     });
 
     it("case $? in", () => {
-        expect(blocks("cmd | tail\ncase $? in 0) echo ok;; *) echo bad;; esac")).toEqual([PIPE]);
+        expect(warned("cmd | tail\ncase $? in 0) echo ok;; *) echo bad;; esac")).toEqual([PIPE]);
     });
 
     it("return $? inside a function", () => {
-        expect(blocks("f() { cmd | tail; return $?; }; f")).toEqual([PIPE]);
+        expect(warned("f() { cmd | tail; return $?; }; f")).toEqual([PIPE]);
     });
 
     it("$? inside arithmetic", () => {
-        expect(blocks("cmd | tail; total=$(( total + $? ))")).toEqual([PIPE]);
+        expect(warned("cmd | tail; total=$(( total + $? ))")).toEqual([PIPE]);
     });
 
     it("$? passed to another command", () => {
-        expect(blocks('cmd | tail; tools say "exit $?" --app claude')).toEqual([PIPE]);
+        expect(warned('cmd | tail; tools say "exit $?" --app claude')).toEqual([PIPE]);
     });
 
     it("$? in a here-string", () => {
-        expect(blocks('cmd | tail; cat <<< "rc=$?"')).toEqual([PIPE]);
+        expect(warned('cmd | tail; cat <<< "rc=$?"')).toEqual([PIPE]);
     });
 });
 
@@ -1339,8 +1126,8 @@ describe("adversarial: wrappers and paths on the last element", () => {
     for (const last of wrapped) {
         const expected = last.includes("gtail") ? [] : [PIPE];
 
-        it(`${expected.length ? "blocks" : "ignores"} \`cmd | ${last}; echo $?\``, () => {
-            expect(blocks(`cmd | ${last}; echo $?`)).toEqual(expected);
+        it(`${expected.length ? "warns about" : "ignores"} \`cmd | ${last}; echo $?\``, () => {
+            expect(warned(`cmd | ${last}; echo $?`)).toEqual(expected);
         });
     }
 });
@@ -1402,7 +1189,7 @@ echo "build=$?"
 echo "=== step 3 ==="
 bun test > /tmp/test.log 2>&1; echo "test=$?"`;
 
-        expect(tags(command)).toEqual([`${PIPE}:block`]);
+        expect(tags(command)).toEqual([`${PIPE}:warn`]);
         expect(violation(command, PIPE)?.matched).toBe("bun run build 2>&1 | tail -5");
     });
 
@@ -1423,7 +1210,7 @@ git log --oneline -3 | cat`;
     it("finds a block hidden in a for loop body on one line", () => {
         const command = 'for wt in a b c; do git -C "$wt" status --short 2>&1 | tail -1; echo "$wt exit=$?"; done';
 
-        expect(tags(command)).toEqual([`${PIPE}:block`]);
+        expect(tags(command)).toEqual([`${PIPE}:warn`]);
     });
 });
 
@@ -1445,7 +1232,7 @@ describe("what the model reads", () => {
     it("the pipeline block names the zsh trap and every fix", () => {
         const text = renderViolation(violation('tsgo 2>&1 | tail -20; echo "exit: $?"', PIPE) as ShellViolation);
 
-        expect(text).toContain("[block] $? read right after a pipeline");
+        expect(text).toContain("[warn] $? read right after a pipeline");
         expect(text).toContain("matched (offset 0): tsgo 2>&1 | tail -20");
         expect(text).toContain("${PIPESTATUS[0]} expands to an empty string");
         expect(text).toContain("set -o pipefail");
@@ -1453,17 +1240,10 @@ describe("what the model reads", () => {
         expect(text).toContain('your command, corrected:\n(set -o pipefail; tsgo 2>&1 | tail -20); echo "exit: $?"');
     });
 
-    it("the grep context keeps the caveat that the status may be wanted", () => {
-        const text = renderViolation(violation("cmd | rg x; echo $?", GREP) as ShellViolation);
-
-        expect(text).toContain("[context]");
-        expect(text).toContain("sometimes what was wanted");
-    });
-
     it("the PIPESTATUS block gives the zsh spelling", () => {
         const text = renderViolation(violation("cmd | tail; echo ${PIPESTATUS[0]}", ZSH) as ShellViolation);
 
-        expect(text).toContain("[block]");
+        expect(text).toContain("[warn]");
         expect(text).toContain("expands to an empty string");
         expect(text).toContain("1-indexed");
         expect(text).toContain("your command, corrected:\ncmd | tail; echo ${pipestatus[1]}");
@@ -1471,15 +1251,6 @@ describe("what the model reads", () => {
 });
 
 describe("the follow-ups of the 2026-11-01 audit", () => {
-    it("copies every backslash the typed $? carries onto the inserted left status", () => {
-        expect(violation("zsh -c \"bash -c 'false | rg x; echo \\$?'\"", GREP)?.suggestion).toBe(
-            "zsh -c \"bash -c 'false | rg x; echo \\$? left_exit=\\${PIPESTATUS[0]}'\""
-        );
-        expect(violation('bash -c "false | rg x; echo \\$?"', GREP)?.suggestion).toBe(
-            'bash -c "false | rg x; echo \\$? left_exit=\\${PIPESTATUS[0]}"'
-        );
-    });
-
     it("puts a space between $( and the pipefail subshell, which would otherwise open arithmetic", () => {
         expect(violation("x=$(false | tail -1; echo $?); echo $x", PIPE)?.suggestion).toBe(
             "x=$( (set -o pipefail; false | tail -1); echo $?); echo $x"

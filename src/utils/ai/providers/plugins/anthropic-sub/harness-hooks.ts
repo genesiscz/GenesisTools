@@ -58,6 +58,8 @@ export const claudeHooks: HookFacts = {
     subagentTranscript: claudeSubagentTranscript,
     // Claude Code sets NO_BARE_GLOB_QUAL, so `(N)` misfires in its shell.
     honoursBareGlobQualifier: false,
+    // lint-rules-ignore: names looked for in the text of ~/.zshenv, never read from the environment
+    shellMarkers: ["CLAUDECODE", "CLAUDE_CODE"],
     rendersAnsiDiffs: true,
     // Claude's change-log turn is the prompt's `promptId` (`turnPrompts`).
     turnIsPromptId: true,

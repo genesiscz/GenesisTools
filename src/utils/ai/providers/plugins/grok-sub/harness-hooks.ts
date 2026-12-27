@@ -18,6 +18,7 @@ export const grokHooks: HookFacts = {
     // No Grok subagent id was established (2026-11-04 harness research), so no file belongs to one.
     subagentTranscript: () => null,
     honoursBareGlobQualifier: true,
+    shellMarkers: [],
     // 🛑 Grok cannot show a diff. Observed 2026-09-22 on a real PostToolUse message: it prints the escape sequences as
     // literal text (`[1mUpdated` with the ESC byte eaten), and it cuts the message after about 200 characters, ending
     // `-impo… [+7768 chars]`. So one file header already overflows it, and no `maxMessageChars` or `highlight` setting

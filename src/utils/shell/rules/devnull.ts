@@ -10,7 +10,6 @@ import {
     commandWord,
     originalSlice,
     RESERVED_PREFIX,
-    readWords,
     type ShellScan,
     type Span,
     simpleCommandWord,
@@ -28,30 +27,6 @@ const STDERR_TO_DEVNULL = /(^|\s)2>\s*\/dev\/null(?=\s|$)/g;
 // (a bad query, an unknown flag) to stdout, so discarding its stderr never turns
 // a failure into an empty result.
 const QUIET_STDERR_PRODUCERS = new Set(["mdfind"]);
-
-// Elements that READ the piped output for the model: an empty result here is
-// what gets interpreted as "there is nothing".
-const READERS = new Set([
-    "head",
-    "tail",
-    "grep",
-    "egrep",
-    "fgrep",
-    "rg",
-    "jq",
-    "awk",
-    "sed",
-    "cut",
-    "tr",
-    "sort",
-    "uniq",
-    "xargs",
-    "column",
-    "tee",
-    "cat",
-    "less",
-    "yq",
-]);
 
 const AWKS = new Set(["awk", "gawk", "mawk"]);
 
@@ -121,24 +96,6 @@ function mainRulesPrint(program: string): boolean {
     }
 
     return pattern.trim() !== "";
-}
-
-// An element that reads the piped output for the model. `xargs` is a wrapper
-// for commandTokenIndex (it runs the command after it), but as a consumer it
-// reads stdin like head does: an empty input runs nothing, silently.
-function isReader(element: string): boolean {
-    const tokens = tokenize({ text: element, start: 0 });
-    const cmd = commandTokenIndex(tokens);
-
-    if (cmd === -1) {
-        return false;
-    }
-
-    if (tokens.slice(0, cmd).some((t) => commandWord(t.text) === "xargs")) {
-        return true;
-    }
-
-    return READERS.has(commandWord(tokens[cmd].text));
 }
 
 // head or tail with a zero count passes nothing on (BSD head rejects the count,
@@ -225,17 +182,16 @@ interface Edit {
     text: string;
 }
 
-// Drops each redirect. With `wrapCompilers`, a tsc or tsgo producer is wrapped
-// instead: it prints its errors on stdout, where the counter drops them, so the
-// corrected command prints its exit status on stderr.
-function matchFromHits(scan: ShellScan, hits: readonly DevnullHit[], wrapCompilers = false): ShellMatch {
+// Drops each redirect. A tsc or tsgo producer is wrapped instead: it prints its errors on stdout, where the
+// counter drops them, so the corrected command prints its exit status on stderr.
+function matchFromHits(scan: ShellScan, hits: readonly DevnullHit[]): ShellMatch {
     const { statement } = hits[0];
     const matched = originalSlice(scan, statement.start, statement.start + statement.text.length);
     const edits: Edit[] = [];
     const wrapped = new Set<number>();
 
     for (const hit of hits) {
-        const echo = wrapCompilers ? statusEcho(scan, hit.producer) : null;
+        const echo = statusEcho(scan, hit.producer);
 
         if (echo === null) {
             edits.push(dropping(scan.command, hit.redirect));
@@ -1374,60 +1330,16 @@ function everyHitScratch(scan: ShellScan, hits: readonly DevnullHit[]): boolean 
     });
 }
 
-type CountedRoute = "block" | "covered" | "scratch";
-
-// The counted hits, when they take `route`: the block and its context rules
-// split one set of hits, so a command never gets two of them.
-function countedMatch(scan: ShellScan, route: CountedRoute): ShellMatch | null {
-    const hits = devnullHits(scan, (later) => later.some((e) => isCounter(scan, e)));
-
-    if (hits.length === 0) {
-        return null;
-    }
-
-    const taken = everyHitCovered(scan, hits) ? "covered" : everyHitScratch(scan, hits) ? "scratch" : "block";
-    return taken === route ? matchFromHits(scan, hits, route === "block") : null;
-}
-
 // ---------------------------------------------------------------------------
-// The read note's exceptions: an empty result that can only mean "none"
+// Folders and flags: what a producer reads, and whether it can fail unseen
 // ---------------------------------------------------------------------------
 
 const HOME = homedir();
-// A listing or a search can be refused in these trees (TCC, root only, another
-// volume) and in a child of these folders.
-const PROTECTED_TREES = [
-    "/System",
-    "/Library",
-    "/private/var",
-    "/var",
-    "/Volumes",
-    ...["Library", "Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music"].map((d) => `${HOME}/${d}`),
-].map((p) => p.toLowerCase());
-const PROTECTED_FOLDERS = new Set(["/", "/users", HOME.toLowerCase()]);
-
-// Whether `path` may sit where a listing is refused. An unknown path may. A
-// glob counts from the folder its first wildcard sits in.
-function isProtected(path: string | null): boolean {
-    if (path === null) {
-        return true;
-    }
-
-    const glob = path.search(/[*?[]/);
-    const fixed = (glob === -1 ? path : path.slice(0, path.lastIndexOf("/", glob))) || "/";
-    const p = normalize(fixed)
-        .replace(/(.)\/+$/, "$1")
-        .toLowerCase();
-    return PROTECTED_FOLDERS.has(p) || PROTECTED_TREES.some((root) => p === root || p.startsWith(`${root}/`));
-}
 
 // A path as the shell reads it, against `folder`. Null when it holds an
-// expansion the guard cannot know. A variable in `loopVars` runs over bare
-// words with no `/`, so it names a child of the folder.
-function resolvePath(arg: string, folder: string | null, loopVars: ReadonlySet<string> = new Set()): string | null {
-    const path = arg
-        .replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, HOME)
-        .replace(/^\$\{?(\w+)\}?(?=\/|$)/, (m, name: string) => (loopVars.has(name) ? "_" : m));
+// expansion the guard cannot know.
+function resolvePath(arg: string, folder: string | null): string | null {
+    const path = arg.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, HOME);
 
     if (/[$`~]/.test(path) || path === "-") {
         return null;
@@ -1493,44 +1405,6 @@ function folderAt(scan: ShellScan, statement: Span, structure: readonly Statemen
     }
 
     return folder;
-}
-
-// Variables of a `for name in a b c` whose words are bare names, when `at` lies
-// in that loop's body and nothing assigns the name in between.
-function loopVars(scan: ShellScan, at: number): Set<string> {
-    const vars = new Set<string>();
-
-    for (const unit of scan.units) {
-        const before = unit.filter((u) => u.start < at);
-
-        before.forEach((s, i) => {
-            const { words } = wordsFrom(scan, s.start);
-            const name = words[1] ?? "";
-            let depth = 1;
-
-            if (
-                words[0] !== "for" ||
-                words[2] !== "in" ||
-                words.length <= 3 ||
-                !words.slice(3).every((w) => /^[\w.-]+$/.test(w) && w !== "." && w !== "..")
-            ) {
-                return;
-            }
-
-            for (const later of before.slice(i + 1)) {
-                const first = tokenize(later).find((t) => !RESERVED_PREFIX.has(t.text))?.text ?? "";
-                depth += OPENS.get(first) === "loop" ? 1 : first === "done" ? -1 : 0;
-
-                if (depth === 0 || first.startsWith(`${name}=`)) {
-                    return;
-                }
-            }
-
-            vars.add(name);
-        });
-    }
-
-    return vars;
 }
 
 interface KnownFlags extends ProgramFlags {
@@ -1826,218 +1700,11 @@ function producerFlagsSafe(word: string, args: readonly string[]): boolean {
     return flagsValid(known, given) && (word !== "fd" || fdSafe(given));
 }
 
-// `$(rg -l x .)`, `$(fd …)`, `$(find …)`: paths that a lister just found.
-function listsFiles(operand: string): boolean {
-    const m = /^\$\(([\s\S]*)\)$/.exec(operand);
-
-    if (!m) {
-        return false;
-    }
-
-    const words = readWords(m[1], 0, m[1].length).words;
-    const cmd = commandTokenIndex(words.map((text) => ({ text, start: 0 })));
-    const word = cmd === -1 ? "" : commandWord(words[cmd]);
-    const known = KNOWN_FLAGS.get(word);
-
-    if (word === "fd" || word === "find") {
-        return true;
-    }
-
-    if ((word !== "rg" && word !== "grep") || !known) {
-        return false;
-    }
-
-    const { flags } = positionals(words.slice(cmd + 1), known);
-    return flags.has("-l") || flags.has("--files-with-matches") || (word === "rg" && flags.has("--files"));
-}
-
-// A stage that parses all of stdin as JSON throws on an empty or cut input, on
-// its own stderr. jq and yq accept an empty input in silence.
-const CODE_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
-    ["bun", ["-e", "--eval"]],
-    ["node", ["-e", "--eval", "-p", "--print"]],
-    ["deno", ["eval"]],
-    ["python3", ["-c"]],
-]);
-
-// JSON.parse or json.load(s) applied straight to the whole of stdin, with no
-// fallback (`|| "[]"`) that turns an empty input into valid JSON.
-const PARSES_STDIN =
-    /JSON\.parse\(\s*(?:await\s+Bun\.stdin\.text\(\)|(?:require\(\s*["'](?:node:)?fs["']\s*\)\.|\w+\.)?readFileSync\(\s*(?:0|["']\/dev\/stdin["'])\s*(?:,\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})\s*)?\))\s*\)|json\.load\(\s*sys\.stdin\s*\)|json\.loads\(\s*sys\.stdin\.read\(\)\s*\)/;
-
-// Whether element `k` of the statement parses all of stdin strictly and its
-// parse error reaches the terminal. Code that can catch the error does not count.
-function parsesStdin(scan: ShellScan, statement: Span, k: number, structure: () => StatementInfo[]): boolean {
-    const elements = splitPipeline(statement);
-    const { word, args, err } = wordsOf(scan, elements[k]);
-    const at = args.findIndex((arg) => CODE_FLAGS.get(word)?.includes(arg));
-    const code = at === -1 ? "" : (args[at + 1] ?? "");
-
-    if (!PARSES_STDIN.test(code) || /\b(?:try|catch|except)\b/.test(code)) {
-        return false;
-    }
-
-    const info = structure().find((s) => s.span.start === statement.start);
-    return !!info && stderrShown(scan, info, elements, k, err);
-}
-
-/** A command of the call and the operands it names. */
-interface Sibling {
-    statement: Span;
-    operands: string[];
-    /** A `[ -d X ]` test, which prints nothing: it counts only when it gates the producer. */
-    test: boolean;
-    /** Whether it lists a folder operand, so it shows a refused listing. */
-    lists: boolean;
-}
-
-const TESTS = new Set(["[", "[[", "test"]);
-// Commands whose words are not paths they read.
-const NAMES_NO_PATH = new Set(
-    (
-        "echo printf print true false : for select case export local declare typeset readonly set unset shift " +
-        "return exit continue break sleep kill wait read done fi esac"
-    ).split(" ")
-);
-
-// Every test of a path, and every command whose stderr reaches the terminal.
-function siblingsOf(scan: ShellScan, structure: readonly StatementInfo[]): Sibling[] {
-    const siblings: Sibling[] = [];
-
-    for (const info of structure) {
-        const statement = info.span;
-        const elements = splitPipeline(statement);
-
-        elements.forEach((element, k) => {
-            const { word, before, args, err } = wordsOf(scan, element);
-
-            if (word === "" || NAMES_NO_PATH.has(word) || before.some((w) => commandWord(w) === "xargs")) {
-                return;
-            }
-
-            if (TESTS.has(word)) {
-                const operands = args.filter((_, i) => /^-[edf]$/.test(args[i - 1] ?? ""));
-                siblings.push({ statement, operands: args.includes("!") ? [] : operands, test: true, lists: false });
-            } else if (stderrShown(scan, info, elements, k, err)) {
-                const parsed = PATH_OPERANDS.get(word)?.(args);
-                const operands = parsed?.paths ?? args.filter((a) => !a.startsWith("-"));
-                siblings.push({ statement, operands, test: false, lists: !!parsed?.lists });
-            }
-        });
-    }
-
-    return siblings;
-}
-
-// Whether the test statement must pass for the statement at `at` to run:
-// `[ -d X ] || continue` before it, `[ -d X ] && …` chained into it, or
-// `if [ -d X ]; then` around it.
-function gates(scan: ShellScan, test: Span, at: number): boolean {
-    if (test.start >= at) {
-        return false;
-    }
-
-    const after = scan.cleaned.slice(test.start + test.text.length);
-    const between = after.slice(0, at - test.start - test.text.length);
-
-    return (
-        (/^\s*\|\|\s*(?:continue|break|exit|return)\b/.test(between) && !/\bdone\b/.test(between)) ||
-        (/^\s*&&/.test(between) && !/[;\n]|\|\|/.test(between)) ||
-        (/^if\s/.test(test.text) && /^[\s;]*then\s/.test(after) && !/\b(?:fi|elif|else)\b/.test(between))
-    );
-}
-
-// Whether an empty output of the hit's producer can only mean "none": a strict
-// JSON parser downstream shows a failure, or the producer cannot fail unseen.
-// An `ls -d` or a listing of several operands in a known folder shows which
-// operands are missing; a fixed-pattern search over the folder cannot fail; and
-// an operand that another command of the call creates, tests or reads with
-// stderr visible is known to be there.
-function emptyMeansNone(
-    scan: ShellScan,
-    hit: DevnullHit,
-    structure: () => StatementInfo[],
-    siblings: () => Sibling[]
-): boolean {
-    const elements = splitPipeline(hit.statement);
-    const k = elements.findIndex((e) => e.start === hit.producer.start);
-    const later = laterElements(elements, k).length;
-
-    for (let j = k + 1; j <= k + later; j++) {
-        if (parsesStdin(scan, hit.statement, j, structure)) {
-            return true;
-        }
-    }
-
-    const { word, args } = wordsOf(scan, hit.producer);
-    const known = KNOWN_FLAGS.get(word);
-
-    if (!known) {
-        return false;
-    }
-
-    const given = positionals(args, known);
-    const { words, flags } = given;
-    const search = word === "rg" || word === "grep";
-    const fixed = flags.has("-F") || flags.has("--fixed-strings") || flags.has("--files");
-    const byFlag = flags.has("-e") || flags.has("--regexp");
-
-    if (!flagsValid(known, given) || (search && !fixed && (byFlag || !literalPattern(words[0] ?? "")))) {
-        return false;
-    }
-
-    const parsed = PATH_OPERANDS.get(word)?.(args);
-    const paths = parsed?.paths ?? words;
-    const folder = folderAt(scan, hit.statement, structure());
-    // `.` cannot be missing; a folder is an error only to a grep without -r, strings or nm.
-    const here = (path: string) =>
-        (path === "." || path === "./") && !isProtected(folder) && !!parsed && (word !== "grep" || parsed.lists);
-    let vars: Set<string> | undefined;
-    const outside = (path: string) => {
-        vars ??= loopVars(scan, hit.statement.start);
-        return !isProtected(resolvePath(path, folder, vars));
-    };
-
-    if (word === "ls" && (flags.has("-d") || flags.has("--directory") || paths.length > 1)) {
-        if (!isProtected(folder) && paths.every(outside)) {
-            return true;
-        }
-    }
-
-    // rg with no path searches the folder; a grep with no path reads stdin, or the folder under -r.
-    const searchesFolder = word === "rg" || (word === "grep" && !!parsed?.lists && paths.length > 0);
-
-    if (searchesFolder && !isProtected(folder) && paths.every((path) => here(path) || listsFiles(path))) {
-        return true;
-    }
-
-    const operands = word === "rg" && paths.length === 0 ? ["."] : paths;
-    const same = (a: string, b: string) => a.replace(/(.)\/+$/, "$1") === b.replace(/(.)\/+$/, "$1");
-    // A test, cd, stat or mkdir succeeds on a folder whose listing is refused, so
-    // for a listing it counts only outside the protected roots.
-    const witness = (s: Sibling, operand: string) => !parsed?.lists || s.lists || outside(operand);
-
-    return (
-        operands.length > 0 &&
-        operands.every(
-            (operand) =>
-                here(operand) ||
-                siblings().some(
-                    (s) =>
-                        s.statement.start !== hit.statement.start &&
-                        s.operands.some((named) => same(named, operand)) &&
-                        (!s.test || gates(scan, s.statement, hit.statement.start)) &&
-                        witness(s, operand)
-                )
-        )
-    );
-}
-
 export const stderrDiscardedThenCounted: ShellRule = {
     id: "stderr-discarded-then-counted",
     kind: "misread",
     title: "2>/dev/null then a count: a failure reads as 0 or a blank",
-    severity: "block",
+    severity: "warn",
     why:
         "stderr is discarded, so a permission error, a wrong path or an unknown flag prints nothing on " +
         "stdout. `wc -l` and `grep -c` then print 0, and `rg -c` prints nothing at all. Either is " +
@@ -2052,138 +1719,18 @@ export const stderrDiscardedThenCounted: ShellRule = {
     evidence:
         "932 calls in 90 days, 45 sampled, none where the redirect was needed. CLAUDE.md records three " +
         "wrong conclusions on separate days, including `ls ~/Downloads/*.har 2>/dev/null | wc -l` printing " +
-        "0 while eight files existed (macOS TCC had refused the listing).",
+        "0 while eight files existed (macOS TCC had refused the listing). A warn since 2026-12-27: of 85 blocked " +
+        "commands that ran again, one had a real failure behind its count.",
     detect(scan) {
-        return countedMatch(scan, "block");
-    },
-};
+        const hits = devnullHits(scan, (later) => later.some((e) => isCounter(scan, e)));
 
-export const stderrDiscardedThenCountedCovered: ShellRule = {
-    id: "stderr-discarded-then-counted-covered",
-    kind: "misread",
-    title: "2>/dev/null then a count, with the same path listed elsewhere in the call with stderr visible",
-    severity: "context",
-    why:
-        "stderr is discarded before the count, so the count can still read a failure as 0 (or as a blank " +
-        "from `rg -c`). Another command in this call reads the same path, a path under it, or lists a folder " +
-        "above it, runs whenever the count runs, and keeps stderr visible, so a missing path or a refused " +
-        "listing prints its error there. Read that output before you trust the count.",
-    wrong: 'find /x -type l 2>&1 | head -20; echo "n=$(find /x -type l 2>/dev/null | wc -l)"',
-    right: 'find /x -type l 2>&1 | head -20; echo "n=$(find /x -type l | wc -l)"',
-    evidence:
-        "The 2026-11-01 audit of the guard log: in 11 of 40 logged counted blocks, an ls, du, find or fd of the " +
-        "same path, its parent or a child printed the missing-path or denial error in the same call, and both " +
-        "judges rated each block maybe-incorrect. The rule takes 10 of them: in the 11th the only sibling was " +
-        "`ls -lOd`, which prints a missing path but succeeds on a folder it may not list.",
-    detect(scan) {
-        return countedMatch(scan, "covered");
-    },
-};
-
-export const stderrDiscardedThenCountedScratch: ShellRule = {
-    id: "stderr-discarded-then-counted-scratch",
-    kind: "misread",
-    title: "2>/dev/null then a count of a literal path under /tmp",
-    severity: "context",
-    why:
-        "stderr is discarded before the count, so a failure reads as 0 (or as a blank from `rg -c`). Every " +
-        "counted path is a literal path under /tmp, where nothing refuses a listing, so the only failure left is " +
-        "a missing path, and a missing path is the honest 0. A mistyped path reads as 0 too: check it before " +
-        "you trust a 0.",
-    wrong: "ls /tmp/cc/x/out 2>/dev/null | wc -l",
-    right: "ls /tmp/cc/x/out | wc -l",
-    evidence:
-        "The 2026-11-01 audit of the guard log: six counted blocks counted a literal path the user owns, and both " +
-        "judges rated each block maybe-incorrect because a missing path was the true 0. Under the home folder an " +
-        "Apple data store can refuse a listing, and the list of such stores is open-ended, so only /tmp is exempt.",
-    detect(scan) {
-        return countedMatch(scan, "scratch");
-    },
-};
-
-export const ddSkipSilentShortRead: ShellRule = {
-    id: "dd-skip-silent-short-read",
-    kind: "misread",
-    title: "dd skip= with status=none, then a count: an offset past the end counts as 0",
-    severity: "context",
-    why:
-        "dd reports a read past end of file only on stderr (0+0 records in), and status=none hides that line, " +
-        "so an offset past the end counts as 0; compare skip x bs with the file size first. status=none still " +
-        "shows a real error, such as a missing input file.",
-    wrong: "dd if=f.log bs=1048576 skip=2700 count=1 status=none | LC_ALL=C tr -d '\\000' | wc -c",
-    right: "stat -f %z f.log; dd if=f.log bs=1048576 skip=2700 count=1 | LC_ALL=C tr -d '\\000' | wc -c",
-    evidence:
-        "The 2026-11-01 audit of the guard log: after a correct block of `dd … skip=$off 2>/dev/null | … | wc -c`, " +
-        "the agent switched to status=none and printed the same false zeros for offsets past the end of a 2585 MiB " +
-        "file. A skip past the end exits 0, writes nothing and says 0+0 records in on stderr only.",
-    detect(scan) {
-        for (const statements of scan.units) {
-            for (const statement of statements) {
-                if (!statement.text.includes("status=none")) {
-                    continue;
-                }
-
-                const elements = splitPipeline(statement);
-
-                for (let k = 0; k + 1 < elements.length; k++) {
-                    const words = tokenize(elements[k]).map((t) => t.text);
-
-                    if (
-                        simpleCommandWord(elements[k], scan.command) === "dd" &&
-                        words.includes("status=none") &&
-                        words.some((w) => /^(?:skip|iseek)=/.test(w)) &&
-                        laterElements(elements, k).some((e) => isCounter(scan, e))
-                    ) {
-                        const matched = originalSlice(scan, statement.start, statement.start + statement.text.length);
-                        return { matched, index: statement.start };
-                    }
-                }
-            }
+        // Quiet when the call shows the failure elsewhere, or when a 0 can only mean "none".
+        if (hits.length === 0 || everyHitCovered(scan, hits) || everyHitScratch(scan, hits)) {
+            return null;
         }
 
-        return null;
+        return matchFromHits(scan, hits);
     },
 };
 
-export const stderrDiscardedThenRead: ShellRule = {
-    id: "stderr-discarded-then-read",
-    kind: "misread",
-    title: "2>/dev/null then head/tail/grep/…: empty output may be an error, not an absence",
-    severity: "context",
-    why:
-        'stderr is discarded before the output is read, so "the command failed" (permission denied, ' +
-        'wrong path, unknown flag) and "no data" produce the same empty result. If the output comes ' +
-        "back empty, you cannot tell which happened. Piping stdout already leaves stderr visible.",
-    wrong: "ls ~/Library/Developer/CoreSimulator/Devices/ 2>/dev/null | head -20",
-    right: "ls ~/Library/Developer/CoreSimulator/Devices/ | head -20",
-    evidence:
-        "16,774 calls in 90 days (8% of all Bash calls), about three in four the reading shape; the rest " +
-        "silence a chatty tool on purpose, hence context rather than block.",
-    // A pipeline with a counter downstream is the counted rule's, not this one's.
-    detect(scan) {
-        let structure: StatementInfo[] | undefined;
-        let siblings: Sibling[] | undefined;
-        const statements = () => {
-            structure ??= callStructure(scan);
-            return structure;
-        };
-        const known = () => {
-            siblings ??= siblingsOf(scan, statements());
-            return siblings;
-        };
-        const hits = devnullHits(
-            scan,
-            (later) => !later.some((e) => isCounter(scan, e)) && later.some((e) => isReader(e.text))
-        ).filter((hit) => !emptyMeansNone(scan, hit, statements, known));
-
-        return hits.length > 0 ? matchFromHits(scan, hits) : null;
-    },
-};
-
-export const devnullRules: readonly ShellRule[] = [
-    stderrDiscardedThenCounted,
-    stderrDiscardedThenCountedCovered,
-    stderrDiscardedThenCountedScratch,
-    ddSkipSilentShortRead,
-    stderrDiscardedThenRead,
-];
+export const devnullRules: readonly ShellRule[] = [stderrDiscardedThenCounted];

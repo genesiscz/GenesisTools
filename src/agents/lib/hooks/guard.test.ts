@@ -1,23 +1,43 @@
-import { describe, expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { compactedInTail } from "@genesiscz/utils/agent-sessions/readers/session-compaction";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { SHELL_RULES } from "@genesiscz/utils/shell/rules";
-import { DEFAULT_HOOKS_CONFIG, lastConfigProblems, loadHooksConfig } from "./config";
+import { detectShellViolations, SHELL_RULES } from "@genesiscz/utils/shell/rules";
+import { DEFAULT_HOOKS_CONFIG, type HooksConfig, lastConfigProblems, loadHooksConfig } from "./config";
 import { recentBashCommands } from "./corpus";
 import { type DetectFailure, expandRulePath, guardRules, loadCustomRules, loadRuleSet } from "./custom-rules";
-import { evaluateCommand, evaluateGuard } from "./guard";
+import { type EvaluateOptions, evaluateCommand, evaluateGuard, guardCommand } from "./guard";
 import { recordGuardVerdict } from "./guard-metrics";
+import { inspectViolation, shellSplitsWords, zshenvSplitsWords } from "./inspect";
 import { repoRoot } from "./install";
 import { matchesGlob, resolveOutcome } from "./outcome";
 import { HARNESS_HOOK_FACTS, type HookPayload } from "./payload";
+import { MAX_COPY_FILES, revertCopiesRoot } from "./revert-copies";
 import { checkRuleExamples, replayCorpus } from "./rules-check";
 import { applyRuleSelection, applySetting, ruleEnabled, setRuleSelection } from "./set-config";
 import { MAIN_LOOP, recordGuardShown } from "./state";
 import { BUILT_IN_RULES } from "./tool-rules";
+
+/** The two most common misread rules as blocks, as a config can set them: they ship as warns. */
+const MISREADS_BLOCK: HooksConfig = {
+    ...DEFAULT_HOOKS_CONFIG,
+    guard: {
+        ...DEFAULT_HOOKS_CONFIG.guard,
+        default: { "stderr-discarded-then-counted": "block", "exit-code-after-pipeline": "block" },
+    },
+};
 
 describe("resolveOutcome", () => {
     const longCommand = Array.from({ length: 35 }, (_, index) => `echo line ${index}`).join("\n");
@@ -117,13 +137,13 @@ describe("evaluateGuard", () => {
     });
 
     it("still returns a verdict for a context rule past its session cap, so the hook can count it", () => {
-        const verdict = evaluateGuard(payload({ command: "ls x 2>/dev/null | head -3", sessionId: undefined }), {
+        const verdict = evaluateGuard(payload({ command: "a | b; echo $pipestatus[3]", sessionId: undefined }), {
             ...DEFAULT_HOOKS_CONFIG,
             guard: { ...DEFAULT_HOOKS_CONFIG.guard, contextCapPerSession: 0 },
         });
 
         expect(verdict?.outcome).toBe("allow");
-        expect(verdict?.violations.map((violation) => violation.ruleId)).toContain("stderr-discarded-then-read");
+        expect(verdict?.violations.map((violation) => violation.ruleId)).toContain("pipestatus-index-mismatch");
         expect(verdict?.message).toBe("");
     });
 
@@ -175,7 +195,7 @@ describe("evaluateGuard", () => {
 
     it("demotes a misread block on a long command and says so in the heading", () => {
         const long = `${Array.from({ length: 34 }, (_, index) => `echo line ${index}`).join("\n")}\ntsgo | tail -5; echo $?`;
-        const verdict = evaluateGuard(payload({ command: long }), DEFAULT_HOOKS_CONFIG);
+        const verdict = evaluateGuard(payload({ command: long }), MISREADS_BLOCK);
 
         expect(verdict?.outcome).toBe("warn");
         expect(verdict?.demoted).toContain("exit-code-after-pipeline");
@@ -191,14 +211,14 @@ describe("evaluateGuard", () => {
     });
 
     it("goes quiet on a context rule once the session cap is reached", () => {
-        const command = "ls x 2>/dev/null | head -3";
+        const command = "a | b; echo $pipestatus[3]";
         const first = evaluateCommand(command, DEFAULT_HOOKS_CONFIG, { contextCounts: {} });
         const capped = evaluateCommand(command, DEFAULT_HOOKS_CONFIG, {
-            contextCounts: { "stderr-discarded-then-read": 3 },
+            contextCounts: { "pipestatus-index-mismatch": 3 },
         });
 
         expect(first.outcome).toBe("context");
-        expect(first.shownContextRules).toContain("stderr-discarded-then-read");
+        expect(first.shownContextRules).toContain("pipestatus-index-mismatch");
         expect(capped.outcome).toBe("allow");
         expect(capped.message).toBe("");
     });
@@ -208,6 +228,236 @@ describe("evaluateGuard", () => {
         expect(evaluateGuard(payload({ command: "ls *(N)", harness: "claude" }), DEFAULT_HOOKS_CONFIG)?.outcome).toBe(
             "block"
         );
+    });
+});
+
+describe("a revert of files, with a look at the files", () => {
+    const home = mkdtempSync(join(tmpdir(), "guard-revert-home-"));
+    const repo = join(mkdtempSync(join(tmpdir(), "guard-revert-")), "shop");
+    const RULE = "git-checkout-overwrites-file";
+
+    function git(...args: string[]): string {
+        const run = Bun.spawnSync(["git", "-C", repo, "-c", "user.name=a", "-c", "user.email=a@example.com", ...args], {
+            env: process.env,
+        });
+
+        if (run.exitCode !== 0) {
+            throw new Error(run.stderr.toString());
+        }
+
+        return run.stdout.toString();
+    }
+
+    const saved = env.testing.snapshot();
+
+    beforeAll(() => {
+        env.testing.set("GENESIS_TOOLS_HOME", home);
+        mkdirSync(join(repo, "src"), { recursive: true });
+        git("init", "-q");
+        writeFileSync(join(repo, "a.ts"), "committed a\n");
+        writeFileSync(join(repo, "src/b.ts"), "committed b\n");
+        writeFileSync(join(repo, ".gitignore"), "*.local\n");
+        git("add", ".");
+        git("commit", "-q", "-m", "one");
+    });
+
+    beforeEach(() => {
+        git("reset", "-q", "--hard");
+        git("clean", "-qfdx");
+        rmSync(join(home, ".genesis-tools"), { recursive: true, force: true });
+    });
+
+    afterAll(() => {
+        env.testing.restore(saved);
+        rmSync(home, { recursive: true, force: true });
+        rmSync(join(repo, ".."), { recursive: true, force: true });
+    });
+
+    const guard = (command: string, options: Partial<EvaluateOptions> = {}, config = DEFAULT_HOOKS_CONFIG) =>
+        guardCommand(command, { ...config, shadow: false }, { cwd: repo, ...options });
+    const copies = () => (existsSync(revertCopiesRoot()) ? readdirSync(revertCopiesRoot()) : []);
+
+    it("says nothing when the files have no uncommitted change, whatever else is dirty", () => {
+        writeFileSync(join(repo, "a.ts"), "work\n");
+
+        for (const command of [
+            "git checkout -- src/b.ts",
+            "git checkout HEAD -- src",
+            "git restore src/b.ts",
+            "git show HEAD:src/b.ts > src/b.ts",
+        ]) {
+            expect([command, guard(command).violations]).toEqual([command, []]);
+        }
+
+        expect(copies()).toEqual([]);
+    });
+
+    it("copies a changed file aside, lets the command run and names the copy", () => {
+        writeFileSync(join(repo, "a.ts"), "work\n");
+        const verdict = guard("git checkout -- a.ts src/b.ts");
+
+        expect(verdict.outcome).toBe("context");
+        expect(verdict.message).toContain("[context] this overwrites uncommitted work; the hook copied it aside first");
+        expect(verdict.message).toContain(`here: ${verdict.copiedTo}/ holds shop/a.ts\n`);
+        expect(verdict.message).not.toContain("corrected");
+        expect(readFileSync(join(verdict.copiedTo ?? "", "shop/a.ts"), "utf8")).toBe("work\n");
+        expect(existsSync(join(verdict.copiedTo ?? "", "shop/src/b.ts"))).toBe(false);
+        // The guard only copies: the file itself is the command's to change.
+        expect(readFileSync(join(repo, "a.ts"), "utf8")).toBe("work\n");
+    });
+
+    it("copies a conflicted file, which the restack loop of 2026-12-23 was blocked on 1,497 times", () => {
+        git("checkout", "-q", "-b", "side");
+        writeFileSync(join(repo, "a.ts"), "side\n");
+        git("commit", "-qam", "side");
+        git("checkout", "-q", "-");
+        writeFileSync(join(repo, "a.ts"), "main\n");
+        git("commit", "-qam", "main");
+        expect(() => git("merge", "side")).toThrow();
+
+        const verdict = guard("git checkout side -- a.ts");
+
+        expect(verdict.outcome).toBe("context");
+        expect(readFileSync(join(verdict.copiedTo ?? "", "shop/a.ts"), "utf8")).toContain("<<<<<<<");
+        git("merge", "--abort");
+    });
+
+    it("keeps the staged version too when the revert replaces the index", () => {
+        writeFileSync(join(repo, "a.ts"), "staged\n");
+        git("add", "a.ts");
+        writeFileSync(join(repo, "a.ts"), "working\n");
+        const both = guard("git checkout HEAD -- a.ts");
+
+        expect(readFileSync(join(both.copiedTo ?? "", "shop/a.ts"), "utf8")).toBe("working\n");
+        expect(readFileSync(join(both.copiedTo ?? "", "shop.staged/a.ts"), "utf8")).toBe("staged\n");
+        expect(both.message).toContain("shop.staged/a.ts");
+
+        // A revert from the index leaves the staged version where it is.
+        const one = guard("git checkout -- a.ts");
+        expect(readdirSync(one.copiedTo ?? "")).toEqual(["shop"]);
+
+        // Staged and not changed since: the index still holds it, so a checkout from the index loses nothing.
+        writeFileSync(join(repo, "a.ts"), "staged\n");
+        expect(guard("git checkout -- a.ts").violations).toEqual([]);
+        expect(guard("git checkout HEAD -- a.ts").copiedTo).toBeDefined();
+    });
+
+    it("counts untracked and ignored files only for a revert from a commit, which can overwrite them", () => {
+        writeFileSync(join(repo, "new.ts"), "new\n");
+        writeFileSync(join(repo, "env.local"), "secret\n");
+
+        expect(guard("git checkout -- .").violations).toEqual([]);
+        expect(guard("git checkout HEAD~0 -- new.ts").message).toContain("shop/new.ts");
+        expect(guard("git checkout HEAD~0 -- env.local").message).toContain("shop/env.local");
+    });
+
+    it("copies every changed file of the repository when only the shell knows the path", () => {
+        writeFileSync(join(repo, "a.ts"), "work a\n");
+        writeFileSync(join(repo, "src/b.ts"), "work b\n");
+        const verdict = guard("for f in a.ts; do git show HEAD:$f > $f; done", { cwd: join(repo, "src") });
+
+        expect(verdict.message).toContain("holds shop/a.ts, shop/src/b.ts");
+    });
+
+    it("names the copy each time, past the quiet minutes and the session cap", () => {
+        writeFileSync(join(repo, "a.ts"), "work\n");
+        const verdict = guard("git checkout -- a.ts", {
+            seenRecently: () => true,
+            explainedEarlier: () => true,
+            contextCounts: { [RULE]: 50 },
+        });
+
+        expect(verdict.outcome).toBe("context");
+        expect(verdict.quieted).toEqual([]);
+        expect(verdict.message).toContain(verdict.copiedTo ?? "missing");
+    });
+
+    it("stays a block above the limits, outside a repository, and when the copy fails", () => {
+        for (let n = 0; n <= MAX_COPY_FILES; n++) {
+            writeFileSync(join(repo, `src/n${n}.ts`), "x");
+        }
+
+        const many = guard("git checkout HEAD~0 -- src");
+        expect(many.outcome).toBe("block");
+        expect(many.message).toContain(`${MAX_COPY_FILES + 1} changed files`);
+
+        const outside = guard("git checkout -- a.ts", { cwd: home });
+        expect(outside.outcome).toBe("block");
+        expect(outside.message).toContain("git status failed");
+
+        writeFileSync(join(repo, "a.ts"), "work\n");
+        mkdirSync(join(home, ".genesis-tools/agents"), { recursive: true });
+        writeFileSync(join(home, ".genesis-tools/agents/revert-copies"), "a file where the folder must go");
+        const failed = guard("git checkout -- a.ts");
+        expect(failed.outcome).toBe("block");
+        expect(failed.copiedTo).toBeUndefined();
+        expect(failed.message).toContain("could not copy the changed files aside");
+        expect(failed.message).toContain("git stash push");
+    });
+
+    it("copies nothing for a command another rule blocks, a rule set to allow, or a shadowed guard", () => {
+        writeFileSync(join(repo, "a.ts"), "work\n");
+        const set = (outcome: "allow" | "block"): HooksConfig => ({
+            ...DEFAULT_HOOKS_CONFIG,
+            guard: { ...DEFAULT_HOOKS_CONFIG.guard, default: { [RULE]: outcome } },
+        });
+
+        expect(guard("git checkout -- a.ts; rg -rn foo").outcome).toBe("block");
+        expect(guard("git checkout -- a.ts", {}, set("allow")).outcome).toBe("allow");
+        expect(guard("git checkout -- a.ts", {}, set("block")).outcome).toBe("block");
+        guardCommand("git checkout -- a.ts", { ...DEFAULT_HOOKS_CONFIG, shadow: true }, { cwd: repo });
+        expect(copies()).toEqual([]);
+    });
+
+    it("only looks in a diagnostic, and removes copies older than their days at the next save", () => {
+        writeFileSync(join(repo, "a.ts"), "work\n");
+        const [found] = detectShellViolations("git checkout -- a.ts", BUILT_IN_RULES, { cwd: repo });
+        expect(inspectViolation(found, "claude")?.plan?.work).toHaveLength(1);
+        expect(copies()).toEqual([]);
+
+        const root = join(home, ".genesis-tools/agents/revert-copies");
+        mkdirSync(join(root, "2026-01-01T000000-abcdef"), { recursive: true });
+        mkdirSync(join(root, "keep-me"));
+        const verdict = guard("git checkout -- a.ts");
+        expect(copies().sort()).toEqual([basename(verdict.copiedTo ?? ""), "keep-me"].sort());
+    });
+});
+
+describe("zsh-word-split follows the user's ~/.zshenv", () => {
+    const block = (condition: string) => `export A=1\nif ${condition}; then\n  setopt shwordsplit 2>/dev/null\nfi\n`;
+    const agents = block('[[ -n "${CLAUDECODE}" || -n "${CODEX_SHELL}" ]]');
+
+    it("reads the option for the harness whose variable the condition tests", () => {
+        expect(zshenvSplitsWords(agents, HARNESS_HOOK_FACTS.claude.shellMarkers)).toBe(true);
+        expect(zshenvSplitsWords(agents, HARNESS_HOOK_FACTS.codex.shellMarkers)).toBe(true);
+        expect(zshenvSplitsWords(agents, HARNESS_HOOK_FACTS.grok.shellMarkers)).toBe(false);
+        expect(zshenvSplitsWords("setopt SH_WORD_SPLIT", [])).toBe(true);
+    });
+
+    it("does not count a comment, another option, a negated test, an else branch or a closed block", () => {
+        for (const text of [
+            "# setopt shwordsplit",
+            "setopt nullglob # shwordsplit",
+            "unsetopt shwordsplit",
+            block('[[ -z "$CLAUDECODE" ]]'),
+            block("[[ -o interactive ]]"),
+            'if [[ -n "$CLAUDECODE" ]]; then\n  :\nelse\n  setopt shwordsplit\nfi',
+        ]) {
+            expect([text, zshenvSplitsWords(text, ["CLAUDECODE"])]).toEqual([text, false]);
+        }
+    });
+
+    it("a missing file leaves the rule on", () => {
+        const folder = mkdtempSync(join(tmpdir(), "guard-zshenv-"));
+
+        try {
+            expect(shellSplitsWords("claude", folder)).toBe(false);
+            writeFileSync(join(folder, ".zshenv"), agents);
+            expect(shellSplitsWords("claude", folder)).toBe(true);
+            expect(shellSplitsWords("grok", folder)).toBe(false);
+        } finally {
+            rmSync(folder, { recursive: true, force: true });
+        }
     });
 });
 
@@ -240,8 +490,8 @@ describe("the guard explains a rule once per loop", () => {
     }
 
     it("renders a repeat compact and lists only first-time rules to record; the user still reads it all", () => {
-        const first = evaluateCommand(COMMAND, DEFAULT_HOOKS_CONFIG);
-        const repeat = evaluateCommand(COMMAND, DEFAULT_HOOKS_CONFIG, { explainedEarlier: () => true });
+        const first = evaluateCommand(COMMAND, MISREADS_BLOCK);
+        const repeat = evaluateCommand(COMMAND, MISREADS_BLOCK, { explainedEarlier: () => true });
 
         expect(first.explainedRules).toEqual(["stderr-discarded-then-counted"]);
         expect(first.message).toContain("wrong:");
@@ -257,7 +507,7 @@ describe("the guard explains a rule once per loop", () => {
     it("the user's text carries only the corrected part of a long command, never the whole command again", () => {
         const body = Array.from({ length: 240 }, (_, index) => `HEREDOC-LINE-${index}`).join("\n");
         const long = `cat > /tmp/out.txt <<'EOF'\n${body}\nEOF\nmake build 2>&1 | tail -20; echo "exit=\${PIPESTATUS[0]}"`;
-        const verdict = evaluateCommand(long, DEFAULT_HOOKS_CONFIG);
+        const verdict = evaluateCommand(long, MISREADS_BLOCK);
 
         expect(verdict.tags).toContain("pipestatus-under-zsh");
         expect(verdict.userMessage).toContain("corrected part (the rest stays as you wrote it):");
@@ -284,7 +534,7 @@ describe("the guard explains a rule once per loop", () => {
 
     async function explainOncePerLoop(sessionId: string, transcript: string): Promise<void> {
         {
-            const first = evaluateGuard(payload(sessionId, transcript), DEFAULT_HOOKS_CONFIG);
+            const first = evaluateGuard(payload(sessionId, transcript), MISREADS_BLOCK);
             expect(first?.message).toContain("wrong:");
 
             await recordGuardShown(sessionId, {
@@ -295,10 +545,10 @@ describe("the guard explains a rule once per loop", () => {
                 at: EXPLAINED_AT,
             });
 
-            expect(evaluateGuard(payload(sessionId, transcript), DEFAULT_HOOKS_CONFIG)?.message).toContain(
+            expect(evaluateGuard(payload(sessionId, transcript), MISREADS_BLOCK)?.message).toContain(
                 "(explained earlier in this session)"
             );
-            expect(evaluateGuard(payload(sessionId, transcript, "agent-7"), DEFAULT_HOOKS_CONFIG)?.message).toContain(
+            expect(evaluateGuard(payload(sessionId, transcript, "agent-7"), MISREADS_BLOCK)?.message).toContain(
                 "wrong:"
             );
 
@@ -308,7 +558,7 @@ describe("the guard explains a rule once per loop", () => {
                 { flag: "a" }
             );
 
-            const after = evaluateGuard(payload(sessionId, transcript), DEFAULT_HOOKS_CONFIG);
+            const after = evaluateGuard(payload(sessionId, transcript), MISREADS_BLOCK);
             expect(after?.message).toContain("wrong:");
             expect(after?.explainedRules).toEqual(["stderr-discarded-then-counted"]);
         }
@@ -337,7 +587,7 @@ describe("the guard explains a rule once per loop", () => {
                 });
 
                 scans.mockClear();
-                const familiar = evaluateGuard(both, DEFAULT_HOOKS_CONFIG);
+                const familiar = evaluateGuard(both, MISREADS_BLOCK);
                 expect(familiar?.explainedRules).toEqual([]);
                 expect(scans).toHaveBeenCalledTimes(1);
 
@@ -347,7 +597,7 @@ describe("the guard explains a rule once per loop", () => {
                     { flag: "a" }
                 );
                 scans.mockClear();
-                const after = evaluateGuard(both, DEFAULT_HOOKS_CONFIG);
+                const after = evaluateGuard(both, MISREADS_BLOCK);
                 expect(after?.explainedRules).toEqual(["stderr-discarded-then-counted", "exit-code-after-pipeline"]);
                 expect(scans.mock.calls.length).toBeLessThanOrEqual(2);
             });
@@ -358,8 +608,8 @@ describe("the guard explains a rule once per loop", () => {
     });
 
     it("leaves out a warn the loop saw within quietMinutes, but never a block", () => {
-        const quiet = evaluateCommand(LONG_WARN, DEFAULT_HOOKS_CONFIG, { seenRecently: () => true });
-        const block = evaluateCommand(COMMAND, DEFAULT_HOOKS_CONFIG, { seenRecently: () => true });
+        const quiet = evaluateCommand(LONG_WARN, MISREADS_BLOCK, { seenRecently: () => true });
+        const block = evaluateCommand(COMMAND, MISREADS_BLOCK, { seenRecently: () => true });
 
         expect(quiet.outcome).toBe("allow");
         expect(quiet.quieted).toEqual(["exit-code-after-pipeline"]);
@@ -378,18 +628,18 @@ describe("the guard explains a rule once per loop", () => {
 
         try {
             await env.testing.withOverrides({ GENESIS_TOOLS_HOME: dir }, async () => {
-                const first = evaluateGuard(warnPayload(), DEFAULT_HOOKS_CONFIG);
+                const first = evaluateGuard(warnPayload(), MISREADS_BLOCK);
                 expect(first?.outcome).toBe("warn");
 
                 const shown = { contextRules: [], loop: MAIN_LOOP, explainedRules: first?.explainedRules ?? [] };
                 await recordGuardShown(sessionId, { ...shown, seenRules: first?.seenRules ?? [], at: Date.now() });
 
-                const repeat = evaluateGuard(warnPayload(), DEFAULT_HOOKS_CONFIG);
+                const repeat = evaluateGuard(warnPayload(), MISREADS_BLOCK);
                 expect(repeat?.outcome).toBe("allow");
                 expect(repeat?.quieted).toEqual(["exit-code-after-pipeline"]);
-                expect(evaluateGuard(warnPayload("agent-7"), DEFAULT_HOOKS_CONFIG)?.outcome).toBe("warn");
+                expect(evaluateGuard(warnPayload("agent-7"), MISREADS_BLOCK)?.outcome).toBe("warn");
 
-                const off = { ...DEFAULT_HOOKS_CONFIG, guard: { ...DEFAULT_HOOKS_CONFIG.guard, quietMinutes: 0 } };
+                const off = { ...MISREADS_BLOCK, guard: { ...MISREADS_BLOCK.guard, quietMinutes: 0 } };
                 expect(evaluateGuard(warnPayload(), off)?.outcome).toBe("warn");
 
                 await recordGuardShown(sessionId, { ...shown, seenRules: [], at: Date.now() });
@@ -399,7 +649,7 @@ describe("the guard explains a rule once per loop", () => {
                     seenRules: ["exit-code-after-pipeline"],
                     at: Date.now() - 11 * 60_000,
                 });
-                expect(evaluateGuard(warnPayload(), DEFAULT_HOOKS_CONFIG)?.outcome).toBe("warn");
+                expect(evaluateGuard(warnPayload(), MISREADS_BLOCK)?.outcome).toBe("warn");
             });
         } finally {
             rmSync(dir, { recursive: true, force: true });
@@ -414,10 +664,10 @@ describe("the guard explains a rule once per loop", () => {
             },
             flush: () => {},
         };
-        const live = { ...DEFAULT_HOOKS_CONFIG, shadow: false };
+        const live = { ...MISREADS_BLOCK, shadow: false };
         const base = payload("sess-metrics", "/nonexistent.jsonl");
-        const block = evaluateCommand(COMMAND, DEFAULT_HOOKS_CONFIG);
-        const quiet = evaluateCommand(LONG_WARN, DEFAULT_HOOKS_CONFIG, { seenRecently: () => true });
+        const block = evaluateCommand(COMMAND, MISREADS_BLOCK);
+        const quiet = evaluateCommand(LONG_WARN, MISREADS_BLOCK, { seenRecently: () => true });
 
         recordGuardVerdict({ payload: base, verdict: block, config: live, recorder });
         recordGuardVerdict({
@@ -457,7 +707,7 @@ describe("the guard explains a rule once per loop", () => {
             },
             flush: () => {},
         };
-        const block = evaluateCommand(COMMAND, DEFAULT_HOOKS_CONFIG);
+        const block = evaluateCommand(COMMAND, MISREADS_BLOCK);
         const first = block.violations[0];
 
         if (!first) {
@@ -478,7 +728,7 @@ describe("the guard explains a rule once per loop", () => {
             recordGuardVerdict({
                 payload: payload("sess-split", "/nonexistent.jsonl"),
                 verdict: { ...three, message: "x".repeat(length) },
-                config: { ...DEFAULT_HOOKS_CONFIG, shadow: false },
+                config: { ...MISREADS_BLOCK, shadow: false },
                 recorder,
             });
 

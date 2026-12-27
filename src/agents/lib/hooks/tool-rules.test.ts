@@ -172,6 +172,32 @@ describe("rm-use-tools-rm", () => {
     );
 });
 
+describe("rm-use-tools-rm: shapes that delete nothing", () => {
+    it.each([
+        "rm() { :; }; bash /tmp/cc/shop/fetch.sh",
+        "cd /w; rm() { :; }\nrm old.txt",
+        "function rm { :; }; rm old.txt",
+        "rm -rf /dev/null/x 2>/dev/null; mkdir -p out",
+        "for f in a b; do rm -f /dev/null; done",
+    ])("leaves %j alone", (command) => {
+        expect(ids(command)).not.toContain("rm-use-tools-rm");
+    });
+
+    it.each([
+        "rm old.txt; rm() { :; }",
+        "rm() { :; }; /bin/rm old.txt",
+        "rm() { :; }; command rm old.txt",
+        'rm() { command rm "$@"; }; rm old.txt',
+        "rm() { :; }; ls | xargs rm",
+        "rm -rf /dev/null/x old.txt",
+        "rm -rf /dev/nullable",
+        "sudo rm -f /dev/null",
+        "rm -rf",
+    ])("still blocks %j", (command) => {
+        expect(ids(command)).toContain("rm-use-tools-rm");
+    });
+});
+
 describe("rm-user-verbs and quoted text", () => {
     it("blocks profile set and remove", () => {
         expect(ids("tools rm profile set ci --agent codex")).toContain("rm-user-verbs");
@@ -198,13 +224,12 @@ describe("tmp-loose-scratch", () => {
         "bun test | tee $TMPDIR/test.log",
         "mkdir -p /tmp/probe",
         "mkdir -p /tmp/cc/shop/aaaaaaaa/run1",
-        "echo x > /tmp/cc/shop/notes.txt",
     ];
 
-    it.each(caught)("warns on %j", (command) => {
+    it.each(caught)("notes %j for the agent alone", (command) => {
         const v = only(command, "tmp-loose-scratch");
 
-        expect(v?.severity).toBe("warn");
+        expect(v?.severity).toBe("context");
         expect(command.slice(v?.index ?? 0)).toStartWith(v?.matched ?? "missing");
     });
 
@@ -215,6 +240,9 @@ describe("tmp-loose-scratch", () => {
         "echo hi > ./out.txt",
         "mkdir -p /tmp/cc",
         "mkdir -p /tmp/cc/shop",
+        // Folders and files that several agents share on purpose.
+        "echo x > /tmp/cc/shop/notes.txt",
+        "mkdir -p /tmp/cc/shop/release-train/logs",
         'git commit -m "echo hi > /tmp/out.txt"',
         "cat /tmp/out.txt",
     ];
