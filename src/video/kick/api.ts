@@ -14,15 +14,16 @@ export const API_ROOT = "https://kick.com/api/v2";
  * after about 2026-12-16 (their list answered empty pages, their detail 404), its VOD detail knew no VOD at all, and its VOD list named dead ids
  * for the older VODs and left out up to half of them. A VOD's one id is its uuid here; v2's stream number is gone.
  */
-const WEB_ROOT = "https://web.kick.com/api/v1";
+export const WEB_ROOT = "https://web.kick.com/api/v1";
 /** The clip pages of a channel that may be empty in a row before the listing gives up. */
 const MAX_EMPTY_PAGES = 50;
 const REQUEST_TIMEOUT_MS = 20_000;
 /**
  * Kick answers HTTP 429 after a few hundred quick requests (measured 2026-11-20: a backfill of 389 clips at 4 at once
- * lost 292 of them). A 429 waits for `Retry-After`, else 2, 4, 8, 16, 30 s, and tries again.
+ * lost 292 of them). A 429 waits for `Retry-After`, else 2, 4, 8, 16, 30 s, and tries again. The firewall can refuse an
+ * address for longer than 31 s (measured 2026-12-27), so the retries together wait about 90 s.
  */
-const RATE_LIMIT_RETRIES = 6;
+const RATE_LIMIT_RETRIES = 8;
 /** The longest wait of the doubling fallback when Kick names no `Retry-After`. */
 const RATE_LIMIT_MAX_WAIT_MS = 30_000;
 /** A `Retry-After` longer than this is not waited out: the request fails and says when to try again. */
@@ -313,7 +314,10 @@ async function request(
         }
 
         // Kick's firewall says `Retry-After: 0` and refuses a retry at once (measured 2026-12-27), so each wait grows.
-        const wait = Math.max(retryAfterMs(response.headers.get("retry-after"), attempt), 500 * 2 ** attempt);
+        const wait = Math.max(
+            retryAfterMs(response.headers.get("retry-after"), attempt),
+            Math.min(RATE_LIMIT_MAX_WAIT_MS, 500 * 2 ** attempt)
+        );
 
         if (wait > RETRY_AFTER_MAX_MS) {
             logger.warn(
@@ -328,6 +332,24 @@ async function request(
 
         logger.debug({ url: redactUrlQueries(url), attempt, wait }, "Kick rate limit; waiting");
         quietUntil = Math.max(quietUntil, Date.now() + wait);
+    }
+}
+
+/**
+ * Kick's firewall lets an address send about 60 requests at once and then one a second, on both of its hosts together
+ * (measured 2026-12-27: at 2, 3 and 4 a second, 1.0 to 1.1 a second got through). A long run keeps to that second.
+ */
+const PACE_MS = 1000;
+let nextPacedAt = 0;
+
+/** Waits for the next free place in a long run of requests, shared by all its workers. */
+export async function pacedKickRequest(signal?: AbortSignal): Promise<void> {
+    const now = Date.now();
+    const at = Math.max(now, nextPacedAt);
+    nextPacedAt = at + PACE_MS;
+
+    if (at > now) {
+        await abortableSleep(at - now, signal);
     }
 }
 
@@ -406,7 +428,7 @@ function toVod(raw: z.infer<typeof vodSchema>): KickVodInfo {
 }
 
 /** The web API takes a channel by its number only. */
-async function kickChannelId(channel: string, signal?: AbortSignal): Promise<number> {
+export async function kickChannelId(channel: string, signal?: AbortSignal): Promise<number> {
     const { id } = await getKickJson({
         url: `${API_ROOT}/channels/${encodeURIComponent(channel)}`,
         schema: channelIdSchema,

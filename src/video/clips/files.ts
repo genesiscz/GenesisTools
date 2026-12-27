@@ -8,6 +8,8 @@ import type { ClipProviderId } from "./types";
  * then cannot point ffmpeg at a local file, a pipe or another protocol.
  */
 const FFMPEG_INPUT_PROTOCOLS = "https,tls,tcp,crypto";
+/** For a playlist this tool wrote itself, which names only files beside it. */
+const FFMPEG_LOCAL_PROTOCOLS = "file,crypto";
 
 /** One part of a file name from a site's answer (a channel, an id, a date): any other character becomes `-`. */
 export function fileNamePart(value: string): string {
@@ -103,9 +105,12 @@ export function copyToMp4Command({
     input,
     output,
     cut,
+    local = false,
 }: {
     input: string;
     output: string;
+    /** `input` is a playlist of this tool on this disk; ffmpeg then opens files and nothing on the network. */
+    local?: boolean;
     cut?: { fromSec: number; lengthSec: number };
 }): string[] {
     return [
@@ -115,7 +120,7 @@ export function copyToMp4Command({
         "error",
         "-y",
         "-protocol_whitelist",
-        FFMPEG_INPUT_PROTOCOLS,
+        local ? FFMPEG_LOCAL_PROTOCOLS : FFMPEG_INPUT_PROTOCOLS,
         ...(cut ? ["-ss", String(cut.fromSec)] : []),
         "-i",
         input,

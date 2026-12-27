@@ -1,4 +1,5 @@
 import type { ChannelProfile } from "../channel/types";
+import type { FetchText } from "./hls";
 
 /**
  * The sites `tools video` reads clips and VODs from. Adding one is a folder, its id here and its entry in
@@ -121,6 +122,34 @@ export interface ListClipsOptions {
     signal?: AbortSignal;
 }
 
+export interface ChatEmote {
+    id: string;
+    /** As it stands in the message's `text`. */
+    name: string;
+}
+
+export interface ChatMessage {
+    id: string;
+    /** Seconds into the VOD. Kick and Twitch both count whole seconds, so a message is up to a second off. */
+    offsetSec: number;
+    sentAt: string;
+    /** The site's word: `message`, `reply`, `paid`. */
+    type: string;
+    /** Null when the account is gone. */
+    user: { id: string; name: string } | null;
+    /** The text with each emote as its name. */
+    text: string;
+    emotes: ChatEmote[];
+}
+
+/** The chat replay of one VOD. */
+export interface ChatReader {
+    /** How much is read, and saved, in one go: a stopped run loses at most this much of each worker's chat. */
+    stretchSec: number;
+    /** The messages of `fromSec` (included) to `toSec` (not included), in order. Ranges can be read side by side. */
+    read(range: { fromSec: number; toSec: number; signal?: AbortSignal }): Promise<ChatMessage[]>;
+}
+
 /** Everything `tools video <provider>` needs from a site. Each member is one folder under `src/video/`. */
 export interface ClipProvider {
     id: ClipProviderId;
@@ -155,6 +184,10 @@ export interface ClipProvider {
     vodOfClip(clip: Clip, signal?: AbortSignal): Promise<Vod>;
     /** The VOD's variant for a cut (`quality`: a name such as `720p`, else the best); throws with the reason when the site serves none (subscriber-only, gone). */
     vodPlayback(options: { vod: Vod; quality?: string; signal?: AbortSignal }): Promise<VodPlayback>;
+    /** A playlist from the site's CDN, checked to name only that CDN. */
+    fetchPlaylist: FetchText;
+    /** The chat replay of a finished stream; throws with the reason when the site keeps none. */
+    openChat(vod: Vod, signal?: AbortSignal): Promise<ChatReader>;
     /**
      * Each clip's place in its VOD, and the VODs it read for that. A failed request leaves a clip unplaced. `vod`: the
      * VOD and variant already read (a cut), used instead of reading the channel's VODs again.

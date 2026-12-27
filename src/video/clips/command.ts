@@ -1,5 +1,5 @@
 import { mkdirSync, readdirSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
 import { parseNonNegativeInt } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
@@ -8,6 +8,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseSince } from "@genesiscz/utils/date";
 import {
     formatBytes,
+    formatCount,
     formatDuration,
     formatRelativeTime,
     formatTimecode,
@@ -20,6 +21,7 @@ import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { createBoxTable, formatDotStatus, truncateDisplay } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import { registerChannelCommand } from "../channel/command";
+import { chatFileName, downloadChat } from "./chat";
 import { type ClipDownloadRow, downloadClips } from "./download";
 import { regularFileBytes } from "./files";
 import {
@@ -34,6 +36,7 @@ import {
     updateManifestFile,
     visitOverlaps,
 } from "./manifest";
+import { progressReporter } from "./progress";
 import { CLIP_PROVIDERS } from "./providers";
 import { CLIP_PROVIDER_IDS, CLIP_RANGES, type Clip, type ClipProvider, type ClipRange, type Vod } from "./types";
 import { downloadVodPart } from "./vod";
@@ -60,7 +63,19 @@ interface VodFlags {
     to?: string;
     quality?: string;
     outDir: string;
+    jobs: string;
     force?: boolean;
+    progress?: boolean;
+    json?: boolean;
+}
+
+interface ChatFlags {
+    from?: string;
+    to?: string;
+    out?: string;
+    jobs: string;
+    force?: boolean;
+    progress?: boolean;
     json?: boolean;
 }
 
@@ -665,6 +680,7 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
     }
 
     const outDir = resolve(flags.outDir);
+    const jobs = Math.max(1, parseNonNegativeInt(flags.jobs, "--jobs"));
 
     await withInterrupt(
         async (signal) => {
@@ -711,10 +727,11 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
 
             mkdirSync(outDir, { recursive: true });
             readManifest(outDir);
-            const spinner = flags.json ? null : out.spinner();
-            spinner?.start(
-                `Cutting ${formatTimecode(fromSec)}-${formatTimecode(toSec)} of ${escapeTerminalControls(vod.title)} (${playback.variantName})`
-            );
+            const reporter = progressReporter({
+                title: `Cutting ${formatTimecode(fromSec)}-${formatTimecode(toSec)} of ${escapeTerminalControls(vod.title)} (${playback.variantName})`,
+                json: Boolean(flags.json),
+                progress: Boolean(flags.progress),
+            });
             const result = await downloadVodPart({
                 vod,
                 playback,
@@ -722,7 +739,10 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
                 toSec,
                 outDir,
                 force: Boolean(flags.force),
+                fetchPlaylist: provider.fetchPlaylist,
+                jobs,
                 signal,
+                onProgress: reporter.report,
             });
             const file = basename(result.output);
             const part = {
@@ -748,12 +768,80 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
             });
 
             if (flags.json) {
-                out.result({ ...part, status: result.status, output: result.output });
+                out.result({ ...part, status: result.status, output: result.output, holes: result.holes });
                 return;
             }
 
-            spinner?.stop(result.status === "saved" ? "Cut saved" : "Cut already there");
+            reporter.stop(result.status === "saved" ? "Cut saved" : "Cut already there");
             out.log.info(`${result.output} (${formatBytes(result.bytes)})`);
+
+            for (const hole of result.holes) {
+                const span = `${formatTimecode(hole.fromSec)}-${formatTimecode(hole.toSec)}`;
+                out.log.warn(
+                    hole.kind === "lost"
+                        ? `${span} is missing: ${provider.label} no longer has these parts`
+                        : `${span} has no sound: ${provider.label} muted it`
+                );
+            }
+        },
+        { handleTermination: true }
+    );
+}
+
+async function runDownloadChat(provider: ClipProvider, input: string, flags: ChatFlags): Promise<void> {
+    const jobs = Math.max(1, parseNonNegativeInt(flags.jobs, "--jobs"));
+    const fromSec = flags.from === undefined ? 0 : parseOffsetFlag("--from", flags.from);
+    const toFlag = flags.to === undefined ? null : parseOffsetFlag("--to", flags.to);
+
+    await withInterrupt(
+        async (signal) => {
+            const vod = await vodFromInput(provider, input, signal);
+
+            if (vod.live) {
+                throw new Error(`VOD ${vod.id} is still live; its chat can be saved once the stream has ended`);
+            }
+
+            const toSec = Math.min(toFlag ?? vod.durationSec, vod.durationSec);
+
+            if (toSec <= fromSec) {
+                throw new Error(
+                    `The range ${formatTimecode(fromSec)}-${formatTimecode(toSec)} is empty or past the VOD's end (${formatTimecode(vod.durationSec)})`
+                );
+            }
+
+            const output = resolve(flags.out ?? chatFileName({ vod, fromSec, toSec }));
+            mkdirSync(dirname(output), { recursive: true });
+            const reporter = progressReporter({
+                title: `Chat ${formatTimecode(fromSec)}-${formatTimecode(toSec)} of ${escapeTerminalControls(vod.title)}`,
+                json: Boolean(flags.json),
+                progress: Boolean(flags.progress),
+            });
+            const result = await downloadChat({
+                vod,
+                reader: await provider.openChat(vod, signal),
+                fromSec,
+                toSec,
+                output,
+                force: Boolean(flags.force),
+                jobs,
+                signal,
+                onProgress: reporter.report,
+            });
+
+            if (flags.json) {
+                out.result({
+                    provider: provider.id,
+                    vodId: vod.id,
+                    vodPageUrl: vod.pageUrl,
+                    fromSec,
+                    toSec,
+                    ...result,
+                });
+                return;
+            }
+
+            reporter.stop(result.status === "saved" ? "Chat saved" : "Chat already there");
+            out.log.info(`${result.output} (${formatCount(result.messages, "message")}, ${formatBytes(result.bytes)})`);
         },
         { handleTermination: true }
     );
@@ -813,7 +901,7 @@ function filterOptions(provider: ClipProvider, subcommand: Command): Command {
         .option("--json", "Print the result as JSON");
 }
 
-/** `tools video <provider> list-clips|download|vods|download-vod|manifest`, the same five for every provider. */
+/** `tools video <provider> list-clips|download|channel|vods|download-vod|download-chat|manifest`, the same for every provider. */
 export function registerClipCommands(program: Command, provider: ClipProvider): void {
     const root = program.command(provider.id).description(`List and download ${provider.label} clips and VODs`);
 
@@ -871,7 +959,7 @@ export function registerClipCommands(program: Command, provider: ClipProvider): 
 
     root.command("download-vod [vod]")
         .description(
-            `Cut a VOD, or a part of it, into an MP4 (ffmpeg -c copy). [vod] is a VOD URL or id; with --clip it may be left out, and the cut is the clip's moment in its VOD plus --pad on each side. The cut is recorded in the folder's ${CLIPS_MANIFEST_FILE}.`
+            `Cut a VOD, or a part of it, into an MP4 (ffmpeg -c copy). [vod] is a VOD URL or id; with --clip it may be left out, and the cut is the clip's moment in its VOD plus --pad on each side. A cut of 10 minutes or more is saved in parts first: run the same command again to go on with a stopped one. The cut is recorded in the folder's ${CLIPS_MANIFEST_FILE}.`
         )
         .option("--clip <clip>", "Cut the VOD around this clip (a clip URL or id)")
         .option("--pad <duration>", "With --clip: extra time before and after the clip", "30s")
@@ -879,10 +967,27 @@ export function registerClipCommands(program: Command, provider: ClipProvider): 
         .option("--to <time>", "End, into the VOD (default: the VOD's end)")
         .option("--quality <name>", "best (default), worst, a height such as 720p, or a variant name such as 720p60")
         .option("--out-dir <dir>", "Folder for the MP4", ".")
+        .option("--jobs <n>", "Parts of a long cut fetched at once", "6")
         .option("--force", "Cut again even when the file exists")
+        .option("--progress", "With --json: one JSON line per progress step on stderr")
         .option("--json", "Print the result as JSON")
         .action(async (vod: string | undefined, flags: VodFlags) => {
             await runDownloadVod(provider, vod, flags);
+        });
+
+    root.command("download-chat <vod>")
+        .description(
+            "Save the chat replay of a finished stream, or a part of it, as JSON lines: one message per line with its second in the VOD, the user, the text and the emotes. Run the same command again to go on with a stopped one."
+        )
+        .option("--from <time>", "Start, into the VOD: 1:02:03, 62:03, seconds or 90m")
+        .option("--to <time>", "End, into the VOD (default: the VOD's end)")
+        .option("--out <file>", "The file to write (default: named after the VOD, in this folder)")
+        .option("--jobs <n>", "Stretches of the chat read at once", "4")
+        .option("--force", "Save it again even when the file exists")
+        .option("--progress", "With --json: one JSON line per progress step on stderr")
+        .option("--json", "Print where it was saved, and how many messages, as JSON")
+        .action(async (vod: string, flags: ChatFlags) => {
+            await runDownloadChat(provider, vod, flags);
         });
 
     root.command("manifest <dir>")

@@ -36,6 +36,8 @@ export interface HlsSegment {
     durationSec: number;
     /** `EXT-X-PROGRAM-DATE-TIME` right before the segment: the wall-clock time of its first frame, as written. */
     programDateTime?: string;
+    /** `EXT-X-DISCONTINUITY` right before the segment: its timestamps do not follow on from the one before. */
+    discontinuity?: true;
 }
 
 export interface HlsMediaPlaylist {
@@ -151,9 +153,12 @@ function parseMedia(lines: string[], baseUrl: string): HlsMediaPlaylist {
     };
     let duration: number | null = null;
     let programDateTime: string | null = null;
+    let discontinuity = false;
 
     for (const line of lines) {
-        if (line.startsWith("#EXT-X-TARGETDURATION:")) {
+        if (line === "#EXT-X-DISCONTINUITY") {
+            discontinuity = true;
+        } else if (line.startsWith("#EXT-X-TARGETDURATION:")) {
             playlist.targetDurationSec = Number(tagValue(line)) || 0;
         } else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
             playlist.mediaSequence = Number(tagValue(line)) || 0;
@@ -189,7 +194,9 @@ function parseMedia(lines: string[], baseUrl: string): HlsMediaPlaylist {
                 uri: new URL(line, baseUrl).href,
                 durationSec: duration,
                 ...(programDateTime ? { programDateTime } : {}),
+                ...(discontinuity ? { discontinuity } : {}),
             });
+            discontinuity = false;
             duration = null;
             programDateTime = null;
         }
