@@ -234,7 +234,7 @@ export interface InboxReply {
 export interface InboxSession {
     /**
      * The group's own id, unique in one inbox: a session's id, `form:<project path>` for forms no session posted, and
-     * one id per external sender. Messages no session sent share the session id `EXTERNAL_SESSION_ID`, and their shown
+     * one id per external sender. Entries no session sent share the session id `EXTERNAL_SESSION_ID`, and their shown
      * origin (`project · sender`) can be the same text for two senders, so a list keys its rows by this, never by those.
      */
     groupId: string;
@@ -761,9 +761,9 @@ export function buildInbox({
     }
     for (const entry of unread) {
         const kind = entry.itemTag === "message" ? "message" : "answer";
-        // Messages no session sent share one session id; each sender keeps its own group, named by its origin, so
-        // one sender's metadata never heads another's messages (the widget splits them the same way).
-        const external = kind === "message" && entry.sessionId === EXTERNAL_SESSION_ID;
+        // Entries no session sent share one session id; each sender keeps its own group, named by its origin, so
+        // one sender's metadata never heads another's entries (the widget splits them the same way).
+        const external = entry.sessionId === EXTERNAL_SESSION_ID;
         const origin = external ? externalMessageOrigin(entry.project, entry.sender) : null;
         // The key holds the project and the sender apart (a JSON pair), since their joined origin text can collide.
         const key = external

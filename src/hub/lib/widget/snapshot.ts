@@ -342,7 +342,7 @@ export interface WidgetInboxItem {
     /** The overview carries a bounded body. Expanding a longer message reads the stored receipt by sourceId. */
     message?: { text: string; more?: true; origin?: string };
     /** The bounded question and answer. The detail reads the full receipt when either was cut. */
-    reply?: ReturnType<typeof inboxReply>;
+    reply?: ReturnType<typeof inboxReply> & { origin?: string };
     /** A decision: its options, so the inbox of every session can stage a pick without opening the session. */
     options?: string[];
     recommended?: string;
@@ -759,6 +759,9 @@ export function widgetMessageBody(body: string, title: string): string {
 /** An answer or message of the Q→A log as an inbox item: its title, and its message text or its reply preview. */
 function answerInboxItem(row: RecentlyReadEntry, key: string): WidgetInboxItem {
     const title = widgetTitle(row.itemTitle);
+    // A script or a daemon has no session: its sender heads the entry, and no surface offers to open one.
+    const origin =
+        row.sessionId === EXTERNAL_SESSION_ID ? { origin: externalMessageOrigin(row.project, row.sender) } : {};
     const message =
         row.itemTag === "message"
             ? {
@@ -767,9 +770,7 @@ function answerInboxItem(row: RecentlyReadEntry, key: string): WidgetInboxItem {
                       row.itemTitle ?? ""
                   ),
                   ...((row.messageText?.length ?? 0) > MESSAGE_PREVIEW_CHARS ? { more: true as const } : {}),
-                  ...(row.sessionId === EXTERNAL_SESSION_ID
-                      ? { origin: externalMessageOrigin(row.project, row.sender) }
-                      : {}),
+                  ...origin,
               }
             : undefined;
     return {
@@ -781,7 +782,7 @@ function answerInboxItem(row: RecentlyReadEntry, key: string): WidgetInboxItem {
         needsAnswer: false,
         ...(title ? { title } : {}),
         ...(message ? { tag: "message" as const, message } : {}),
-        ...(!message && row.reply ? { reply: row.reply } : {}),
+        ...(!message && row.reply ? { reply: { ...row.reply, ...origin } } : {}),
     };
 }
 
@@ -1837,7 +1838,7 @@ export async function widgetSnapshot({
         cards.push({
             id: `answer:${row.id}`,
             kind: "answer",
-            ...(row.tag === "message" && row.sessionId === EXTERNAL_SESSION_ID
+            ...(row.sessionId === EXTERNAL_SESSION_ID
                 ? { messageOrigin: externalMessageOrigin(row.project, row.agentLabel?.trim() || row.source) }
                 : {}),
             ...(!inboxKind(kinds, row.tag === "message" ? "message" : "answer").show

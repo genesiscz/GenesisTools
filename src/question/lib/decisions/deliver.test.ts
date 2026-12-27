@@ -21,6 +21,7 @@ import {
     type DeliverDeps,
     DeliveryUnknownError,
     deliverToSession as deliverLive,
+    locateDelivery,
     resolveDeliveryTarget as resolveLive,
 } from "./deliver";
 import { livePaneTargets, noNativeReceivers, noPaneTargets } from "./deliver.fixtures";
@@ -766,6 +767,18 @@ describe("delivery routes", () => {
             error: "The native Claude receiver changed before delivery; no message was written.",
         });
         expect(reads).toBe(2);
+    });
+
+    test("an answer to a post without a session is never looked up or typed anywhere", async () => {
+        const lookups: string[] = [];
+        const findTargets = async (session: string) => {
+            lookups.push(session);
+            throw new Error("no pane may be searched for a post without a session");
+        };
+        const result = await deliverToSession({ session: "unknown", text: "a" }, { findTargets });
+        expect(result).toMatchObject({ delivered: false, error: expect.stringContaining("No session asked this") });
+        expect(await locateDelivery({ session: "unknown" }, { findTargets })).toMatchObject({ kind: "none" });
+        expect(lookups).toEqual([]);
     });
 
     test("native Claude routing rejects another home or duplicate receivers before any transport", async () => {
