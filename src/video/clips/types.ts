@@ -28,11 +28,14 @@ export interface Clip {
     category: string | null;
     mature: boolean;
     /**
-     * The provider's key that groups a clip with its VOD, not always a native stream id: Kick's stream id, Twitch's VOD
-     * id (null when Twitch names no VOD). The VOD of that group carries the same `streamId`.
+     * The key that groups a clip with its VOD: the VOD's id on Kick and on Twitch. The VOD carries the same
+     * `streamId`. Null when the site names no VOD; Kick gives the old stream number for a clip whose VOD is gone.
      */
     streamId: string | null;
-    /** The clip's start in its VOD as the site says it (Twitch; Kick rounds down to a whole second); null when unsaid. */
+    /**
+     * The clip's start in its VOD as the site says it; null when unsaid. Kick rounds down to a whole second, and says it
+     * for one clip (`fetchClip`), never in a list.
+     */
     vodOffsetSec: number | null;
 }
 
