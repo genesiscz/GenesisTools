@@ -8,6 +8,7 @@ import type { LoadedWhisper } from "../../../LanguageDetector";
 import { suppressConsoleWarnings } from "../../../suppress-warnings";
 import type { HfDownloadProgress, OnProgress } from "../../../types";
 import { resolveDevice, resolveSpeechDevice } from "../../device";
+import { loadLimit, restBetweenPieces } from "../../load-limit";
 import { getWhisperDtype, isFp16Incompatible, markFp16Incompatible } from "./dtype";
 
 export { getWhisperDtype, isFp16Incompatible, markFp16Incompatible } from "./dtype";
@@ -216,6 +217,7 @@ export class TransformersJsRuntime {
             dtype: task === SPEECH_TASK ? getWhisperDtype(model) : ("q4" as const),
             session_options: {
                 extra: SLEEPING_THREADS,
+                ...(loadLimit().threads ? { intraOpNumThreads: loadLimit().threads } : {}),
                 ...(isFp16Incompatible(model) ? { graphOptimizationLevel: "extended" } : {}),
                 ...extraSessionOpts,
             },
@@ -237,19 +239,25 @@ export class TransformersJsRuntime {
                 : undefined,
         });
 
+        const start = async (opts?: Record<string, unknown>): Promise<PipelineInstance> => {
+            const pipe = await this.loader(task, model, pipelineOpts(opts));
+            restBetweenPieces(pipe.model);
+            return pipe;
+        };
+
         const load = async (opts?: Record<string, unknown>): Promise<PipelineInstance> => {
             if (device !== "webgpu") {
-                return this.loader(task, model, pipelineOpts(opts));
+                return start(opts);
             }
 
             const onCpu = (error: unknown) => {
                 logger.warn({ error, model }, "[transformers-js] the GPU could not run the model; the CPU does");
                 device = "cpu";
-                return this.loader(task, model, pipelineOpts(opts));
+                return start(opts);
             };
 
             try {
-                return withCpuBehind(await this.loader(task, model, pipelineOpts(opts)), onCpu);
+                return withCpuBehind(await start(opts), onCpu);
             } catch (error) {
                 // These two are the same on every device, and are handled below.
                 if (/Unauthorized|Access denied|401|InsertedPrecisionFreeCast/.test(messageOf(error))) {
