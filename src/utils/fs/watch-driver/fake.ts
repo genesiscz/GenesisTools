@@ -16,6 +16,8 @@ export type FakeWatchDriver = WatchDriver & {
     hold(root: string): () => void;
     /** Every `release` call, in order. */
     readonly releaseCalls: Array<{ idleMs: number; dryRun: boolean }>;
+    /** Every `close` of an open root, in order. */
+    readonly closeCalls: Array<{ root: string; end: boolean }>;
 };
 
 /**
@@ -25,6 +27,7 @@ export type FakeWatchDriver = WatchDriver & {
 export function fakeDriver(): FakeWatchDriver {
     const roots = new Map<string, FakeRoot>();
     const releaseCalls: Array<{ idleMs: number; dryRun: boolean }> = [];
+    const closeCalls: Array<{ root: string; end: boolean }> = [];
 
     const stateOf = (root: string): FakeRoot => {
         let state = roots.get(root);
@@ -124,7 +127,11 @@ export function fakeDriver(): FakeWatchDriver {
                 const changes = state.events.filter((event) => event.seq > sinceSeq).map((event) => event.change);
                 return { kind: "changes", clock, changes, fenceMs };
             },
-            async close() {
+            async close(options) {
+                if (!closed) {
+                    closeCalls.push({ root, end: options?.end ?? false });
+                }
+
                 closed = true;
             },
         };
@@ -135,6 +142,7 @@ export function fakeDriver(): FakeWatchDriver {
         available: async () => ({ ok: true, version: "fake" }),
         open: async (spec) => ({ ok: true, watched: watchedRoot(spec.root) }),
         releaseCalls,
+        closeCalls,
         release: async (options) => {
             releaseCalls.push({ idleMs: options.idleMs, dryRun: options.dryRun ?? false });
             return { ok: true, released: [], kept: [], forgotten: [] };

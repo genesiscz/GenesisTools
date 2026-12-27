@@ -159,7 +159,7 @@ The two service methods behind them are `worktree.snapshot` (params `{ root, dri
 (`inventory`, `seed` or `reseed`), `changed` and `cost`, or `unavailable` with a reason: `no-driver`,
 `unsupported-root`, `opening`, `fence-timeout`, `not-a-worktree`, `over-capacity` or `git-failed`. A caller treats
 every `unavailable` as "read Git yourself now", never as an empty status. The service keeps at most 16 roots per
-driver (the least recently used one closes first), answers `fence-timeout` for 5 s after the driver gave up on a fence
+driver (the least recently used one closes first, and its Watchman watch ends with it), answers `fence-timeout` for 5 s after the driver gave up on a fence
 (a caller that left or a driver error starts no such pause), and still exits after ten idle minutes. `cost.cpuShared`
 says that other service work ran during the call, so the service's CPU in `cost.cpuMs` may hold some of it. The Parcel driver refuses a linked worktree (`unsupported-root`). Nothing is saved to
 disk: a new service seeds each root again with one full status.
