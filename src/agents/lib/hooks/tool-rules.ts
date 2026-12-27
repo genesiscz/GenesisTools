@@ -9,6 +9,7 @@ import {
     commandTokenIndex,
     commandWord,
     originalSlice,
+    RESERVED_PREFIX,
     type ShellScan,
     type Span,
     splitPipeline,
@@ -106,6 +107,18 @@ export const rmUserVerbs: ShellRule = {
     },
 };
 
+/** `rm() { … }` or `function rm`: a bare `rm` after it is that function, not the program. */
+const RM_FUNCTION = /(?:^|[\s;&|({])(?:function\s+rm\b|rm\s*\(\s*\))/;
+
+/** Every path is `/dev/null` or under it, where nothing can be: the call deletes nothing. */
+function onlyDevNull(words: readonly string[]): boolean {
+    const end = words.indexOf("--");
+    const paths = (end === -1 ? words.filter((word) => !word.startsWith("-")) : words.slice(end + 1)).filter(
+        (word, k, all) => !REDIRECT.test(word) && !/^(?:\d|&)?>>?\|?$/.test(all[k - 1] ?? "")
+    );
+    return paths.length > 0 && paths.every((path) => /^\/dev\/null(?:\/|$)/.test(path));
+}
+
 /** A bare `rm` (or `xargs rm`): no undo, and no check of what it deletes. */
 export const rmUseToolsRm: ShellRule = {
     id: "rm-use-tools-rm",
@@ -147,6 +160,19 @@ export const rmUseToolsRm: ShellRule = {
                     }
 
                     const start = tokens[rmAt].start;
+                    const token = tokens[rmAt].text;
+                    const bare = tokens.slice(0, rmAt).every((before) => RESERVED_PREFIX.has(before.text));
+                    const isFunction = RM_FUNCTION.test(scan.cleaned.slice(0, start + token.length + 8));
+
+                    // The definition itself (`rm()`), or a call of the function: a wrapper or a path runs the program.
+                    if (/^rm\(/.test(token) || (isFunction && bare && token === "rm")) {
+                        continue;
+                    }
+
+                    if (bare && onlyDevNull(wordsFrom(scan, start + token.length).words)) {
+                        continue;
+                    }
+
                     const matched = originalSlice(scan, start, element.start + element.text.length);
                     const corrected = matched.replace(
                         /^(?:\S*\/)?rm((?:\s+-\S+)*)(\s+--)?\s+/,
@@ -165,17 +191,18 @@ export const rmUseToolsRm: ShellRule = {
     },
 };
 
-/** A full session id as the harnesses write it: a UUID. */
-const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The agent scratch roots directly in /tmp: never loose themselves. */
 const SCRATCH_ROOT_NAMES = scratchRootNames();
 const TEMP_CHILD = /^(?:\/private)?\/tmp\/([^/]+)\/?$|^\$\{?TMPDIR\}?\/([^/]+)\/?$/;
+/** The first 8 characters of a session id, the short form agents write by mistake. */
+const SHORT_SESSION_ID = /^[0-9a-f]{8}$/i;
 const CC_SCRATCH = /^(?:\/private)?\/tmp\/cc\/[^/]+\/([^/]+)/;
 const REDIRECT = /^(?:\d|&)?>>?\|?/;
 
 /**
  * A path `tools rm` will not delete without asking: a file or folder directly in the temp root, or one under
- * `/tmp/cc/<project>/` whose session level is not a full session id.
+ * `/tmp/cc/<project>/` whose session level is a shortened session id. A folder with a name of its own there is shared
+ * by several agents on purpose, so it is not loose.
  */
 function isLooseScratch(path: string): boolean {
     const child = TEMP_CHILD.exec(path);
@@ -185,7 +212,7 @@ function isLooseScratch(path: string): boolean {
     }
 
     const level = CC_SCRATCH.exec(path)?.[1];
-    return level !== undefined && !SESSION_UUID.test(level);
+    return level !== undefined && SHORT_SESSION_ID.test(level);
 }
 
 function unquote(arg: string): string {
@@ -271,16 +298,16 @@ function writeTargets(scan: ShellScan, element: Span): Array<{ text: string; ind
     }));
 }
 
-/** A file or folder written directly in /tmp, or under /tmp/cc without a full session id: tools rm asks for it later. */
+/** A file or folder written directly in /tmp, or in a /tmp/cc folder named with a shortened session id: tools rm asks for it later. */
 export const tmpLooseScratch: ShellRule = {
     id: "tmp-loose-scratch",
-    // The kind only decides whether a long command softens a block; this rule is a warn either way.
+    // The kind only decides whether a long command softens a block; this rule never blocks.
     kind: "misread",
     title: `write scratch to /tmp/cc/<project>/<full session id>/, so ${toolCommand("rm")} deletes it without asking`,
-    severity: "warn",
+    severity: "context",
     why:
         `\`${toolCommand("rm")}\` deletes inside this session's scratch folder without asking only when its name is ` +
-        "the FULL session id. A file directly in /tmp, or under /tmp/cc with no session folder or with a short id, " +
+        "the FULL session id. A file directly in /tmp, or in a /tmp/cc folder named with a shortened id, " +
         "becomes a request the user must approve later, and an agent cannot clean up after itself.",
     wrong: "curl -sS https://example.com/a.json -o /tmp/a.json",
     right: "curl -sS https://example.com/a.json -o /tmp/cc/shop/aaaaaaaa-1111-4111-8111-111111111111/a.json",

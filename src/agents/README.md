@@ -418,7 +418,7 @@ gitignored and not part of a clone.
 The hooks subsystem has nothing to do with the bus. It answers questions on every Bash call any coding agent makes,
 and on a few other harness events:
 
-1. **Would this command lie, or destroy work?** The shell guard (27 built-in rules plus your own).
+1. **Would this command lie, or destroy work?** The shell guard (21 built-in rules plus your own).
 2. **What did this command actually change?** The Bash diff, for the cases the harness's own renderer does not cover:
    a file outside the cwd repository, a second edit to the same file, an edit inside an untracked directory.
 3. **Did the reply ask the user something that never reached the inbox?** The decision checks at Stop.
@@ -484,21 +484,42 @@ tools agents hooks config set shadow false --write
 ### The shell guard
 
 Each rule was harvested from a real session where the command shape produced a confidently wrong answer or lost work.
-There are 27 built-in rules: 23 shell rules in `src/utils/shell/rules/` and 4 about GenesisTools' own commands in
+There are 21 built-in rules: 17 shell rules in `src/utils/shell/rules/` and 4 about GenesisTools' own commands in
 `src/agents/lib/hooks/tool-rules.ts` (those sit apart because the shell rules are copied into another repository
 where `tools` is a different binary). `tools agents hooks rules list` prints them all with their state.
 
 - **Pipelines and exit codes:** `$?` after a pipeline, `${PIPESTATUS[0]}` under zsh, `$pipestatus[N]` reading the
-  wrong element, `$?` after a filter such as `grep` or `jq`.
-- **Discarded stderr:** `2>/dev/null` and then a count or a read, where a failure reads as `0` or as an absence; `dd
-  skip=` with `status=none`.
+  wrong element. The first two are warns.
+- **Discarded stderr:** `2>/dev/null` and then a count, where a failure reads as `0` (a warn).
 - **Search:** `rg -rn` (`-r` is `--replace`), `find`, `fd`, `rg` or `grep -r` started at `/`, `~` or the home root.
-- **git:** `git checkout --` and `git restore` over uncommitted work, `git push --force` without a lease.
+- **git:** `git checkout --` and `git restore` over uncommitted work (see "Reverts" below), `git push --force` without
+  a lease, a `git commit` piped into a filter with no `git log` after it.
 - **zsh:** `(N)` and `(#q…)` glob qualifiers, bare `log show` (the zsh builtin), an unquoted `$var` that holds a list.
 - **Tools:** a stale SwiftPM build plan, `docker volume rm` and prune, `biome --write --unsafe` deleting comments.
 - **GenesisTools:** `tools rm` verbs that are the person's to run (`approve`, `roots add`, `config set`, profile
   changes, `drain --now`), plain `rm` instead of `tools rm`, loose scratch outside `/tmp/cc/<project>/<session>/`,
   and moving a file into scratch to skip the approval.
+
+**Reverts.** For `git checkout -- <file>`, `git restore <file>` and `git show <ref>:<file> > <file>` the hook looks at
+the files before the command runs (`src/agents/lib/hooks/revert-copies.ts`). Files without uncommitted changes: it says
+nothing. Changed, conflicted or, for a revert from a commit, untracked files: it copies them to
+`~/.genesis-tools/agents/revert-copies/<time>-<id>/`, lets the command run and names the copy in a note that no quiet
+window or cap hides. When only the shell knows the path (`$f` in a loop), it copies every changed file of that
+worktree. The block stays when the folder is not certain, `git status` fails, the copy fails, or there are more than 200
+files or 100 MB. A copy stays 14 days; the next save removes the older ones. The check reads the files as they are
+before the command: what the same command writes and then reverts is not saved. `hooks rules test` looks and copies
+nothing.
+
+**Word splitting.** `zsh-word-split` blocks `for f in $files` because zsh does not split it. A `setopt shwordsplit` in
+`~/.zshenv` makes an agent's zsh split as bash does, and the rule then says nothing for that harness. Put it in an `if`
+that tests a variable only the agent's shell has (`CLAUDECODE` or `CLAUDE_CODE` for Claude Code, `CODEX_SHELL` or
+`CODEX_CI` for Codex; none is known for Grok, so the rule stays on there). An unquoted path with a space then splits too.
+
+```bash
+if [[ -n "${CLAUDECODE}" || -n "${CODEX_SHELL}" ]]; then
+  setopt shwordsplit
+fi
+```
 
 Each rule has a kind (`misread` or `destructive`) and a severity (`block`, `warn` or `context`). The outcome of a rule
 for one call is resolved in this order: the rule's own severity, then `rules.<id>` (the `default` map), then
@@ -1236,6 +1257,7 @@ checks, and `open`, `hub`, `copy link` and `track` buttons. `/mod-git on|off|tog
 |---|---|
 | `~/.genesis-tools/logs/agents-hooks.jsonl` | The decision log: every hook decision and diagnostic (`hooks log`). |
 | `~/.genesis-tools/logs/agents-hooks-fired.jsonl` | Every guard decision that was not an allow (`hooks log --fired`). |
+| `~/.genesis-tools/agents/revert-copies/` | Uncommitted files the guard copied before a revert, 14 days. |
 | `~/.genesis-tools/agents/chat-answers.jsonl` | Every chat-answer read (`hooks chat-answers`). |
 | `~/.genesis-tools/agents/mods-log/<feature>.jsonl` | What each mod did. |
 
@@ -1519,8 +1541,9 @@ say nothing about the state, so they are skipped: 39 of the 40 most recent trans
 | `src/agents/commands/` | The command registrars (`hooks.ts`, `hooks-rules.ts`, the per-harness installers). |
 | `src/agents/lib/` | The bus: feed, slots, cursors, session resolution, formats. |
 | `src/utils/shell/scan.ts` | Tokenises a command into a `ShellScan`; no imports at all. |
-| `src/utils/shell/rules/*` | The 23 built-in shell rules, one file per family, plus the registry. |
+| `src/utils/shell/rules/*` | The 17 built-in shell rules, one file per family, plus the registry. |
 | `src/agents/lib/hooks/tool-rules.ts` | The 4 rules about GenesisTools' own commands. |
+| `src/agents/lib/hooks/inspect.ts`, `revert-copies.ts` | The guard's look at the machine: the files a revert overwrites and their copies, the `~/.zshenv` options. |
 | `src/agents/lib/hooks/custom-rules.ts` | Loads `guard.customRules` modules, crash-safe. |
 | `src/agents/lib/hooks/codex.ts` | Codex `hooks.json` install, uninstall and trust status. |
 | `src/agents/lib/hooks/sections/` | One file per config section: defaults, merge, `set` keys, entries, doctor rows. |

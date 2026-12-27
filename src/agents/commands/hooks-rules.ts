@@ -18,6 +18,7 @@ import {
     loadRuleSet,
     type RuleSet,
 } from "../lib/hooks/custom-rules";
+import { inspectViolation } from "../lib/hooks/inspect";
 import { repoRoot } from "../lib/hooks/install";
 import { resolveOutcome } from "../lib/hooks/outcome";
 import { checkRuleExamples, replayCorpus } from "../lib/hooks/rules-check";
@@ -200,7 +201,17 @@ export function registerRuleCommands(hooks: Command): void {
                 return;
             }
 
-            for (const violation of violations) {
+            for (const found of violations) {
+                const inspected = inspectViolation(found, harness);
+
+                if (!inspected) {
+                    ui.raw(
+                        `${pc.bold(found.ruleId)} → nothing to report ${pc.dim("(a look at this machine cleared it)")}`
+                    );
+                    continue;
+                }
+
+                const { violation, plan } = inspected;
                 const { outcome, trace } = resolveOutcome({
                     ruleId: violation.ruleId,
                     ruleSeverity: violation.severity,
@@ -214,6 +225,17 @@ export function registerRuleCommands(hooks: Command): void {
                 ui.raw(
                     `${pc.bold(violation.ruleId)} → ${outcome} ${pc.dim(`(${sourceLabel(set, violation.ruleId)})`)}`
                 );
+
+                if (plan) {
+                    const files = plan.work.length + plan.staged.length;
+                    ui.raw(
+                        pc.dim(
+                            `    the hook would copy ${files} file(s) with uncommitted work aside; this test copies nothing`
+                        )
+                    );
+                } else if (violation.detail !== undefined) {
+                    ui.raw(pc.dim(`    here: ${violation.detail}`));
+                }
 
                 for (const [layer, value] of trace) {
                     ui.raw(pc.dim(`    ${layer}: ${value}`));

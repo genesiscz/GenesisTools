@@ -139,20 +139,20 @@ describe("rg-replace-cluster: a run that prints no match text", () => {
 
 describe("rg-replace-cluster: with the rest of the registry", () => {
     it("wins the ordering over a context rule on the same command", () => {
-        expect(tags("ls x 2>/dev/null | rg -rn foo")).toEqual([
+        expect(tags("a | b; echo $pipestatus[3]; rg -rn foo")).toEqual([
             "rg-replace-cluster:block",
-            "stderr-discarded-then-read:context",
+            "pipestatus-index-mismatch:context",
         ]);
     });
 
     it("sits by index among other blocks", () => {
-        expect(tags("cmd | tail; echo $?; rg -rn foo")).toEqual([
-            "exit-code-after-pipeline:block",
+        expect(tags("git checkout -- x; rg -rn foo")).toEqual([
+            "git-checkout-overwrites-file:block",
             "rg-replace-cluster:block",
         ]);
-        expect(tags("rg -rn foo; cmd | tail; echo $?")).toEqual([
+        expect(tags("rg -rn foo; git checkout -- x")).toEqual([
             "rg-replace-cluster:block",
-            "exit-code-after-pipeline:block",
+            "git-checkout-overwrites-file:block",
         ]);
     });
 });

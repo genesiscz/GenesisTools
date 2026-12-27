@@ -983,9 +983,11 @@ export const zshWordSplit: ShellRule = {
         "zsh does not split an unquoted parameter expansion on whitespace, so `for f in $files` runs once " +
         "with the whole list as one value and `cmd $list` gets one argument, and the result is silently " +
         "wrong. Write `${(f)files}` to split command output per line or `${=list}` to split on spaces " +
-        '(an unquoted `$( … )` is already split, and `"$x"` stays one word).',
+        '(an unquoted `$( … )` is already split, and `"$x"` stays one word). In any shell, ' +
+        "`cmd | while IFS= read -r f; do …; done` needs no splitting. `setopt shwordsplit` in ~/.zshenv makes an " +
+        "agent's zsh split as bash does, and the agents hook then leaves this rule out.",
     wrong: "files=$(git diff --name-only | head -40); for f in $files; do wc -l $f; done",
-    right: "files=$(git diff --name-only | head -40); for f in ${(f)files}; do wc -l $f; done",
+    right: 'git diff --name-only | head -40 | while IFS= read -r f; do wc -l "$f"; done',
     evidence:
         "2026-11-02: `files=$(git show --name-only … | head -40); for f in $files` looped once over the whole " +
         "list and reported 0/1 matches. A replay of 200,000 recent Bash commands the same day: 76 hits, each one the " +

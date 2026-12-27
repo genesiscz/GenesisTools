@@ -61,20 +61,15 @@ describe("the registry", () => {
         }
     });
 
-    it("holds the twenty-five general rules; personal ones load from guard.customRules", () => {
+    it("holds the seventeen general rules; personal ones load from guard.customRules", () => {
         expect(SHELL_RULES.map((r) => r.id).sort()).toEqual(
             [
                 "bare-log-command",
                 "biome-unsafe-deletes-comments",
-                "dd-skip-silent-short-read",
                 "docker-volume-destroy",
-                "exit-code-after-grep",
                 "exit-code-after-pipeline",
-                "exit-code-after-pipeline-checked",
                 "find-from-root",
-                "git-checkout-in-fresh-worktree",
                 "git-checkout-overwrites-file",
-                "git-checkout-overwrites-saved-file",
                 "git-commit-piped",
                 "git-push-force-without-lease",
                 "pipestatus-index-mismatch",
@@ -82,9 +77,6 @@ describe("the registry", () => {
                 "rg-replace-cluster",
                 "search-from-root",
                 "stderr-discarded-then-counted",
-                "stderr-discarded-then-counted-covered",
-                "stderr-discarded-then-counted-scratch",
-                "stderr-discarded-then-read",
                 "stopped-job-wake",
                 "swiftpm-stale-plan",
                 "zsh-glob-qualifier",
@@ -101,13 +93,13 @@ describe("detectShellViolations: the array", () => {
     });
 
     it("returns one violation per rule that fired, each with matched and index into the ORIGINAL command", () => {
-        const command = "git checkout -- a.ts; ls x 2>/dev/null | head; cmd | tail; echo $?";
+        const command = "git checkout -- a.ts; ls x 2>/dev/null | wc -l; cmd | tail; echo $?";
         const violations = detectShellViolations(command);
 
         expect(violations.map((v) => v.ruleId)).toEqual([
             "git-checkout-overwrites-file",
+            "stderr-discarded-then-counted",
             "exit-code-after-pipeline",
-            "stderr-discarded-then-read",
         ]);
 
         for (const v of violations) {
@@ -116,25 +108,26 @@ describe("detectShellViolations: the array", () => {
 
         expect(violations[0]).toMatchObject({ severity: "block", matched: "git checkout -- a.ts", index: 0 });
         expect(violations[1]).toMatchObject({
-            severity: "block",
-            matched: "cmd | tail",
-            index: command.indexOf("cmd | tail"),
+            severity: "warn",
+            matched: "ls x 2>/dev/null | wc -l",
+            index: command.indexOf("ls x"),
         });
         expect(violations[2]).toMatchObject({
-            severity: "context",
-            matched: "ls x 2>/dev/null | head",
-            index: command.indexOf("ls x"),
+            severity: "warn",
+            matched: "cmd | tail",
+            index: command.indexOf("cmd | tail"),
         });
     });
 
     it("orders blocks first, then warns, then context, and by index within a severity", () => {
-        const command = "ls a 2>/dev/null | head; rg -rn foo; git checkout -- x";
+        const command = "a | b; echo $pipestatus[3]; cmd | tail; echo $?; rg -rn foo; git checkout -- x";
         const violations = detectShellViolations(command);
 
         expect(violations.map((v) => `${v.severity}:${v.ruleId}@${v.index}`)).toEqual([
-            "block:rg-replace-cluster@28",
-            "block:git-checkout-overwrites-file@37",
-            "context:stderr-discarded-then-read@0",
+            "block:rg-replace-cluster@52",
+            "block:git-checkout-overwrites-file@61",
+            "warn:exit-code-after-pipeline@28",
+            "context:pipestatus-index-mismatch@0",
         ]);
     });
 
@@ -221,7 +214,7 @@ describe("detectShellViolations: the array", () => {
             "rg -l token ~",
             "docker volume prune -f",
             "ls a 2>/dev/null | wc -l",
-            "ls a 2>/dev/null | head",
+            "a | b; echo $pipestatus[3]",
         ];
 
         for (const prefix of prefixes) {
@@ -293,7 +286,7 @@ describe("rendering", () => {
         const text = renderViolation(v);
 
         expect(text).toContain(
-            "[block] 2>/dev/null then a count: a failure reads as 0 or a blank (rule stderr-discarded-then-counted)"
+            "[warn] 2>/dev/null then a count: a failure reads as 0 or a blank (rule stderr-discarded-then-counted)"
         );
         expect(text).toContain("matched (offset 0): ls ~/Downloads/*.har 2>/dev/null | wc -l");
         expect(text).toContain("why: stderr is discarded");
@@ -312,8 +305,8 @@ describe("rendering", () => {
         const violations = detectShellViolations("cmd | tail; echo $?; ls x 2>/dev/null | wc -l");
         const text = renderViolations(violations, "Blocked:");
 
-        expect(text.startsWith("Blocked:\n[block]")).toBe(true);
-        expect(text.split("\n[block]").length).toBe(3);
+        expect(text.startsWith("Blocked:\n[warn]")).toBe(true);
+        expect(text.split("\n[warn]").length).toBe(3);
         expect(renderViolations([], "Blocked:")).toBe("");
     });
 

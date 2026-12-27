@@ -962,7 +962,7 @@ describe("the emergency stop", () => {
             cwd: repo,
             session_id: "disabled-probe",
             tool_use_id: "disabled-call",
-            tool_input: { command: "git checkout -- kept.ts" },
+            tool_input: { command: "git push --force origin main" },
         });
         const run = spawnSync("bun", [entry], {
             input: payload,
@@ -989,14 +989,14 @@ describe("the emergency stop", () => {
                 cwd: repo,
                 session_id: "stop-probe",
                 tool_use_id: "stop-call",
-                tool_input: { command: "git checkout -- kept.ts" },
+                tool_input: { command: "git push --force origin main" },
             }),
             encoding: "utf8",
             env: { ...process.env, GENESIS_TOOLS_HOME: home, AGENTS_HOOKS_DISABLE: "" },
         });
 
         expect(run.stdout).toContain('"permissionDecision":"deny"');
-        expect(run.stdout).toContain("git-checkout-overwrites-file");
+        expect(run.stdout).toContain("git-push-force-without-lease");
 
         rmSync(home, { recursive: true, force: true });
     });

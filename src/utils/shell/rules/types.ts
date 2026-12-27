@@ -17,6 +17,21 @@ export type ShellSeverity = "block" | "context" | "warn";
  */
 export type ShellRuleKind = "misread" | "destructive";
 
+/**
+ * Files a command writes over, for a caller that may look at the disk. The rule only reads the command, so it says
+ * where the files are, and the caller decides whether anything uncommitted is in them.
+ */
+export interface WorktreeOverwrite {
+    /** The folder the paths are relative to; it exists. */
+    folder: string;
+    /** The files or folders as git takes them; null when only the shell knows them, so any file of the repository. */
+    paths: string[] | null;
+    /** The new content comes from a commit, so an untracked file at the same path is overwritten too. */
+    fromRef: boolean;
+    /** The index entries are replaced as well, and staged work goes with them. */
+    resetsIndex: boolean;
+}
+
 export interface ShellMatch {
     /** The exact substring of the original command that tripped the rule. */
     matched: string;
@@ -26,6 +41,8 @@ export interface ShellMatch {
     suggestion?: string;
     /** What this command reads wrong, in its own words, where the rule's why is general. */
     detail?: string;
+    /** Every file the matched kind of statement writes over in this command. Absent when one cannot be placed. */
+    overwrites?: WorktreeOverwrite[];
 }
 
 export interface ShellRule {

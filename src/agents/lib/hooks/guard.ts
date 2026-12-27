@@ -1,6 +1,7 @@
 import { detectShellViolations, type RenderOptions, renderViolations } from "@genesiscz/utils/shell/rules";
 import type { ShellRule, ShellViolation } from "@genesiscz/utils/shell/rules/types";
 import type { HarnessName, HookOutcome, HooksConfig } from "./config";
+import { inspectViolation } from "./inspect";
 import { resolveModel } from "./model";
 import { LONG_MISREAD_DOWNGRADE, resolveOutcome } from "./outcome";
 import type { HookPayload } from "./payload";
@@ -12,11 +13,14 @@ import {
     normalizeEvent,
     replaceToolRuns,
 } from "./payload";
+import { type CopyPlan, saveCopies } from "./revert-copies";
 import { MAIN_LOOP, readHookState, safeSessionId } from "./state";
 
 export interface GuardViolation extends ShellViolation {
     /** The outcome after config, which may differ from `severity`. */
     outcome: HookOutcome;
+    /** The note names a place the loop cannot know otherwise, so the quiet minutes and the session cap do not hide it. */
+    mustShow: boolean;
 }
 
 export interface GuardVerdict {
@@ -41,6 +45,8 @@ export interface GuardVerdict {
     seenRules: string[];
     /** Warns and context notes left out because the loop saw them within `guard.quietMinutes`. */
     quieted: string[];
+    /** The folder with the copies of the files this command overwrites, when the hook made them. */
+    copiedTo?: string;
 }
 
 const OUTCOME_RANK: Record<HookOutcome, number> = { allow: 0, context: 1, warn: 2, block: 3 };
@@ -54,6 +60,8 @@ export interface EvaluateOptions {
     contextCounts?: Record<string, number>;
     /** The folder the command runs in (the payload's `cwd`), for rules that read the project. */
     cwd?: string;
+    /** Looks at the machine for what the command alone cannot tell; null drops the violation. Default: no look. */
+    inspect?: (violation: ShellViolation) => { violation: ShellViolation; mustShow?: boolean } | null;
     /** The rules to run. Default: the built-in registry; the hooks pass it plus the custom rules. */
     rules?: readonly ShellRule[];
     /** Whether this loop already read the rule in full since its last compaction; it then gets the compact form. */
@@ -106,7 +114,11 @@ export function evaluateCommand(command: string, config: HooksConfig, options: E
     // The length downgrade lives in `resolveOutcome`, so the `rules test` diagnostic and
     // this hot path can never disagree. `demoted` is read back off the trace rather than
     // re-applied here, which is what a second implementation would silently drift from.
-    const graded = detectShellViolations(command, options.rules, { cwd: options.cwd }).map((violation) => {
+    const inspect = options.inspect ?? ((violation: ShellViolation) => ({ violation, mustShow: false }));
+    const found = detectShellViolations(command, options.rules, { cwd: options.cwd })
+        .map((violation) => inspect(violation))
+        .filter((inspected) => inspected !== null);
+    const graded = found.map(({ violation, mustShow = false }) => {
         const resolution = resolveOutcome({
             ruleId: violation.ruleId,
             ruleSeverity: violation.severity,
@@ -119,7 +131,7 @@ export function evaluateCommand(command: string, config: HooksConfig, options: E
 
         const wasDemoted = resolution.trace.some(([layer]) => layer === LONG_MISREAD_DOWNGRADE);
 
-        return { ...violation, outcome: resolution.outcome, wasDemoted };
+        return { ...violation, mustShow, outcome: resolution.outcome, wasDemoted };
     });
 
     // Sorted on the outcome BEFORE the length downgrade, so a demoted block keeps the place
@@ -165,13 +177,15 @@ export function evaluateCommand(command: string, config: HooksConfig, options: E
 
     // A block always shows (the command did not run). A warn or a note the loop saw a few minutes ago says nothing new.
     const quietedRules = new Set(
-        resolved.map((violation) => violation.ruleId).filter((ruleId) => seenRecently(ruleId))
+        resolved
+            .filter((violation) => !violation.mustShow && seenRecently(violation.ruleId))
+            .map((violation) => violation.ruleId)
     );
     const quieted = [...quietedRules];
     const shown = resolved.filter(
         (violation) =>
             !quietedRules.has(violation.ruleId) &&
-            (violation.outcome !== "context" || (counts[violation.ruleId] ?? 0) < cap)
+            (violation.mustShow || violation.outcome !== "context" || (counts[violation.ruleId] ?? 0) < cap)
     );
 
     if (shown.length === 0) {
@@ -207,6 +221,49 @@ export function evaluateCommand(command: string, config: HooksConfig, options: E
         seenRules: [...new Set(shown.map((violation) => violation.ruleId))],
         quieted,
     };
+}
+
+/**
+ * The verdict on a command that is about to run. `evaluateCommand` reads the command; this also looks at the files a
+ * revert overwrites, and copies uncommitted ones aside when the command may run. Without a copy it stays blocked.
+ */
+export function guardCommand(command: string, config: HooksConfig, options: EvaluateOptions = {}): GuardVerdict {
+    const harness = options.harness ?? "claude";
+    const plans = new Map<string, CopyPlan>();
+    const verdict = evaluateCommand(command, config, {
+        ...options,
+        inspect: (violation) => {
+            const inspected = inspectViolation(violation, harness);
+
+            if (!inspected?.plan) {
+                return inspected;
+            }
+
+            plans.set(violation.ruleId, inspected.plan);
+            return { ...inspected, mustShow: true };
+        },
+    });
+    const [saving] = verdict.violations.filter((violation) => plans.has(violation.ruleId));
+    const plan = saving ? plans.get(saving.ruleId) : undefined;
+
+    // A shadowed guard says nothing, a blocked command overwrites nothing, and a rule set to `allow` left no violation.
+    if (!plan || verdict.outcome === "block" || config.shadow) {
+        return verdict;
+    }
+
+    const failure = saveCopies(plan);
+
+    if (failure === null) {
+        return { ...verdict, copiedTo: plan.dir };
+    }
+
+    return evaluateCommand(command, config, {
+        ...options,
+        inspect: (violation) =>
+            violation.overwrites
+                ? { violation: { ...violation, detail: `the hook could not copy the changed files aside: ${failure}` } }
+                : inspectViolation(violation, harness),
+    });
 }
 
 /**
@@ -332,7 +389,7 @@ export function evaluateGuard(
     const state = sessionId ? readHookState(sessionId).guard : null;
     const loop = guardLoop(payload);
     const explainedEarlier = explainedEarlierIn(payload, state?.explained[loop] ?? {});
-    const verdict = evaluateCommand(command, config, {
+    const verdict = guardCommand(command, config, {
         model: modelFor(payload, config),
         harness: payload.harness,
         contextCounts: state?.contextNotes ?? {},

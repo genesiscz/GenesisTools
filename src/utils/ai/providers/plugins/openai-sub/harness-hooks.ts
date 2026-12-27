@@ -17,6 +17,7 @@ export const codexHooks: HookFacts = {
     // A Codex subagent thread writes its own rollout, which the thread id in its shell (CODEX_THREAD_ID) finds.
     subagentTranscript: () => null,
     honoursBareGlobQualifier: true,
+    shellMarkers: ["CODEX_SHELL", "CODEX_CI"],
     rendersAnsiDiffs: true,
     turnIsPromptId: false,
     // Codex has its own `hooks.json`; Claude's settings never reach it.

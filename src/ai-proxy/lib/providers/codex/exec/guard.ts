@@ -1,6 +1,6 @@
 import { type HooksConfig, loadHooksConfig } from "@app/agents/lib/hooks/config";
 import { guardRules } from "@app/agents/lib/hooks/custom-rules";
-import { evaluateCommand } from "@app/agents/lib/hooks/guard";
+import { guardCommand } from "@app/agents/lib/hooks/guard";
 import type { CommandGuard } from "@app/ai-proxy/lib/providers/codex/exec/types";
 import { env } from "@genesiscz/utils/env";
 import type { ShellRule } from "@genesiscz/utils/shell/rules/types";
@@ -34,10 +34,15 @@ export async function shellGuard(
 
     return {
         check(cmd, cwd) {
-            const verdict = evaluateCommand(cmd, config, { harness: "claude", cwd, rules, model: options.model });
+            const verdict = guardCommand(cmd, config, { harness: "claude", cwd, rules, model: options.model });
 
             if (verdict.outcome === "block" || verdict.outcome === "warn") {
                 return { outcome: verdict.outcome, message: verdict.message, rules: verdict.tags };
+            }
+
+            // The one note a script must see: where the hook put the work this command overwrites.
+            if (verdict.copiedTo) {
+                return { outcome: "warn", message: verdict.message, rules: verdict.tags };
             }
 
             return { outcome: "allow" };

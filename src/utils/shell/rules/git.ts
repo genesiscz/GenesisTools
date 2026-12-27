@@ -1,6 +1,7 @@
 // git shapes that destroy work or someone else's commits.
 
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import {
     commandTokenIndex,
@@ -15,7 +16,7 @@ import {
     stripShellNoise,
     tokenize,
 } from "../scan";
-import type { ShellMatch, ShellRule } from "./types";
+import type { ShellMatch, ShellRule, WorktreeOverwrite } from "./types";
 
 interface GitCall {
     tokens: Span[];
@@ -518,15 +519,15 @@ function writesNothing(scan: ShellScan, statement: Span): boolean {
     });
 }
 
-// `git worktree add … <dir>; … cd <dir> … <revert>`: the statement of the add, or -1. A new worktree holds no
+// Whether the revert runs in a worktree this command adds: `git worktree add … <dir>; … cd <dir> … <revert>`. It holds no
 // uncommitted work, provided nothing between the add and the revert writes a file (`echo work > a.ts` would make the
 // work the revert discards). A `;` in the chain lets the revert run in an old folder when the add failed. A `||`
 // skips the cd on success or runs the revert only after a failure, and a subshell or group ends its own cd: no fresh
 // worktree. The revert itself must write the folder the shell is in: a `-C`, `--git-dir`, `--work-tree`, an
 // assignment or a wrapper in front of git points it at another tree.
-function freshWorktreeAdd(scan: ShellScan, inv: GitInvocation): number {
+function inFreshWorktree(scan: ShellScan, inv: GitInvocation): boolean {
     if (gitPlace(scan, inv) !== "") {
-        return -1;
+        return false;
     }
 
     for (let w = inv.statement - 1; w >= 0; w--) {
@@ -538,7 +539,7 @@ function freshWorktreeAdd(scan: ShellScan, inv: GitInvocation): number {
 
         for (let k = w; k < inv.statement; k++) {
             if (!["&&", ";", "", "&"].includes(joiner(scan, inv.unit, k))) {
-                return -1;
+                return false;
             }
         }
 
@@ -548,7 +549,7 @@ function freshWorktreeAdd(scan: ShellScan, inv: GitInvocation): number {
             const target = cdTarget(scan, inv.unit[c]);
 
             if (!writesNothing(scan, inv.unit[c])) {
-                return -1;
+                return false;
             }
 
             if (target !== null) {
@@ -556,10 +557,10 @@ function freshWorktreeAdd(scan: ShellScan, inv: GitInvocation): number {
             }
         }
 
-        return inside ? w : -1;
+        return inside;
     }
 
-    return -1;
+    return false;
 }
 
 // A word the shell passes as typed and git takes as one file: no expansion, glob, pathspec magic or escape. zsh
@@ -569,25 +570,53 @@ function literalPath(word: string): string | null {
     return path === "" || /^[-:=]|[*?[\]{}()|<>^#!$`~\\'"]/.test(path) ? null : path;
 }
 
-// Before the revert, a subshell, a group, a background job, a compound command, `eval` or a sourced script can leave
-// the shell in another folder than its `cd` statements name.
-const UNSURE_FOLDER =
-    /[(){}]|(?<![&<>|])&(?![&>])|(?:^|[;&|\n])\s*(?:(?:for|while|until|if|case|select|function|eval|source)\b|\.\s)/;
+// A `cd`, or code from elsewhere (`eval`, a sourced script) that may hold one.
+const MAY_MOVE = /(?<![\w./$-])(?:cd|chdir|pushd|popd|eval|source)(?![\w./=-])|(?:^|[\s;&|({])\.\s/g;
+const COMPOUND_WORD = /(?:^|[;&|\n(){}]|\b(?:do|then|else)\s)\s*(for|while|until|if|case|select|done|fi|esac)\b/g;
+const COMPOUND_END: ReadonlySet<string> = new Set(["done", "fi", "esac"]);
 
-// The folder the revert's statement runs in: the payload's folder, moved by each earlier `cd <dir>` of the outer
-// command that surely ran. Null when that is not certain, when the payload's folder is gone, and for a `cd` to a
-// folder that does not exist, which fails and leaves the shell where it was (`<dir>/.` exists only for a folder).
+// Whether `at` sits inside a subshell, a group, a function or a compound command of the outer command, where a
+// statement may not run, or runs in a shell of its own. A `case` pattern's lone `)` reads as inside too.
+function insideCompound(scan: ShellScan, at: number): boolean {
+    const text = scan.cleaned.slice(0, at).replace(SUBSTITUTION, "");
+    let depth = 0;
+    let words = 0;
+
+    for (const ch of text) {
+        depth += ch === "(" || ch === "{" ? 1 : ch === ")" || ch === "}" ? -1 : 0;
+    }
+
+    for (const match of text.matchAll(COMPOUND_WORD)) {
+        words += COMPOUND_END.has(match[1]) ? -1 : 1;
+    }
+
+    return depth !== 0 || words !== 0;
+}
+
+// The folder the shell stands in at the revert: the payload's folder, moved by each earlier `cd <dir>` that surely
+// ran. Null when that is not certain, when the payload's folder is gone, and for a `cd` to a folder that does not
+// exist, which fails and leaves the shell where it was (`<dir>/.` exists only for a folder).
 function knownFolder(scan: ShellScan, inv: GitInvocation): string | null {
-    if (
-        !scan.cwd ||
-        inv.unit !== scan.units[0] ||
-        UNSURE_FOLDER.test(scan.cleaned.slice(0, inv.element.start)) ||
-        !existsSync(`${scan.cwd}/.`)
-    ) {
+    if (!scan.cwd || !existsSync(`${scan.cwd}/.`)) {
+        return null;
+    }
+
+    // A `-c` body or a substitution starts in the folder of the shell around it, so only a command with no move at all
+    // places it.
+    if (inv.unit !== scan.units[0]) {
+        return scan.command.search(MAY_MOVE) === -1 ? scan.cwd : null;
+    }
+
+    const at = inv.element.start;
+    const moves = [...scan.cleaned.matchAll(MAY_MOVE)].map((match) => match.index);
+
+    // A later move counts in a loop or a function, which can come back to the revert.
+    if (moves.some((move) => move > at) && insideCompound(scan, at)) {
         return null;
     }
 
     let folder = scan.cwd;
+    let read = 0;
 
     for (let s = 0; s < inv.statement; s++) {
         const target = cdTarget(scan, inv.unit[s]);
@@ -596,11 +625,21 @@ function knownFolder(scan: ShellScan, inv: GitInvocation): string | null {
             continue;
         }
 
-        const dir = literalPath(target);
+        const { start } = inv.unit[s];
+        const dir = knownPath(target, literalVariables(scan, inv.unit, s));
         const surely =
-            s === 0 || ["", ";"].includes(joiner(scan, inv.unit, s - 1)) || andChain(scan, inv.unit, s, inv.statement);
+            s === 0 ||
+            ["", ";", "&"].includes(joiner(scan, inv.unit, s - 1)) ||
+            andChain(scan, inv.unit, s, inv.statement);
 
-        if (dir === null || !surely || splitPipeline(inv.unit[s]).length > 1) {
+        if (
+            dir === null ||
+            !surely ||
+            joiner(scan, inv.unit, s) === "&" ||
+            splitPipeline(inv.unit[s]).length > 1 ||
+            insideCompound(scan, start) ||
+            scan.heredocs.some((heredoc) => heredoc.start <= start && start < heredoc.end)
+        ) {
             return null;
         }
 
@@ -609,14 +648,17 @@ function knownFolder(scan: ShellScan, inv: GitInvocation): string | null {
         if (!existsSync(`${folder}/.`)) {
             return null;
         }
+
+        read += moves.filter((move) => move >= start - 1 && move < elementEnd(inv.unit[s])).length;
     }
 
-    return folder;
+    // Every word that may move the shell before the revert was one of those statements.
+    return read === moves.filter((move) => move < at).length ? folder : null;
 }
 
 // Whether nothing is at `path`, not even a dangling symlink (lstat). A check that cannot answer throws (EACCES
 // in a folder nobody may search, ENOTDIR under a file), and such a path may hold a file. The throw must not leave
-// here: the rules runner skips a rule whose detect throws, and all three revert rules would say nothing.
+// here: the rules runner skips a rule whose detect throws, and the revert rule would say nothing.
 function surelyAbsent(path: string): boolean {
     try {
         return lstatSync(path, { throwIfNoEntry: false }) === undefined;
@@ -883,7 +925,7 @@ interface Saves {
 // where the absolute one points; only an absolute target that does not exist yet is surely a new file. A word the
 // shell expands is unsure too, and an unsure copy saves nothing. So does a copy whose check cannot answer (EACCES in
 // a folder nobody may search, ENOTDIR under a file): cp fails there as well, and the throw must not reach the rules
-// runner, which skips a rule whose detect throws and would silence all three revert rules.
+// runner, which skips a rule whose detect throws and would silence the revert rule.
 function keepsCopy(folder: string | null, source: string, dest: string): boolean {
     const from = literalPath(source);
     const to = literalPath(dest);
@@ -949,18 +991,20 @@ function mayMeet(p: string, q: string): boolean {
     return high.rest.length === low.rest.length + extra && high.rest.slice(extra).join("/") === low.rest.join("/");
 }
 
-// `NAME=value` whose value the shell takes as written: no expansion, no substitution, no unquoted blank.
-const LITERAL_ASSIGNMENT = /\s*([A-Za-z_][A-Za-z0-9_]*)=("[^"$`\\]*"|'[^']*'|[^\s"'$`\\;&|<>(){}]*)(?=\s|$)/y;
+// `NAME=value` with no substitution, escape or unquoted blank. A `$NAME` in the value must be known already.
+const LITERAL_ASSIGNMENT =
+    /\s*([A-Za-z_][A-Za-z0-9_]*)=("[^"`\\]*"|'[^']*'|(?:\$\{\w+\}|[^\s"'`\\;&|<>(){}])*)(?=\s|$)/y;
 
-// The names and values of a statement made only of literal assignments (`S=/tmp/cc/x T=bak`), else null.
-function literalAssignments(text: string): Map<string, string> | null {
+// The names and values of a statement made only of assignments that `known` settles (`S=/tmp/cc/x T=$S/bak`), else
+// null.
+function literalAssignments(text: string, known: Map<string, string>): Map<string, string> | null {
     const out = new Map<string, string>();
     const end = text.trimEnd().length;
     LITERAL_ASSIGNMENT.lastIndex = 0;
 
     while (LITERAL_ASSIGNMENT.lastIndex < end) {
         const m = LITERAL_ASSIGNMENT.exec(text);
-        const value = m ? literalPath(m[2]) : null;
+        const value = m ? literalPath(withKnownValues(m[2], new Map([...known, ...out]))) : null;
 
         if (!m || value === null) {
             return null;
@@ -982,7 +1026,7 @@ function literalVariables(scan: ShellScan, unit: Span[], upTo: number): Map<stri
     for (let k = 0; k < upTo; k++) {
         const text = originalSlice(scan, unit[k].start, elementEnd(unit[k]));
         const runs = k === 0 || [";", ""].includes(joiner(scan, unit, k - 1));
-        const set = runs ? literalAssignments(text) : null;
+        const set = runs ? literalAssignments(text, known) : null;
 
         if (set) {
             for (const [name, value] of set) {
@@ -1005,13 +1049,14 @@ function literalVariables(scan: ShellScan, unit: Span[], upTo: number): Map<stri
 // `$S/a.ts` and `"${S}/a.ts"` with each known variable written out. A single quote or an escape keeps the `$` as
 // typed, so such a word stays as it is, and literalPath refuses it.
 function withKnownValues(word: string, known: Map<string, string>): string {
-    if (known.size === 0 || /['\\]/.test(word)) {
+    if (!word.includes("$") || /['\\]/.test(word)) {
         return word;
     }
 
     return word.replace(
         /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
-        (whole, braced: string | undefined, bare: string | undefined) => known.get(braced ?? bare ?? "") ?? whole
+        (whole, braced: string | undefined, bare: string | undefined) =>
+            known.get(braced ?? bare ?? "") ?? ((braced ?? bare) === "HOME" ? homedir() : whole)
     );
 }
 
@@ -1094,13 +1139,11 @@ function takesStash(statement: Span, command: string): boolean {
     );
 }
 
-// The first statement of the saves that hold every reverted path, or null when a path was not saved before the
-// revert. A `cd` between the save and the revert makes the same name another file, and so can a `cd` in a subshell
+// Whether an earlier statement saved every reverted path. A `cd` between the save and the revert makes the same name another file, and so can a `cd` in a subshell
 // that closed before the revert: the walk stops at its `)`.
-function savedFrom(scan: ShellScan, inv: GitInvocation, revert: Revert): number | null {
+function savedBefore(scan: ShellScan, inv: GitInvocation, revert: Revert): boolean {
     const place = gitPlace(scan, inv);
     const unsaved = new Set(revert.paths.map(samePath));
-    let from: number | null = null;
     let stashTaken = false;
 
     for (let s = inv.statement - 1; s >= 0 && unsaved.size > 0; s--) {
@@ -1111,15 +1154,13 @@ function savedFrom(scan: ShellScan, inv: GitInvocation, revert: Revert): number 
         const saves = savedPaths(scan, inv.unit[s], revert, place, () => literalVariables(scan, inv.unit, s));
 
         for (const path of stashTaken ? saves.kept : [...saves.kept, ...saves.stashed]) {
-            if (unsaved.delete(path)) {
-                from = s;
-            }
+            unsaved.delete(path);
         }
 
         stashTaken ||= takesStash(inv.unit[s], scan.command);
     }
 
-    return revert.paths.length > 0 && unsaved.size === 0 ? from : null;
+    return revert.paths.length > 0 && unsaved.size === 0;
 }
 
 // A later stash command anywhere after the revert, in a `-c` body too, would take or read the entry a stash
@@ -1171,79 +1212,47 @@ function blockedRevert(scan: ShellScan, revert: Revert, gitPart: string): ShellM
     return replacement === undefined ? match : { ...match, suggestion: corrected(scan, match, replacement) };
 }
 
-interface RevertVerdict {
-    /** `saved` earlier in the same unit, or in a `fresh` worktree a `;` joins: a context note, not a block. */
-    kind: "blocked" | "saved" | "fresh";
-    match: ShellMatch;
-}
-
-// The three rules read the same verdicts of one scan, and the file checks behind them run once.
-const VERDICTS = new WeakMap<ShellScan, RevertVerdict[]>();
-
-// Every checkout, restore or show that overwrites the working copy, in command order.
-function revertVerdicts(scan: ShellScan): RevertVerdict[] {
-    const cached = VERDICTS.get(scan);
-
-    if (cached) {
-        return cached;
+// The word with its leading `~` and the variables this command surely set written out, as a literal path, else null.
+function knownPath(word: string, known: Map<string, string>): string | null {
+    // The shell expands nothing in single quotes, so a `$` there is part of the name.
+    if (/'[^']*\$[^']*'/.test(word)) {
+        return null;
     }
 
-    const out: RevertVerdict[] = [];
-    // From statement `from` to the end of the revert: the matched text names the save or the worktree add.
-    const from = (inv: GitInvocation, s: number): ShellMatch => {
-        const index = inv.unit[s].start;
-        return { matched: originalSlice(scan, index, elementEnd(inv.element)), index };
+    return literalPath(withKnownValues(word.replace(/^~(?=\/|$)/, homedir()).replace(/["']/g, ""), known));
+}
+
+// What the revert can overwrite, for a caller that can look at the files. Null when its folder is not certain, and
+// after a `stash pop` in the same command: the work it brings back is not in the files yet when the caller looks.
+function overwriteOf(scan: ShellScan, revert: Revert): WorktreeOverwrite | null {
+    const { inv } = revert;
+    const known = literalVariables(scan, inv.unit, inv.statement);
+    const show = inv.tokens[inv.sub].text === "show";
+    // A show writes through the shell's redirect, so a `-C` in front of it says nothing about the file. The file is
+    // spelled like the path in the commit, so it is inside the repository also when only the shell knows its name.
+    const place = show ? "" : gitPlace(scan, inv);
+    const moved = place === "" ? "" : knownPath(/^-C (\S+)$/.exec(place)?.[1] ?? "", known);
+
+    if (moved === null || /\bstash\s+pop\b/.test(scan.command.slice(0, inv.element.start))) {
+        return null;
+    }
+
+    const shell = isAbsolute(moved) ? moved : knownFolder(scan, inv);
+    const folder = shell === null ? null : resolve(shell, moved);
+
+    if (folder === null || !existsSync(`${folder}/.`)) {
+        return null;
+    }
+
+    const paths = (show ? [revert.files] : revert.paths).map((path) => knownPath(path, known));
+    const literal = paths.filter((path) => path !== null);
+
+    return {
+        folder,
+        paths: literal.length > 0 && literal.length === paths.length ? literal : null,
+        fromRef: revert.ref !== undefined && revert.ref !== "",
+        resetsIndex: revert.resetsIndex,
     };
-
-    for (const call of gitInvocations(scan)) {
-        const revert = REVERTS.get(call.tokens[call.sub].text)?.(scan, call);
-
-        if (!revert) {
-            continue;
-        }
-
-        const { inv } = revert;
-        const gitPart = scan.command.slice(inv.tokens[inv.git].start, inv.tokens[inv.sub].start);
-        const fromRef = revert.ref !== undefined && revert.ref !== "" && revert.ref !== "HEAD";
-
-        if (revert.ref === "HEAD" && undoesOwnSwap(scan, inv, revert.paths)) {
-            continue;
-        }
-
-        if (fromRef && revert.paths.length > 0 && behindCleanGate(scan, inv, gitPart, revert.paths)) {
-            continue;
-        }
-
-        if (onlyCreates(scan, revert)) {
-            continue;
-        }
-
-        const added = freshWorktreeAdd(scan, inv);
-
-        if (added !== -1) {
-            if (!andChain(scan, inv.unit, added, inv.statement)) {
-                out.push({ kind: "fresh", match: from(inv, added) });
-            }
-
-            continue;
-        }
-
-        const saved = savedFrom(scan, inv, revert);
-        out.push(
-            saved === null
-                ? { kind: "blocked", match: blockedRevert(scan, revert, gitPart) }
-                : { kind: "saved", match: from(inv, saved) }
-        );
-    }
-
-    VERDICTS.set(scan, out);
-    return out;
-}
-
-// The first note of `kind`, unless a revert in the same command is blocked: then the block speaks for the command.
-function noteOf(scan: ShellScan, kind: RevertVerdict["kind"]): ShellMatch | null {
-    const verdicts = revertVerdicts(scan);
-    return verdicts.some((v) => v.kind === "blocked") ? null : (verdicts.find((v) => v.kind === kind)?.match ?? null);
 }
 
 export const gitCheckoutOverwritesFile: ShellRule = {
@@ -1260,7 +1269,9 @@ export const gitCheckoutOverwritesFile: ShellRule = {
         'behind `test -z "$(git status --porcelain --untracked-files=all --ignored -- <files> || echo status-failed)" ' +
         "&&`, which fails on any untracked, ignored, modified or staged file and when the status itself fails; " +
         "--ours, --theirs, -m, --merge and --conflict re-create a conflict. When the folder is known and no path exists " +
-        "yet (for a checkout from a ref, in the index either), the command only creates files and passes.",
+        "yet (for a checkout from a ref, in the index either), the command only creates files and passes. A caller that " +
+        "can place the files (the agents hook) looks at them itself: files with no uncommitted change pass, and changed " +
+        "ones are copied aside before the command runs. This block is for a folder or a change it cannot settle.",
     wrong: "git checkout -- src/utils/ai/grok/models.ts",
     right: 'git stash push -m "models.ts before revert" -- src/utils/ai/grok/models.ts',
     evidence:
@@ -1268,54 +1279,49 @@ export const gitCheckoutOverwritesFile: ShellRule = {
         "destroyed an uncommitted fix, plus a scrubbed README regressed by `git checkout <branch> -- file`. " +
         "64 pattern hits in 30 days (Claude 60, Grok 1, Codex 3), the Codex ones all `--staged`.",
     detect(scan): ShellMatch | null {
-        return revertVerdicts(scan).find((verdict) => verdict.kind === "blocked")?.match ?? null;
-    },
-};
+        const found: Array<{ match: ShellMatch; overwrite: WorktreeOverwrite | null }> = [];
 
-export const gitCheckoutInFreshWorktree: ShellRule = {
-    id: "git-checkout-in-fresh-worktree",
-    kind: "destructive",
-    title: "git checkout -- / git restore in a worktree this command adds, where a ; lets it run in an old folder",
-    severity: "context",
-    why:
-        "The matched text runs from the `git worktree add` to the checkout or restore. A worktree the same command " +
-        "just added holds no uncommitted work, so the revert loses nothing there, and with `&&` from the add to the " +
-        "revert the guard says nothing. A statement on the way that can write a file (a redirection, a substitution or " +
-        "any command but cd, echo, ls and the like) can make work there, so the revert is blocked. The only other " +
-        "risk is the `;` or new line on the way: when the add fails (most " +
-        "often because the folder already exists), the steps after it still run, and the revert overwrites an old " +
-        "folder that can hold work. Join the add, the `cd` and the revert with `&&`.",
-    wrong: "git worktree add /tmp/w/x main; cd /tmp/w/x && git checkout abc -- a.ts",
-    right: "git worktree add /tmp/w/x main && cd /tmp/w/x && git checkout abc -- a.ts",
-    evidence:
-        "Audit of the logged firings, 2026-11-01: a checkout from another commit was blocked in a worktree the same " +
-        "command had just added (`git worktree add …; echo …; cd $W && git checkout …`). The rerun printed a zero " +
-        "exit and an empty status, so nothing could be lost; only the `;` after the add carried a risk.",
-    detect(scan): ShellMatch | null {
-        return noteOf(scan, "fresh");
-    },
-};
+        for (const call of gitInvocations(scan)) {
+            const revert = REVERTS.get(call.tokens[call.sub].text)?.(scan, call);
 
-export const gitCheckoutOverwritesSavedFile: ShellRule = {
-    id: "git-checkout-overwrites-saved-file",
-    kind: "destructive",
-    title: "git checkout -- / git restore reverts a file this command saved first, and holds only if the save did",
-    severity: "context",
-    why:
-        "The matched text runs from the save to the revert, so it names the saved copy: the `cp` destination, the " +
-        "stash entry or the patch file. The revert discards only what changed after that save. If `&&` joins every " +
-        "step from the save to the revert, a failed save stops the revert. If a `;` or a new line sits between them, " +
-        "a failed save (a wrong folder, a full disk, nothing to stash) still lets the revert run, and the work is gone. " +
-        "A copy to `$S/…` counts when the same command set S to a literal path before it and nothing in between " +
-        "could change S.",
-    wrong: "cp src/a.ts /tmp/cc/app/a.fixed.ts; git checkout HEAD -- src/a.ts",
-    right: 'git stash push -m "a.ts before revert" -- src/a.ts',
-    evidence:
-        "Audit of the logged firings, 2026-11-01: three blocked reverts (a cp, a stash push plus a git diff to a " +
-        "patch, and a git diff to a patch) had saved the path in the same command, so the block's claim that " +
-        "nothing records the old content was false; the stash correction then broke a later git stash pop.",
-    detect(scan): ShellMatch | null {
-        return noteOf(scan, "saved");
+            if (!revert) {
+                continue;
+            }
+
+            const { inv } = revert;
+            const gitPart = scan.command.slice(inv.tokens[inv.git].start, inv.tokens[inv.sub].start);
+            const fromRef = revert.ref !== undefined && revert.ref !== "" && revert.ref !== "HEAD";
+
+            if (
+                (revert.paths.length > 0 && revert.paths.every((path) => samePath(path) === "/dev/null")) ||
+                (revert.ref === "HEAD" && undoesOwnSwap(scan, inv, revert.paths)) ||
+                (fromRef && revert.paths.length > 0 && behindCleanGate(scan, inv, gitPart, revert.paths)) ||
+                onlyCreates(scan, revert) ||
+                savedBefore(scan, inv, revert)
+            ) {
+                continue;
+            }
+
+            const overwrite = overwriteOf(scan, revert);
+
+            // A folder this command adds is not there yet, so nothing in it can be lost. One that is there already
+            // makes the add fail, and then the files in it decide.
+            if (overwrite === null && inFreshWorktree(scan, inv)) {
+                continue;
+            }
+
+            found.push({ match: blockedRevert(scan, revert, gitPart), overwrite });
+        }
+
+        // The match names a revert nobody can check first: that one decides the command.
+        const first = found.find(({ overwrite }) => overwrite === null) ?? found[0];
+
+        if (!first) {
+            return null;
+        }
+
+        const overwrites = found.map(({ overwrite }) => overwrite).filter((overwrite) => overwrite !== null);
+        return overwrites.length === found.length ? { ...first.match, overwrites } : first.match;
     },
 };
 
@@ -1380,6 +1386,17 @@ function pipefailEnabled(cleaned: string): boolean {
     return enabled;
 }
 
+// A later `git log` of the same tree prints the commit HEAD names, which shows whether the commit happened.
+function logsAfter(scan: ShellScan, commit: GitInvocation): boolean {
+    const place = gitPlace(scan, commit);
+    return gitInvocations(scan).some(
+        (inv) =>
+            inv.tokens[inv.sub].text === "log" &&
+            inv.element.start > commit.element.start &&
+            gitPlace(scan, inv) === place
+    );
+}
+
 export const gitCommitPiped: ShellRule = {
     id: "git-commit-piped",
     kind: "misread",
@@ -1389,7 +1406,8 @@ export const gitCommitPiped: ShellRule = {
         "A pipeline's status is its last command's, so `git commit … | tail -1` succeeds when the commit failed (a " +
         "pre-commit hook refused it, nothing was staged). HEAD then still names the previous commit, and a " +
         "`git rev-parse HEAD` or `git log -1` after it reports that one as the new commit. Redirect the commit's " +
-        "output to a file and print its exit status, or check `git log -1 --format='%h %s'` before you name a SHA.",
+        "output to a file and print its exit status, or run `git log -1 --format='%h %s'` after it: with a later " +
+        "`git log` in the same command this rule says nothing.",
     wrong: 'git commit -m "fix: x" 2>&1 | tail -1; git rev-parse --short HEAD',
     right: 'git commit -m "fix: x" > /tmp/cc/p/s/commit.txt 2>&1; echo "commit exit $?"; git log -1 --format=\'%h %s\'',
     evidence:
@@ -1406,7 +1424,7 @@ export const gitCommitPiped: ShellRule = {
                 continue;
             }
 
-            if (inv.pipe < inv.pipeLength - 1) {
+            if (inv.pipe < inv.pipeLength - 1 && !logsAfter(scan, inv)) {
                 return elementMatch(scan, inv);
             }
         }
@@ -1415,10 +1433,4 @@ export const gitCommitPiped: ShellRule = {
     },
 };
 
-export const gitRules: readonly ShellRule[] = [
-    gitCheckoutOverwritesFile,
-    gitCheckoutInFreshWorktree,
-    gitCheckoutOverwritesSavedFile,
-    gitPushForceWithoutLease,
-    gitCommitPiped,
-];
+export const gitRules: readonly ShellRule[] = [gitCheckoutOverwritesFile, gitPushForceWithoutLease, gitCommitPiped];

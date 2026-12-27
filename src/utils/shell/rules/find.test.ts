@@ -302,3 +302,20 @@ describe("search-from-root", () => {
         }
     });
 });
+
+describe("a path with a quoted part in front of its last slash", () => {
+    it("is read whole, so only a real root fires", () => {
+        for (const command of [
+            "find '/Users/alice/.claude/skills/review-loop'/ -type f",
+            'find "/tmp/a b"/ -name x',
+            "fd pattern '/Users/alice/Projects'/",
+            "rg foo '/Users/alice/Projects'/",
+        ]) {
+            expect([command, detectShellViolations(command, findRules)]).toEqual([command, []]);
+        }
+
+        for (const command of ["find '/Users/alice'/ -name x", 'find "$HOME"/ -name x', "rg foo '/Users/alice'/"]) {
+            expect([command, detectShellViolations(command, findRules).length]).toEqual([command, 1]);
+        }
+    });
+});

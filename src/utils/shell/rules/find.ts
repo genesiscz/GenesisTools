@@ -142,6 +142,23 @@ function readsOneLevel(scan: ShellScan, word: "find" | "fd", start: number): boo
     return limits.length > 0 && limits.every((limit) => /^0*[01]$/.test(limit));
 }
 
+// Shell words as typed, quotes kept.
+const RAW_WORD = /(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/g;
+
+// The path a token spells. The scan blanks quoted text, so of `'/a/b'/` only the last `/` is a token: when a
+// quoted part stands in front of the token in the same word, the path is the whole word, not the rest of it.
+function typedPath(scan: ShellScan, commandAt: number, token: Span): string {
+    for (const word of scan.command.slice(commandAt, token.start + token.text.length).matchAll(RAW_WORD)) {
+        const start = commandAt + word.index;
+
+        if (start < token.start - 1 && token.start < start + word[0].length) {
+            return word[0].replace(/["']/g, "");
+        }
+    }
+
+    return rawToken(scan.command, token);
+}
+
 // The value after -name / -iname, read from the original command because a
 // quoted pattern (`-iname 'report.har'`) is blank in the cleaned text.
 function firstNameArgument(scan: ShellScan, tokens: Span[]): string | null {
@@ -207,7 +224,9 @@ export const findFromRoot: ShellRule = {
                     // Compare the raw spelling: `"$HOME/.codex"` scans as `$HOME`. A fully
                     // quoted literal root (`find "/"`) leaves no token at all and is not
                     // seen; nobody types that.
-                    const args = tokens.slice(cmd + 1).map((t) => ({ ...t, text: rawToken(scan.command, t) }));
+                    const args = tokens
+                        .slice(cmd + 1)
+                        .map((t) => ({ ...t, text: typedPath(scan, tokens[cmd].start, t) }));
                     let rootToken: (typeof args)[number] | undefined;
 
                     if (word === "find") {
@@ -460,7 +479,7 @@ export const searchFromRoot: ShellRule = {
                         parsed.patternByFlag || (parsed.positional.length === 1 && quotedBefore)
                             ? parsed.positional
                             : parsed.positional.slice(1);
-                    const root = paths.find((path) => ROOT_PATH.test(rawToken(scan.command, path)));
+                    const root = paths.find((path) => ROOT_PATH.test(typedPath(scan, tokens[cmd].start, path)));
 
                     if (!root) {
                         continue;
