@@ -283,6 +283,12 @@ function modelFor(payload: HookPayload, config: HooksConfig): string {
 
     const resolved = resolveModel(payload.harness, hookCallerFacts(payload).transcriptPath);
 
+    // On its first call a subagent's transcript names no model yet, and settings.json names the main session's. Unknown
+    // keeps every note; the wrong model would switch some off.
+    if (payload.agentId && resolved.source === "settings-fallback") {
+        return "";
+    }
+
     return resolved.model ?? "";
 }
 

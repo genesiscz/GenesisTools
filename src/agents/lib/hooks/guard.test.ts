@@ -194,6 +194,26 @@ describe("evaluateGuard", () => {
         }
     });
 
+    it("a subagent whose transcript names no model yet keeps its notes, whatever settings.json names", async () => {
+        const home = mkdtempSync(join(tmpdir(), "guard-first-call-"));
+        const lead = join(home, "s-1.jsonl");
+        const call = { command: "find logs 2>/dev/null | wc -l", model: "", transcriptPath: lead };
+
+        try {
+            mkdirSync(join(home, "s-1", "subagents"), { recursive: true });
+            writeFileSync(join(home, "settings.json"), SafeJSON.stringify({ model: "opus" }));
+            writeFileSync(join(home, "s-1", "subagents", "agent-a7.jsonl"), "");
+            writeFileSync(lead, "");
+
+            await env.testing.withOverrides({ CLAUDE_CONFIG_DIR: home }, () => {
+                expect(evaluateGuard(payload(call), DEFAULT_HOOKS_CONFIG)).toBeNull();
+                expect(evaluateGuard(payload({ ...call, agentId: "a7" }), DEFAULT_HOOKS_CONFIG)?.outcome).toBe("warn");
+            });
+        } finally {
+            rmSync(home, { recursive: true, force: true });
+        }
+    });
+
     it("asks for the model only when a rule fired", () => {
         let asked = 0;
         const model = () => {
