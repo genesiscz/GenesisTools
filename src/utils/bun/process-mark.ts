@@ -32,6 +32,7 @@ export interface ProcessMark {
 
 /** `DAY_LOG_KINDS.processes` in logger/day-logs.ts; repeated here so that this file imports nothing of the package. */
 const DAY_FILE_SUFFIX = "-processes.jsonl";
+// lint-rules-ignore: this runs before every bun process, and importing the identity module costs 30 ms there (measured 2026-12-27)
 const SESSION_VARIABLES = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "GROK_SESSION_ID"];
 const COMMAND_WORD = /^[a-z][a-z-]{1,23}$/;
 const PATH_WORD = /^(?:\/|\.{1,2}\/|~\/)|\.(?:ts|tsx|js|json|md|swift)$/;
@@ -73,6 +74,7 @@ function localDay(date: Date): string {
 
 /** Writes this process's line once. It never throws and never blocks a start: a full disk only loses the line. */
 export function markProcess({
+    // lint-rules-ignore: the user's REAL home on purpose, and this file imports nothing of the package (see the top)
     dir = join(homedir(), ".genesis-tools", "logs"),
     platform = process.platform,
 }: {
