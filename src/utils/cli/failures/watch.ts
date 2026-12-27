@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { format } from "node:util";
+import { markProcess } from "@genesiscz/utils/bun/process-mark";
 import { isBrokenPipe } from "@genesiscz/utils/cli/stdout";
 import { moduleDir, requireSibling } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -745,6 +746,7 @@ export function watchToolRun({
         outcomeExitCodes,
     };
     logger.debug({ tool, runId: run.runId, pid: process.pid }, "tool run started");
+    markProcess();
     tapStderr();
     process.on("uncaughtExceptionMonitor", (error) => {
         noteCrash(error, process.listenerCount("uncaughtException") === 0);

@@ -338,7 +338,8 @@ function registerCrashes(logs: Command): void {
         }
 
         for (const report of reports) {
-            out.println(`${pc.dim(clock(report.at, window))}  ${report.process}  ${pc.dim(report.path)}`);
+            out.println(`${pc.dim(clock(report.at, window))}  ${report.process}  ${report.summary}`);
+            out.println(`    ${pc.dim(report.path)}`);
         }
     });
 }
