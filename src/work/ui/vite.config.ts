@@ -11,6 +11,8 @@ import { browserStrictJson, createDashboardViteConfig } from "../../utils/ui/vit
  * value as `WORK_CLIENT_MODE` of `lib/connection.ts`, which the config cannot import (it loads zod and the client).
  */
 const WORK_CLIENT_MODE = "client";
+/** The same shell for the dashboard of this Mac: `WORK_LOOPBACK_MODE` of `lib/connection.ts`. */
+const WORK_LOOPBACK_MODE = "loopback";
 
 /** The server routes: the dashboard's own door to the store. The web client calls a server instead. */
 const SERVER_ROUTES_DIR = "routes/api";
@@ -45,9 +47,9 @@ function withoutServerRoutes(dir: string): Plugin {
     };
 }
 
-/** Any mode but `client` is the dashboard of today, with its server route. */
+/** Any other mode is the dev server (`tools work dashboard dev`), with the server route in Vite's own process. */
 export default ({ mode }: { mode: string }) => {
-    const client = mode === WORK_CLIENT_MODE;
+    const client = mode === WORK_CLIENT_MODE || mode === WORK_LOOPBACK_MODE;
 
     return createDashboardViteConfig({
         root: __dirname,

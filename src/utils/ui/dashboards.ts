@@ -364,7 +364,7 @@ export const DASHBOARDS = {
         tech: "vite+tanstack-start",
         auth: "none",
         note: "Reads and writes the work store through the method table the CLI uses. Loopback-bound: no auth, and a write is the owner's. Port sourced from this registry.",
-        matchProcess: matchGenesisTool("work/ui", "work dashboard", "src/work/ui"),
+        matchProcess: matchGenesisTool("work/ui", "work dashboard", "src/work/ui", "src/work/lib/server/dashboard"),
     },
     "debugging-master": {
         key: "debugging-master",

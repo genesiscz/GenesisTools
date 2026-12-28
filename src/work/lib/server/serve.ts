@@ -4,10 +4,8 @@
  * a fallback to `index.html`. With no admin that has a device it prints one code bound to the first admin.
  */
 import type { Database } from "bun:sqlite";
-import { existsSync, statSync } from "node:fs";
-import { extname, resolve, sep } from "node:path";
+import { resolve } from "node:path";
 import type { DeviceStore } from "@genesiscz/utils/device-pairing/device-store";
-import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { WorkDoor } from "@genesiscz/utils/work/door";
 import { addPerson, listPeople, PeopleError } from "@genesiscz/utils/work/people/store";
@@ -21,13 +19,12 @@ import { createWorkHttpHandler, EVENTS_PING_MS } from "./http";
 import { IDENTITY_PROVIDER_IDS, IDENTITY_PROVIDERS, type IdentityProvider, type IdentityProviderId } from "./identity";
 import type { InviteProvider } from "./identity/invite";
 import { peopleEntry } from "./people-entry";
+import { staticAnswer } from "./static";
 
 export type { WorkServerConfig } from "./config";
 
 const log = logger.child({ component: "work:serve" });
 
-/** The file of a client build that names its server; a build without one gets the answer of this server. */
-const CLIENT_FILE = "/work-client.json";
 const FIRST_ADMIN_HANDLES = ["admin", "admin-1", "admin-2", "admin-3"];
 /**
  * Seconds a connection may send nothing before Bun closes it (its default is 10). A quiet events stream sends only its
@@ -123,58 +120,6 @@ async function firstAdminCode(
 
     log.info({ person: admin.id }, "work serve: a code for the first admin was made");
     return invite.codeFor(admin.id).code;
-}
-
-/** A path of the client build, or null when it leaves the folder or names no file. */
-function fileIn(dir: string, pathname: string): string | null {
-    let decoded: string;
-
-    try {
-        decoded = decodeURIComponent(pathname);
-    } catch {
-        return null;
-    }
-
-    const path = resolve(dir, `.${decoded}`);
-
-    if (path !== dir && !path.startsWith(`${dir}${sep}`)) {
-        return null;
-    }
-
-    for (const candidate of [path, resolve(path, "index.html")]) {
-        if (existsSync(candidate) && statSync(candidate).isFile()) {
-            return candidate;
-        }
-    }
-
-    return null;
-}
-
-/** The files of a client build: a file, else `index.html` for an address without an extension (a route of the app). */
-function staticAnswer(request: Request, url: URL, ask: { dir: string | null; publicUrl: string }): Response {
-    if (request.method !== "GET" && request.method !== "HEAD") {
-        return new Response("Method not allowed", { status: 405 });
-    }
-
-    const found = ask.dir === null ? null : fileIn(ask.dir, url.pathname);
-
-    if (found !== null) {
-        return new Response(Bun.file(found));
-    }
-
-    if (url.pathname === CLIENT_FILE) {
-        return new Response(SafeJSON.stringify({ server: ask.publicUrl }, { strict: true }), {
-            headers: { "content-type": "application/json", "cache-control": "no-cache" },
-        });
-    }
-
-    const index = ask.dir === null ? null : fileIn(ask.dir, "/index.html");
-
-    if (index !== null && extname(url.pathname) === "") {
-        return new Response(Bun.file(index), { headers: { "cache-control": "no-cache" } });
-    }
-
-    return new Response("Not found", { status: 404 });
 }
 
 /** Starts the server of this home's store. A test passes port 0 and a temp home. */

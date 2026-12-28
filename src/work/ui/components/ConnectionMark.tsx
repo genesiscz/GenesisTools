@@ -70,6 +70,17 @@ export function ConnectionMark({ status }: { status: LiveStatus }) {
                 <span>{face.label}</span>
                 {since !== undefined && <EventTime at={since} label="Not reachable since" prefix="since" room="row" />}
             </span>
+            {detail.newBuild && status === "live" && (
+                <button
+                    type="button"
+                    className="work-link"
+                    title="This tab runs an older version of the dashboard. A reload brings the new one; the address keeps your place."
+                    onClick={() => window.location.reload()}
+                    data-live-new-build=""
+                >
+                    New version: reload
+                </button>
+            )}
             {status === "offline" && (
                 <button
                     type="button"

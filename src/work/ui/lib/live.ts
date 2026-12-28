@@ -26,9 +26,19 @@ export interface LiveDetail {
     downSince: number | null;
     failures: number;
     retry: () => void;
+    /** The server serves a newer build of the page than the one this tab runs. */
+    newBuild: boolean;
 }
 
-const DETAIL_NONE: LiveDetail = { downSince: null, failures: 0, retry: () => {} };
+/** The build this tab runs; undefined on the dev server, which reloads the page itself. */
+const OWN_BUILD: string | undefined = import.meta.env.VITE_WORK_BUILD;
+
+/** True when the server names a build and this tab runs another one. */
+export function isOtherBuild(served: string | undefined, own: string | undefined): boolean {
+    return served !== undefined && own !== undefined && served !== own;
+}
+
+const DETAIL_NONE: LiveDetail = { downSince: null, failures: 0, retry: () => {}, newBuild: false };
 // One per tab: the live hook writes it, the mark reads it.
 let detailNow: LiveDetail = DETAIL_NONE;
 const detailListeners = new Set<() => void>();
@@ -37,7 +47,8 @@ function setLiveDetail(next: LiveDetail): void {
     if (
         next.downSince === detailNow.downSince &&
         next.failures === detailNow.failures &&
-        next.retry === detailNow.retry
+        next.retry === detailNow.retry &&
+        next.newBuild === detailNow.newBuild
     ) {
         return;
     }
@@ -210,6 +221,7 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         const retryNow = (): void => retry();
         let waiting = new Set<string>();
         let missed = false;
+        let newBuild = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const hiddenRead = pacedCall(() => {
             for (const queryKey of hiddenKeys.current ?? []) {
@@ -253,13 +265,13 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
             if (!navigator.onLine) {
                 downSince ??= Date.now();
                 setStatus("offline");
-                setLiveDetail({ downSince, failures, retry: retryNow });
+                setLiveDetail({ downSince, failures, retry: retryNow, newBuild });
                 return;
             }
 
             const down = stream === "closed" || failures >= OFFLINE_AFTER_FAILURES;
             setStatus(stream === "open" ? "live" : down ? "offline" : "connecting");
-            setLiveDetail({ downSince: stream === "open" ? null : downSince, failures, retry: retryNow });
+            setLiveDetail({ downSince: stream === "open" ? null : downSince, failures, retry: retryNow, newBuild });
         };
 
         // The browser says when the network goes and comes back; the stream itself can stay open for a while (W3-11).
@@ -277,13 +289,18 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         };
 
         const onHello = (data: string) => {
-            const hello = parseData<{ seq: number; access?: string | null }>(data);
+            const hello = parseData<{ seq: number; access?: string | null; build?: string }>(data);
 
             if (hello === null) {
                 return;
             }
 
             followAccess(hello.access ?? null, false);
+
+            if (isOtherBuild(hello.build, OWN_BUILD) !== newBuild) {
+                newBuild = !newBuild;
+                show();
+            }
 
             // A hello after a gap (or from a new tab that took the stream over): changes were missed meanwhile.
             if (seq !== null && hello.seq !== seq) {
