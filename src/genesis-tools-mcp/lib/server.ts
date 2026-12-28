@@ -360,7 +360,7 @@ const loadedGroups = new Map<string, Promise<LoadedToolGroup>>();
 
 /**
  * The groups a capability list exposes: unset means every group that is not opt-in, a list means the groups it names.
- * An opt-in group (alza, waze) loads only when named, never for an unset list.
+ * An opt-in group (alza, clips, waze) loads only when named, never for an unset list.
  */
 export function enabledToolGroups(rows: readonly ToolGroupRow[], capabilities: string[] | undefined): ToolGroupRow[] {
     return rows.filter((row) => (capabilities === undefined ? !row.optIn : capabilities.includes(row.id)));
