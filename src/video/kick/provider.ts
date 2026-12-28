@@ -1,7 +1,7 @@
 import { mapPool } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
 import { chooseQuality } from "@genesiscz/utils/video/choose-quality";
-import { readStreamSpan, readVodPlayback, type StreamSpan } from "../clips/hls";
+import { readClipPlaylist, readStreamSpan, readVodPlayback, type StreamSpan } from "../clips/hls";
 import type { Clip, ClipProvider, ClipSource, OffsetSource, PlacedClips, Vod, VodPlayback } from "../clips/types";
 import {
     fetchKickClip,
@@ -326,7 +326,7 @@ export const kickProvider: ClipProvider = {
     fetchClip: fetchKickClip,
     clipQualities: false,
     clipTimesFromPlaylist: true,
-    // Kick's clip playlist is one media playlist in the stream's own quality; no other rendition exists.
+    // Kick serves a clip in the stream's own quality only, also when a master playlist adds subtitles to it.
     clipMedia: async ({ clip, quality, signal }) => {
         chooseQuality({ options: ["source"], quality, names: (name) => [name], height: () => null });
 
@@ -334,9 +334,9 @@ export const kickProvider: ClipProvider = {
             throw new Error(`Kick names no playlist for clip ${clip.id}`);
         }
 
-        // ffmpeg starts at the address the checked fetch ended at, the one whose playlist was validated.
-        const fetched = await fetchKickText(clip.mediaUrl, signal);
-        return { url: fetched.url || clip.mediaUrl, quality: "source", best: true };
+        // The address the checked fetch ended at, the one whose playlist was validated.
+        const { url } = await readClipPlaylist({ url: clip.mediaUrl, fetchText: fetchKickText, signal });
+        return { url, quality: "source", best: true };
     },
     clipFileId: (clip) => clip.id.replace(/^clip_/, ""),
     clipIdFromFileName: (name) => {
