@@ -540,7 +540,8 @@ test("the deadline is idle, so a stream that keeps sending outlives one timeout 
     const response = await fetchWhamResponse({
         input: URL,
         init: { body: "{}" },
-        timeoutMs: 40,
+        // Eight chunks last longer than one window, and each has 250 ms to spare: 25 ms failed on a loaded Mac.
+        timeoutMs: 300,
         fetch: async () =>
             new Response(
                 new ReadableStream<Uint8Array>({
@@ -552,7 +553,7 @@ test("the deadline is idle, so a stream that keeps sending outlives one timeout 
                             return;
                         }
 
-                        await Bun.sleep(15);
+                        await Bun.sleep(50);
                         controller.enqueue(next);
                     },
                 }),
