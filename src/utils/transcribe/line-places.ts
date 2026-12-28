@@ -456,9 +456,10 @@ export function placeBeforeReconnects<
             for (const one of run) {
                 shiftSec = Math.max(shiftSec, one.shiftSec ?? shiftSec);
                 const { startSec, endSec } = one.segment;
-                // Nothing that was said before the new connection ends after it began, also a segment whose words
-                // stand nowhere. A segment that the energy already put further keeps that place.
-                applied = Math.max(Math.min(shiftSec, limitSec - endSec), placed[one.index]!.startSec - startSec);
+                // A segment that the energy put further keeps that place, but nothing that was said before the new
+                // connection ends after it began, also a segment whose words stand nowhere.
+                const furthest = Math.max(shiftSec, placed[one.index]!.startSec - startSec);
+                applied = Math.max(0, Math.min(furthest, limitSec - endSec));
                 moved[one.index] = { ...placed[one.index]!, startSec: startSec + applied, endSec: endSec + applied };
             }
 

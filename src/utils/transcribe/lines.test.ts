@@ -48,6 +48,15 @@ describe("the segments just before a new connection", () => {
 
         expect(found).toEqual([40, 60, 80, 98, 100]);
     });
+
+    test("a segment that the energy put after the new connection began ends before it", () => {
+        const segments = [...early, segment(90, 0), segment(100, 1)];
+        const placed = segments.map((one) => (one.startSec === 90 ? { ...one, startSec: 105, endSec: 107 } : one));
+
+        expect(placeBeforeReconnects(segments, placed, lines).segments.map(({ startSec }) => startSec)).toEqual([
+            40, 60, 80, 98, 100,
+        ]);
+    });
 });
 
 describe("heard words", () => {
