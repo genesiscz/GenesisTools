@@ -121,10 +121,30 @@ export async function holesOf(
         throw new Error(`${path} holds neither a picture nor sound`);
     }
 
-    // A cut keeps the frames before its start with a time below zero, and nobody sees them.
-    const start = Math.max(0, Math.min(...all.map((track) => track.first)));
+    // A cut keeps the frames before its start with a time below zero, and nobody sees them. An MP4 whose first frame
+    // comes later is black until then, while the clock of a transport stream starts anywhere.
+    const first = Math.max(0, Math.min(...all.map((track) => track.first)));
+    const start = /\.m?ts$/i.test(path) ? first : 0;
     const end = Math.max(start + lengthSec, ...all.map((track) => track.end));
     return all.flatMap((track) => track.holes(start, end)).sort((a, b) => a.fromSec - b.fromSec);
+}
+
+/** When the first picture of a movie shows. Until then an MP4 is black. */
+export async function firstPictureSec(path: string, { signal }: { signal?: AbortSignal } = {}): Promise<number> {
+    let text = "";
+    const decoder = new TextDecoder();
+    await runVideoCommand({
+        command: [
+            ...["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time"],
+            ...["-of", "csv=p=0", resolve(path)],
+        ],
+        signal,
+        timeoutMs: 60_000,
+        onStdout: (chunk) => {
+            text += decoder.decode(chunk, { stream: true });
+        },
+    });
+    return Number.parseFloat(text) || 0;
 }
 
 /** Seconds of the movie that miss the picture, the sound or both. */

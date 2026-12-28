@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { formatBytes, formatTimecode } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { slugify } from "@genesiscz/utils/string";
-import { holesOf } from "@genesiscz/utils/video/holes";
+import { firstPictureSec, holesOf } from "@genesiscz/utils/video/holes";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { discardParts, partsDirFor } from "../stream/download";
 import {
@@ -30,8 +30,12 @@ const UNKNOWN_BITRATE_BPS = 12_000_000;
 /** A cut this long is saved part by part, so a stopped download goes on where it was; a shorter one is one ffmpeg copy. */
 const PARTS_FROM_SEC = 10 * 60;
 
-/** A short cut with a gap is loaded once more: ffmpeg reads the network itself and says nothing about a lost part. */
-const SHORT_CUT_LOADS = 2;
+/** A cut with a gap is made once more: ffmpeg reads the network itself and says nothing about a lost part. */
+const CUT_LOADS = 2;
+/** More than one part of a playlist: the sites make them 10 seconds long. */
+const LEAD_SEC = 12;
+/** Nobody sees a shorter black start. */
+const BLACK_START_SEC = 0.05;
 
 export interface VodPartResult {
     output: string;
@@ -106,6 +110,55 @@ async function gapsOf({
 }
 
 /**
+ * Cuts a range out of a playlist and answers what is missing in it, in seconds of the VOD.
+ *
+ * The playlist's lengths and the clock inside the video drift apart (1.8 s after two and a half hours, seen 2026-12-28).
+ * For a start in that stretch ffmpeg opens a part that begins after it, so the file is black at first. The next try then
+ * reads from one part earlier.
+ */
+export async function cutPlaylist({
+    input,
+    output,
+    cut,
+    vodFromSec,
+    known = [],
+    local = false,
+    signal,
+    timeoutMs,
+}: {
+    input: string;
+    output: string;
+    /** In seconds of the playlist. */
+    cut: { fromSec: number; lengthSec: number };
+    /** Where the cut starts in the VOD. */
+    vodFromSec: number;
+    known?: readonly VodHole[];
+    local?: boolean;
+    signal?: AbortSignal;
+    timeoutMs: number;
+}): Promise<VodHole[]> {
+    let gaps: VodHole[] = [];
+    let leadSec = 0;
+
+    for (let load = 1; load <= CUT_LOADS; load++) {
+        await runVideoCommand({
+            command: copyToMp4Command({ input, output, cut: { ...cut, leadSec }, local }),
+            signal,
+            timeoutMs,
+        });
+        gaps = await gapsOf({ output, fromSec: vodFromSec, toSec: vodFromSec + cut.lengthSec, known, signal });
+
+        if (gaps.length === 0 && (await firstPictureSec(output, { signal })) < BLACK_START_SEC) {
+            break;
+        }
+
+        leadSec = Math.min(LEAD_SEC, cut.fromSec);
+    }
+
+    return gaps;
+}
+
+/**
  * Cuts `fromSec`..`toSec` of the VOD into an MP4 with `ffmpeg -ss … -t … -c copy`, so the cut starts at the
  * keyframe at or before `fromSec`. ffmpeg writes into a private folder and the file takes its final name only after
  * ffmpeg exits 0 (see `writeThenPublish`); a failed or cancelled short cut leaves nothing behind. From 10 minutes on,
@@ -177,29 +230,36 @@ export async function downloadVodPart({
     const timeoutMs = Math.max(10 * 60_000, lengthSec * 1000);
 
     if (playlist) {
-        const { playlistPath, startSec, holes } = await downloadVodParts({
+        const parts = await downloadVodParts({
             playlist,
             provider: vod.provider,
-            fromSec,
+            fromSec: Math.max(0, fromSec - LEAD_SEC),
             toSec,
             partsDir,
             jobs,
             signal,
             onProgress,
         });
+        const { playlistPath, startSec } = parts;
+        const holes = parts.holes.filter((hole) => hole.toSec > fromSec);
         const whole = fromSec <= 0 && toSec >= playback.durationSec;
-        const cut = whole ? undefined : { fromSec: Math.max(0, fromSec - startSec), lengthSec };
+        const cut = { fromSec: Math.max(0, fromSec - startSec), lengthSec };
+        let gaps: VodHole[] = [];
         const joined = await writeThenPublish({
             output,
             force,
-            write: (part) =>
-                runVideoCommand({
-                    command: copyToMp4Command({ input: playlistPath, output: part, cut, local: true }),
-                    signal,
-                    timeoutMs,
-                }),
+            write: async (part) => {
+                const file = { input: playlistPath, output: part, local: true };
+
+                if (!whole) {
+                    gaps = await cutPlaylist({ ...file, cut, vodFromSec: fromSec, known: holes, signal, timeoutMs });
+                    return;
+                }
+
+                await runVideoCommand({ command: copyToMp4Command(file), signal, timeoutMs });
+                gaps = await gapsOf({ output: part, fromSec, toSec, known: holes, signal });
+            },
         });
-        const gaps = joined === "saved" ? await gapsOf({ output, fromSec, toSec, known: holes, signal }) : [];
         discardParts(partsDir);
         const size = statSync(output).size;
         logger.debug({ provider: vod.provider, vod: vod.id, output, fromSec, toSec, size, holes }, "VOD parts joined");
@@ -212,18 +272,8 @@ export async function downloadVodPart({
         output,
         force,
         write: async (part) => {
-            for (let load = 1; load <= SHORT_CUT_LOADS; load++) {
-                await runVideoCommand({
-                    command: copyToMp4Command({ input, output: part, cut: { fromSec, lengthSec } }),
-                    signal,
-                    timeoutMs,
-                });
-                gaps = await gapsOf({ output: part, fromSec, toSec, known: [], signal });
-
-                if (gaps.length === 0) {
-                    return;
-                }
-            }
+            const cut = { fromSec, lengthSec };
+            gaps = await cutPlaylist({ input, output: part, cut, vodFromSec: fromSec, signal, timeoutMs });
         },
     });
     const bytes = statSync(output).size;

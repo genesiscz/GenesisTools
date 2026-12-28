@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { hlsInputArgs } from "@genesiscz/utils/hls/ffmpeg-input";
 import { type HlsMediaPlaylist, parsePlaylist } from "@genesiscz/utils/hls/playlist";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { holesOf } from "@genesiscz/utils/video/holes";
+import { firstPictureSec, holesOf } from "@genesiscz/utils/video/holes";
+import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { readKickEmotes } from "../kick/chat";
 import { kickProvider } from "../kick/provider";
 import { fetchTwitchClip } from "../twitch/api";
@@ -17,6 +18,7 @@ import { copyToMp4Command } from "./files";
 import { readStreamSpan } from "./hls";
 import { providerSection, readManifest, recordClips, updateManifestFile } from "./manifest";
 import type { ChatMessage, ChatReader, Clip, Vod } from "./types";
+import { cutPlaylist } from "./vod";
 import { downloadVodParts, partCandidates } from "./vod-parts";
 
 let dir: string;
@@ -323,6 +325,64 @@ describe("downloadVodParts", () => {
         }
     });
 });
+
+describe.skipIf(!Bun.which("ffmpeg"))(
+    "a cut from a recording whose playlist lags behind the clock of the video",
+    () => {
+        let dir: string;
+        let input: string;
+
+        beforeAll(async () => {
+            dir = mkdtempSync(join(tmpdir(), "video-late-cut-"));
+            input = join(dir, "vod.m3u8");
+            const lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:4", "#EXT-X-PLAYLIST-TYPE:VOD"];
+            // Each part holds 4 seconds and the playlist says 3.6, so part 5 stands at 18 s there and starts at 20 s.
+            const parts = Array.from({ length: 8 }, (_, index) => ["#EXTINF:3.6,", `p${index}.ts`]).flat();
+            writeFileSync(input, [...lines, ...parts, "#EXT-X-ENDLIST", ""].join("\n"));
+            await runVideoCommand({
+                command: [
+                    ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x36:r=10:d=32"],
+                    ...["-f", "lavfi", "-i", "sine=440:d=32", "-c:v", "mpeg2video", "-g", "20", "-c:a", "aac"],
+                    ...["-f", "segment", "-segment_time", "4", "-segment_format", "mpegts", join(dir, "p%d.ts")],
+                ],
+                timeoutMs: 60_000,
+            });
+        });
+
+        afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+        it("starts with a picture, although ffmpeg opens a part that begins too late", async () => {
+            const cut = { fromSec: 18.5, lengthSec: 4 };
+            const late = join(dir, "late.mp4");
+            await runVideoCommand({
+                command: copyToMp4Command({ input, output: late, cut, local: true }),
+                timeoutMs: 60_000,
+            });
+            expect(await firstPictureSec(late)).toBeCloseTo(1.5, 1);
+            expect((await holesOf(late, { lengthSec: 4 })).map((hole) => [hole.kind, hole.fromSec])).toEqual([
+                ["picture", 0],
+                ["sound", 0],
+            ]);
+
+            const output = join(dir, "cut.mp4");
+            expect(await cutPlaylist({ input, output, cut, vodFromSec: 18.5, local: true, timeoutMs: 60_000 })).toEqual(
+                []
+            );
+            expect(await firstPictureSec(output)).toBe(0);
+            expect(await holesOf(output, { lengthSec: 4 })).toEqual([]);
+        });
+
+        it("needs one try when the part begins before the cut", async () => {
+            const output = join(dir, "early.mp4");
+            const cut = { fromSec: 16.5, lengthSec: 4 };
+            await runVideoCommand({
+                command: copyToMp4Command({ input, output, cut, local: true }),
+                timeoutMs: 60_000,
+            });
+            expect(await firstPictureSec(output)).toBe(0);
+        });
+    }
+);
 
 describe.skipIf(!Bun.which("ffmpeg"))("a Kick clip, whose parts are byte ranges of several files", () => {
     const SITE = "https://clips.kick.com/made-up/";
