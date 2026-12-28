@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { arrival, authFor, onceUntilFailed, resolveServerBase, serverOfFile } from "@app/work/ui/lib/connection";
 import { openWorkFeed } from "@app/work/ui/lib/live-feed";
+import { withTimeout } from "@genesiscz/utils/async";
 
 const ORIGIN = "http://127.0.0.1:4100";
 
@@ -89,6 +90,69 @@ describe("work client connection", () => {
             feed.close();
         } finally {
             Object.assign(globalThis, { EventSource: real });
+        }
+    });
+
+    it("tells a tab that joins which build the server serves, without the old hello's sequence", async () => {
+        const realSource = globalThis.EventSource;
+        const realLocks = Object.getOwnPropertyDescriptor(navigator, "locks");
+        const sources: FakeEventSource[] = [];
+        class FakeEventSource extends EventTarget {
+            static readonly OPEN = 1;
+            static readonly CLOSED = 2;
+            readyState = 0;
+            onopen: unknown = null;
+            onerror: unknown = null;
+            constructor() {
+                super();
+                sources.push(this);
+            }
+            close(): void {}
+        }
+        let held = false;
+        Object.assign(globalThis, { EventSource: FakeEventSource });
+        // The first tab gets the lock and the stream; the next one waits for it, as a follower does.
+        Object.defineProperty(navigator, "locks", {
+            configurable: true,
+            value: {
+                request: async (_name: string, _options: unknown, run: () => Promise<void>) => {
+                    if (!held) {
+                        held = true;
+                        await run();
+                    }
+                },
+            },
+        });
+        const hello = '{"seq":4,"build":"p2"}';
+
+        try {
+            const whenBase = (run: (base: string) => void) => {
+                run("");
+                return () => {};
+            };
+            const leader = openWorkFeed(() => {}, { whenBase });
+            sources[0]?.dispatchEvent(new MessageEvent("hello", { data: hello }));
+            const told = Promise.withResolvers<string>();
+            const follower = openWorkFeed(
+                (message) => {
+                    if (message.kind === "build") {
+                        told.resolve(message.data);
+                    }
+                },
+                { whenBase }
+            );
+
+            expect(await withTimeout(told.promise, 2000, new Error("no build was told"))).toBe(hello);
+            follower.close();
+            leader.close();
+        } finally {
+            Object.assign(globalThis, { EventSource: realSource });
+
+            if (realLocks) {
+                Object.defineProperty(navigator, "locks", realLocks);
+            } else {
+                Reflect.deleteProperty(navigator, "locks");
+            }
         }
     });
 

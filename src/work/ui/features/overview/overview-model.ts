@@ -5,6 +5,7 @@
 import type { PairingFace } from "@app/work/ui/lib/pairing";
 import type { Tone } from "@app/work/ui/lib/vocab";
 import type { ListResult, WorkResults } from "@genesiscz/utils/work/handlers";
+import type { ItemType, Severity } from "@genesiscz/utils/work/model/vocab";
 import type { TriageGroup } from "@genesiscz/utils/work/read";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 
@@ -343,4 +344,81 @@ export interface TakenRows {
  */
 export function withoutTaken<T extends { ref: string }>(rows: readonly T[], taken: TakenRows, readAt: number): T[] {
     return rows.filter((row) => taken.readAt !== readAt || !taken.refs.has(row.ref));
+}
+
+/** The dialog's choices for an accept (W3-40): the type, the severity, a parent and, for one item, the title. */
+export interface AcceptChoice {
+    type: ItemType;
+    severity: Severity | undefined;
+    parent: string | undefined;
+    title: string;
+}
+
+/** The writes of one accept, as the triage page sends them. */
+export interface AcceptWrites {
+    /** True when the store changed no item. */
+    accept(): Promise<boolean>;
+    retitle(ref: string, title: string): Promise<void>;
+    move(ref: string, parent: string): Promise<void>;
+    clearSeverity(ref: string): Promise<void>;
+    /** Takes the one undo entry of this accept, before any later write that can fail. */
+    record(done: AcceptDone): void;
+}
+
+export interface AcceptDone {
+    /** False for a second try: the items were accepted before, and only the severity is left to clear. */
+    accepted: boolean;
+    clears: boolean;
+    retitled: boolean;
+    /** The rows moved under the parent so far; it grows after `record`, so an undo reads it when it runs. */
+    moved: ReadonlySet<string>;
+}
+
+/** Accepts the rows and applies the dialog's other choices; false when nothing was left to change. */
+export async function acceptRows({
+    refs,
+    before,
+    choice,
+    writes,
+}: {
+    refs: readonly string[];
+    before: readonly TriageRow[];
+    choice: AcceptChoice;
+    writes: AcceptWrites;
+}): Promise<boolean> {
+    const accepted = !(await writes.accept());
+    // The dialog starts at the severity the rows share, so "Not judged" on such rows is a choice to clear it.
+    const shared = before[0]?.severity;
+    const clears =
+        choice.severity === undefined && shared !== undefined && before.every((row) => row.severity === shared);
+
+    // A row that still shows that severity was accepted by an earlier try whose clear failed.
+    if (!accepted && !clears) {
+        return false;
+    }
+
+    const single = refs.length === 1 ? before.find((row) => row.ref === refs[0]) : undefined;
+    const title = choice.title.trim();
+    const retitled = accepted && single !== undefined && title.length > 0 && title !== single.title;
+    const moved = new Set<string>();
+    writes.record({ accepted, clears, retitled, moved });
+
+    if (retitled && single !== undefined) {
+        await writes.retitle(single.ref, title);
+    }
+
+    if (accepted && choice.parent !== undefined) {
+        for (const ref of refs) {
+            await writes.move(ref, choice.parent);
+            moved.add(ref);
+        }
+    }
+
+    if (clears) {
+        for (const ref of refs) {
+            await writes.clearSeverity(ref);
+        }
+    }
+
+    return true;
 }

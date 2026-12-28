@@ -11,6 +11,8 @@ export type FeedStatus = "open" | "connecting" | "closed";
 
 export type FeedMessage =
     | { kind: "hello"; data: string }
+    /** The newest hello again, for a tab that joins: read for its page build only, its `seq` is old. */
+    | { kind: "build"; data: string }
     | { kind: "changed"; data: string }
     /** What the signed-in person may do changed. */
     | { kind: "access"; data: string }
@@ -38,6 +40,7 @@ function isFeedMessage(value: unknown): value is FeedMessage {
     const kind: unknown = Reflect.get(value, "kind");
     return (
         kind === "hello" ||
+        kind === "build" ||
         kind === "changed" ||
         kind === "access" ||
         kind === "status" ||
@@ -126,7 +129,13 @@ export function openWorkFeed(
 
     const channel = new BroadcastChannel(CHANNEL_NAME);
     const abort = new AbortController();
-    let leading: { status: FeedStatus; failures: number; stop: () => void; restart: () => void } | null = null;
+    let leading: {
+        status: FeedStatus;
+        failures: number;
+        hello?: string;
+        stop: () => void;
+        restart: () => void;
+    } | null = null;
 
     channel.onmessage = (event: MessageEvent) => {
         if (!isFeedMessage(event.data)) {
@@ -140,6 +149,10 @@ export function openWorkFeed(
                     status: leading.status,
                     failures: leading.failures,
                 } satisfies FeedMessage);
+
+                if (leading.hello !== undefined) {
+                    channel.postMessage({ kind: "build", data: leading.hello } satisfies FeedMessage);
+                }
             }
 
             return;
@@ -163,12 +176,19 @@ export function openWorkFeed(
                     return;
                 }
 
-                const lead = { status: "connecting" as FeedStatus, failures: 0, stop: () => {}, restart: () => {} };
+                const lead: NonNullable<typeof leading> = {
+                    status: "connecting",
+                    failures: 0,
+                    stop: () => {},
+                    restart: () => {},
+                };
                 leading = lead;
                 const emit = (message: FeedMessage): void => {
                     if (message.kind === "status") {
                         lead.status = message.status;
                         lead.failures = message.failures ?? lead.failures;
+                    } else if (message.kind === "hello") {
+                        lead.hello = message.data;
                     }
 
                     onMessage(message);

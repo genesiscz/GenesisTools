@@ -35,7 +35,9 @@ import { Select } from "@ui/arc/select/select";
 import { Inbox } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import {
+    type AcceptChoice,
     acceptableRefs,
+    acceptRows,
     acceptTitle,
     confirmableRefs,
     duplicateRefs,
@@ -80,14 +82,6 @@ interface Receipt {
     changedNothing?: boolean;
     /** Takes the write back; the receipt offers it as a button. */
     undo?: () => void;
-}
-
-/** The dialog's choices for an accept (W3-40): the type, the severity, a parent and, for one item, the title. */
-interface AcceptChoice {
-    type: ItemType;
-    severity: Severity | undefined;
-    parent: string | undefined;
-    title: string;
 }
 
 /** What nobody owns in one project and what waits for the owner, in the groups of `triage`, with verbs per row. */
@@ -203,110 +197,113 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
     const onAccept = async (refs: string[], choice: AcceptChoice): Promise<boolean> =>
         run(refs, async () => {
             const before = refs.flatMap((ref) => byRef.get(ref) ?? []);
-            const reply = await accept.mutateAsync({
-                params: {
-                    refs,
-                    type: choice.type,
-                    ...(choice.severity !== undefined ? { severity: choice.severity } : {}),
-                },
-                undo: false,
-            });
-
-            if (changedNothing(reply)) {
-                return UNCHANGED;
-            }
-
             const single = refs.length === 1 && refs[0] !== undefined ? byRef.get(refs[0]) : undefined;
-            // The dialog starts at the severity the rows share, so "Not judged" on such rows is a choice to clear it.
-            const shared = before[0]?.severity;
-            const clears =
-                choice.severity === undefined && shared !== undefined && before.every((row) => row.severity === shared);
-            const retitled =
-                single !== undefined && choice.title.trim().length > 0 && choice.title.trim() !== single.title;
+            const title = choice.title.trim() || single?.title;
+            let receipt: Receipt = UNCHANGED;
+            const changed = await acceptRows({
+                refs,
+                before,
+                choice,
+                writes: {
+                    accept: async () => {
+                        const reply = await accept.mutateAsync({
+                            params: {
+                                refs,
+                                type: choice.type,
+                                ...(choice.severity !== undefined ? { severity: choice.severity } : {}),
+                            },
+                            undo: false,
+                        });
+                        return changedNothing(reply);
+                    },
+                    retitle: async (ref, next) => {
+                        await edit.mutateAsync({ params: { ref, title: next }, call: { project }, undo: false });
+                    },
+                    move: async (ref, parent) => {
+                        await move.mutateAsync({ ref, parent });
+                    },
+                    clearSeverity: async (ref) => {
+                        await edit.mutateAsync({ params: { ref, severity: null }, call: { project }, undo: false });
+                    },
+                    record: ({ accepted, clears, retitled, moved }) => {
+                        const done = one(refs, accepted ? "Accepted" : "Cleared the severity of");
+                        // One undo for the whole accept (W3-40): back to top level, the old type, severity and title,
+                        // then spotted.
+                        const takeBack = async (): Promise<void> => {
+                            for (const row of before) {
+                                if (moved.has(row.ref)) {
+                                    await writeWorkLoose(client, "move", { ref: row.ref, parent: null }, { project });
+                                }
 
-            if (single !== undefined && retitled) {
-                await edit.mutateAsync({
-                    params: { ref: single.ref, title: choice.title.trim() },
-                    call: { project },
-                    undo: false,
-                });
-            }
+                                const judged =
+                                    accepted && choice.severity !== undefined && choice.severity !== row.severity;
+                                const restore = {
+                                    ...(accepted && choice.type !== row.type ? { type: row.type } : {}),
+                                    ...(clears || judged ? { severity: row.severity ?? null } : {}),
+                                    ...(retitled && row.ref === single?.ref ? { title: row.title } : {}),
+                                };
 
-            if (choice.parent !== undefined) {
-                for (const ref of refs) {
-                    await move.mutateAsync({ ref, parent: choice.parent });
-                }
-            }
+                                if (Object.keys(restore).length > 0) {
+                                    await writeWorkLoose(client, "edit", { ref: row.ref, ...restore }, { project });
+                                }
+                            }
 
-            if (clears) {
-                for (const ref of refs) {
-                    await edit.mutateAsync({ params: { ref, severity: null }, call: { project }, undo: false });
-                }
-            }
+                            if (accepted) {
+                                await writeWorkLoose(client, "unaccept", { refs }, { project });
+                            }
 
-            // One undo for the whole accept (W3-40): back to top level, the old type, severity and title, then spotted.
-            const takeBack = async (): Promise<void> => {
-                for (const row of before) {
-                    if (choice.parent !== undefined) {
-                        await writeWorkLoose(client, "move", { ref: row.ref, parent: null }, { project });
-                    }
-
-                    const restore = {
-                        ...(choice.type !== row.type ? { type: row.type } : {}),
-                        ...(clears || (choice.severity !== undefined && choice.severity !== row.severity)
-                            ? { severity: row.severity ?? null }
-                            : {}),
-                        ...(retitled && row.ref === single?.ref ? { title: row.title } : {}),
-                    };
-
-                    if (Object.keys(restore).length > 0) {
-                        await writeWorkLoose(client, "edit", { ref: row.ref, ...restore }, { project });
-                    }
-                }
-
-                await writeWorkLoose(client, "unaccept", { refs }, { project });
-                setReceipt(null);
-            };
-            const accepted: Receipt = one(refs, "Accepted");
-            pushUndo({
-                label: single !== undefined ? `Accepted "${choice.title.trim() || single.title}"` : accepted.text,
-                undo: takeBack,
-                redo: async () => {
-                    await writeWorkLoose(
-                        client,
-                        "accept",
-                        {
-                            refs,
-                            type: choice.type,
-                            ...(choice.severity !== undefined ? { severity: choice.severity } : {}),
-                        },
-                        { project }
-                    );
-
-                    for (const ref of refs) {
-                        const again = {
-                            ...(clears ? { severity: null } : {}),
-                            ...(retitled && ref === single?.ref ? { title: choice.title.trim() } : {}),
+                            setReceipt(null);
                         };
+                        pushUndo({
+                            label: accepted && single !== undefined ? `Accepted "${title}"` : done.text,
+                            undo: takeBack,
+                            redo: async () => {
+                                if (accepted) {
+                                    await writeWorkLoose(
+                                        client,
+                                        "accept",
+                                        {
+                                            refs,
+                                            type: choice.type,
+                                            ...(choice.severity !== undefined ? { severity: choice.severity } : {}),
+                                        },
+                                        { project }
+                                    );
+                                }
 
-                        if (Object.keys(again).length > 0) {
-                            await writeWorkLoose(client, "edit", { ref, ...again }, { project });
-                        }
+                                for (const ref of refs) {
+                                    const again = {
+                                        ...(clears ? { severity: null } : {}),
+                                        ...(retitled && ref === single?.ref ? { title } : {}),
+                                    };
 
-                        if (choice.parent !== undefined) {
-                            await writeWorkLoose(client, "move", { ref, parent: choice.parent }, { project });
-                        }
-                    }
+                                    if (Object.keys(again).length > 0) {
+                                        await writeWorkLoose(client, "edit", { ref, ...again }, { project });
+                                    }
+
+                                    if (accepted && choice.parent !== undefined) {
+                                        await writeWorkLoose(
+                                            client,
+                                            "move",
+                                            { ref, parent: choice.parent },
+                                            { project }
+                                        );
+                                    }
+                                }
+                            },
+                        });
+                        receipt = {
+                            ...done,
+                            ...(done.item !== undefined && single !== undefined && title !== undefined
+                                ? { item: { ref: single.ref, title } }
+                                : {}),
+                            ...(accepted ? { note: "It is open work now." } : {}),
+                            undo: () => void workUndo.undo(),
+                        };
+                    },
                 },
             });
-            return {
-                ...accepted,
-                ...(accepted.item !== undefined && single !== undefined
-                    ? { item: { ref: single.ref, title: choice.title.trim() || single.title } }
-                    : {}),
-                note: "It is open work now.",
-                undo: () => void workUndo.undo(),
-            };
+            return changed ? receipt : UNCHANGED;
         });
 
     const onDrop = (): void => {

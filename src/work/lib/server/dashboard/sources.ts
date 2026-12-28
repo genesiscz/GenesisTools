@@ -18,10 +18,26 @@ export interface Sources {
     server: string;
 }
 
-/** The committed code; null outside a git checkout, where nothing tells that the code moved. */
-export async function readSources(folders: readonly string[], cwd = PROJECT_ROOT): Promise<Sources | null> {
+/** The commit of the checkout now; null outside a git checkout. */
+export async function readHead(cwd = PROJECT_ROOT): Promise<string | null> {
     const { executor } = createGit({ cwd });
-    const refs = [...PAGE_PATHS, ...folders.map((folder) => `src/${folder}`)].map((path) => `HEAD:${path}`);
+    const read = await executor.exec(["rev-parse", "HEAD"], { timeout: GIT_TIMEOUT_MS });
+
+    if (!read.success) {
+        log.debug({ cwd, stderr: read.stderr }, "work dashboard: git names no commit of the code");
+        return null;
+    }
+
+    return read.stdout.trim();
+}
+
+/** The code of one commit; null outside a git checkout, where nothing tells that the code moved. */
+export async function readSources(
+    folders: readonly string[],
+    { cwd = PROJECT_ROOT, rev = "HEAD" }: { cwd?: string; rev?: string } = {}
+): Promise<Sources | null> {
+    const { executor } = createGit({ cwd });
+    const refs = [...PAGE_PATHS, ...folders.map((folder) => `src/${folder}`)].map((path) => `${rev}:${path}`);
     const read = await executor.exec(["rev-parse", ...refs], { timeout: GIT_TIMEOUT_MS });
 
     if (!read.success) {

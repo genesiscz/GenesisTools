@@ -804,6 +804,30 @@ describe("delivery routes", () => {
         expect(reads).toBe(1);
     });
 
+    test("one failed read of the running sessions answers for its row only", async () => {
+        let reads = 0;
+        const live = sessionLiveness({
+            ...noNativeReceivers,
+            nativeWorkers: () => [],
+            codexWorkerFor: () => null,
+            t3ThreadFor: () => undefined,
+            liveSessions: async () => {
+                reads += 1;
+
+                if (reads === 1) {
+                    throw new Error("ps did not answer");
+                }
+
+                return [{ sessionId: "in-a-pane" }];
+            },
+        });
+
+        await expect(live({ session: "in-a-pane", provider: "claude" })).rejects.toThrow("ps did not answer");
+        expect(await live({ session: "in-a-pane", provider: "claude" })).toBe(true);
+        expect(await live({ session: "ended", provider: "claude" })).toBe(false);
+        expect(reads).toBe(2);
+    });
+
     test("native Claude routing rejects another home or duplicate receivers before any transport", async () => {
         const peer = {
             pid: 42,

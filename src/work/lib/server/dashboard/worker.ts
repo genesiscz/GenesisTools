@@ -2,6 +2,7 @@
 /** The process that answers the dashboard's port: the API of the store and the built page. Started by `main.ts`. */
 import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
+import { PROJECT_ROOT } from "@genesiscz/utils/paths";
 import { DASHBOARDS, resolveDashboardPort } from "@genesiscz/utils/ui/dashboards";
 import { WORK_API_PREFIX } from "@genesiscz/utils/work/remote/routes";
 import { loopbackEntry } from "../entry";
@@ -85,4 +86,4 @@ process.on("message", (message: ToWorker) => {
 });
 // Without its supervisor nobody replaces or stops this process.
 process.on("disconnect", () => process.exit(0));
-tell({ type: "loaded", folders: sourceFolders(Object.keys(require.cache)) });
+tell({ type: "loaded", folders: sourceFolders(Object.keys(require.cache), PROJECT_ROOT) });

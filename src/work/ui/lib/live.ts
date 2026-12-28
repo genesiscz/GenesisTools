@@ -288,6 +288,13 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
             }
         };
 
+        const noteBuild = (build: string | undefined) => {
+            if (isOtherBuild(build, OWN_BUILD) !== newBuild) {
+                newBuild = !newBuild;
+                show();
+            }
+        };
+
         const onHello = (data: string) => {
             const hello = parseData<{ seq: number; access?: string | null; build?: string }>(data);
 
@@ -296,11 +303,7 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
             }
 
             followAccess(hello.access ?? null, false);
-
-            if (isOtherBuild(hello.build, OWN_BUILD) !== newBuild) {
-                newBuild = !newBuild;
-                show();
-            }
+            noteBuild(hello.build);
 
             // A hello after a gap (or from a new tab that took the stream over): changes were missed meanwhile.
             if (seq !== null && hello.seq !== seq) {
@@ -340,6 +343,8 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
                 show();
             } else if (message.kind === "hello") {
                 onHello(message.data);
+            } else if (message.kind === "build") {
+                noteBuild(parseData<{ build?: string }>(message.data)?.build);
             } else if (message.kind === "access") {
                 onAccess(message.data);
             } else if (message.kind === "changed") {

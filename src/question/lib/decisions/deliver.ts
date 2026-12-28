@@ -1140,7 +1140,12 @@ export function sessionLiveness(
         }
 
         running ??= locate().then(
-            (rows) => new Set(rows.flatMap((row) => (row.sessionId ? [row.sessionId.toLowerCase()] : [])))
+            (rows) => new Set(rows.flatMap((row) => (row.sessionId ? [row.sessionId.toLowerCase()] : []))),
+            (error: unknown) => {
+                // A failed read answers for this row only; the next row of the list reads again.
+                running = undefined;
+                throw error;
+            }
         );
         return (await running).has(session.toLowerCase());
     };

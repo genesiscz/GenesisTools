@@ -84,7 +84,8 @@ export function projectCheckouts(db: Database): Record<string, string> {
               GROUP BY i.project, root ORDER BY MAX(c.seq) DESC`
         )
         .all();
-    const checkouts: Record<string, string> = {};
+    // No inherited keys: a project may be named `constructor` or `toString`.
+    const checkouts: Record<string, string> = Object.create(null);
 
     for (const { project, root } of rows) {
         if (checkouts[project] === undefined && basename(root) === project && existsSync(root)) {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { sourceFolders } from "./messages";
 import type { Sources } from "./sources";
 import {
+    buildsToTrash,
     DashboardSupervisor,
     type SupervisorDeps,
     WORKER_MIN_AGE_MS,
@@ -11,6 +12,10 @@ import {
 
 /** The supervisor over scripted code, builds and workers; `steps` holds what happened, in order. */
 function scripted(options: { uncommitted?: boolean } = {}) {
+    const serving: (string | undefined)[] = [];
+    /** What each commit holds, so a read of an earlier commit answers with that code. */
+    const commits: (Sources | null)[] = [];
+    let dirty = options.uncommitted === true;
     const steps: string[] = [];
     const exits: ((exit: WorkerExit) => void)[] = [];
     const world = {
@@ -18,13 +23,25 @@ function scripted(options: { uncommitted?: boolean } = {}) {
         sources: { page: "p1", server: "s1" } as Sources | null,
         failBuild: false,
         failLoad: false,
+        failListen: false,
+        /** Git answers no read while this is set. */
+        unreadable: false,
+        /** A commit that lands while the next build runs. */
+        commitDuringBuild: null as Sources | null,
         ended: null as number | null,
     };
     const deps: SupervisorDeps = {
-        sources: async () => world.sources,
-        uncommitted: async () => options.uncommitted === true,
-        async build(name) {
+        head: async () => (world.sources === null ? null : String(commits.push(world.sources) - 1)),
+        sources: async (_folders, rev) => (world.unreadable ? null : (commits[Number(rev)] ?? null)),
+        uncommitted: async () => dirty,
+        async build(name, served) {
             steps.push(`build ${name}`);
+            serving.push(served);
+
+            if (world.commitDuringBuild !== null) {
+                world.sources = world.commitDuringBuild;
+                world.commitDuringBuild = null;
+            }
 
             if (world.failBuild) {
                 throw new Error("the code does not build");
@@ -41,7 +58,15 @@ function scripted(options: { uncommitted?: boolean } = {}) {
             return {
                 loaded,
                 exited: exited.promise,
-                listen: async () => void steps.push(`listen ${id}`),
+                async listen() {
+                    if (world.failListen) {
+                        world.failListen = false;
+                        queueMicrotask(() => exited.resolve({ code: null, signal: "SIGKILL", killed: true }));
+                        throw new Error("the port is not taken in time");
+                    }
+
+                    steps.push(`listen ${id}`);
+                },
                 async stop() {
                     steps.push(`stop ${id}`);
                     exited.resolve({ code: 0, signal: null });
@@ -53,7 +78,10 @@ function scripted(options: { uncommitted?: boolean } = {}) {
         },
         now: () => world.now,
     };
-    return { world, steps, exits, dashboard: new DashboardSupervisor(deps) };
+    const edit = (value: boolean) => {
+        dirty = value;
+    };
+    return { world, steps, exits, serving, edit, dashboard: new DashboardSupervisor(deps) };
 }
 
 const SMALL = 300 * 1024 ** 2;
@@ -139,13 +167,78 @@ describe("the dashboard's supervisor", () => {
         expect(steps).toHaveLength(3);
     });
 
+    test("a commit that lands during a build is taken by the next look", async () => {
+        const { world, steps, dashboard } = scripted();
+        await dashboard.start();
+        world.sources = { page: "p2", server: "s2" };
+        world.commitDuringBuild = { page: "p3", server: "s3" };
+        await dashboard.seen(SMALL);
+        await dashboard.seen(SMALL);
+        expect(steps.filter((step) => step.startsWith("build"))).toEqual(["build p1", "build p2", "build p3"]);
+    });
+
+    test("a build made after a commit, while edits wait, gets a name of its own", async () => {
+        const { world, steps, edit, dashboard } = scripted();
+        await dashboard.start();
+        edit(true);
+        world.now = 36;
+        world.sources = { page: "p2", server: "s2" };
+        await dashboard.seen(SMALL);
+        expect(steps[3]).toBe("build p2-10");
+    });
+
+    test("a worker whose code git could not name is replaced once git answers, and not without git", async () => {
+        const { world, steps, dashboard } = scripted();
+        world.unreadable = true;
+        world.sources = { page: "p1", server: "s1" };
+        await dashboard.start();
+        await dashboard.seen(SMALL);
+        expect(steps).toHaveLength(3);
+
+        world.unreadable = false;
+        await dashboard.seen(SMALL);
+        expect(steps.slice(3)).toEqual(["build p1", "start 2 p1", "stop 1", "listen 2"]);
+        await dashboard.seen(SMALL);
+        expect(steps).toHaveLength(7);
+    });
+
+    test("a new worker that misses the port is started again, and does not end the dashboard as stopped", async () => {
+        const { world, steps, dashboard } = scripted();
+        await dashboard.start();
+        world.sources = { page: "p2", server: "s2" };
+        world.failListen = true;
+        await dashboard.seen(SMALL);
+        await Bun.sleep(0);
+        expect(steps.slice(3)).toEqual([
+            "build p2",
+            "start 2 p2",
+            "stop 1",
+            "build p2",
+            "start 3 p2",
+            "stop 2",
+            "listen 3",
+        ]);
+        expect(world.ended).toBeNull();
+    });
+
+    test("a build keeps the one the running worker serves, however old it is", async () => {
+        const { world, serving, dashboard } = scripted();
+        await dashboard.start();
+        world.sources = { page: "p2", server: "s2" };
+        await dashboard.seen(SMALL);
+        expect(serving).toEqual([undefined, "p1"]);
+        expect(buildsToTrash(["p5", "p4", "p3", "p2", "p1", "p0"], "p1")).toEqual(["p0"]);
+    });
+
     test("the folders of src/ come from the loaded modules, without the packages", () => {
         const loaded = [
-            "/r/src/work/a.ts",
-            "/r/src/utils/work/b.ts",
-            "/r/node_modules/x/src/y/z.js",
-            "/r/src/index.ts",
+            "/home/alice/src/repo/src/work/a.ts",
+            "/home/alice/src/repo/src/utils/work/b.ts",
+            "/home/alice/src/repo/node_modules/x/src/y/z.js",
+            "/home/alice/src/repo/src/index.ts",
+            "/home/alice/src/other/a.ts",
         ];
-        expect(sourceFolders(loaded)).toEqual(["utils", "work"]);
+        expect(sourceFolders(loaded, "/home/alice/src/repo")).toEqual(["utils", "work"]);
+        expect(sourceFolders(["C:\\src\\repo\\src\\work\\a.ts"], "C:\\src\\repo")).toEqual(["work"]);
     });
 });

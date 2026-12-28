@@ -55,6 +55,11 @@ function releaseNote(released: number, asked: number): string {
     return `Released ${released} ${released === 1 ? "item" : "items"}; they are open again.`;
 }
 
+/** What a release says when it stopped at an error: the claims after it were never asked. */
+function stoppedNote(released: number, asked: number): string {
+    return `Released ${released} of ${asked} items, then stopped at an error; the rest were not tried.`;
+}
+
 const SHOW_LABEL: Record<(typeof WORKERS_SHOW)[number], string> = {
     all: "Every worker",
     live: "Live sessions",
@@ -441,7 +446,7 @@ function WorkerBlock({
         } catch (error) {
             // The releases before the refusal are done, and the claims after it were not tried.
             if (released > 0) {
-                setDone(releaseNote(released, claims.length));
+                setDone(stoppedNote(released, claims.length));
             }
 
             setFailure(refusalWords(error));
