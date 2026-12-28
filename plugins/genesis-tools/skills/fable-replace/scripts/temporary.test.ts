@@ -98,6 +98,22 @@ await runTemporarily({ cwd: ${JSON.stringify(dir)}, run: ${JSON.stringify(run)},
     return { child, exited };
 };
 
+/** Waits until the run has written down which process its command is: a recovery before that has nothing to stop. */
+const commandRecorded = async ({ child, exited }: Awaited<ReturnType<typeof startChild>>) => {
+    const deadline = Date.now() + 30_000;
+    while (
+        !pending().some((f) => fs.readFileSync(path.join(journalHome(), "pending", f), "utf8").includes('"command"'))
+    ) {
+        if (Date.now() > deadline || child.exitCode !== null) {
+            child.kill("SIGKILL");
+            await exited;
+            throw new Error("the record never named the command");
+        }
+
+        await Bun.sleep(100);
+    }
+};
+
 /** Recovery looks once and never waits, so a killed command that is still listed gives its files back at a later start. */
 const recovered = async (): Promise<ReturnType<typeof restorePending>> => {
     const deadline = Date.now() + 30_000;
@@ -332,21 +348,7 @@ describe("runTemporarily", () => {
     test("recovery stops the command a killed run left behind, so it cannot write after the restore", async () => {
         put("a.txt", "old\n");
         const { child, exited } = await startChild("touch started && sleep 1 && printf late > a.txt");
-        const named = () =>
-            pending().some((f) =>
-                fs.readFileSync(path.join(journalHome(), "pending", f), "utf8").includes('"command"')
-            );
-        const deadline = Date.now() + 30_000;
-        while (!named()) {
-            if (Date.now() > deadline || child.exitCode !== null) {
-                child.kill("SIGKILL");
-                await exited;
-                throw new Error("the record never named the command");
-            }
-
-            await Bun.sleep(100);
-        }
-
+        await commandRecorded({ child, exited });
         child.kill("SIGKILL");
         await exited;
         expect(await recovered()).toEqual({ restored: [at("a.txt")], blocked: [] });
@@ -376,9 +378,10 @@ await runTemporarily({ cwd: ${JSON.stringify(dir)}, run: "true", edits });
 
     test("a killed command that is still listed keeps its files for a later start, with no wait", async () => {
         put("a.txt", "old\n");
-        const { child, exited } = await startChild("touch started && sleep 5");
-        child.kill("SIGKILL");
-        await exited;
+        const run = await startChild("touch started && sleep 5");
+        await commandRecorded(run);
+        run.child.kill("SIGKILL");
+        await run.exited;
 
         // The kill does nothing here, so the command stays listed.
         const kill = spyOn(process, "kill").mockImplementation(() => true);
