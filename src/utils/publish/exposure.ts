@@ -18,6 +18,8 @@ export function proxySnippet(input: {
     const { hostname } = origin;
     // A Caddy site without a scheme is HTTPS, so an HTTP origin keeps its scheme; `host` keeps a custom port.
     const caddySite = origin.protocol === "https:" ? origin.host : origin.origin;
+    // Caddy reads a site on port 80 as plain HTTP, which would send the shared files without TLS.
+    const httpsOnPort80 = origin.protocol === "https:" && origin.port === "80";
 
     switch (proxy) {
         case "apache":
@@ -34,6 +36,10 @@ location / {
     proxy_pass ${backend};
 }`;
         case "caddy":
+            if (httpsOnPort80) {
+                return `# Caddy cannot serve HTTPS on port 80. Set publicOrigin to an https origin with another port, then run the setup again.`;
+            }
+
             return `${caddySite} {
     reverse_proxy ${backend}
 }`;

@@ -121,13 +121,25 @@ export function createWorktreeService(
         return driver;
     };
 
+    /** The closes under way: an eviction still ends its daemon watch while the service shuts down. */
+    const closing = new Set<Promise<void>>();
+
     const closeEntry = (key: string, entry: RootEntry, options: { end?: boolean } = {}) => {
         roots.delete(key);
         entry.closed = true;
         const watched = entry.watched;
         entry.watched = null;
         entry.inventory = null;
-        void watched?.close(options).catch((error) => log.debug({ error, root: entry.root }, "closing a watch failed"));
+
+        if (!watched) {
+            return;
+        }
+
+        const work: Promise<void> = watched
+            .close(options)
+            .catch((error) => log.debug({ error, root: entry.root }, "closing a watch failed"))
+            .finally(() => closing.delete(work));
+        closing.add(work);
     };
 
     const makeRoom = (driver: WatchDriverId): boolean => {
@@ -408,6 +420,8 @@ export function createWorktreeService(
             }
 
             await releasing;
+            // Before the drivers go: a close that ends a watch still asks the daemon, within the driver's timeouts.
+            await Promise.all([...closing]);
 
             const loaded = await Promise.allSettled([...drivers.values()]);
             drivers.clear();

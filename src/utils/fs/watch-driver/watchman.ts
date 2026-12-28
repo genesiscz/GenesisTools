@@ -216,6 +216,46 @@ export function watchmanDriver(
         }
     };
 
+    /** The opens between `watch-project` and their hold on the root. */
+    const acquiring = new Set<Promise<unknown>>();
+    let removing: Promise<void> = Promise.resolve();
+
+    /** Runs `acquire` while no release removes a watch. */
+    const duringNoRemoval = async <T>(acquire: () => Promise<T>): Promise<T> => {
+        let seen: Promise<void> | undefined;
+
+        while (seen !== removing) {
+            seen = removing;
+            await seen;
+        }
+
+        const work = acquire();
+        acquiring.add(work);
+
+        try {
+            return await work;
+        } finally {
+            acquiring.delete(work);
+        }
+    };
+
+    /** Runs `remove` after the opens under way took their holds; a later open waits for it. */
+    const withNoOpenUnderWay = async <T>(remove: () => Promise<T>): Promise<T> => {
+        const previous = removing;
+        let done: () => void = () => {};
+        removing = new Promise<void>((resolve) => {
+            done = resolve;
+        });
+
+        try {
+            await previous;
+            await Promise.allSettled([...acquiring]);
+            return await remove();
+        } finally {
+            done();
+        }
+    };
+
     /** `release`, for every root of the ledger or for the one in `only`. */
     const releaseRoots = async (options: {
         idleMs: number;
@@ -266,77 +306,98 @@ export function watchmanDriver(
                 continue;
             }
 
-            // The questions above waited on the daemon: this process or another may have opened the root meanwhile.
-            if (!gone && (inUse.get(root) ?? 0) > 0) {
-                kept.push({ root, reason: "in-use" });
-                continue;
-            }
-
-            const latest = ledgerOf().read()[root];
-
-            if (!gone && latest && now() - latest.lastUsedAt < options.idleMs) {
-                kept.push({ root, reason: "recent" });
-                continue;
-            }
-
-            if (!options.dryRun) {
-                try {
-                    await send((c, done) => c.command(["watch-del", root], done), { timeoutMs: openMs });
-                } catch (error) {
-                    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+            const failure = await withNoOpenUnderWay(async () => {
+                // The questions above waited on the daemon: this process or another may have opened the root meanwhile.
+                if (!gone && (inUse.get(root) ?? 0) > 0) {
+                    kept.push({ root, reason: "in-use" });
+                    return null;
                 }
-            }
 
-            released.push({ root, reason: gone ? "gone" : "idle" });
+                const latest = ledgerOf().read()[root];
+
+                if (!gone && latest && now() - latest.lastUsedAt < options.idleMs) {
+                    kept.push({ root, reason: "recent" });
+                    return null;
+                }
+
+                if (!options.dryRun) {
+                    try {
+                        await send((c, done) => c.command(["watch-del", root], done), { timeoutMs: openMs });
+                    } catch (error) {
+                        return error instanceof Error ? error.message : String(error);
+                    }
+
+                    ledgerOf().forget([root]);
+                }
+
+                released.push({ root, reason: gone ? "gone" : "idle" });
+                return null;
+            });
+
+            if (failure !== null) {
+                return { ok: false, detail: failure };
+            }
         }
 
-        if (!options.dryRun) {
-            ledgerOf().forget([...forgotten, ...released.map((item) => item.root)]);
+        if (!options.dryRun && forgotten.length > 0) {
+            // A root an open took up after `watch-list` answered has a fresh entry, which stays.
+            await withNoOpenUnderWay(async () => ledgerOf().forget(forgotten.filter((root) => !inUse.has(root))));
         }
 
         return { ok: true, released, kept, forgotten };
     };
 
+    /** Watches the root and takes this process's hold on it. */
+    const acquire = async (root: string) => {
+        const before = await watchedRoots();
+        const project = await send((c, done) => c.command(["watch-project", root], done), {
+            timeoutMs: openMs,
+        });
+
+        if (!isRecord(project) || typeof project.watch !== "string") {
+            return null;
+        }
+
+        const watchRoot = project.watch;
+        const relativePath = typeof project.relative_path === "string" ? project.relative_path : undefined;
+
+        if (before && !before.has(watchRoot)) {
+            ledgerOf().record(watchRoot, now());
+        } else {
+            ledgerOf().touch(watchRoot, now());
+        }
+
+        const clock = await send((c, done) => c.command(["clock", watchRoot], done), {
+            timeoutMs: openMs,
+        });
+        const instance = isRecord(clock) && typeof clock.clock === "string" ? clockInstance(clock.clock) : "unknown";
+        inUse.set(watchRoot, (inUse.get(watchRoot) ?? 0) + 1);
+        return { watchRoot, relativePath, instance };
+    };
+
     const open: WatchDriver["open"] = async (spec) => {
-        let watchRoot: string;
-        let relativePath: string | undefined;
-        let instance: string;
+        let acquired: Awaited<ReturnType<typeof acquire>>;
 
         try {
-            const before = await watchedRoots();
-            const project = await send((c, done) => c.command(["watch-project", spec.root], done), {
-                timeoutMs: openMs,
-            });
-
-            if (!isRecord(project) || typeof project.watch !== "string") {
-                return { ok: false, reason: "open-failed", detail: "watch-project gave no watch root" };
-            }
-
-            watchRoot = project.watch;
-            relativePath = typeof project.relative_path === "string" ? project.relative_path : undefined;
-
-            if (before && !before.has(watchRoot)) {
-                ledgerOf().record(watchRoot, now());
-            } else {
-                ledgerOf().touch(watchRoot, now());
-            }
-
-            const clock = await send((c, done) => c.command(["clock", watchRoot], done), {
-                timeoutMs: openMs,
-            });
-            instance = isRecord(clock) && typeof clock.clock === "string" ? clockInstance(clock.clock) : "unknown";
+            acquired = await duringNoRemoval(() => acquire(spec.root));
         } catch (error) {
             const detail = error instanceof Error ? error.message : String(error);
             const missing = /ENOENT|spawn|not found/i.test(detail);
             return { ok: false, reason: missing ? "not-installed" : "open-failed", detail };
         }
 
+        if (!acquired) {
+            return { ok: false, reason: "open-failed", detail: "watch-project gave no watch root" };
+        }
+
+        const { watchRoot, relativePath } = acquired;
+        let { instance } = acquired;
+
         const gitPrefix = toPosix(relative(spec.root, spec.gitDir));
         const insideRoot = gitPrefix !== "" && !gitPrefix.startsWith("..") && !/^[a-zA-Z]:/.test(gitPrefix);
         const seenWarnings = new Set<string>();
         let closed = false;
         let touchedAt = now();
-        inUse.set(watchRoot, (inUse.get(watchRoot) ?? 0) + 1);
 
         const markUsed = (): void => {
             const at = now();

@@ -384,3 +384,50 @@ describe("the watchman driver's release and a root taken up while it asks", () =
         expect(daemon.roots.has("/ours")).toBe(true);
     });
 });
+
+describe("the watchman driver's release and a root that is being opened", () => {
+    it("removes no watch between an open's watch-project and its hold", async () => {
+        const daemon = new FakeDaemon();
+        const client = daemon.client();
+        let holdClock = false;
+        let answerClock: () => void = () => {};
+        let clockAsked: () => void = () => {};
+        const asked = new Promise<void>((resolve) => {
+            clockAsked = resolve;
+        });
+        const driver = watchmanDriver({
+            ledger: memoryLedger(),
+            exists: () => true,
+            client: () => ({
+                ...client,
+                command(args, done) {
+                    if (args[0] === "clock" && holdClock) {
+                        answerClock = () => client.command(args, done);
+                        clockAsked();
+                        return;
+                    }
+
+                    client.command(args, done);
+                },
+            }),
+        });
+        const spec = { root: "/ours", gitDir: "/ours/.git" };
+        const first = await driver.open(spec);
+
+        if (!first.ok) {
+            throw new Error(first.detail);
+        }
+
+        holdClock = true;
+        const second = driver.open(spec);
+        await asked;
+        const closed = first.watched.close({ end: true });
+        await Bun.sleep(20);
+        const removedWhileOpening = !daemon.roots.has("/ours");
+        answerClock();
+        await Promise.all([second, closed]);
+
+        expect(removedWhileOpening).toBe(false);
+        expect(daemon.roots.has("/ours")).toBe(true);
+    });
+});

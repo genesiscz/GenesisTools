@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { format } from "node:util";
 import { markProcess } from "@genesiscz/utils/bun/process-mark";
+import { SECRET_FLAG, SECRET_NAME } from "@genesiscz/utils/cli/secret-names";
 import { isBrokenPipe } from "@genesiscz/utils/cli/stdout";
 import { moduleDir, requireSibling } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -17,10 +18,6 @@ export const FAILURE_MESSAGE_CHARS = 2000;
 export const FAILURE_STACK_CHARS = 8000;
 /** The GenesisTools checkout this code runs from: the main one or a worktree. */
 const TOOLS_ROOT = resolve(moduleDir(import.meta), "../../../..");
-const SECRET_WORD = "(?:token|secret|password|passwd|api[-_]?key|auth|cookie|credential)";
-const SECRET_FLAG = new RegExp(`^--?[\\w-]*${SECRET_WORD}[\\w-]*$`, "i");
-/** A positional argument whose declared name is secret-shaped (`[secret]`) takes a secret value. */
-const SECRET_ARGUMENT = new RegExp(SECRET_WORD, "i");
 /** Commander's own refusals; each starts a stderr write with `error: `. */
 const USAGE_LINE =
     /^error: (?:unknown option|unknown command|missing required argument|option .+ argument missing|required option|too many arguments|option .+ argument .+ is invalid|command-argument value .+ is invalid|option .+ cannot be used with)/m;
@@ -220,7 +217,7 @@ function secretFlagsOf(commands: readonly CommandNode[]): string[] {
 function takesSecret(command: CommandNode): boolean {
     return (
         command.options.some(isSecretOption) ||
-        (command.registeredArguments ?? []).some((argument) => SECRET_ARGUMENT.test(argument.name()))
+        (command.registeredArguments ?? []).some((argument) => SECRET_NAME.test(argument.name()))
     );
 }
 
@@ -300,7 +297,7 @@ function walkArgv(program: CommandNode, args: readonly string[]): WalkedArgv {
     const last = declared[declared.length - 1];
     operands.forEach((argIndex, position) => {
         const argument = position < declared.length ? declared[position] : last?.variadic ? last : undefined;
-        if (argument && SECRET_ARGUMENT.test(argument.name())) {
+        if (argument && SECRET_NAME.test(argument.name())) {
             secretIndexes.push(argIndex);
         }
     });

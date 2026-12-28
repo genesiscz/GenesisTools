@@ -339,6 +339,57 @@ describe("the worktree service's cooldown and CPU share", () => {
         }
     });
 
+    it("dispose waits for an eviction that still ends its watch, then disposes the driver", async () => {
+        const fake = fakeDriver();
+        const steps: string[] = [];
+        let finishEnd: () => void = () => {};
+        const slow: WatchDriver = {
+            ...fake,
+            open: async (spec) => {
+                const opened = await fake.open(spec);
+
+                if (!opened.ok) {
+                    return opened;
+                }
+
+                const { watched } = opened;
+                return {
+                    ok: true,
+                    watched: {
+                        instance: watched.instance,
+                        changesSince: (since, options) => watched.changesSince(since, options),
+                        close: async (options) => {
+                            if (options?.end) {
+                                await new Promise<void>((resolve) => {
+                                    finishEnd = resolve;
+                                });
+                                steps.push("watch ended");
+                            }
+                        },
+                    },
+                };
+            },
+            dispose: async () => {
+                steps.push("driver disposed");
+            },
+        };
+        const service = createWorktreeService({ drivers: { watchman: slow }, maxRoots: 1 });
+        const other = await TestRepo.create({ prefix: "worktree-evict-slow-" });
+
+        try {
+            await ready(service);
+            await service.snapshot({ root: other.dir, driver: "watchman" }, live);
+            const disposed = service.dispose();
+            await Bun.sleep(20);
+            finishEnd();
+            await disposed;
+            expect(steps).toEqual(["watch ended", "driver disposed"]);
+        } finally {
+            await service.dispose();
+            other.cleanup();
+        }
+    });
+
     it("a watch whose stream failed is retired, so the next call opens a new one", async () => {
         const driver = fakeDriver();
         const service = createWorktreeService({ drivers: { watchman: driver } });

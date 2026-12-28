@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import { identifyCrash } from "@genesiscz/utils/macos/crash-report";
 import type { TimeWindow } from "./window";
 
@@ -17,6 +18,16 @@ export interface CrashReport {
 
 export function crashReportsDir(home = homedir()): string {
     return join(home, "Library", "Logs", "DiagnosticReports");
+}
+
+/** A report the system lets us list but not read (or removed meanwhile) stays in the list. */
+function summaryOf(path: string, options: { marksDir?: string }): string {
+    try {
+        return identifyCrash(path, options).summary;
+    } catch (error) {
+        logger.warn({ error, path }, "crash reports: a report could not be read");
+        return "the report could not be read";
+    }
 }
 
 /** macOS crash and hang reports of GenesisTools processes written inside the window, newest first. */
@@ -43,7 +54,7 @@ export function crashReports(
                     path,
                     process: name.replace(/[-_ ]\d{4}-\d{2}-\d{2}.*$/, ""),
                     at: mtime.toISOString(),
-                    summary: identifyCrash(path, options).summary,
+                    summary: summaryOf(path, options),
                 },
             ];
         })
