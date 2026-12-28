@@ -129,7 +129,7 @@ describe("getCommitDiff", () => {
     });
 
     test("reads every page of a commit that touches more than 100 files", async () => {
-        const diff = await getCommitDiff({ host: `http://localhost:${server.port}`, token: "t" }, 7, "abc");
+        const diff = await getCommitDiff({ host: `http://127.0.0.1:${server.port}`, token: "t" }, 7, "abc");
 
         expect(diff).toHaveLength(130);
     });
@@ -147,7 +147,7 @@ describe("restWrite retries", () => {
             return new Response("bad gateway", { status: 502 });
         },
     });
-    const api = { host: `http://localhost:${server.port}`, token: "t" };
+    const api = { host: `http://127.0.0.1:${server.port}`, token: "t" };
 
     afterAll(() => {
         server.stop(true);

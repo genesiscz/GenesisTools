@@ -321,7 +321,9 @@ A minted token asks for `user:inference user:profile` and keeps the scopes the s
 (`credentials.longLivedTokenScopes`). `start`, `exec`, `embed`, `worker` and the agent-team teammates pass them as
 `CLAUDE_CODE_OAUTH_SCOPES`. Without that variable Claude Code treats the token as inference-only.
 
-No launch sets `CLAUDE_CODE_SUBSCRIPTION_TYPE`. With a plan name Claude Code treats the login as a personal plan, skips
+`start`, `run`, `exec`, `embed`, `worker` and the agent-team teammates never set `CLAUDE_CODE_SUBSCRIPTION_TYPE`. The
+one launch that does is `tools claude codex`: when its Claude account has a plan name stored by `login-secondary`, the
+session gets that name. With a plan name Claude Code treats the login as a personal plan, skips
 the policy fetch, and refuses Code Mode ("couldn't read your organization's settings or policy"). Without it a pasted
 `claude setup-token` token, which has only `user:inference`, reads the policy and starts Code Mode too (2.1.354,
 2026-12-22). The session then shows its plan as "Claude subscription", and a 1M model switch still works. In 2.1.328 it

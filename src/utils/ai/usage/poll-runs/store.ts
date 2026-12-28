@@ -173,14 +173,16 @@ export class PollRunsStore {
                 this.db
                     .prepare(
                         `INSERT INTO usage_poll_runs
-                            (provider, account_id, account_name, from_ts, to_ts, outcome, source, gate_until, reason)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                            (provider, account_id, account_name, from_ts, to_ts, first_poll_ts, outcome, source,
+                             gate_until, reason)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
                     )
                     .run(
                         snapshot.provider,
                         snapshot.accountId,
                         snapshot.accountName,
                         contiguous ? latest.to : at,
+                        at,
                         at,
                         outcome,
                         source,
@@ -278,7 +280,7 @@ export class PollRunsStore {
         try {
             const streak = this.db.prepare(
                 `SELECT ok.at AS last_ok,
-                        (SELECT MIN(from_ts) FROM usage_poll_runs
+                        (SELECT MIN(COALESCE(first_poll_ts, from_ts)) FROM usage_poll_runs
                           WHERE provider = ok.provider AND account_id = ok.account_id AND outcome <> 'ok'
                             AND from_ts >= COALESCE(ok.at, '')) AS failing_since
                  FROM (SELECT ? AS provider, ? AS account_id,

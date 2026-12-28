@@ -444,4 +444,21 @@ export const USAGE_LIMITS_MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        /**
+         * The poll that started a run. `from_ts` is where the run is drawn from, which is the end of the run before it
+         * when the two touch, so a failure run can start at the last good reading. A row written before the column has
+         * NULL here and reads its `from_ts`, as before.
+         */
+        id: "2026-12-usage-poll-runs-first-poll",
+        description: "usage_poll_runs.first_poll_ts (the first poll of a run)",
+        isApplied(db) {
+            return tableExists(db, "usage_poll_runs") && columnNames(db, "usage_poll_runs").has("first_poll_ts");
+        },
+        apply(db) {
+            if (!columnNames(db, "usage_poll_runs").has("first_poll_ts")) {
+                db.exec("ALTER TABLE usage_poll_runs ADD COLUMN first_poll_ts TEXT");
+            }
+        },
+    },
 ];

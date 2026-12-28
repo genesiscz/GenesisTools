@@ -261,7 +261,7 @@ describe("comments post plan", () => {
 
                     if (!alreadyPosted(ledger, reply)) {
                         await runStep(
-                            { host: `http://localhost:${server.port}`, token: "t", project: "group/app" },
+                            { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" },
                             "42",
                             reply,
                             { drafts: [], files: [] }
@@ -435,7 +435,7 @@ describe("comments post plan", () => {
 
         try {
             const result = await runStep(
-                { host: `http://localhost:${server.port}`, token: "t", project: "group/app" },
+                { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" },
                 "42",
                 {
                     id: "D01",
@@ -471,7 +471,7 @@ describe("comments post plan", () => {
 
         try {
             const result = await runStep(
-                { host: `http://localhost:${server.port}`, token: "t", project: "group/app" },
+                { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" },
                 "42",
                 {
                     id: "D01",
