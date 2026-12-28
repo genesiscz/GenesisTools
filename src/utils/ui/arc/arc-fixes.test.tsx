@@ -161,6 +161,21 @@ describe("arc kit review fixes", () => {
         expect(reopened.innerHTML).toBe(html);
     });
 
+    it("keeps the marker character a text holds itself, in prose and in code", () => {
+        install();
+        for (const html of [
+            "<p>\uE000</p>",
+            "<p>a \uE000* b \uE000\uE000</p>",
+            "<p><code>x\uE000y</code></p>",
+            "<pre>\uE000-1</pre>",
+            '<p><a href="https://example.com/\uE000">link</a></p>',
+        ]) {
+            const saved = htmlToMarkdown(html);
+            expect(saved.split("\uE000").length).toBe(html.split("\uE000").length);
+            expect(htmlToMarkdown(markdownToHtml(saved))).toBe(saved);
+        }
+    });
+
     it("keeps inline code that holds backticks", () => {
         const win = install();
         for (const code of ["a `b` c", "`", "x``y", "plain"]) {

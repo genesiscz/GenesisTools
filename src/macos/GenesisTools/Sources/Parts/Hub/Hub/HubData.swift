@@ -54,7 +54,7 @@ enum HubSource {
                 timeoutSeconds: sessionListTimeout)
             guard result.exitCode == 0 else {
                 throw ToolsBridgeError.refused(
-                    "usage sessions failed (exit \(result.exitCode)): \(MonitorJSON.preview(result.stderr))")
+                    "usage sessions failed (exit \(result.exitCode)): \(MonitorJSON.failureReason(result.stderr))")
             }
             do {
                 return try SessionListClient.decode(Data(result.stdout.utf8)).rows

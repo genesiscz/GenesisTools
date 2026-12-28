@@ -490,6 +490,16 @@ final class WidgetInboxFeedTests: XCTestCase {
         XCTAssertTrue(text.contains("night sweep"), text)
         XCTAssertFalse(text.contains("Open in its session") || text.contains("Session unavailable"), text)
         XCTAssertTrue(text.contains("Pick a basket"), "the rest of the inbox stays below it: " + text)
+
+        let (window, host) = Self.clickableHost(list, size: CGSize(width: 640, height: 520))
+        defer { window.close() }
+        try press("Unread", in: window, host: host)
+        XCTAssertNil(model.requestedItem, "another tab drops the opened item, which it does not hold")
+        let unread = Self.recognized(host).map(\.text).joined(separator: " ")
+        XCTAssertFalse(unread.contains("sees no orchard"), unread)
+
+        model.openAlert(item, on: side)
+        XCTAssertNotNil(model.requestedItem)
         model.toggleInboxOverview(on: side, filter: "needs")
         XCTAssertNil(model.requestedItem)
     }
@@ -499,15 +509,38 @@ final class WidgetInboxFeedTests: XCTestCase {
                                   id: "answer:old", sourceId: "old", kind: "answer", key: alpha.key,
                                   at: 100, needsAnswer: false, title: "When do we pick?")
         old.read = true
-        let model = try WidgetInboxRender.model(sessions: [alpha, beta, gamma], items: items)
+        let model = try WidgetInboxRender.model(sessions: [alpha, beta, gamma], items: items, selectedKey: alpha.key)
         defer { model.stop() }
         model.actionRunner = { _ in ["ok": true] }
         model.entryBodyReader = { _ in .init(body: "Pick the pears today.", question: "When do we pick?") }
         model.openInboxItem(old, on: .init(edge: .right))
         XCTAssertEqual(model.requestedItem?.id, old.id)
-        if !model.inboxLoading { XCTAssertEqual(model.requestedOutsideList?.id, old.id) }
+        XCTAssertEqual(model.requestedOutsideList?.id, old.id)
         model.select(beta.key)
         XCTAssertNil(model.requestedItem, "another session ends the request")
+    }
+
+    /// The kept copy is drawn alone, so no snapshot takes its unread dot away: the read write does, and only that.
+    func testAKeptItemIsReadOnlyOnceItsReadWriteSucceeds() throws {
+        let unread = WidgetInboxItem(reply: .init(question: "When do we pick?", text: "Pick the pears today."),
+                                     id: "answer:kept", sourceId: "kept", kind: "answer", key: alpha.key,
+                                     at: 100, needsAnswer: false, title: "When do we pick?")
+        for succeeds in [true, false] {
+            let model = try WidgetInboxRender.model(sessions: [alpha, beta, gamma], items: items, selectedKey: alpha.key)
+            defer { model.stop() }
+            var writes = 0
+            model.actionRunner = { value in
+                guard case .object(let fields) = value, fields["action"] == .string("inbox-read") else { return ["ok": true] }
+                writes += 1
+                if !succeeds { throw CocoaError(.fileWriteUnknown) }
+                return ["ok": true]
+            }
+            model.entryBodyReader = { _ in .init(body: "Pick the pears today.", question: "When do we pick?") }
+            model.openInboxItem(unread, on: .init(edge: .right))
+            WidgetInboxRender.settle()
+            XCTAssertEqual(writes, 1)
+            XCTAssertEqual(model.requestedOutsideList?.isRead, succeeds)
+        }
     }
 
     /// The placeholder session has no agent: no conversation, no terminal, nobody to reply to.

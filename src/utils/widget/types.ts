@@ -18,6 +18,22 @@ export function widgetSessionKey(target: WidgetTarget): string {
     return [target.hostId, target.provider, target.sessionId, target.sourceHome].map(encodeURIComponent).join(":");
 }
 
+/** The session id the item stores of `tools question` file a post under when no session sent it. */
+export const EXTERNAL_SESSION_ID = "unknown";
+
+/** Every post without a session is one row, whatever harness, home or folder it came from. */
+export function canonicalWidgetTarget(target: WidgetTarget): WidgetTarget {
+    return target.sessionId === EXTERNAL_SESSION_ID
+        ? { ...target, provider: "unknown", sourceHome: "", cwd: "" }
+        : target;
+}
+
+/** A saved key of a post without a session, written before those posts shared one row, names that row now. */
+export function canonicalWidgetSessionKey(key: string): string {
+    const target = parseWidgetSessionKey(key);
+    return target?.sessionId === EXTERNAL_SESSION_ID ? widgetSessionKey(canonicalWidgetTarget(target)) : key;
+}
+
 export function parseWidgetSessionKey(key: string): WidgetTarget | undefined {
     try {
         const parts = key.split(":").map(decodeURIComponent);

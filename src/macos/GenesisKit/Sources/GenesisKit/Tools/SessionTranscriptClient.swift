@@ -214,7 +214,8 @@ public enum SessionTranscriptClient {
             extraEnv: ["PROFILE": "ai-transcript"]
         )
         if result.exitCode != 0 {
-            let detail = MonitorJSON.preview(result.stderr)
+            // The child echoes its profile timings first, so the head of stderr alone hid the error.
+            let detail = MonitorJSON.failureReason(result.stderr)
             throw ToolsBridgeError.refused(
                 detail.isEmpty
                     ? "tools ai sessions tail exited \(result.exitCode)"

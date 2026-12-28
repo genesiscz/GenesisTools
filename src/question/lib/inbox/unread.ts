@@ -1,6 +1,7 @@
 import { runMigrations } from "@genesiscz/utils/database/migrations";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { sliceWhole } from "@genesiscz/utils/string";
+import { EXTERNAL_SESSION_ID } from "@genesiscz/utils/widget/types";
 import { PENDING_MIGRATIONS } from "../pending/store";
 import { readQuestionSnapshot } from "../read-model";
 
@@ -64,10 +65,11 @@ const INBOX_WINDOW_COUNTS = `SUM(CASE WHEN at > ?1 THEN 1 ELSE 0 END) OVER (${IN
 /**
  * A daemon task runs in a private folder that is new for each run (`daemonTaskCwdDir`, utils/daemon/config.ts), and
  * the folder's name is stored as the entry's project. It names no project: every usage alert was a sender of its own,
- * "ai-usage-poll-20d45242-x8SAzT · AI usage alerts" (2026-12-27). `_` matches either path separator.
+ * "ai-usage-poll-20d45242-x8SAzT · AI usage alerts" (2026-12-27). Both forms read either path separator, and both
+ * match the folder names literally: in a `LIKE` pattern `_` matched any character, so `mydaemon/task-cwd` counted too.
  */
 const DAEMON_TASK_CWD = /[\\/]daemon[\\/]task-cwd[\\/]/;
-const ENTRY_PROJECT = `CASE WHEN session_id='unknown' AND cwd LIKE '%_daemon_task-cwd_%' THEN '' ELSE COALESCE(project,'') END`;
+const ENTRY_PROJECT = `CASE WHEN session_id='unknown' AND instr(replace(cwd,'\\','/'),'/daemon/task-cwd/')>0 THEN '' ELSE COALESCE(project,'') END`;
 
 /** The project that heads an entry no session sent; empty when it ran in a daemon task's private folder. */
 export function externalProject({ project, cwd }: { project: string; cwd?: string | null }): string {
@@ -91,7 +93,7 @@ const UNSEEN = `unseen AS (
 )`;
 
 /** The session id the Q→A log files an entry under when no session sent it: a script, a daemon, a monitor. */
-export const EXTERNAL_SESSION_ID = "unknown";
+export { EXTERNAL_SESSION_ID };
 
 /** Who wrote an entry no session sent: its project and sender label, the words the widget and the hub show. */
 export function externalMessageOrigin(project: string, sender?: string | null): string {

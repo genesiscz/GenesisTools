@@ -7318,6 +7318,43 @@ test("the widget names the bucket of posts without a session No session, and no 
     });
     expect(answered.sessions).toEqual([]);
     expect(answered.cards).toEqual([]);
+
+    // A selection saved when that row was still keyed by harness and folder opens it, and its cards show: a decision
+    // that names a harness got an inbox entry and no card.
+    const key = widgetSessionKey({
+        hostId: "local",
+        provider: "unknown",
+        sessionId: "unknown",
+        sourceHome: "",
+        cwd: "",
+    });
+    const legacy = widgetSessionKey({
+        hostId: "local",
+        provider: "claude",
+        sessionId: "unknown",
+        sourceHome: "/fixture/home",
+        cwd: "",
+    });
+    await mutateWidgetState(directory, (state) => {
+        state.selectedKey = legacy;
+        state.preferences.excludedKeys = [legacy];
+        state.drafts[legacy] = { text: "kept", assetIds: [] };
+    });
+    const reopened = await widgetSnapshot({
+        root: directory,
+        sources: {
+            ...emptySources,
+            decisions: () => [unnamed(1, "Rewind"), { ...unnamed(2, "Front"), provider: "codex" }],
+        },
+    });
+
+    expect(reopened.selectedKey).toBe(key);
+    expect(reopened.state.preferences.excludedKeys).toEqual([key]);
+    expect(reopened.state.drafts[key]?.text).toBe("kept");
+    expect(reopened.cards.map((card) => [card.sessionKey, card.sourceId])).toEqual([
+        [key, "d_1_unknown"],
+        [key, "d_2_unknown"],
+    ]);
 });
 
 test("an answer whose send ended unknown is read back: not in the conversation, the widget shows it not delivered and Retry sends it", async () => {

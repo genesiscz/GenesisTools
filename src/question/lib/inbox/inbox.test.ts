@@ -2321,6 +2321,8 @@ test("the runs of one daemon task are one sender, though each ran in a folder of
             insert.run("run-1", 10, "usage-poll-a1", "/home/u/.genesis-tools/daemon/task-cwd/usage-poll-a1");
             insert.run("run-2", 20, "usage-poll-b2", "/home/u/.genesis-tools/daemon/task-cwd/usage-poll-b2");
             insert.run("by-hand", 30, "Orchard", "/home/u/Orchard");
+            // Not a daemon task's folder, though `_` in a LIKE pattern took the "y" for a separator.
+            insert.run("lookalike", 5, "Shop", "/home/u/shop/mydaemon/task-cwd/run");
         } finally {
             db.close();
         }
@@ -2329,6 +2331,7 @@ test("the runs of one daemon task are one sender, though each ran in a folder of
         expect(readInboxData(window).answers.map((head) => [head.id, head.project, head.count])).toEqual([
             ["by-hand", "Orchard", 1],
             ["run-2", "", 2],
+            ["lookalike", "Shop", 1],
         ]);
         expect(readInboxGroupEntries({ id: "run-2", limit: 5, window }).map((entry) => entry.id)).toEqual(["run-1"]);
     });

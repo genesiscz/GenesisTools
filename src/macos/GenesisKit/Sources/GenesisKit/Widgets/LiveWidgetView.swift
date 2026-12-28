@@ -574,7 +574,7 @@ public struct LiveWidgetView: View {
     private func senderRow(_ entry: WidgetInboxSession) -> some View {
                     let source = entry.latest?.origin ?? "Unknown session"
                     return Button {
-                        model.overviewFilterPick = "all"
+                        model.pickOverviewFilter("all")
                         model.inboxOverview = true
                     } label: {
                         HStack(spacing: 9) {

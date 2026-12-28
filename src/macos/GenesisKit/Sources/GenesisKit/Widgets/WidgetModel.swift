@@ -325,6 +325,10 @@ public final class WidgetModel: ObservableObject {
         action(["action": "inbox-read", "key": .string(item.key), "id": .string(item.id),
                 "kind": .string(item.kind), "at": .number(item.at)], failed: { [weak self] in
             self?.inboxReadRequests.remove(token)
+            // The open showed the entry as read before the write answered.
+            self?.setRequestedRead(item.read, for: item)
+        }, completed: { [weak self] in
+            self?.setRequestedRead(true, for: item)
         })
     }
 
@@ -1951,6 +1955,13 @@ public final class WidgetModel: ObservableObject {
         openModule("agents", on: surface)
     }
 
+    /// The reader picked a tab of the inbox of every session. A script's item an explicit open drew above that list
+    /// leaves with the old tab: the new one shows only what belongs to it.
+    func pickOverviewFilter(_ value: String) {
+        if requestedItem?.origin != nil, value != overviewFilterPick ?? preferences.overviewFilter { requestedItem = nil }
+        overviewFilterPick = value
+    }
+
     /// With no filter, toggles the inbox overview. A filter opens or selects that tab without changing the saved default.
     public func toggleInboxOverview(on surface: WidgetSurfaceID, filter: String? = nil) {
         guard !stopping else { return }
@@ -1995,7 +2006,16 @@ public final class WidgetModel: ObservableObject {
         action(["action": "inbox-read", "key": .string(item.key), "id": .string(item.id),
                 "kind": .string(item.kind), "at": .number(item.at)], failed: { [weak self] in
             self?.inboxReadRequests.remove(token)
+        }, completed: { [weak self] in
+            self?.setRequestedRead(true, for: item)
         })
+    }
+
+    /// The copy an explicit open kept is drawn when no list holds the item, and no snapshot renews it: the read write
+    /// tells it, and only when it still holds that very item.
+    private func setRequestedRead(_ read: Bool?, for item: WidgetInboxItem) {
+        guard let kept = requestedItem, kept.key == item.key, kept.id == item.id, kept.at == item.at else { return }
+        requestedItem?.read = read
     }
 
     /// Every fold logs its caller, so "the widget folded" is found in app-perf.log (18 fold paths logged nothing,

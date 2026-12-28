@@ -146,8 +146,12 @@ function wrapMark(inner: string, mark: string) {
 }
 
 // (GenesisTools) Marks a typed character that Markdown could read as syntax, until the whole block is written.
+// A marker that the text itself holds is marked too, so every marker in a written block is followed by one character.
 const TYPED = "\uE000";
-const TYPED_SYNTAX = /[\\`*_~\[\]#>+\-.)]/g;
+const TYPED_SYNTAX = /[\uE000\\`*_~\[\]#>+\-.)]/g;
+const MARKED = /\uE000([\s\S])/g;
+/** (GenesisTools) Text that goes out as it is (code, a link's address) marks only the marker characters it holds. */
+const keepMarkers = (text: string) => text.replaceAll(TYPED, TYPED + TYPED);
 
 /** (GenesisTools) A typed `#`, `>`, `+` or `-` is syntax only at a line start, and `.` or `)` only after a list number there. */
 function canBeSyntax(char: string, before: string) {
@@ -164,10 +168,15 @@ const ESCAPE_SEARCH_CHARS = 60_000;
 function escapeTyped(block: string) {
   let plain = "";
   const spots: number[] = [];
-  block.split(TYPED).forEach((part, index) => {
-    if (index && part && canBeSyntax(part[0]!, plain)) spots.push(plain.length);
-    plain += part;
-  });
+  let copied = 0;
+  for (const match of block.matchAll(MARKED)) {
+    const char = match[1]!;
+    plain += block.slice(copied, match.index);
+    if (char !== TYPED && canBeSyntax(char, plain)) spots.push(plain.length);
+    plain += char;
+    copied = match.index + match[0].length;
+  }
+  plain += block.slice(copied);
   if (!spots.length) return plain;
   const escaped = (kept: number[]) => kept.reduceRight((text, at) => `${text.slice(0, at)}\\${text.slice(at)}`, plain);
   const meant = markdownToHtml(escaped(spots));
@@ -178,7 +187,8 @@ function escapeTyped(block: string) {
   const drop = (group: number[]) => {
     if (!group.length || budget < plain.length) return;
     budget -= plain.length;
-    const without = kept.filter(at => !group.includes(at));
+    const removed = new Set(group);
+    const without = kept.filter(at => !removed.has(at));
     if (markdownToHtml(escaped(without)) === meant) { kept = without; return; }
     if (group.length === 1) return;
     drop(group.slice(0, group.length >> 1));
@@ -208,8 +218,8 @@ function inlineToMarkdown(node: Node): string {
       case "STRONG": case "B": out += wrapMark(inlineToMarkdown(element), "**"); break;
       case "EM": case "I": out += wrapMark(inlineToMarkdown(element), "_"); break;
       case "S": case "STRIKE": case "DEL": out += wrapMark(inlineToMarkdown(element), "~~"); break;
-      case "CODE": out += codeSpan((element.textContent ?? "").replace(ZWSP, "")); break;
-      case "A": out += `[${inlineToMarkdown(element)}](${element.getAttribute("href") ?? ""})`; break;
+      case "CODE": out += codeSpan(keepMarkers((element.textContent ?? "").replace(ZWSP, ""))); break;
+      case "A": out += `[${inlineToMarkdown(element)}](${keepMarkers(element.getAttribute("href") ?? "")})`; break;
       case "UL": case "OL": break;
       default: out += inlineToMarkdown(element);
     }
@@ -242,7 +252,7 @@ function blockToMarkdown(node: Node): string {
     case "H3": return `### ${blockText(element).replace(/\\\n/g, " ")}`;
     case "HR": return "---";
     case "PRE": {
-      const code = (element.textContent ?? "").replace(ZWSP, "").replace(/\n$/, "");
+      const code = keepMarkers((element.textContent ?? "").replace(ZWSP, "").replace(/\n$/, ""));
       // (GenesisTools) The fence is longer than any run of backticks in the code.
       const fence = "`".repeat(Math.max(3, ...Array.from(code.matchAll(/`+/g), run => run[0].length + 1)));
       return `${fence}\n${code}\n${fence}`;
