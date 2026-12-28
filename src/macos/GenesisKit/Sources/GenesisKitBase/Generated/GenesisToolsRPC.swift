@@ -478,6 +478,7 @@ public enum AppBuildParamsPart: String, Codable, Sendable {
     case value4 = "markdown"
     case value5 = "recorder"
     case value6 = "meetings"
+    case value7 = "clips"
 }
 
 public struct AppBuildParams: Codable, Sendable {
@@ -518,6 +519,7 @@ public enum AppBuildResultOption0ValuePart: String, Codable, Sendable {
     case value4 = "markdown"
     case value5 = "recorder"
     case value6 = "meetings"
+    case value7 = "clips"
 }
 
 public struct AppBuildResultOption0Value: Codable, Sendable {
@@ -717,9 +719,11 @@ public enum WindowsOpenParamsWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
-    case value10 = "--permission-dialog"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
+    case value12 = "--permission-dialog"
 }
 
 public enum WindowsOpenParamsFix: String, Codable, Sendable {
@@ -771,9 +775,11 @@ public enum WindowsOpenResultOption0ValueWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
-    case value10 = "--permission-dialog"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
+    case value12 = "--permission-dialog"
 }
 
 public enum WindowsOpenResultOption0ValueOpened: Codable, Sendable {
@@ -987,8 +993,10 @@ public enum PersonAskParamsOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct PersonAskParamsOpen: Codable, Sendable {
@@ -1564,8 +1572,10 @@ public enum PersonConfirmParamsOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct PersonConfirmParamsOpen: Codable, Sendable {
@@ -2409,8 +2419,10 @@ public enum PersonWindowNoticeParamsOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct PersonWindowNoticeParamsOpen: Codable, Sendable {
@@ -2982,8 +2994,10 @@ public enum PersonShowWindowParamsOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct PersonShowWindowParamsOpen: Codable, Sendable {
@@ -3571,8 +3585,10 @@ public enum PersonNotifyThenAskParamsOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct PersonNotifyThenAskParamsOpen: Codable, Sendable {
@@ -4372,8 +4388,10 @@ public enum PersonAskNowParamsOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct PersonAskNowParamsOpen: Codable, Sendable {
@@ -4961,8 +4979,10 @@ public enum PersonAskElseNotifyParamsOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct PersonAskElseNotifyParamsOpen: Codable, Sendable {
@@ -5550,8 +5570,10 @@ public enum TerminalPromptParamsOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct TerminalPromptParamsOpen: Codable, Sendable {
@@ -42395,8 +42417,10 @@ public enum RequestsPostParamsInputOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct RequestsPostParamsInputOpen: Codable, Sendable {
@@ -42744,8 +42768,10 @@ public enum RequestsPostResultRequestOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct RequestsPostResultRequestOpen: Codable, Sendable {
@@ -43101,8 +43127,10 @@ public enum RequestsPostResultEventsItemOption0RequestOpenWindow: String, Codabl
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct RequestsPostResultEventsItemOption0RequestOpen: Codable, Sendable {
@@ -43914,8 +43942,10 @@ public enum RequestsGetResultRequestOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct RequestsGetResultRequestOpen: Codable, Sendable {
@@ -44271,8 +44301,10 @@ public enum RequestsGetResultEventsItemOption0RequestOpenWindow: String, Codable
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct RequestsGetResultEventsItemOption0RequestOpen: Codable, Sendable {
@@ -45084,8 +45116,10 @@ public enum RequestsListResultItemRequestOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct RequestsListResultItemRequestOpen: Codable, Sendable {
@@ -45441,8 +45475,10 @@ public enum RequestsListResultItemEventsItemOption0RequestOpenWindow: String, Co
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct RequestsListResultItemEventsItemOption0RequestOpen: Codable, Sendable {
@@ -46837,8 +46873,10 @@ public enum RequestPresentParamsOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct RequestPresentParamsOpen: Codable, Sendable {
@@ -47294,8 +47332,10 @@ public enum RequestChangedEventRequestOpenWindow: String, Codable, Sendable {
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct RequestChangedEventRequestOpen: Codable, Sendable {
@@ -47651,8 +47691,10 @@ public enum RequestChangedEventEventsItemOption0RequestOpenWindow: String, Codab
     case value5 = "--markdown"
     case value6 = "--recorder"
     case value7 = "--meetings"
-    case value8 = "--window"
-    case value9 = "--requests"
+    case value8 = "--clips"
+    case value9 = "--clips-scan"
+    case value10 = "--window"
+    case value11 = "--requests"
 }
 
 public struct RequestChangedEventEventsItemOption0RequestOpen: Codable, Sendable {

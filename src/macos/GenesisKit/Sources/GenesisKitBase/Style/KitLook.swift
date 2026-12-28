@@ -14,6 +14,14 @@ public enum KitLook: String, CaseIterable, Sendable, Identifiable {
     case candy
     /// Top-lit translucent surfaces and hairlines; colour shows state only.
     case glass
+    /// White keys with a foot and black words, for a panel that is a field of one strong colour.
+    case paper
+    /// Keys with a foot on the window's own ground, the chosen segment white on dark and black on light.
+    case keys
+
+    /// The looks that a window offers as a choice. `paper` is not one of them: it needs the coloured field under it. `keys`
+    /// belongs to the editors that are made of tools.
+    public static let allCases: [KitLook] = [.classic, .aurora, .candy, .glass]
 
     public var id: String { rawValue }
 
@@ -23,6 +31,8 @@ public enum KitLook: String, CaseIterable, Sendable, Identifiable {
         case .aurora: "Aurora"
         case .candy: "Candy"
         case .glass: "Glass"
+        case .paper: "Paper"
+        case .keys: "Keys"
         }
     }
 
@@ -37,6 +47,8 @@ public enum KitLook: String, CaseIterable, Sendable, Identifiable {
         case .aurora: return KitAuroraLook.surface(ask)
         case .candy: return KitCandyLook.surface(ask)
         case .glass: return KitGlassLook.surface(ask)
+        case .paper: return KitPaperLook.surface(ask)
+        case .keys: return KitKeysLook.surface(ask)
         }
     }
 
@@ -60,8 +72,19 @@ public enum KitLook: String, CaseIterable, Sendable, Identifiable {
             case .badge: return height / 2
             default: return 7
             }
+        case .paper, .keys:
+            switch role {
+            case .well: return 11
+            case .thumb, .segment: return 8
+            case .badge: return height / 2
+            default: return 10
+            }
         }
     }
+
+    /// For the controls that never asked whether their window is dark (a ghost button, a hover disc, the one main button). The
+    /// other looks were drawn with their answer for a dark one, and `keys` is made for both.
+    public func scheme(of window: ColorScheme) -> ColorScheme { self == .keys ? window : .dark }
 
     /// The curve of a corner. A capsule needs the circular one: the continuous curve at half the height draws a kink.
     public var corners: RoundedCornerStyle {
@@ -72,7 +95,7 @@ public enum KitLook: String, CaseIterable, Sendable, Identifiable {
     public var wellInset: CGFloat {
         switch self {
         case .classic, .glass: 2
-        case .aurora, .candy: 3
+        case .aurora, .candy, .paper, .keys: 3
         }
     }
 }
