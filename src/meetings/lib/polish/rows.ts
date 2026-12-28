@@ -31,9 +31,13 @@ function reasonOf(item: SpeakerRange | undefined): string | undefined {
 export function speakerRows(
     record: MeetingRecord,
     transcript: readonly TranscriptEntry[],
-    phrases: { confirmed: string }
+    options: {
+        confirmed: string;
+        /** A person's name as the meeting shows it (`meetingNamer`), so a refused name counts under a merged one too. */
+        nameOf?: (name: string) => string;
+    }
 ): SpeakerRow[] {
-    const facts = lineSpeakerFacts(record, { fromSec: 0, toSec: Number.POSITIVE_INFINITY });
+    const facts = lineSpeakerFacts(record, { fromSec: 0, toSec: Number.POSITIVE_INFINITY }, options.nameOf);
 
     return transcript.map((entry, index) => {
         const atSec = entry.startSec ?? 0;
@@ -51,11 +55,11 @@ export function speakerRows(
         }
 
         if (confirmedName) {
-            return { ...base, name: confirmedName, confidence: 1, why: reasonOf(confirmed) ?? phrases.confirmed };
+            return { ...base, name: confirmedName, confidence: 1, why: reasonOf(confirmed) ?? options.confirmed };
         }
 
         if (voices?.length) {
-            return { ...base, name: voices.join(" + "), confidence: 1, why: reasonOf(confirmed) ?? phrases.confirmed };
+            return { ...base, name: voices.join(" + "), confidence: 1, why: reasonOf(confirmed) ?? options.confirmed };
         }
 
         if (suggested?.speaker) {

@@ -2570,8 +2570,12 @@ test("a name that a person took off a line is not suggested there under a name t
         meetingNamer(record, merges)
     )({ index: 3, label: "Speaker 2", startSec: 30 });
 
+    const polished = speakerRows(record, transcript, { confirmed: "heard", nameOf: meetingNamer(record, merges) });
+
     expect(corrected.entries[3]?.suggestedSpeaker).toBeUndefined();
     expect(facts.suggested).toBeUndefined();
+    expect(polished[3]?.name).toBeNull();
+    expect(speakerRows(record, transcript, { confirmed: "heard" })[3]?.name).toBe("Alicia Novak");
 });
 
 test("a join takes no suggested name that a person took off its line", () => {
