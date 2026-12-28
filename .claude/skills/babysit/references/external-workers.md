@@ -120,7 +120,8 @@ rounds" when GitHub showed two round summaries.
 **For a native subagent, in T3 Code, and for any worker without the review harness, add `--delegate` to the same command**
 (the user, 2026-11-05 and 2026-12-28): `review-brief.ts --run <dir> --pr <N> --wt <worktree> --delegate [--effort high|xhigh]`. The brief then
 carries what `--mode review` gives a Codex worker: the diff manifest, one `git diff <merge base>...<head> -- <path>`
-per file with its line counts, and the tier's review contract from `src/utils/worker/contract.ts` (high: every hunk,
+per file with its line counts (for a merged PR: `--post-merge --delegate`, and the manifest diffs the PR's files from its
+`base.sha` to the worktree's HEAD), and the tier's review contract from `src/utils/worker/contract.ts` (high: every hunk,
 its callers and its tests; xhigh: also a probe for each finding), ending in `Files reviewed: <n> of <N>`. The reader
 opens each file's diff and only the code around a hunk, never a whole file. The script picks the tier from the diff
 size, as `--mode review` does, and prints how to start the reviewer. A report under N gets one

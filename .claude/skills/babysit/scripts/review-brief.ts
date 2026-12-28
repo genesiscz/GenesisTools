@@ -6,7 +6,7 @@
  * `tools codex spawn --mode review` line that starts the reviewer with it.
  *
  *   bun review-brief.ts --run <dir> --pr 517 --wt <worktree> [--base master] [--post-merge] [--swift] [--fresh]
- *   bun review-brief.ts --run <dir> --pr 517 --wt <worktree> --delegate [--effort high|xhigh|max]
+ *   bun review-brief.ts --run <dir> --pr 517 --wt <worktree> --delegate [--effort high|xhigh|max] [--post-merge]
  *
  * `--delegate`: for a reviewer started WITHOUT the review harness (a native subagent, or a T3 Code `delegate_task` child). The brief then
  * carries what `--mode review` would inject: the diff manifest (one `git diff base...head -- <path>` per file) and
@@ -217,18 +217,16 @@ interface PrView {
 async function delegateReview(input: {
     wt: string;
     base: string;
-    postMerge: boolean;
+    /** After a merge: the PR's base commit and its files, as `postMergeTarget` checked them. */
+    merged?: ReviewSpawnInput["postMerge"];
 }): Promise<{ manifest: ReviewManifest; effort: ReviewEffort }> {
-    if (input.postMerge) {
-        throw new Error("--delegate reviews an open PR; a merged PR's review runs through the spawn line");
-    }
-
     const git = createGit({ cwd: input.wt });
     const head = await git.getSha("HEAD");
-    const mergeBase = await git.mergeBase(`origin/${input.base}`, head);
-    const entries = await git.numstat({ from: mergeBase, to: head });
+    // A merged PR sits inside master, so its merge base with master would give an empty diff.
+    const from = input.merged?.baseSha ?? (await git.mergeBase(`origin/${input.base}`, head));
+    const entries = await git.numstat({ from, to: head, paths: input.merged?.files });
     const manifest: ReviewManifest = {
-        base: mergeBase,
+        base: from,
         head,
         files: entries.map((entry) => ({
             path: entry.path,
@@ -270,7 +268,6 @@ if (import.meta.main) {
     const { title, body, baseRefName } = SafeJSON.parse(view.stdout.toString(), { strict: true }) as PrView;
     const base = flag("--base") ?? baseRefName ?? "master";
     const postMerge = has("--post-merge");
-    const delegate = has("--delegate") ? await delegateReview({ wt, base, postMerge }) : undefined;
     const fresh = has("--fresh");
     const gh = ghUntil(Date.now() + 120_000);
     // A merged PR: `base.sha` holds for a squash and a rebase merge, the merge commit's parent does not.
@@ -297,6 +294,7 @@ if (import.meta.main) {
         }
     }
 
+    const delegate = has("--delegate") ? await delegateReview({ wt, base, merged: target }) : undefined;
     const threads = fresh ? [] : (await readPr({ repo: run.repo, pr, gh })).threads;
     const out = join(run.dir, `steer-review-${pr}.md`);
     await Bun.write(
