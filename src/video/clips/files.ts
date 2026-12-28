@@ -1,5 +1,6 @@
 import { existsSync, linkSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { hlsInputArgs } from "@genesiscz/utils/hls/ffmpeg-input";
 import { logger } from "@genesiscz/utils/logger";
 import type { ClipProviderId } from "./types";
 
@@ -121,6 +122,7 @@ export function copyToMp4Command({
         "-y",
         "-protocol_whitelist",
         local ? FFMPEG_LOCAL_PROTOCOLS : FFMPEG_INPUT_PROTOCOLS,
+        ...hlsInputArgs(input),
         ...(cut ? ["-ss", String(cut.fromSec)] : []),
         "-i",
         input,

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { formatBytes, formatTimecode } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { slugify } from "@genesiscz/utils/string";
+import { holesOf } from "@genesiscz/utils/video/holes";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { discardParts, partsDirFor } from "../stream/download";
 import {
@@ -16,7 +17,7 @@ import {
 import type { FetchText } from "./hls";
 import type { DownloadProgress } from "./progress";
 import type { Vod, VodPlayback } from "./types";
-import { downloadVodParts, readPartsPlaylist, savedPartsBytes, type VodHole } from "./vod-parts";
+import { downloadVodParts, joinHoles, readPartsPlaylist, savedPartsBytes, type VodHole } from "./vod-parts";
 
 /** Free space left on the disk after the estimated file, so a whole VOD never fills it. */
 const DISK_RESERVE_BYTES = 2 * 1024 ** 3;
@@ -29,11 +30,14 @@ const UNKNOWN_BITRATE_BPS = 12_000_000;
 /** A cut this long is saved part by part, so a stopped download goes on where it was; a shorter one is one ffmpeg copy. */
 const PARTS_FROM_SEC = 10 * 60;
 
+/** A short cut with a gap is loaded once more: ffmpeg reads the network itself and says nothing about a lost part. */
+const SHORT_CUT_LOADS = 2;
+
 export interface VodPartResult {
     output: string;
     status: "saved" | "exists";
     bytes: number;
-    /** Stretches the site no longer has, or serves without sound. */
+    /** Stretches the site no longer has, or serves without sound, or that the stream itself does not have. */
     holes: VodHole[];
 }
 
@@ -71,6 +75,34 @@ export function vodPartFileName({
         whole ? "" : `${stamp(fromSec)}_${stamp(toSec)}`,
         fileNamePart(quality),
     ]);
+}
+
+/** What is missing in the saved file and is not one of the `known` holes, in seconds of the VOD. */
+async function gapsOf({
+    output,
+    fromSec,
+    toSec,
+    known,
+    signal,
+}: {
+    output: string;
+    fromSec: number;
+    toSec: number;
+    known: readonly VodHole[];
+    signal?: AbortSignal;
+}): Promise<VodHole[]> {
+    const holes = await holesOf(output, { lengthSec: toSec - fromSec, signal });
+    const gaps = holes
+        .map((hole): VodHole => ({ kind: "gap", fromSec: fromSec + hole.fromSec, toSec: fromSec + hole.toSec }))
+        .filter(
+            (gap) => !known.some((lost) => lost.kind === "lost" && lost.fromSec < gap.toSec && lost.toSec > gap.fromSec)
+        );
+
+    if (gaps.length > 0) {
+        logger.warn({ output, gaps }, "A saved cut misses parts that the site served");
+    }
+
+    return joinHoles(gaps);
 }
 
 /**
@@ -167,24 +199,34 @@ export async function downloadVodPart({
                     timeoutMs,
                 }),
         });
+        const gaps = joined === "saved" ? await gapsOf({ output, fromSec, toSec, known: holes, signal }) : [];
         discardParts(partsDir);
         const size = statSync(output).size;
         logger.debug({ provider: vod.provider, vod: vod.id, output, fromSec, toSec, size, holes }, "VOD parts joined");
-        return { output, status: joined, bytes: size, holes };
+        return { output, status: joined, bytes: size, holes: [...holes, ...gaps] };
     }
 
     const input = requireProviderMediaUrl(playback.variantUrl, vod.provider);
+    let gaps: VodHole[] = [];
     const status = await writeThenPublish({
         output,
         force,
-        write: (part) =>
-            runVideoCommand({
-                command: copyToMp4Command({ input, output: part, cut: { fromSec, lengthSec } }),
-                signal,
-                timeoutMs,
-            }),
+        write: async (part) => {
+            for (let load = 1; load <= SHORT_CUT_LOADS; load++) {
+                await runVideoCommand({
+                    command: copyToMp4Command({ input, output: part, cut: { fromSec, lengthSec } }),
+                    signal,
+                    timeoutMs,
+                });
+                gaps = await gapsOf({ output: part, fromSec, toSec, known: [], signal });
+
+                if (gaps.length === 0) {
+                    return;
+                }
+            }
+        },
     });
     const bytes = statSync(output).size;
     logger.debug({ provider: vod.provider, vod: vod.id, output, fromSec, toSec, bytes, status }, "VOD part saved");
-    return { output, status, bytes, holes: [] };
+    return { output, status, bytes, holes: gaps };
 }

@@ -122,6 +122,39 @@ describe("parsePlaylist program date time", () => {
     });
 });
 
+describe("parsePlaylist byte ranges", () => {
+    const parse = (text: string) => parsePlaylist(`#EXTM3U\n${text}`, `${BASE}clip.m3u8`);
+
+    it("gives each segment its bytes, and goes on after the one before when a range names no start", () => {
+        const playlist = parse(`#EXT-X-MAP:URI="init.mp4",BYTERANGE="700@0"
+#EXTINF:2,
+#EXT-X-BYTERANGE:100@4000
+1.ts
+#EXTINF:2,
+#EXT-X-BYTERANGE:200
+1.ts
+#EXTINF:2,
+#EXT-X-BYTERANGE:300@0
+2.ts
+#EXTINF:2,
+3.ts
+`);
+        const media = playlist.kind === "media" ? playlist : null;
+
+        expect(media?.initRange).toEqual({ offset: 0, length: 700 });
+        expect(media?.segments.map((segment) => segment.byteRange)).toEqual([
+            { offset: 4000, length: 100 },
+            { offset: 4100, length: 200 },
+            { offset: 0, length: 300 },
+            undefined,
+        ]);
+    });
+
+    it("refuses a range whose start nobody knows", () => {
+        expect(() => parse("#EXTINF:2,\n#EXT-X-BYTERANGE:200\n1.ts\n")).toThrow("says no place");
+    });
+});
+
 describe("deriveSegmentTemplate", () => {
     it("cuts the run that equals the sequence, not an earlier number in the name", () => {
         const playlist = parsePlaylist(LIVE, `${BASE}stream_720p.m3u8`);

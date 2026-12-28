@@ -2,7 +2,12 @@ import { mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from "nod
 import { basename, extname, join } from "node:path";
 import { abortableSleep, mapPool } from "@genesiscz/utils/async";
 import { formatTimecode } from "@genesiscz/utils/format";
-import { type HlsMediaPlaylist, type HlsSegment, parsePlaylist } from "@genesiscz/utils/hls/playlist";
+import {
+    type HlsByteRange,
+    type HlsMediaPlaylist,
+    type HlsSegment,
+    parsePlaylist,
+} from "@genesiscz/utils/hls/playlist";
 import { fetchWithCheckedRedirects } from "@genesiscz/utils/http/checked-response";
 import { logger } from "@genesiscz/utils/logger";
 import { fileNamePart, requireProviderMediaUrl } from "./files";
@@ -17,9 +22,12 @@ const PART_TIMEOUT_MS = 120_000;
 const TS_PACKET_BYTES = 188;
 const TS_SYNC_BYTE = 0x47;
 
-/** A stretch of the VOD without its own picture and sound (`lost`), or with silence for sound (`muted`). */
+/**
+ * A stretch of the VOD without its own picture and sound (`lost`: the site no longer has the part), with silence for
+ * sound (`muted`), or missing in the saved file although the site served every part (`gap`: the stream broke off there).
+ */
 export interface VodHole {
-    kind: "lost" | "muted";
+    kind: "lost" | "muted" | "gap";
     /** Seconds into the VOD. */
     fromSec: number;
     toSec: number;
@@ -41,7 +49,7 @@ interface PlacedSegment extends HlsSegment {
 /** The site answered that the part is not there; asking again does not help. */
 class PartGoneError extends Error {}
 
-/** The media playlist when its segments can be saved one by one: plain files, neither encrypted nor byte ranges. */
+/** The media playlist when its segments can be saved one by one: whole files or byte ranges, but not encrypted. */
 export async function readPartsPlaylist({
     url,
     fetchPlaylist,
@@ -53,7 +61,7 @@ export async function readPartsPlaylist({
 }): Promise<HlsMediaPlaylist | null> {
     const fetched = await fetchPlaylist(url, signal);
     const playlist = parsePlaylist(fetched.text, fetched.url || url);
-    return playlist.kind === "media" && !playlist.encryption && !playlist.usesByteRanges ? playlist : null;
+    return playlist.kind === "media" && !playlist.encryption ? playlist : null;
 }
 
 /**
@@ -82,11 +90,13 @@ function isMuted(name: string): boolean {
 /** Saves one part under its final name only when all of it arrived and it is what its name says. */
 async function fetchPart({
     url,
+    range,
     path,
     provider,
     signal,
 }: {
     url: string;
+    range?: HlsByteRange;
     path: string;
     provider: ClipProviderId;
     signal?: AbortSignal;
@@ -94,7 +104,10 @@ async function fetchPart({
     const timeout = AbortSignal.timeout(PART_TIMEOUT_MS);
     const { response } = await fetchWithCheckedRedirects({
         url,
-        init: { signal: signal ? AbortSignal.any([signal, timeout]) : timeout },
+        init: {
+            signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+            ...(range ? { headers: { Range: `bytes=${range.offset}-${range.offset + range.length - 1}` } } : {}),
+        },
         validate: (value) => {
             requireProviderMediaUrl(value, provider);
         },
@@ -106,8 +119,11 @@ async function fetchPart({
         throw [403, 404, 410].includes(response.status) ? new PartGoneError(message) : new Error(message);
     }
 
-    const body = await response.bytes();
-    const promised = Number(response.headers.get("content-length") ?? body.length);
+    const answer = await response.bytes();
+    // A server that does not know ranges answers 200 with the whole file.
+    const whole = range !== undefined && response.status === 200;
+    const body = whole ? answer.subarray(range.offset, range.offset + range.length) : answer;
+    const promised = range?.length ?? Number(response.headers.get("content-length") ?? body.length);
 
     if (body.length === 0 || body.length !== promised) {
         throw new Error(`${body.length} of ${promised} bytes arrived`);
@@ -126,12 +142,14 @@ async function fetchPart({
 /** The part from the first candidate the site still has, with retries; null when the site has none of them. */
 async function fetchFirstCandidate({
     uris,
+    range,
     prefix,
     partsDir,
     provider,
     signal,
 }: {
     uris: string[];
+    range?: HlsByteRange;
     prefix: string;
     partsDir: string;
     provider: ClipProviderId;
@@ -144,7 +162,7 @@ async function fetchFirstCandidate({
 
         for (let attempt = 1; ; attempt++) {
             try {
-                return { name, bytes: await fetchPart({ url, path: join(partsDir, name), provider, signal }) };
+                return { name, bytes: await fetchPart({ url, range, path: join(partsDir, name), provider, signal }) };
             } catch (error) {
                 signal?.throwIfAborted();
 
@@ -167,15 +185,15 @@ async function fetchFirstCandidate({
     return null;
 }
 
-/** Neighbouring holes of one kind are one hole. */
-function joinHoles(holes: VodHole[]): VodHole[] {
+/** Neighbouring and overlapping holes of one kind are one hole. */
+export function joinHoles(holes: VodHole[]): VodHole[] {
     const joined: VodHole[] = [];
 
     for (const hole of holes.toSorted((a, b) => a.fromSec - b.fromSec)) {
         const last = joined.at(-1);
 
         if (last?.kind === hole.kind && hole.fromSec - last.toSec < 0.01) {
-            last.toSec = hole.toSec;
+            last.toSec = Math.max(last.toSec, hole.toSec);
         } else {
             joined.push({ ...hole });
         }
@@ -233,6 +251,7 @@ export async function downloadVodParts({
     toSec,
     partsDir,
     jobs,
+    keepsParts = true,
     signal,
     onProgress,
 }: {
@@ -242,6 +261,8 @@ export async function downloadVodParts({
     toSec: number;
     partsDir: string;
     jobs: number;
+    /** The folder is still there for the next run; false when the caller removes it. */
+    keepsParts?: boolean;
     signal?: AbortSignal;
     onProgress?: (progress: DownloadProgress) => void;
 }): Promise<VodParts> {
@@ -259,6 +280,7 @@ export async function downloadVodParts({
     if (playlist.initUri && !parts.has("init-")) {
         const init = await fetchFirstCandidate({
             uris: [playlist.initUri],
+            range: playlist.initRange,
             prefix: "init-",
             partsDir,
             provider,
@@ -266,7 +288,7 @@ export async function downloadVodParts({
         });
 
         if (!init) {
-            throw new Error("The site no longer has the VOD's first part, which every other part needs");
+            throw new Error("The site no longer has the first part, which every other part needs");
         }
 
         parts.set("init-", init);
@@ -282,6 +304,7 @@ export async function downloadVodParts({
             try {
                 const part = await fetchFirstCandidate({
                     uris: partCandidates(segment.uri),
+                    range: segment.byteRange,
                     prefix,
                     partsDir,
                     provider,
@@ -297,7 +320,7 @@ export async function downloadVodParts({
                 signal?.throwIfAborted();
                 const reason = error instanceof Error ? error.message : String(error);
                 throw new Error(
-                    `The part at ${formatTimecode(segment.fromSec)} failed ${PART_ATTEMPTS} times (${reason}). The finished parts are kept in ${partsDir}: run the same command again to go on`,
+                    `The part at ${formatTimecode(segment.fromSec)} failed ${PART_ATTEMPTS} times (${reason})${keepsParts ? `. The finished parts are kept in ${partsDir}: run the same command again to go on` : ""}`,
                     { cause: error }
                 );
             }
@@ -339,7 +362,7 @@ export async function downloadVodParts({
     }
 
     if (holes.filter((hole) => hole.kind === "lost").length === wanted.length) {
-        throw new Error("The site has none of the VOD's parts any more");
+        throw new Error("The site has none of the parts any more");
     }
 
     lines.push("#EXT-X-ENDLIST", "");

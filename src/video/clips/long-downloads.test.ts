@@ -1,14 +1,21 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hlsInputArgs } from "@genesiscz/utils/hls/ffmpeg-input";
 import { type HlsMediaPlaylist, parsePlaylist } from "@genesiscz/utils/hls/playlist";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { holesOf } from "@genesiscz/utils/video/holes";
 import { readKickEmotes } from "../kick/chat";
+import { kickProvider } from "../kick/provider";
 import { fetchTwitchClip } from "../twitch/api";
 import { openTwitchChat } from "../twitch/chat";
 import { downloadChat } from "./chat";
-import type { ChatMessage, ChatReader, Vod } from "./types";
+import { checkClipFiles } from "./check";
+import { clipFileName, downloadClip } from "./download";
+import { copyToMp4Command } from "./files";
+import { providerSection, readManifest, recordClips, updateManifestFile } from "./manifest";
+import type { ChatMessage, ChatReader, Clip, Vod } from "./types";
 import { downloadVodParts, partCandidates } from "./vod-parts";
 
 let dir: string;
@@ -313,5 +320,208 @@ describe("downloadVodParts", () => {
         } finally {
             fake.mockRestore();
         }
+    });
+});
+
+describe.skipIf(!Bun.which("ffmpeg"))("a Kick clip, whose parts are byte ranges of several files", () => {
+    const SITE = "https://clips.kick.com/made-up/";
+    const PARTS = 9;
+    let made: string;
+    /** Three files, each with three parts of two seconds, and the playlist that names their bytes. */
+    const site = new Map<string, Buffer>();
+
+    beforeAll(() => {
+        made = mkdtempSync(join(tmpdir(), "video-ranges-"));
+        const pattern = join(made, "p%d.ts");
+        const run = Bun.spawnSync([
+            ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x36:r=10:d=18"],
+            ...["-f", "lavfi", "-i", "sine=440:d=18", "-c:v", "mpeg2video", "-g", "20", "-c:a", "aac"],
+            ...["-f", "segment", "-segment_time", "2", "-segment_format", "mpegts", pattern],
+        ]);
+        expect(run.stderr.toString()).toBe("");
+        const lines = ["#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-TARGETDURATION:2", "#EXT-X-PLAYLIST-TYPE:VOD"];
+
+        for (let first = 0; first < PARTS; first += 3) {
+            const own = [0, 1, 2].map((i) => readFileSync(join(made, `p${first + i}.ts`)));
+            const name = `${324 + first / 3}.ts`;
+            let offset = 0;
+
+            for (const part of own) {
+                lines.push("#EXTINF:2.0,", `#EXT-X-BYTERANGE:${part.length}@${offset}`, name);
+                offset += part.length;
+            }
+
+            site.set(name, Buffer.concat(own));
+        }
+
+        site.set("clip.m3u8", Buffer.from([...lines, "#EXT-X-ENDLIST", ""].join("\n")));
+    });
+
+    afterAll(() => {
+        rmSync(made, { recursive: true, force: true });
+    });
+
+    /** Serves the files like the CDN; `refuses` answers 404 for one range. */
+    function answer(name: string, range: string | null, refuses?: string): Response {
+        const bytes = site.get(name);
+        const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(range ?? "") ?? [];
+
+        if (!bytes || (refuses && refuses === `${name} ${from}`)) {
+            return new Response("no", { status: 404 });
+        }
+
+        return from === undefined
+            ? new Response(new Uint8Array(bytes))
+            : new Response(new Uint8Array(bytes.subarray(Number(from), to ? Number(to) + 1 : undefined)), {
+                  status: 206,
+                  headers: { "content-range": `bytes ${from}-${to || bytes.length - 1}/${bytes.length}` },
+              });
+    }
+
+    const stubSite = (refuses?: string) => {
+        const asked: string[] = [];
+        const fake = stubFetch((url, init) => {
+            const name = url.slice(SITE.length);
+            const range = new Headers(init?.headers).get("range");
+            asked.push(name);
+            return answer(name, range, refuses);
+        });
+        return { asked, done: () => fake.mockRestore() };
+    };
+
+    const clip = (id: string): Clip => ({
+        provider: "kick",
+        id: `clip_${id}`,
+        title: "made up",
+        channel: "streamer-a",
+        channelName: "streamer-a",
+        creator: null,
+        category: null,
+        mature: false,
+        createdAt: "2026-01-02T00:00:00Z",
+        durationSec: 18,
+        views: 1,
+        likes: 0,
+        pageUrl: `https://kick.com/streamer-a/clips/clip_${id}`,
+        mediaUrl: `${SITE}clip.m3u8`,
+        thumbnailUrl: null,
+        streamId: null,
+        vodOffsetSec: null,
+    });
+    const FIRST = "01M7RY9637GFHTX1SEQE9EWJ88";
+    const SECOND = "01M7RY9637GFHTX1SEQE9EWJ99";
+
+    /** What ffmpeg saved until 2026-12-28: the first part of the second file is not in it. */
+    function fileWithHole(path: string): void {
+        const lines = (site.get("clip.m3u8")?.toString() ?? "").split("\n");
+        const at = lines.indexOf("325.ts");
+        writeFileSync(join(made, "hole.m3u8"), lines.toSpliced(at - 2, 3).join("\n"));
+
+        for (const name of ["324.ts", "325.ts", "326.ts"]) {
+            writeFileSync(join(made, name), site.get(name) ?? "");
+        }
+
+        const command = copyToMp4Command({ input: join(made, "hole.m3u8"), output: path, local: true });
+        expect(Bun.spawnSync(command).stderr.toString()).toBe("");
+    }
+
+    it("is saved with every part", async () => {
+        const server = stubSite();
+
+        try {
+            const row = await downloadClip({ provider: kickProvider, clip: clip(FIRST), outDir: dir, force: false });
+            expect([row.status, row.error]).toEqual(["saved", undefined]);
+            expect(await holesOf(row.output, { lengthSec: 18 })).toEqual([]);
+            expect(server.asked.filter((name) => name.endsWith(".ts"))).toHaveLength(PARTS);
+            expect(readdirSync(dir)).toHaveLength(1);
+        } finally {
+            server.done();
+        }
+    });
+
+    it("is loaded again and then refused when a part is missing", async () => {
+        const server = stubSite("325.ts 0");
+
+        try {
+            const row = await downloadClip({ provider: kickProvider, clip: clip(FIRST), outDir: dir, force: false });
+            expect(row.status).toBe("failed");
+            expect(row.error).toMatch(/came with holes 2 times: 2\.\d s are missing at 0:00:0[56]/);
+            expect(readdirSync(dir)).toEqual([]);
+        } finally {
+            server.done();
+        }
+    });
+
+    it("reaches ffmpeg whole over the network too", async () => {
+        const server = Bun.serve({
+            port: 0,
+            hostname: "127.0.0.1",
+            fetch: (request) => answer(new URL(request.url).pathname.slice(1), request.headers.get("range")),
+        });
+        const input = `http://127.0.0.1:${server.port}/clip.m3u8`;
+        const output = join(dir, "network.mp4");
+
+        try {
+            const command = ["ffmpeg", "-v", "error", ...hlsInputArgs(input), "-i", input, "-c", "copy", output];
+            await Bun.spawn(command).exited;
+            expect(await holesOf(output, { lengthSec: 18 })).toEqual([]);
+        } finally {
+            server.stop(true);
+        }
+    });
+
+    it("is found by the check when it was saved with a hole, and repaired only where the site still has it", async () => {
+        const names = [FIRST, SECOND].map((id) => clipFileName(kickProvider, clip(id)));
+        names.forEach((name) => {
+            fileWithHole(join(dir, name));
+        });
+        const before = readFileSync(join(dir, names[1]));
+        await updateManifestFile({
+            dir,
+            change: (manifest) => {
+                recordClips({
+                    section: providerSection(manifest, "kick"),
+                    rows: [FIRST, SECOND].map((id, i) => ({
+                        clip: clip(id),
+                        output: join(dir, names[i]),
+                        status: "saved",
+                        bytes: before.length,
+                        quality: "source",
+                    })),
+                    sources: new Map(),
+                    rebaseOnPlaylistStart: true,
+                });
+            },
+        });
+        const check = (repair: boolean) => checkClipFiles({ provider: kickProvider, dir, repair, jobs: 1 });
+        const seen = await check(false);
+        expect(seen.files.map((row) => row.state)).toEqual(["holes", "holes"]);
+        expect(seen.files[0].holes.map((hole) => hole.kind).sort()).toEqual(["picture", "sound"]);
+
+        const server = stubSite();
+        const page = spyOn(kickProvider, "fetchClip").mockImplementation(async (id) => {
+            if (id === `clip_${SECOND}`) {
+                throw new Error("Kick has no such clip");
+            }
+
+            return clip(FIRST);
+        });
+
+        try {
+            const repaired = await check(true);
+            expect(repaired.files.map(({ state, error }) => [state, error])).toEqual([
+                ["repaired", undefined],
+                ["kept", "Kick has no such clip"],
+            ]);
+        } finally {
+            page.mockRestore();
+            server.done();
+        }
+
+        expect(await holesOf(join(dir, names[0]), { lengthSec: 18 })).toEqual([]);
+        expect(readFileSync(join(dir, names[1])).equals(before)).toBe(true);
+        const record = providerSection(readManifest(dir), "kick").clips[`clip_${FIRST}`];
+        expect(record.bytes).toBe(readFileSync(join(dir, names[0])).length);
+        expect(readdirSync(dir).filter((name) => name.startsWith("."))).toEqual([]);
     });
 });
