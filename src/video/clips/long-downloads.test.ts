@@ -394,11 +394,12 @@ describe.skipIf(!Bun.which("ffmpeg"))("a Kick clip, whose parts are byte ranges 
     beforeAll(() => {
         made = mkdtempSync(join(tmpdir(), "video-ranges-"));
         const pattern = join(made, "p%d.ts");
-        const run = Bun.spawnSync([
+        const command = [
             ...["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x36:r=10:d=18"],
             ...["-f", "lavfi", "-i", "sine=440:d=18", "-c:v", "mpeg2video", "-g", "20", "-c:a", "aac"],
             ...["-f", "segment", "-segment_time", "2", "-segment_format", "mpegts", pattern],
-        ]);
+        ];
+        const run = Bun.spawnSync(command, { env: process.env });
         expect(run.stderr.toString()).toBe("");
         const lines = ["#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-TARGETDURATION:2", "#EXT-X-PLAYLIST-TYPE:VOD"];
         lines.push("#EXT-X-PROGRAM-DATE-TIME:2026-01-02T00:00:00.000Z");
@@ -484,7 +485,7 @@ describe.skipIf(!Bun.which("ffmpeg"))("a Kick clip, whose parts are byte ranges 
         }
 
         const command = copyToMp4Command({ input: join(made, "hole.m3u8"), output: path, local: true });
-        expect(Bun.spawnSync(command).stderr.toString()).toBe("");
+        expect(Bun.spawnSync(command, { env: process.env }).stderr.toString()).toBe("");
     }
 
     it("is saved with every part", async () => {
@@ -552,7 +553,7 @@ describe.skipIf(!Bun.which("ffmpeg"))("a Kick clip, whose parts are byte ranges 
 
         try {
             const command = ["ffmpeg", "-v", "error", ...hlsInputArgs(input), "-i", input, "-c", "copy", output];
-            await Bun.spawn(command).exited;
+            await Bun.spawn(command, { env: process.env }).exited;
             expect(await holesOf(output, { lengthSec: 18 })).toEqual([]);
         } finally {
             server.stop(true);
