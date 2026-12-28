@@ -8,7 +8,9 @@ import { mapOutsideInlineCode, markdownLineKinds } from "@genesiscz/utils/markdo
 import type { WorkerStamp } from "./model/item";
 
 export const ITEM_REF = /(^|[^\w/[(-])(w_[a-z0-9]{8})\b(?![\]])/g;
-export const PERSON = /(^|[\s(])@([\p{L}\p{N}_][\p{L}\p{N}_.-]*[\p{L}\p{N}_]|[\p{L}\p{N}_])/gu;
+/** A name with a path behind it ("@tanstack/react-query") is a package, not a person. */
+export const PERSON =
+    /(^|[\s(])@([\p{L}\p{N}_][\p{L}\p{N}_.-]*[\p{L}\p{N}_]|[\p{L}\p{N}_])(?![\p{L}\p{N}_/]|[.-]+[\p{L}\p{N}_])/gu;
 
 /** The words that name the owner in a mention. */
 export const OWNER_NAMES: readonly string[] = ["owner", "me"];

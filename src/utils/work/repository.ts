@@ -3,6 +3,8 @@
  * repo root), and the forge pages of that repository, so a reader can link a commit to its page.
  */
 import type { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
+import { basename } from "node:path";
 import { checkoutsAt, projectRefFromUrl } from "@genesiscz/utils/git/local-checkouts";
 import { classifyOriginUrl } from "@genesiscz/utils/git/origins/detector";
 import { FORGE_FACTS } from "@genesiscz/utils/git/origins/facts";
@@ -67,6 +69,30 @@ function rootsOf(db: Database, item: { id: string; project: string }): string[] 
         )
         .all(item.id, item.project)
         .map((row) => row.root);
+}
+
+/**
+ * The main checkout of each project on this Mac, by project: the newest repo root of its changes that is a folder of the
+ * project's own name (a project is named after its main checkout; a worktree has another name).
+ */
+export function projectCheckouts(db: Database): Record<string, string> {
+    const rows = db
+        .query<{ project: string; root: string }, []>(
+            `SELECT i.project AS project, json_extract(c.actor, '$.repoRoot') AS root
+               FROM changes c JOIN items i ON i.id = c.item
+              WHERE json_extract(c.actor, '$.repoRoot') IS NOT NULL
+              GROUP BY i.project, root ORDER BY MAX(c.seq) DESC`
+        )
+        .all();
+    const checkouts: Record<string, string> = {};
+
+    for (const { project, root } of rows) {
+        if (checkouts[project] === undefined && basename(root) === project && existsSync(root)) {
+            checkouts[project] = root;
+        }
+    }
+
+    return checkouts;
 }
 
 /**

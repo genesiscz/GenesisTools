@@ -72,6 +72,7 @@ import {
     triage,
 } from "./read";
 import { type ReopenData, reopen } from "./reopen";
+import { projectCheckouts } from "./repository";
 import type { FieldRule, NotifyLevel, NotifyRule, RoleRule } from "./rules/config";
 import {
     NOTIFY_ACTIONS,
@@ -1339,7 +1340,9 @@ export const workHandlers: WorkHandlers = {
 
     async openers(_p, session) {
         const config = readWorkConfig(session.configPath).value;
-        const roots: Record<string, string> = {};
+        // A path with no start ("src/a.ts:3") opens in the project's checkout: the one the machine file names, else the
+        // one its changes were made in.
+        const roots = projectCheckouts(session.ctx.db);
 
         for (const [project, entry] of Object.entries(config.projects ?? {})) {
             const root = entry.roots?.[0];

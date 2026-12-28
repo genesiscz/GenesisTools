@@ -86,6 +86,8 @@ describe("mentions", () => {
 
     test("reads who and what a text names", () => {
         expect(mentionsOf("@Owner and @codex, not a@b")).toEqual(["owner", "codex"]);
+        // The scope of a package is no person; a name before a full stop is one.
+        expect(mentionsOf("bump @tanstack/react-query and @arc-kit/core, says @dana.")).toEqual(["dana"]);
         expect(mentionsOwner("ping @me")).toBe(true);
         expect(mentionsOwner("ping @codex")).toBe(false);
         expect(itemRefsOf("w_abcd1234 then w_abcd1234 and w_efgh5678")).toEqual(["w_abcd1234", "w_efgh5678"]);
