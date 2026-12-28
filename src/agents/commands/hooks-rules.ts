@@ -213,7 +213,7 @@ export function registerRuleCommands(hooks: Command): void {
             }
 
             for (const found of violations) {
-                const inspected = inspectViolation(found, harness, command);
+                const inspected = inspectViolation(found, { harness, command });
 
                 if (!inspected) {
                     ui.raw(

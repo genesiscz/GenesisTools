@@ -122,12 +122,15 @@ function inspectOverwrites(violation: ShellViolation): Inspected | null {
  * What a rule could not know from the command alone. Null when the look shows no problem. It reads only, so the hook
  * and `rules test` share it.
  */
-export function inspectViolation(violation: ShellViolation, harness: HarnessName, command: string): Inspected | null {
+export function inspectViolation(
+    violation: ShellViolation,
+    { harness, command, home }: { harness: HarnessName; command: string; home?: string }
+): Inspected | null {
     if (violation.overwrites) {
         return inspectOverwrites(violation);
     }
 
-    if (violation.ruleId === "zsh-word-split" && shellSplitsWords(harness) && !stopsSplitting(command)) {
+    if (violation.ruleId === "zsh-word-split" && shellSplitsWords(harness, home) && !stopsSplitting(command)) {
         return null;
     }
 

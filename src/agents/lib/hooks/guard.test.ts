@@ -494,7 +494,9 @@ describe("a revert of files, with a look at the files", () => {
     it("only looks in a diagnostic, and removes copies older than their days at the next save", () => {
         writeFileSync(join(repo, "a.ts"), "work\n");
         const [found] = detectShellViolations("git checkout -- a.ts", BUILT_IN_RULES, { cwd: repo });
-        expect(inspectViolation(found, "claude", "git checkout -- a.ts")?.plan?.work).toHaveLength(1);
+        expect(
+            inspectViolation(found, { harness: "claude", command: "git checkout -- a.ts" })?.plan?.work
+        ).toHaveLength(1);
         expect(copies()).toEqual([]);
         // An expired copy goes to the `tools rm` trash, which this home keeps inside itself.
         const trashRoot = join(home, "GenesisTools", "trash");
@@ -626,21 +628,18 @@ describe("zsh-word-split follows the user's ~/.zshenv", () => {
     it("stays on for a command that turns the option off itself", () => {
         const folder = mkdtempSync(join(tmpdir(), "guard-zshenv-"));
         const list = "files=$(ls); for f in $files; do wc -l $f; done";
-        const saved = env.testing.snapshot();
 
         try {
             writeFileSync(join(folder, ".zshenv"), agents);
-            env.testing.set("HOME", folder);
             const inspected = (command: string) => {
                 const [found] = detectShellViolations(command, BUILT_IN_RULES);
-                return inspectViolation(found, "claude", command);
+                return inspectViolation(found, { harness: "claude", command, home: folder });
             };
 
             expect(inspected(list)).toBeNull();
             expect(inspected(`echo "unsetopt shwordsplit"; ${list}`)).toBeNull();
             expect(inspected(`unsetopt shwordsplit; ${list}`)?.violation.ruleId).toBe("zsh-word-split");
         } finally {
-            env.testing.restore(saved);
             rmSync(folder, { recursive: true, force: true });
         }
     });

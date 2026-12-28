@@ -235,7 +235,7 @@ export function guardCommand(command: string, config: HooksConfig, options: Eval
     const verdict = evaluateCommand(command, config, {
         ...options,
         inspect: (violation) => {
-            const inspected = inspectViolation(violation, harness, command);
+            const inspected = inspectViolation(violation, { harness, command });
 
             if (!inspected?.plan) {
                 return inspected;
@@ -270,7 +270,7 @@ export function guardCommand(command: string, config: HooksConfig, options: Eval
                       },
                       mustShow: true,
                   }
-                : inspectViolation(violation, harness, command),
+                : inspectViolation(violation, { harness, command }),
     });
 }
 
