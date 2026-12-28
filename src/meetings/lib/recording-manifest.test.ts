@@ -708,7 +708,13 @@ describe("the continuous sound comes back after the screen pieces took it over",
             deps: {
                 recorder,
                 pieceSec: 1,
-                soundRetry: { delaysMs: [300], proofMs: 2500, quietMs: 300, healthyMs: 600_000 },
+                // A try that must fail waits its whole proof time, so that one is short.
+                soundRetry: {
+                    delaysMs: [300],
+                    proofMs: options.returns === false ? 1000 : 2500,
+                    quietMs: 300,
+                    healthyMs: 600_000,
+                },
                 startOcr: () => undefined,
                 toJpeg: async (_png, jpg) => void (await Bun.write(jpg, "jpeg")),
                 notify: async () => undefined,
@@ -742,7 +748,7 @@ describe("the continuous sound comes back after the screen pieces took it over",
                 }
             } else {
                 await pathIs("session");
-                await Bun.sleep(1200);
+                await Bun.sleep(400);
             }
             changes = journal().map((line) => SafeJSON.parse(line, { strict: true }));
         } finally {
