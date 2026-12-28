@@ -43,7 +43,8 @@ Biome from the main checkout's `node_modules/.bin/biome` on the worktree files, 
 still stalls, so the switch ends by itself when syspolicyd recovers. Swift tests wait: record them as NOT RUN, but
 `bun .claude/skills/babysit/scripts/swift-typecheck.ts --package <dir>` still proves the Swift code compiles (every
 target through `swiftc` alone, no binary launched; GenesisKit takes about two minutes). Use it also when another
-session holds the one Swift build slot. Hooks set in config ignore `core.hooksPath`: a by-hand replay (rebase,
+session holds the one Swift build slot. Its `dump-package` step evaluates each manifest, which on a cache miss runs a new
+program: save the dumps while that works and pass `--dump <package dir>=<file>` for the package and each local dependency. Hooks set in config ignore `core.hooksPath`: a by-hand replay (rebase,
 cherry-pick, worktree add, which run no gate hook) uses `-c hook.<event>.enabled=false` per event, as `HOOKS_OFF` does.
 
 Then in the main checkout (unified branch):

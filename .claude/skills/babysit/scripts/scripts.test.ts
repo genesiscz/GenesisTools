@@ -3839,6 +3839,139 @@ describe("round 21 review regressions", () => {
     });
 });
 
+describe("swift typecheck reads the manifest as SwiftPM does", () => {
+    test("a setting or a dependency under a condition that does not hold on a macOS debug build is left out", () => {
+        const define = (name: string, condition?: unknown) => ({
+            tool: "swift",
+            kind: { define: { _0: name } },
+            ...(condition ? { condition } : {}),
+        });
+        const [, app] = parseSwiftTargets(
+            SafeJSON.stringify({
+                traits: [
+                    { name: "default", enabledTraits: ["On"] },
+                    { name: "On", enabledTraits: [] },
+                    { name: "Off", enabledTraits: [] },
+                ],
+                targets: [
+                    {
+                        name: "App",
+                        type: "regular",
+                        dependencies: [
+                            { target: ["Mac", { platformNames: ["macos"] }] },
+                            { target: ["Missing", { platformNames: ["linux"] }] },
+                            { product: ["Gone", "other", null, { platformNames: ["linux"] }] },
+                        ],
+                        settings: [
+                            define("ALWAYS"),
+                            define("MAC", { platformNames: ["macos", "linux"] }),
+                            define("DEBUGGING", { config: "debug" }),
+                            define("TRAIT_ON", { traits: ["On"] }),
+                            define("LINUX", { platformNames: ["linux"] }),
+                            define("RELEASE", { config: "release" }),
+                            define("TRAIT_OFF", { traits: ["Off"] }),
+                        ],
+                    },
+                    { name: "Mac", type: "regular" },
+                ],
+            })
+        );
+
+        expect(app.defines).toEqual(["ALWAYS", "MAC", "DEBUGGING", "TRAIT_ON"]);
+        expect(app.dependencies.map((dependency) => dependency.name)).toEqual(["Mac"]);
+    });
+
+    test("saved dumps evaluate no manifest, and by-name products, source spellings and module names resolve", () => {
+        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-swift-saved-"));
+        const app = join(dir, "App");
+        const kit = join(dir, "Kit");
+        for (const file of [
+            "App/Package.swift",
+            "Kit/Package.swift",
+            "App/Sources/C-Bridge/include/bridge.h",
+            "App/Sources/Facade/Fixture.swift",
+            "App/Sources/Facade/Generated/Skipped.swift",
+            "Kit/Sources/Core/Fixture.swift",
+            "Kit/Sources/Extra/Fixture.swift",
+        ]) {
+            fs.mkdirSync(dirname(join(dir, file)), { recursive: true });
+            fs.writeFileSync(join(dir, file), "// mocked compiler fixture\n");
+        }
+        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
+        const appDump = join(dir, "app.json");
+        const kitDump = join(dir, "kit.json");
+        fs.writeFileSync(
+            appDump,
+            SafeJSON.stringify({
+                dependencies: [{ fileSystem: [{ identity: "kit", path: kit }] }],
+                targets: [
+                    { name: "C-Bridge", type: "regular" },
+                    {
+                        name: "Facade",
+                        type: "regular",
+                        sources: ["."],
+                        exclude: ["./Generated/"],
+                        dependencies: [{ target: ["C-Bridge", null] }, { byName: ["Core", null] }],
+                    },
+                ],
+            })
+        );
+        fs.writeFileSync(
+            kitDump,
+            SafeJSON.stringify({
+                products: [{ name: "Core", targets: ["Core"] }],
+                targets: [
+                    {
+                        name: "Core",
+                        type: "regular",
+                        sources: ["./Fixture.swift"],
+                        dependencies: [{ product: ["Extra", "remote", null, null] }],
+                    },
+                    { name: "Extra", type: "regular" },
+                ],
+            })
+        );
+        const success = Bun.spawnSync([process.execPath, "-e", ""], {
+            stdout: "pipe",
+            stderr: "pipe",
+            env: env.getProcessEnv(),
+        });
+        const commands: string[][] = [];
+        const spawn = spyOn(Bun, "spawnSync").mockImplementation((command) => {
+            const words = Array.from(command, String);
+            commands.push(words);
+            return { ...success, stdout: Buffer.from(dir) };
+        });
+        const argv = process.argv;
+        const base = [process.execPath, "swift-typecheck.ts", "--package", app, "--run", dir];
+        const rest = ["--out", join(dir, "out"), "--deps", dir, "--dump", `${app}=${appDump}`];
+        const compiled = () => commands.filter((words) => words[1] === "swiftc");
+        try {
+            process.argv = [...base, ...rest, "--dump", `${kit}=${kitDump}`];
+            expect(typecheckPackage()).toBe(0);
+            expect(commands.filter((words) => words[1] === "package")).toEqual([]);
+            expect(compiled().map((words) => words[words.indexOf("-module-name") + 1])).toEqual(["Core", "Facade"]);
+            expect(compiled()[0]).toContain(join(kit, "Sources/Core/Fixture.swift"));
+            expect(compiled()[1]).toContain(join(app, "Sources/Facade/Fixture.swift"));
+            expect(compiled()[1].join(" ")).not.toContain("Skipped.swift");
+            expect(fs.readFileSync(join(dir, "out/C_Bridge/module.modulemap"), "utf8")).toStartWith(
+                "module C_Bridge {"
+            );
+
+            process.argv = [...base, ...rest];
+            expect(() => typecheckPackage()).toThrow("SwiftPM must evaluate");
+
+            const later = new Date(Date.now() + 60_000);
+            fs.utimesSync(join(app, "Package.swift"), later, later);
+            expect(() => typecheckPackage()).toThrow("is older than");
+            expect(commands.filter((words) => words[1] === "package")).toEqual([]);
+        } finally {
+            process.argv = argv;
+            spawn.mockRestore();
+        }
+    });
+});
+
 /** A preload line: GitHub shows the PR at `head` with green CI and nothing that blocks its merge. */
 const greenGate = (head: string) => {
     const module = SafeJSON.stringify(join(import.meta.dir, "review-state.ts"));
@@ -6020,6 +6153,18 @@ describe("the lean lead: briefs, review base, stacks and worktrees", () => {
         expect(result.code, result.err).toBe(0);
         expect(result.out).toContain(`--base ${base} --paths src/one.ts src/two.ts src/three.ts`);
         expect(fs.readFileSync(join(dir, "steer-review-7.md"), "utf8")).toContain("why this PR exists");
+
+        const delegated = script(
+            "review-brief.ts",
+            ["--run", dir, "--pr", "7", "--wt", wt, "--post-merge", "--delegate"],
+            { env: gh }
+        );
+
+        expect(delegated.code, delegated.err).toBe(0);
+        expect(delegated.out).toContain("3 files, +3 -0");
+        const manifest = fs.readFileSync(join(dir, "steer-review-7.md"), "utf8");
+        expect(manifest).toContain(`git diff --no-textconv --no-ext-diff ${base}...${last} -- <path>`);
+        expect(manifest).toContain("- src/one.ts +1 -0");
     });
 
     test("the judge pack of a child round claims only its own commit, not the merged parent's", () => {

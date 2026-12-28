@@ -6,6 +6,11 @@
  * build slot. It proves the code compiles, not that tests pass: run the tests when a build is allowed.
  *
  *   bun swift-typecheck.ts --package <dir> [--deps <dir with prebuilt .swiftmodule files>] [--out <dir>]
+ *       [--dump <package dir>=<saved dump-package json>]…
+ *
+ * `dump-package` evaluates Package.swift: on a manifest cache miss SwiftPM compiles it into a new program and runs
+ * it, which hangs while syspolicyd is stuck. Save the dumps while it works and pass `--dump` for the package and for
+ * each local dependency it uses; then nothing is evaluated, and a missing or stale dump is an error.
  *
  * The targets come from `swift package dump-package`, so targets that the manifest computes are seen too. Local path
  * dependencies are typechecked first from this checkout, so a change in one is checked against the package that uses it.
@@ -13,7 +18,7 @@
  * in the main checkout, `<main>/<same relative path>/.build`). Measured 2026-10-14: GenesisKit 113 s plus its tests
  * 23 s; ax-tool and SnapshotSupport in under a minute.
  */
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { flag, loadRun } from "./run";
@@ -37,16 +42,24 @@ interface Target {
     dependencies: TargetDependency[];
 }
 
+/** A `.when(…)` of a setting or a target dependency. */
+interface DumpedCondition {
+    platformNames?: string[];
+    config?: string | null;
+    traits?: string[] | null;
+}
+
 interface DumpedDependency {
-    target?: [string, unknown];
-    byName?: [string, unknown];
-    product?: [string, string, unknown, unknown];
+    target?: [string, DumpedCondition | null];
+    byName?: [string, DumpedCondition | null];
+    product?: [string, string, unknown, DumpedCondition | null];
 }
 
 interface DumpedPackage {
     platforms?: { platformName: string; version: string }[];
     products?: { name: string; targets: string[] }[];
     dependencies?: { fileSystem?: { identity: string; path: string }[] }[];
+    traits?: { name: string; enabledTraits?: string[] }[];
     targets: {
         name: string;
         type: string;
@@ -55,7 +68,7 @@ interface DumpedPackage {
         exclude?: string[];
         resources?: unknown[];
         dependencies?: DumpedDependency[];
-        settings?: { tool: string; kind: { define?: { _0: string } } }[];
+        settings?: { tool: string; kind: { define?: { _0: string } }; condition?: DumpedCondition | null }[];
     }[];
 }
 
@@ -80,6 +93,40 @@ export function swiftCompilerCommand(options: { pkg: string; triple: string; arg
     return ["xcrun", "swiftc", "-target", options.triple, "-package-name", identity, ...options.args];
 }
 
+/** The module name SwiftPM gives a target (`C-Bridge` imports as `C_Bridge`): a C99 identifier. */
+function moduleName(target: string): string {
+    return target.replace(/[^\p{L}\p{N}_]/gu, "_").replace(/^\p{N}/u, "_");
+}
+
+/** The traits a plain build turns on: `default` and everything it enables. */
+function defaultTraits(parsed: DumpedPackage): Set<string> {
+    const enables = new Map((parsed.traits ?? []).map((trait) => [trait.name, trait.enabledTraits ?? []]));
+    const on = new Set(enables.has("default") ? ["default"] : []);
+
+    // A Set visits what is added during the walk, so this closes over the chain.
+    for (const trait of on) {
+        for (const next of enables.get(trait) ?? []) {
+            on.add(next);
+        }
+    }
+
+    return on;
+}
+
+/** Whether a `.when(…)` holds for what this script compiles: a macOS debug build with the default traits. */
+function applies(condition: DumpedCondition | null | undefined, traits: Set<string>): boolean {
+    if (!condition) {
+        return true;
+    }
+
+    const { platformNames, config, traits: wanted } = condition;
+    return (
+        (!platformNames?.length || platformNames.includes("macos")) &&
+        (!config || config === "debug") &&
+        (!wanted?.length || wanted.some((trait) => traits.has(trait)))
+    );
+}
+
 function readDump(dump: string): DumpedPackage {
     return SafeJSON.parse(dump, { strict: true }) as DumpedPackage;
 }
@@ -87,8 +134,10 @@ function readDump(dump: string): DumpedPackage {
 /** The targets of a `swift package dump-package` answer, each after the local targets it depends on. */
 export function parseSwiftTargets(dump: string): Target[] {
     const found: Target[] = [];
+    const parsed = readDump(dump);
+    const traits = defaultTraits(parsed);
 
-    for (const raw of readDump(dump).targets) {
+    for (const raw of parsed.targets) {
         const kind = KINDS[raw.type];
 
         if (!kind) {
@@ -96,7 +145,10 @@ export function parseSwiftTargets(dump: string): Target[] {
             continue;
         }
 
-        const dependencies = (raw.dependencies ?? []).map((dependency): TargetDependency => {
+        const used = (raw.dependencies ?? []).filter((dependency) =>
+            applies((dependency.target ?? dependency.byName)?.[1] ?? dependency.product?.[3], traits)
+        );
+        const dependencies = used.map((dependency): TargetDependency => {
             if (dependency.target) {
                 return { name: dependency.target[0], local: true };
             }
@@ -116,7 +168,9 @@ export function parseSwiftTargets(dump: string): Target[] {
             sources: raw.sources,
             exclude: raw.exclude ?? [],
             defines: (raw.settings ?? []).flatMap((setting) =>
-                setting.tool === "swift" && setting.kind.define ? [setting.kind.define._0] : []
+                setting.tool === "swift" && setting.kind.define && applies(setting.condition, traits)
+                    ? [setting.kind.define._0]
+                    : []
             ),
             resources: (raw.resources ?? []).length > 0,
             dependencies,
@@ -159,7 +213,56 @@ export function parseSwiftTargets(dump: string): Target[] {
     return ordered;
 }
 
-function dumpPackage(pkg: string): string {
+function realDir(dir: string): string {
+    return existsSync(dir) ? realpathSync(dir) : resolve(dir);
+}
+
+/** The `--dump <package dir>=<json file>` pairs: saved answers that spare SwiftPM from evaluating a manifest. */
+function savedDumps(): Map<string, string> {
+    const saved = new Map<string, string>();
+
+    process.argv.forEach((word, index) => {
+        if (word !== "--dump") {
+            return;
+        }
+
+        const pair = process.argv[index + 1] ?? "";
+        const split = pair.indexOf("=");
+
+        if (split <= 0 || split === pair.length - 1) {
+            throw new Error(`--dump takes <package dir>=<json file>, got "${pair}"`);
+        }
+
+        saved.set(realDir(pair.slice(0, split)), resolve(pair.slice(split + 1)));
+    });
+
+    return saved;
+}
+
+function howToSave(pkg: string): string {
+    return `save it with \`swift package dump-package --package-path ${pkg} > <file>\` and pass \`--dump ${pkg}=<file>\``;
+}
+
+function dumpPackage(pkg: string, saved: Map<string, string>): string {
+    const file = saved.get(realDir(pkg));
+    const manifest = join(pkg, "Package.swift");
+
+    if (file) {
+        if (existsSync(manifest) && statSync(manifest).mtimeMs > statSync(file).mtimeMs) {
+            throw new Error(`${file} is older than ${manifest}; ${howToSave(pkg)}`);
+        }
+
+        return readFileSync(file, "utf8");
+    }
+
+    // With any saved dump the caller asked for no new program, so a missing one is an error, not a silent evaluation.
+    if (saved.size > 0) {
+        throw new Error(
+            `SwiftPM must evaluate ${manifest} (it compiles and runs a new program) and no saved dump was given for it; ${howToSave(pkg)}`
+        );
+    }
+
+    console.log(`- SwiftPM evaluates ${manifest}; a cache miss runs a new program. To avoid that, ${howToSave(pkg)}`);
     const p = Bun.spawnSync(["swift", "package", "dump-package", "--package-path", pkg], {
         stdout: "pipe",
         stderr: "pipe",
@@ -176,7 +279,17 @@ function dumpPackage(pkg: string): string {
  * The targets to compile for `pkg`: the targets behind the `products` another package asks for (all of them without
  * `products`), with the local path packages those need in front.
  */
-function packageTargets(pkg: string, dump: string, products?: Set<string>): PackageTarget[] {
+function packageTargets({
+    pkg,
+    dump,
+    saved,
+    products,
+}: {
+    pkg: string;
+    dump: string;
+    saved: Map<string, string>;
+    products?: Set<string>;
+}): PackageTarget[] {
     const parsed = readDump(dump);
     let targets = parseSwiftTargets(dump);
 
@@ -189,7 +302,10 @@ function packageTargets(pkg: string, dump: string, products?: Set<string>): Pack
         for (const target of [...targets].reverse()) {
             if (wanted.has(target.name)) {
                 for (const dependency of target.dependencies) {
-                    wanted.add(dependency.name);
+                    // A product of another package may share its name with a target here that nothing asks for.
+                    if (!dependency.package) {
+                        wanted.add(dependency.name);
+                    }
                 }
             }
         }
@@ -198,13 +314,24 @@ function packageTargets(pkg: string, dump: string, products?: Set<string>): Pack
     }
 
     const dependencies = (parsed.dependencies ?? []).flatMap((dependency) => dependency.fileSystem ?? []);
+    const used = targets.flatMap((target) => target.dependencies);
+    const ownNames = new Set(parsed.targets.map((target) => target.name));
+    // `"Core"` alone may name a product of another package: SwiftPM dumps it as `byName`, without the package.
+    const byProduct = used.filter((dep) => !dep.local && !dep.package && !ownNames.has(dep.name));
     const upstream = dependencies.flatMap((dependency) => {
-        const asked = targets
-            .flatMap((target) => target.dependencies)
-            .filter((used) => used.package?.toLowerCase() === dependency.identity.toLowerCase())
-            .map((used) => used.name);
+        const named = used.filter((dep) => dep.package?.toLowerCase() === dependency.identity.toLowerCase());
 
-        return asked.length === 0 ? [] : packageTargets(dependency.path, dumpPackage(dependency.path), new Set(asked));
+        if (named.length === 0 && byProduct.length === 0) {
+            return [];
+        }
+
+        const answer = dumpPackage(dependency.path, saved);
+        const offered = new Set((readDump(answer).products ?? []).map((product) => product.name));
+        const asked = [...named, ...byProduct.filter((dep) => offered.has(dep.name))].map((dep) => dep.name);
+
+        return asked.length === 0
+            ? []
+            : packageTargets({ pkg: dependency.path, dump: answer, saved, products: new Set(asked) });
     });
 
     return [...upstream, ...targets.map((target) => ({ ...target, pkg }))];
@@ -212,8 +339,9 @@ function packageTargets(pkg: string, dump: string, products?: Set<string>): Pack
 
 export function typecheckPackage(): number {
     const pkg = resolve(flag("--package") ?? ".");
-    const dump = dumpPackage(pkg);
-    const orderedTargets = packageTargets(pkg, dump);
+    const saved = savedDumps();
+    const dump = dumpPackage(pkg, saved);
+    const orderedTargets = packageTargets({ pkg, dump, saved });
 
     if (orderedTargets.length === 0) {
         console.error("swift-typecheck: no supported targets found in Package.swift; no sources were checked");
@@ -237,7 +365,11 @@ export function typecheckPackage(): number {
 
     function swiftFiles(target: PackageTarget): string[] {
         const root = join(target.pkg, target.path);
-        const under = (file: string, entry: string) => file === entry || file.startsWith(`${entry}/`);
+        // The manifest's own spelling arrives here: `./Fixture.swift`, `Generated/`, or `.` for the whole target.
+        const under = (file: string, entry: string) => {
+            const clean = join(entry, ".").replace(/\/$/, "");
+            return clean === "." || file === clean || file.startsWith(`${clean}/`);
+        };
 
         // The host links shared files into its folder (Router.swift), as SwiftPM reads them.
         return [...new Bun.Glob("**/*.swift").scanSync({ cwd: root, followSymlinks: true, onlyFiles: false })]
@@ -281,11 +413,11 @@ export function typecheckPackage(): number {
             const headers = join(target.pkg, target.path, "include");
 
             if (existsSync(headers)) {
-                const moduleDir = join(out, target.name);
+                const moduleDir = join(out, moduleName(target.name));
                 mkdirSync(moduleDir, { recursive: true });
                 writeFileSync(
                     join(moduleDir, "module.modulemap"),
-                    `module ${target.name} {\n    umbrella "${headers}"\n    export *\n}\n`
+                    `module ${moduleName(target.name)} {\n    umbrella "${headers}"\n    export *\n}\n`
                 );
                 includes.push("-I", moduleDir);
             }
@@ -305,9 +437,9 @@ export function typecheckPackage(): number {
                           : []),
                       "-enable-testing",
                       "-module-name",
-                      target.name.replaceAll("-", "_"),
+                      moduleName(target.name),
                       "-emit-module-path",
-                      join(out, `${target.name}.swiftmodule`),
+                      join(out, `${moduleName(target.name)}.swiftmodule`),
                       ...flags,
                       ...includes,
                       ...files,
@@ -316,7 +448,7 @@ export function typecheckPackage(): number {
                 : swiftc(target.pkg, [
                       "-typecheck",
                       "-module-name",
-                      target.name.replaceAll("-", "_"),
+                      moduleName(target.name),
                       ...flags,
                       ...includes,
                       "-I",
