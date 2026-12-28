@@ -68,9 +68,10 @@ export function createViewsStore(options: {
     let state: ViewsState = { views: readLocal(options.storage) ?? [], source: "local" };
     let rev: number | undefined;
     let started: Promise<void> | undefined;
-    /** True once the first read answered; a change made before it is applied again on what the server held. */
-    let ready = false;
     let writes: Promise<void> = Promise.resolve();
+    /** The changes the server does not hold yet, oldest first: each goes on top of every list the server gives. */
+    const pending: ((views: readonly WebView[]) => WebView[])[] = [];
+    const withPending = (views: readonly WebView[]) => pending.reduce((list, change) => change(list), views);
     const listeners = new Set<() => void>();
 
     const show = (views: readonly WebView[], source: ViewsState["source"]) => {
@@ -114,18 +115,21 @@ export function createViewsStore(options: {
         return options.call("uiSet", { key: WEB_VIEWS_KEY, value, ifRev: rev ?? 0 });
     };
 
-    const write = async (change: (views: readonly WebView[]) => WebView[]) => {
+    const write = async () => {
+        let sent = pending.length;
         let reply = await send(state.views);
         const conflict = !reply.ok && reply.diagnostics.some((diagnostic) => diagnostic.code === "REV_CONFLICT");
 
         if (conflict) {
             const fresh = await readServer();
             rev = fresh?.rev;
-            set(change(fresh?.views ?? [...state.views]));
+            set(withPending(fresh?.views ?? state.views));
+            sent = pending.length;
             reply = await send(state.views);
         }
 
         rev = uiSetReply.parse(unwrapWork("uiSet", reply)).rev;
+        pending.splice(0, sent);
     };
 
     const store: ViewsStore = {
@@ -135,59 +139,47 @@ export function createViewsStore(options: {
             return () => listeners.delete(listener);
         },
         start() {
-            started ??= readServer()
-                .then(
-                    async (server) => {
-                        if (server === undefined) {
-                            if (state.views.length === 0) {
-                                set(options.legacy());
-                            }
-
-                            return;
+            started ??= readServer().then(
+                async (server) => {
+                    if (server === undefined) {
+                        // This browser's copy is the only one, so nothing waits for a server.
+                        if (state.views.length === 0) {
+                            set(withPending(options.legacy()));
                         }
 
-                        rev = server.rev;
-
-                        if (server.views !== undefined) {
-                            set(server.views, "server");
-                            return;
-                        }
-
-                        // Nothing on the server yet: this browser's views, or the old settings' views, go up once.
-                        const first = state.views.length > 0 ? state.views : options.legacy();
-                        set(first, "server");
-
-                        if (first.length > 0) {
-                            await write((views) => [...views]);
-                        }
-                    },
-                    (error: unknown) => {
-                        console.debug("[work] the saved views could not be read from the server", error);
-                        // Read again with the next change: one failed start must not keep every edit in this browser.
-                        started = undefined;
+                        pending.length = 0;
+                        return;
                     }
-                )
-                .finally(() => {
-                    ready = true;
-                });
+
+                    rev = server.rev;
+
+                    if (server.views !== undefined) {
+                        set(withPending(server.views), "server");
+                        return;
+                    }
+
+                    // Nothing on the server yet: this browser's views, or the old settings' views, go up once.
+                    const first = state.views.length > 0 ? state.views : withPending(options.legacy());
+                    set(first, "server");
+
+                    if (first.length > 0) {
+                        await write();
+                    }
+                },
+                (error: unknown) => {
+                    console.debug("[work] the saved views could not be read from the server", error);
+                    // Read again with the next change: one failed start must not keep every edit in this browser.
+                    started = undefined;
+                }
+            );
             return started;
         },
         update(change) {
-            const early = !ready;
+            pending.push(change);
             set(change(state.views));
             writes = writes
-                .then(() => {
-                    const unread = state.source !== "server";
-                    return store.start().then(() => unread);
-                })
-                .then((unread) => {
-                    // What the server held replaced the list just now, so this change goes on top of it again.
-                    if (early || (unread && state.source === "server")) {
-                        set(change(state.views));
-                    }
-
-                    return state.source === "server" ? write(change) : undefined;
-                })
+                .then(() => store.start())
+                .then(() => (state.source === "server" ? write() : undefined))
                 .catch((error: unknown) => {
                     console.debug("[work] the views were kept in this browser only", error);
                 });

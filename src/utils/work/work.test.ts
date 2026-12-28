@@ -1138,9 +1138,16 @@ describe("triggers (P3)", () => {
         await from("Atlas", checkout);
         await from("Atlas", worktree);
         await from("Gone", join(folder, "Gone"));
+        // A project named like a key every object inherits has its checkout too.
+        const inherited = join(folder, "constructor");
+        mkdirSync(inherited);
+        await from("constructor", inherited);
 
         const reply = await callWork("openers", {}, session(fakePort(new Map())));
-        expect(ok(reply, (value) => workMethods.openers.result.parse(value)).roots).toEqual({ Atlas: checkout });
+        expect(ok(reply, (value) => workMethods.openers.result.parse(value)).roots).toEqual({
+            Atlas: checkout,
+            constructor: inherited,
+        });
     });
 
     const report = (reply: Reply<unknown>) => ok(reply, (value) => workMethods.triggersRun.result.parse(value));

@@ -40,6 +40,8 @@ export interface WorkerFace {
     /** The whole id, when the stamp or the read knows it. */
     sessionId: string | null;
     title: string | null;
+    /** The session's whole title, for a search; set only when `title` is a cut of it. */
+    fullTitle?: string;
     model: string | null;
     project: string | null;
     live: boolean | null;
@@ -85,7 +87,16 @@ const TITLE_CHARS = 120;
 
 function shortTitle(title: string | null): string | null {
     const line = title?.trim().split("\n", 1)[0].trim() ?? "";
-    return line.length > TITLE_CHARS ? `${line.slice(0, TITLE_CHARS - 1).trimEnd()}…` : line.length > 0 ? line : null;
+    // Counted in code points: a cut in UTF-16 units can leave half of an emoji.
+    const points = [...line];
+    return points.length > TITLE_CHARS
+        ? `${points
+              .slice(0, TITLE_CHARS - 1)
+              .join("")
+              .trimEnd()}…`
+        : line.length > 0
+          ? line
+          : null;
 }
 
 function sessionFace(input: {
@@ -104,6 +115,8 @@ function sessionFace(input: {
     const sessionId = row?.sessionId ?? (input.whole ? input.id : null);
     // A person says the harness by its name ("Claude Code"); the label keeps the store's word, the key of its card.
     const said = harnessLabel ?? harness;
+    const title = shortTitle(input.title) ?? shortTitle(row?.title ?? null);
+    const whole = (shortTitle(input.title) === null ? row?.title : input.title)?.trim();
     return {
         kind: "session",
         text: said !== null ? `${said} ${shortId}` : shortId,
@@ -112,7 +125,8 @@ function sessionFace(input: {
         harnessLabel,
         shortId,
         sessionId,
-        title: shortTitle(input.title) ?? shortTitle(row?.title ?? null),
+        title,
+        ...(whole && whole !== title ? { fullTitle: whole } : {}),
         model: input.model ?? row?.model ?? null,
         project: row?.project ?? null,
         live: row?.live ?? null,
@@ -303,7 +317,7 @@ function hintOf(row: Pick<SessionRow, "project" | "lastAt">): string {
 function matches(row: PersonRow, needle: string): boolean {
     const face = row.face;
     return [
-        face.title,
+        face.fullTitle ?? face.title,
         face.text,
         face.sessionId,
         face.shortId,

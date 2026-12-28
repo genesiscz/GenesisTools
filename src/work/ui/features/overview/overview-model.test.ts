@@ -15,6 +15,7 @@ import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import { attentionLines, myWork, projectStats, sortProjectStats, workerCards, workerLastSeen } from "./needs-model";
 import {
     acceptableRefs,
+    acceptRows,
     acceptTitle,
     activeByProject,
     confirmableRefs,
@@ -617,6 +618,23 @@ describe("the Workers page filter (UX round 4, point 6)", () => {
     });
     const all = { q: "", show: "all" as const };
 
+    test("a long title is cut between characters, and a search still reads all of it", () => {
+        const long = `${"a".repeat(118)}😀b and the last word quince\nsecond line pear`;
+        const row = { ...session, title: long };
+        const face = workerFace("claude-code a1523c66", [row]);
+        expect(face.title).toBe(`${"a".repeat(118)}😀…`);
+        const named = card("claude-code a1523c66");
+
+        for (const q of ["quince", "second line pear"]) {
+            expect(cardPasses(named, face, { ...all, q })).toBe(true);
+            expect(
+                personRows({ sessions: [row], workers: [], names: [], needle: q, sessionAs: "id", sessionsOnly: true })
+            ).toHaveLength(1);
+        }
+
+        expect(cardPasses(named, face, { ...all, actor: long })).toBe(true);
+    });
+
     test("the address keeps only the filters it knows, so an old or a hand-made link still opens", () => {
         expect(
             parseWorkersSearch({ q: "claude-code a1523c66", show: "live", harness: "codex", project: "atlas-web" })
@@ -698,5 +716,36 @@ describe("the rows a triage write took", () => {
     test("are hidden on the read the write was made on, and a newer read shows what it lists", () => {
         expect(withoutTaken(rows, taken, 1).map((row) => row.ref)).toEqual(["B"]);
         expect(withoutTaken(rows, taken, 2).map((row) => row.ref)).toEqual(["A", "B"]);
+    });
+});
+
+describe("accept from triage", () => {
+    test("a clear that failed is finished by the next try, and each try takes its undo first", async () => {
+        const steps: string[] = [];
+        const state = { accepted: false, failClear: true };
+        const choice = { type: "bug" as const, severity: undefined, parent: undefined, title: "" };
+        const before = [triageRow("w_a", "spotted", { severity: "high" })];
+        const writes = {
+            accept: async () => {
+                const noop = state.accepted;
+                state.accepted = true;
+                return noop;
+            },
+            retitle: async () => {},
+            move: async () => {},
+            clearSeverity: async (ref: string) => {
+                if (state.failClear) {
+                    state.failClear = false;
+                    throw new Error("the store is busy");
+                }
+
+                steps.push(`clear ${ref}`);
+            },
+            record: (done: { accepted: boolean }) => void steps.push(`undo entry, accepted ${done.accepted}`),
+        };
+
+        await expect(acceptRows({ refs: ["w_a"], before, choice, writes })).rejects.toThrow("busy");
+        expect(await acceptRows({ refs: ["w_a"], before, choice, writes })).toBe(true);
+        expect(steps).toEqual(["undo entry, accepted true", "undo entry, accepted false", "clear w_a"]);
     });
 });

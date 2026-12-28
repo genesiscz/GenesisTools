@@ -15,14 +15,12 @@ import { PROJECT_ROOT } from "@genesiscz/utils/paths";
 import { loadRmConfig, moveToTrash, resolveTarget, rmCallerFromRuntime } from "@genesiscz/utils/rm";
 import { DASHBOARDS, resolveDashboardPort } from "@genesiscz/utils/ui/dashboards";
 import type { ToSupervisor, ToWorker } from "./messages";
-import { hasUncommittedPage, readSources } from "./sources";
-import { DashboardSupervisor, type Worker, type WorkerExit } from "./supervisor";
+import { hasUncommittedPage, readHead, readSources } from "./sources";
+import { buildsToTrash, DashboardSupervisor, type Worker, type WorkerExit } from "./supervisor";
 
 const log = logger.child({ component: "work:dashboard" });
 const WORKER_ENTRY = resolve(moduleDir(import.meta), "worker.ts");
 const BUILDS_DIR = staticBuildDir("work");
-/** Builds that stay beside the running one: an open tab of an older build still loads its files. */
-const KEPT_BUILDS = 3;
 const LOAD_DEADLINE_MS = 60_000;
 /** Longer than the worker waits for a port that is still taken. */
 const LISTEN_DEADLINE_MS = 15_000;
@@ -44,7 +42,7 @@ function finishedBuilds(): string[] {
         .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
 }
 
-async function build(name: string): Promise<void> {
+async function build(name: string, serving: string | undefined): Promise<void> {
     const dir = buildDir(name);
 
     if (isBuilt(dir)) {
@@ -57,11 +55,11 @@ async function build(name: string): Promise<void> {
     await buildWorkClient(`${dir}${PARTIAL}`, { mode: WORK_LOOPBACK_MODE, build: name });
     renameSync(`${dir}${PARTIAL}`, dir);
     log.info({ dir, ms: Math.round(performance.now() - started) }, "work dashboard: the page was built");
-    trashOldBuilds();
+    trashOldBuilds(serving);
 }
 
-function trashOldBuilds(): void {
-    const old = finishedBuilds().slice(KEPT_BUILDS + 1);
+function trashOldBuilds(serving: string | undefined): void {
+    const old = buildsToTrash(finishedBuilds(), serving === undefined ? undefined : buildDir(serving));
 
     if (old.length === 0) {
         return;
@@ -84,6 +82,7 @@ function startWorker({ build: name, onSeen }: { build: string; onSeen: (rss: num
     const loaded = Promise.withResolvers<readonly string[]>();
     const listening = Promise.withResolvers<void>();
     const stopped = Promise.withResolvers<void>();
+    let killed = false;
     const child = Bun.spawn([process.execPath, WORKER_ENTRY, name, dir, ...older], {
         cwd: PROJECT_ROOT,
         stdin: "ignore",
@@ -102,7 +101,7 @@ function startWorker({ build: name, onSeen }: { build: string; onSeen: (rss: num
             }
         },
     });
-    const exited = child.exited.then((code): WorkerExit => ({ code, signal: child.signalCode }));
+    const exited = child.exited.then((code): WorkerExit => ({ code, signal: child.signalCode, killed }));
     const tell = (message: ToWorker): void => {
         child.send(message);
     };
@@ -119,6 +118,7 @@ function startWorker({ build: name, onSeen }: { build: string; onSeen: (rss: num
         try {
             return await withTimeout(wait, ms, new Error(`The worker did not ${what} within ${ms} ms.`));
         } catch (error) {
+            killed = true;
             child.kill("SIGKILL");
             throw error;
         }
@@ -158,7 +158,8 @@ await withInterrupt(
         const over = Promise.withResolvers<number>();
         signal.addEventListener("abort", () => over.resolve(0), { once: true });
         const dashboard = new DashboardSupervisor({
-            sources: readSources,
+            head: readHead,
+            sources: (folders, rev) => readSources(folders, { rev }),
             uncommitted: hasUncommittedPage,
             build,
             start: startWorker,

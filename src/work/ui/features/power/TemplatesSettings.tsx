@@ -34,10 +34,13 @@ export function TemplatesSettings() {
     const shown = [...saved, ...BUILT_IN_TEMPLATES.filter((template) => !savedIds.has(template.id))];
 
     const saving = useRef(false);
+    /** While a write runs the draft and the choice of template stay as they are: its end closes the editor. */
+    const [pending, setPending] = useState(false);
 
     const write = async (next: WorkTemplate[], label: string): Promise<boolean> => {
         const before = saved;
         setFailure(undefined);
+        setPending(true);
 
         try {
             await save(next);
@@ -46,6 +49,8 @@ export function TemplatesSettings() {
         } catch (error) {
             setFailure(reasonsOf(error));
             return false;
+        } finally {
+            setPending(false);
         }
     };
 
@@ -96,11 +101,11 @@ export function TemplatesSettings() {
                         >
                             Use
                         </Button>
-                        <Button variant="quiet" size="sm" onClick={() => setEditing(template)}>
+                        <Button variant="quiet" size="sm" disabled={pending} onClick={() => setEditing(template)}>
                             Change
                         </Button>
                         {savedIds.has(template.id) && (
-                            <Button variant="quiet" size="sm" onClick={() => remove(template)}>
+                            <Button variant="quiet" size="sm" disabled={pending} onClick={() => remove(template)}>
                                 {isBuiltIn(template.id) ? "Reset" : "Remove"}
                             </Button>
                         )}
@@ -112,6 +117,7 @@ export function TemplatesSettings() {
                     variant="secondary"
                     size="sm"
                     className="self-start"
+                    disabled={pending}
                     onClick={() => setEditing({ id: "", name: "", type: "task", fields: {} })}
                 >
                     New template
@@ -120,6 +126,7 @@ export function TemplatesSettings() {
                 <TemplateEditor
                     key={editing.id}
                     template={editing}
+                    pending={pending}
                     onCancel={() => setEditing(undefined)}
                     onSave={(next) => {
                         const id =
@@ -162,10 +169,12 @@ export function TemplatesSettings() {
 
 function TemplateEditor({
     template,
+    pending,
     onSave,
     onCancel,
 }: {
     template: WorkTemplate;
+    pending: boolean;
     onSave: (template: WorkTemplate) => void;
     onCancel: () => void;
 }) {
@@ -188,83 +197,86 @@ function TemplateEditor({
                 }
             }}
         >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <Input
-                    label="Name"
-                    value={draft.name}
-                    autoFocus
-                    onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            {/* `contents` keeps the form's own layout; `disabled` stops every control in it. */}
+            <fieldset className="contents" disabled={pending}>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <Input
+                        label="Name"
+                        value={draft.name}
+                        autoFocus
+                        onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                    />
+                    <LabelSelect
+                        kind="type"
+                        label="Type"
+                        value={draft.type}
+                        values={TYPES_TO_MAKE}
+                        onChange={(value) => {
+                            if (isItemType(value)) {
+                                setDraft({ ...draft, type: value });
+                            }
+                        }}
+                    />
+                    <LabelSelect
+                        kind="project"
+                        label="Project"
+                        value={draft.project ?? EVERY_PROJECT}
+                        values={projects.data ?? []}
+                        none={{ value: EVERY_PROJECT, label: "Every project" }}
+                        allowNew
+                        onChange={(next) => {
+                            const project = next.trim();
+                            const { project: _old, ...rest } = draft;
+                            setDraft(project === EVERY_PROJECT || project === "" ? rest : { ...rest, project });
+                        }}
+                    />
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Input
+                        label="Title starts with"
+                        value={fields.title ?? ""}
+                        placeholder="Bug: "
+                        onChange={(event) => setFields({ title: text(event.target.value) })}
+                    />
+                    <LabelSelect
+                        kind="severity"
+                        label="Severity"
+                        value={fields.severity ?? NOT_JUDGED}
+                        values={SEVERITIES}
+                        none={{ value: NOT_JUDGED, label: "Not set" }}
+                        onChange={(value) => setFields({ severity: SEVERITIES.find((severity) => severity === value) })}
+                    />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-muted-foreground">Tags</span>
+                    <TagPicker
+                        project={draft.project}
+                        value={fields.tags ?? []}
+                        onChange={(tags) => setFields({ tags: tags.length > 0 ? tags : undefined })}
+                    />
+                </div>
+                <Textarea
+                    label="Text"
+                    rows={4}
+                    value={fields.body ?? ""}
+                    onChange={(event) => setFields({ body: text(event.target.value) })}
                 />
-                <LabelSelect
-                    kind="type"
-                    label="Type"
-                    value={draft.type}
-                    values={TYPES_TO_MAKE}
-                    onChange={(value) => {
-                        if (isItemType(value)) {
-                            setDraft({ ...draft, type: value });
-                        }
-                    }}
+                <Textarea
+                    label="Acceptance"
+                    rows={3}
+                    value={fields.acceptance ?? ""}
+                    onChange={(event) => setFields({ acceptance: text(event.target.value) })}
                 />
-                <LabelSelect
-                    kind="project"
-                    label="Project"
-                    value={draft.project ?? EVERY_PROJECT}
-                    values={projects.data ?? []}
-                    none={{ value: EVERY_PROJECT, label: "Every project" }}
-                    allowNew
-                    onChange={(next) => {
-                        const project = next.trim();
-                        const { project: _old, ...rest } = draft;
-                        setDraft(project === EVERY_PROJECT || project === "" ? rest : { ...rest, project });
-                    }}
-                />
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Input
-                    label="Title starts with"
-                    value={fields.title ?? ""}
-                    placeholder="Bug: "
-                    onChange={(event) => setFields({ title: text(event.target.value) })}
-                />
-                <LabelSelect
-                    kind="severity"
-                    label="Severity"
-                    value={fields.severity ?? NOT_JUDGED}
-                    values={SEVERITIES}
-                    none={{ value: NOT_JUDGED, label: "Not set" }}
-                    onChange={(value) => setFields({ severity: SEVERITIES.find((severity) => severity === value) })}
-                />
-            </div>
-            <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-muted-foreground">Tags</span>
-                <TagPicker
-                    project={draft.project}
-                    value={fields.tags ?? []}
-                    onChange={(tags) => setFields({ tags: tags.length > 0 ? tags : undefined })}
-                />
-            </div>
-            <Textarea
-                label="Text"
-                rows={4}
-                value={fields.body ?? ""}
-                onChange={(event) => setFields({ body: text(event.target.value) })}
-            />
-            <Textarea
-                label="Acceptance"
-                rows={3}
-                value={fields.acceptance ?? ""}
-                onChange={(event) => setFields({ acceptance: text(event.target.value) })}
-            />
-            <div className="flex gap-2">
-                <Button type="submit" variant="primary" size="sm" disabled={draft.name.trim() === ""}>
-                    Save template
-                </Button>
-                <Button variant="ghost" size="sm" onClick={onCancel}>
-                    Cancel
-                </Button>
-                <WhyOff why={draft.name.trim() === "" ? "Give the template a name first." : undefined} />
-            </div>
+                <div className="flex gap-2">
+                    <Button type="submit" variant="primary" size="sm" disabled={draft.name.trim() === ""}>
+                        Save template
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={onCancel}>
+                        Cancel
+                    </Button>
+                    <WhyOff why={draft.name.trim() === "" ? "Give the template a name first." : undefined} />
+                </div>
+            </fieldset>
         </form>
     );
 }

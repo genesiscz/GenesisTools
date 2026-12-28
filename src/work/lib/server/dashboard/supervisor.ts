@@ -14,10 +14,19 @@ export const WORKER_RSS_LIMIT = 1024 ** 3;
 /** A new worker keeps the port at least this long, so a limit that is wrong costs a swap per 10 minutes, not a loop. */
 export const WORKER_MIN_AGE_MS = 10 * 60_000;
 const CRASH_LIMIT = 3;
+/** Builds that stay beside the newest one: an open tab of an older build still loads its files. */
+const KEPT_BUILDS = 3;
+
+/** The builds to remove, of all builds with the newest first. The one a worker serves now stays, however old it is. */
+export function buildsToTrash(newestFirst: readonly string[], serving: string | undefined): string[] {
+    return newestFirst.slice(KEPT_BUILDS + 1).filter((build) => build !== serving);
+}
 
 export interface WorkerExit {
     code: number | null;
     signal: string | null;
+    /** The supervisor itself killed it, because it missed a deadline. */
+    killed?: boolean;
 }
 
 export interface Worker {
@@ -31,10 +40,12 @@ export interface Worker {
 }
 
 export interface SupervisorDeps {
-    sources(folders: readonly string[]): Promise<Sources | null>;
+    /** The commit now; null where there is no git. */
+    head(): Promise<string | null>;
+    sources(folders: readonly string[], rev: string): Promise<Sources | null>;
     uncommitted(): Promise<boolean>;
-    /** Builds the page under this name, or finds it built. */
-    build(name: string): Promise<void>;
+    /** Builds the page under this name, or finds it built; `serving` is the build that must stay on the disk. */
+    build(name: string, serving: string | undefined): Promise<void>;
     start(input: { build: string; onSeen: (rss: number) => void }): Worker;
     /** The dashboard is over: a person stopped the worker, or it does not stay up. */
     end(code: number): void;
@@ -60,11 +71,9 @@ export class DashboardSupervisor {
     constructor(private readonly deps: SupervisorDeps) {}
 
     async start(): Promise<void> {
-        const sources = await this.deps.sources([]);
-        const page = sources?.page ?? "unversioned";
-        // Edits that no commit holds have no name of their own, so such a build is never taken for a later one.
-        const own = sources === null || (await this.deps.uncommitted());
-        await this.swap(own ? `${page}-${this.deps.now().toString(36)}` : page);
+        const rev = await this.deps.head();
+        const sources = rev === null ? null : await this.deps.sources([], rev);
+        await this.swap({ build: await this.pageName(sources), rev });
     }
 
     async stop(): Promise<void> {
@@ -84,9 +93,11 @@ export class DashboardSupervisor {
 
         try {
             const heavy = rss > WORKER_RSS_LIMIT && this.deps.now() - running.since > WORKER_MIN_AGE_MS;
-            const sources = await this.deps.sources(running.folders);
-            const newPage = sources !== null && running.sources !== null && sources.page !== running.sources.page;
-            const newServer = sources !== null && running.sources !== null && sources.server !== running.sources.server;
+            const rev = await this.deps.head();
+            const sources = rev === null ? null : await this.deps.sources(running.folders, rev);
+            // A worker with no recorded code (git failed at its swap) runs code nobody can name: it counts as old.
+            const newPage = sources !== null && sources.page !== running.sources?.page;
+            const newServer = sources !== null && sources.server !== running.sources?.server;
             const code = sources === null ? null : `${sources.page} ${sources.server}`;
 
             if (!heavy && ((!newPage && !newServer) || code === this.refused)) {
@@ -101,23 +112,46 @@ export class DashboardSupervisor {
             }
 
             try {
-                await this.swap(newPage && code !== this.refused ? sources.page : running.build);
+                const build =
+                    sources !== null && newPage && code !== this.refused ? await this.pageName(sources) : running.build;
+                await this.swap({ build, rev });
                 this.refused = null;
             } catch (error) {
                 this.refused = code;
-                log.error({ err: error, code }, "work dashboard: the new code does not start; the old one stays");
+                log.error(
+                    { err: error, code },
+                    this.running === running
+                        ? "work dashboard: the new code does not start; the old one stays"
+                        : "work dashboard: the old worker stopped and the new one did not take the port; a restart is pending"
+                );
             }
         } finally {
             this.busy = false;
         }
     }
 
-    private async swap(build: string): Promise<void> {
-        await this.deps.build(build);
+    private async pageName(sources: Sources | null): Promise<string> {
+        const page = sources?.page ?? "unversioned";
+        // Edits that no commit holds have no name of their own, so such a build is never taken for a later one.
+        const own = sources === null || (await this.deps.uncommitted());
+        return own ? `${page}-${this.deps.now().toString(36)}` : page;
+    }
+
+    /** `rev` is the commit from before the build: a commit that lands while this runs is then seen as newer. */
+    private async swap({ build, rev }: { build: string; rev: string | null }): Promise<void> {
+        await this.deps.build(build, this.running?.build);
         const worker = this.deps.start({ build, onSeen: (rss) => void this.seen(rss) });
         const folders = await worker.loaded;
-        const sources = await this.deps.sources(folders);
+        const read = rev === null ? null : await this.deps.sources(folders, rev);
         const previous = this.running;
+        // A build that is used again still holds the page it was built from, whatever is committed now.
+        let page: string | undefined = read?.page;
+
+        if (read !== null && previous?.build === build) {
+            page = previous.sources?.page ?? (build === read.page ? read.page : undefined);
+        }
+
+        const sources = read === null || page === undefined ? null : { page, server: read.server };
         // Before the old one stops, so its end is not taken for a crash.
         this.running = { worker, build, folders, sources, since: this.deps.now() };
         void worker.exited.then((exit) => this.ended(worker, exit));
@@ -132,7 +166,7 @@ export class DashboardSupervisor {
         }
 
         // A signal is a person (Activity Monitor, kill) or macOS out of memory: starting again would work against both.
-        if (exit.signal !== null) {
+        if (exit.signal !== null && !exit.killed) {
             log.warn({ exit }, "work dashboard: the worker was stopped from outside, so the dashboard ends");
             this.deps.end(0);
             return;
@@ -148,9 +182,11 @@ export class DashboardSupervisor {
         }
 
         try {
-            await this.swap(this.running.build);
+            await this.swap({ build: this.running.build, rev: await this.deps.head() });
         } catch (error) {
             log.error({ err: error }, "work dashboard: no worker starts any more");
+            // The worker that just failed ends after this: its end must not start another one.
+            this.stopping = true;
             this.deps.end(1);
         }
     }

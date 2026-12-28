@@ -312,6 +312,43 @@ describe("a first read that failed", () => {
     });
 });
 
+describe("a server that was away for two changes", () => {
+    test("both changes land on the server's views when it answers again", async () => {
+        const server: { value: unknown; rev: number } = {
+            value: { v: 1, views: [{ id: "v_other", name: "Kept", scope: "all", search: "?q=y" }] },
+            rev: 1,
+        };
+        const reply = { v: 1 as const, verb: "ui", next: [] };
+        let failures = 2;
+        const kept = new Map<string, string>();
+        const store = createViewsStore({
+            call: async (method, params) => {
+                if (method === "uiGet") {
+                    if (failures-- > 0) {
+                        throw new Error("network down");
+                    }
+
+                    const found = { value: server.value, rev: server.rev };
+                    return { ...reply, ok: true, diagnostics: [], data: { values: { "web.views": found } } };
+                }
+
+                server.value = params.value;
+                server.rev++;
+                return { ...reply, ok: true, diagnostics: [], data: { rev: server.rev } };
+            },
+            storage: { read: (key) => kept.get(key) ?? null, write: (key, value) => kept.set(key, value) },
+            legacy: () => [],
+        });
+
+        await store.start();
+        await store.update((views) => upsertView(views, { id: "v_a", name: "A", scope: "all", search: "?q=a" }));
+        await store.update((views) => upsertView(views, { id: "v_b", name: "B", scope: "all", search: "?q=b" }));
+
+        expect(parseViewsDoc(server.value).views.map((view) => view.name)).toEqual(["Kept", "A", "B"]);
+        expect(store.get().views.map((view) => view.name)).toEqual(["Kept", "A", "B"]);
+    });
+});
+
 describe("menus and the palette", () => {
     test("vocabulary options keep the store's order, skip empty values unless selected, and carry counts", () => {
         const options = vocabOptions(["spotted", "open", "active"], { open: 3, spotted: 0 }, (value) => value, [

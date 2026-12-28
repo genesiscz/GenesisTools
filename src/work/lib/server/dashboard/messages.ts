@@ -13,11 +13,16 @@ export type ToWorker = { type: "listen" } | { type: "stop" };
 export const SEEN_EVERY_MS = 30_000;
 
 /** The folders directly under the repository's `src/` that hold these modules. */
-export function sourceFolders(modules: readonly string[]): string[] {
+export function sourceFolders(modules: readonly string[], root: string): string[] {
     const folders = new Set<string>();
+    const prefix = `${root.replaceAll("\\", "/").replace(/\/$/, "")}/src/`;
 
     for (const path of modules) {
-        const folder = path.includes("node_modules") ? undefined : /[/\\]src[/\\]([^/\\]+)[/\\]/.exec(path)?.[1];
+        // From the root on: a checkout below a folder named `src` has that word in every path before the repository's.
+        const module = path.replaceAll("\\", "/");
+        const inside = module.startsWith(prefix) && !module.includes("node_modules");
+        const rest = inside ? module.slice(prefix.length).split("/") : [];
+        const folder = rest.length > 1 ? rest[0] : undefined;
 
         if (folder !== undefined) {
             folders.add(folder);

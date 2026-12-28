@@ -84,6 +84,7 @@ export function actorIs(card: Pick<WorkerCard, "worker">, face: WorkerFace, acto
         same(card.worker, actor) ||
         same(face.sessionId, actor) ||
         same(face.title, actor) ||
+        same(face.fullTitle, actor) ||
         (face.kind === "owner" && actor.toLowerCase() === "owner")
     );
 }
@@ -123,7 +124,7 @@ export function cardPasses(card: WorkerCard, face: WorkerFace, filter: WorkersFi
         holds(
             [
                 card.worker,
-                face.title,
+                face.fullTitle ?? face.title,
                 face.sessionId,
                 face.harness,
                 face.harnessLabel,
