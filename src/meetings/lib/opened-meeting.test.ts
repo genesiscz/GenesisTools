@@ -22,6 +22,7 @@ import type { MicEnergy } from "./energy";
 import * as energyModule from "./energy";
 import { attendanceWarning, OpenedMeeting, openedMeetingLog } from "./opened-meeting";
 import { faceTimePlatform } from "./platforms/facetime";
+import { roomDeviceOffers } from "./room-devices";
 import { showText } from "./show-text";
 import { preserveSourceAudio } from "./source-audio";
 import { copyBackedSource, copyOnlySource, ownedCopySource, readSourceCopy, saveSourceCopy } from "./source-copy";
@@ -398,6 +399,43 @@ describe("OpenedMeeting", () => {
         } finally {
             current.mockRestore();
         }
+    });
+
+    test("a channel preview keeps the echo's share capped where the sound of the call is lost", async () => {
+        const { store, record } = await newRecord();
+        const audioPath = join(mkdtempSync(join(tmpdir(), "meetings-preview-")), "call.wav");
+        writeFileSync(audioPath, "");
+        const calibration: ChannelCalibration = { layout: "left-mic", segments: { mic: 3, system: 3 } };
+        const energy = spyOn(energyModule, "energyMicShareFor").mockImplementation(async () => ({ calibration }));
+        const range = spyOn(echoModule, "echoForRange").mockImplementation(
+            () => ({ cleanMicShare: 0.95 }) as echoModule.EchoMetric
+        );
+
+        try {
+            const callLost = [{ fromSec: 0, toSec: 60 }];
+            const opened = OpenedMeeting.of(store, record, {
+                source: fakeSource({ evidence: { segments: [], speaking: [], files: [], audioPath, callLost } }),
+                sourceMeetingId: "abc",
+            });
+            await opened.previewChannels({ preview: async () => ({ blocks: [] }) as never } as never);
+            const { share } = await opened.energy();
+
+            expect(share!(10, 12)).toBe(0.6);
+            expect(share!(70, 72)).toBe(0.95);
+        } finally {
+            energy.mockRestore();
+            range.mockRestore();
+        }
+    });
+
+    test("the recording user is no room account when only one list of the meeting marks them", async () => {
+        const name = "Meeting Room 4";
+        const { store, record } = await newRecord({
+            participants: [{ name, self: true, from: ["fake"] }],
+            attendance: { from: "teams", people: [{ name, fromSec: 0, toSec: 60 }] },
+        });
+
+        expect(roomDeviceOffers({ store, history: [], minimum: 3, meeting: record })).toEqual([]);
     });
 
     test("calibrate stores the silent call spans of the energy read after the echo cache was collected", async () => {

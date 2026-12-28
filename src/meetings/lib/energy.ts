@@ -151,9 +151,16 @@ export async function energyMicShareFor(
     };
 }
 
-/** Keep the same physical measurements and voice matches in preview and persisted runs. */
-export function previewShare(energy: MicEnergy | undefined, echo: EchoCache | undefined): AcousticShare | undefined {
-    return echo
+/**
+ * Keep the same physical measurements and voice matches in preview and persisted runs. The echo's share stands before
+ * the energy's, so the lost stretches of the call (`lost`) cap it here too.
+ */
+export function previewShare(
+    energy: MicEnergy | undefined,
+    echo: EchoCache | undefined,
+    lost: readonly EvidenceSpan[] = []
+): AcousticShare | undefined {
+    const share = echo
         ? Object.assign(
               (fromSec: number, toSec: number) =>
                   echoForRange(echo, fromSec, toSec)?.cleanMicShare ?? energy?.share?.(fromSec, toSec),
@@ -165,6 +172,7 @@ export function previewShare(energy: MicEnergy | undefined, echo: EchoCache | un
               }
           )
         : energy?.share;
+    return share && echo && lost.length ? withLostCall(share, lost) : share;
 }
 
 /** The stretches where the call's channel stayed silent, over the transcript; none without a calibrated share. */

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tsvLine } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import { type MeetingRecord, VOICE_JOIN } from "@genesiscz/utils/meetings/record";
 import { type MeetingSeats, seatSpan } from "@genesiscz/utils/meetings/seats";
 import { formatClock } from "@genesiscz/utils/transcribe/clock";
@@ -13,6 +14,7 @@ import type { OpenedMeeting } from "./opened-meeting";
 import { personInitials } from "./person-initials";
 import type { RawMeeting } from "./raw";
 import { namelessVoice } from "./reason-words";
+import { refusedNames, refusedOnLine } from "./refused-names";
 import { lineOf } from "./transcript-corrections";
 import { previewVoices } from "./voices";
 
@@ -224,9 +226,15 @@ function scored(code: string, score: number | undefined): string {
 /**
  * The names that the last speakers pass gave to whole voices, by transcript line: the open and the confirmed ones. Such
  * a name reads every line of its voice and the words, so it can name a line that is too short to compare by itself.
+ * An open name that a person took off its line is not one, as in the transcript. `nameOf` reads both names as the
+ * meeting shows them (`meetingNamer`), so a refusal holds across a rename or a merge.
  */
-export function wholeVoiceNames(record: Pick<MeetingRecord, "items">): Map<number, WholeVoiceName> {
+export function wholeVoiceNames(
+    record: Pick<MeetingRecord, "items">,
+    nameOf: (name: string) => string = (name) => name
+): Map<number, WholeVoiceName> {
     const names = new Map<number, WholeVoiceName>();
+    const refused = refusedNames(record, nameOf);
     for (const item of record.items) {
         const line = lineOf(item);
         if (
@@ -235,7 +243,15 @@ export function wholeVoiceNames(record: Pick<MeetingRecord, "items">): Map<numbe
             item.speaker &&
             item.fromSec === item.toSec &&
             line !== undefined &&
-            voiceFindingOf(item.evidence)
+            voiceFindingOf(item.evidence) &&
+            !(
+                item.status === "suggested" &&
+                item.speaker
+                    .split(VOICE_JOIN)
+                    .some((person) =>
+                        refusedOnLine(refused, { label: item.label, atSec: item.fromSec, index: line }, nameOf(person))
+                    )
+            )
         ) {
             names.set(line, {
                 person: item.speaker,
@@ -409,7 +425,7 @@ async function readTable(
             people: decisionPeople(record),
             labels: record.speakers.labels,
             verdicts: preview?.lines,
-            whole: wholeVoiceNames(record),
+            whole: wholeVoiceNames(record, meetingNamer(record, opened.peopleMerges)),
         }),
         ...(preview?.refused ? { refused: preview.refused.reason } : {}),
     };

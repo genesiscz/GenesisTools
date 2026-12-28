@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applyCorrections } from "./apply";
 import { lineEvidence, spokenSpan, withSpokenParts } from "./evidence";
-import { placeLines } from "./line-places";
+import { placeBeforeReconnects, placeLines } from "./line-places";
 import { heardIn, LINE_AT_TOLERANCE_SEC, TranscriptLines } from "./lines";
 import type { TranscriptEntry } from "./types";
 
@@ -21,6 +21,32 @@ describe("lines that stand early", () => {
         });
 
         expect(placeLines(lines, live).shifts).toEqual([]);
+    });
+});
+
+describe("the segments just before a new connection", () => {
+    const said = (seed: number) => Array.from({ length: 6 }, (_, word) => `w${seed}x${word}`).join(" ");
+    const segment = (startSec: number, connection: number, text?: string) => ({
+        startSec,
+        endSec: startSec + 2,
+        channel: "mic" as const,
+        connection,
+        text,
+    });
+    // Three segments stand 30, 40 and 50 s early.
+    const early = [segment(10, 0, said(1)), segment(20, 0, said(2)), segment(30, 0, said(3))];
+    const lines = [40, 60, 80].map((startSec, at) => line("Alice Example", startSec, said(at + 1)));
+    const startsOf = (segments: ReturnType<typeof segment>[]) =>
+        placeBeforeReconnects(segments, segments, lines).segments.map(({ startSec }) => startSec);
+
+    test("the words of one connection move no segment of a later one", () => {
+        expect(startsOf([...early, segment(100, 1), segment(200, 2)])).toEqual([40, 60, 80, 100, 200]);
+    });
+
+    test("a segment whose words stand nowhere ends before the new connection begins", () => {
+        const found = startsOf([...early, segment(90, 0), segment(100, 1)]);
+
+        expect(found).toEqual([40, 60, 80, 98, 100]);
     });
 });
 

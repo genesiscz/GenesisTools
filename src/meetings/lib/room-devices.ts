@@ -75,11 +75,19 @@ function roomJoins(record: MeetingRecord) {
 
 /** The accounts of a meeting's roster whose name reads like a meeting room. The recording user is never one. */
 function roomNamedAccounts(record: MeetingRecord): string[] {
+    // Either list can lack the mark of the recording user (a table built from the roster carries names only).
+    const selves = new Set(
+        [...record.participants, ...(record.attendance?.people ?? [])]
+            .filter((row) => row.self)
+            .map((row) => rosterAccountKey(row.name))
+    );
     const roster = [
         ...record.participants.filter((row) => row.from.includes("platform-roster")),
         ...(record.attendance?.people ?? []),
     ];
-    return roster.flatMap((row) => (!row.self && looksLikeRoomAccount(row.name) ? [row.name] : []));
+    return roster.flatMap((row) =>
+        !selves.has(rosterAccountKey(row.name)) && looksLikeRoomAccount(row.name) ? [row.name] : []
+    );
 }
 
 /**

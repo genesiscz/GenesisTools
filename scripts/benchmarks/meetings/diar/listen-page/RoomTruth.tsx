@@ -28,8 +28,9 @@ interface SavedName {
 
 /** Who says each of the two parts of a cut line, and the words of the parts. */
 interface Cut {
-    people: [string, string];
-    parts: [string, string];
+    /** Two of each. Typed as lists, because the sample data file is JSON and cannot say "a pair". */
+    people: string[];
+    parts: string[];
 }
 
 interface Item {
@@ -96,7 +97,7 @@ const typedName = (answer: string) => (answer.startsWith(TYPED) ? answer.slice(T
 const said = (answer: string | undefined) =>
     answer?.startsWith(TYPED) ? typedName(answer).trim().replace(/\s+/g, " ") || "someone-else" : answer;
 
-const cutChoices = ([first, second]: [string, string]) => [
+const cutChoices = ([first = "", second = ""]: string[]) => [
     { value: "right", label: "Right" },
     { value: "moved", label: "Right people, but the change is at another word" },
     { value: "swapped", label: "The other way round" },
@@ -118,12 +119,17 @@ function hashOf(text: string): number {
     return hash >>> 0;
 }
 
-/** An answer belongs to the sound that was judged, never to whatever stands on its line number now. */
+/**
+ * An answer belongs to the sound that was judged, never to whatever stands on its line number now. A cut question is
+ * another question about that sound, and another cut is another question again, so it also carries the proposed cut.
+ */
 const answerKeys = new Map(
     data.meetings.flatMap((m) =>
         m.items.map((item): [Item, string] => [
             item,
-            `${keyOf(m.meeting, item.line)}@${item.side}:${item.clipFrom}:${item.from}:${item.to}:${hashOf(item.audio)}`,
+            `${keyOf(m.meeting, item.line)}@${item.side}:${item.clipFrom}:${item.from}:${item.to}:${hashOf(item.audio)}${
+                item.cut ? `:cut:${hashOf(JSON.stringify([item.cut.people, item.cut.parts]))}` : ""
+            }`,
         ])
     )
 );
@@ -417,9 +423,11 @@ export default function RoomTruth() {
         })
     );
     const answered = rows.length + cuts.length;
+    // A judgement of a cut names no speaker, so it says nothing about a saved name.
+    const speakers = every.filter(({ item }) => !item.cut);
     const tally = (of: (item: Item) => SavedName | undefined) => ({
-        right: every.filter(({ item, key }) => matches(of(item), answers[key])).length,
-        wrong: every.filter(({ item, key }) => differs(of(item), answers[key])).length,
+        right: speakers.filter(({ item, key }) => matches(of(item), answers[key])).length,
+        wrong: speakers.filter(({ item, key }) => differs(of(item), answers[key])).length,
     });
     const now = tally((item) => item.saved);
     const before = tally((item) => item.savedBefore);
@@ -479,10 +487,11 @@ export default function RoomTruth() {
                                     {meeting.items.map((item) => {
                                         number += 1;
                                         const value = answers[answerKey(item)] ?? "";
+                                        const speaker = item.cut ? "" : value;
                                         if (
                                             (view === "open" && value) ||
                                             (view === "changed" && !changed(item)) ||
-                                            (view === "different" && !differs(item.saved, value))
+                                            (view === "different" && (item.cut || !differs(item.saved, value)))
                                         ) {
                                             return null;
                                         }
@@ -500,11 +509,11 @@ export default function RoomTruth() {
                                                     <Saved
                                                         title={SAVED_BEFORE}
                                                         saved={item.savedBefore}
-                                                        answer={value}
+                                                        answer={speaker}
                                                     />
                                                 )}
                                                 {item.saved && (
-                                                    <Saved title={SAVED} saved={item.saved} answer={value} />
+                                                    <Saved title={SAVED} saved={item.saved} answer={speaker} />
                                                 )}
                                                 <Player item={item} number={number} />
                                                 {item.cut ? (
