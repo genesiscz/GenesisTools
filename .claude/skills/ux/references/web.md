@@ -6,8 +6,9 @@ here too: never take their focus, their pointer or their browser.
 
 ## Which server, which store, which browser
 
-- The live dashboard runs from the main checkout with hot reload, on the real store. Never write a test item
-  through it and never restart it for a test. A change committed in the main checkout shows there at once.
+- The live dashboard runs from the main checkout, on the real store. Never write a test item through it and never
+  restart it for a test. The work web serves a build: a commit in the main checkout shows there within a minute of use,
+  after the tab's "New version: reload"; an edit without a commit does not show.
 - A walk writes, so it runs on a sandbox: a home under the session's scratch folder
   (`GENESIS_TOOLS_HOME=/tmp/cc/<project>/<session>/home`), seeded through the worktree's own CLI
   (`./tools work add …`), and a server from the worktree on its own port:

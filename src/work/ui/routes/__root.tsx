@@ -16,7 +16,7 @@ import {
 } from "@app/work/ui/features/people/AccountSettings";
 import { useHandoffsNavGroup } from "@app/work/ui/features/power/handoffs-nav";
 import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSidebar";
-import { connect, WORK_CLIENT_MODE } from "@app/work/ui/lib/connection";
+import { connect, WORK_CLIENT_MODE, WORK_LOOPBACK_MODE } from "@app/work/ui/lib/connection";
 import { CONNECTION_KEY, useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { setKnownProjects } from "@app/work/ui/lib/labels";
 import { changedOnScreen, useLiveWork } from "@app/work/ui/lib/live";
@@ -31,6 +31,7 @@ import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/d
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+    ClientOnly,
     createRootRoute,
     HeadContent,
     Link,
@@ -130,6 +131,12 @@ function RootComponent() {
             </WorkShell>
         </WorkSettingsProvider>
     );
+
+    // The build of this Mac's page draws its document once, with no browser and so with the default settings: it leaves
+    // the shell out, as `ssr: false` does on the dev server.
+    if (import.meta.env.MODE === WORK_LOOPBACK_MODE) {
+        return <ClientOnly>{shell}</ClientOnly>;
+    }
 
     // The dashboard of this Mac is always the loopback entry: no join screen, and no read before the shell (P15).
     return import.meta.env.MODE === WORK_CLIENT_MODE ? <SignInGate>{shell}</SignInGate> : shell;

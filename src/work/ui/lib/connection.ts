@@ -11,6 +11,9 @@ import { z } from "zod";
 /** The Vite mode of the web client build (`tools work client build`); the dashboard runs in any other mode. */
 export const WORK_CLIENT_MODE = "client";
 
+/** The Vite mode of the page that this Mac's dashboard serves: the same static shell, on the server of its origin. */
+export const WORK_LOOPBACK_MODE = "loopback";
+
 /** The file beside `index.html` that names the server; read from the root, because every page path serves the shell. */
 export const WORK_CLIENT_FILE = "/work-client.json";
 

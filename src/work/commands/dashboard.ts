@@ -1,6 +1,7 @@
 /**
- * The dashboard door. The web UI calls the method table that the CLI calls, through `lib/server/http.ts`, from a
- * server route of the dashboard's own process. There is no daemon.
+ * The dashboard door. The web UI calls the method table that the CLI calls, through `lib/server/http.ts`, from the
+ * dashboard's own process. There is no daemon. `up` serves a build of the page and follows the commits of this checkout
+ * (`lib/server/dashboard`); `dev` runs Vite with hot reload, for work on the page itself.
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -11,6 +12,7 @@ import { DASHBOARDS } from "@genesiscz/utils/ui/dashboards";
 import type { Command } from "commander";
 
 const CONFIG_PATH = resolve(moduleDir(import.meta), "..", "ui", "vite.config.ts");
+const SERVER_ENTRY = resolve(moduleDir(import.meta), "..", "lib", "server", "dashboard", "main.ts");
 const VITE_ENTRY = resolve(PROJECT_ROOT, "node_modules", "vite", "bin", "vite.js");
 
 export const workDashboardApp = defineDashboardApp({
@@ -21,8 +23,9 @@ export const workDashboardApp = defineDashboardApp({
     commandName: "dashboard",
     aliases: ["ui"],
     spawn: {
+        cmd: ["bun", SERVER_ENTRY],
         // No `port` here: vite's CLI flag would override the config, and the config is what reads WORK_UI_PORT.
-        cmd: buildViteDevCmd({
+        devCmd: buildViteDevCmd({
             configPath: CONFIG_PATH,
             bindHost: DASHBOARDS.work.bindHost,
             strictPort: true,
