@@ -8,6 +8,21 @@ its general lesson goes to checklist.md or motion.md as well.
 An entry is specific: it names the screen and the element by the words on them, quotes what the screen showed, and
 gives the code line that drew it. An entry that could describe another app stops nobody from making the mistake again.
 
+- 2026-12-28 06:31 — **Work web: every item without children showed "This page could not be shown. Maximum update depth exceeded",
+  and Triage drew three lines of text over each other.** The owner met the first on /item/w_bq64rmum. A walk of 158 item
+  pages, 18 routes at 4 widths and 20 addresses with bad values found the rest:
+  - *The crash.* The blocker count took any outline on screen, also the one the control reads itself: its answer switched
+    its own read off, the count went away and the read came on again (`loadedBlockedBy`, detail/model.ts). It came with a
+    review fix that no one opened a leaf item after. Look for: a query whose `enabled` depends on the query cache; open
+    the page by its address, with nothing else loaded.
+  - *Triage: rows of 32 px with 60 px of text.* `.work-row` sat outside any CSS layer, so it beat every utility beside it
+    ("work-row h-auto", "border-0", "px-0", "text-foreground"): 47 kinds of element ignored their own class list. The base
+    classes now sit in `@layer components` (styles.css). Look for: an app class and a utility that set one property.
+  - *An item page 25,000 px wide.* A session without a title carries its whole prompt as its name, in a grid without
+    `minmax(0, 1fr)` (timeline.module.css). Look for: the longest value of each name in the real store.
+  - *`/me?tab=nope` and `/workload?from=nope` stopped the page.* The router hands a page the values that `validateSearch`
+    left out. Read the address through `usePageSearch` (lib/search.ts).
+
 - 2026-12-27 01:40 — **The widget's hover list, one answer of a monitor: a count over an empty list, a button to a place without
   the message, and a 324 pt column for a long text.** The owner opened "AWS leak sweep …" and met four defects in a row:
   - *"5 earlier answers" stood over "No earlier unread answers remain."* Opening an entry marks it read, and the reader
