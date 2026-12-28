@@ -139,6 +139,67 @@ describe("chat messages", () => {
     });
 });
 
+describe("Twitch's silent limit", () => {
+    const edge = (at: number) => ({
+        cursor: `c${at}`,
+        node: {
+            id: `m${at}`,
+            contentOffsetSeconds: at,
+            createdAt: "2026-01-01T00:00:00Z",
+            commenter: null,
+            message: { fragments: [{ text: "hi" }] },
+        },
+    });
+    const page = (at: number[], hasNextPage: boolean) => ({ edges: at.map(edge), pageInfo: { hasNextPage } });
+    const empty = page([], false);
+
+    /** Each answer is the video part of one reply; the queries and waits are kept. */
+    function twitch(answers: object[]) {
+        const queries: string[] = [];
+        const waits: number[] = [];
+        const fake = stubFetch((_url, init) => {
+            queries.push(String(init?.body));
+            return Response.json({ data: { video: answers[queries.length - 1] } });
+        });
+        const reader = openTwitchChat("123456", {
+            wait: async (ms) => {
+                waits.push(ms);
+            },
+        });
+        return { queries, waits, reader, done: () => fake.mockRestore() };
+    }
+
+    it("waits for an empty page that was promised, and loses nothing", async () => {
+        const site = twitch([{ comments: page([100], true) }, { comments: empty }, { comments: page([110], false) }]);
+
+        try {
+            const messages = await site.reader.read({ fromSec: 100, toSec: 200 });
+            expect(messages.map(({ offsetSec }) => offsetSec)).toEqual([100, 110]);
+            expect(site.waits).toEqual([10_500]);
+        } finally {
+            site.done();
+        }
+    });
+
+    it("takes an empty stretch as the end only while a place with messages still answers", async () => {
+        const site = twitch([
+            { comments: page([100], false) },
+            { comments: empty },
+            { comments: empty, canary: empty },
+            { comments: empty, canary: { edges: [{}] } },
+        ]);
+
+        try {
+            await site.reader.read({ fromSec: 100, toSec: 200 });
+            expect(await site.reader.read({ fromSec: 500, toSec: 800 })).toEqual([]);
+            expect(site.queries[2]).toContain("canary: comments(contentOffsetSeconds: 100)");
+            expect(site.waits).toEqual([10_500]);
+        } finally {
+            site.done();
+        }
+    });
+});
+
 describe("downloadVodParts", () => {
     const BASE = "https://vod.ttvnw.net/x/";
     const packet = Uint8Array.from({ length: 188 }, (_, index) => (index === 0 ? 0x47 : 0));
