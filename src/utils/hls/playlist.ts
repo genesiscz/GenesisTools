@@ -30,10 +30,18 @@ export interface HlsMasterPlaylist {
     audioRenditions: HlsAudioRendition[];
 }
 
+/** `EXT-X-BYTERANGE`: the part of a file that one segment is. */
+export interface HlsByteRange {
+    offset: number;
+    length: number;
+}
+
 export interface HlsSegment {
     sequence: number;
     uri: string;
     durationSec: number;
+    /** Only these bytes of `uri` are the segment; the other ones belong to its neighbours. */
+    byteRange?: HlsByteRange;
     /** `EXT-X-PROGRAM-DATE-TIME` right before the segment: the wall-clock time of its first frame, as written. */
     programDateTime?: string;
     /** `EXT-X-DISCONTINUITY` right before the segment: its timestamps do not follow on from the one before. */
@@ -51,6 +59,8 @@ export interface HlsMediaPlaylist {
     playlistType?: "EVENT" | "VOD";
     /** `EXT-X-MAP` URI: the fMP4 init segment that goes before the first fragment. */
     initUri?: string;
+    /** The bytes of `initUri` that hold it, when the tag names them. */
+    initRange?: HlsByteRange;
     /** `EXT-X-KEY` METHOD other than NONE. */
     encryption?: string;
     usesByteRanges: boolean;
@@ -142,6 +152,19 @@ function parseMaster(lines: string[], baseUrl: string): HlsMasterPlaylist {
     return { kind: "master", variants, separateAudioGroups, audioRenditions };
 }
 
+/** `<length>[@<offset>]`; without an offset it goes on where the segment before it ended in the same file (RFC 8216 4.3.2.2). */
+function parseByteRange(value: string, uri: string, before: HlsSegment | undefined): HlsByteRange {
+    const [length, offset] = value.split("@").map((part) => Number.parseInt(part, 10));
+    const goesOn = before?.uri === uri && before.byteRange ? before.byteRange.offset + before.byteRange.length : null;
+    const from = offset ?? goesOn;
+
+    if (from === null || !Number.isSafeInteger(length) || !Number.isSafeInteger(from) || length <= 0 || from < 0) {
+        throw new Error(`The HLS playlist names a byte range that says no place: "${value}"`);
+    }
+
+    return { offset: from, length };
+}
+
 function parseMedia(lines: string[], baseUrl: string): HlsMediaPlaylist {
     const playlist: HlsMediaPlaylist = {
         kind: "media",
@@ -153,6 +176,7 @@ function parseMedia(lines: string[], baseUrl: string): HlsMediaPlaylist {
     };
     let duration: number | null = null;
     let programDateTime: string | null = null;
+    let byteRange: string | null = null;
     let discontinuity = false;
 
     for (const line of lines) {
@@ -171,10 +195,11 @@ function parseMedia(lines: string[], baseUrl: string): HlsMediaPlaylist {
                 playlist.playlistType = type;
             }
         } else if (line.startsWith("#EXT-X-MAP:")) {
-            const uri = parseAttributes(tagValue(line)).URI;
+            const { URI: uri, BYTERANGE: range } = parseAttributes(tagValue(line));
 
             if (uri) {
                 playlist.initUri = new URL(uri, baseUrl).href;
+                playlist.initRange = range ? parseByteRange(range, playlist.initUri, undefined) : undefined;
             }
         } else if (line.startsWith("#EXT-X-KEY:")) {
             const method = parseAttributes(tagValue(line)).METHOD;
@@ -186,17 +211,21 @@ function parseMedia(lines: string[], baseUrl: string): HlsMediaPlaylist {
             programDateTime = tagValue(line);
         } else if (line.startsWith("#EXT-X-BYTERANGE")) {
             playlist.usesByteRanges = true;
+            byteRange = tagValue(line);
         } else if (line.startsWith("#EXTINF:")) {
             duration = Number.parseFloat(tagValue(line)) || 0;
         } else if (!line.startsWith("#") && duration !== null) {
+            const uri = new URL(line, baseUrl).href;
             playlist.segments.push({
                 sequence: playlist.mediaSequence + playlist.segments.length,
-                uri: new URL(line, baseUrl).href,
+                uri,
                 durationSec: duration,
+                ...(byteRange ? { byteRange: parseByteRange(byteRange, uri, playlist.segments.at(-1)) } : {}),
                 ...(programDateTime ? { programDateTime } : {}),
                 ...(discontinuity ? { discontinuity } : {}),
             });
             discontinuity = false;
+            byteRange = null;
             duration = null;
             programDateTime = null;
         }

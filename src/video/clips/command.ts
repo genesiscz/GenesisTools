@@ -22,6 +22,7 @@ import { createBoxTable, formatDotStatus, truncateDisplay } from "@genesiscz/uti
 import type { Command } from "commander";
 import { registerChannelCommand } from "../channel/command";
 import { chatFileName, downloadChat } from "./chat";
+import { type ClipFileState, checkClipFiles, sayCheck } from "./check";
 import { type ClipDownloadRow, downloadClips } from "./download";
 import { regularFileBytes } from "./files";
 import {
@@ -76,6 +77,12 @@ interface ChatFlags {
     jobs: string;
     force?: boolean;
     progress?: boolean;
+    json?: boolean;
+}
+
+interface CheckFlags {
+    repair?: boolean;
+    jobs: string;
     json?: boolean;
 }
 
@@ -611,6 +618,75 @@ async function runManifest(provider: ClipProvider, dirInput: string, flags: Mani
     }
 }
 
+async function runCheck(provider: ClipProvider, dirInput: string, flags: CheckFlags): Promise<void> {
+    const dir = resolve(dirInput);
+    const jobs = Math.max(1, parseNonNegativeInt(flags.jobs, "--jobs"));
+    const repair = Boolean(flags.repair);
+    const { files, unrecorded } = await withInterrupt(
+        async (signal) => {
+            const spinner = flags.json ? null : out.spinner();
+            spinner?.start(`Reading the ${provider.label} clips in ${dir}`);
+            const checked = await checkClipFiles({
+                provider,
+                dir,
+                repair,
+                jobs,
+                signal,
+                onFile: (row, done, total) =>
+                    spinner?.message(`${done}/${total}: ${escapeTerminalControls(row.title)}`),
+            });
+            spinner?.stop(`${checked.files.length} ${provider.label} clip files read`);
+            return checked;
+        },
+        { handleTermination: true }
+    );
+    const found = files.filter((row) => row.state !== "whole");
+    const count = (state: ClipFileState) => files.filter((row) => row.state === state).length;
+    const open = count("holes") + count("kept") + count("unreadable");
+
+    if (open > 0) {
+        process.exitCode = 1;
+    }
+
+    if (flags.json) {
+        out.result({ dir, read: files.length, whole: count("whole"), files: found, unrecorded });
+        return;
+    }
+
+    if (found.length > 0) {
+        const table = createBoxTable(["TITLE", "FILE", "FOUND"]);
+
+        for (const row of found) {
+            table.push([
+                truncateDisplay(escapeTerminalControls(row.title), 32),
+                row.file,
+                escapeTerminalControls(sayCheck(row)),
+            ]);
+        }
+
+        out.println(table.toString());
+    }
+
+    const parts = [
+        `${count("whole")} whole`,
+        ...(repair ? [`${count("repaired")} loaded again`, `${count("kept")} kept with holes`] : []),
+        ...(repair ? [] : [`${count("holes")} with holes`]),
+        ...(count("unreadable") > 0 ? [`${count("unreadable")} cannot be read`] : []),
+        ...(count("gone") > 0 ? [`${count("gone")} not in the folder`] : []),
+    ];
+    out.log.info(`${parts.join(", ")}.`);
+
+    if (count("holes") > 0) {
+        out.log.info(`Load them again: ${command(provider, "clips", "check", dirInput, "--repair")}`);
+    }
+
+    if (unrecorded.length > 0) {
+        out.log.warn(
+            `${unrecorded.length} clip files are not in the manifest, so nobody read them. Record them first: ${command(provider, "manifest", dirInput, "--backfill")}`
+        );
+    }
+}
+
 /** `1:02:03`, `62:03`, plain seconds or a duration (`90m`, `2h`), as seconds into the VOD. */
 function parseOffsetFlag(flag: string, value: string): number {
     const timecode = parseTimecode(value);
@@ -777,11 +853,12 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
 
             for (const hole of result.holes) {
                 const span = `${formatTimecode(hole.fromSec)}-${formatTimecode(hole.toSec)}`;
-                out.log.warn(
-                    hole.kind === "lost"
-                        ? `${span} is missing: ${provider.label} no longer has these parts`
-                        : `${span} has no sound: ${provider.label} muted it`
-                );
+                const why = {
+                    lost: `is missing: ${provider.label} no longer has these parts`,
+                    muted: `has no sound: ${provider.label} muted it`,
+                    gap: "is missing in the file, although every part was loaded: the stream broke off there",
+                }[hole.kind];
+                out.log.warn(`${span} ${why}`);
             }
         },
         { handleTermination: true }
@@ -901,7 +978,7 @@ function filterOptions(provider: ClipProvider, subcommand: Command): Command {
         .option("--json", "Print the result as JSON");
 }
 
-/** `tools video <provider> list-clips|download|channel|vods|download-vod|download-chat|manifest`, the same for every provider. */
+/** `tools video <provider> list-clips|download|channel|vods|download-vod|download-chat|clips check|manifest`, the same for every provider. */
 export function registerClipCommands(program: Command, provider: ClipProvider): void {
     const root = program.command(provider.id).description(`List and download ${provider.label} clips and VODs`);
 
@@ -988,6 +1065,19 @@ export function registerClipCommands(program: Command, provider: ClipProvider): 
         .option("--json", "Print where it was saved, and how many messages, as JSON")
         .action(async (vod: string, flags: ChatFlags) => {
             await runDownloadChat(provider, vod, flags);
+        });
+
+    root.command("clips")
+        .description("Look after the clips that are already saved")
+        .command("check <dir>")
+        .description(
+            `Read every ${provider.label} clip that the folder's ${CLIPS_MANIFEST_FILE} names, and list the files that miss a part of their picture or sound. It exits with 1 when there are any. --repair loads each of them again beside the old file, checks it, and only then puts it in its place; a clip that the site no longer has keeps its file.`
+        )
+        .option("--repair", "Load the files with holes again")
+        .option("--jobs <n>", "Files at once", "3")
+        .option("--json", "Print what was found as JSON")
+        .action(async (dir: string, flags: CheckFlags) => {
+            await runCheck(provider, dir, flags);
         });
 
     root.command("manifest <dir>")

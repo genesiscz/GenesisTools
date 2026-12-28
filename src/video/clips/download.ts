@@ -3,19 +3,9 @@ import { join } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
 import { slugify } from "@genesiscz/utils/string";
-import { runVideoCommand } from "@genesiscz/utils/video/process";
-import {
-    copyToMp4Command,
-    fileNamePart,
-    mp4FileName,
-    regularFileBytes,
-    requireProviderMediaUrl,
-    writeThenPublish,
-} from "./files";
+import { fileNamePart, mp4FileName, regularFileBytes, writeThenPublish } from "./files";
 import type { Clip, ClipMedia, ClipProvider } from "./types";
-
-/** A clip is at most a few minutes long; a remux that runs past this has stalled on the CDN. */
-const REMUX_TIMEOUT_MS = 10 * 60_000;
+import { writeWholeClip } from "./whole-clip";
 
 export type ClipDownloadStatus = "saved" | "exists" | "failed";
 
@@ -55,8 +45,8 @@ function lastLine(error: unknown): string {
 }
 
 /**
- * Copies the clip into an MP4 with `ffmpeg -c copy` (no re-encode), from Kick's HLS playlist or Twitch's MP4 alike.
- * ffmpeg writes into a private folder and the file takes its final name only after ffmpeg exits 0 (see
+ * Copies the clip into an MP4 with `ffmpeg -c copy` (no re-encode), from Kick's HLS playlist or Twitch's MP4 alike, and
+ * checks that no part of it is missing (`writeWholeClip`). ffmpeg writes into a private folder and the file takes its final name only after ffmpeg exits 0 (see
  * `writeThenPublish`), so a stopped run never leaves a cut file under the final name. Every failure but a cancel,
  * file system errors included, comes back as a `failed` row, so one clip never stops the batch.
  */
@@ -98,16 +88,10 @@ export async function downloadClip({
 
         const chosen = media ?? (await provider.clipMedia({ clip, signal }));
         media = chosen;
-        const input = requireProviderMediaUrl(chosen.url, provider.id);
         const status = await writeThenPublish({
             output,
             force,
-            write: (part) =>
-                runVideoCommand({
-                    command: copyToMp4Command({ input, output: part }),
-                    signal,
-                    timeoutMs: REMUX_TIMEOUT_MS,
-                }),
+            write: (part) => writeWholeClip({ provider, url: chosen.url, output: part, signal }),
         });
         const bytes = statSync(output).size;
         logger.debug(
