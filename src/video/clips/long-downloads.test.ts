@@ -14,6 +14,7 @@ import { downloadChat } from "./chat";
 import { checkClipFiles } from "./check";
 import { clipFileName, downloadClip } from "./download";
 import { copyToMp4Command } from "./files";
+import { readStreamSpan } from "./hls";
 import { providerSection, readManifest, recordClips, updateManifestFile } from "./manifest";
 import type { ChatMessage, ChatReader, Clip, Vod } from "./types";
 import { downloadVodParts, partCandidates } from "./vod-parts";
@@ -340,6 +341,7 @@ describe.skipIf(!Bun.which("ffmpeg"))("a Kick clip, whose parts are byte ranges 
         ]);
         expect(run.stderr.toString()).toBe("");
         const lines = ["#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-TARGETDURATION:2", "#EXT-X-PLAYLIST-TYPE:VOD"];
+        lines.push("#EXT-X-PROGRAM-DATE-TIME:2026-01-02T00:00:00.000Z");
 
         for (let first = 0; first < PARTS; first += 3) {
             const own = [0, 1, 2].map((i) => readFileSync(join(made, `p${first + i}.ts`)));
@@ -434,6 +436,33 @@ describe.skipIf(!Bun.which("ffmpeg"))("a Kick clip, whose parts are byte ranges 
             expect(await holesOf(row.output, { lengthSec: 18 })).toEqual([]);
             expect(server.asked.filter((name) => name.endsWith(".ts"))).toHaveLength(PARTS);
             expect(readdirSync(dir)).toHaveLength(1);
+        } finally {
+            server.done();
+        }
+    });
+
+    it("is read through the playlist of playlists that Kick gives a clip with subtitles", async () => {
+        site.set(
+            "master.m3u8",
+            Buffer.from(
+                [
+                    "#EXTM3U",
+                    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="subtitles_en.m3u8"',
+                    '#EXT-X-STREAM-INF:BANDWIDTH=11002085,RESOLUTION=1920x1080,SUBTITLES="subs"',
+                    "clip.m3u8",
+                    "",
+                ].join("\n")
+            )
+        );
+        const server = stubSite();
+        const wrapped = { ...clip(FIRST), mediaUrl: `${SITE}master.m3u8` };
+
+        try {
+            const span = await readStreamSpan({ url: wrapped.mediaUrl, fetchText: kickProvider.fetchPlaylist });
+            expect(span).toMatchObject({ startAt: "2026-01-02T00:00:00.000Z", durationSec: 18 });
+            const row = await downloadClip({ provider: kickProvider, clip: wrapped, outDir: dir, force: false });
+            expect([row.status, row.quality]).toEqual(["saved", "source"]);
+            expect(server.asked.filter((name) => name.endsWith(".ts"))).toHaveLength(PARTS);
         } finally {
             server.done();
         }
