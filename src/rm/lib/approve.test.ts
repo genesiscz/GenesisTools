@@ -123,7 +123,11 @@ function context(): RunContext {
 }
 
 /** Two files moved aside into a pending request, as `tools rm` leaves them for the person. */
+let lastAskedAt = 0;
+
+/** Each request is later than the one before: a window lists the older first, and one millisecond has no older one. */
 function asideRequest(folder: string): RmRequest {
+    lastAskedAt = Math.max(Date.now(), lastAskedAt + 1);
     const paths = [file(join(base, folder, "a.txt")), file(join(base, folder, "b.txt"))];
     const verdict = { kind: "ask" as const, rule: "default", reason: "no rule allows it" };
     const aside = moveAside({
@@ -132,14 +136,18 @@ function asideRequest(folder: string): RmRequest {
         batchId: newBatchId(),
         root: join(base, "aside", folder),
     });
-    return createRmRequest({
-        kind: "delete",
-        caller: AGENT,
-        cwd: join(base, folder),
-        reason: "cleanup",
-        targets: aside.moved,
-        asideDir: aside.dir,
-    });
+    return createRmRequest(
+        {
+            kind: "delete",
+            caller: AGENT,
+            cwd: join(base, folder),
+            reason: "cleanup",
+            targets: aside.moved,
+            asideDir: aside.dir,
+        },
+        undefined,
+        new Date(lastAskedAt)
+    );
 }
 
 function entriesOf(request: RmRequest): ApproveEntry[] {
