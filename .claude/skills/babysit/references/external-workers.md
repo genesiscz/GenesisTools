@@ -1,5 +1,8 @@
 # External workers: Codex, Grok, T3 Code, approvals, watching, independent review
 
+🛑 A fixer and a reviewer are native Claude subagents by default. Codex, Grok and T3 Code workers run only when the user
+names them for this run.
+
 Open this file when a worker of the run is not a Claude subagent, when you watch workers, or when the user asks for an
 independent review. In Claude Code, load `genesis-tools:handoff-to` (worker choice, readiness gate, spawn flags)
 first. In T3 Code, do not use it: start workers with `delegate_task` (table below). Never hand-roll `grok -p` or
@@ -99,7 +102,8 @@ reload, navigate or restart the browser.
 A round counts only when it fixed or answered real findings. The round policy (SKILL.md step 3.5) sets no minimum number of
 rounds: after two rounds with no Critical or High, switch to merge prep , and land by the
 merge bar. When the user asks for a dedicated review of a PR, before or after its merge, run an independent read-only
-review: `bun
+review. The reviewer is a native subagent: add `--delegate` (below) and give the brief to the Agent tool with an explicit
+`model`. Only when the user names Codex, and for a merged PR when they agree to it, use the review harness: `bun
 .claude/skills/babysit/scripts/review-brief.ts --run <dir> --pr <N> --wt <worktree> [--post-merge] [--swift]`. It
 prints the brief path and then the spawn line: `tools codex spawn --mode review --base origin/<PR base>` (after a
 merge `--base <the PR's base.sha> --paths <the PR's files>`) with the brief as `--prompt-file`, for a worker that did NOT
@@ -113,13 +117,13 @@ file> --dedicated-review`); after a merge they go to a follow-up PR from master 
 Never count a reply-only round, or a label, as a fix round: on 2026-10-14 the report said "#500 merged after 3
 rounds" when GitHub showed two round summaries.
 
-**In T3 Code, or for any worker without the review harness, add `--delegate` to the same command** (the user,
-2026-11-05): `review-brief.ts --run <dir> --pr <N> --wt <worktree> --delegate [--effort high|xhigh]`. The brief then
+**For a native subagent, in T3 Code, and for any worker without the review harness, add `--delegate` to the same command**
+(the user, 2026-11-05 and 2026-12-28): `review-brief.ts --run <dir> --pr <N> --wt <worktree> --delegate [--effort high|xhigh]`. The brief then
 carries what `--mode review` gives a Codex worker: the diff manifest, one `git diff <merge base>...<head> -- <path>`
 per file with its line counts, and the tier's review contract from `src/utils/worker/contract.ts` (high: every hunk,
 its callers and its tests; xhigh: also a probe for each finding), ending in `Files reviewed: <n> of <N>`. The reader
 opens each file's diff and only the code around a hunk, never a whole file. The script picks the tier from the diff
-size, as `--mode review` does, and prints the `delegate_task` line (`isolation: "shared"`). A report under N gets one
+size, as `--mode review` does, and prints how to start the reviewer. A report under N gets one
 steer that names the unread files from the manifest; a second short report reruns one tier higher in a new task.
 Never chunk the diff into many small readers instead: on 2026-11-05, reviewers told to "read the touched files" stopped
 after 1 to 12 files of 10 to 47, and the fix is a brief that asks for diffs, not a smaller slice.

@@ -44,7 +44,7 @@ Write it to `/tmp/cc/<project>/<session>/babysit/run.json` at the start; the scr
 | Field | Default | Notes |
 |---|---|---|
 | `prs` | asked | PR numbers. Small PRs first; never a PR another session owns (step 3.1). |
-| `worker` per PR | `claude` | `claude` (an Agent-tool subagent), `codex` or `grok` (references/external-workers.md). Mix freely; one worker per PR. |
+| `worker` per PR | `claude` | A native Agent-tool subagent. 🛑 `codex` or `grok` only when the user names them for this run (references/external-workers.md), never by your own choice, also not for a large PR. One worker per PR. |
 | `mode` | from `scripts/mode.ts` | `worktree` or `unified`, step 2. |
 | `maxParallel` | 3 | Workers at once. The master is the bottleneck, not the workers. |
 | `post` | ask | Post the round summary and replies after the push (step 7), or hold them in the vault. |

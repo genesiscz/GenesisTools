@@ -8,7 +8,7 @@
  *   bun review-brief.ts --run <dir> --pr 517 --wt <worktree> [--base master] [--post-merge] [--swift] [--fresh]
  *   bun review-brief.ts --run <dir> --pr 517 --wt <worktree> --delegate [--effort high|xhigh|max]
  *
- * `--delegate`: for a reviewer started WITHOUT the review harness (a T3 Code `delegate_task` child). The brief then
+ * `--delegate`: for a reviewer started WITHOUT the review harness (a native subagent, or a T3 Code `delegate_task` child). The brief then
  * carries what `--mode review` would inject: the diff manifest (one `git diff base...head -- <path>` per file) and
  * the tier's review contract from `@genesiscz/utils/worker/contract`, so the reviewer reads hunks, not whole files
  * (2026-11-05: reviewers told to "read the touched files" covered about 10 of 155 files).
@@ -320,7 +320,7 @@ if (import.meta.main) {
 
     if (delegate) {
         console.log(
-            `Start the reviewer with delegate_task (isolation "shared", effort ${delegate.effort}); its task is the text of ${out}. ${delegate.manifest.files.length} files, +${delegate.manifest.added} -${delegate.manifest.deleted}.`
+            `Start the reviewer as a native subagent (Agent tool, explicit model; in T3 Code delegate_task, isolation "shared", effort ${delegate.effort}); its task is the text of ${out}. ${delegate.manifest.files.length} files, +${delegate.manifest.added} -${delegate.manifest.deleted}.`
         );
         process.exit(0);
     }
