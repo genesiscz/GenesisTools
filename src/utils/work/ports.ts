@@ -24,6 +24,12 @@ export interface SessionPlace {
 export interface SessionDelivery {
     deliver(input: { sessionId: string; harness: string; text: string; key: string }): Promise<DeliveryReceipt>;
     place(sessionId: string, harness?: string): Promise<SessionPlace | null>;
+    /**
+     * Who has a live place now, for a list: one answer function that reads each source once for all the sessions it is
+     * asked about. `place` is the search of one send and costs seconds for a session that runs nowhere. A host without
+     * it answers a list through `place`.
+     */
+    liveness?(): (sessionId: string, harness?: string) => Promise<boolean | null>;
 }
 
 /** One write into the old handoff log, while it is the writer of handoff ticks, claims and text (shadow mode). */

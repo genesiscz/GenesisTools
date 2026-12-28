@@ -23,6 +23,7 @@ import {
     deliverToSession as deliverLive,
     locateDelivery,
     resolveDeliveryTarget as resolveLive,
+    sessionLiveness,
 } from "./deliver";
 import { livePaneTargets, noNativeReceivers, noPaneTargets } from "./deliver.fixtures";
 import { decisionLine } from "./read";
@@ -779,6 +780,28 @@ describe("delivery routes", () => {
         expect(result).toMatchObject({ delivered: false, error: expect.stringContaining("No session asked this") });
         expect(await locateDelivery({ session: "unknown" }, { findTargets })).toMatchObject({ kind: "none" });
         expect(lookups).toEqual([]);
+    });
+
+    test("a list asks who is live from one read of the running sessions, and never searches the panes per row", async () => {
+        let reads = 0;
+        const live = sessionLiveness({
+            ...noNativeReceivers,
+            nativeWorkers: () => [],
+            codexWorkerFor: () => null,
+            t3ThreadFor: (session) => (session === "in-t3" ? "thread-1" : undefined),
+            findTargets: async () => {
+                throw new Error("a list must not search the panes");
+            },
+            liveSessions: async () => {
+                reads += 1;
+                return [{ sessionId: "IN-A-PANE" }, { sessionId: null }];
+            },
+        });
+        const asked = ["in-a-pane", "in-t3", "ended", "unknown"];
+        const answers = await Promise.all(asked.map((session) => live({ session, provider: "claude" })));
+
+        expect(answers).toEqual([true, true, false, false]);
+        expect(reads).toBe(1);
     });
 
     test("native Claude routing rejects another home or duplicate receivers before any transport", async () => {
