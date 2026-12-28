@@ -432,13 +432,11 @@ export class ListenSession {
                       },
             ...(known ? { reason: `known answer from ${known.meeting} ${known.date}` } : this.reason()),
         });
-        const settled = await this.settle(first);
-        const { entry, skipped } = settled ?? first;
-        this.lastSkipped = skipped;
+        this.lastSkipped = first.skipped;
 
         // The question was decided elsewhere while it was asked: that decision stays, and this one is dropped.
-        if (!entry) {
-            const refusal = skipped.find((skip) => skip.id === question.id && skip.needs === "listen");
+        if (!first.entry) {
+            const refusal = first.skipped.find((skip) => skip.id === question.id && skip.needs === "listen");
 
             if (refusal) {
                 this.refused.add(question.id);
@@ -451,29 +449,21 @@ export class ListenSession {
             return;
         }
 
-        if (settled && first.entry) {
-            this.entries.push(first.entry);
+        // The first answer is saved: it counts even when the check after it fails.
+        this.entries.push(first.entry);
+        this.steps.push(this.stepOf(question, first.entry, known));
+        const settled = await this.settle(first);
+        const entry = settled?.entry ?? first.entry;
+
+        if (settled?.entry) {
+            this.lastSkipped = settled.skipped;
+            this.entries.push(settled.entry);
+            this.steps[this.steps.length - 1] = {
+                ...this.stepOf(question, settled.entry, known),
+                replaced: first.entry.token,
+            };
         }
 
-        this.entries.push(entry);
-        const saved = entry.changes.find((change) => change.id === question.id)?.after;
-        const original = question.evidence?.originalSpeaker;
-        this.steps.push({
-            question,
-            token: entry.token,
-            ...(settled && first.entry ? { replaced: first.entry.token } : {}),
-            settled: entry.settled,
-            ...(known ? { known: true } : {}),
-            status: saved?.status,
-            ...(saved?.kind === "question" && saved.status === "confirmed" ? { answer: saved.answer } : {}),
-            ...(question.group === "spot-check" &&
-            saved?.kind === "question" &&
-            saved.status === "confirmed" &&
-            saved.answer &&
-            typeof original === "string"
-                ? { spotCheckChanged: personKey(saved.answer) !== personKey(original) }
-                : {}),
-        });
         log.debug(
             { meeting: this.options.meeting.id, question: question.id, outcome, settled: entry.settled },
             "question decided"
@@ -489,6 +479,27 @@ export class ListenSession {
             ...(known ? { knownDate: known.date } : {}),
             settled: entry.settled.map((id) => questionLabel(record, id)),
         });
+    }
+
+    /** What the session keeps of one saved decision: its token for Undo, and what became of the question. */
+    private stepOf(question: QuestionItem, entry: JournalEntry, known?: KnownAnswer): Step {
+        const saved = entry.changes.find((change) => change.id === question.id)?.after;
+        const original = question.evidence?.originalSpeaker;
+        return {
+            question,
+            token: entry.token,
+            settled: entry.settled,
+            ...(known ? { known: true } : {}),
+            status: saved?.status,
+            ...(saved?.kind === "question" && saved.status === "confirmed" ? { answer: saved.answer } : {}),
+            ...(question.group === "spot-check" &&
+            saved?.kind === "question" &&
+            saved.status === "confirmed" &&
+            saved.answer &&
+            typeof original === "string"
+                ? { spotCheckChanged: personKey(saved.answer) !== personKey(original) }
+                : {}),
+        };
     }
 
     /** The answer after its check, when the person picked something else than what was saved. */

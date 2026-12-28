@@ -244,7 +244,9 @@ class QueueRun {
             return from;
         }
 
-        this.asked.splice(this.asked.indexOf(last));
+        // A later answer whose undo was refused still stands, so it stays in the run's counts and meetings.
+        const at = this.asked.indexOf(last);
+        this.asked.splice(at, this.asked.length - at, ...this.asked.slice(at).filter(({ kept }) => kept));
         await adapter.note({ kind: "undone", label: question.label });
         return last.index;
     }

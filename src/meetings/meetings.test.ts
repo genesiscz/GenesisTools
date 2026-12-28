@@ -4672,6 +4672,40 @@ test("raw evidence uses explicit attendance for both presence and stays", () => 
     expect(raw.indicator!.knownLines + raw.indicator!.unknownLines).toBe(raw.lines.length);
 });
 
+test("a merge keeps a name that only the source wrote as an alias, and each stay keeps its own saved source", () => {
+    const stored = (fromSec: number, confidence: number) => ({
+        fromSec,
+        toSec: fromSec + 10,
+        source: "platform-roster" as const,
+        confidence,
+    });
+    const raw = rawMeeting({
+        record: {
+            ...record,
+            participants: [
+                { name: "Robin One", from: ["platform-roster"], stays: [stored(0, 0.9)] },
+                { name: "Robin Two", from: ["platform-roster"], stays: [stored(60, 0.4)] },
+            ],
+        },
+        meeting: { ...meeting, speakers: [{ name: "robin.note", origin: "platform", speakerId: 1 }] },
+        evidence: null,
+        points: [],
+        merges: ["Robin One", "robin.note"].map((other, index) => ({
+            token: `m${index}`,
+            name: "Robin Two",
+            people: [{ name: other }, { name: "Robin Two" }],
+            at: "2026-11-01T10:00:00Z",
+        })),
+        presence: [
+            { name: "Robin One", fromSec: 0, toSec: 10 },
+            { name: "Robin Two", fromSec: 60, toSec: 70 },
+        ],
+    });
+    const robin = raw.people.find((person) => person.name === "Robin Two");
+    expect(robin?.aliases).toContain("robin.note");
+    expect(robin?.stays.map((stay) => stay.confidence)).toEqual([0.9, 0.4]);
+});
+
 test("raw evidence identifies the source of the actual stored leave", () => {
     const stay = {
         fromSec: 10,

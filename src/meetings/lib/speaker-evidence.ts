@@ -63,14 +63,16 @@ export function heardPeople(rows: ReadonlyArray<{ person?: string; index?: unkno
     return heard;
 }
 
-function heardInRecord(record: MeetingRecord): HeardPeople {
-    return heardPeople(
-        record.items.flatMap((item) =>
+/** The lines of each voice that the record's guesses and the lines' own matches name. */
+function heardInRecord(record: MeetingRecord, lines: readonly LineEvidence[]): HeardPeople {
+    return heardPeople([
+        ...record.items.flatMap((item) =>
             item.kind === "speaker-range" && item.status === "suggested" && item.evidence?.labeler === "voice"
                 ? [{ person: item.speaker, index: item.evidence.transcriptLine }]
                 : []
-        )
-    );
+        ),
+        ...lines.map((line) => ({ person: line.voice?.person, index: line.index })),
+    ]);
 }
 
 /** How far from a line of the voice its person may still speak, and the longest pause inside one stretch. */
@@ -125,8 +127,8 @@ export class LineSpeakers {
         selfName?: string;
         /**
          * The people whom a voice of the recording names, with the lines of that voice; without it, those of the
-         * record's guesses. "unnamed": the caller names the voices after it reads the candidates, so an older run
-         * limits nobody.
+         * record's guesses and of the lines' own matches. "unnamed": the caller names the voices after it reads the
+         * candidates, so an older run limits nobody.
          */
         heard?: HeardPeople | "unnamed";
         /** The people book's merges: two names one merge joins are one candidate (`onePersonNames`). */
@@ -167,7 +169,8 @@ export class LineSpeakers {
                     ? [...(item.candidates ?? []), ...(item.speaker ? [item.speaker] : [])]
                     : []
             );
-        const heard: HeardPeople = options.heard === "unnamed" ? new Map() : (options.heard ?? heardInRecord(record));
+        const heard: HeardPeople =
+            options.heard === "unnamed" ? new Map() : (options.heard ?? heardInRecord(record, lines));
         const met = namesOf([
             ...record.participants.map((p) => p.name),
             ...meeting.participants.map((p) => p.name),

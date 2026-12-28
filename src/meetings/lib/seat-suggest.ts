@@ -424,19 +424,11 @@ export function suggestSeats(options: {
             return members.length ? [{ ...group, people: members }] : [];
         });
     }
-    const observations: RosterRead[] = (record.evidence?.indicator ?? [])
-        .filter(
-            (read) =>
-                !read.reason &&
-                Number.isFinite(read.tSec) &&
-                read.tSec >= 0 &&
-                (read.validUntilSec === undefined || read.validUntilSec > read.tSec)
-        )
-        .map((read) => ({
-            at: read.tSec,
-            muted: read.muted && new Set(read.muted.filter(human).map(keyOf)),
-            speaking: new Set(read.speakingUnknown ? [] : read.speaking.filter(human).map(keyOf)),
-        }));
+    const observations: RosterRead[] = (record.evidence?.indicator ?? []).filter(hasWindow).map((read) => ({
+        at: read.tSec,
+        muted: read.muted && new Set(read.muted.filter(human).map(keyOf)),
+        speaking: new Set(read.speakingUnknown ? [] : read.speaking.filter(human).map(keyOf)),
+    }));
     const people: SeatPerson[] = [];
     for (const [key, row] of facts) {
         const inRoom = roomNames.has(key);
@@ -537,6 +529,16 @@ function oneRowPerStretch(seats: MeetingSeats, personOf: (name: string) => Facts
     };
 }
 
+/** A read that showed the call window for a span of time: not refused by its reader, and not already over. */
+function hasWindow(read: { reason?: string; tSec: number; validUntilSec?: number }): boolean {
+    return (
+        !read.reason &&
+        Number.isFinite(read.tSec) &&
+        read.tSec >= 0 &&
+        (read.validUntilSec === undefined || read.validUntilSec > read.tSec)
+    );
+}
+
 /** One read can be the flash of an icon; people who really spoke were seen on many. */
 const MIN_SPEAKING_READS = 2;
 /** 24 of 24 such people whom somebody judged by ear were on the call (ADR 0013); a few in the room stay possible. */
@@ -563,7 +565,7 @@ export function includeCallSpeakers(options: {
     }
 
     const atMicrophone = new Set(options.hints.flatMap((hint) => (hint.mic ? [nameKey(hint.person)] : [])));
-    const reads = (record.evidence?.indicator ?? []).filter((read) => !read.reason && !read.speakingUnknown);
+    const reads = (record.evidence?.indicator ?? []).filter((read) => hasWindow(read) && !read.speakingUnknown);
     for (const person of suggestion.people) {
         if (person.seat !== "unsure" || person.confidence === 1 || atMicrophone.has(nameKey(person.name))) {
             continue;

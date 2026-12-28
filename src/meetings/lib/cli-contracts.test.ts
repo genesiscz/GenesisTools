@@ -4382,6 +4382,12 @@ describe("listen answers without a service", () => {
             expect(comments[0]).toMatchObject({ status: "suggested", proposed: "Café." });
             expect(comments[1]).toMatchObject({ comment: "yes its cafe", status: "suggested" });
             expect((await run("Q1", "cafe"))[0]).toMatchObject({ status: "confirmed", proposed: "Café." });
+            const cafe = SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0])).token;
+            await run("Q1", "Coffee", "--spelling", "--replaces", cafe, "--comment", "as suggested");
+            // The suggestion goes as a term's new wording, or the CLI would refuse the command it printed.
+            expect(SafeJSON.parse(String(printed.mock.calls.at(-1)?.[0])).check.choices[0].command).toContain(
+                "--spelling"
+            );
             expect((await run("Q2", "Café Noir", "--spelling"))[2]).toMatchObject({
                 answer: "Café Noir",
                 status: "confirmed",

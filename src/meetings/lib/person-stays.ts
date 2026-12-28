@@ -110,6 +110,9 @@ interface LaterSpeech {
     sureVoices?: ReadonlyMap<number, string>;
 }
 
+/** A voice match from this score on is sure enough to say by itself that somebody is still there. */
+export const SURE_VOICE = 0.8;
+
 /**
  * A person's voice after their own label ended with a goodbye must be heard over more than this: somebody can play a
  * recording of it into the call.
@@ -124,16 +127,35 @@ export function leaveHolds(event: IdentifiedDeparture, options: LaterSpeech): bo
         return !speechAfter({ ...options, name, after });
     }
 
+    // Every voice match that is sure counts in one span, a saved one too; a weaker one vetoes nothing here.
     const heard = (options.lines ?? []).filter((line) => {
-        const person = options.sureVoices?.get(line.index);
+        const person = options.sureVoices?.get(line.index) ?? sureStoredVoice(options.record, line);
         return line.startSec > after && person !== undefined && sameName(person, name);
     });
     const span = heard.length > 0 ? heard.at(-1)!.endSec - heard[0]!.startSec : 0;
-    return span <= PLAYED_BACK_SEC && !speechAfter({ ...options, name, after, matchedVoices: undefined });
+    return span <= PLAYED_BACK_SEC && !speechAfter({ ...options, name, after, voices: "ignored" });
+}
+
+function storedMatch(record: MeetingRecord, line: LineEvidence) {
+    return line.voice ?? record.evidence?.voice?.lines[String(line.index)];
+}
+
+/** The person of a saved voice match of the line, when the match is sure by itself. */
+function sureStoredVoice(record: MeetingRecord, line: LineEvidence): string | undefined {
+    const match = storedMatch(record, line);
+    const score = match?.candidates.find((one) => one.person === match.person)?.score;
+    return match?.quality === "matched" && score !== undefined && score >= SURE_VOICE ? match.person : undefined;
 }
 
 /** Read individual indicator times when available: two reads can fall inside one transcript line. */
-export function speechAfter(options: LaterSpeech & { name: string; after: number }): boolean {
+export function speechAfter(
+    options: LaterSpeech & {
+        name: string;
+        after: number;
+        /** "ignored": only what the call showed and what was confirmed counts, the caller weighs the voices itself. */
+        voices?: "ignored";
+    }
+): boolean {
     const { record, name, after } = options;
     const laterRead = options.speaking
         ? options.speaking.some(
@@ -156,12 +178,14 @@ export function speechAfter(options: LaterSpeech & { name: string; after: number
                 item.toSec > after
         ) ||
         Boolean(
-            options.lines?.some((line) => {
-                const match = line.voice ?? record.evidence?.voice?.lines[String(line.index)];
-                const person =
-                    options.matchedVoices?.get(line.index) ?? (match?.quality === "matched" ? match.person : undefined);
-                return line.startSec > after && person && sameName(person, name);
-            })
+            options.voices !== "ignored" &&
+                options.lines?.some((line) => {
+                    const match = storedMatch(record, line);
+                    const person =
+                        options.matchedVoices?.get(line.index) ??
+                        (match?.quality === "matched" ? match.person : undefined);
+                    return line.startSec > after && person && sameName(person, name);
+                })
         )
     );
 }

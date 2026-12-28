@@ -1,7 +1,9 @@
 import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { MeetingsStateError } from "@genesiscz/utils/meetings/conflict";
 import type { MeetingItem, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { engineSuggestion } from "../answer-checks";
+import { linesOfRange } from "../engine/learning/heard-voice";
 import {
     itemsNamed,
     openQuestions,
@@ -13,27 +15,50 @@ import {
 import { askerOf } from "../shared-voices/plan";
 import type { MeetingVoice } from "../shared-voices/read";
 import { isCopy, openVoices, sharedGroups } from "../shared-voices/settle";
+import { copiedTranscript } from "../sources";
 import { QUEUE_LIMIT, QUEUE_SCHEMA, type QuestionQueue, type QueueQuestion } from "./schema";
 
 const keyOf = (meeting: string, question: string) => `${meeting}/${question}`;
 
 const isOpenRange = (item: MeetingItem) => item.kind === "speaker-range" && item.status === "suggested";
 
-/** The open lines of one voice of a meeting. */
-function linesOfVoice(record: MeetingRecord, voice: unknown): string[] {
-    return record.items.filter((item) => isOpenRange(item) && item.evidence?.voiceGroup === voice).map(({ id }) => id);
+/** The transcript lines that each of a meeting's ranges covers, read from the record's own copy of its source. */
+type LineKeys = (record: MeetingRecord, ranges: readonly MeetingItem[]) => string[];
+
+/**
+ * A range can cover many lines, so the lines are counted and not the ranges. A record without a copy, or a range whose
+ * lines the copy no longer has, counts as one line under the range's own id.
+ */
+function lineKeys(store: MeetingStore): LineKeys {
+    const read = new Map<string, TranscriptLines | undefined>();
+
+    return (record, ranges) => {
+        if (!read.has(record.id)) {
+            const transcript = copiedTranscript(record, store);
+            read.set(record.id, transcript && new TranscriptLines(transcript));
+        }
+
+        const lines = read.get(record.id);
+        const keys = ranges.flatMap((range) => {
+            const covered = lines && range.kind === "speaker-range" ? linesOfRange(range, lines) : [];
+            return covered.length > 0 ? covered.map((index) => `line ${index}`) : [range.id];
+        });
+        return [...new Set(keys)];
+    };
 }
 
-/** The open lines of its own meeting that an answer names: the ones it decides, and the other lines of its voice. */
-function ownLines(record: MeetingRecord, question: QuestionItem): string[] {
+const rangesOfVoice = (record: MeetingRecord, voice: unknown) =>
+    record.items.filter((item) => isOpenRange(item) && item.evidence?.voiceGroup === voice);
+
+/** The open ranges of its own meeting that an answer names: the ones it decides, and the others of its voice. */
+function ownRanges(record: MeetingRecord, question: QuestionItem): MeetingItem[] {
     const voice = question.evidence?.voiceGroup;
-    const lines = new Set([
-        ...itemsNamed(record, question.decides)
-            .filter(isOpenRange)
-            .map(({ id }) => id),
-        ...(typeof voice === "string" ? linesOfVoice(record, voice) : []),
-    ]);
-    return [...lines];
+    return [
+        ...new Set([
+            ...itemsNamed(record, question.decides).filter(isOpenRange),
+            ...(typeof voice === "string" ? rangesOfVoice(record, voice) : []),
+        ]),
+    ];
 }
 
 /**
@@ -66,6 +91,7 @@ export async function questionQueue(options: {
         );
     }
 
+    const keys = lineKeys(store);
     const groups = sharedGroups(store, await openVoices({ store, records: [...records.values()] }));
     /** The group of each question about a shared voice. */
     const groupOf = new Map<string, MeetingVoice[]>();
@@ -99,11 +125,12 @@ export async function questionQueue(options: {
             .filter((item) => item.about === "speaker" && withinListenThreshold(item, options.applyAbove))
             .filter((item) => !asked.has(keyOf(record.id, item.id)))
             .map((item) => {
-                const lines = new Map([[record.id, ownLines(record, item)]]);
+                const lines = new Map([[record.id, keys(record, ownRanges(record, item))]]);
                 for (const voice of groupOf.get(keyOf(record.id, item.id)) ?? []) {
                     const other = records.get(voice.meeting);
                     if (other && other !== record) {
-                        lines.set(other.id, [...(lines.get(other.id) ?? []), ...linesOfVoice(other, voice.voice)]);
+                        const found = keys(other, rangesOfVoice(other, voice.voice));
+                        lines.set(other.id, [...new Set([...(lines.get(other.id) ?? []), ...found])]);
                     }
                 }
 

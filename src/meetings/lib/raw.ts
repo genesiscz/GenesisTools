@@ -159,14 +159,18 @@ export function rawMeeting(options: {
             calls: options.localSpeech ?? [],
         }).map((line) => line.index)
     );
+    // Every name the meeting carries for somebody, as it was written; a merge or the roster joins several into one.
+    const written = [
+        ...(presence?.map((person) => person.name) ?? []),
+        ...record.participants.map((person) => person.name),
+        ...roomSeatNames(record.seats),
+        ...(record.seats?.remote.map((person) => person.name) ?? []),
+        ...meeting.speakers.map((speaker) => speaker.name),
+    ];
     const names = [
         ...new Set(
             [
-                ...(presence?.map((person) => person.name) ?? []),
-                ...record.participants.map((person) => person.name),
-                ...roomSeatNames(record.seats),
-                ...(record.seats?.remote.map((person) => person.name) ?? []),
-                ...meeting.speakers.map((speaker) => speaker.name),
+                ...written,
                 ...facts.people.filter(
                     (name) =>
                         !record.participants.some((person) => sameName(person.name, name)) &&
@@ -175,6 +179,7 @@ export function rawMeeting(options: {
             ].map(personName)
         ),
     ];
+    const writtenNames = [...new Set([...written, ...facts.people])];
 
     return {
         meeting: {
@@ -208,6 +213,8 @@ export function rawMeeting(options: {
                     ...record.participants
                         .filter((one) => one === person || personName(one.name) === name)
                         .flatMap((one) => [...(one.aliases ?? []), ...(one.name === name ? [] : [one.name])]),
+                    // A name that only a source wrote is this person too, or the line table gives them a second code.
+                    ...writtenNames.filter((one) => one !== name && personName(one) === name),
                 ]),
             ];
             return {
@@ -220,7 +227,10 @@ export function rawMeeting(options: {
                 stays: (presence ?? [])
                     .filter((stay) => personName(stay.name) === name || sameName(stay.name, name))
                     .map((stay) => {
-                        const stored = person?.stays?.find((one) => one.fromSec === stay.fromSec);
+                        // Each stay is read from the participant it was written for: a merge puts two of them into
+                        // one person, and each keeps its own saved source and leave.
+                        const owner = record.participants.find((one) => sameName(one.name, stay.name)) ?? person;
+                        const stored = owner?.stays?.find((one) => one.fromSec === stay.fromSec);
                         const leaveSource =
                             stored?.toSec === stay.toSec && stored ? stayLeaveSource(stored) : undefined;
                         return {

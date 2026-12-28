@@ -2,7 +2,7 @@ import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/recor
 import type { AnswerAction, AnswerCheck } from "./decision-actions";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
 import { nameTokens, onePartNames, personKey } from "./listen-answers";
-import { answerPeople } from "./question-answers";
+import { answerPeople, asksOneVoice } from "./question-answers";
 import { itemsNamed, type QuestionItem } from "./questions";
 
 /** The proposed answer of a term: its spelling, else the document line it reads aloud, else what it means. */
@@ -104,7 +104,8 @@ export function answerCheck(options: {
     const parts = onePartNames(action.answer, (name) => people.find((one) => personKey(one) === personKey(name)));
     const strangers = [...new Set(parts?.filter((part) => part.unknown).map((part) => part.name))];
 
-    if (!parts || strangers.length === 0) {
+    // No choice of a new person works where only one voice is played and the answer names several.
+    if (!parts || strangers.length === 0 || (parts.length > 1 && asksOneVoice(asked))) {
         return undefined;
     }
 

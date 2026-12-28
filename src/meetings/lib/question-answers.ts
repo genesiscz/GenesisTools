@@ -756,6 +756,11 @@ function proposedSplit(
     return at > 0 ? words[at]!.index : undefined;
 }
 
+/** A question that plays one voice (a contradiction, one side of a split line): only one person can answer it. */
+export function asksOneVoice(question: QuestionItem): boolean {
+    return Boolean(contradictionOf(question)) || lineTurnSchema.safeParse(question.evidence?.lineTurn).success;
+}
+
 /**
  * "Several people speak here": each line that the clip played says so and names nobody (ADR 0115). The other lines of
  * the question keep their guess, and nothing asks about the clip again. Mutates `record`.
@@ -765,7 +770,7 @@ function answerSeveral(
     question: QuestionItem,
     options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number; now: string }
 ): void {
-    if (contradictionOf(question) || lineTurnSchema.safeParse(question.evidence?.lineTurn).success) {
+    if (asksOneVoice(question)) {
         throw new AnswerWithoutLineError(
             `${questionLabel(record, question.id)} asks about one voice: answer it with one person, or skip it`
         );

@@ -556,6 +556,17 @@ test("a voice saved under a merged name names the person of the meeting, and nob
     expect(other).not.toMatchObject({ item: { speaker: eli } });
 });
 
+test("a person whom only a line's own voice match names stays a candidate on that line", () => {
+    const flo = "Flo Example";
+    const line = {
+        ...callLine(0, 0),
+        voice: { person: flo, quality: "matched" as const, reason: "matched", model: "fixture", candidates: [] },
+    };
+    const presence = [dana, eli].map((name) => ({ name, fromSec: 0, toSec: 1200 }));
+    const speakers = new LineSpeakers({ ...scene([line]), selfName: dana, presence });
+    expect(speakers.eligibility.get(0)?.choices).toContain(flo);
+});
+
 test("somebody whom only a voice shows is a candidate around that voice, and is not who the mute list leaves over", () => {
     const flo = "Flo Example";
     const quiet = (index: number, startSec: number) => ({
