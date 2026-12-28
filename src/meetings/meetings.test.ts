@@ -141,7 +141,7 @@ import {
     questionRank,
 } from "./lib/questions";
 import { compactEvidence, rawMeeting } from "./lib/raw";
-import { recorderReports } from "./lib/record-start";
+import { recorderReports, resumesPersonRecording } from "./lib/record-start";
 import { runRecorder } from "./lib/recorder";
 import { RecordingRecord } from "./lib/recorder-adapters";
 import {
@@ -1933,6 +1933,19 @@ describe("recorderReports", () => {
         expect(proc.signalCode).toBe("SIGTERM");
     });
 
+    test("a recorder that does not end when asked is named, with the way to stop it", async () => {
+        const proc = child("process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)");
+
+        try {
+            await expect(
+                recorderReports({ pid: proc.pid, reported: () => false, timeoutMs: 1_500, stopWaitMs: 300 })
+            ).rejects.toThrow(`process ${proc.pid} can still record`);
+        } finally {
+            proc.kill("SIGKILL");
+            await proc.exited;
+        }
+    });
+
     test("a recorder that ended is not waited for", async () => {
         const proc = child("process.exit(3)");
         await proc.exited;
@@ -1954,6 +1967,11 @@ describe("watchOnce", () => {
         startedAt: "2026-11-02T15:00:00.000Z",
         liveChangedAt: "2026-11-02T15:09:55.000Z",
     };
+    const linkedMeeting = (store: MeetingStore, meetingId: string) =>
+        store.create(
+            { title: "Planning", start: live.startedAt, createdBy: "record", sources: { wisprflow: { meetingId } } },
+            { command: "record start", change: "created" }
+        );
     const wispr = (over: Partial<WatchedSource["settings"]> = {}): WatchedSource => ({
         id: "wisprflow",
         label: "Wispr Flow",
@@ -2612,6 +2630,7 @@ describe("watchOnce", () => {
     test("a recorder that reports after its start was given up is taken over and ends with its call", async () => {
         let onAir: typeof live | null = live;
         let running = false;
+        let lateId = "";
         const h = harness({
             liveRecording: async () => onAir,
             recorder: () =>
@@ -2619,7 +2638,7 @@ describe("watchOnce", () => {
                     ? {
                           running: true,
                           state: {
-                              meetingId: "m-late",
+                              meetingId: lateId,
                               pid: 1,
                               startedAt: live.startedAt,
                               startedBy: "watcher",
@@ -2645,6 +2664,7 @@ describe("watchOnce", () => {
             return watchOnce(h.store, { deps: h.deps, now: now + sec * 1000 });
         };
 
+        lateId = (await linkedMeeting(h.store, live.sourceMeetingId)).id;
         expect(await at(0)).toBe("failed");
         expect(await at(15)).toBe("recording");
         expect(h.notes).toContain("The recording runs after all");
@@ -2655,10 +2675,42 @@ describe("watchOnce", () => {
             "record",
             "stop",
             "--meeting",
-            "m-late",
+            lateId,
             "--started-at",
             live.startedAt,
         ]);
+    });
+
+    test("a recording of another meeting that resumed while a call's start had failed is not taken over", async () => {
+        let otherId = "";
+        const h = harness({
+            recorder: () => ({
+                running: true,
+                state: {
+                    meetingId: otherId,
+                    pid: 1,
+                    startedAt: live.startedAt,
+                    startedBy: "watcher",
+                    display: 1,
+                    frames: 0,
+                    bytes: 0,
+                },
+            }),
+        });
+        otherId = (await linkedMeeting(h.store, "another-call")).id;
+        writeAuto(h.store, { sourceId: "wisprflow", sourceMeetingId: live.sourceMeetingId, startedAt: live.startedAt });
+
+        expect(await watchOnce(h.store, { deps: h.deps, now })).toBe("busy");
+        expect(h.runs).toEqual([]);
+    });
+
+    test("a resume keeps a person's recording theirs, so the watcher does not end it with a call", () => {
+        const state = { meetingId: "m-own", pid: 1, startedAt: "", display: 1, frames: 0, bytes: 0 };
+        const record = { id: "m-own", recording: { status: "recording" as const } };
+
+        expect(resumesPersonRecording({ ...state, startedBy: "person" }, record)).toBe(true);
+        expect(resumesPersonRecording({ ...state, startedBy: "watcher" }, record)).toBe(false);
+        expect(resumesPersonRecording({ ...state, startedBy: "person" }, { ...record, id: "m-next" })).toBe(false);
     });
 
     test("a recorder that a person started after a failed start is not taken over", async () => {

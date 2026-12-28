@@ -45,14 +45,21 @@ export type PlacedSoundEncoder = (options: {
     /** The physical channel of each shift. */
     shifts: ReadonlyArray<{ channel: 0 | 1; cutSec: number; shiftSec: number }>;
     lengthSec: number;
+    /** Ends an encoder that does not finish. */
+    deadlineMs?: number;
 }) => Promise<void>;
+
+/** Two hours of sound take half a minute, so an encoder that runs this long has stopped. */
+const ENCODE_DEADLINE_MS = 10 * 60_000;
 
 /**
  * One channel cut where sound was lost, each part after a cut later by its shift, silence between. Stereo Opus. Each
  * part is an input of its own: one input for all of them makes ffmpeg hold the other channel until the shift is over,
  * and on two hours of sound that did not end.
  */
-export const ffmpegPlacer: PlacedSoundEncoder = async ({ inPath, outPath, shifts, lengthSec }) => {
+export const ffmpegPlacer: PlacedSoundEncoder = async (options) => {
+    const { inPath, outPath, shifts, lengthSec, deadlineMs = ENCODE_DEADLINE_MS } = options;
+
     if (!Bun.which("ffmpeg")) {
         throw new Error("ffmpeg is not installed (brew install ffmpeg); the sound is put in its place with it.");
     }
@@ -100,7 +107,18 @@ export const ffmpegPlacer: PlacedSoundEncoder = async ({ inPath, outPath, shifts
         stdout: "ignore",
         stderr: "pipe",
     });
-    const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+    let expired = false;
+    const deadline = setTimeout(() => {
+        expired = true;
+        proc.kill("SIGKILL");
+    }, deadlineMs);
+    const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]).finally(() =>
+        clearTimeout(deadline)
+    );
+
+    if (expired) {
+        throw new Error(`ffmpeg did not put the sound in its place within ${deadlineMs / 1000} s, so it was stopped.`);
+    }
 
     if (code !== 0) {
         throw new Error(`ffmpeg could not put the sound in its place (exit ${code}): ${stderr.trim().slice(0, 400)}`);

@@ -555,6 +555,18 @@ async function remindOfPause(options: {
     }
 }
 
+/** Whether a meeting holds one of the calls of an auto state; a call of our own recording is a meeting made for it. */
+function recordsCall(record: MeetingRecord | undefined, auto: AutoRecording): boolean {
+    return (
+        record !== undefined &&
+        meetingsOf(auto).some(({ sourceId, sourceMeetingId }) =>
+            inRecordFolder(sourceId)
+                ? record.createdBy === "record" && record.start >= auto.startedAt && !sourceRefOf(record)
+                : record.sources[sourceId]?.meetingId === sourceMeetingId
+        )
+    );
+}
+
 /**
  * A recorder that the watcher started can report after its start was given up as failed. It is still the watcher's own:
  * without this nothing ended it with its call, and every later call found the recorder busy.
@@ -575,6 +587,12 @@ async function adoptLateRecorder(options: {
     }
 
     if (auto.meetingId !== undefined && auto.meetingId !== state.meetingId) {
+        return auto;
+    }
+
+    // With no meeting saved for the failed start, only a recorder of that call is its own: a recording that resumed
+    // for another meeting is not, and would be stopped when this call ends.
+    if (auto.meetingId === undefined && !recordsCall(store.read(state.meetingId), auto)) {
         return auto;
     }
 

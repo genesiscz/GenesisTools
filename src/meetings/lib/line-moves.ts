@@ -1,6 +1,7 @@
 import { type MeetingItem, nextId, type SpeakerAssignment } from "@genesiscz/utils/meetings/record";
 import { isRecord } from "@genesiscz/utils/object";
 import { sharedInOrder, spokenWords } from "@genesiscz/utils/transcribe/channel-words";
+import { pairedUnnamedLines } from "@genesiscz/utils/transcribe/line-places";
 import { heardIn, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { parseClock } from "@genesiscz/utils/transcribe/render";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
@@ -53,9 +54,14 @@ export class LineMoves {
         this.now = new TranscriptLines(after);
         const byId = new Map(after.flatMap(({ id }, index) => (id === undefined ? [] : [[id, index] as const])));
         this.repeats = new Set(before.flatMap(({ id }, index) => (id && !byId.has(id) ? [index] : [])));
-        this.target = before.map(({ id }, index) =>
-            this.repeats.has(index) ? this.sameWords(before[index]!) : byId.get(id ?? "")
-        );
+        const unnamed = pairedUnnamedLines(before, after);
+        this.target = before.map(({ id }, index) => {
+            if (this.repeats.has(index)) {
+                return this.sameWords(before[index]!);
+            }
+
+            return id === undefined ? unnamed.get(index) : byId.get(id);
+        });
     }
 
     /** Lines of the old copy that repeated others, and are not in the new one. */
@@ -75,7 +81,8 @@ export class LineMoves {
         const near = this.now.startingBetween(startSec - SAME_WORDS_SEC, startSec + SAME_WORDS_SEC);
         const best = near
             .map((line) => ({ ...line, share: sharedInOrder(words, spokenWords(line.entry.text)) / words.length }))
-            .sort((a, b) => b.share - a.share)[0];
+            // Lines such as "yes" hold the same words: the nearest one in time is the same utterance.
+            .sort((a, b) => b.share - a.share || distance(a.entry, startSec) - distance(b.entry, startSec))[0];
         return best && best.share >= SAME_WORDS_SHARE ? best.index : undefined;
     }
 
@@ -139,7 +146,11 @@ export class LineMoves {
             next.push(first);
             counts.moved++;
             counts.split += Number(rest.length > 0);
-            shifts.set(item.id, startOf(first)! - startOf(item)!);
+            const from = startOf(item);
+
+            if (from !== undefined) {
+                shifts.set(item.id, startOf(first)! - from);
+            }
 
             for (const one of rest) {
                 const id = nextId("i", [...items, ...added]);
@@ -210,8 +221,18 @@ export class LineMoves {
                   const { id, before, after } = parsed.data;
                   // A split range has no single place to go back to: the entry keeps it, and the Undo says so.
                   const moved = (one: SpeakerAssignment) => {
-                      const parts = this.assignments([one], counts);
-                      return parts.length === 1 ? parts[0] : one;
+                      // A split range is not kept here, so only a move that stays is counted.
+                      const own = { ...NO_ITEMS_MOVED };
+                      const parts = this.assignments([one], own);
+
+                      if (parts.length !== 1) {
+                          counts.unplaced++;
+                          return one;
+                      }
+
+                      counts.moved += own.moved;
+                      counts.unplaced += own.unplaced;
+                      return parts[0];
                   };
                   return {
                       id,
@@ -298,7 +319,8 @@ export class LineMoves {
         const fromSec = startOf(item);
 
         if (fromSec === undefined) {
-            return { kind: "same" };
+            // A term without a time of its own can still name lines.
+            return this.unlessSame(item, this.references(item));
         }
 
         const lines = this.linesOf(item, fromSec);
@@ -390,28 +412,46 @@ export class LineMoves {
             ...this.addresses(item.evidence),
             ...(typeof item.evidence.transcriptLine === "number" ? { transcriptLine: this.target[line] } : {}),
         };
-        const reach =
-            item.kind === "term" && item.reach?.lines
-                ? {
-                      ...item.reach,
-                      lines: item.reach.lines.map((one) => {
-                          const own = this.lineAt(one.atSec, one.line);
-                          const shift = own === undefined ? undefined : this.shift(own);
-                          return own === undefined || shift === undefined
-                              ? one
-                              : {
-                                    ...one,
-                                    atSec: one.atSec + shift,
-                                    ...(one.line === undefined ? {} : { line: this.target[own] }),
-                                };
-                      }),
-                  }
-                : undefined;
+        const reach = this.reachOf(item);
         const label =
-            item.kind === "speaker-range" && this.repeats.has(line)
+            (item.kind === "speaker-range" || item.kind === "label") && this.repeats.has(line)
                 ? { label: this.now.entries[this.target[line]!]!.speaker }
                 : {};
         return { ...next, ...label, ...(evidence ? { evidence } : {}), ...(reach ? { reach } : {}) };
+    }
+
+    /** The lines that an item without a time of its own names. */
+    private references<T extends MeetingItem>(item: T): T {
+        const line = item.evidence?.transcriptLine;
+        const evidence = item.evidence && {
+            ...item.evidence,
+            ...this.addresses(item.evidence),
+            ...(typeof line === "number" ? { transcriptLine: this.target[line] ?? line } : {}),
+        };
+        const reach = this.reachOf(item);
+        return { ...item, ...(evidence ? { evidence } : {}), ...(reach ? { reach } : {}) };
+    }
+
+    /** The lines that a term's spelling reaches, on their new places. */
+    private reachOf(item: MeetingItem) {
+        if (item.kind !== "term" || !item.reach?.lines) {
+            return undefined;
+        }
+
+        return {
+            ...item.reach,
+            lines: item.reach.lines.map((one) => {
+                const own = this.lineAt(one.atSec, one.line);
+                const shift = own === undefined ? undefined : this.shift(own);
+                return own === undefined || shift === undefined
+                    ? one
+                    : {
+                          ...one,
+                          atSec: one.atSec + shift,
+                          ...(one.line === undefined ? {} : { line: this.target[own] }),
+                      };
+            }),
+        };
     }
 
     /** The parts of an item's evidence that name other lines than its own: examples of a word, reasons of a name. */
@@ -465,15 +505,24 @@ export class LineMoves {
                 ? { transcriptLine: this.target[item.evidence.transcriptLine] ?? this.target[lines[0]!] }
                 : {}),
         };
+        const clip = item.clip && this.span(item.clip);
+
+        // A span that held its clip holds it on the new places too, also when the two moved apart.
+        if (clip && item.clip!.fromSec >= item.fromSec && item.clip!.toSec <= item.toSec) {
+            ends.push(clip.fromSec, clip.toSec);
+        }
+
         return {
             ...item,
             fromSec: Math.min(...ends),
             toSec: Math.max(...ends),
-            ...(item.clip ? { clip: this.span(item.clip) } : {}),
+            ...(clip ? { clip } : {}),
             ...(evidence ? { evidence } : {}),
         };
     }
 }
+
+const distance = ({ startSec }: TranscriptEntry, fromSec: number) => Math.abs((startSec ?? Infinity) - fromSec);
 
 type SpeakerRange = Extract<MeetingItem, { kind: "speaker-range" }>;
 

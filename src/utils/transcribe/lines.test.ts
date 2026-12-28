@@ -1,12 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import { applyCorrections } from "./apply";
 import { lineEvidence, spokenSpan, withSpokenParts } from "./evidence";
+import { placeLines } from "./line-places";
 import { heardIn, LINE_AT_TOLERANCE_SEC, TranscriptLines } from "./lines";
 import type { TranscriptEntry } from "./types";
 
 function line(speaker: string, startSec: number | undefined, text: string): TranscriptEntry {
     return { speaker, startSec, text };
 }
+
+describe("lines that stand early", () => {
+    test("a distance that is the recognizer's own delay once rounded moves no line", () => {
+        const said = (seed: number) => Array.from({ length: 10 }, (_, word) => `w${seed}x${word}`).join(" ");
+        const lines = Array.from({ length: 50 }, (_, at) => line("Alice Example", at * 100, said(at)));
+        // 20 lines at home, then lines just past the limit; the one a little further on tells the two apart.
+        const live = lines.map(({ startSec, text }, at) => {
+            const from = startSec! + (at < 20 ? 59.875 : at === 20 ? 64.9 : 60.125);
+            // Ten words at the reader's own pace for a line without an end.
+            return { startSec: from, endSec: from + 3.5, channel: "mic" as const, text };
+        });
+
+        expect(placeLines(lines, live).shifts).toEqual([]);
+    });
+});
 
 describe("heard words", () => {
     test("match whole words only: Ada is not found inside zadání", () => {

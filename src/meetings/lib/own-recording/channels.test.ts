@@ -27,8 +27,9 @@ import { ownRecordingSource } from "./source";
 import { TrackSound } from "./track-sound";
 import { writeTwoChannels } from "./two-channels";
 import { UnreadFiles, unreadSentence } from "./unread";
-import { clipsOf, planOwnWords, readOwnWords, transcribeOwnRecording } from "./words";
+import { clipsOf, lineNotes, planOwnWords, readOwnWords, transcribeOwnRecording } from "./words";
 import { type OpenSpeechWriter, openModelWriter } from "./write-down";
+import { LanguageEar } from "./write-down-worker";
 
 const ROOM_HZ = 330;
 const CALL_HZ = 520;
@@ -575,6 +576,24 @@ describe("the language of a recording", () => {
             { language: "en", segments: segments.slice(2) },
         ]);
     });
+
+    test("a side with only short stretches gets one of its own languages, not the usual one", async () => {
+        const segments = [{ startSec: 0, endSec: 3, channel: "mic" as const }];
+        const runs = await inLanguages({ segments, languages: ["sk", "en"], usual: "cs", hear: async () => sk });
+
+        expect(runs).toEqual([{ language: "sk", segments }]);
+    });
+
+    test("a model that does not load leaves the language unknown, and the run goes on", async () => {
+        const ear = new LanguageEar("local-hf", "whisper", () => ({
+            languages: async () => {
+                throw new Error("the cached model is broken");
+            },
+            dispose: () => undefined,
+        }));
+
+        expect(await ear.languages(new Float32Array(16))).toEqual({});
+    });
 });
 
 let stores = 0;
@@ -907,6 +926,21 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
         );
     });
 
+    test("a recording that is measured already needs no model for another writing", async () => {
+        const { opened, run } = await recorded({ mic: mic() });
+        await run(toneWriter().open);
+        const listener = Object.assign(new ToneListener(), {
+            available: () => false,
+            install: async () => {
+                throw new Error("Unable to connect");
+            },
+        });
+
+        expect(
+            await transcribeOwnRecording({ opened: opened(), listener, openWriter: toneWriter().open })
+        ).toMatchObject({ use: "lines" });
+    });
+
     test("a run that hears nothing says the true cause and what to do", async () => {
         const { id, folder, opened, run } = await recorded({ mic: mic() });
         const again = `meetings transcribe ${id}`;
@@ -966,6 +1000,8 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
         expect(asked).toHaveLength(3);
         expect(notes).toEqual([expect.stringContaining("sounds like English")]);
         expect(notes[0]).toContain(`meetings transcribe ${id} --language cs`);
+        // A later read of the lines says the same.
+        expect(lineNotes(store, store.read(id)!)).toEqual(notes);
         expect(SafeJSON.parse(readFileSync(join(folder, OWN_TRANSCRIPT_FILE), "utf8"))).toMatchObject({
             language: "en",
         });

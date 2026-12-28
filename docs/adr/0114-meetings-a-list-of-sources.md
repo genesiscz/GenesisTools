@@ -134,10 +134,11 @@ language: after a few lines of English it wrote invented Czech.
 
 - **A language that a setting names always wins**: `sources.recorder.words.language`, else `global.language` when the
   settings file holds it. Only the shipped default gives way to the sound. A saved shape did not change.
-- **The model that writes the words also hears the language**: up to six stretches of 5 seconds or more on each side,
-  spread over the recording. One stretch is no proof. Of 126 clips of eight real Czech and Slovak recordings, nine
-  sounded English, one of them clearly. So two stretches and one of
-  every five must show a language with 80 %. One is enough only when there are fewer than three.
+- **A local Whisper model hears the language**: the model that writes the words, or, with a provider on a server, the
+  local default model. A Mac without that model hears none, and the usual language is written. It hears up to six
+  stretches of 5 seconds or more on each side, spread over the recording. One stretch is no proof. Of 126 clips of
+  eight real Czech and Slovak recordings, nine sounded English, one of them clearly. So two stretches and one of every
+  five must show a language with 80 %. One is enough only when there are fewer than three.
 - **Each side has its own language, and a side can mix several.** Then it is cut where the language changes. Cuts
   between clips of 28 seconds were not enough: a clip with two languages lost what was said in one of them.
 - **Slovak is not Czech.** On a recording with a Slovak voice at the shared microphone, the lines of that voice agreed

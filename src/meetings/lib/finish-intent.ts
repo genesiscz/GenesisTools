@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -133,6 +133,11 @@ function requestHash(
 
 function receiptFile(store: MeetingStore, intent: string): string {
     return join(store.root, ".finish", `${sha256Json(intent)}.json`);
+}
+
+/** Whether this intent ran already, finished or not: a retry of it must find the meeting as that run left it. */
+export function hasReceipt(intent: string, context: FinishContext): boolean {
+    return existsSync(receiptFile(context.store, intent));
 }
 
 /**

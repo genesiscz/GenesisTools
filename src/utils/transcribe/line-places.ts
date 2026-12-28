@@ -243,6 +243,13 @@ function stretchesOf(channel: Channel, votes: readonly Vote[]): Stretch[] {
             return [];
         }
 
+        const shiftSec = Math.round(offsetSec - delaySec);
+
+        // Both can stand within `SAME_SEC` of the limit, and a move of nothing is no move.
+        if (shiftSec <= 0) {
+            return [];
+        }
+
         const at = votes.indexOf(first);
         return [
             {
@@ -251,7 +258,7 @@ function stretchesOf(channel: Channel, votes: readonly Vote[]): Stretch[] {
                 fromSec: first.startSec,
                 untilSec: votes[at + own.length]?.startSec ?? Number.POSITIVE_INFINITY,
                 offsetSec,
-                shiftSec: Math.round(offsetSec - delaySec),
+                shiftSec,
             },
         ];
     });
@@ -323,6 +330,51 @@ export function placeLines(
         return { channel, fromSec: sorted[0]!, toSec: sorted.at(-1)!, shiftSec, lines: sorted.length };
     });
     return { transcript: inTimeOrder(placed), shifts: shifts.sort((a, b) => a.fromSec - b.fromSec) };
+}
+
+/** What a line without an id of its source is known by. */
+export const unnamedLineKey = ({ speakerId, speaker, text }: TranscriptEntry) =>
+    `${speakerId}\u0000${speaker}\u0000${text}`;
+
+/**
+ * For the lines without an id: the place of each line of `before` in `after`. A line that kept its time is the one
+ * there; the rest of the same words go in order, when both have as many. A line that stays unknown is left out.
+ */
+export function pairedUnnamedLines(
+    before: readonly TranscriptEntry[],
+    after: readonly TranscriptEntry[]
+): Map<number, number> {
+    const grouped = (lines: readonly TranscriptEntry[]) =>
+        Map.groupBy(
+            lines.flatMap((entry, index) => (entry.id === undefined ? [{ entry, index }] : [])),
+            ({ entry }) => unnamedLineKey(entry)
+        );
+    const fresh = grouped(after);
+    const paired = new Map<number, number>();
+
+    for (const [key, own] of grouped(before)) {
+        const free = [...(fresh.get(key) ?? [])].sort((a, b) => (a.entry.startSec ?? 0) - (b.entry.startSec ?? 0));
+        const left = own.filter(({ entry, index }) => {
+            const at = free.findIndex((other) => other.entry.startSec === entry.startSec);
+
+            if (at < 0) {
+                return true;
+            }
+
+            paired.set(index, free.splice(at, 1)[0]!.index);
+            return false;
+        });
+
+        if (left.length === free.length) {
+            left.sort((a, b) => (a.entry.startSec ?? 0) - (b.entry.startSec ?? 0));
+
+            for (const [at, { index }] of left.entries()) {
+                paired.set(index, free[at]!.index);
+            }
+        }
+    }
+
+    return paired;
 }
 
 /** The segments that a new connection put off their clock, and by how much they moved. */

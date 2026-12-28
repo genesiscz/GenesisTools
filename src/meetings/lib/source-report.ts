@@ -276,16 +276,17 @@ const READERS: Record<ReportedFact, FactReader> = {
         const kept = sides.filter(({ sec }) => sec > 0);
         const coveredSec = Math.min(...sides.map(({ sec }) => sec));
 
-        if (kept.length === 0) {
-            return none("None on this Mac.");
-        }
-
         const holes = (["mic", "call"] as const).flatMap((seat) =>
             united(soundGaps?.[seat] ?? []).map(
                 ({ fromSec, toSec }) =>
                     `The file has no sound of ${SIDES[seat]} from ${formatClock(Math.max(0, fromSec))} to ${formatClock(Math.min(toSec, amounts.lengthSec))}.`
             )
         );
+        // A side that its file lacks over the whole meeting is said too, with its times.
+        if (kept.length === 0) {
+            return none(["None on this Mac.", ...holes].join(" "));
+        }
+
         const text =
             kept.length === 1
                 ? `Only ${kept[0]!.name}, for ${amounts.share(kept[0]!.sec)}.`

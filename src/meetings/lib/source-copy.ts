@@ -12,6 +12,7 @@ import type {
     TranscriptSource,
 } from "@genesiscz/utils/meetings/sources";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { unnamedLineKey } from "@genesiscz/utils/transcribe/line-places";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 
@@ -329,10 +330,20 @@ export function heldLines(saved: SourceMeeting | undefined, fresh: SourceMeeting
     return { value: { ...meeting, transcript: saved.transcript, speakers: saved.speakers, ...shifts }, write: false };
 }
 
-/** Whether the same line, by the source's own id, starts at another time. */
+/**
+ * Whether the same line starts at another time: by the source's own id, else by the speaker and the words, when no
+ * line of those words starts where the saved one does.
+ */
 export function hasLinesElsewhere(saved: readonly TranscriptEntry[], fresh: readonly TranscriptEntry[]): boolean {
-    const starts = new Map(fresh.flatMap(({ id, startSec }) => (id === undefined ? [] : [[id, startSec]])));
-    return saved.some(({ id, startSec }) => id !== undefined && starts.has(id) && starts.get(id) !== startSec);
+    const starts = new Map<string, Set<number | undefined>>();
+    const keyOf = (entry: TranscriptEntry) => (entry.id === undefined ? unnamedLineKey(entry) : `id:${entry.id}`);
+
+    for (const entry of fresh) {
+        const key = keyOf(entry);
+        starts.set(key, (starts.get(key) ?? new Set()).add(entry.startSec));
+    }
+
+    return saved.some((entry) => starts.get(keyOf(entry))?.has(entry.startSec) === false);
 }
 
 function keep<P extends "evidence" | "clock">(

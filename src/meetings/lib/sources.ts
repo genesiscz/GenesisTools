@@ -511,9 +511,11 @@ export async function localMeetingTranscript(record: MeetingRecord, store?: Meet
     try {
         const meetings = store ?? new MeetingStore();
         const local = await MEETING_SOURCES[ref.sourceId].localTranscript(ref.sourceMeetingId, meetings);
-        const saved = local.lineShifts && readSourceCopy(meetings.folder(record.id), "meeting", ref)?.value;
-        // The items of this record still name its lines by their old times (`heldLines`).
-        const held = saved && !saved.lineShifts && hasLinesElsewhere(saved.transcript, local.transcript);
+        const saved = readSourceCopy(meetings.folder(record.id), "meeting", ref)?.value;
+        // The items of this record name its lines by the times of its copy, also when the source has since lost the
+        // live lines that showed where they stand (`heldLines`).
+        const held =
+            saved && (local.lineShifts || saved.lineShifts) && hasLinesElsewhere(saved.transcript, local.transcript);
         return composedTranscript(held ? saved.transcript : local.transcript);
     } catch (error) {
         const saved = store ? readSourceCopy(store.folder(record.id), "meeting", ref) : undefined;

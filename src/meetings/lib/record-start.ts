@@ -2,14 +2,19 @@ import { spawnToolDetached } from "@genesiscz/utils/cli";
 import { logger } from "@genesiscz/utils/logger";
 import { calendarAround } from "@genesiscz/utils/meetings/calendar";
 import { DISPLAY_POLICIES, type DisplayPolicy, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
-import { type MeetingRecord, MeetingStore, missingMeetingText } from "@genesiscz/utils/meetings/record";
+import {
+    type MeetingRecord,
+    MeetingStore,
+    missingMeetingText,
+    type RecordingBlock,
+} from "@genesiscz/utils/meetings/record";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import { AUDIO_SOURCES, type AudioSource } from "@genesiscz/utils/screen-recorder/control";
 import { localTime } from "@genesiscz/utils/transcribe/render";
 import { ensureScreenRecording } from "./grants";
 import { linkSource } from "./link";
 import { resolveProject } from "./project";
-import { readRecorderState, recorderAcknowledged } from "./recorder-shared";
+import { type RecorderState, readRecorderState, recorderAcknowledged } from "./recorder-shared";
 import { errorText, TOOL } from "./shared";
 import { sourceRefOf } from "./sources";
 import { deliverStartFailures } from "./start-failures";
@@ -70,8 +75,10 @@ export async function recorderReports(options: {
     pid: number;
     reported: () => boolean;
     timeoutMs: number;
+    /** How long a stopped recorder gets to end. */
+    stopWaitMs?: number;
 }): Promise<void> {
-    const { pid, reported, timeoutMs } = options;
+    const { pid, reported, timeoutMs, stopWaitMs = STOP_LATE_MS } = options;
     const alive = () => isProcessAlive(pid);
 
     if (await waitForRecorder(reported, timeoutMs, alive)) {
@@ -89,9 +96,14 @@ export async function recorderReports(options: {
         log.debug({ err, pid }, "the late recorder had already ended");
     }
 
-    const ended = await waitForRecorder(() => !alive(), STOP_LATE_MS);
-    log.warn({ pid, ended }, "stopped a recorder that did not report");
-    throw new Error(`The recorder did not report within ${timeoutMs / 1000} s, so it was stopped.`);
+    const ended = await waitForRecorder(() => !alive(), stopWaitMs);
+    log.warn({ pid, ended }, "asked a recorder that did not report to stop");
+    const late = `The recorder did not report within ${timeoutMs / 1000} s`;
+    throw new Error(
+        ended
+            ? `${late}, so it was stopped.`
+            : `${late} and did not end when asked: process ${pid} can still record. Stop it with: kill -KILL -- -${pid}`
+    );
 }
 
 /** The meeting to record: named, built from a source, or new (with the calendar event around now). */
@@ -149,6 +161,19 @@ async function meetingToRecord(
     );
 }
 
+/** Whether this start goes on with a recording that a person started and whose recorder died. */
+export function resumesPersonRecording(
+    state: Pick<RecorderState, "meetingId" | "startedBy">,
+    record: { id: string; recording?: Partial<Pick<RecordingBlock, "status" | "stopReason">> }
+): boolean {
+    return (
+        state.meetingId === record.id &&
+        state.startedBy === "person" &&
+        record.recording?.status === "recording" &&
+        record.recording.stopReason === undefined
+    );
+}
+
 export interface StartOptions {
     meeting?: string;
     source?: string;
@@ -185,6 +210,8 @@ export async function startMeetingRecording(opts: StartOptions, store = new Meet
     const canKeepSound = capture.soundWithoutScreen && fallbackSources.length > 0;
     const record = await meetingToRecord(store, opts);
     const source = sourceRefOf(record);
+    // A resume by the watcher keeps who started the recording: a person's stays theirs, with its pause reminder.
+    const resumesPersons = current.state !== undefined && resumesPersonRecording(current.state, record);
     const key = source ? `${source.sourceId}:${source.sourceMeetingId}` : record.id;
     const report = async (problem: string, partial: boolean) => {
         if (!opts.fromWatcher) {
@@ -213,7 +240,7 @@ export async function startMeetingRecording(opts: StartOptions, store = new Meet
             ...(withoutScreen ? ["--without-screen", grant.message ?? "Screen Recording is unavailable"] : []),
             ...(display !== undefined ? ["--display", String(display)] : []),
             ...(audio.length > 0 ? ["--audio", audio.join(",")] : []),
-            ...(opts.fromWatcher ? ["--from-watcher"] : []),
+            ...(opts.fromWatcher && !resumesPersons ? ["--from-watcher"] : []),
         ]);
         log.info({ meeting: record.id, pid, identity }, "recorder started");
         await recorderReports({
