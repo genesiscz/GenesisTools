@@ -505,15 +505,19 @@ the files before the command runs (`src/agents/lib/hooks/revert-copies.ts`). Fil
 nothing. Changed, conflicted or, for a revert from a commit, untracked files: it copies them to
 `~/.genesis-tools/agents/revert-copies/<time>-<id>/`, lets the command run and names the copy in a note that no quiet
 window or cap hides. When only the shell knows the path (`$f` in a loop), it copies every changed file of that
-worktree. The block stays when the folder is not certain, `git status` fails, the copy fails, or there are more than 200
-files or 100 MB. A copy stays 14 days; the next save removes the older ones. The check reads the files as they are
+worktree. For a folder or an unknown path it also copies an ignored file that the source commit holds. The block stays
+when the folder is not certain, `git status` fails, the copy fails, there are more than 200 files or 100 MB, or only the
+shell knows the source commit and an ignored file is in reach. A copy stays 14 days; the next save moves the older ones to
+the `tools rm` trash. The check reads the files as they are
 before the command: what the same command writes and then reverts is not saved. `hooks rules test` looks and copies
 nothing.
 
 **Word splitting.** `zsh-word-split` blocks `for f in $files` because zsh does not split it. A `setopt shwordsplit` in
 `~/.zshenv` makes an agent's zsh split as bash does, and the rule then says nothing for that harness. Put it in an `if`
-that tests a variable only the agent's shell has (`CLAUDECODE` or `CLAUDE_CODE` for Claude Code, `CODEX_SHELL` or
+that tests a variable only the agent's shell has (`CLAUDECODE` for Claude Code, `CODEX_SHELL` or
 `CODEX_CI` for Codex; none is known for Grok, so the rule stays on there). An unquoted path with a space then splits too.
+The `if` may hold only `-n` and `-z` tests of those variables: with any other test the rule stays on. It also stays on
+when a later line of the file, or the command itself, turns the option off.
 
 ```bash
 if [[ -n "${CLAUDECODE}" || -n "${CODEX_SHELL}" ]]; then

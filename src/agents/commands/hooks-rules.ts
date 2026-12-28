@@ -176,7 +176,10 @@ export function registerRuleCommands(hooks: Command): void {
         .description("Show which rules a command trips, and the resolved outcome")
         .argument("<command>", "The shell command to check")
         .option("--harness [name]", "claude, codex or grok (default: claude)")
-        .option("--model <id>", "Model id for glob overrides")
+        .option(
+            "--model <id>",
+            "Model id for glob overrides; without it the per-model ones, shipped allows too, are skipped"
+        )
         .option("--cwd <dir>", "The folder the command would run in (for rules that read the project)")
         .action(async (command: string, options: { harness?: string | boolean; model?: string; cwd?: string }) => {
             const given = options.harness;
@@ -205,8 +208,12 @@ export function registerRuleCommands(hooks: Command): void {
                 return;
             }
 
+            if (!options.model && Object.keys(config.guard.models).length > 0) {
+                ui.raw(pc.dim("model overrides skipped; pass --model <id> to see what a live call of that model gets"));
+            }
+
             for (const found of violations) {
-                const inspected = inspectViolation(found, harness);
+                const inspected = inspectViolation(found, { harness, command });
 
                 if (!inspected) {
                     ui.raw(

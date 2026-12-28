@@ -9,6 +9,7 @@ import {
     NUMERIC_GLOB,
     originalSlice,
     RESERVED_PREFIX,
+    readWords,
     runningShell,
     type ShellScan,
     type Span,
@@ -667,6 +668,23 @@ function surelyAbsent(path: string): boolean {
     }
 }
 
+// The folder `git -C <moved>` enters from `shell`. Git changes folder through the filesystem, so `..` after a
+// symlink leaves the link's target, not the folder that holds the link. Null when that folder cannot be read.
+function gitFolder(shell: string, moved: string): string | null {
+    let folder = isAbsolute(moved) ? "/" : shell;
+
+    try {
+        for (const part of moved.split("/")) {
+            // Bun's realpath takes `..` off by text, so each one is taken off the real folder here.
+            folder = part === ".." ? dirname(realpathSync(folder)) : join(folder, part);
+        }
+    } catch {
+        return null;
+    }
+
+    return folder;
+}
+
 // A revert from a named source whose every path is a literal file absent where it is written only creates files.
 // A statement before it may have made the file first: one that names the file or a folder on its path, a stash, a
 // move or a patch. A `(` right after the last path is a zsh glob the scanner cut off.
@@ -691,7 +709,7 @@ function onlyCreates(scan: ShellScan, revert: Revert): boolean {
     const place = gitPlace(scan, inv);
     const moved = place === "" ? "" : literalPath(/^-C (\S+)$/.exec(place)?.[1] ?? "");
     const shell = moved === null ? null : knownFolder(scan, inv);
-    const folder = shell === null || moved === null ? null : resolve(shell, moved);
+    const folder = shell === null || moved === null ? null : gitFolder(shell, moved);
     // A dangling symlink is a file the checkout replaces.
     return (
         folder !== null &&
@@ -1219,7 +1237,21 @@ function knownPath(word: string, known: Map<string, string>): string | null {
         return null;
     }
 
-    return literalPath(withKnownValues(word.replace(/^~(?=\/|$)/, homedir()).replace(/["']/g, ""), known));
+    // Only the quotes the shell removes come off: the apostrophe of `"it's.ts"` is part of the name.
+    const value = withKnownValues(word.replace(/^~(?=\/|$)/, homedir()), known);
+    const [decoded, ...more] = readWords(value, 0, value.length).words;
+
+    if (decoded === undefined || more.length > 0 || literalPath(decoded.replace(/["']/g, "_")) === null) {
+        return null;
+    }
+
+    return decoded.replace(/^\.\/(?=.)/, "");
+}
+
+// The source of a revert as git takes it, or "" when only the shell knows it or it would read as an option.
+function knownRef(word: string, known: Map<string, string>): string {
+    const value = withKnownValues(word, known).replace(/^(["'])(.*)\1$/, "$2");
+    return /^-|\.\.\.|[$`()'"\\\s*?]/.test(value) ? "" : value;
 }
 
 // What the revert can overwrite, for a caller that can look at the files. Null when its folder is not certain, and
@@ -1238,7 +1270,7 @@ function overwriteOf(scan: ShellScan, revert: Revert): WorktreeOverwrite | null 
     }
 
     const shell = isAbsolute(moved) ? moved : knownFolder(scan, inv);
-    const folder = shell === null ? null : resolve(shell, moved);
+    const folder = shell === null ? null : gitFolder(shell, moved);
 
     if (folder === null || !existsSync(`${folder}/.`)) {
         return null;
@@ -1251,6 +1283,7 @@ function overwriteOf(scan: ShellScan, revert: Revert): WorktreeOverwrite | null 
         folder,
         paths: literal.length > 0 && literal.length === paths.length ? literal : null,
         fromRef: revert.ref !== undefined && revert.ref !== "",
+        ...(revert.ref ? { ref: knownRef(revert.ref, known) } : {}),
         resetsIndex: revert.resetsIndex,
     };
 }

@@ -89,6 +89,7 @@ import {
     withModsWatch,
 } from "./mods";
 import { nativeDiffState } from "./native-diff";
+import { resolveOutcome } from "./outcome";
 import { callDir, hookDataRoot, safeSegment, sessionDir, unpushedRoot } from "./paths";
 import {
     detectHarness,
@@ -741,6 +742,30 @@ describe("applySetting", () => {
 
         expect(next.guard.harnesses.grok?.["find-from-root"]).toBe("warn");
         expect(next.guard.harnesses.grok?.["zsh-glob-qualifier"]).toBe("allow");
+    });
+
+    it("lets a user's shipped pattern win over a later shipped one, set now or loaded from the file", () => {
+        const next = applySetting(DEFAULT_HOOKS_CONFIG, "models.claude-*.stderr-discarded-then-counted", "warn");
+        const outcome = (config: typeof next) =>
+            resolveOutcome({
+                ruleId: "stderr-discarded-then-counted",
+                ruleSeverity: "block",
+                kind: "misread",
+                harness: "claude",
+                model: "claude-opus-5-6",
+                command: "ls",
+                config: config.guard,
+            }).outcome;
+
+        expect(outcome(next)).toBe("warn");
+        expect(next.guard.models["claude-*"]?.["exit-code-after-pipeline"]).toBe("allow");
+        const path = join(mkdtempSync(join(tmpdir(), "gt-cfg-models-")), "hooks.json");
+        writeFileSync(
+            path,
+            SafeJSON.stringify({ guard: { models: { "claude-*": { "stderr-discarded-then-counted": "warn" } } } })
+        );
+        expect(outcome(loadHooksConfig(path))).toBe("warn");
+        expect(outcome(DEFAULT_HOOKS_CONFIG)).toBe("allow");
     });
 
     it("sets an outcome for a model pattern, dots included, and keeps the shipped ones", () => {
@@ -3241,7 +3266,7 @@ describe("HARNESS_HOOK_FACTS", () => {
             currentModel: claudeCurrentModel,
             subagentTranscript: expect.any(Function),
             honoursBareGlobQualifier: false,
-            shellMarkers: ["CLAUDECODE", "CLAUDE_CODE"],
+            shellMarkers: ["CLAUDECODE"],
             rendersAnsiDiffs: true,
             turnIsPromptId: true,
             runsClaudeSettingsHooks: true,

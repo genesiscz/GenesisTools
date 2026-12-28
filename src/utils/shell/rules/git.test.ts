@@ -1105,16 +1105,16 @@ describe("git-checkout-overwrites-file: where the reverts write, for a caller th
     const places = (command: string, cwd = root) =>
         detectShellViolations(command, gitRules, { cwd }).find((v) => v.ruleId === CHECKOUT)?.overwrites;
     const index = { fromRef: false, resetsIndex: false };
-    const commit = { fromRef: true, resetsIndex: true };
+    const commit = { fromRef: true, ref: "HEAD", resetsIndex: true };
 
     it("names the folder and the paths of a checkout, a restore and a show", () => {
         expect(places("git checkout -- a.ts sub", wt)).toEqual([{ folder: wt, paths: ["a.ts", "sub"], ...index }]);
         expect(places("git restore a.ts", wt)).toEqual([{ folder: wt, paths: ["a.ts"], ...index }]);
         expect(places("git restore --source=HEAD~1 a.ts", wt)).toEqual([
-            { folder: wt, paths: ["a.ts"], fromRef: true, resetsIndex: false },
+            { folder: wt, paths: ["a.ts"], fromRef: true, ref: "HEAD~1", resetsIndex: false },
         ]);
         expect(places("git -C /elsewhere show HEAD:a.ts > a.ts", wt)).toEqual([
-            { folder: wt, paths: ["a.ts"], fromRef: true, resetsIndex: false },
+            { folder: wt, paths: ["a.ts"], fromRef: true, ref: "HEAD", resetsIndex: false },
         ]);
     });
 
@@ -1144,7 +1144,7 @@ describe("git-checkout-overwrites-file: where the reverts write, for a caller th
         }
 
         expect(places('git show HEAD:"$f" > "$f"', wt)).toEqual([
-            { folder: wt, paths: null, fromRef: true, resetsIndex: false },
+            { folder: wt, paths: null, fromRef: true, ref: "HEAD", resetsIndex: false },
         ]);
     });
 

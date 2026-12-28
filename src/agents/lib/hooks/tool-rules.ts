@@ -108,12 +108,58 @@ export const rmUserVerbs: ShellRule = {
 };
 
 /** `rm() { … }` or `function rm`: a bare `rm` after it is that function, not the program. */
-const RM_FUNCTION = /(?:^|[\s;&|({])(?:function\s+rm\b|rm\s*\(\s*\))/;
+const RM_FUNCTION = /(?<=^|[\s;&|({])(?:function\s+rm\b|rm\s*\(\s*\))/g;
+/** What removes that function again. */
+const RM_UNSET = /(?<=^|[\s;&|({])(?:unset|unfunction|unhash\s+-f|disable\s+-f)(?:\s+[\w-]+)*?\s+rm(?![\w./-])/g;
+/** Words after which a statement may not run at all. */
+const MAY_NOT_RUN = /(?:&&|\|\||\b(?:then|else|do))$/;
+
+/** The subshells and function bodies open at `at`, outermost first. What is defined in one is gone after it. */
+function scopesAt(text: string, at: number): number[] {
+    const open: Array<number | null> = [];
+
+    for (let i = 0; i < at; i++) {
+        if (text[i] === "(") {
+            open.push(i);
+        } else if (text[i] === "{") {
+            // A group `{ …; }` runs in this shell; a function body does not until it is called.
+            open.push(/(?:\)|\bfunction\s+[\w-]+)\s*$/.test(text.slice(Math.max(0, i - 80), i)) ? i : null);
+        } else if (text[i] === ")" || text[i] === "}") {
+            open.pop();
+        }
+    }
+
+    return open.filter((scope) => scope !== null);
+}
+
+/** Whether the `rm` at `start` is a shell function: its own definition, or one still in place there. */
+function isRmFunction(text: string, start: number): boolean {
+    const scopes = scopesAt(text, start);
+    const reaches = (at: number) => scopesAt(text, at).every((scope, k) => scopes[k] === scope);
+    const unsets = [...text.matchAll(RM_UNSET)].map((match) => match.index);
+
+    return [...text.matchAll(RM_FUNCTION)].some((definition) => {
+        const at = definition.index;
+
+        if (at <= start && start < at + definition[0].length) {
+            return true;
+        }
+
+        return (
+            at < start &&
+            !MAY_NOT_RUN.test(text.slice(0, at).trimEnd()) &&
+            reaches(at) &&
+            !unsets.some((unset) => unset > at && unset < start && reaches(unset))
+        );
+    });
+}
 
 /** Every path is `/dev/null` or under it, where nothing can be: the call deletes nothing. */
 function onlyDevNull(words: readonly string[]): boolean {
     const end = words.indexOf("--");
-    const paths = (end === -1 ? words.filter((word) => !word.startsWith("-")) : words.slice(end + 1)).filter(
+    const options = end === -1 ? words : words.slice(0, end);
+    const operands = [...options.filter((word) => !word.startsWith("-")), ...(end === -1 ? [] : words.slice(end + 1))];
+    const paths = operands.filter(
         (word, k, all) => !REDIRECT.test(word) && !/^(?:\d|&)?>>?\|?$/.test(all[k - 1] ?? "")
     );
     return paths.length > 0 && paths.every((path) => /^\/dev\/null(?:\/|$)/.test(path));
@@ -162,10 +208,8 @@ export const rmUseToolsRm: ShellRule = {
                     const start = tokens[rmAt].start;
                     const token = tokens[rmAt].text;
                     const bare = tokens.slice(0, rmAt).every((before) => RESERVED_PREFIX.has(before.text));
-                    const isFunction = RM_FUNCTION.test(scan.cleaned.slice(0, start + token.length + 8));
-
                     // The definition itself (`rm()`), or a call of the function: a wrapper or a path runs the program.
-                    if (/^rm\(/.test(token) || (isFunction && bare && token === "rm")) {
+                    if (/^rm\(/.test(token) || (bare && token === "rm" && isRmFunction(scan.cleaned, start))) {
                         continue;
                     }
 

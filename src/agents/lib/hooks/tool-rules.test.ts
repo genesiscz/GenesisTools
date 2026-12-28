@@ -179,12 +179,23 @@ describe("rm-use-tools-rm: shapes that delete nothing", () => {
         "function rm { :; }; rm old.txt",
         "rm -rf /dev/null/x 2>/dev/null; mkdir -p out",
         "for f in a b; do rm -f /dev/null; done",
+        "rm () { :; }; rm old.txt",
+        "rm() { :; }; (unset -f rm); rm old.txt",
+        "rm() { :; }; { rm old.txt; }",
+        "rm -rf -- /dev/null/x",
     ])("leaves %j alone", (command) => {
         expect(ids(command)).not.toContain("rm-use-tools-rm");
     });
 
     it.each([
         "rm old.txt; rm() { :; }",
+        "rm x; rm() { :; }",
+        "rm() { :; }; unset -f rm; rm -rf project",
+        "rm() { :; }; unfunction rm; rm -rf project",
+        "(rm() { :; }); rm -rf project",
+        "setup() { rm() { :; }; }; rm -rf project",
+        "false && rm() { :; }; rm -rf project",
+        "rm -rf old.txt -- /dev/null/x",
         "rm() { :; }; /bin/rm old.txt",
         "rm() { :; }; command rm old.txt",
         'rm() { command rm "$@"; }; rm old.txt',

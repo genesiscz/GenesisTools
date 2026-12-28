@@ -235,7 +235,7 @@ export function guardCommand(command: string, config: HooksConfig, options: Eval
     const verdict = evaluateCommand(command, config, {
         ...options,
         inspect: (violation) => {
-            const inspected = inspectViolation(violation, harness);
+            const inspected = inspectViolation(violation, { harness, command });
 
             if (!inspected?.plan) {
                 return inspected;
@@ -263,8 +263,14 @@ export function guardCommand(command: string, config: HooksConfig, options: Eval
         ...options,
         inspect: (violation) =>
             violation.overwrites
-                ? { violation: { ...violation, detail: `the hook could not copy the changed files aside: ${failure}` } }
-                : inspectViolation(violation, harness),
+                ? {
+                      violation: {
+                          ...violation,
+                          detail: `the hook could not copy the changed files aside: ${failure}`,
+                      },
+                      mustShow: true,
+                  }
+                : inspectViolation(violation, { harness, command }),
     });
 }
 
