@@ -80,6 +80,14 @@ export function harnessName(word: string | null): string | null {
     return named?.label ?? null;
 }
 
+/** A session without a title of its own carries its whole first prompt as one; a name is one line. */
+const TITLE_CHARS = 120;
+
+function shortTitle(title: string | null): string | null {
+    const line = title?.trim().split("\n", 1)[0].trim() ?? "";
+    return line.length > TITLE_CHARS ? `${line.slice(0, TITLE_CHARS - 1).trimEnd()}…` : line.length > 0 ? line : null;
+}
+
 function sessionFace(input: {
     harness: string | null;
     id: string;
@@ -104,7 +112,7 @@ function sessionFace(input: {
         harnessLabel,
         shortId,
         sessionId,
-        title: input.title ?? row?.title ?? null,
+        title: shortTitle(input.title) ?? shortTitle(row?.title ?? null),
         model: input.model ?? row?.model ?? null,
         project: row?.project ?? null,
         live: row?.live ?? null,

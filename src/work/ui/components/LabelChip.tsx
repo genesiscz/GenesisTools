@@ -128,7 +128,8 @@ export function LabelChipView({
     return (
         <span className={cn(CHIP, style.fill === "plain" && "px-0", className)} style={box}>
             <LabelMark style={style} value={value} color={mark} glyphClass="size-3" />
-            <span className="min-w-0 truncate">{words}</span>
+            {/* A line of its own height: the cut of a long label also cut the tails of g, p and y. */}
+            <span className="min-w-0 truncate leading-4">{words}</span>
         </span>
     );
 }

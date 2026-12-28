@@ -36,7 +36,8 @@
 button.trigger { grid-template-columns: minmax(0, 1fr) auto 16px; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { button.trigger:hover { background: var(--arc-surface-muted); } }
 button.trigger:active { background: var(--arc-surface-muted); }
-.text { display: grid; min-width: 0; gap: 2px; }
+/* The column may be narrower than its words (GenesisTools): a name as long as a prompt made the page 25,000 px wide. */
+.text { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 2px; }
 .title { color: var(--arc-text-secondary); font-size: var(--arc-text-sm); line-height: 20px; }
 .actor { color: var(--arc-foreground); font-weight: 500; }
 .meta { color: var(--arc-text-muted); font-size: var(--arc-text-xs); line-height: var(--arc-leading-body); }
