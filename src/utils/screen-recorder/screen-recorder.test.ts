@@ -3697,6 +3697,112 @@ describe("frame recordings with continuous sound", () => {
         expect(answer.notes).toEqual([expect.stringContaining("an immediate restart was requested")]);
     }, 10_000);
 
+    /** A recording whose continuous sound failed at its start and is tried again after `delaysMs`. */
+    function returningRecording(options: { fixture: string; delaysMs: number[]; preferTap?: boolean }) {
+        const root = mkdtempSync(join(tmpdir(), "frames-sound-returns-"));
+        class ReturningRecorder extends SessionRecorder {
+            override startAudioSession(request: Parameters<NativeFrameRecorder["startAudioSession"]>[0]) {
+                return super.startAudioSession({ ...request, preferTap: options.preferTap });
+            }
+        }
+        class RetryRecording extends ModeRecording {
+            constructor(recorder: NativeFrameRecorder) {
+                super({
+                    recorder,
+                    folder: join(root, "rec"),
+                    liveDir: join(root, "live"),
+                    audio: { mic: true, system: true },
+                    audioMode: "session",
+                    pieceSec: 0.5,
+                });
+                this.config.soundRetry = { delaysMs: options.delaysMs, proofMs: 1500, quietMs: 200, healthyMs: 300 };
+            }
+        }
+        const recorder = new ReturningRecorder(options.fixture);
+        const recording = new RetryRecording(recorder);
+        const paths: string[] = [];
+        const handovers: string[] = [];
+        recording.hooks.onSoundPath = (sound) => paths.push(sound.path);
+        recording.hooks.onAudioChange = (change) => {
+            if (change.kind === "handover") {
+                handovers.push(change.source);
+            }
+        };
+        const until = async (done: () => boolean, what: string) => {
+            const deadline = Date.now() + 8000;
+            while (!done()) {
+                if (Date.now() > deadline) {
+                    throw new Error(what);
+                }
+                await Bun.sleep(20);
+            }
+        };
+        return { recorder, recording, paths, handovers, until };
+    }
+
+    test("a quiet tap does not take over while no piece measures the system sound", async () => {
+        const { recorder, recording, handovers, until } = returningRecording({
+            fixture: "--fixture-sound-returns-quiet",
+            delaysMs: [50],
+            preferTap: true,
+        });
+        await recording.start();
+        try {
+            await until(() => recorder.sessionStarts >= 3, "the refused try was not repeated");
+            expect(handovers).toEqual([]);
+            expect(recording.soundPath.path).toBe("pieces");
+        } finally {
+            await recording.stop();
+        }
+    }, 20_000);
+
+    test("a trial that cannot keep its files takes nothing over, and a later try does", async () => {
+        const { recorder, recording, paths, handovers, until } = returningRecording({
+            fixture: "--fixture-sound-returns",
+            delaysMs: [50],
+        });
+        let pathsAtRefusal: string[] | undefined;
+        const startSession = recorder.startAudioSession.bind(recorder);
+        spyOn(recorder, "startAudioSession").mockImplementation(async (options) => {
+            const session = await startSession(options);
+            if (session && recorder.sessionStarts === 2) {
+                spyOn(session, "accept").mockImplementation(() => {
+                    pathsAtRefusal = [...paths];
+                    throw new Error("the ledger refused a row");
+                });
+            }
+            return session;
+        });
+        await recording.start();
+        try {
+            await until(() => handovers.length === 2, "no later try took over");
+            expect(recorder.sessionStarts).toBe(3);
+            expect(pathsAtRefusal).not.toContain("session");
+            expect(paths.filter((path) => path === "session")).toHaveLength(1);
+        } finally {
+            await recording.stop();
+        }
+    }, 20_000);
+
+    test("a session that recorded well ends the long waits, also when its restart at once dies", async () => {
+        const { recorder, recording, paths, handovers, until } = returningRecording({
+            fixture: "--fixture-sound-returns",
+            delaysMs: [50, 600_000],
+        });
+        await recording.start();
+        try {
+            await until(() => handovers.length === 2, "the sound did not come back");
+            await Bun.sleep(400);
+            recorder.starts[1]!.onFailure!(new Error("writer failed"));
+            // The restart announces the path when it begins, and again once the replacement is in use.
+            await until(() => paths.filter((path) => path === "session").length === 3, "no restart");
+            recorder.starts[2]!.onFailure!(new Error("writer failed again"));
+            await until(() => recorder.starts.length === 4, "the next try waited longer than the first delay");
+        } finally {
+            await recording.stop();
+        }
+    }, 20_000);
+
     test("a tool without audio-record leaves sound on every piece and notes the fallback once", async () => {
         const root = mkdtempSync(join(tmpdir(), "frames-piece-sound-"));
         const recorder = new SessionRecorder("--fixture-no-audio-session");

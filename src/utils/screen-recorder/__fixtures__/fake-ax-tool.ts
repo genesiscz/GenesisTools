@@ -157,7 +157,8 @@ if (args[0] === "audio-record" && soundReturns) {
 
             sequence += 1;
             const file = `audio-${String(sequence).padStart(6, "0")}-${source}.m4a`;
-            const startedAt = Date.now();
+            // The system sound's first sample is older than the microphone's, so a mix-up of the two shows.
+            const startedAt = Date.now() - (source === "system" ? 30 : 0);
             open.set(source, { file, startedAt });
             writeFileSync(join(outDir, file), "invented sound");
             print({ event: "segment-started", file, source, zeroAt: new Date(startedAt).toISOString() });
@@ -183,7 +184,7 @@ if (args[0] === "audio-record" && soundReturns) {
         if (fails) {
             print({ event: "error", message: "the sound stream ended" }, "stderr");
         } else {
-            // The microphone opens a moment after the system sound, so the two files start at different times.
+            // The files open a moment after the start, as a real first sample does.
             setTimeout(openFiles, 50);
         }
     }
@@ -535,11 +536,11 @@ if (fixtureMode === "--fixture-screen-changes") {
     if (fixtureMode === "--fixture-audio-session-restart-fails") {
         writeFileSync(frameReady, "");
     }
-    if (soundReturns === "--fixture-sound-returns-deaf") {
-        // The pieces' own meter, every 100 ms as ax-tool sends it.
+    if (/-(quiet|deaf)$/.test(soundReturns ?? "")) {
+        // The pieces' own meter, every 100 ms as ax-tool sends it: a silent call, or one the deaf tap misses.
+        const system = soundReturns?.endsWith("-deaf") ? 0.2 : 0;
         setInterval(
-            () =>
-                print({ event: "levels", atMs: Date.now(), mic: 0, system: 0.2, input: null, output: null }, "stderr"),
+            () => print({ event: "levels", atMs: Date.now(), mic: 0, system, input: null, output: null }, "stderr"),
             100
         );
     }

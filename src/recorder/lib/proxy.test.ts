@@ -181,6 +181,35 @@ describe("a frames recording plays each source's sound once, though every displa
         expect(argv).toContain(files[2]);
     });
 
+    it("the sound recorded after a handover plays, and the cut piece stops where it was cut", async () => {
+        const { folder, files } = duplicateSoundFolder([{ display: 1, atMs: 1000, durationMs: 3000 }]);
+        const after = join(folder, "audio", "a-audio-000001-system.m4a");
+        writeFileSync(after, "fixture");
+        const at = "2026-11-05T10:00:04.000Z";
+        writeFileSync(
+            join(folder, "audio.jsonl"),
+            `${SafeJSON.stringify({ file: "audio/a-audio-000001-system.m4a", source: "system", at, zeroAt: at, durationMs: 5000 })}\n`
+        );
+        const commands: string[][] = [];
+        const encode = spyOn(video, "runVideoCommand").mockImplementation(async (options) => {
+            commands.push(options.command);
+            writeFileSync(options.command[options.command.length - 1], "fixture output");
+            return "";
+        });
+
+        try {
+            expect((await makeProxy(folder, { display: 1 })).audioPieces).toBe(2);
+        } finally {
+            encode.mockRestore();
+        }
+
+        const argv = commands[0] ?? [];
+        expect(argv.filter((arg) => arg === files[0] || arg === after)).toEqual([files[0], after]);
+        const graph = argv[argv.indexOf("-filter_complex") + 1] ?? "";
+        expect(graph).toContain("[1:a]atrim=start=0.000:end=3.000,");
+        expect(graph).toContain("[2:a]adelay=4000:all=1[a1]");
+    });
+
     it("the proxy plays the run-on of a duplicate from the kept piece's end", async () => {
         const { folder, files } = duplicateSoundFolder([
             { display: 1, atMs: 1000, durationMs: 3000 },

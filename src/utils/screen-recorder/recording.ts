@@ -499,6 +499,8 @@ export class FrameRecording<S = unknown> extends RecorderControl {
     private soundChanging = 0;
     /** When a piece last recorded system sound that is not silence. */
     private pieceHeardSystemAt = -Infinity;
+    /** When a piece's meter last measured the system sound, silent or not. Without it, silence proves nothing. */
+    private pieceMeteredSystemAt = -Infinity;
     private readonly soundNotes: string[] = [];
     private currentSoundPath: RecordingSoundPath = { path: "pieces" };
     private readonly marked: RecordingMarker[] = [];
@@ -568,6 +570,10 @@ export class FrameRecording<S = unknown> extends RecorderControl {
                 onLevels:
                     config.hooks.onAudioLevels &&
                     ((block) => {
+                        if (block.system !== null) {
+                            this.pieceMeteredSystemAt = performance.now();
+                        }
+
                         if (block.system) {
                             this.pieceHeardSystemAt = performance.now();
                         }
@@ -1387,7 +1393,16 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         };
     }
 
+    /** A session that recorded well for `healthyMs` ends the growing waits between tries. */
+    private forgetRetriesAfterAHealthySession(): void {
+        if (this.soundSince !== undefined && performance.now() - this.soundSince >= this.soundRetryTiming.healthyMs) {
+            this.soundRetries = 0;
+        }
+    }
+
     private adoptSoundSession(session: AudioSession): void {
+        // A restart at once replaces the session that just ended, and its age would be lost with its start time.
+        this.forgetRetriesAfterAHealthySession();
         this.soundSession = session;
         this.soundSessionRan = true;
         this.soundSince = performance.now();
@@ -1511,6 +1526,9 @@ export class FrameRecording<S = unknown> extends RecorderControl {
 
             await this.soundProof({ session, heard, gate, signal, news: () => news.promise });
             signal.throwIfAborted();
+            // First, and it throws when a held file cannot be kept: the pieces then record on and nothing is cut.
+            // Before the handover is noted: a crash between the two then leaves doubled sound, never a hole.
+            session.accept();
             tookOver = true;
             this.takeSoundOver({ session, heard, gate });
         } catch (error) {
@@ -1582,11 +1600,12 @@ export class FrameRecording<S = unknown> extends RecorderControl {
 
             let waitMs = left;
 
-            // The tap gives its first sample when something plays. A piece that heard something says the tap is deaf.
+            // The tap gives its first sample when something plays. A piece that heard something says the tap is deaf, and
+            // only a piece that measured the sound can say that nothing played.
             if (silent.every((source) => source === "system") && gate.path === "tap") {
                 othersAt ??= now;
 
-                if (this.pieceHeardSystemAt < startedAt) {
+                if (this.pieceMeteredSystemAt >= startedAt && this.pieceHeardSystemAt < startedAt) {
                     const quietLeft = othersAt + quietMs - now;
 
                     if (quietLeft <= 0) {
@@ -1620,8 +1639,6 @@ export class FrameRecording<S = unknown> extends RecorderControl {
 
         gate.open = true;
         this.adoptSoundSession(session);
-        // Before the handover is noted: a crash between the two then leaves doubled sound, never a hole.
-        session.accept();
 
         for (const source of session.sources) {
             const firstMs = heard.get(source);
@@ -1718,10 +1735,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         this.currentSoundPath = { path: "pieces", since: now.toISOString(), reason };
         this.soundRetryable = options.retry !== false;
 
-        if (this.soundSince !== undefined && performance.now() - this.soundSince >= this.soundRetryTiming.healthyMs) {
-            this.soundRetries = 0;
-        }
-
+        this.forgetRetriesAfterAHealthySession();
         this.soundSince = undefined;
         // Each piece opens a microphone of its own and does not say which.
         this.sound = { ...this.sound, microphone: undefined };
