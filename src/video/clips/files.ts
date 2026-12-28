@@ -101,7 +101,10 @@ export function validateProviderPlaylist(text: string, base: string, provider: C
     }
 }
 
-/** `ffmpeg -c copy` from `input` into an MP4 at `output`; `cut` seeks to a keyframe and stops after `lengthSec`. */
+/**
+ * `ffmpeg -c copy` from `input` into an MP4 at `output`; `cut` seeks to a keyframe and stops after `lengthSec`. With
+ * `leadSec` it reads from that much earlier, and the file still starts at `fromSec`: the player hides what is before.
+ */
 export function copyToMp4Command({
     input,
     output,
@@ -112,8 +115,9 @@ export function copyToMp4Command({
     output: string;
     /** `input` is a playlist of this tool on this disk; ffmpeg then opens files and nothing on the network. */
     local?: boolean;
-    cut?: { fromSec: number; lengthSec: number };
+    cut?: { fromSec: number; lengthSec: number; leadSec?: number };
 }): string[] {
+    const leadSec = cut?.leadSec ?? 0;
     return [
         "ffmpeg",
         "-hide_banner",
@@ -123,10 +127,11 @@ export function copyToMp4Command({
         "-protocol_whitelist",
         local ? FFMPEG_LOCAL_PROTOCOLS : FFMPEG_INPUT_PROTOCOLS,
         ...hlsInputArgs(input),
-        ...(cut ? ["-ss", String(cut.fromSec)] : []),
+        ...(cut ? ["-ss", String(cut.fromSec - leadSec)] : []),
         "-i",
         input,
-        ...(cut ? ["-t", String(cut.lengthSec)] : []),
+        ...(cut ? ["-t", String(cut.lengthSec + leadSec)] : []),
+        ...(leadSec > 0 ? ["-output_ts_offset", String(-leadSec)] : []),
         "-c",
         "copy",
         "-bsf:a",
