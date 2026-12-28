@@ -403,9 +403,12 @@ export const workMethods = {
             since: z
                 .union([
                     z.number().int().nonnegative(),
-                    z.string().refine((text) => /^\d+$/.test(text) || !Number.isNaN(Date.parse(text)), {
-                        error: "neither a sequence number nor a time",
-                    }),
+                    z
+                        .string()
+                        .refine((text) => /^\d+$/.test(text) || !Number.isNaN(Date.parse(text)), {
+                            error: "neither a sequence number nor a time",
+                        })
+                        .meta({ examples: ["2026-11-17T12:00:00.000Z"] }),
                 ])
                 .optional()
                 .describe("after this seq (a number), or at or after this time (ISO)"),

@@ -19,6 +19,7 @@ export interface WireSchema {
     enum?: unknown[];
     const?: unknown;
     default?: unknown;
+    examples?: unknown[];
     format?: string;
     minItems?: number;
     maxItems?: number;
@@ -242,6 +243,11 @@ export function wireSamples(schema: WireSchema): unknown[] {
             ];
         }
         case "string":
+            // A refined string names a value that passes: its schema says nothing about the refinement.
+            if (schema.examples?.length) {
+                return [schema.examples[0]];
+            }
+
             return [
                 schema.format === "date-time"
                     ? "2026-11-17T12:00:00.000Z"
