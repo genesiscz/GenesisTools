@@ -20,25 +20,35 @@ struct LayerInspector: View {
                     ForEach(model.layerRows) { item in Label(item.name, systemImage: item.icon).tag(item.id) }
                 }
                 .accessibilityIdentifier("recorder.layers.selection")
-                if let media = row.media {
-                    MediaLayerInspector(model: model, layer: media).id(media.id)
-                } else if let camera = model.project.camera {
-                    CameraBubbleSection(model: model, layerControls: true)
-                    let size = model.layerCanvasSize
-                    let rect = camera.rect(canvas: size)
-                    LayerFractionControl("Horizontal position", value: rect.midX / size.width) { x in
-                        model.edit([.layer(.init(id: row.id, x: x, y: rect.midY / size.height))])
-                    }
-                    LayerFractionControl("Vertical position", value: rect.midY / size.height) { y in
-                        model.edit([.layer(.init(id: row.id, x: rect.midX / size.width, y: y))])
-                    }
-                    LabeledContent("Span", value: "Whole recording")
-                    LabeledContent("Opacity", value: "100%")
-                }
+                LayerValues(model: model, row: row)
             }
             WideButton(title: EditorModel.addLayerTitle, systemImage: "plus") { model.chooseLayerFile() }
         }
         .accessibilityIdentifier("recorder.layers.inspector")
+    }
+}
+
+/// The place, the size and the time of one layer.
+struct LayerValues: View {
+    let model: EditorModel
+    let row: EditorLayerRow
+
+    var body: some View {
+        if let media = row.media {
+            MediaLayerInspector(model: model, layer: media).id(media.id)
+        } else if let camera = model.project.camera {
+            CameraBubbleSection(model: model, layerControls: true)
+            let size = model.layerCanvasSize
+            let rect = camera.rect(canvas: size)
+            LayerFractionControl("Horizontal position", value: rect.midX / size.width) { x in
+                model.edit([.layer(.init(id: row.id, x: x, y: rect.midY / size.height))])
+            }
+            LayerFractionControl("Vertical position", value: rect.midY / size.height) { y in
+                model.edit([.layer(.init(id: row.id, x: rect.midX / size.width, y: y))])
+            }
+            LabeledContent("Span", value: "Whole recording")
+            LabeledContent("Opacity", value: "100%")
+        }
     }
 }
 
@@ -52,7 +62,7 @@ struct LayerDropSettings: View {
                 Text("Pointer").tag(true)
             }
             SectionLabel(text: "Initial width", value: defaults.width.formatted(.percent))
-            Slider(value: $defaults.width, in: 0.05...1, step: 0.01).accessibilityLabel("Initial width")
+            EditorSlider(value: $defaults.width, in: 0.05...1, step: 0.01).accessibilityLabel("Initial width")
         }.padding().frame(width: 250)
             .onChange(of: defaults.width) { _, _ in defaults.save() }
             .onChange(of: defaults.atPointer) { _, _ in defaults.save() }
@@ -75,6 +85,18 @@ private struct MediaLayerInspector: View {
                 Text(shape.rawValue.capitalized).tag(Optional(shape))
             }
         }
+        if layer.source != .movie {
+            Picker("Stands", selection: Binding(get: { layer.behind }, set: { depth in
+                set(.init(id: layer.id, behind: depth.flatMap { EditOp.LayerDepth(rawValue: $0.rawValue) } ?? EditOp.LayerDepth.none))
+            })) {
+                Text("Over the texts").tag(nil as EditProject.MediaLayer.Depth?)
+                Text("Under the texts").tag(Optional(EditProject.MediaLayer.Depth.texts))
+                if model.project.matte != nil || layer.behind == .person {
+                    Text("Behind the person").tag(Optional(EditProject.MediaLayer.Depth.person))
+                }
+            }
+            .accessibilityIdentifier("recorder.layers.depth")
+        }
         SectionLabel(text: "Span in the recording")
         let duration = Int(model.project.source.durationUs)
         let bound = duration < Int.max ? duration + 1 : Int.max
@@ -88,7 +110,7 @@ private struct MediaLayerInspector: View {
             set(.init(id: layer.id, endUs: Int64(value)))
             return true
         }
-        if layer.kind == .video {
+        if layer.kind == .video, layer.source != .movie {
             seconds("Start in video", value: layer.videoStartMs, upper: Int.max, fractionDigits: 3) { value in
                 guard value < Int.max else { return false }
                 set(.init(id: layer.id, videoStartMs: value))
@@ -135,8 +157,8 @@ private struct LayerFractionControl: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            SectionLabel(text: label, value: (draft ?? value).formatted(.percent))
-            Slider(value: Binding(get: { draft ?? value }, set: { new in
+            SectionLabel(text: label, value: (draft ?? value).formatted(.percent.precision(.fractionLength(0...1))))
+            EditorSlider(value: Binding(get: { draft ?? value }, set: { new in
                 if dragging { draft = new } else if new != value { apply(new) }
             }), in: range, step: 0.01, onEditingChanged: { editing in
                 dragging = editing

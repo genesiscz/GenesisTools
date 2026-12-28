@@ -309,6 +309,7 @@ private struct RecorderEditorSettings: View {
 
     var body: some View {
         VStack(spacing: 18) {
+            lookCard
             timelineCard
             outsideEditsCard
             tabsCard
@@ -316,6 +317,15 @@ private struct RecorderEditorSettings: View {
             Text("The editor's View menu and its tabs change the same settings. An open editor follows a change at once.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var lookCard: some View {
+        NativeSettingsCard("Look", subtitle: "A change applies the next time the recorder starts. The keys, the menus and the exported movies are the same in both.") {
+            NativeSettingsSegmented(
+                "Editor", detail: "Classic is the dark editor of before.", identifier: "recorder.settings.look",
+                options: EditorLook.allCases.map { NativeSettingsOption($0, $0.title, detail: $0.detail) },
+                selection: model.choice(EditorLook.key, EditorLook.cutout), minSegmentWidth: 80)
         }
     }
 

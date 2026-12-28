@@ -27,6 +27,9 @@ struct DisplayRowsView: View {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, display in
                     DisplayRowView(model: model, plan: plan, scale: scale, display: display,
                                    tint: Self.tints[index % Self.tints.count])
+                        .overlay(alignment: .leading) {
+                            if RecorderSkin.isCutout { LaneName(display.name, height: Self.rowHeight).staysAtTheLeft().accessibilityHidden(true) }
+                        }
                 }
             }
             ForEach(plan.switches, id: \.self) { atUs in
@@ -91,17 +94,17 @@ private struct DisplayRowView: View {
                     context.fill(shape, with: .color(tint.opacity(0.16)))
                     context.stroke(shape, with: .color(tint.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 } else if slot.available {
-                    context.fill(shape, with: .color(.white.opacity(0.035)))
-                    context.stroke(shape, with: .color(.white.opacity(0.12)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    context.fill(shape, with: .color(RecorderPalette.ink(0.035)))
+                    context.stroke(shape, with: .color(RecorderPalette.ink(0.12)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 } else {
                     continue
                 }
                 let label = over ? "Show \(display.name)" : display.name
                 let text = context.resolve(Text(label).font(.system(size: 10.5, weight: slot.shown ? .semibold : .medium))
-                    .foregroundStyle(slot.shown || over ? tint : Color.white.opacity(0.42)))
+                    .foregroundStyle(slot.shown || over ? tint : RecorderPalette.ink(0.42)))
                 let glyph = context.resolve(Text(Image(systemName: over ? "plus.circle.fill" : "display"))
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(slot.shown || over ? tint : Color.white.opacity(0.42)))
+                    .foregroundStyle(slot.shown || over ? tint : RecorderPalette.ink(0.42)))
                 let size = text.measure(in: CGSize(width: .greatestFiniteMagnitude, height: slot.rect.height))
                 if slot.rect.width >= size.width + 30 {
                     context.draw(glyph, at: CGPoint(x: slot.rect.minX + 11, y: slot.rect.midY), anchor: .center)

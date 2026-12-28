@@ -15,6 +15,14 @@ final class ZoomState: @unchecked Sendable {
     private var frameUs = EditRenderer.defaultFrameUs
     /// The keys overlay's plates, one per shortcut label and size.
     let keyPlates = TextPlates()
+    private var recordedOnly = false
+    /// The editor holds this while he compares: frames are drawn without any colour. An export makes its own state.
+    var showsAsRecorded: Bool {
+        get { lock.withLock { recordedOnly } }
+        set { lock.withLock { recordedOnly = newValue } }
+    }
+    /// The bitmaps of the texts and captions with a look.
+    let cardInk = TextCardInk()
 
     init(project: EditProject, cursor: CursorTrack?) {
         self.project = project
@@ -116,6 +124,8 @@ final class ZoomState: @unchecked Sendable {
         var settings: EditProject.Captions
         // R4 6 karaoke captions: the characters said so far and their colour; nil draws the line plain.
         var highlight: (characters: Int, color: NSColor)?
+        /// A look of the edit. Nil draws the line on a dark plate, as an edit from before looks were data asks.
+        var look: TextLook?
     }
 
     /// The shortcut to draw over the output.
@@ -134,13 +144,15 @@ final class ZoomState: @unchecked Sendable {
         var cursor: Looks.CursorMark?
         /// Where a `cover` crop centres, 0...1 of the picture after the zoom.
         var coverFocus: CGPoint
+        /// The camera path's point in the zoomed picture (FocusTrack); nil without a path.
+        var kept: CGPoint?
         var frame: EditProject.Frame?
         var caption: CaptionMark?
         var key: KeyMark?
         /// The redactions active at the frame's source time.
         var redactions: [EditProject.Redaction] = []
         /// The texts showing at the frame's source time, each with its fade and how long it has played (its `animate`).
-        var texts: [(note: EditProject.TextNote, opacity: Double, sinceUs: Int64)] = []
+        var texts: [(note: EditProject.TextNote, opacity: Double, sinceUs: Int64, card: TextCardScene?)] = []
         /// How far each spotlight's dim has faded in (0...1), by its id: each comes and goes over its own `fadeMs`, where a
         /// hiding style never fades.
         var spotlightFades: [String: Double] = [:]
@@ -155,6 +167,8 @@ final class ZoomState: @unchecked Sendable {
         var motionBlur = 0.0
         // R4 overlays (fx-overlay): the frame's times, for the texts' animations and the progress bar.
         var sourceUs: Int64 = 0
+        /// How fast the part plays that this frame is in.
+        var speed = 1.0
         var layers: [EditProject.LayerRef] = []
         var camera: EditProject.Camera?
         var outUs: Int64 = 0
@@ -165,6 +179,9 @@ final class ZoomState: @unchecked Sendable {
         var transition: TransitionLook.Mark?
         var lenses: [LensLook.Mark] = []
         var tilt: TiltLook.Pose?
+        /// The colour of the source picture, and of the still that a transition blends with (Grade.swift).
+        var grade: GradeValues?
+        var otherGrade: GradeValues?
         // fx B (round 4)
         /// The speed of the part playing, when the speed badge is on and it plays at 1.5x or faster.
         var speedBadge: SpeedBadge.Mark?
@@ -189,6 +206,7 @@ final class ZoomState: @unchecked Sendable {
         let captions = captions
         let layers = layerOrder
         let frameUs = frameUs
+        let asRecorded = recordedOnly
         drawn += 1
         lock.unlock()
         let sourceUs = TimelineMap.sourceTime(atOutput: outUs, in: project)
@@ -223,12 +241,13 @@ final class ZoomState: @unchecked Sendable {
                              guard settings.show, let captions, let raw = captions.line(atSourceUs: sourceUs) else { return nil }
                              // A fix with no words hides the line.
                              guard let line = project.transcript.map({ $0.apply(raw) }) ?? raw else { return nil }
-                             // R4 6 karaoke captions
-                             let highlight = project.captionsStyle.flatMap { style -> (characters: Int, color: NSColor)? in
-                                 guard style.kind == .karaoke else { return nil }
-                                 return (Karaoke.spokenCharacters(line: line, atSourceUs: sourceUs), NSColor(ciColor: Looks.color(style.color)))
+                             let look = project.captionsLook.flatMap { project.looks?[$0] }
+                             // The karaoke of an edit from before looks were data keeps its own drawing, to the pixel.
+                             guard let style = project.captionsStyle, look == nil || look?.isOldKaraoke == true else {
+                                 return CaptionMark(line: line, track: captions, settings: settings, look: look)
                              }
-                             return CaptionMark(line: line, track: captions, settings: settings, highlight: highlight)
+                             let said = (Karaoke.spokenCharacters(line: line, atSourceUs: sourceUs), NSColor(ciColor: Looks.color(style.color)))
+                             return CaptionMark(line: line, track: captions, settings: settings, highlight: said)
                          },
                          key: project.keys.flatMap { settings in
                              guard settings.show, let shown = cursor?.key(atMs: Double(sourceUs) / 1000, durationMs: settings.durationMs, clock: clock) else { return nil }
@@ -237,11 +256,13 @@ final class ZoomState: @unchecked Sendable {
                          redactions: drawn.filter { sourceUs >= $0.startUs && sourceUs < $0.endUs }
                              .map { Self.placed($0, atSourceUs: sourceUs, track: cursor, pointer: pointer) },
                          texts: Self.texts(atSourceUs: sourceUs, project: project))
+        look.kept = FocusTrack.kept(atSourceUs: sourceUs, project: project, view: view)
         look.previousView = previousView
         look.previousCanvasView = previousCanvasView
         look.motionBlur = motionBlur
         // R4 overlays (fx-overlay)
         look.sourceUs = sourceUs
+        look.speed = Self.speed(atSourceUs: sourceUs, placed: TimelineMap.placed(project))
         look.layers = layers
         look.camera = project.camera
         look.outUs = outUs
@@ -255,6 +276,10 @@ final class ZoomState: @unchecked Sendable {
         look.transition = TransitionLook.mark(atOutputUs: outUs, project: project, track: cursor, drawn: drawn)
         look.lenses = LensLook.marks(atSourceUs: sourceUs, project: project, track: cursor)
         look.tilt = project.tilt.flatMap { TiltLook.pose(atOutputUs: outUs, lengthUs: project.outputDurationUs, tilt: $0) }
+        if !asRecorded {
+            look.grade = project.grade?.values(atSourceUs: sourceUs)
+            look.otherGrade = look.transition.flatMap { project.grade?.values(atSourceUs: $0.otherSourceUs) }
+        }
         // R5 4 canvas zoom
         look.canvasView = ZoomCurve.canvasView(atSource: sourceUs, project: project)
         return look
@@ -271,6 +296,7 @@ final class ZoomState: @unchecked Sendable {
             let length = Double(shown.playedUs)
             let into = Double(outUs - shown.startOut)
             let out = min(1, Double(shown.endOut - outUs) / min(200_000, length / 3))
+            let shape = MotionKeys.placed(shape, atSourceUs: us)
             switch shape.appear ?? .draw {
             case .draw:
                 return (shape, max(0.02, min(1, into / min(300_000, length / 2))), max(0, out))
@@ -321,7 +347,8 @@ final class ZoomState: @unchecked Sendable {
     /// The texts showing at a source time, each fading in over `textFadeInUs` and out over `textFadeUs` of the time it
     /// plays, with how long it has played since its first shown frame (`sinceUs`, which drives its `animate`). All of it
     /// runs in the movie as it plays (TimelineMap.Shown): a 600 ms typewriter types for 600 ms in a part sped up 4x too.
-    static func texts(atSourceUs us: Int64, project: EditProject) -> [(note: EditProject.TextNote, opacity: Double, sinceUs: Int64)] {
+    static func texts(atSourceUs us: Int64, project: EditProject)
+        -> [(note: EditProject.TextNote, opacity: Double, sinceUs: Int64, card: TextCardScene?)] {
         let placed = TimelineMap.placed(project)
         guard let outUs = TimelineMap.outputTime(ofSource: us, placed: placed) else { return [] }
         return (project.texts ?? []).compactMap { note in
@@ -330,8 +357,14 @@ final class ZoomState: @unchecked Sendable {
             let fadeIn = Double(textFadeInUs(note, playedUs: shown.playedUs))
             let fadeOut = Double(textFadeUs(lengthUs: shown.playedUs))
             let opacity = min(1, Double(outUs - shown.startOut) / fadeIn, Double(shown.endOut - outUs) / fadeOut)
-            return (note, max(0, opacity), outUs - shown.startOut)
+            let card = TextCardScene(note, looks: project.looks, atSourceUs: us, speed: speed(atSourceUs: us, placed: placed))
+            return (note, max(0, opacity), outUs - shown.startOut, card)
         }
+    }
+
+    /// How fast the part plays that holds this source time.
+    static func speed(atSourceUs us: Int64, placed: [TimelineMap.Placed]) -> Double {
+        placed.first { us >= $0.clip.fromUs && us < $0.clip.toUs }?.clip.speed ?? 1
     }
 
     /// The cursor, averaged over ±0.7 s and moved into the zoomed view; the centre without a track or a cover fit.
@@ -554,8 +587,10 @@ enum MusicMix {
     /// `duck` nil is the music's own share over `rampUs`. `lengthUs` is where the music ends; for a part
     /// (`music.inWhole`) both the fades and that end are on the whole export's clock, so the part fades only where the
     /// whole does.
+    /// `silent`: the muted parts of the music's lane in output time; it falls to nothing over `stopUs`.
     static func gain(atUs us: Int64, music: EditProject.Music, speech: [(fromUs: Int64, toUs: Int64)], lengthUs: Int64,
-                     duck: Duck? = nil) -> Double {
+                     duck: Duck? = nil, silent: [(fromUs: Int64, toUs: Int64)] = []) -> Double {
+        let out = silent.map { max(0, min(1, Double(max($0.fromUs - us, us - $0.toUs)) / Double(stopUs))) }.min() ?? 1
         let duck = duck ?? Duck(drop: music.duck, rampUs: rampUs)
         let fadeUs = Double(max(1, Int64(music.fadeMs) * 1000))
         let wholeUs = Double(us + (music.inWhole?.atUs ?? 0))
@@ -574,14 +609,26 @@ enum MusicMix {
             }
             level = min(level, 1 - duck.drop * into)
         }
-        return music.volume * fade * level
+        return music.volume * fade * level * out
+    }
+
+    /// A stop has to be heard as one, so it is short; without any ramp it clicks.
+    static let stopUs: Int64 = 30_000
+
+    /// Where the music's own lane is muted, on the clock of the edited movie.
+    static func silent(_ project: EditProject) -> [(fromUs: Int64, toUs: Int64)] {
+        let parts = (project.audio.lanes ?? []).filter { $0.source == .music }.flatMap { $0.mutedRanges ?? [] }
+        guard !parts.isEmpty else { return [] }
+        let placed = TimelineMap.placed(project)
+        return merged(parts.flatMap { TimelineMap.outputSpans(fromUs: $0.startUs, toUs: $0.endUs, placed: placed) }, rampUs: stopUs)
     }
 
     /// The times where the volume changes its slope, with the volume there; a ramp runs between each pair, over
     /// 0 to `lengthUs`. `fadeEndUs` is where the music's fade-out ends, on the whole export's clock for a part
     /// (`music.inWhole`); nil is the whole's length for a part, else `lengthUs`.
     static func keyframes(music: EditProject.Music, speech: [(fromUs: Int64, toUs: Int64)], lengthUs: Int64,
-                          duck: Duck? = nil, fadeEndUs: Int64? = nil) -> [(us: Int64, volume: Double)] {
+                          duck: Duck? = nil, fadeEndUs: Int64? = nil,
+                          silent: [(fromUs: Int64, toUs: Int64)] = []) -> [(us: Int64, volume: Double)] {
         let rampUs = duck?.rampUs ?? rampUs
         let fadeUs = Int64(music.fadeMs) * 1000
         let shiftUs = music.inWhole?.atUs ?? 0
@@ -590,8 +637,11 @@ enum MusicMix {
         for span in speech {
             times.formUnion([span.fromUs - rampUs, span.fromUs, span.toUs, span.toUs + rampUs])
         }
+        for span in silent {
+            times.formUnion([span.fromUs - stopUs, span.fromUs, span.toUs, span.toUs + stopUs])
+        }
         return times.filter { $0 >= 0 && $0 <= lengthUs }.sorted()
-            .map { ($0, gain(atUs: $0, music: music, speech: speech, lengthUs: endUs, duck: duck)) }
+            .map { ($0, gain(atUs: $0, music: music, speech: speech, lengthUs: endUs, duck: duck, silent: silent)) }
     }
 
     /// Where the music's fade-out ends, on the whole export's clock for a part (`music.inWhole`): the whole's end for
@@ -655,7 +705,8 @@ enum MusicMix {
                                      rampUs: Duck.of(project).rampUs)
             }
         }
-        let frames = keyframes(music: music, speech: speech, lengthUs: playedUs, duck: Duck.of(project), fadeEndUs: fadeEndUs)
+        let silent = silent(project).map { (fromUs: $0.fromUs + offsetUs, toUs: $0.toUs + offsetUs) }
+        let frames = keyframes(music: music, speech: speech, lengthUs: playedUs, duck: Duck.of(project), fadeEndUs: fadeEndUs, silent: silent)
         let parameters = AVMutableAudioMixInputParameters(track: out)
         for (start, end) in zip(frames, frames.dropFirst()) where end.us > start.us {
             parameters.setVolumeRamp(fromStartVolume: Float(start.volume), toEndVolume: Float(end.volume),
@@ -677,29 +728,39 @@ private struct SourceAudioMix {
     /// A file's time zero is at originUs on the source clock. A looping inset repeats on the picture's period,
     /// including silence if its sound is shorter or starts later than its picture. `muted` source ranges (a lane's
     /// muted parts) are left out, so they play silent, as the TypeScript lane mix's `volume=0` steps do.
+    ///
+    /// The Mac sends a whole track through its time stretch as soon as one part of it has another speed, and then every
+    /// part of the movie was heard up to 80 ms after its picture. So the parts at normal speed keep a track of their own.
+    /// All changed parts share the other one: a stretch that starts anew in each short part misses its place there.
     func add(_ track: AVAssetTrack, gain: Float, span: Range<Int64>, originUs: Int64 = 0,
-             periodUs: Int64? = nil, muted: [Range<Int64>] = []) async throws -> AVMutableAudioMixInputParameters? {
+             periodUs: Int64? = nil, muted: [Range<Int64>] = []) async throws -> [AVMutableAudioMixInputParameters] {
         let available = try await track.load(.timeRange)
-        guard available.isValid, available.start.isNumeric, available.end.isNumeric, available.duration > .zero else { return nil }
+        guard available.isValid, available.start.isNumeric, available.end.isNumeric, available.duration > .zero else { return [] }
         let soundStart = available.start.convertScale(1_000_000, method: .roundHalfAwayFromZero).value
         let soundEnd = available.end.convertScale(1_000_000, method: .roundHalfAwayFromZero).value
-        var output: AVMutableCompositionTrack?
+        var normal: AVMutableCompositionTrack?, changed: AVMutableCompositionTrack?
 
+        func soundTrack(changesSpeed: Bool) throws -> AVMutableCompositionTrack {
+            if let track = changesSpeed ? changed : normal { return track }
+            guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+                throw EditRenderer.RenderError.badComposition("could not add a sound track")
+            }
+            if changesSpeed { changed = track } else { normal = track }
+            return track
+        }
         func insert(from: Int64, to: Int64, origin: Int64, under placed: TimelineMap.Placed) throws {
             guard from < to else { return }
             let part = CMTimeRange(start: EditRenderer.us(from - origin), duration: EditRenderer.us(to - from))
                 .intersection(available)
             let clip = placed.clip
             let speed = clip.speed.isFinite && clip.speed > 0 ? clip.speed : 1
+            guard speed >= EditProject.slowestSound else { return }
             func at(_ t: Int64) -> CMTime {
                 EditRenderer.us(leadUs + placed.outStartUs + Int64((Double(t - clip.fromUs) / speed).rounded()))
             }
             let start = at(from), duration = at(to) - start
             guard part.duration > .zero, duration > .zero else { return }
-            if output == nil {
-                output = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-            }
-            guard let output else { throw EditRenderer.RenderError.badComposition("could not add a sound track") }
+            let output = try soundTrack(changesSpeed: speed != 1)
             try output.insertTimeRange(part, of: track, at: start)
             if speed != 1 {
                 output.scaleTimeRange(CMTimeRange(start: start, duration: part.duration), toDuration: duration)
@@ -725,10 +786,17 @@ private struct SourceAudioMix {
                 } while origin < end
             }
         } catch {
-            if let output { composition.removeTrack(output) }
+            for track in [normal, changed].compactMap({ $0 }) { composition.removeTrack(track) }
             throw error
         }
-        guard let output else { return nil }
+        let inputs = [normal, changed].compactMap { $0 }.map { levels(of: $0, gain: gain) }
+        // The player's own choice is another one than the export's, and it is heard 30 to 45 ms early in a slowed part.
+        if changed != nil { inputs.last?.audioTimePitchAlgorithm = .spectral }
+        return inputs
+    }
+
+    /// The gain of the source and the short ramps at the cuts. Both tracks of a source get the same.
+    private func levels(of output: AVMutableCompositionTrack, gain: Float) -> AVMutableAudioMixInputParameters {
         let parameters = AVMutableAudioMixInputParameters(track: output)
         if gain == 0 || ramps.isEmpty {
             let end = EditRenderer.us(leadUs + (clips.last?.outEndUs ?? 0))
@@ -745,22 +813,23 @@ private struct SourceAudioMix {
     }
 
     func file(_ asset: AVURLAsset, gain: Float, span: Range<Int64>, originUs: Int64, periodUs: Int64? = nil,
-              muted: [Range<Int64>] = [], warnings: RenderWarnings) async -> AVMutableAudioMixInputParameters? {
+              muted: [Range<Int64>] = [], warnings: RenderWarnings) async -> [AVMutableAudioMixInputParameters] {
         guard FileManager.default.fileExists(atPath: asset.url.path) else {
             warnings.skipped(asset.url)
-            return nil
+            return []
         }
         do {
-            guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+            let sound = try await SoundHoles.filled(asset)
+            guard let track = try await sound.loadTracks(withMediaType: .audio).first else {
                 warnings.noAudio(asset.url)
-                return nil
+                return []
             }
             // A track alone does not retain its source asset through the inserts.
-            defer { withExtendedLifetime(asset) {} }
+            defer { withExtendedLifetime(sound) {} }
             return try await add(track, gain: gain, span: span, originUs: originUs, periodUs: periodUs, muted: muted)
         } catch {
             warnings.skipped(asset.url)
-            return nil
+            return []
         }
     }
 }
@@ -844,38 +913,53 @@ struct EditRenderer {
         outputSizes(source: source, maxHeight: maxHeight, aspect: nil, h264Fps: h264Fps).canvas
     }
 
-    /// The movie's picture and the canvas it sits on (the same size without an aspect). The canvas's short side is
-    /// the picture's height; the H.264 budget applies to the canvas, which is what the encoder gets.
+    /// The canvas's short side at full size: the movie's height, but for an upright movie on an upright canvas the smallest
+    /// canvas that holds the whole movie. The height gave a 1080 × 1920 movie a canvas of 1920 × 3413, so an export at
+    /// 1080 × 1920 drew the movie at 608 × 1080 and made it larger again.
+    static func canvasSide(source: CGSize, aspect: EditProject.CanvasAspect?) -> CGFloat {
+        guard let ratio = aspect?.ratio, ratio < 1 else { return source.height }
+        return min(source.height, max(source.width, source.height * ratio))
+    }
+
+    /// The movie's picture and the canvas it sits on (the same size without an aspect). `maxHeight` limits the canvas's
+    /// short side (`canvasSide`); the H.264 budget applies to the canvas, which is what the encoder gets.
     static func outputSizes(source: CGSize, maxHeight: Int, aspect: EditProject.CanvasAspect?, h264Fps: Double? = nil,
                             fixed: EditProject.OutputSize? = nil) -> (picture: CGSize, canvas: CGSize) {
-        var scale = maxHeight > 0 && source.height > CGFloat(maxHeight) ? CGFloat(maxHeight) / source.height : 1
+        let side = canvasSide(source: source, aspect: aspect)
+        var scale = maxHeight > 0 && side > CGFloat(maxHeight) ? CGFloat(maxHeight) / side : 1
         let ratio = aspect?.ratio
-        func canvas(_ height: CGFloat) -> CGSize {
-            guard let ratio else { return CGSize(width: source.width / source.height * height, height: height) }
-            return ratio >= 1 ? CGSize(width: height * ratio, height: height) : CGSize(width: height, height: height / ratio)
+        func canvas(_ side: CGFloat) -> CGSize {
+            guard let ratio else { return CGSize(width: source.width / source.height * side, height: side) }
+            return ratio >= 1 ? CGSize(width: side * ratio, height: side) : CGSize(width: side, height: side / ratio)
+        }
+        // Rounding the picture and the canvas on their own left a line of background at the edge of an upright movie that
+        // has its canvas's shape. As tall as the canvas it is wide enough, so it fills the canvas.
+        func filled(_ picture: CGSize, _ canvas: CGSize) -> CGSize {
+            let width = source.width * canvas.height / source.height
+            return side < source.height && width >= canvas.width && width < canvas.width + 2 ? canvas : picture
         }
         // R5 3 export size: the asked side exactly (to even pixels), the other from the canvas's shape; no budget.
         if let fixed, fixed.width != nil || fixed.height != nil {
             func nearestEven(_ value: CGFloat) -> CGFloat { max(2, (value / 2).rounded() * 2) }
-            let shape = canvas(source.height)
+            let shape = canvas(side)
             let factor = fixed.height.map { CGFloat($0) / shape.height } ?? CGFloat(fixed.width ?? 0) / shape.width
-            let made = canvas(source.height * factor)
+            let made = canvas(side * factor)
             let size = CGSize(width: nearestEven(fixed.width.map { CGFloat($0) } ?? made.width),
                               height: nearestEven(fixed.height.map { CGFloat($0) } ?? made.height))
             // Without a canvas shape of its own the picture is the canvas, so no edge is left empty by rounding.
             guard ratio != nil else { return (size, size) }
-            return (CGSize(width: nearestEven(source.width * factor), height: nearestEven(source.height * factor)), size)
+            return (filled(CGSize(width: nearestEven(source.width * factor), height: nearestEven(source.height * factor)), size), size)
         }
         if let h264Fps, h264Fps > 0 {
-            let full = canvas(source.height * scale)
+            let full = canvas(side * scale)
             let pixels = full.width * full.height
             let limit = h264PixelRate / CGFloat(h264Fps)
             if pixels > limit { scale *= (limit / pixels).squareRoot() }
         }
         func even(_ value: CGFloat) -> CGFloat { max(2, (value / 2).rounded(.down) * 2) }
-        let height = source.height * scale
-        let shape = canvas(height)
-        return (CGSize(width: even(source.width * scale), height: even(height)), CGSize(width: even(shape.width), height: even(shape.height)))
+        let shape = canvas(side * scale)
+        let size = CGSize(width: even(shape.width), height: even(shape.height))
+        return (filled(CGSize(width: even(source.width * scale), height: even(source.height * scale)), size), size)
     }
 
     /// The output's constant frame rate. A screen recording writes frames only while something moves, so its average
@@ -910,10 +994,11 @@ struct EditRenderer {
 
     /// The one size rule of the export and of everything that names its size: the export itself, a full still (a
     /// poster, `still --full`, Save Frame) and the Export tab's size, file size and H.264 note. `nominalFps` is the
-    /// movie track's rate; nil (not read yet) guesses 60, a screen recording's usual export rate.
+    /// movie track's rate; nil (not read yet) guesses 60, a screen recording's usual export rate. `maxFps` is one
+    /// export's own limit (a preview), never saved in the edit.
     static func plannedOutput(export: EditProject.ExportSettings, source: CGSize, aspect: EditProject.CanvasAspect?,
-                              nominalFps: Double?) -> OutputPlan {
-        let fps = exportFps(nominal: nominalFps ?? 60)
+                              nominalFps: Double?, maxFps: Double? = nil) -> OutputPlan {
+        let fps = min(exportFps(nominal: nominalFps ?? 60), maxFps ?? .infinity)
         let sizes = outputSizes(source: source, maxHeight: export.maxHeight, aspect: aspect,
                                 h264Fps: export.codec == .h264 ? fps : nil, fixed: export.size)
         let unbudgeted = outputSizes(source: source, maxHeight: export.maxHeight, aspect: aspect, fixed: export.size).canvas
@@ -935,7 +1020,7 @@ struct EditRenderer {
     }
 
     static func render(project: EditProject, asset: AVURLAsset, zoom: ZoomState, maxHeight: Int,
-                       cards: Bool = false, size fixed: EditProject.OutputSize? = nil,
+                       cards: Bool = false, size fixed: EditProject.OutputSize? = nil, maxFps: Double? = nil,
                        audioFacts: EditProject.AudioFacts? = nil,
                        onWarnings: (@Sendable ([RenderWarnings.Entry]) -> Void)? = nil) async throws -> Rendered {
         // An ffmpeg-made HEVC movie with open GOPs reads black after its first keyframe until it has its sync group.
@@ -996,7 +1081,8 @@ struct EditRenderer {
         var rule = project.export
         rule.maxHeight = maxHeight
         rule.size = fixed
-        let plan = plannedOutput(export: rule, source: natural, aspect: project.frame?.aspect, nominalFps: Double(nominalFps))
+        let plan = plannedOutput(export: rule, source: natural, aspect: project.frame?.aspect, nominalFps: Double(nominalFps),
+                                 maxFps: maxFps)
         let fps = plan.fps
         zoom.setFrameUs(frameUs(fps: fps))
         try checkSize(fixed, source: natural, aspect: project.frame?.aspect)
@@ -1004,6 +1090,7 @@ struct EditRenderer {
         let outputScale = picture.height / natural.height
         let warnings = RenderWarnings(changed: onWarnings)
         let media = await MediaLayers(project: project, warnings: warnings)
+        let matte = await PersonMatte.open(project: project, warnings: warnings)
         let cameraFeed = await CameraFeed.make(project: project, warnings: warnings)
         if let camera = project.camera, cameraFeed == nil { warnings.skipped(camera.movieURL(video: project.source.video)) }
         // Round 4 fx-render: the frames a transition blends with, read when a frame first needs them.
@@ -1011,8 +1098,8 @@ struct EditRenderer {
         let stillSize = { TransitionStills.maximumSize(source: natural, picture: picture, zoomScale: zoom.largestZoomScale) }
         let stills = TransitionStills(asset: asset, maximumSize: stillSize())
         let videoComposition = AVMutableVideoComposition(asset: composition) { request in
-            let image = request.sourceImage
-            let extent = image.extent
+            let recorded = request.sourceImage
+            let extent = recorded.extent
             // R4 9 intro and end cards: the composition's time less the intro is the movie's output time.
             let outUs = Int64((request.compositionTime.seconds * 1_000_000).rounded()) - cardSpans.leadUs
             if let card = cardSpans.card(atOutput: outUs, movieUs: movieUs) {
@@ -1021,6 +1108,8 @@ struct EditRenderer {
             }
             let look = zoom.look(atOutput: outUs)
             let view = look.view
+            let image = look.grade?.draw(on: recorded) ?? recorded
+            let graded = { (still: CIImage) in look.otherGrade?.draw(on: still) ?? still }
             var result: CIImage
             // A crossfade whose sides differ in canvas zoom or cover crop: the still goes through its own canvas below and
             // the two finished canvases blend; the live side is drawn here as if no transition ran.
@@ -1036,13 +1125,25 @@ struct EditRenderer {
                 return drawnOn
             }
             var overlaysDrawn = false
+            // A layer that shows a part of the movie: under the captions, inside the canvas zoom, with the hidden parts
+            // hidden. The picture zoom, the click rings and the shapes stay the main picture's, but a shape that follows
+            // something in the movie shows wherever that part of the movie shows.
+            let movieParts = look.layers.compactMap { layer -> EditProject.MediaLayer? in
+                guard case let .media(layer) = layer, layer.source == .movie, layer.behind == nil else { return nil }
+                return layer
+            }
+            let drawMovieParts = { (canvas: CIImage, movie: CIImage, us: Int64) -> CIImage in
+                movieParts.reduce(canvas) { media.draw($1, at: us, on: $0, canvas: size, movie: movie) }
+            }
+            var movieForParts: CIImage?
             if let mark = look.transition,
-               mark.needsOwnCanvas(liveCanvasView: look.canvasView, liveCoverFocus: look.coverFocus, cover: look.frame?.fit == .cover),
-               let still = stills.image(atSourceUs: mark.otherSourceUs, extent: extent, maximumSize: stillSize()) {
+               mark.needsOwnCanvas(liveCanvasView: look.canvasView, liveCoverFocus: look.coverFocus, cover: look.frame?.fit == .cover,
+                                    liveKept: look.kept),
+               let still = stills.image(atSourceUs: mark.otherSourceUs, extent: extent, maximumSize: stillSize()).map(graded) {
                 ownCanvasStill = (mark, still)
                 result = Looks.redact(look.redactions, on: image, spotlightFades: look.spotlightFades).cropped(to: extent)
                 result = RedactionTrack.leaveVisible(look.redactions, original: image, on: result).cropped(to: extent)
-            } else if let mark = look.transition, let still = stills.image(atSourceUs: mark.otherSourceUs, extent: extent, maximumSize: stillSize()) {
+            } else if let mark = look.transition, let still = stills.image(atSourceUs: mark.otherSourceUs, extent: extent, maximumSize: stillSize()).map(graded) {
                 // Each side is hidden by its own parts before the blend. The live side's spotlights, shapes and click
                 // rings go onto its own picture too, so a zoom or blur transition scales, wipes and blurs them with it.
                 let spotlights = look.redactions.filter { $0.style == .spotlight }
@@ -1052,6 +1153,11 @@ struct EditRenderer {
                                                         .cropped(to: extent))
                                                 })
                 overlaysDrawn = true
+                if !movieParts.isEmpty {
+                    var whole = mark
+                    whole.otherView = .whole
+                    movieForParts = TransitionLook.compose(live: image, liveRedactions: look.redactions, still: still, mark: whole)
+                }
             } else {
                 result = Looks.redact(look.redactions, on: image, spotlightFades: look.spotlightFades).cropped(to: extent)
                 result = RedactionTrack.leaveVisible(look.redactions, original: image, on: result).cropped(to: extent) // fx B
@@ -1094,7 +1200,7 @@ struct EditRenderer {
             // R6 8 chapter label place: where the movie sits on the canvas, so the chapter's name goes beside it.
             var movieRect: CGRect?
             if let frame = look.frame {
-                let placement = Looks.framePlacement(frame, picture: picture, canvas: size, focus: look.coverFocus)
+                let placement = Looks.framePlacement(frame, picture: picture, canvas: size, focus: look.coverFocus, kept: look.kept)
                 movieRect = placement.inner
                 if let pose = look.tilt {
                     // The picture and its shadow turn as one; the background stays, the cursor turns with the picture.
@@ -1116,6 +1222,13 @@ struct EditRenderer {
                     .composited(over: CIImage(color: .black).cropped(to: bounds)).cropped(to: bounds)
                 cursor = cursor.map { TiltLook.apply(TiltLook.pin($0, to: bounds), rect: bounds, pose: pose, canvas: size) }
             }
+            if !movieParts.isEmpty {
+                let plain = movieForParts ?? TransitionLook.hidden(look.redactions, on: image, extent: extent)
+                let movie = look.shapes.filter { $0.shape.track != nil }.reduce(plain) {
+                    Looks.drawShape($1.shape, drawn: $1.drawn, opacity: $1.opacity, on: $0).cropped(to: extent)
+                }
+                result = drawMovieParts(result, movie, look.sourceUs)
+            }
             // R5 4 canvas zoom: the framed canvas (picture, frame, background) and the cursor on it, before the
             // captions, keys and texts, which stay where they are on the export.
             if look.canvasView.scale > 1.0005 {
@@ -1133,7 +1246,7 @@ struct EditRenderer {
                 let bounds = CGRect(origin: .zero, size: size)
                 var other = toPictureBy(TransitionLook.hidden(mark.otherRedactions, on: still, extent: extent), mark.otherView)
                 if let frame = look.frame {
-                    let placement = Looks.framePlacement(frame, picture: picture, canvas: size, focus: mark.otherCoverFocus)
+                    let placement = Looks.framePlacement(frame, picture: picture, canvas: size, focus: mark.otherCoverFocus, kept: mark.otherKept)
                     if let pose = look.tilt {
                         let layers = Looks.frameLayers(frame, to: other, canvas: size, placement: placement)
                         other = TiltLook.apply(layers.picture, rect: layers.rect, pose: pose, canvas: size)
@@ -1145,10 +1258,74 @@ struct EditRenderer {
                     other = TiltLook.apply(TiltLook.pin(other, to: bounds), rect: bounds, pose: pose, canvas: size)
                         .composited(over: CIImage(color: .black).cropped(to: bounds)).cropped(to: bounds)
                 }
+                if !movieParts.isEmpty {
+                    other = drawMovieParts(other, TransitionLook.hidden(mark.otherRedactions, on: still, extent: extent), mark.otherSourceUs)
+                }
                 if mark.otherCanvasView.scale > 1.0005 {
                     other = Looks.zoomCanvas(other, view: mark.otherCanvasView, size: size)
                 }
                 result = TransitionLook.blend(live: result.cropped(to: bounds), still: other.cropped(to: bounds), mark: mark)
+            }
+            // On a canvas blend the cursor, which lies over the blended canvases, moves with its own side's.
+            if let (mark, _) = ownCanvasStill {
+                let bounds = CGRect(origin: .zero, size: size)
+                let side = TransitionLook.side(mark, live: true, extent: bounds)
+                cursor = cursor.map { TransitionLook.applySide(side, toLayer: $0, extent: bounds) }
+            }
+            // What stands behind the person, then the layers under the texts. The person is cut out of the finished canvas,
+            // so the mask takes the same way there as the picture. In a crossfade it is the mask of the live side.
+            let depth = { (wanted: EditProject.MediaLayer.Depth) in
+                look.layers.compactMap { layer -> EditProject.MediaLayer? in
+                    guard case let .media(layer) = layer, layer.behind == wanted, !layer.hidden, layer.opacity > 0,
+                          look.sourceUs >= layer.startUs, look.sourceUs < layer.endUs else { return nil }
+                    return layer
+                }
+            }
+            let behindLayers = depth(.person), behindTexts = look.texts.filter { $0.note.behind == .person }
+            if !behindLayers.isEmpty || !behindTexts.isEmpty {
+                let bounds = CGRect(origin: .zero, size: size)
+                let person = matte.map { matte -> CIImage in
+                    let mask = matte.mask(atSourceUs: look.sourceUs, extent: extent)
+                    var placed = toPicture(mask)
+                    if let frame = look.frame {
+                        let placement = Looks.framePlacement(frame, picture: picture, canvas: size, focus: look.coverFocus, kept: look.kept)
+                        placed = placement.place(placed).cropped(to: placement.inner)
+                        if let pose = look.tilt {
+                            let rect = Looks.frameLayers(frame, to: result, canvas: size, placement: placement).rect
+                            placed = TiltLook.apply(TiltLook.pin(placed, to: rect), rect: rect, pose: pose, canvas: size)
+                        }
+                    } else if let pose = look.tilt {
+                        placed = TiltLook.apply(TiltLook.pin(placed, to: bounds), rect: bounds, pose: pose, canvas: size)
+                    }
+                    placed = drawMovieParts(placed.composited(over: CIImage(color: .black).cropped(to: bounds)), mask, look.sourceUs)
+                    if look.canvasView.scale > 1.0005 { placed = Looks.zoomCanvas(placed, view: look.canvasView, size: size) }
+                    return placed.cropped(to: bounds)
+                }
+                for layer in behindLayers where layer.source == .movie {
+                    // Without a matte nobody can be cut out, and a picture that only turns grey says nothing.
+                    guard let person else { continue }
+                    let picture = result.cropped(to: bounds)
+                    switch layer.look ?? .cutOut {
+                    case .cutOut: result = MatteLook.cutOut(picture, person: person, amount: layer.opacity)
+                    case .depth:
+                        let share = Double(look.sourceUs - layer.startUs) / Double(max(1, layer.endUs - layer.startUs))
+                        result = MatteLook.depth(picture, person: person, towards: CGPoint(x: layer.x, y: layer.y), share: share)
+                    }
+                }
+                let front = result.cropped(to: bounds)
+                var drawn = front
+                for layer in behindLayers where layer.source != .movie {
+                    drawn = media.draw(layer, at: look.sourceUs, on: drawn, canvas: size)
+                }
+                for text in behindTexts {
+                    drawn = (text.card.map { Looks.drawCard(text.note, scene: $0, ink: zoom.cardInk, on: drawn, size: size) }
+                        ?? Looks.drawText(text.note, opacity: text.opacity, plates: zoom.keyPlates, on: drawn, size: size,
+                                          sinceUs: text.sinceUs)).cropped(to: bounds)
+                }
+                result = person.map { MatteLook.inFront(of: drawn, picture: front, person: $0) } ?? drawn
+            }
+            for layer in depth(.texts) where layer.source != .movie {
+                result = media.draw(layer, at: look.sourceUs, on: result, canvas: size)
             }
             var captionUsed: CGFloat = 0
             if let caption = look.caption {
@@ -1158,8 +1335,11 @@ struct EditRenderer {
                     let rect = camera.rect(canvas: size)
                     return CGRect(x: rect.minX, y: size.height - rect.maxY, width: rect.width, height: rect.height)
                 }
-                let drawn = Looks.drawCaption(caption.line, track: caption.track, settings: caption.settings, on: result, size: size,
-                                              highlight: caption.highlight, avoid: bubble)
+                let drawn = caption.look.map {
+                    Looks.drawCaptionCard(caption.line, look: $0, atSourceUs: look.sourceUs, speed: look.speed, settings: caption.settings,
+                                          ink: zoom.cardInk, on: result, size: size, avoid: bubble)
+                } ?? Looks.drawCaption(caption.line, track: caption.track, settings: caption.settings, on: result, size: size,
+                                       highlight: caption.highlight, avoid: bubble)
                 result = drawn.image.cropped(to: CGRect(origin: .zero, size: size))
                 captionUsed = drawn.used
             }
@@ -1169,9 +1349,10 @@ struct EditRenderer {
                                        size: size, below: sameEdge ? captionUsed - min(size.width, size.height) * 0.05 : 0)
                     .cropped(to: CGRect(origin: .zero, size: size))
             }
-            for text in look.texts {
-                result = Looks.drawText(text.note, opacity: text.opacity, plates: zoom.keyPlates, on: result, size: size,
-                                        sinceUs: text.sinceUs)
+            for text in look.texts where text.note.behind == nil {
+                result = (text.card.map { Looks.drawCard(text.note, scene: $0, ink: zoom.cardInk, on: result, size: size) }
+                    ?? Looks.drawText(text.note, opacity: text.opacity, plates: zoom.keyPlates, on: result, size: size,
+                                      sinceUs: text.sinceUs))
                     .cropped(to: CGRect(origin: .zero, size: size))
             }
             // fx B (round 4)
@@ -1186,6 +1367,8 @@ struct EditRenderer {
                         result = cameraFeed.draw(camera, atSourceUs: look.sourceUs, on: result, canvas: size)
                             .cropped(to: CGRect(origin: .zero, size: size))
                     }
+                case let .media(layer) where layer.source == .movie || layer.behind != nil:
+                    continue
                 case let .media(layer):
                     result = media.draw(layer, at: look.sourceUs, on: result, canvas: size)
                 }
@@ -1212,7 +1395,10 @@ struct EditRenderer {
         // sped-up clip packs its frames closer (2× gave 74 fps). Without a timing track `frameDuration` decides.
         videoComposition.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
 
-        let tracks = project.audio.include ? try await asset.loadTracks(withMediaType: .audio) : []
+        let sound = project.audio.include ? try await SoundHoles.filled(asset) : asset
+        // A track alone does not retain its source asset through the inserts.
+        defer { withExtendedLifetime(sound) {} }
+        let tracks = project.audio.include ? try await sound.loadTracks(withMediaType: .audio) : []
         // A saved edit carries its sidecar identities even when exported without an open editor session.
         let mixedFrom = audioFacts?.mixedFrom ?? (project.audio.lanes ?? []).compactMap { lane -> EditProject.AudioFacts.Mixed? in
             guard lane.source == .mic || lane.source == .system, let file = lane.file else { return nil }
@@ -1230,22 +1416,17 @@ struct EditRenderer {
                 let gain = lane.muted ? 0 : Float(lane.volume * project.audio.volume)
                 let muted = (lane.mutedRanges ?? []).compactMap { $0.endUs > $0.startUs ? $0.startUs..<$0.endUs : nil }
                 if let file = lane.file {
-                    if let input = await mix.file(AVURLAsset(url: media.fileURL(file)), gain: gain, span: movieSpan,
-                                                  originUs: Int64(lane.offsetMs) * 1000, muted: muted, warnings: warnings) {
-                        inputs.append(input)
-                    }
-                } else if let i = lane.track, played.remove(i) != nil,
-                          let input = try await mix.add(tracks[i], gain: gain, span: movieSpan, muted: muted) {
-                    inputs.append(input)
+                    inputs += await mix.file(AVURLAsset(url: media.fileURL(file)), gain: gain, span: movieSpan,
+                                             originUs: Int64(lane.offsetMs) * 1000, muted: muted, warnings: warnings)
+                } else if let i = lane.track, played.remove(i) != nil {
+                    inputs += try await mix.add(tracks[i], gain: gain, span: movieSpan, muted: muted)
                 }
             }
             for layer in project.layers?.media ?? [] where layer.kind == .video && layer.videoSound && !layer.hidden {
                 guard layer.endUs > layer.startUs, let feed = media.video(layer) else { continue }
                 let origin = layer.startUs - feed.startUs(for: layer)
-                if let input = await mix.file(feed.asset, gain: Float(project.audio.volume), span: layer.startUs..<layer.endUs,
-                                              originUs: origin, periodUs: layer.loop ? feed.durationUs : nil, warnings: warnings) {
-                    inputs.append(input)
-                }
+                inputs += await mix.file(feed.asset, gain: Float(project.audio.volume), span: layer.startUs..<layer.endUs,
+                                         originUs: origin, periodUs: layer.loop ? feed.durationUs : nil, warnings: warnings)
             }
         }
         // R4 9 intro and end cards: the music runs under the cards too; everything the movie times moves by the intro.
@@ -1367,7 +1548,7 @@ final class EditExporter {
     /// `isCancelled` is read every 0.25 s while the session runs; true stops it, removes the partial file and throws a
     /// CancellationError. Both closures run on the main actor; the rest (the cursor track, the composition, the files)
     /// does not.
-    nonisolated static func export(project: EditProject, to url: URL, audioFacts: EditProject.AudioFacts? = nil,
+    nonisolated static func export(project: EditProject, to url: URL, audioFacts: EditProject.AudioFacts? = nil, maxFps: Double? = nil,
                                    isCancelled: @escaping @MainActor () -> Bool = { false },
                                    onProgress: @escaping @MainActor (Double) -> Void) async throws -> Result {
         let started = Date()
@@ -1379,7 +1560,7 @@ final class EditExporter {
         let zoom = ZoomState(project: project, cursor: CursorTrack.load(project.source.cursor))
         // R4 9 intro and end cards: only the export plays them.
         let rendered = try await EditRenderer.render(project: project, asset: asset, zoom: zoom, maxHeight: project.export.maxHeight,
-                                                     cards: true, size: project.export.size, audioFacts: audioFacts)
+                                                     cards: true, size: project.export.size, maxFps: maxFps, audioFacts: audioFacts)
         let preset = project.export.codec == .hevc ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
         guard let session = AVAssetExportSession(asset: rendered.composition, presetName: preset) else {
             throw ExportError.noSession(preset)

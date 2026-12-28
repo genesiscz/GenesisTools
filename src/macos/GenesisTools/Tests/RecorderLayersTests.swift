@@ -108,6 +108,13 @@ final class RecorderLayersTests: XCTestCase {
         draft.audio.lanes = mark.audioLanes(facts: facts)
         draft.audio.lanes?[1].muted = false
         XCTAssertEqual(EditOpDiff.ops(from: mark, to: draft), [.audioLane(.init(id: "system", muted: false))])
+        var movie = mark
+        movie.audio.lanes = [.init(id: "movie-0", source: .movie, file: "a.voice.m4a", track: 0, name: "Voice only")]
+        var own = movie
+        own.audio.lanes?[0].file = nil
+        own.audio.lanes?[0].name = nil
+        XCTAssertEqual(EditOpDiff.ops(from: movie, to: own), [.audioLane(.init(id: "movie-0", name: "", file: ""))],
+                       "an undo of the voice-only sound is one op")
         XCTAssertEqual(EditorModel.changeName(from: mark, to: draft).name, "Unmute System sound")
         mark = try project(withLayers())
         draft = mark

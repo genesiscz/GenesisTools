@@ -76,7 +76,8 @@ enum Looks {
         // (the recorder face crashed three times on 2026-12-15 once an HDR movie's frames read after its first GOP).
         guard box.width >= 2, box.height >= 2, box.width < 32_768, box.height < 32_768, opacity > 0.001 else { return image }
         let key = "\(shape.id) \(shape.kind) \(shape.x1) \(shape.y1) \(shape.x2) \(shape.y2) \(shape.color) \(shape.width) \(extent.size)" as NSString
-        let complete = drawn >= 0.999
+        // A shape that follows something has another place in every frame, so keeping its drawings only fills the cache.
+        let complete = drawn >= 0.999 && shape.track == nil
         var picture = complete ? shapeCache.object(forKey: key) : nil
         if picture == nil {
             picture = renderShape(shape, drawn: drawn, line: line, tail: tail, head: head, box: box)
@@ -429,18 +430,19 @@ enum Looks {
                                              maxHeight: 0, aspect: project.frame?.aspect)
         let focus = ZoomState.coverFocus(atSourceUs: sourceUs, project: project, track: cursor, view: view)
         return sourceToCanvas(view: view, frame: project.frame, picture: sizes.picture, canvas: sizes.canvas, coverFocus: focus,
+                              kept: FocusTrack.kept(atSourceUs: sourceUs, project: project, view: view),
                               tilt: project.tilt.flatMap { TiltLook.pose(atOutputUs: outUs, lengthUs: project.outputDurationUs, tilt: $0) },
                               canvasView: ZoomCurve.canvasView(atSource: sourceUs, project: project))
     }
 
     static func sourceToCanvas(view: ZoomCurve.View, frame: EditProject.Frame?, picture: CGSize, canvas: CGSize,
-                               coverFocus: CGPoint = CGPoint(x: 0.5, y: 0.5), tilt: TiltLook.Pose? = nil,
+                               coverFocus: CGPoint = CGPoint(x: 0.5, y: 0.5), kept: CGPoint? = nil, tilt: TiltLook.Pose? = nil,
                                canvasView: ZoomCurve.View = .whole) -> SourceToCanvas {
         let shown = view.rect
         var map = SourceToCanvas(scaleX: 1 / shown.width, offsetX: -shown.minX / shown.width,
                                  scaleY: 1 / shown.height, offsetY: -shown.minY / shown.height)
         if let frame {
-            let placement = framePlacement(frame, picture: picture, canvas: canvas, focus: coverFocus)
+            let placement = framePlacement(frame, picture: picture, canvas: canvas, focus: coverFocus, kept: kept)
             let crop = placement.crop ?? .zero
             let s = placement.scale
             // Core Image counts y from the bottom: the picture's top (y 0) is at height H before the crop.
@@ -488,12 +490,13 @@ enum Looks {
         }
     }
 
+    /// `kept` is the camera path's point (FocusTrack), 0...1 of `picture`; it wins over `focus` and the layout's own.
     static func framePlacement(_ frame: EditProject.Frame, picture: CGSize, canvas size: CGSize,
-                               focus: CGPoint = CGPoint(x: 0.5, y: 0.5)) -> FramePlacement {
+                               focus: CGPoint = CGPoint(x: 0.5, y: 0.5), kept: CGPoint? = nil) -> FramePlacement {
         let unit = min(size.width, size.height)
         let padding = frame.padding * unit
         let room = CGSize(width: max(2, size.width - 2 * padding), height: max(2, size.height - 2 * padding))
-        var crop = frame.fit == .cover ? coverCrop(picture: picture, room: room, focus: focus) : nil
+        var crop = frame.fit == .cover ? coverCrop(picture: picture, room: room, focus: kept ?? focus) : nil
         let shown = crop?.size ?? picture
         // R5 4 frame layouts: the fitted size times the layout's scale, against the edge it names (Core Image y up).
         let layout = frame.layout ?? .init()
@@ -506,9 +509,11 @@ enum Looks {
             let base = crop ?? CGRect(origin: .zero, size: picture)
             let visible = CGSize(width: boxWidth / scale, height: boxHeight / scale)
             let keep = layout.focus ?? .init()
-            let centerX = min(max(base.minX + CGFloat(keep.x) * base.width, base.minX + visible.width / 2), base.maxX - visible.width / 2)
             // Core Image counts y from the bottom; the focus counts it from the top.
-            let centerY = min(max(base.maxY - CGFloat(keep.y) * base.height, base.minY + visible.height / 2), base.maxY - visible.height / 2)
+            let at = kept.map { CGPoint(x: $0.x * picture.width, y: (1 - $0.y) * picture.height) }
+                ?? CGPoint(x: base.minX + CGFloat(keep.x) * base.width, y: base.maxY - CGFloat(keep.y) * base.height)
+            let centerX = min(max(at.x, base.minX + visible.width / 2), base.maxX - visible.width / 2)
+            let centerY = min(max(at.y, base.minY + visible.height / 2), base.maxY - visible.height / 2)
             crop = CGRect(x: centerX - visible.width / 2, y: centerY - visible.height / 2, width: visible.width, height: visible.height)
             width = boxWidth
             height = boxHeight

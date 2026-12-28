@@ -166,7 +166,12 @@ final class ProjectStore {
 
     private func reloadIfChanged() {
         defer { watch() }
-        guard let data = try? Data(contentsOf: url), let project = try? EditProject.decode(data, at: url) else { return }
+        do { try readAgain() } catch { HubPerf.log("recorder.editor: \(url.lastPathComponent) could not be read: \(error)") }
+    }
+
+    /// What the file says now, when this window has not seen it yet.
+    func readAgain() throws {
+        let project = try EditProject.decode(Data(contentsOf: url), at: url)
         guard project.revision > lastWritten else { return }
         lastWritten = project.revision
         HubPerf.log("recorder.editor: \(url.lastPathComponent) changed on disk (revision \(project.revision) by \(project.updatedBy ?? "?"))")

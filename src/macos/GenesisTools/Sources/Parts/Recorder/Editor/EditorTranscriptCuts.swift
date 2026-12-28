@@ -13,6 +13,8 @@ struct TranscriptLineWords: Decodable, Equatable {
         let end: Double
         /// Timed from where its letters sit in the line, not by the transcriber.
         let estimated: Bool
+        /// The level at which `cutFillers` takes it; nil for every other word.
+        var filler: FillerLevel?
     }
 
     /// Source seconds.
@@ -31,7 +33,7 @@ struct TranscriptWordsSource: Equatable {
 
 /// Which filler words "Cut Fillers" takes: the sounds only (ehm, hm, um), or also the fillers that are real words
 /// (jako, like). The `cutFillers` op's `level`.
-enum FillerLevel: String, CaseIterable, Identifiable {
+enum FillerLevel: String, Codable, CaseIterable, Identifiable {
     case sounds, all
     var id: String { rawValue }
 
@@ -205,7 +207,6 @@ struct TranscriptWordPicker: View {
     let model: EditorModel
     let line: CaptionTrack.Line
     let close: () -> Void
-    @State private var anchor: Int?
     @State private var picked: ClosedRange<Int>?
 
     init(model: EditorModel, line: CaptionTrack.Line, picked: ClosedRange<Int>? = nil, close: @escaping () -> Void) {
@@ -213,7 +214,6 @@ struct TranscriptWordPicker: View {
         self.line = line
         self.close = close
         _picked = State(initialValue: picked)
-        _anchor = State(initialValue: picked?.lowerBound)
     }
 
     var body: some View {
@@ -226,11 +226,7 @@ struct TranscriptWordPicker: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let words = model.words(of: line) {
-                WrapLayout(spacing: 4, lineSpacing: 4) {
-                    ForEach(Array(words.words.enumerated()), id: \.offset) { index, word in
-                        chip(word.word, index: index)
-                    }
-                }
+                WordChips(words.words.map(\.word), hint: "Picks this word to cut; with Shift, every word up to it", picked: $picked)
                 if let picked, words.words[picked].contains(where: \.estimated) {
                     Text("These times are estimated from the letters of the line; play the cut to check it.")
                         .font(.system(size: 10.5)).foregroundStyle(.secondary)
@@ -263,36 +259,5 @@ struct TranscriptWordPicker: View {
         }
         .padding(12)
         .frame(width: 320, alignment: .leading)
-    }
-
-    private func chip(_ word: String, index: Int) -> some View {
-        let on = picked?.contains(index) == true
-        return Button {
-            pick(index, extending: NSEvent.modifierFlags.contains(.shift))
-        } label: {
-            Text(verbatim: word)
-                .font(.system(size: 12))
-                .padding(.horizontal, 6).padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color.red.opacity(0.32) : Color.white.opacity(0.07)))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(on ? Color.red.opacity(0.7) : Color.clear))
-                .strikethrough(on)
-                .contentShape(RoundedRectangle(cornerRadius: 5))
-        }
-        .buttonStyle(.genHoverPlain())
-        .accessibilityLabel(word)
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint("Picks this word to cut; with Shift, every word up to it")
-    }
-
-    private func pick(_ index: Int, extending: Bool) {
-        if extending, let anchor {
-            picked = min(anchor, index)...max(anchor, index)
-        } else if picked == index...index {
-            picked = nil
-            anchor = nil
-        } else {
-            picked = index...index
-            anchor = index
-        }
     }
 }

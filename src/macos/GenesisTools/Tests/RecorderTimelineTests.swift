@@ -105,9 +105,41 @@ final class RecorderTimelineTests: XCTestCase {
 
     /// The scale the timeline draws at for a viewport: fitted unless the model sets one.
     private func scale(_ model: EditorModel, width: CGFloat) -> TimelineScale {
-        if model.pointsPerSecond > 0 { return TimelineScale(pointsPerSecond: model.pointsPerSecond) }
-        let fit = Double(max(200, width - 2 * TimelineScale().inset)) / (Double(model.durationUs) / 1_000_000)
-        return TimelineScale(pointsPerSecond: fit)
+        TimelineView.scale(model, width: width)
+    }
+
+    func testTheTimelineEndsWithAWholeLane() {
+        let model = model()
+        let layout = TimelineLayout(model: model)
+        XCTAssertEqual(layout.height(atMost: 2_000), layout.totalHeight, "with room for all of them, all lanes show")
+        let clipsEnd = layout.clipTop + TimelineView.clipLaneHeight, soundEnd = layout.audioTop + TimelineView.audioLaneHeight
+        let half = layout.height(atMost: soundEnd - 10)
+        XCTAssertLessThanOrEqual(half, layout.audioTop, "no half of the sound lane")
+        XCTAssertGreaterThanOrEqual(half, clipsEnd, "the clips are whole")
+    }
+
+    /// The timeline is zoomed in and scrolled: the clips move, and the words before them stay.
+    func testTheNamesOfTheLanesStayWhileTheTimelineScrolls() throws {
+        try XCTSkipUnless(RecorderSkin.isCutout, "the classic look has no names")
+        let model = model(zooms: [.init(id: "z", startUs: 1_000_000, endUs: 9_000_000)])
+        model.pointsPerSecond = 400
+        let window = host(model, width: 900), content = try XCTUnwrap(window.contentView)
+        func scroller(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scroller).first }
+        func picture(_ rect: NSRect) throws -> Data {
+            let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: rect))
+            content.cacheDisplay(in: rect, to: bitmap)
+            return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        }
+        let top = TimelineView.effectsTop, height = TimelineLayout(model: model).clipTop + TimelineView.clipLaneHeight - top
+        let y = content.isFlipped ? top : content.bounds.height - top - height
+        let names = NSRect(x: 0, y: y, width: TimelineView.inset - 8, height: height), lanes = NSRect(x: 200, y: y, width: 500, height: height)
+        let before = (names: try picture(names), lanes: try picture(lanes))
+        let scroll = try XCTUnwrap(scroller(content))
+        scroll.contentView.scroll(to: NSPoint(x: 300, y: 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        pump(0.3)
+        XCTAssertNotEqual(try picture(lanes), before.lanes, "the lanes scrolled")
+        XCTAssertEqual(try picture(names), before.names)
     }
 
     func testAZoomedLaneDrawsOnlyTheBarsNearTheScrollView() {
@@ -180,13 +212,13 @@ final class RecorderTimelineTests: XCTestCase {
     func testAClickOnAZoomSelectsItAndDeleteRemovesItWithUndo() {
         let zoom = EditProject.Zoom(id: "z1", startUs: 6_000_000, endUs: 8_000_000, scale: 1.5)
         let model = model(zooms: [zoom])
-        model.tab = .clip
+        model.tool = .cut
         let width: CGFloat = 1000
         let window = host(model, width: width)
         let scale = scale(model, width: width)
         click(window, x: scale.x(7_000_000), y: zoomLaneY)
         XCTAssertEqual(model.selection, .zoom("z1"), "a click on the zoom selects it")
-        XCTAssertEqual(model.tab, .zoom, "and opens it in the Zoom panel")
+        XCTAssertEqual(model.tool, .zoom, "and opens it in its tool")
         XCTAssertEqual(model.project.zooms.count, 1, "a click on a zoom never adds another")
 
         model.deleteSelection()
@@ -992,9 +1024,9 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertNil(FrameProbe.frames["recorder.timeline.display.3"], "a display with no frames has no row")
         XCTAssertNotNil(FrameProbe.frames["recorder.timeline.displaySwitch.20000000"], "each switch has its line")
         let switchLine = try XCTUnwrap(FrameProbe.frames["recorder.timeline.displaySwitch.10000000"])
-        XCTAssertEqual(switchLine.midX, row.minX + TimelineScale(pointsPerSecond: model.fittedPointsPerSecond).x(10_000_000),
+        XCTAssertEqual(switchLine.midX, row.minX + TimelineView.scale(model, width: 900).x(10_000_000),
                        accuracy: 1.5, "the line's hit area sits where it is drawn")
-        let scale = TimelineScale(pointsPerSecond: model.fittedPointsPerSecond)
+        let scale = TimelineView.scale(model, width: 900)
         click(window, x: row.minX + scale.x(7_000_000), y: row.midY)
         XCTAssertEqual(calls.last, ["recorder", "proxy", recording.path, "--keep-plan", "--switch", "0.000-10.000=2"])
 

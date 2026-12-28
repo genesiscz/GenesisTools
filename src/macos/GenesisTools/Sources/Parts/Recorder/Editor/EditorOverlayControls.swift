@@ -31,14 +31,14 @@ struct CaptionsStyleSection: View {
                 .instantTooltip("Word by word colours each word as it is said, from the transcript's word times")
             if let style, style.kind == .karaoke {
                 HStack(spacing: 8) {
-                    Text("Said words").font(.system(size: 12.5, weight: .medium)).foregroundStyle(RecorderPalette.text)
+                    Text("Said words").font(.system(size: 12.5, weight: .medium)).foregroundStyle(RecorderPalette.label)
                     Spacer()
                     ForEach(Self.colors, id: \.hex) { color in
                         let picked = style.color.uppercased() == color.hex
                         Button { model.setLooks { $0.captionsStyle?.color = color.hex } } label: {
                             Circle().fill(Color(nsColor: NSColor(ciColor: Looks.color(color.hex))))
                                 .frame(width: 18, height: 18)
-                                .overlay(Circle().strokeBorder(Color.white.opacity(picked ? 0.95 : 0), lineWidth: 2))
+                                .overlay(Circle().strokeBorder(RecorderPalette.ink(picked ? 0.95 : 0), lineWidth: 2))
                         }
                         .buttonStyle(.genHoverPlain())
                         .instantTooltip(color.name)
@@ -71,7 +71,7 @@ struct ProgressBarSection: View {
                 .accessibilityIdentifier("recorder.style.progress")
             if let bar, bar.show {
                 HStack(spacing: 8) {
-                    Text("Colour").font(.system(size: 12.5, weight: .medium)).foregroundStyle(RecorderPalette.text)
+                    Text("Colour").font(.system(size: 12.5, weight: .medium)).foregroundStyle(RecorderPalette.label)
                     Spacer()
                     ForEach([("White", "#FFFFFF")] + CaptionsStyleSection.colors.map { ($0.name, $0.hex) }, id: \.1) { name, hex in
                         let picked = bar.color.uppercased() == hex
@@ -85,10 +85,10 @@ struct ProgressBarSection: View {
                         .accessibilityLabel("\(name)\(picked ? ", chosen" : "")")
                     }
                 }
-                SectionLabel(text: "Height", value: String(format: "%.1f %%", bar.height * 100))
-                Slider(value: Binding(get: { bar.height }, set: { value in set { $0.height = (value * 1000).rounded() / 1000 } }), in: 0.002...0.03)
-                    .accessibilityLabel("Progress bar height")
-                    .accessibilityIdentifier("recorder.style.progressHeight")
+                InspectorSlider("Height", shows: String(format: "%.1f %%", bar.height * 100), value: bar.height, in: 0.002...0.03, step: 1.0 / 1000,
+                                id: "recorder.style.progressHeight", spoken: "Progress bar height") { value in
+                    set { $0.height = value }
+                }
                 SwitchRow("Chapter names", isOn: Binding(get: { bar.chapters }, set: { on in set { $0.chapters = on } }))
                     .instantTooltip("Each marker's name shows when its chapter starts")
                     .accessibilityIdentifier("recorder.style.progressChapters")
@@ -104,10 +104,10 @@ struct ProgressBarSection: View {
                     .font(.system(size: 12.5))
                     .instantTooltip("Free area puts the name beside the movie (the frame's padding or a phone preset's free side), never over it; without a frame it sits at the bottom left above the bar")
                     .accessibilityIdentifier("recorder.style.progressChapterPlace")
-                    SectionLabel(text: "Name shows for", value: String(format: "%.1f s", Double(bar.chapterMs) / 1000))
-                    Slider(value: Binding(get: { Double(bar.chapterMs) }, set: { value in set { $0.chapterMs = Int((value / 250).rounded() * 250) } }),
-                           in: EditLimits.progressChapterMs)
-                        .accessibilityLabel("How long a chapter's name shows")
+                    InspectorSlider("Name shows for", shows: String(format: "%.1f s", Double(bar.chapterMs) / 1000), value: Double(bar.chapterMs), in: EditLimits.progressChapterMs,
+                                    spoken: "How long a chapter's name shows") { value in
+                        set { $0.chapterMs = Int((value / 250).rounded() * 250) }
+                    }
                 }
                 if model.markers.isEmpty {
                     Text("No markers yet: the bar has no chapters. Add one from a range on the timeline or with movie.marker().")
@@ -218,9 +218,9 @@ struct CardsSection: View {
 
     private func seconds(_ title: String, _ value: Double, set: @escaping (Double) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            SectionLabel(text: title, value: String(format: "%.1f s", value))
-            Slider(value: Binding(get: { value }, set: { set(($0 * 2).rounded() / 2) }), in: EditLimits.cardSeconds)
-                .accessibilityLabel(title)
+            InspectorSlider(title, shows: String(format: "%.1f s", value), value: value, in: EditLimits.cardSeconds, step: 1.0 / 2) { value in
+                set(value)
+            }
         }
     }
 }
@@ -238,7 +238,7 @@ private struct CardStill: View {
             if let image {
                 Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fit)
             } else {
-                Rectangle().fill(Color.white.opacity(0.05)).aspectRatio(size.width / size.height, contentMode: .fit)
+                Rectangle().fill(RecorderPalette.ink(0.05)).aspectRatio(size.width / size.height, contentMode: .fit)
             }
         }
         // A tall still would make the sidebar long.
@@ -275,12 +275,10 @@ struct TextAnimateControls: View {
                              }),
                              minSegmentWidth: 70, identifier: "recorder.text.animate", fillsWidth: true)
             if let animate = note.animate {
-                SectionLabel(text: "Takes", value: String(format: "%.1f s", Double(animate.ms) / 1000))
-                Slider(value: Binding(get: { Double(animate.ms) }, set: { value in
+                InspectorSlider("Takes", shows: String(format: "%.1f s", Double(animate.ms) / 1000), value: Double(animate.ms), in: EditLimits.textAnimateMs,
+                                id: "recorder.text.animateMs", spoken: "How long the text takes to come in") { value in
                     model.updateText(id) { $0.animate?.ms = Int((value / 100).rounded() * 100) }
-                }), in: EditLimits.textAnimateMs)
-                .accessibilityLabel("How long the text takes to come in")
-                .accessibilityIdentifier("recorder.text.animateMs")
+                }
             }
         }
     }

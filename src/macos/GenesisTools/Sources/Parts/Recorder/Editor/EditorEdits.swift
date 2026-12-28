@@ -139,6 +139,7 @@ extension EditorModel {
                         self.refreshUndoState()
                     }
                     self.adopt(answer.project, rebuild: Self.needsNewMovie(self.project, answer.project))
+                    if answer.project != open.mark { self.onSaved?(Self.changeName(from: open.mark, to: answer.project).name) }
                 case let .failure(error):
                     if let at = self.undoStack.lastIndex(of: .edit(open.mark)) { self.undoStack.remove(at: at) }
                     self.refreshUndoState()
@@ -213,6 +214,7 @@ extension EditorModel {
         guard next != before || next != project else { return }
         record(before: before)
         adopt(next, rebuild: Self.needsNewMovie(project, next))
+        onSaved?(Self.changeName(from: before, to: next).name)
     }
 
     /// One undo step in the Edit menu's names; the service (or the CLI's undo file) holds the step itself.
@@ -350,7 +352,7 @@ extension EditorModel {
             switch result {
             case let .success(answer):
                 self.adopt(answer.project, rebuild: Self.needsNewMovie(self.project, answer.project))
-                self.announce("Undid", (name: "an Earlier Change", tab: nil))
+                self.announce("Undid", (name: "an Earlier Change", tool: nil))
             case let .failure(error):
                 if let at = self.redoStack.lastIndex(of: counterpart) { self.redoStack.remove(at: at) }
                 self.earlierSteps += 1
@@ -557,7 +559,20 @@ extension EditorModel {
     func fileChanged(_ next: EditProject) {
         let known = max(session.revision ?? .max, session.notifiedRevision ?? .min)
         if session.isOnline, next.revision <= known { return }
+        guard session.isOnline || ownOpsRunning == 0 else {
+            changedMeanwhile = next
+            return
+        }
         adoptExternal(next)
+    }
+
+    /// Without the service the watch can see the change of a command before the command ends. The answer of the command
+    /// carries that change, so taking it from the watch too made two steps back of one. What another writer saved after
+    /// the command, or beside one that failed, is taken here.
+    func takeMeanwhile() {
+        guard let next = changedMeanwhile else { return }
+        changedMeanwhile = nil
+        if next.revision > project.revision { adoptExternal(next) }
     }
 
     /// An agent changed the edit file: its version replaces this one, and this one stays one undo away.

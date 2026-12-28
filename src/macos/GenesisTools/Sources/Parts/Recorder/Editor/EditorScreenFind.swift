@@ -198,16 +198,28 @@ extension EditorModel {
 /// The Find tab's content.
 struct ScreenFindInspector: View {
     @Bindable var model: EditorModel
-    @State private var pending: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Find on Screen").font(.system(size: 15, weight: .semibold))
+                Text("Find on Screen").font(RecorderSkin.title)
                 Text("Text that was on the screen while it recorded. A click on a moment goes there.")
                     .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            ScreenFindBox(model: model)
+            if model.screenTextKnown != false { ScreenFindResults(model: model) }
+        }
+    }
+}
+
+/// The search field, or why there is nothing to search.
+struct ScreenFindBox: View {
+    @Bindable var model: EditorModel
+    @State private var pending: Task<Void, Never>?
+
+    var body: some View {
+        Group {
             if model.screenTextKnown == false {
                 // No movie and no frames: no search box that can only ever answer "nothing".
                 Label {
@@ -220,7 +232,6 @@ struct ScreenFindInspector: View {
                 .accessibilityIdentifier("recorder.find.noText")
             } else {
                 searchBox
-                results
             }
         }
         .task { await model.learnScreenText() }
@@ -251,7 +262,13 @@ struct ScreenFindInspector: View {
             }
     }
 
-    @ViewBuilder private var results: some View {
+}
+
+/// The moments that show the text, and what can be done with the chosen one.
+struct ScreenFindResults: View {
+    @Bindable var model: EditorModel
+
+    var body: some View {
         if model.isSearchingScreen {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)

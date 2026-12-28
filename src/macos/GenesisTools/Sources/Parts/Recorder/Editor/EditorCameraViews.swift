@@ -29,18 +29,15 @@ struct CameraBubbleSection: View {
                                  selection: Binding(get: { camera.corner }, set: { model.changeCamera(.init(corner: $0)) }),
                                  minSegmentWidth: 30, identifier: "recorder.style.cameraCorner", fillsWidth: true)
                     .instantTooltip("A corner keeps the bubble the margin from two edges; Free is where you dragged it")
-                SectionLabel(text: "Size", value: "\(Int((camera.size * 100).rounded()))%")
-                Slider(value: Binding(get: { camera.size }, set: { value in
-                    let size = (value * 100).rounded() / 100
+                InspectorSlider("Size", shows: "\(Int((camera.size * 100).rounded()))%", value: camera.size, in: EditProject.CameraChange.sizeRange, step: 1.0 / 100,
+                                id: "recorder.style.cameraSize", spoken: "Camera bubble size",
+                                help: "The side as a share of the canvas's short side") { value in
+                    let size = value
                     let width = EditProject.layerWidth(forCameraSize: size, canvas: model.layerCanvasSize)
                     if layerControls && (0.05...1).contains(width) {
                         model.continuous("layer:camera:width", [.layer(.init(id: EditProject.cameraLayerID, width: width))])
                     } else { model.changeCamera(.init(size: size)) }
-                }),
-                       in: EditProject.CameraChange.sizeRange)
-                    .accessibilityLabel("Camera bubble size")
-                    .accessibilityIdentifier("recorder.style.cameraSize")
-                    .instantTooltip("The side as a share of the canvas's short side")
+                }
                 SectionLabel(text: "Shape")
                 GenSegmentedTabs("Shape", items: EditProject.CameraShape.allCases.map { .init($0, $0.rawValue.capitalized) },
                                  selection: Binding(get: { camera.shape }, set: { shape in
@@ -61,92 +58,59 @@ struct CameraBubbleSection: View {
 struct CameraBubbleHandle: View {
     @Bindable var model: EditorModel
     let clock: PlayheadClock
-    @State private var grabbed: CGRect?
-    @State private var grabbedCorner: EditProject.CameraCorner?
+    /// The bubble's corner of the canvas as the hand took a corner of the bubble: it can change under the drag.
+    @State private var heldCorner: EditProject.CameraCorner?
 
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
             if let camera = model.project.camera {
                 let rect = camera.rect(canvas: size)
-                let radius = CameraFeed.cornerRadius(camera.shape, side: rect.width)
                 let here = camera.shows(atSourceUs: TimelineMap.sourceTime(atOutput: clock.outUs, in: model.project))
-                let grip = CameraPlacement.grip(grabbedCorner ?? camera.corner)
-                ZStack(alignment: .topLeading) {
-                    Color.clear.allowsHitTesting(false)
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(here ? 0.95 : 0.6),
-                                      style: StrokeStyle(lineWidth: 1.5, dash: here ? [] : [5, 3]))
-                        .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(Color.white.opacity(here ? 0.04 : 0.1)))
-                        .frame(width: rect.width, height: rect.height)
-                        .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                        .offset(x: rect.minX, y: rect.minY)
-                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("recorder.cameraCanvas")).onChanged { value in
-                            let start = grabbed ?? rect
-                            grabbed = start
-                            let center = CGPoint(x: start.midX + value.translation.width, y: start.midY + value.translation.height)
-                            model.changeCamera(CameraPlacement.moved(camera, center: center, in: size))
-                        }.onEnded { _ in grabbed = nil; model.finishGesture() })
+                let grip = Self.grip(heldCorner ?? camera.corner)
+                HandleBox(rect: rect, look: HandleLook(line: .white.opacity(here ? 0.95 : 0.6), fill: .white.opacity(here ? 0.04 : 0.1),
+                                                       radius: CameraFeed.cornerRadius(camera.shape, side: rect.width), isDashed: !here,
+                                                       takesCorners: false),
+                          corners: model.inspectedLayer == nil ? [grip] : HandleCorner.allCases, sizeTip: "Drag to size the bubble",
+                          move: { start, by in
+                              model.changeCamera(CameraPlacement.moved(camera, center: CGPoint(x: start.midX + by.width, y: start.midY + by.height), in: size))
+                          }, resize: { corner, start, by in
+                              if corner == grip {
+                                  let side = CameraPlacement.side(start: start.width, translation: by, corner: camera.corner)
+                                  model.changeCamera(CameraPlacement.resized(camera, side: side, in: size))
+                              } else {
+                                  if heldCorner == nil { heldCorner = camera.corner }
+                                  resize(camera, corner, from: start, by: by, in: size)
+                              }
+                          }, drop: {
+                              heldCorner = nil
+                              model.finishGesture()
+                          }) { frame in
+                    frame
                         .instantTooltip(here ? "Camera bubble: drag to move" : "Camera bubble, hidden here: drag to move")
                         .accessibilityElement()
                         .accessibilityLabel(here ? "Camera bubble" : "Camera bubble, hidden at the playhead")
                         .accessibilityHint("Drag to move it")
                         .accessibilityAction(named: "Bigger") { model.changeCamera(.init(size: camera.size + 0.02)) }
                         .accessibilityAction(named: "Smaller") { model.changeCamera(.init(size: camera.size - 0.02)) }
-                    let corner = CGPoint(x: grip.x < 0 ? rect.minX : rect.maxX, y: grip.y < 0 ? rect.minY : rect.maxY)
-                    LayerResizeGrip()
-                        .position(corner)
-                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("recorder.cameraCanvas")).onChanged { value in
-                            let start = grabbed ?? rect
-                            grabbed = start
-                            let side = CameraPlacement.side(start: start.width, translation: value.translation, corner: camera.corner)
-                            model.changeCamera(CameraPlacement.resized(camera, side: side, in: size))
-                        }.onEnded { _ in grabbed = nil; model.finishGesture() })
-                        .instantTooltip("Drag to size the bubble")
-                        .accessibilityHidden(true)
-                    if model.inspectedLayer != nil {
-                        ForEach(0..<4, id: \.self) { index in
-                            let right = !index.isMultiple(of: 2), bottom = index >= 2
-                            let point = CGPoint(x: right ? rect.maxX : rect.minX, y: bottom ? rect.maxY : rect.minY)
-                            if point != corner {
-                                LayerResizeGrip()
-                                    .position(point)
-                                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("recorder.cameraCanvas"))
-                                        .onChanged { value in
-                                            let base = grabbed ?? rect
-                                            grabbed = base
-                                            if grabbedCorner == nil { grabbedCorner = camera.corner }
-                                            let delta = ((right ? 1.0 : -1.0) * value.translation.width
-                                                + (bottom ? 1.0 : -1.0) * value.translation.height) / 2
-                                            let resized = CameraPlacement.resized(camera, side: base.width + delta, in: size)
-                                            guard let fraction = resized.size else { return }
-                                            let half = fraction * min(size.width, size.height) / 2
-                                            let x = right ? base.minX + half : base.maxX - half
-                                            let y = bottom ? base.minY + half : base.maxY - half
-                                            model.changeCamera(.init(x: min(1, max(0, x / size.width)),
-                                                                     y: min(1, max(0, y / size.height)), size: fraction))
-                                        }.onEnded { _ in grabbed = nil; grabbedCorner = nil; model.finishGesture() })
-                                    .instantTooltip("Drag to size the bubble")
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                    }
                 }
-                .coordinateSpace(name: "recorder.cameraCanvas")
             }
         }
     }
-}
 
-/// The visible dot stays small while the pointer can grab a full 26-point square.
-private struct LayerResizeGrip: View {
-    var body: some View {
-        Circle().fill(.white)
-            .overlay(Circle().strokeBorder(.black.opacity(0.5), lineWidth: 1))
-            .frame(width: 10, height: 10)
-            .frame(width: 26, height: 26)
-            .contentShape(Rectangle())
+    private static func grip(_ corner: EditProject.CameraCorner) -> HandleCorner {
+        let grip = CameraPlacement.grip(corner)
+        return HandleCorner.allCases.first { $0.isRight == (grip.x >= 0) && $0.isBottom == (grip.y >= 0) } ?? .topLeft
+    }
+
+    /// A corner that is not the bubble's own grip: the opposite corner stays where it is.
+    private func resize(_ camera: EditProject.Camera, _ corner: HandleCorner, from start: CGRect, by: CGSize, in size: CGSize) {
+        let delta = ((corner.isRight ? 1.0 : -1.0) * by.width + (corner.isBottom ? 1.0 : -1.0) * by.height) / 2
+        guard let fraction = CameraPlacement.resized(camera, side: start.width + delta, in: size).size else { return }
+        let half = fraction * min(size.width, size.height) / 2
+        let x = corner.isRight ? start.minX + half : start.maxX - half
+        let y = corner.isBottom ? start.minY + half : start.maxY - half
+        model.changeCamera(.init(x: min(1, max(0, x / size.width)), y: min(1, max(0, y / size.height)), size: fraction))
     }
 }
 
@@ -155,7 +119,6 @@ struct MediaLayerHandle: View {
     let layer: EditProject.MediaLayer
     let clock: PlayheadClock
     @State private var aspect: CGFloat?
-    @State private var start: CGRect?
     @State private var draft: CGRect?
 
     var body: some View {
@@ -163,37 +126,29 @@ struct MediaLayerHandle: View {
             let size = geometry.size
             let time = TimelineMap.sourceTime(atOutput: clock.outUs, in: model.project)
             if !layer.hidden, layer.startUs <= time, time < layer.endUs,
-               let ratio = layer.shape == nil ? aspect : 1, ratio > 0, size.width > 0, size.height > 0 {
+               let ratio = layer.shape == nil ? shownAspect : 1, ratio > 0, size.width > 0, size.height > 0 {
                 let width = layer.width * size.width
                 let height = width / ratio
                 let saved = CGRect(x: layer.x * size.width - width / 2, y: layer.y * size.height - height / 2,
                                    width: width, height: height)
                 let rect = draft ?? saved
-                let radius = layer.shape.map { CameraFeed.cornerRadius($0, side: rect.width) } ?? 0
-                ZStack(alignment: .topLeading) {
-                    Color.clear.allowsHitTesting(false)
-                    RoundedRectangle(cornerRadius: radius)
-                        .strokeBorder(.white, lineWidth: 1.5)
-                        .frame(width: rect.width, height: rect.height)
-                        .contentShape(Rectangle())
-                        .position(x: rect.midX, y: rect.midY)
-                        .gesture(drag(saved: saved, size: size))
+                HandleBox(rect: rect, look: HandleLook(radius: layer.shape.map { CameraFeed.cornerRadius($0, side: rect.width) } ?? 0),
+                          sizeTip: "Drag to resize \(layer.displayName)",
+                          move: { start, by in
+                              draft = HandleGeometry.held(start.offsetBy(dx: by.width, dy: by.height), middleIn: size)
+                          }, resize: { corner, start, by in
+                              draft = HandleGeometry.held(HandleGeometry.scaled(start, corner: corner, by: by, width: size.width * 0.05...size.width),
+                                                          middleIn: size)
+                          }, drop: { drop(saved: saved, size: size) }) { frame in
+                    frame
                         .instantTooltip("Drag \(layer.displayName) to move it")
                         .accessibilityLabel("Move \(layer.displayName)")
-                    ForEach(0..<4, id: \.self) { corner in
-                        LayerResizeGrip()
-                            .position(x: corner.isMultiple(of: 2) ? rect.minX : rect.maxX,
-                                      y: corner < 2 ? rect.minY : rect.maxY)
-                            .gesture(drag(saved: saved, size: size, corner: corner))
-                            .instantTooltip("Drag to resize \(layer.displayName)")
-                            .accessibilityHidden(true)
-                    }
                 }
-                .coordinateSpace(name: "recorder.layerCanvas")
             }
         }
         .task(id: layer.file) {
             aspect = nil
+            guard layer.source != .movie else { return }
             let folder = URL(fileURLWithPath: model.project.source.video).deletingLastPathComponent()
             let url = URL(fileURLWithPath: layer.file, relativeTo: folder)
             let result = await Self.aspect(of: url, kind: layer.kind)
@@ -201,34 +156,20 @@ struct MediaLayerHandle: View {
         }
     }
 
-    private func drag(saved: CGRect, size: CGSize, corner: Int? = nil) -> some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .named("recorder.layerCanvas"))
-            .onChanged { value in
-                let origin = start ?? saved
-                start = origin
-                let dx = value.translation.width, dy = value.translation.height
-                if let corner {
-                    let right = !corner.isMultiple(of: 2), bottom = corner >= 2
-                    let slope = origin.height / origin.width
-                    let grow = ((right ? dx : -dx) + (bottom ? dy : -dy) * slope) / (1 + slope * slope)
-                    let width = min(size.width, max(size.width * 0.05, origin.width + grow))
-                    let height = width * slope
-                    draft = CGRect(x: right ? origin.minX : origin.maxX - width, y: bottom ? origin.minY : origin.maxY - height,
-                                   width: width, height: height)
-                } else {
-                    draft = origin.offsetBy(dx: dx, dy: dy)
-                }
-                if let rect = draft {
-                    let cx = min(size.width, max(0, rect.midX)), cy = min(size.height, max(0, rect.midY))
-                    draft = rect.offsetBy(dx: cx - rect.midX, dy: cy - rect.midY)
-                }
-            }
-            .onEnded { _ in
-                defer { start = nil; draft = nil }
-                guard let rect = draft, rect != saved else { return }
-                model.edit([.layer(.init(id: layer.id, x: rect.midX / size.width,
-                                         y: rect.midY / size.height, width: corner == nil ? nil : rect.width / size.width))])
-            }
+    /// Width over height of the part the layer shows.
+    private var shownAspect: CGFloat? {
+        let source = model.project.source
+        let whole = layer.source == .movie ? CGFloat(source.width) / CGFloat(max(1, source.height)) : aspect
+        guard let crop = layer.crop, crop.height > 0 else { return whole }
+        return whole.map { $0 * crop.width / crop.height }
+    }
+
+    /// One op for the whole drag; the width goes with it only when a corner changed it.
+    private func drop(saved: CGRect, size: CGSize) {
+        defer { draft = nil }
+        guard let rect = draft, rect != saved else { return }
+        model.edit([.layer(.init(id: layer.id, x: rect.midX / size.width, y: rect.midY / size.height,
+                                 width: rect.width == saved.width ? nil : rect.width / size.width))])
     }
 
     private nonisolated static func aspect(of url: URL, kind: EditProject.MediaLayer.Kind) async -> CGFloat? {

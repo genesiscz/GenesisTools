@@ -17,6 +17,7 @@ enum EditOp: Equatable {
     case spotlight(Spotlight)
     case unredact(Unredact)
     case text(Text)
+    case look(Look)
     case untext(Untext)
     case marker(Marker)
     case unmarker(Unmarker)
@@ -63,9 +64,11 @@ enum EditOp: Equatable {
     case setZoom(SetZoom)
     case setRedaction(SetRedaction)
     case setText(SetText)
+    case splitText(SplitText)
     case setShape(SetShape)
     case trim(Trim)
     case deleteClip(DeleteClip)
+    case moveClip(MoveClip)
     case clipSpeed(ClipSpeed)
     case duplicate(Duplicate)
     case removeClickCircles(RemoveClickCircles)
@@ -88,6 +91,9 @@ enum EditOp: Equatable {
     case setLens(SetLens)
     case unlens(Unlens)
     case tilt(Tilt)
+    // Colour (src/utils/recording-editor/grade.ts).
+    case grade(Grade)
+    case ungrade(Ungrade)
     // fx B (round 4): private data, smooth cursor, typing and waiting speed-ups.
     case hidePrivate(HidePrivate)
     case cursorSmooth(CursorSmooth)
@@ -102,19 +108,20 @@ enum EditOp: Equatable {
     /// Every payload type, so the decoder finds one by its tag and the tag test lists them.
     static let payloads: [any EditOpPayload.Type] = [
         Split.self, Cut.self, Keep.self, Speed.self, Zoom.self, Unzoom.self, Redact.self, Spotlight.self, Unredact.self,
-        Text.self, Untext.self, Marker.self, Unmarker.self, Retime.self, Shape.self, Unshape.self, FixLine.self,
+        Text.self, Look.self, Untext.self, Marker.self, Unmarker.self, Retime.self, Shape.self, Unshape.self, FixLine.self,
         UnfixLine.self, AutoZoom.self, AnnotateClicks.self, Volume.self, Mute.self, Audio.self, Music.self,
         AudioLane.self, AudioMute.self, AudioUnmute.self, LayerAdd.self, Layer.self, LayerMove.self, LayerRemove.self,
         ExportSettings.self, Reset.self, Clicks.self, Keys.self, Captions.self, Motion.self, Cursor.self, Frame.self,
         Camera.self, CameraHide.self, CameraShow.self, RemoveIdle.self, CutWords.self, CutFillers.self, Denoise.self,
         Normalize.self, Lanes.self, AddLane.self, RemoveLane.self, MoveLane.self, MoveToLane.self, RangeAction.self,
-        SetZoom.self, SetRedaction.self, SetText.self, SetShape.self, Trim.self, DeleteClip.self, ClipSpeed.self,
-        Duplicate.self, RemoveClickCircles.self, RenameLane.self,
+        SetZoom.self, SetRedaction.self, SetText.self, SplitText.self, SetShape.self, Trim.self, DeleteClip.self,
+        MoveClip.self, ClipSpeed.self, Duplicate.self, RemoveClickCircles.self, RenameLane.self,
         // R4 voiceover clips, 8 music ducking
         Voiceover.self, Unvoiceover.self, Ducking.self, CaptionsStyle.self, ProgressBar.self,
         IntroCard.self, EndCard.self,
         // Round 4 fx-render.
         Transition.self, Lens.self, SetLens.self, Unlens.self, Tilt.self,
+        Grade.self, Ungrade.self,
         // fx B (round 4)
         HidePrivate.self, CursorSmooth.self, SpeedUpWaits.self, AutoSpeed.self, HideText.self,
         // R5 5 redaction edges
@@ -137,6 +144,7 @@ enum EditOp: Equatable {
         case let .spotlight(op): op
         case let .unredact(op): op
         case let .text(op): op
+        case let .look(op): op
         case let .untext(op): op
         case let .marker(op): op
         case let .unmarker(op): op
@@ -183,9 +191,11 @@ enum EditOp: Equatable {
         case let .setZoom(op): op
         case let .setRedaction(op): op
         case let .setText(op): op
+        case let .splitText(op): op
         case let .setShape(op): op
         case let .trim(op): op
         case let .deleteClip(op): op
+        case let .moveClip(op): op
         case let .clipSpeed(op): op
         case let .duplicate(op): op
         case let .removeClickCircles(op): op
@@ -203,6 +213,8 @@ enum EditOp: Equatable {
         case let .setLens(op): op
         case let .unlens(op): op
         case let .tilt(op): op
+        case let .grade(op): op
+        case let .ungrade(op): op
         case let .hidePrivate(op): op
         case let .cursorSmooth(op): op
         case let .speedUpWaits(op): op
@@ -264,6 +276,8 @@ extension EditOp {
         var muted: Bool?
         var volume: Double?
         var name: String?
+        /// A sound file that plays instead of the movie's own track; "" plays the movie's own sound again.
+        var file: String?
         var op: EditOp { .audioLane(self) }
     }
 
@@ -289,7 +303,19 @@ extension EditOp {
     struct LayerAdd: EditOpPayload {
         static let tag = "layerAdd"
         var kind: EditProject.MediaLayer.Kind
-        var file: String
+        var file: String?
+        var source: EditProject.MediaLayer.Source?
+        var crop: EditProject.MediaLayer.Crop?
+        var name: String?
+        /// A video file starts here, in ms: two recordings of one moment do not start together.
+        var videoStartMs: Int?
+        var behind: EditProject.MediaLayer.Depth?
+        var look: EditProject.MediaLayer.Look?
+        var shape: EditProject.CameraShape?
+        var corner: Double?
+        var soft: Double?
+        var shadow: Double?
+        var track: [EditProject.MediaLayer.Key]?
         var startUs: Int64?
         var endUs: Int64?
         var x: Double?
@@ -307,6 +333,11 @@ extension EditOp {
         var opacity: Double?
         /// Omitted leaves the shape alone. JSON null restores the file's own rectangle.
         var shape: EditProject.CameraShape??
+        var corner: Double?
+        var soft: Double?
+        var shadow: Double?
+        /// Omitted leaves the crop alone. JSON null shows the whole source again.
+        var crop: EditProject.MediaLayer.Crop??
         var hidden: Bool?
         var name: String?
         var startUs: Int64?
@@ -314,8 +345,15 @@ extension EditOp {
         var videoStartMs: Int?
         var videoSound: Bool?
         var loop: Bool?
+        var behind: LayerDepth?
+        /// Omitted leaves the movement alone. JSON null ends it.
+        var track: [EditProject.MediaLayer.Key]??
         var op: EditOp { .layer(self) }
     }
+
+    /// `none` puts it over everything again.
+    enum LayerDepth: String, Codable { case texts, person, none }
+    enum TextDepth: String, Codable { case person, none }
 
     struct LayerMove: EditOpPayload {
         static let tag = "layerMove"
@@ -392,6 +430,8 @@ extension EditOp {
         var lane: String?
         // R5 4 canvas zoom
         var target: EditProject.ZoomTarget?
+        var easeInMs: Int?
+        var easeOutMs: Int?
         var op: EditOp { .zoom(self) }
     }
 
@@ -465,7 +505,57 @@ extension EditOp {
         var animate: Animate?
         // R5 10 multi-line texts
         var block: EditProject.TextBlock?
+        var behind: EditProject.TextDepth?
+        var look: String?
+        var color: String?
+        var accent: EditProject.TextAccent?
+        var words: [Word]?
+        var voice: EditProject.TextVoice?
+        var speaker: Int?
+        var track: [Key]?
         var op: EditOp { .text(self) }
+
+        struct Word: Codable, Equatable {
+            var from: Double
+            var to: Double
+        }
+
+        struct Key: Codable, Equatable {
+            var at: Double
+            var x: Double
+            var y: Double
+        }
+    }
+
+    /// The edit's own version of a look, for every text and caption that names it.
+    struct Look: EditOpPayload {
+        static let tag = "look"
+        var id: String
+        var look: TextLook
+        var op: EditOp { .look(self) }
+    }
+
+    /// A field that "none" takes away.
+    enum OrNone<Value: Codable & Equatable>: Codable, Equatable {
+        case none
+        case some(Value)
+
+        init(from decoder: Decoder) throws {
+            let single = try decoder.singleValueContainer()
+            if (try? single.decode(String.self)) == "none" {
+                self = .none
+            } else {
+                self = .some(try single.decode(Value.self))
+            }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var single = encoder.singleValueContainer()
+            switch self {
+            case .none: try single.encode("none")
+            case let .some(value): try single.encode(value)
+            }
+        }
     }
 
     struct Untext: EditOpPayload {
@@ -511,7 +601,17 @@ extension EditOp {
         var width: Double?
         var appear: EditProject.ShapeAppear?
         var lane: String?
+        /// The place of the marked thing at source seconds.
+        var track: [Key]?
         var op: EditOp { .shape(self) }
+
+        struct Key: Codable, Equatable {
+            var at: Double
+            var x: Double
+            var y: Double
+            var width: Double
+            var height: Double
+        }
     }
 
     struct Unshape: EditOpPayload {
@@ -662,6 +762,7 @@ extension EditOp {
             var scale: Double?
             // R7 9 phone layouts
             var focus: EditProject.FocusPoint?
+            var focusTrack: [EditProject.FocusKey]?
         }
 
         struct Background: Codable, Equatable {
@@ -845,7 +946,26 @@ extension EditOp {
         var animate: Animate?
         // R5 10 multi-line texts: merged into the text's block.
         var block: EditProject.TextBlock?
+        var behind: TextDepth?
+        /// Each of these takes "none" too, which removes it.
+        var look: String?
+        var color: String?
+        var accent: OrNone<EditProject.TextAccent>?
+        var words: OrNone<[Text.Word]>?
+        var voice: String?
+        var speaker: OrNone<Int>?
+        var track: OrNone<[Text.Key]>?
         var op: EditOp { .setText(self) }
+    }
+
+    /// Ends a text where a cut begins (`at`) and starts its rest where the cut ends (`resume`), SOURCE seconds.
+    struct SplitText: EditOpPayload {
+        static let tag = "splitText"
+        var id: String
+        var at: Double
+        var resume: Double
+        var into: String?
+        var op: EditOp { .splitText(self) }
     }
 
     struct SetShape: EditOpPayload {
@@ -873,6 +993,14 @@ extension EditOp {
         static let tag = "deleteClip"
         var clip: String
         var op: EditOp { .deleteClip(self) }
+    }
+
+    /// `to` is the place in the playing order, 0 is the first.
+    struct MoveClip: EditOpPayload {
+        static let tag = "moveClip"
+        var clip: String
+        var to: Int
+        var op: EditOp { .moveClip(self) }
     }
 
     struct ClipSpeed: EditOpPayload {
@@ -931,6 +1059,7 @@ extension EditOp {
         static let tag = "captionsStyle"
         var kind: EditProject.CaptionKind?
         var color: String?
+        var look: String?
         var enabled: Bool?
         var op: EditOp { .captionsStyle(self) }
     }
@@ -991,10 +1120,30 @@ extension EditOp {
         case `default`
     }
 
+    /// A look of the edit's `transitions.looks` or of the library by its id, or all numbers of one.
+    enum TransitionLookChoice: Codable, Equatable {
+        case id(String)
+        case own(EditProject.TransitionShape)
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            self = try (try? value.decode(String.self)).map(Self.id) ?? .own(value.decode(EditProject.TransitionShape.self))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var value = encoder.singleValueContainer()
+            switch self {
+            case .id(let id): try value.encode(id)
+            case .own(let shape): try value.encode(shape)
+            }
+        }
+    }
+
     /// Without `clip` the edit-wide default; with `clip` the join where that clip starts.
     struct Transition: EditOpPayload {
         static let tag = "transition"
         var kind: TransitionChoice?
+        var look: TransitionLookChoice?
         var ms: Int?
         var clip: String?
         var op: EditOp { .transition(self) }
@@ -1045,6 +1194,26 @@ extension EditOp {
         var outMs: Int?
         var op: EditOp { .tilt(self) }
     }
+
+    struct Grade: EditOpPayload {
+        static let tag = "grade"
+        var exposure: Double?
+        var contrast: Double?
+        var saturation: Double?
+        var warmth: Double?
+        var tint: Double?
+        var reset: Bool?
+        var id: String?
+        var from: Double?
+        var to: Double?
+        var op: EditOp { .grade(self) }
+    }
+
+    struct Ungrade: EditOpPayload {
+        static let tag = "ungrade"
+        var id: String?
+        var op: EditOp { .ungrade(self) }
+    }
 }
 
 extension EditOp.Layer {
@@ -1056,6 +1225,7 @@ extension EditOp.Layer {
         width = try c.decodeIfPresent(Double.self, forKey: .width)
         opacity = try c.decodeIfPresent(Double.self, forKey: .opacity)
         if c.contains(.shape) { shape = .some(try c.decodeIfPresent(EditProject.CameraShape.self, forKey: .shape)) }
+        if c.contains(.crop) { crop = .some(try c.decodeIfPresent(EditProject.MediaLayer.Crop.self, forKey: .crop)) }
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden)
         name = try c.decodeIfPresent(String.self, forKey: .name)
         startUs = try c.decodeIfPresent(Int64.self, forKey: .startUs)
@@ -1063,6 +1233,8 @@ extension EditOp.Layer {
         videoStartMs = try c.decodeIfPresent(Int.self, forKey: .videoStartMs)
         videoSound = try c.decodeIfPresent(Bool.self, forKey: .videoSound)
         loop = try c.decodeIfPresent(Bool.self, forKey: .loop)
+        behind = try c.decodeIfPresent(EditOp.LayerDepth.self, forKey: .behind)
+        if c.contains(.track) { track = .some(try c.decodeIfPresent([EditProject.MediaLayer.Key].self, forKey: .track)) }
     }
 }
 

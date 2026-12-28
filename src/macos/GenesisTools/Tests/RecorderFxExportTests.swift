@@ -270,6 +270,38 @@ final class RecorderFxExportTests: XCTestCase {
                       "the outgoing still dissolves in its own place after the join")
     }
 
+    /// A whip is drawn from the edit's own numbers: its export differs from a crossfade's in the middle of the join,
+    /// and both keep the same length.
+    func testAWhipExportsDifferentlyFromACrossfade() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fx-whip-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let movie = folder.appendingPathComponent("screen.mp4")
+        try await makeMovie(at: movie, incoming: true)
+        var project = EditProject.whole(video: movie.path, durationUs: 10_000_000, width: Self.size.width, height: Self.size.height,
+                                        cursor: nil, recording: nil)
+        project.clips = [.init(id: "a", fromUs: 0, toUs: 5_000_000, speed: 2), .init(id: "b", fromUs: 6_200_000, toUs: 10_000_000)]
+        let whip = EditProject.TransitionShape(ms: 420, ease: "snap",
+                                               out: .init(blur: [0, 0.07, 0], shiftX: [0, -1]),
+                                               in: .init(blur: [0, 0.07, 0], shiftX: [1, 0]))
+        var seen: [[Int]] = []
+        for (name, transitions) in [
+            ("whip", EditProject.Transitions(default: .init(look: "whip", ms: 500), looks: ["whip": whip])),
+            ("crossfade", EditProject.Transitions(default: .init(kind: .crossfade, ms: 500))),
+        ] {
+            project.transitions = transitions
+            let out = folder.appendingPathComponent("\(name).mp4")
+            _ = try await EditExporter.export(project: project, to: out) { _ in }
+            // The white block of the second piece, as each look brings it in around the join at 2.5 s.
+            let frames = try await brightness(out, blocks: [Self.incomingSecret])
+            XCTAssertGreaterThan(frames.count, 150, "\(name): 2.5 s of the first piece and 3.8 s of the second")
+            seen.append(frames.filter { abs($0.seconds - 2.5) < 0.2 }.map { $0.values[0] })
+        }
+        XCTAssertEqual(seen[0].count, seen[1].count)
+        let apart = zip(seen[0], seen[1]).map { abs($0 - $1) }.max() ?? 0
+        XCTAssertGreaterThan(apart, 40, "the whip draws another picture than the crossfade: \(seen)")
+    }
+
     func testNoTransitionShowsACutOrRedactedSecretInTheExport() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fx-secret-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

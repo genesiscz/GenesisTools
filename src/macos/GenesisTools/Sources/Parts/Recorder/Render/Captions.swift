@@ -257,7 +257,10 @@ extension Looks {
     static func textPlateStyle(_ note: EditProject.TextNote, size: CGSize) -> (fontSize: CGFloat, wrap: CGFloat, alignment: NSTextAlignment) {
         let unit = min(size.width, size.height)
         // R5 10 multi-line texts: the block's wrap width and line alignment.
-        return (max(8, (note.size * unit).rounded()), textBlockWidth(note, canvasWidth: size.width), textAlignment(note.block?.align))
+        let font = max(8, (note.size * unit).rounded())
+        // The letters of a text behind the person may take the whole block: its margin is as large as the letters are.
+        let margin = note.behind == nil ? 0 : 2 * TextPlates.inset(fontSize: font).width
+        return (font, textBlockWidth(note, canvasWidth: size.width) + margin, textAlignment(note.block?.align))
     }
 
     /// Where drawText puts a text's plate at rest on a canvas of `size`, in Core Image pixels (lower-left origin): its

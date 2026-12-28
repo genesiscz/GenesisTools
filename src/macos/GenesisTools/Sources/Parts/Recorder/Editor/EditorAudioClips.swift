@@ -75,11 +75,11 @@ struct DuckingSection: View {
             .instantTooltip("The music drops by a set number of decibels under speech, with its own fade time and sources")
             .accessibilityIdentifier("recorder.audio.ducking")
             if let ducking {
-                SectionLabel(text: "Quieter by", value: ducking.db == 0 ? "Off" : "\(Int(ducking.db.rounded())) dB")
-                Slider(value: Binding(get: { ducking.db }, set: { value in model.setDucking { $0.db = value.rounded() } }), in: EditLimits.duckingDb)
-                    .accessibilityLabel("Music quieter under speech, in decibels")
-                    .accessibilityValue("\(Int(ducking.db.rounded())) dB")
-                    .accessibilityIdentifier("recorder.audio.ducking.db")
+                InspectorSlider("Quieter by", shows: ducking.db == 0 ? "Off" : "\(Int(ducking.db.rounded())) dB", value: ducking.db, in: EditLimits.duckingDb,
+                                id: "recorder.audio.ducking.db", spoken: "Music quieter under speech, in decibels",
+                                spokenValue: "\(Int(ducking.db.rounded())) dB") { value in
+                    model.setDucking { $0.db = value.rounded() }
+                }
                 SectionLabel(text: "Dip and return", value: Self.fadeLabel(ducking.fadeMs))
                 GenSegmentedTabs("Dip time", items: Self.fadeValues(ducking.fadeMs).map { GenSegmentedTabs<Int>.Item($0, Self.fadeLabel($0)) },
                                  selection: Binding(get: { ducking.fadeMs }, set: { value in model.setDucking { $0.fadeMs = value } }),
@@ -156,7 +156,7 @@ private struct VoiceoverRow: View {
                 }
                 .accessibilityIdentifier("recorder.audio.voiceover.remove.\(clip.id)")
             }
-            Slider(value: Binding(get: { clip.volume }, set: { value in
+            EditorSlider(value: Binding(get: { clip.volume }, set: { value in
                 model.setAudio { audio in
                     guard let index = audio.voiceovers?.firstIndex(where: { $0.id == clip.id }) else { return }
                     audio.voiceovers?[index].volume = (value * 20).rounded() / 20

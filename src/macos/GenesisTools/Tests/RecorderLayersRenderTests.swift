@@ -190,6 +190,155 @@ final class RecorderLayersRenderTests: XCTestCase {
         XCTAssertEqual(hidden, without)
     }
 
+    /// The brightest pixel of a frame: a white text over a grey movie, or nothing brighter than the movie.
+    private func brightest(_ edit: EditProject, atUs us: Int64) async throws -> UInt8 {
+        let data = try await pixels(render(edit), atUs: us)
+        return stride(from: 0, to: data.count, by: 4).map { data[$0] }.max() ?? 0
+    }
+
+    func testAVideoUnderTheTextsLeavesThemReadableAndAnOlderOneStillCoversThem() async throws {
+        let dir = try folder()
+        var edit = try await source(in: dir)
+        try await movie(dir.appendingPathComponent("other.mov"), levels: Array(repeating: 90, count: 10))
+        var text = EditProject.TextNote(id: "t1", startUs: 0, endUs: durationUs, text: "WORD")
+        text.style = .plain
+        text.y = 0.5
+        text.size = 0.15
+        edit.texts = [text]
+        var other = EditProject.MediaLayer(id: "other", kind: .video, file: "other.mov", startUs: 0, endUs: durationUs)
+        other.width = 1
+        edit.layers = .init(media: [other])
+        let covered = try await brightest(edit, atUs: 500_000)
+        XCTAssertLessThan(covered, 110, "an edit without the field looks as before")
+        edit.layers?.media[0].behind = .texts
+        let readable = try await brightest(edit, atUs: 500_000)
+        XCTAssertGreaterThan(readable, 200)
+    }
+
+    func testOneFrameAtTheSlowestSpeedStandsWithoutSound() async throws {
+        let dir = try folder()
+        var edit = try await source(in: dir, mixed: true)
+        try await movie(dir.appendingPathComponent("steps.mov"), levels: [20, 60, 100, 140, 180, 220, 240, 250, 200, 150])
+        edit.clips = [.init(id: "a", fromUs: 0, toUs: 500_000), .init(id: "b", fromUs: 500_000, toUs: 516_667, speed: 0.02),
+                      .init(id: "c", fromUs: 516_667, toUs: durationUs)]
+        try edit.validate()
+        let rendered = try await render(edit)
+        XCTAssertEqual(rendered.composition.duration.seconds, 1.817, accuracy: 0.01)
+        let sound = try XCTUnwrap(rendered.composition.tracks(withMediaType: .audio).first)
+        let playing = sound.segments.filter { !$0.isEmpty }.map(\.timeMapping.target)
+        XCTAssertFalse(playing.contains { $0.containsTime(EditRenderer.us(900_000)) }, "the held frame is silent")
+        XCTAssertTrue(playing.contains { $0.containsTime(EditRenderer.us(1_500_000)) }, "the sound comes back after it")
+        edit.source.video = dir.appendingPathComponent("steps.mov").path
+        let steps = try await render(edit)
+        let early = try await pixels(steps, atUs: 520_000), late = try await pixels(steps, atUs: 1_300_000)
+        XCTAssertEqual(early, late, "one frame for the whole hold")
+        edit.clips[1].speed = 0.01
+        XCTAssertThrowsError(try edit.validate())
+    }
+
+    /// A matte whose left half is the person: the word shows on the right and the movie stands in front of it on the left.
+    func testTheMovieStandsInFrontOfAWordBehindThePerson() async throws {
+        let dir = try folder()
+        var edit = try await source(in: dir)
+        try await movie(dir.appendingPathComponent("screen.mov.matte.mov"), levels: Array(repeating: 255, count: 10))
+        let matte: [String: Any] = ["version": 1, "movie": "screen.mov.matte.mov", "spans": [
+            ["fromUs": 0, "toUs": 600_000, "box": ["x": 0, "y": 0, "width": 0.5, "height": 1]],
+        ]]
+        try JSONSerialization.data(withJSONObject: matte).write(to: dir.appendingPathComponent("screen.mov.matte.json"))
+        var logo = try whiteImage(in: dir)
+        logo.startUs = 0
+        logo.endUs = durationUs
+        logo.width = 1
+        logo.behind = .person
+        edit.layers = .init(media: [logo])
+        edit.matte = "screen.mov.matte.json"
+        func sides(_ us: Int64) async throws -> (left: UInt8, right: UInt8) {
+            let data = try await pixels(render(edit), atUs: us), row = side / 2 * side
+            return (data[(row + 16) * 4], data[(row + 48) * 4])
+        }
+        let shown = try await sides(300_000)
+        XCTAssertLessThan(shown.left, 50, "the person")
+        XCTAssertGreaterThan(shown.right, 230, "the picture behind them")
+        let nobody = try await sides(800_000)
+        XCTAssertGreaterThan(nobody.left, 230, "no person after the matte's last stretch")
+
+        edit.layers = nil
+        var text = EditProject.TextNote(id: "t1", startUs: 0, endUs: durationUs, text: "WWWW")
+        text.style = .plain
+        text.y = 0.5
+        text.size = 0.3
+        text.behind = .person
+        edit.texts = [text]
+        let data = try await pixels(render(edit), atUs: 300_000)
+        func lightest(_ columns: Range<Int>) -> UInt8 {
+            (0..<side).flatMap { y in columns.map { data[(y * side + $0) * 4] } }.max() ?? 0
+        }
+        XCTAssertLessThan(lightest(0..<30), 60)
+        XCTAssertGreaterThan(lightest(34..<side), 200)
+
+        edit.matte = "gone.matte.json"
+        let front = try await brightest(edit, atUs: 300_000)
+        XCTAssertGreaterThan(front, 200, "without the matte the word stands in front")
+    }
+
+    func testTheCutOutTakesTheColourFromEverythingButThePerson() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let red = CIImage(color: CIColor(red: 0.8, green: 0.1, blue: 0.1)).cropped(to: bounds)
+        let person = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 80, height: 100))
+            .composited(over: CIImage(color: .black).cropped(to: bounds))
+        let done = MatteLook.cutOut(red, person: person, amount: 1)
+        let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+        func colour(_ x: Int) -> [Int] {
+            var pixel = [UInt8](repeating: 0, count: 4)
+            context.render(done, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: x, y: 50, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+            return pixel.prefix(3).map(Int.init)
+        }
+        XCTAssertGreaterThan(colour(40)[0] - colour(40)[1], 150, "the person keeps the colour")
+        XCTAssertLessThan(abs(colour(180)[0] - colour(180)[1]), 6, "the rest is grey")
+    }
+    /// The person grows more than the room, and what they hid is filled from the room and not from them.
+    func testTheDepthMoveBringsThePersonNearerThanTheRoom() {
+        let extent = CGRect(x: 0, y: 0, width: 200, height: 200), body = CGRect(x: 80, y: 60, width: 40, height: 80)
+        let room = CIImage(color: .blue).cropped(to: extent)
+        let picture = CIImage(color: .red).cropped(to: body).composited(over: room)
+        let person = CIImage(color: .white).cropped(to: body).composited(over: CIImage(color: .black).cropped(to: extent))
+        let context = CIContext(options: [.workingColorSpace: NSNull()])
+        func redWidth(_ share: Double) -> Int {
+            let done = MatteLook.depth(picture, person: person, towards: CGPoint(x: 0.5, y: 0.5), share: share)
+            var row = [UInt8](repeating: 0, count: 200 * 4)
+            context.render(done, toBitmap: &row, rowBytes: 800, bounds: CGRect(x: 0, y: 100, width: 200, height: 1), format: .RGBA8, colorSpace: nil)
+            return (0..<200).filter { row[$0 * 4] > 128 }.count
+        }
+        XCTAssertEqual(redWidth(0), 40)
+        XCTAssertEqual(Double(redWidth(1)), 40 * (1 + MatteLook.depthPerson), accuracy: 2)
+        XCTAssertLessThan(redWidth(0.5), redWidth(1))
+    }
+
+    /// A layer moves evenly between its places, and an arrow keeps its length while its head stays at the edge.
+    func testALayerAndAnArrowFollowTheirKeys() throws {
+        var layer = EditProject.MediaLayer(id: "l1", kind: .video, file: "a.mov", startUs: 0, endUs: 1_000_000)
+        layer.source = .movie
+        layer.track = [
+            .init(atUs: 200_000, x: 0.2, y: 0.5, width: 1, crop: .init(x: 0, y: 0, width: 0.5, height: 1)),
+            .init(atUs: 600_000, x: 0.6, y: 0.5, width: 0.5, crop: .init(x: 0.4, y: 0, width: 0.3, height: 1)),
+        ]
+        XCTAssertEqual(MotionKeys.placed(layer, atSourceUs: 0).x, 0.2)
+        let half = MotionKeys.placed(layer, atSourceUs: 400_000)
+        XCTAssertEqual(half.x, 0.4, accuracy: 1e-9)
+        XCTAssertEqual(half.width, 0.75, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(half.crop).x, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(MotionKeys.placed(layer, atSourceUs: 900_000).width, 0.5)
+
+        var arrow = EditProject.Shape(id: "s1", startUs: 0, endUs: 1_000_000, kind: .arrow, x1: 0.5, y1: 0.1, x2: 0.5, y2: 0.3)
+        arrow.track = [.init(atUs: 0, x: 0.4, y: 0.4, width: 0.2, height: 0.2), .init(atUs: 1_000_000, x: 0.6, y: 0.4, width: 0.2, height: 0.2)]
+        let moved = MotionKeys.placed(arrow, atSourceUs: 500_000)
+        XCTAssertEqual(moved.x2, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(moved.y2, 0.4, accuracy: 1e-9)
+        XCTAssertEqual(moved.y2 - moved.y1, 0.2, accuracy: 1e-9)
+        arrow.kind = .circle
+        XCTAssertEqual(MotionKeys.placed(arrow, atSourceUs: 0).x2, 0.6, accuracy: 1e-9)
+    }
+
     func testMovingImageBehindCameraRestoresLegacyFrameHash() async throws {
         let dir = try folder()
         var edit = try await source(in: dir)
@@ -264,9 +413,10 @@ final class RecorderLayersRenderTests: XCTestCase {
         inset.videoSound = true
         edit.layers = .init(media: [inset])
         let audible = try await render(edit)
+        // The clip at double speed has its sound on a track of its own.
         let tracks = audible.composition.tracks(withMediaType: .audio)
-        XCTAssertEqual(tracks.count, 1)
-        let segments = try XCTUnwrap(tracks.first).segments.filter { !$0.isEmpty }
+        XCTAssertEqual(tracks.count, 2)
+        let segments = tracks.flatMap(\.segments).filter { !$0.isEmpty }.sorted { $0.timeMapping.target.start < $1.timeMapping.target.start }
         XCTAssertEqual(segments.count, 3)
         let expected = [(0.8, 0.1, 0.2), (0, 0.3, 0.1), (0.3, 0.4, 0.15)]
         for (segment, times) in zip(segments, expected) {

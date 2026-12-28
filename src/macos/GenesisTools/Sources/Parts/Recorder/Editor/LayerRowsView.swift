@@ -81,13 +81,43 @@ private struct LayerRowLabel: View, Equatable {
     }
 
     var body: some View {
+        if RecorderSkin.isCutout { lane } else { classic }
+    }
+
+    private func eye(_ side: CGFloat) -> some View {
         let visibility = "\(hidden ? "Show" : "Hide") \(name)"
-        HStack(spacing: 6) {
-            LiveButton(tooltip: "\(visibility) (H)", pressable: true, action: toggle) {
-                Image(systemName: hidden ? "eye.slash" : "eye").frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
+        return LiveButton(tooltip: "\(visibility) (H)", pressable: true, action: toggle) {
+            Image(systemName: hidden ? "eye.slash" : "eye").frame(width: side, height: side)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(visibility)
+    }
+
+    /// The name and the eye before the movie's start, and a block where the layer is in the picture.
+    private var lane: some View {
+        ZStack(alignment: .leading) {
+            Canvas { context, size in
+                let block = RecorderSkin.current.block(.cameraHide)
+                let words = context.resolve(Text("\(Image(systemName: icon))  \(name)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(block.ink))
+                let needed = words.measure(in: size).width + 18
+                for span in spans {
+                    let rect = CGRect(x: scale.x(span.lowerBound), y: 3, width: max(2, scale.width(span.upperBound - span.lowerBound) - 1), height: size.height - 6)
+                    context.fill(Path(roundedRect: rect, cornerRadius: min(6, rect.width / 2)), with: .color(block.fill.opacity(hidden ? 0.3 : 1)))
+                    if rect.width >= needed { context.draw(words, at: CGPoint(x: rect.minX + 9, y: rect.midY), anchor: .leading) }
+                }
             }
-            .accessibilityLabel(visibility)
+            LaneName(word: name, height: TimelineView.sourceRowHeight, isStrong: selected) { eye(20).font(.system(size: 10.5)) }
+                .staysAtTheLeft()
+        }
+        .frame(height: TimelineView.sourceRowHeight)
+        .background(selected || dropTarget ? RecorderSkin.current.mark.opacity(0.16) : Color.clear)
+        .contentShape(Rectangle())
+        .liveRow(selected: selected || focused || dropTarget)
+    }
+
+    private var classic: some View {
+        HStack(spacing: 6) {
+            eye(26)
             Label(name, systemImage: icon).lineLimit(1)
             Spacer()
         }
@@ -102,10 +132,10 @@ private struct LayerRowLabel: View, Equatable {
                     path.addRect(CGRect(x: scale.x(span.lowerBound), y: size.height - 4,
                                         width: max(1, scale.width(span.upperBound - span.lowerBound)), height: 3))
                 }
-                context.fill(path, with: .color(.accentColor.opacity(hidden ? 0.3 : 0.9)))
+                context.fill(path, with: .color(RecorderSkin.current.mark.opacity(hidden ? 0.3 : 0.9)))
             }
         }
-        .background(selected || dropTarget ? Color.accentColor.opacity(0.16) : Color.clear)
+        .background(selected || dropTarget ? RecorderSkin.current.mark.opacity(0.16) : Color.clear)
         .contentShape(Rectangle())
         .liveRow(selected: selected || focused || dropTarget)
     }
@@ -263,7 +293,8 @@ extension EditorModel {
         item.representedObject = CommandBox(command)
     }
 
-    func chooseLayerFile(replacing media: EditProject.MediaLayer? = nil) {
+    /// `middle` and `width` are for a new layer: a place that was taken before the file.
+    func chooseLayerFile(replacing media: EditProject.MediaLayer? = nil, at middle: CGPoint? = nil, width: Double? = nil) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = media.map { $0.kind == .image ? [UTType.image] : [UTType.movie] } ?? [.image, .movie]
         panel.canChooseDirectories = false
@@ -271,12 +302,12 @@ extension EditorModel {
         panel.prompt = media == nil ? "Add" : "Replace"
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
-            _ = self?.acceptLayerFile(url, replacing: media)
+            _ = self?.acceptLayerFile(url, at: middle, width: width, replacing: media)
         }
     }
 
     @discardableResult
-    func acceptLayerFile(_ url: URL, pointer: CGPoint? = nil, replacing media: EditProject.MediaLayer? = nil) -> Bool {
+    func acceptLayerFile(_ url: URL, pointer: CGPoint? = nil, at middle: CGPoint? = nil, width: Double? = nil, replacing media: EditProject.MediaLayer? = nil) -> Bool {
         guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension),
               type.conforms(to: .image) || type.conforms(to: .movie) else {
             show("Choose an image or video file.", error: true)
@@ -294,7 +325,7 @@ extension EditorModel {
         }
         let folder = URL(fileURLWithPath: project.source.video).deletingLastPathComponent()
         let defaults = DropDefaults()
-        let position = defaults.atPointer ? pointer : nil
+        let position = middle ?? (defaults.atPointer ? pointer : nil)
         show("Importing \(url.lastPathComponent)…", error: false)
         Task {
             do {
@@ -315,7 +346,7 @@ extension EditorModel {
                     }
                 } else {
                     let op = EditOp.LayerAdd(kind: kind, file: copied.lastPathComponent, startUs: start,
-                                             x: position?.x ?? 0.5, y: position?.y ?? 0.5, width: defaults.width)
+                                             x: position?.x ?? 0.5, y: position?.y ?? 0.5, width: width ?? defaults.width)
                     edit([.layerAdd(op)], then: { before, after in
                         let oldIDs = Set((before.layers?.media ?? []).map(\.id))
                         if let added = after.layers?.media.first(where: {

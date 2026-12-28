@@ -298,7 +298,7 @@ final class RecorderLayersViewTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(added.file)), bytes)
         XCTAssertEqual(try Data(contentsOf: original), Data("already in the recording".utf8))
         XCTAssertEqual(try Data(contentsOf: image), bytes)
-        XCTAssertEqual(model.tab, .style)
+        XCTAssertEqual(model.tool, .picture)
     }
 
     /// With a prepared six-lane/four-layer recording, also print the cost of 120 off-screen scroll redraws.

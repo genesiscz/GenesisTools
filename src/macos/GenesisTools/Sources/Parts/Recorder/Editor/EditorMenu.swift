@@ -18,7 +18,7 @@ struct EditorCommand {
 @MainActor
 enum EditorMenu {
     static let file: [EditorCommand] = [
-        EditorCommand(title: "Export…", key: "e", modifiers: .command, label: "⌘E") { $0.tab = .export; $0.export() },
+        EditorCommand(title: "Export…", key: "e", modifiers: .command, label: "⌘E") { $0.tool = .export; $0.export() },
         EditorCommand(title: "Save", key: "s", modifiers: .command, label: "⌘S") { $0.saveNow() },
         EditorCommand(title: "Save Frame as Picture…", key: "s", modifiers: [.command, .option], label: "⌥⌘S") { $0.saveFrame() },
     ]
@@ -27,9 +27,9 @@ enum EditorMenu {
         EditorCommand(title: "Undo", key: "z", modifiers: .command, label: "⌘Z") { $0.undo() },
         EditorCommand(title: "Redo", key: "z", modifiers: [.command, .shift], label: "⇧⌘Z") { $0.redo() },
         EditorCommand(title: "Delete Selection", key: "\u{8}", label: "⌫") { $0.deleteSelection() },
-        EditorCommand(title: "Deselect", key: "\u{1b}", label: "Esc") { $0.selection = .none; $0.timelineRange = nil },
+        EditorCommand(title: "Deselect", key: "\u{1b}", label: "Esc") { $0.stepBack() },
         EditorCommand(title: "Duplicate", key: "d", modifiers: .command, label: "⌘D") { $0.duplicateSelection() },
-        EditorCommand(title: "Find on Screen…", key: "f", modifiers: .command, label: "⌘F") { $0.tab = .find },
+        EditorCommand(title: "Find on Screen…", key: "f", modifiers: .command, label: "⌘F") { $0.tool = .find },
     ]
 
     static let timeline: [EditorCommand] = [
@@ -96,9 +96,14 @@ enum EditorMenu {
         EditorCommand(title: "Fit Timeline", key: "0", modifiers: .command, label: "⌘0") { $0.pointsPerSecond = 0 },
     ]
 
-    /// ⌘1 to ⌘9 open the inspector tabs in the rail's order.
+    /// ⌘1 to ⌘9 open the tools, or the tabs of the classic look, in the rail's order.
     static var tabs: [EditorCommand] {
-        InspectorTab.allCases.compactMap { tab in
+        guard !RecorderSkin.isCutout else {
+            return RecorderTools.numbered.enumerated().map { index, id in
+                EditorCommand(title: "Show \(ToolNames[id].title)", key: "\(index + 1)", modifiers: .command, label: "⌘\(index + 1)") { $0.tool = id }
+            }
+        }
+        return ClassicTab.allCases.compactMap { tab in
             tab.shortcutIndex.map { index in
                 EditorCommand(title: "Show \(tab.title)", key: "\(index)", modifiers: .command, label: "⌘\(index)") { $0.tab = tab }
             }

@@ -786,6 +786,17 @@ final class RecorderEditTests: XCTestCase {
         XCTAssertEqual(frames.map(\.us), [0, 1_000_000, 3_700_000, 4_000_000, 6_000_000, 6_300_000, 9_000_000, 10_000_000])
     }
 
+    func testAMutedPartOfTheMusicStopsItWithinThirtyMilliseconds() {
+        let music = EditProject.Music(file: "/m.mp3", volume: 0.5, duck: 0, fadeMs: 0)
+        var edit = project([.init(id: "a", fromUs: 0, toUs: 2_000_000), .init(id: "b", fromUs: 4_000_000, toUs: 10_000_000)])
+        edit.audio.lanes = [.init(id: "music", source: .music, mutedRanges: [.init(id: "u1", startUs: 5_000_000, endUs: 6_000_000)])]
+        let silent = MusicMix.silent(edit)
+        XCTAssertEqual(silent.map(\.fromUs), [3_000_000], "the muted part follows the cut before it")
+        let volume = { MusicMix.gain(atUs: $0, music: music, speech: [], lengthUs: 8_000_000, silent: silent) }
+        XCTAssertEqual([2_970_000, 3_000_000, 3_500_000, 4_000_000, 4_030_000].map(volume), [0.5, 0, 0, 0, 0.5])
+        XCTAssertEqual(MusicMix.keyframes(music: music, speech: [], lengthUs: 8_000_000, silent: silent).map(\.us),
+                       [0, 2_970_000, 3_000_000, 4_000_000, 4_030_000, 8_000_000])
+    }
     func testSpokenPartsFollowCutsAndMergeWhenClose() {
         let edit = project([.init(id: "a", fromUs: 0, toUs: 3_000_000), .init(id: "b", fromUs: 5_000_000, toUs: 10_000_000)])
         let lines = [CaptionTrack.Line(fromUs: 1_000_000, toUs: 2_000_000, text: "one"),
@@ -1372,10 +1383,10 @@ final class RecorderEditTests: XCTestCase {
         var moved = withText
         moved.texts?[0].x = 0.3
         XCTAssertEqual(EditorModel.changeName(from: withText, to: moved).name, "Text Change")
-        XCTAssertEqual(EditorModel.changeName(from: withText, to: moved).tab, .text)
+        XCTAssertEqual(EditorModel.changeName(from: withText, to: moved).tool, .text)
         var louder = base
         louder.audio.volume = 1.5
-        XCTAssertEqual(EditorModel.changeName(from: base, to: louder).tab, .audio)
+        XCTAssertEqual(EditorModel.changeName(from: base, to: louder).tool, .sound)
         var both = louder
         both.texts = withText.texts
         XCTAssertEqual(EditorModel.changeName(from: base, to: both).name, "Changes")
