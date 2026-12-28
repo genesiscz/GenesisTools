@@ -5,6 +5,7 @@ import type { MeetingCalendar } from "@genesiscz/utils/meetings/record";
 import type { MeetingEvidence, SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { readEvidence } from "./evidence";
 import {
+    appMeetingHolds,
     importedMeetingFolder,
     importedMeetingRevision,
     importedRecordedBy,
@@ -285,7 +286,9 @@ export const wisprflowSource: TranscriptSource = {
         const filter = { since: range.from.toISOString(), until: range.to.toISOString(), limit: 50 };
         const own = localAvailable() ? listLocalMeetings(filter) : undefined;
         const listed = new Set(own?.map((meeting) => meeting.id));
-        const imported = listImportedMeetings(filter).filter((meeting) => !listed.has(meeting.id));
+        const imported = listImportedMeetings(filter, undefined, appMeetingHolds()).filter(
+            (meeting) => !listed.has(meeting.id)
+        );
 
         if (!own && !imported.length) {
             return null;

@@ -4901,7 +4901,7 @@ describe("P3 voice library CLI", () => {
     });
 
     test("the listing hints every pair of names that can be one person, and lists no name that is no person", async () => {
-        const { x } = await fixture();
+        const { x, y } = await fixture();
         const guest = `${visitor} Guest`;
         await new MeetingStore().update(x.id, { command: "test", change: "roster" }, (record) => {
             const names = [guest, "Heron", "Lark Heron", "Moss Crane", "Reed Crane", "Crane", `${visitor},Heron`];
@@ -4909,7 +4909,22 @@ describe("P3 voice library CLI", () => {
                 record.participants.push({ name, from: ["fixture"] });
             }
         });
+        // Two people of one name, told apart by their addresses, so the surname alone names neither.
+        for (const [index, id] of [x.id, y.id].entries()) {
+            await new MeetingStore().update(id, { command: "test", change: "namesakes" }, (record) => {
+                const email = `alex.${index}@example.com`;
+                record.calendar = {
+                    from: "fixture",
+                    attendees: ["Alex Otter"],
+                    people: [{ name: "Alex Otter", email }],
+                };
+                record.participants.push({ name: "Alex Otter", from: ["fixture"] });
+                record.participants.push({ name: "Otter", from: ["fixture"] });
+            });
+        }
+
         const { mergeHints, people } = await listing("--all");
+        expect(people.filter(({ person: name }) => name === "Alex Otter")).toHaveLength(2);
         const pairs = mergeHints.map(({ owners, maybe }) => [...owners.map(({ name }) => name).sort(), maybe]);
         // Two people share the surname Crane, so the word alone names neither of them.
         expect(pairs.sort()).toEqual([

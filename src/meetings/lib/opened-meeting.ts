@@ -38,7 +38,7 @@ import type { ResolvedDictionary } from "@genesiscz/utils/transcribe/dictionary"
 import { lineEvidence, withSpokenParts } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { Presence } from "@genesiscz/utils/transcribe/speakers";
-import { isLeavePhrase, speakerStats } from "@genesiscz/utils/transcribe/speakers";
+import { isLeavePhrase, isShortFarewell, speakerStats } from "@genesiscz/utils/transcribe/speakers";
 import { type SummaryPoint, summaryPoints } from "@genesiscz/utils/transcribe/summary";
 import type { LoadedPresence } from "./attendance";
 import { CallTimeline } from "./call-timeline";
@@ -634,7 +634,7 @@ export class OpenedMeeting {
         const hints = speakerStats(meeting.transcript, { participants: meeting.speakers, presence }).hints;
         if (
             !hints.some((hint) => hint.kind === "leave-then-continues") &&
-            !meeting.transcript.some((line) => isLeavePhrase(line.text))
+            !meeting.transcript.some((line) => isLeavePhrase(line.text) || isShortFarewell(line.text))
         ) {
             return presence;
         }

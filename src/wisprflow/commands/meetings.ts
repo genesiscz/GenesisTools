@@ -14,7 +14,14 @@ import {
 } from "@genesiscz/utils/transcribe/render";
 import { type Command, Option } from "commander";
 import pc from "picocolors";
-import { ImportConflictError, importExport, listImportedMeetings, removeImport } from "../lib/imported";
+import {
+    appMeetingHolds,
+    ImportConflictError,
+    importExport,
+    importedMeetingFolder,
+    listImportedMeetings,
+    removeImport,
+} from "../lib/imported";
 import { listLocalMeetings, localAvailable, rowLimit } from "../lib/local";
 import { listMcpMeetings, listMcpSeries } from "../lib/mcp";
 import { sourcedCalendar } from "../lib/meeting-source";
@@ -97,7 +104,8 @@ async function listMeetings(query: string | undefined, opts: Record<string, unkn
     // The local database has no attendee e-mails, so an attendee filter always asks the MCP.
     const useLocal = source === "local" || (source === "auto" && localAvailable() && !attendees?.length);
     // `local` covers the imported exports (`SourceChoice`), and so does `auto`; an export lists no attendee's e-mail.
-    const imported = source === "mcp" || attendees?.length ? [] : listImportedMeetings(filter);
+    const imported =
+        source === "mcp" || attendees?.length ? [] : listImportedMeetings(filter, undefined, appMeetingHolds());
     const notes = filter.folder && !useLocal ? ["--folder only filters local data; ignored by the MCP."] : [];
     let used: SourceName = useLocal ? "local" : "mcp";
     let own: MeetingSummary[] = [];
@@ -112,6 +120,11 @@ async function listMeetings(query: string | undefined, opts: Record<string, unkn
 
         used = "imported";
         notes.push(`Only the imported exports are listed: ${errorText(err)}`);
+    }
+
+    // With no app data on this Mac, `loadMeeting` opens an import before it asks the MCP.
+    if (source === "auto" && !useLocal && !attendees?.length) {
+        own = own.filter((row) => !importedMeetingFolder(row.id));
     }
 
     // A meeting in both is the app's, as `loadMeeting` reads it.

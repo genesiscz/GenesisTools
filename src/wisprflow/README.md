@@ -65,7 +65,8 @@ stderr, so stdout holds only the result. `--source auto|local|mcp` picks the sou
   one meeting by its id (`meetings show`, `transcript`, `export`) and `tools meetings` (`--source wisprflow:<id>`)
   read it as if it were on this Mac. `meetings list` shows it with `(imported)` after its id (`"imported": true` in
   JSON), and the window offers it when a recording gets its source meeting. A share link does not find it, and
-  `meetings series` reads the MCP only.
+  `meetings series` reads the MCP only. A list reads a small `.head.json` beside each export, written at import, so it
+  parses no transcript.
   - The folder is one sub-folder of `meetings export`: `meeting.json` (required), `Summary.md`, `Transcript.md`. Add
     the raw files of the recording Mac's `~/Library/Application Support/Wispr Flow/meetings/<id>/` beside them or in
     a `wispr-raw/` sub-folder: `live.ndjson`, `refined.ndjson`, `native-language-evidence.json`,

@@ -108,7 +108,7 @@ function englishRoots(word: string): string[] {
  * slang or a new term, not a mistake, so they get no item and no question (MC3, 2026-11-06: the latest meeting had 40
  * such items at 30 %, and 8 of its 12 questions asked about them).
  */
-export function spokenOnPurpose(words: string[], known: (word: string) => boolean): Set<string> {
+export function spokenOnPurpose(words: string[], known: (word: string, stemOf?: string) => boolean): Set<string> {
     const families = new Map<string, Set<string>>();
 
     for (const word of words) {
@@ -122,15 +122,16 @@ export function spokenOnPurpose(words: string[], known: (word: string) => boolea
             .filter(
                 (word) =>
                     (families.get(wordFamily(word))?.size ?? 0) >= 2 ||
-                    englishRoots(word).some((root) => root.length >= 3 && known(root))
+                    englishRoots(word).some((root) => root.length >= 3 && known(root, word))
             )
             .map((word) => word.toLowerCase())
     );
 }
 
 /** A word (or an English root) the language knows: English, or what the word check does not call unknown. */
-export function knownWord(wordCheck: WordCheck | undefined): (word: string) => boolean {
-    return (word) => isEnglishWord(word) || (wordCheck !== undefined && wordCheck.verdict(word).class !== "unknown");
+export function knownWord(wordCheck: WordCheck | undefined): (word: string, stemOf?: string) => boolean {
+    return (word, stemOf) =>
+        isEnglishWord(word) || (wordCheck !== undefined && wordCheck.verdict(word, { stemOf }).class !== "unknown");
 }
 
 /**
@@ -479,7 +480,7 @@ export function restoreThresholdRetirements(options: {
 export function settledTermItems(options: {
     record: MeetingRecord;
     dictionary: Pick<ResolvedDictionary, "entries">;
-    known?: (word: string) => boolean;
+    known?: (word: string, stemOf?: string) => boolean;
     /** A form heard this often is asked in the group `words`, never retired as said on purpose (default 2). */
     minOccurrences?: number;
     unknownCandidate?: number;
@@ -534,6 +535,19 @@ const WORD_RULES: ReadonlySet<string> = new Set([
     MeetingRule.SummaryName,
 ]);
 
+/** Whether the source's own dictionary gave the proposal: a phonetic item says it, an unknown word by its candidates. */
+function proposedBySource(item: Extract<MeetingItem, { kind: "term" }>): boolean {
+    const candidates = item.evidence?.candidateSources;
+    return (
+        item.evidence?.source === "source" ||
+        (Array.isArray(candidates) &&
+            candidates.some(
+                (candidate) =>
+                    isJsonObject(candidate) && candidate.term === item.proposed && candidate.source === "source"
+            ))
+    );
+}
+
 /**
  * Brings the open term items of earlier runs in line with what this run proposes, as a run does for its own questions
  * (ADR 0131, 0134). An item this run does not make closes, with the open questions that decide only such items. An
@@ -576,7 +590,9 @@ export function refreshTermItems(options: {
             continue;
         }
 
-        if (fresh && fresh.proposed !== item.proposed) {
+        const heldBySource = !options.sourceWords && proposedBySource(item);
+
+        if (fresh && fresh.proposed !== item.proposed && !heldBySource) {
             if (fresh.proposed) {
                 item.proposed = fresh.proposed;
             } else {
@@ -586,7 +602,7 @@ export function refreshTermItems(options: {
             item.confidence = fresh.confidence;
             item.evidence = fresh.evidence;
             changed.add(item.id);
-        } else if (!fresh && !made.has(keyOf(item)) && (options.sourceWords || item.evidence?.source !== "source")) {
+        } else if (!fresh && !made.has(keyOf(item)) && !heldBySource) {
             item.status = "rejected";
             item.decidedAt = now;
             item.evidence = { ...item.evidence, retired: staleTermRetirement };
@@ -677,7 +693,13 @@ function taughtItems(options: TermSources & { wordCheck?: WordCheck }, keep: Set
         }
 
         // With no word check nobody can say the old spelling is no word.
-        const ordinary = !wordCheck || vocabulary.has(heard) || spelling.heard.trim().split(/\s+/).every(known);
+        const ordinary =
+            !wordCheck ||
+            vocabulary.has(heard) ||
+            spelling.heard
+                .trim()
+                .split(/\s+/)
+                .every((word) => known(word));
         const sure =
             !ordinary && !spelling.contested && (spelling.byPerson || spelling.confirmations >= CORRECTION_REPEATS);
 

@@ -32,7 +32,8 @@ export function configuredWordChecks(config: Pick<MeetingsConfig, "languages">):
  * One check over a transcript in several languages: a word is checked in the languages of the lines it occurs in,
  * and is unknown only when every one of them has a check and none knows it. A word heard in lines of a language
  * without a check is never flagged. A word that is still unknown is looked up in the dictionary of each other language
- * of the meeting (`spoken`): a line with the wrong speaker, or a short one, hides who speaks Slovak.
+ * of the meeting (`spoken`): a line with the wrong speaker, or a short one, hides who speaks Slovak. A stem of a word
+ * is not looked up there: those dictionaries vouch for what was heard, not for a form derived from it.
  */
 class LanguageWordCheck implements WordCheck {
     readonly provider: string;
@@ -48,8 +49,8 @@ class LanguageWordCheck implements WordCheck {
         this.language = [...new Set([...languagesOf.values()].flatMap((codes) => [...codes]))].sort().join("+");
     }
 
-    verdict(word: string): WordVerdict {
-        const codes = this.languagesOf.get(word.toLowerCase()) ?? new Set([DEFAULT_WORD_LANGUAGE]);
+    verdict(word: string, { stemOf }: { stemOf?: string } = {}): WordVerdict {
+        const codes = this.languagesOf.get((stemOf ?? word).toLowerCase()) ?? new Set([DEFAULT_WORD_LANGUAGE]);
         let unknown: WordVerdict | undefined;
 
         for (const code of codes) {
@@ -68,7 +69,7 @@ class LanguageWordCheck implements WordCheck {
             unknown ??= verdict;
         }
 
-        for (const code of this.spoken) {
+        for (const code of stemOf === undefined ? this.spoken : []) {
             const verdict = codes.has(code) ? undefined : this.checks.get(code)?.verdict(word);
 
             if (verdict?.class === "dictionary") {

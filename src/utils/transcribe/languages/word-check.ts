@@ -34,7 +34,11 @@ export interface WordVerdict {
 export interface WordCheck {
     readonly provider: string;
     readonly language: string;
-    verdict(word: string): WordVerdict;
+    /**
+     * `stemOf` marks `word` as a stem or root of that word: it is checked in the languages of that word only, so no
+     * other language of the meeting vouches for a form that was never heard.
+     */
+    verdict(word: string, options?: { stemOf?: string }): WordVerdict;
     dispose(): void;
 }
 

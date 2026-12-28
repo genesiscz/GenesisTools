@@ -713,8 +713,10 @@ function isCzechSpeech(verdict: WordVerdict): boolean {
 }
 
 function knownCzechForm(word: string, check: WordCheck): boolean {
-    const known = (form: string) => isCzechSpeech(check.verdict(form));
-    return known(word) || caseStems(word).some(known);
+    return (
+        isCzechSpeech(check.verdict(word)) ||
+        caseStems(word).some((stem) => isCzechSpeech(check.verdict(stem, { stemOf: word })))
+    );
 }
 
 /** Known Czech forms stay as heard. Unknown acronyms need a spelling attested in the same meeting. */

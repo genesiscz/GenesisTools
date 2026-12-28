@@ -449,13 +449,17 @@ function voiceMergeHints(people: readonly VoicePersonRow[]) {
     // A hint asks somebody to look, so some of the words are enough here, also when several owners have them.
     const same = sameName;
     const words = new Map(people.map(({ owner }) => [owner, nameKey(owner.name).split(" ")]));
+    const twoAddresses = (a: VoiceOwner, b: VoiceOwner) =>
+        !!a.email && !!b.email && a.email.toLowerCase() !== b.email.toLowerCase();
     /** The people with this one word in their name are one person, so the word can only mean them. */
     const onlyOneHas = (word: string, own: VoiceOwner) => {
         const others = people.filter(({ owner }) => owner !== own && words.get(owner)!.includes(word));
-        return others.every(({ owner }) => same(owner.name, others[0]!.owner.name));
+        return others.every(({ owner: a }) =>
+            others.every(({ owner: b }) => same(a.name, b.name) && !twoAddresses(a, b))
+        );
     };
     const alike = (a: VoiceOwner, b: VoiceOwner): { maybe?: true } | undefined => {
-        if (a.email && b.email && a.email.toLowerCase() !== b.email.toLowerCase()) {
+        if (twoAddresses(a, b)) {
             return undefined;
         }
 

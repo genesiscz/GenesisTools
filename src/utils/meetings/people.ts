@@ -120,8 +120,22 @@ export function nameKey(name: string): string {
         .join(" ");
 }
 
-/** What follows a comma in one person's name: a title or a suffix ("Bea Example, Ph.D.", "Bea Example, Jr"). */
-const NAME_ADDITION = /\.|^(?:jr|sr|ii|iii|iv|mba|csc|phd|dis)$/iu;
+/** The titles and suffixes that follow a comma in one person's name, without their periods. */
+const NAME_ADDITIONS: ReadonlySet<string> = new Set(
+    (
+        "jr sr ii iii iv esq mba mpa dba md jd phd thd csc drsc dsc dis msc bsc mphil llm llb " +
+        "ing mgr mga bc bca dr doc prof mudr mvdr mddr judr phdr rndr paeddr pharmdr thdr"
+    ).split(" ")
+);
+
+/**
+ * A part of a name that is only titles: known ones ("MD", "Ph. D."), or words that a period cuts short ("M.Sc.",
+ * "Ing. arch."). "J. Smith" is a person, because "Smith" is neither.
+ */
+function isNameAddition(part: string): boolean {
+    const known = (text: string) => NAME_ADDITIONS.has(text.toLowerCase().replace(/[\s.]/g, ""));
+    return known(part) || part.split(/\s+/).every((word) => word.endsWith(".") || known(word));
+}
 
 /**
  * Two people in one name ("Ann Example,Bea"): a part before or after a comma is the whole name of somebody in `known`,
@@ -129,7 +143,7 @@ const NAME_ADDITION = /\.|^(?:jr|sr|ii|iii|iv|mba|csc|phd|dis)$/iu;
  */
 export function joinsTwoPeople(name: string, known: readonly string[]): boolean {
     const parts = name.split(",").flatMap((part) => part.trim() || []);
-    const people = parts.filter((part) => !NAME_ADDITION.test(part));
+    const people = parts.filter((part) => !isNameAddition(part));
     const whole = new Set(known.flatMap((other) => (nameKey(other).includes(" ") ? [nameKey(other)] : [])));
     return people.length > 1 && people.some((part) => whole.has(nameKey(part)));
 }

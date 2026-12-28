@@ -759,8 +759,9 @@ export class MeetingsToolset extends ReplToolset {
                 });
             }
 
-            // The same anchors as `items add`; with no transcript at hand, the items are added as given.
-            const source = await opened()
+            // The same anchors as `items add`; with no transcript at hand, the items are added as given. The record
+            // changes, so its copy of the source is brought up to date.
+            const source = await OpenedMeeting.forChange(store, current())
                 .meeting()
                 .catch((error: unknown) => {
                     log.debug({ error, meeting: id }, "no transcript to check the finding anchors against");
