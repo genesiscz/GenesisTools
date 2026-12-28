@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { ANSWER_LOG_FILE, type RoundEndReason } from "./answer-log";
@@ -39,14 +40,11 @@ export function meetingRound(
  */
 export async function runRound(session: ListenSession): Promise<RoundEndReason> {
     const onExit = (): void => session.end("aborted");
-    const onSigint = (): void => process.exit(130);
     process.once("exit", onExit);
-    process.once("SIGINT", onSigint);
 
     try {
-        return await session.run();
+        return await withInterrupt(() => session.run(), { onInterrupt: () => process.exit(130) });
     } finally {
         process.off("exit", onExit);
-        process.off("SIGINT", onSigint);
     }
 }

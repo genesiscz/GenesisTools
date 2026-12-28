@@ -506,7 +506,13 @@ async function askCheck(check: AnswerCheck): Promise<AnswerAction | undefined> {
 }
 
 /** The same question for a caller without a terminal: the command that makes each choice. */
-function checkCommands(meeting: string, item: string, check: AnswerCheck): Array<{ label: string; command?: string }> {
+function checkCommands(
+    meeting: string,
+    item: string,
+    check: AnswerCheck,
+    /** A term's new wording needs `--spelling`: without it the text is matched against the choices, and can end as a comment. */
+    term: boolean
+): Array<{ label: string; command?: string }> {
     return check.choices.map(({ label, action }) => ({
         label,
         ...(action
@@ -519,6 +525,7 @@ function checkCommands(meeting: string, item: string, check: AnswerCheck): Array
                           item,
                           "--answer",
                           action.answer,
+                          ...(term ? ["--spelling"] : []),
                           ...(action.comment ? ["--comment", action.comment] : []),
                           ...(action.newPerson ? ["--new-person"] : []),
                           ...(action.replaces ? ["--replaces", action.replaces] : []),
@@ -1191,7 +1198,8 @@ async function listen(ref: string | undefined, opts: ListenOptions): Promise<voi
 
         const id = questionIdOf(meeting, opts.item);
         const target = meeting.items.find((item) => item.id === id);
-        if (opts.spelling && (target?.kind !== "question" || target.about !== "term")) {
+        const termQuestion = target?.kind === "question" && target.about === "term";
+        if (opts.spelling && !termQuestion) {
             fail("--spelling is only valid for a term question.");
             return;
         }
@@ -1259,7 +1267,14 @@ async function listen(ref: string | undefined, opts: ListenOptions): Promise<voi
             const savedQuestion = result.entry?.changes.find((change) => change.id === result.entry?.question)?.after;
             const commentOnly = savedQuestion?.kind === "question" && savedQuestion.status === "suggested";
             const detail = {
-                ...(check ? { check: { ...check, choices: checkCommands(meeting.id, opts.item, check) } } : {}),
+                ...(check
+                    ? {
+                          check: {
+                              ...check,
+                              choices: checkCommands(meeting.id, opts.item, check, termQuestion),
+                          },
+                      }
+                    : {}),
                 ...(commentOnly ? { outcome: "comment" } : {}),
                 ...(typed.candidates ? { candidates: typed.candidates } : {}),
             };
@@ -1332,7 +1347,7 @@ async function listen(ref: string | undefined, opts: ListenOptions): Promise<voi
 
                 if (check) {
                     ui.info(check.message);
-                    for (const { label, command } of checkCommands(meeting.id, opts.item, check)) {
+                    for (const { label, command } of checkCommands(meeting.id, opts.item, check, termQuestion)) {
                         ui.raw(command ? `  ${label}: ${command}` : `  ${label}: nothing to do`);
                     }
                 }

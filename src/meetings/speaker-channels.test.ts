@@ -350,6 +350,8 @@ describe("seat suggestions", () => {
                         { tSec: 20, speaking: [talks, desk], muted: [quiet] },
                         { tSec: 30, speaking: [quiet, once], muted: [quiet, once] },
                         { tSec: 40, speaking: [quiet, quiet], muted: [], speakingUnknown: true },
+                        // A read that was over when it was taken shows nobody.
+                        { tSec: 50, validUntilSec: 50, speaking: [once], muted: [] },
                     ],
                 },
             });
@@ -1392,6 +1394,27 @@ describe("shared indicator and departure APIs", () => {
         // Three lines within a minute can be a recording. The same voice again ten minutes later is the person.
         expect(holds(heardOn(30, 31, 32))).toBe(true);
         expect(holds(heardOn(30, 60))).toBe(false);
+        // A saved match of the same lines is the same evidence: it counts in the same span, when it is sure.
+        const stored = (score: number, ...indices: number[]) =>
+            facts.lines.map((line) =>
+                indices.includes(line.index)
+                    ? {
+                          ...line,
+                          voice: {
+                              person: leaver,
+                              quality: "matched" as const,
+                              reason: "matched",
+                              model: "fixture",
+                              candidates: [{ person: leaver, score }],
+                          },
+                      }
+                    : line
+            );
+        const holdsStored = (lines: typeof facts.lines, sureVoices = new Map<number, string>()) =>
+            leaveHolds(left, { record: seed, lines, speaking: facts.speaking, sureVoices });
+        expect(holdsStored(stored(0.9, 30, 31, 32), heardOn(30, 31, 32))).toBe(true);
+        expect(holdsStored(stored(0.9, 30, 60))).toBe(false);
+        expect(holdsStored(stored(0.6, 30, 60))).toBe(true);
     });
 
     test("a remote goodbye under the user label identifies only independently known identity", () => {

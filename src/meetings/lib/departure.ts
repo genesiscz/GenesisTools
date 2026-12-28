@@ -15,6 +15,7 @@ import {
 import { ARRIVAL_WINDOW_SEC, FROM_START_SEC } from "./arrival";
 import { persistent } from "./engine/evidence/RecordingSupport";
 import type { Hearing } from "./engine/input/RecordingObservations";
+import { SURE_VOICE } from "./person-stays";
 import { channelFor, isStrongCallForNaming, speakersFor } from "./speaker-eligibility";
 import type { LineLabel } from "./speaker-labels/types";
 
@@ -34,9 +35,6 @@ export interface IdentifiedDeparture {
         | "recorded-farewell"
         | "label-ended";
 }
-
-/** A voice match from this score on is sure enough to say by itself that somebody is still there. */
-const SURE_VOICE = 0.8;
 
 /**
  * Named call-channel matches from this pass, or saved proposals that still address the same source line. With `sure`

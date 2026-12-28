@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
@@ -20,6 +20,7 @@ import { findingItems, findingsFileSchema } from "./findings";
 import { itemLines } from "./listen-answers";
 import { questionClip, SPEAKER_PAD_SEC, writeQuestionClips } from "./listen-clips";
 import { listenQuestionFindings, roundQuestionIds, selectedQuestionIds } from "./listen-input";
+import { runRound } from "./listen-round";
 import {
     type AskedQuestion,
     type ListenAdapter,
@@ -1508,6 +1509,35 @@ describe("listen session", () => {
         expect(both.checks.map((check) => check.kind)).toEqual(["new-person"]);
         expect(both.notes.find((note) => note.kind === "decided")).toMatchObject({ outcome: { answer: "Zita" } });
         expect(item("i1")).toMatchObject({ status: "confirmed", answer: "Alice Example" });
+    });
+
+    test("a check that fails after the answer was saved still counts that answer", async () => {
+        const { session } = await fixture([question("i1")]);
+        const adapter = new ScriptedAdapter([{ answer: "Zita" }]);
+        adapter.settle = () => Promise.reject(new Error("the check window closed"));
+        const round = session(adapter);
+        await expect(round.run()).rejects.toThrow("the check window closed");
+        expect(round.applied().map((entry) => entry.question)).toEqual(["i1"]);
+    });
+
+    test("a round keeps its Ctrl-C listener while it runs, so a forwarded copy does not kill the cleanup", async () => {
+        const exit = spyOn(process, "exit").mockImplementation((() => {}) as typeof process.exit);
+        const before = process.listenerCount("SIGINT");
+        let during = 0;
+        try {
+            await runRound({
+                end: () => {},
+                run: async () => {
+                    process.emit("SIGINT");
+                    during = process.listenerCount("SIGINT");
+                    return "done";
+                },
+            } as unknown as ListenSession);
+            expect(exit).toHaveBeenCalledWith(130);
+            expect(during).toBe(before + 1);
+        } finally {
+            exit.mockRestore();
+        }
     });
 
     test("an answer decides its items, and a word answer settles the other question on the same heard words", async () => {

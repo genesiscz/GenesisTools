@@ -8255,6 +8255,17 @@ describe("an answer names the lines that its clip plays", () => {
         expect(record.items.filter((item) => struck.includes(item.id))).toEqual(before);
     });
 
+    test("a question that plays one voice offers no new person for an answer that names two", async () => {
+        const turn = { lineTurn: { transcriptLine: 2, fromWord: 4, splitFrom: "i9" } };
+        const fx = await long({ evidence: turn });
+        const { check } = await fx.journal().apply({
+            meeting: fx.fx.meeting.id,
+            actor: person,
+            action: { kind: "answer", question: "i3", answer: "Bob Example, then Zita" },
+        });
+        expect(check).toBeUndefined();
+    });
+
     test("a one-word name of nobody known is offered as a new person, or as the known people of that name", async () => {
         const question = (fx: Awaited<ReturnType<typeof long>>) => fx.read().items.find((item) => item.id === "i3");
         const send = async (fx: Awaited<ReturnType<typeof long>>, action: DecisionAction) =>
@@ -10176,6 +10187,56 @@ describe("one question for a voice of several meetings", () => {
             expect(told).toEqual(["Tue decided", "Tue not-undone"]);
             expect(result).toMatchObject({ reason: "stopped", decided: 1, meetings: [tue] });
             expect(fx.asked(tue).answer).toBe("Alice Example");
+        });
+
+        test("back past an answer that stays keeps that answer in the run's result", async () => {
+            const fx = await setup([...voices, { title: "Fri", minutes: 10, vector: [-1, 0] }]);
+            const ids = fx.ids;
+            const thu = ids[3]!;
+            const revert = DecisionJournal.prototype.revert;
+            const refused = spyOn(DecisionJournal.prototype, "revert").mockImplementation(function (
+                this: DecisionJournal,
+                options
+            ) {
+                return options.meeting === thu
+                    ? Promise.reject(new MeetingsConflictError("item-changed", "decided again"))
+                    : revert.call(this, options);
+            });
+            openRestores.push(() => refused.mockRestore());
+            const { result, told } = await run(fx, [
+                { answer: "Alice Example" },
+                { answer: "Bob Example" },
+                "back",
+                "back",
+                "stop",
+            ]);
+            expect(told.filter((note) => !note.endsWith("decided"))).toEqual(["Thu not-undone", "Tue undone"]);
+            expect(result).toMatchObject({ decided: 1, meetings: [thu] });
+        });
+
+        test("a range of many lines settles that many, read from the record's copy of its source", async () => {
+            const { store, ids } = await setup([{ title: "Tue", minutes: 30 }]);
+            const [tue] = ids as [string];
+            await store.update(tue, { command: "test", change: "three lines" }, (draft) => {
+                const range = draft.items.find((item) => item.id === "i1");
+                if (range?.kind === "speaker-range") {
+                    range.toSec = 20;
+                }
+                draft.sources.fixture = { meetingId: "planning" };
+            });
+            const ref = { sourceId: "fixture", sourceMeetingId: "planning" };
+            saveSourceCopy(store.folder(tue), "meeting", ref, {
+                sourceMeetingId: "planning",
+                title: "Tue",
+                start: now,
+                participants: [],
+                speakers: [],
+                folders: [],
+                transcript: [0, 10, 20].map((startSec) => ({ startSec, speaker: "Voice", text: "A line." })),
+            });
+            const queue = await questionQueue({ store });
+            expect(queue.total.settles).toBe(3);
+            expect(queue.questions[0]!.meetings[0]!.items).toBe(3);
         });
 
         test("an agent cannot answer as the person: nothing is asked and nothing is saved", async () => {
