@@ -261,7 +261,11 @@ function toClip(raw: z.infer<typeof clipSchema>): Clip {
         category: raw.game?.name ?? null,
         mature: false,
         streamId: raw.video?.id ?? null,
-        vodOffsetSec: raw.videoOffsetSeconds ?? null,
+        // Twitch's videoOffsetSeconds is where the clip ENDS in its recording (heard on 12 of 12 clips, 2026-12-28).
+        vodOffsetSec:
+            raw.videoOffsetSeconds === null || raw.videoOffsetSeconds === undefined
+                ? null
+                : Math.max(0, raw.videoOffsetSeconds - raw.durationSeconds),
     };
 }
 
