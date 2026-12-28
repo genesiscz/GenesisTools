@@ -14,6 +14,7 @@ import { type CheckResult, hashData, stampMarkdown } from "@genesiscz/utils/json
 import { localTimestamp } from "@genesiscz/utils/json2md/value";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore, polishedPhrasesOf } from "@genesiscz/utils/meetings/config";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import {
     type DefinedMeetingsPolished,
@@ -156,7 +157,10 @@ async function loadPart(input: {
             number: index + 1,
             record,
             transcriptMd,
-            speakers: speakerRows(record, meeting.transcript, { confirmed: input.confirmed }),
+            speakers: speakerRows(record, meeting.transcript, {
+                confirmed: input.confirmed,
+                nameOf: meetingNamer(record, opened.peopleMerges),
+            }),
             terms: termRows(record),
             questions: questionRows(record),
             sourceLabel: linked.source.label,
