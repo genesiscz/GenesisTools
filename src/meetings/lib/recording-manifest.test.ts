@@ -823,7 +823,7 @@ describe("the continuous sound comes back after the screen pieces took it over",
                 }
                 await callRecorder({ id, method: "audio.mute", params: { source: "mic", muted: true } });
                 await callRecorder({ id, method: "pause" });
-                await Bun.sleep(700);
+                await Bun.sleep(300);
                 await callRecorder({ id, method: "resume" });
             },
         });
