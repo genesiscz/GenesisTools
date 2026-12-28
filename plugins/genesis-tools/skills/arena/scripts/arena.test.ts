@@ -566,6 +566,29 @@ describe("cli", () => {
         expect(status).toContain("seat 2: missing");
     });
 
+    test("a start with the case skips the blind draft, and a start without a flag is blind", () => {
+        const dir = scratch();
+        const base = ["--dir", dir, "--topic", "T"];
+
+        expect(cli("init", ...base, "--seats", "a,b", "--start", "maybe").code).toBe(2);
+        expect(existsSync(join(dir, "T.brief.1.md"))).toBe(false);
+        expect(cli("init", ...base, "--seats", "a,b", "--start", "case").code).toBe(0);
+
+        const seat = readFileSync(join(dir, "T.1.arena.md"), "utf8");
+        expect(seat).toContain("start: case");
+        expect(seat).toContain("Skipped: this arena started with the case in view");
+        expect(readFileSync(join(dir, "T.brief.2.md"), "utf8")).toContain("together with brief 1");
+
+        const status = cli("status", ...base).out;
+        expect(status).toContain("brief 1: template only · brief 2: template only");
+        expect(status).toContain("original skipped · grounded no");
+
+        const blind = scratch();
+        expect(cli("init", "--dir", blind, "--topic", "T", "--seats", "a,b").code).toBe(0);
+        expect(readFileSync(join(blind, "T.1.arena.md"), "utf8")).toContain("before reading brief 2 or any peer");
+        expect(cli("status", "--dir", blind, "--topic", "T").out).toContain("original no");
+    });
+
     test("snapshot freezes each seat's final.ts with its file, and blocks --round reads that frozen copy", () => {
         const dir = scratch();
         const base = ["--dir", dir, "--topic", "T"];
