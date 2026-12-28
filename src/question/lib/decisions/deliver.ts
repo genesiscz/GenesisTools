@@ -23,6 +23,7 @@ import {
 } from "@genesiscz/utils/agent-sessions/message-queue";
 import { dialogRefusal } from "@genesiscz/utils/agents/dialogs/guard";
 import type { DialogProvider, OpenDialog } from "@genesiscz/utils/agents/dialogs/types";
+import { type LiveSessionRow, locateLiveSessions } from "@genesiscz/utils/ai/live-sessions/locate";
 import { type AccountProviderAlias, isAccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
 import { harnessDriver } from "@genesiscz/utils/ai/providers/harness-index";
 import {
@@ -94,11 +95,14 @@ const SEND_TIMEOUT_MS = 60_000;
 /** A worker steer resumes a whole turn and waits for it, so it gets a turn's time. */
 const TURN_TIMEOUT_MS = 15 * 60_000;
 
-function liveClaudePeers(session: string, sourceHome?: string): ClaudeLiveSession[] {
+/** Every session of the registry in a home, before any of its processes is checked. */
+function claudeRegistry(sourceHome?: string): ClaudeLiveSession[] {
     const directory = sourceHome ? join(workerSourceHome(sourceHome), "sessions") : claudeSessionsDir();
-    const candidates = listClaudeSessionInventory({ dir: directory, liveOf: (pids) => new Set(pids) }).filter(
-        (peer) => peer.sessionId === session
-    );
+    return listClaudeSessionInventory({ dir: directory, liveOf: (pids) => new Set(pids) });
+}
+
+function liveClaudePeers(session: string, registry: readonly ClaudeLiveSession[]): ClaudeLiveSession[] {
+    const candidates = registry.filter((peer) => peer.sessionId === session);
     const processes = readProcessRows(candidates.map((peer) => peer.pid));
     return candidates.filter((peer) => {
         const process = processes.get(peer.pid);
@@ -293,7 +297,7 @@ const LIVE_EDGES: DeliveryEdges = {
     runTool: (args, { timeoutMs }) => execTool(args, { timeout: timeoutMs }),
     codexWorkerFor,
     nativeWorkers: (provider) => ANSWER_ROUTES.of(provider).ownedWorkers(),
-    claudePeers: (sourceHome, sessionId) => liveClaudePeers(sessionId, sourceHome),
+    claudePeers: (sourceHome, sessionId) => liveClaudePeers(sessionId, claudeRegistry(sourceHome)),
     sendClaudePeer: sendClaudePeerMessage,
     receiverMode: sessionSenderMode,
     peerToken: readPeerToken,
@@ -304,6 +308,30 @@ const LIVE_EDGES: DeliveryEdges = {
     t3ThreadFor: (sessionId) => (t3CliPath() ? t3SessionThreads().get(sessionId)?.threadId : undefined),
     sendT3: sendT3ThreadMessage,
 };
+
+/** The same reads for a list of sessions: each source is read once, at the first session that needs it. */
+function listEdges(): DeliverDeps {
+    const registries = new Map<string | undefined, ClaudeLiveSession[]>();
+    const workers = new Map<AccountProviderAlias, NativeDeliveryWorker[]>();
+    let threads: ReturnType<typeof t3SessionThreads> | undefined;
+
+    return {
+        claudePeers(sourceHome, sessionId) {
+            const registry = registries.get(sourceHome) ?? claudeRegistry(sourceHome);
+            registries.set(sourceHome, registry);
+            return liveClaudePeers(sessionId, registry);
+        },
+        nativeWorkers(provider) {
+            const owned = workers.get(provider) ?? LIVE_EDGES.nativeWorkers(provider);
+            workers.set(provider, owned);
+            return owned;
+        },
+        t3ThreadFor(sessionId) {
+            threads ??= t3CliPath() ? t3SessionThreads() : new Map();
+            return threads.get(sessionId)?.threadId;
+        },
+    };
+}
 
 /** The caller's edges over the live ones; an edge given as undefined stays live. */
 function edgesOf(deps: DeliverDeps): DeliveryEdges {
@@ -1081,6 +1109,41 @@ export async function locateDelivery(
     }
 
     return paneRoute.find({ session }, edges);
+}
+
+/**
+ * Whether each session of a list has a live place now, for a list that shows who runs. `locateDelivery` is the search
+ * of ONE send: for a session with no pane it brings the whole history index up to date and captures every cmux tab. A
+ * list that asked it per row took 4 s and about 300 MB of garbage for 40 rows. Here the harness routes read each source
+ * once, and the panes and processes come from one read of the live sessions.
+ */
+export function sessionLiveness(
+    deps: DeliverDeps & { liveSessions?: () => Promise<Pick<LiveSessionRow, "sessionId">[]> } = {}
+): (query: { session: string; provider?: string }) => Promise<boolean> {
+    const edges = edgesOf({ ...listEdges(), ...deps });
+    const locate = deps.liveSessions ?? (() => locateLiveSessions());
+    let running: Promise<ReadonlySet<string>> | undefined;
+
+    return async ({ session, provider }) => {
+        if (session === EXTERNAL_SESSION_ID) {
+            return false;
+        }
+
+        const harness = nativeHarness(provider);
+
+        for (const route of harness ? ANSWER_ROUTES.of(harness).routes : []) {
+            const found = await route.find({ session }, edges);
+
+            if (found) {
+                return isHit(found);
+            }
+        }
+
+        running ??= locate().then(
+            (rows) => new Set(rows.flatMap((row) => (row.sessionId ? [row.sessionId.toLowerCase()] : [])))
+        );
+        return (await running).has(session.toLowerCase());
+    };
 }
 
 /** Whether a located delivery holds a live place to send to. */

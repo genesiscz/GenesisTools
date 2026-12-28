@@ -15,7 +15,7 @@ import { catchUpHandoffs, ensureHandoffModel, flushHandoffCopies, handoffDbPath 
 // lint-rules-ignore: the type of the old executor's input, for the same LegacyHandoffs adapter until P10 removes it
 import type { HandoffActionInput } from "@app/handoff/types";
 // lint-rules-ignore: the adapter of the SessionDelivery port wraps deliverToSession until the sessions area exists (spec, Session delivery)
-import { deliverToSession, isLiveDelivery, locateDelivery } from "@app/question/lib/decisions/deliver";
+import { deliverToSession, isLiveDelivery, locateDelivery, sessionLiveness } from "@app/question/lib/decisions/deliver";
 
 import { logger } from "@genesiscz/utils/logger";
 import type {
@@ -156,6 +156,18 @@ export function sessionDelivery(): SessionDelivery {
                 log.debug({ err: error, sessionId }, "work: the place lookup failed");
                 return null;
             }
+        },
+        liveness() {
+            const live = sessionLiveness();
+
+            return async (sessionId, harness) => {
+                try {
+                    return await live({ session: sessionId, ...(harness !== undefined ? { provider: harness } : {}) });
+                } catch (error) {
+                    log.debug({ err: error, sessionId }, "work: the live lookup failed");
+                    return null;
+                }
+            };
         },
         async deliver({ sessionId, harness, text, key }): Promise<DeliveryReceipt> {
             const at = new Date().toISOString();

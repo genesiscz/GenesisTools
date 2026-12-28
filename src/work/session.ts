@@ -59,7 +59,9 @@ export async function openSession(
             ...(host.facts.has.has("legacy")
                 ? { legacySessionTodo: (ref: string) => readLegacySessionTodo(decisionFiles().file, ref) }
                 : {}),
-            alive: async (sessionId, harness) => (await ports.delivery.place(sessionId, harness))?.live ?? null,
+            alive:
+                ports.delivery.liveness?.() ??
+                (async (sessionId, harness) => (await ports.delivery.place(sessionId, harness))?.live ?? null),
             context: (network) => host.context({ actor, db, network }),
             host: host.facts,
             access: access ?? null,
