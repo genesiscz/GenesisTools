@@ -216,6 +216,12 @@ function useChoiceFits(): {
         check();
         const observer = new ResizeObserver(check);
         observer.observe(row);
+
+        // The words of a choice can arrive later (the openers of this Mac), and then the control is wider.
+        if (whole.current !== null) {
+            observer.observe(whole.current);
+        }
+
         return () => observer.disconnect();
     }, []);
 
