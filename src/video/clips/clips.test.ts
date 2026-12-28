@@ -8,6 +8,7 @@ import { fetchWithCheckedRedirects, readResponseTextBounded } from "@genesiscz/u
 import { chooseQuality } from "@genesiscz/utils/video/choose-quality";
 import { redactUrlQueries } from "@genesiscz/utils/video/process";
 import { fetchKickText, fetchKickVod, kickTimeSchema, parseKickTarget, retryAfterMs, siteOffset } from "../kick/api";
+import { firstStampSec, vodStartFromStamp } from "../kick/clock";
 import { fitVodStart, kickProvider, placeBySpan } from "../kick/provider";
 import { listTwitchVods, parseTwitchTarget } from "../twitch/api";
 import { rowsFromFiles, unresolvedLine } from "./command";
@@ -1001,20 +1002,63 @@ describe("placeBySpan (Kick)", () => {
         startAt: "2026-11-18T23:28:39.600Z",
     };
 
-    it("prefers the VOD playlist, then the start fitted from site offsets, then the stream start", () => {
+    it("prefers the VOD playlist, then the start fitted from site offsets, the clock of the stream and the stream start", () => {
         const fittedStartAt = "2026-11-18T23:28:39.500Z";
-        const both = placeBySpan({ streamId: "100", span, fittedStartAt, vod, playback });
+        const none = { streamId: "100", span, fittedStartAt: null, clockStartAt: null, vod, playback: null };
+        const both = placeBySpan({ ...none, fittedStartAt, playback });
         expect([both.vodOffsetSec, both.offsetFrom]).toEqual([22193.468, "vod-playlist"]);
 
-        const closed = placeBySpan({ streamId: "100", span, fittedStartAt, vod, playback: null });
+        const closed = placeBySpan({ ...none, fittedStartAt, clockStartAt: "2026-11-18T23:28:39.630Z" });
         expect([closed.vodOffsetSec, closed.vodEndOffsetSec, closed.offsetFrom]).toEqual([
             22193.568,
             22226.902,
             "site",
         ]);
 
-        const unplaced = placeBySpan({ streamId: "100", span, fittedStartAt: null, vod, playback: null });
+        const clocked = placeBySpan({ ...none, clockStartAt: "2026-11-18T23:28:39.630Z" });
+        expect([clocked.vodOffsetSec, clocked.offsetFrom]).toEqual([22193.438, "stream-clock"]);
+
+        const unplaced = placeBySpan(none);
         expect([unplaced.vodOffsetSec, unplaced.offsetFrom]).toEqual([22189.068, "stream-start"]);
+    });
+
+    it("reads the first stamp of a clip, also above 32 bits, and says nothing about other bytes", () => {
+        const stamp = 6_000_000_123;
+        const packet = new Uint8Array(188).fill(0xff);
+        packet.set([0x47, 0x41, 0x00, 0x30, 1, 0], 0);
+        packet.set([0, 0, 1, 0xe0, 0, 0, 0x80, 0x80, 5], 6);
+        packet.set(
+            [
+                0x21 | (Math.floor(stamp / 2 ** 30) << 1),
+                (stamp >>> 22) & 0xff,
+                (((stamp >>> 15) & 0x7f) << 1) | 1,
+                (stamp >>> 7) & 0xff,
+                ((stamp & 0x7f) << 1) | 1,
+            ],
+            15
+        );
+        const table = new Uint8Array(188).fill(0xff);
+        table.set([0x47, 0x40, 0x00, 0x10, 0], 0);
+
+        expect(firstStampSec(new Uint8Array([...table, ...packet]))).toBeCloseTo(stamp / 90_000, 5);
+        expect(firstStampSec(table)).toBeNull();
+        expect(firstStampSec(new TextEncoder().encode("<html>"))).toBeNull();
+    });
+
+    it("counts back to the first frame of a closed VOD, also after the stamp starts again", () => {
+        const clip = {
+            keyframeSec: 2,
+            clipStartAt: "2026-11-19T01:00:00.000Z",
+            siteStartAt: "2026-11-19T00:00:02.000Z",
+        };
+        // One hour in, a stream with two seconds between keyframes stands at 62.033 s plus 3600 s.
+        expect(vodStartFromStamp({ ...clip, stampSec: 3662.033 })).toBe("2026-11-19T00:00:00.000Z");
+        const wrapped = { ...clip, clipStartAt: "2026-11-20T03:00:00.000Z" };
+        expect(vodStartFromStamp({ ...wrapped, stampSec: 97262.033 - 2 ** 33 / 90_000 })).toBe(
+            "2026-11-19T00:00:00.000Z"
+        );
+        // A stamp that puts the first frame after the start that the site names follows another rule.
+        expect(vodStartFromStamp({ ...clip, stampSec: 3650 })).toBeNull();
     });
 
     it("fits the VOD start from whole-second offsets into the window every clip allows", () => {

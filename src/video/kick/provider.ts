@@ -17,6 +17,7 @@ import {
 } from "./api";
 import { readKickChannel } from "./channel";
 import { openKickChat } from "./chat";
+import { readVodStartByClock } from "./clock";
 
 /** The 26 character ULID of a clip id (`clip_<ULID>`), which ends every Kick clip file name. */
 const FILE_CLIP_ID = /-([0-9A-HJKMNP-TV-Z]{26})\.mp4$/i;
@@ -99,19 +100,22 @@ function placeBySiteOffset({
 /**
  * Clip and VOD playlists both carry the stream time of every segment, also for a clip cut from the VOD later, so the
  * offset is their difference (`vod-playlist`). A subscriber-only VOD closes its playlist; then the start fitted from
- * Kick's `vod_starts_at` stands in (`site`, see `fitVodStart`). Without either, the stream start does (`stream-start`),
+ * Kick's `vod_starts_at` stands in (`site`, see `fitVodStart`), and without site offsets the clock of the stream does
+ * (`stream-clock`, see `clock.ts`). Without any of them, the stream start does (`stream-start`),
  * which put 80 clips 3.6 to 4.8 s early.
  */
 export function placeBySpan({
     streamId,
     span,
     fittedStartAt,
+    clockStartAt,
     vod,
     playback,
 }: {
     streamId: string;
     span: StreamSpan;
     fittedStartAt: string | null;
+    clockStartAt: string | null;
     vod: Vod | null;
     playback: VodPlayback | null;
 }): ClipSource {
@@ -119,9 +123,11 @@ export function placeBySpan({
         ? [playback.startAt, "vod-playlist"]
         : fittedStartAt
           ? [fittedStartAt, "site"]
-          : vod
-            ? [vod.startedAt, "stream-start"]
-            : [null, null];
+          : clockStartAt
+            ? [clockStartAt, "stream-clock"]
+            : vod
+              ? [vod.startedAt, "stream-start"]
+              : [null, null];
     const offset = origin ? (Date.parse(span.startAt) - Date.parse(origin)) / 1000 : null;
     return {
         streamId,
@@ -223,6 +229,60 @@ async function completeClips({
     });
 }
 
+/** The start of each recording that neither its playlist nor the site's offsets give: one clip tells it for all. */
+async function readClockStarts({
+    clips,
+    spans,
+    vodByStream,
+    fittedByStream,
+    jobs,
+    signal,
+}: {
+    clips: Clip[];
+    spans: ReadonlyMap<string, StreamSpan | null>;
+    vodByStream: ReadonlyMap<string, { vod: Vod; playback: VodPlayback | null }>;
+    fittedByStream: ReadonlyMap<string, string | null>;
+    jobs: number;
+    signal?: AbortSignal;
+}): Promise<Map<string, string>> {
+    const starts = new Map<string, string>();
+    const closed = [...fittedByStream].flatMap(([streamId, fitted]) => (fitted === null ? [streamId] : []));
+    await mapPool({
+        items: closed,
+        jobs,
+        signal,
+        task: async (streamId) => {
+            const vod = vodByStream.get(streamId)?.vod;
+            const clip = clips.find((item) => item.streamId === streamId && item.mediaUrl && spans.get(item.id));
+            const span = clip && spans.get(clip.id);
+
+            if (!vod || !clip?.mediaUrl || !span) {
+                return;
+            }
+
+            try {
+                const start = await readVodStartByClock({
+                    clipUrl: clip.mediaUrl,
+                    clipStartAt: span.startAt,
+                    siteStartAt: vod.startedAt,
+                    signal,
+                });
+
+                if (start) {
+                    starts.set(streamId, start);
+                }
+            } catch (error) {
+                signal?.throwIfAborted();
+                logger.debug(
+                    { error, clip: clip.id },
+                    "The clock of a Kick clip is unreadable; its VOD keeps the site's start"
+                );
+            }
+        },
+    });
+    return starts;
+}
+
 async function placeKickClips({
     clips: listed,
     jobs,
@@ -282,6 +342,7 @@ async function placeKickClips({
         }
     }
 
+    const clockByStream = await readClockStarts({ clips, spans, vodByStream, fittedByStream, jobs, signal });
     const sources = new Map<string, ClipSource | null>();
 
     for (const clip of clips) {
@@ -299,6 +360,7 @@ async function placeKickClips({
                     streamId,
                     span,
                     fittedStartAt: fittedByStream.get(streamId) ?? null,
+                    clockStartAt: clockByStream.get(streamId) ?? null,
                     vod: vodByStream.get(streamId)?.vod ?? null,
                     playback: vodByStream.get(streamId)?.playback ?? null,
                 })

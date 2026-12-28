@@ -67,10 +67,12 @@ export type ClipTarget =
 /**
  * How a clip's place in its VOD was found. `site`: Twitch's reported offset, Kick's whole-second offset or a fitted
  * origin when the VOD playlist has no usable start time. `vod-playlist`: clip and VOD playlists carry stream time,
- * exact to the segment. `stream-start`: neither, so the offset counts from the site's stream start, which the VOD's
- * first frame follows by a few seconds.
+ * exact to the segment. `stream-clock`: the VOD playlist is closed and the site names no offset, so the stamps inside a
+ * Kick clip tell the VOD's first frame, mostly within 0.1 s. `stream-start`: none of them, so the offset counts from the
+ * site's stream start, a few seconds after the VOD's first frame.
  */
-export type OffsetSource = "site" | "vod-playlist" | "stream-start";
+export const OFFSET_SOURCES = ["site", "vod-playlist", "stream-clock", "stream-start"] as const;
+export type OffsetSource = (typeof OFFSET_SOURCES)[number];
 
 /** A clip's place in the stream it was cut from. Offsets count seconds into the VOD. */
 export interface ClipSource {
