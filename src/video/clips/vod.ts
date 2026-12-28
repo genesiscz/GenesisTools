@@ -102,10 +102,6 @@ async function gapsOf({
             (gap) => !known.some((lost) => lost.kind === "lost" && lost.fromSec < gap.toSec && lost.toSec > gap.fromSec)
         );
 
-    if (gaps.length > 0) {
-        logger.warn({ output, gaps }, "A saved cut misses parts that the site served");
-    }
-
     return joinHoles(gaps);
 }
 
@@ -153,6 +149,10 @@ export async function cutPlaylist({
         }
 
         leadSec = Math.min(LEAD_SEC, cut.fromSec);
+    }
+
+    if (gaps.length > 0) {
+        logger.warn({ output, gaps }, "A saved cut misses parts that the site served");
     }
 
     return gaps;
