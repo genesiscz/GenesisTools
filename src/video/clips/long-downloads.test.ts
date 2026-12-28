@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type HlsMediaPlaylist, parsePlaylist } from "@genesiscz/utils/hls/playlist";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { readKickEmotes } from "../kick/chat";
+import { fetchTwitchClip } from "../twitch/api";
 import { openTwitchChat } from "../twitch/chat";
 import { downloadChat } from "./chat";
 import type { ChatMessage, ChatReader, Vod } from "./types";
@@ -196,6 +197,34 @@ describe("Twitch's silent limit", () => {
             expect(site.waits).toEqual([10_500]);
         } finally {
             site.done();
+        }
+    });
+});
+
+describe("Twitch clip places", () => {
+    it("stands a clip at its start, because Twitch names its end", async () => {
+        const fake = stubFetch(() =>
+            Response.json({
+                data: {
+                    clip: {
+                        id: "1",
+                        slug: "Abc",
+                        title: "t",
+                        url: "https://www.twitch.tv/a/clip/Abc",
+                        viewCount: 1,
+                        durationSeconds: 47,
+                        createdAt: "2026-01-01T00:00:00Z",
+                        videoOffsetSeconds: 9482,
+                        video: { id: "12345" },
+                    },
+                },
+            })
+        );
+
+        try {
+            expect((await fetchTwitchClip("Abc")).vodOffsetSec).toBe(9435);
+        } finally {
+            fake.mockRestore();
         }
     });
 });
