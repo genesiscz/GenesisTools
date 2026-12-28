@@ -589,6 +589,34 @@ describe("cli", () => {
         expect(cli("status", "--dir", blind, "--topic", "T").out).toContain("original no");
     });
 
+    test("a repeated init keeps the arena's start, and refuses another one before it writes", () => {
+        const dir = scratch();
+        const base = ["--dir", dir, "--topic", "T", "--seats", "a,b"];
+        const seat = join(dir, "T.1.arena.md");
+        const brief = join(dir, "T.brief.1.md");
+
+        expect(cli("init", ...base, "--start", "case").code).toBe(0);
+        rmSync(seat);
+        rmSync(brief);
+
+        expect(cli("init", ...base, "--start", "blind").code).toBe(1);
+        expect(existsSync(seat)).toBe(false);
+        expect(existsSync(brief)).toBe(false);
+
+        expect(cli("init", ...base).code).toBe(0);
+        expect(readFileSync(seat, "utf8")).toContain("start: case");
+    });
+
+    test("status reads the start from the frontmatter, not from an example in the design", () => {
+        const dir = scratch();
+
+        expect(cli("init", "--dir", dir, "--topic", "T", "--seats", "a,b").code).toBe(0);
+        appendFileSync(join(dir, "T.1.arena.md"), "\n```yaml\nstart: case\n```\n");
+
+        const status = cli("status", "--dir", dir, "--topic", "T").out;
+        expect(status).toContain("seat 1 (a, default): original no");
+    });
+
     test("snapshot freezes each seat's final.ts with its file, and blocks --round reads that frozen copy", () => {
         const dir = scratch();
         const base = ["--dir", dir, "--topic", "T"];

@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import {
     billingAnchor,
@@ -7,9 +7,12 @@ import {
     formatRelativeSpan,
     formatRenewsAt,
     formatRenewsAtFull,
+    isAnchorDue,
     nextRenewalDate,
     planAllowsClaudeCode,
     planRenewalWarning,
+    refreshProfileWithLongLivedToken,
+    refreshSubscriptionProfile,
 } from "./subscription";
 
 // Local time on purpose: nextRenewalDate builds candidates with the local-time
@@ -179,5 +182,35 @@ describe("revalidateStalePlan", () => {
 
         expect(await revalidateStalePlan(account)).toBe("unknown");
         expect(account.subscriptionPlan).toBe("claude_free");
+    });
+});
+
+describe("a refused profile read and the anchor backoff", () => {
+    const invented = (name: string): AccountEntry => ({
+        id: `id-${name}`,
+        name,
+        provider: "anthropic-sub",
+        credentials: {},
+        enabled: true,
+        billing: { mode: "subscription" },
+        useEnvApiKey: false,
+    });
+
+    test("the long-lived read keeps its own daily stamp and leaves the account due for a re-check", async () => {
+        const fetched = spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 403 }));
+
+        try {
+            const longLived = invented("invented-long-lived");
+            await refreshProfileWithLongLivedToken(longLived, "invented-token", NOW.getTime());
+
+            expect(longLived.longLivedProfileFailedAt).toBe(NOW.getTime());
+            expect(isAnchorDue(longLived, NOW.getTime())).toBe(true);
+
+            const oauth = invented("invented-oauth");
+            expect(await refreshSubscriptionProfile(oauth, "invented-token", NOW.getTime())).toBe(false);
+            expect(isAnchorDue(oauth, NOW.getTime())).toBe(false);
+        } finally {
+            fetched.mockRestore();
+        }
     });
 });

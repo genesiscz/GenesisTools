@@ -160,7 +160,7 @@ describe("writeAnchoredDraft", () => {
         });
 
         try {
-            const api = { host: `http://localhost:${server.port}`, token: "t", project: "group/app" };
+            const api = { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" };
             const result = await writeAnchoredDraft(api, { iid: "1", path: "a.ts", line: 3, body: "x" });
 
             expect(result.ok).toBe(false);
@@ -200,7 +200,7 @@ describe("writeAnchoredDraft", () => {
         });
 
         try {
-            const api = { host: `http://localhost:${server.port}`, token: "t", project: "group/app" };
+            const api = { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" };
             const result = await writeAnchoredDraft(api, { iid: "1", path: "new/a.ts", line: 2, body: "x" });
 
             expect(result.ok).toBe(true);
@@ -223,7 +223,7 @@ describe("writeAnchoredDraft", () => {
         });
 
         try {
-            const api = { host: `http://localhost:${server.port}`, token: "t", project: "group/app" };
+            const api = { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" };
             const result = await writeAnchoredDraft(api, { iid: "1", path: "a.ts", line: 40, body: "x" });
 
             expect(result.ok).toBe(false);
@@ -319,7 +319,7 @@ describe("positioned drafts", () => {
         });
 
         try {
-            const api = { host: `http://localhost:${server.port}`, token: "t", project: "group/app" };
+            const api = { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" };
             const result = await writeAnchoredDraft(api, { iid: "1", path: "a.ts", line: 3, body: "x" });
 
             expect(result.ok).toBe(false);
@@ -348,7 +348,7 @@ describe("fetchAnchorViews", () => {
         try {
             const { views } = await fetchAnchorViews({
                 pairs: new Set(["a1b2c3d4 docs/release notes.md"]),
-                api: { host: `http://localhost:${server.port}`, token: "t", project: "group/app" },
+                api: { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" },
                 fetchRemote: true,
                 onWarn: () => {},
                 cwd: mkdtempSync(join(tmpdir(), "gt-anchor-")),
@@ -367,7 +367,7 @@ describe("fetchAnchorViews", () => {
         try {
             const { views } = await fetchAnchorViews({
                 pairs: new Set(["a1b2c3d4 src/app.ts"]),
-                api: { host: `http://localhost:${server.port}`, token: "t", project: "group/app" },
+                api: { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" },
                 fetchRemote: true,
                 onWarn: () => {},
                 cwd: mkdtempSync(join(tmpdir(), "gt-anchor-")),
@@ -427,7 +427,7 @@ describe("fetchTipViews", () => {
 
         try {
             const tip = await fetchTipViews({
-                api: { host: `http://localhost:${server.port}`, token: "t", project: "group/app" },
+                api: { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" },
                 iid: "42",
                 cwd: mkdtempSync(join(tmpdir(), "gt-tip-")),
                 discussions: [thread("src/gone.ts"), thread("src/locked.ts"), thread("src/app.ts")],
@@ -460,7 +460,7 @@ describe("searchMrsByFiles retries", () => {
         });
 
         try {
-            const api = { host: `http://localhost:${server.port}`, token: "t" };
+            const api = { host: `http://127.0.0.1:${server.port}`, token: "t" };
 
             await expect(
                 searchMrsByFiles(api, { projectPath: "group/app", files: ["a.ts"], log: () => {} })
@@ -1106,7 +1106,7 @@ describe("local images in a draft", () => {
         });
 
         try {
-            const api = { host: `http://localhost:${server.port}`, token: "t", project: "group/app" };
+            const api = { host: `http://127.0.0.1:${server.port}`, token: "t", project: "group/app" };
 
             expect(await uploadToProject(api, shot)).toBe("/uploads/h/shot.png");
             expect(seen[0]?.path).toBe("/api/v4/projects/group%2Fapp/uploads");

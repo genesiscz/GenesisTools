@@ -61,6 +61,8 @@ interface TrackEvent {
     agent?: string;
     model?: string;
     effort?: string;
+    /** On seat rows: the start mode the arena was created with. */
+    start?: ArenaStart;
     note?: string;
 }
 
@@ -328,14 +330,34 @@ ${grounded}
 `;
 }
 
+/**
+ * The start mode an arena already has, or undefined for a new one. The seat rows of the track carry it; an arena made
+ * before they did shows it in its seat files, where a file without the field is a blind one.
+ */
+function recordedStart(declared: TrackEvent[], seatFiles: string[]): ArenaStart | undefined {
+    const tracked = declared.find((e) => e.start)?.start;
+
+    if (tracked) {
+        return tracked;
+    }
+
+    const existing = seatFiles.find((file) => existsSync(file));
+
+    if (!existing) {
+        return undefined;
+    }
+
+    return frontmatterField(existing, "start") === "case" ? "case" : "blind";
+}
+
 function cmdInit(flags: Map<string, string>): void {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
     const caseName = flags.get("case") ?? "the real case";
-    const startFlag = flags.get("start") ?? "blind";
-    const start = ARENA_STARTS.find((known) => known === startFlag);
+    const startFlag = flags.get("start");
+    const asked = ARENA_STARTS.find((known) => known === startFlag);
 
-    if (!start) {
+    if (startFlag !== undefined && !asked) {
         fail(`--start must be ${ARENA_STARTS.join(" or ")}, got ${startFlag}`);
     }
 
@@ -364,6 +386,17 @@ function cmdInit(flags: Map<string, string>): void {
     if (declared.length > 0 && !sameRoster) {
         fail(`${p.track} already declares other seats: ${declared.map((e) => `${e.model}:${e.effort}`).join(",")}`, 1);
     }
+
+    const recorded = recordedStart(
+        declared,
+        seats.map((_, i) => p.seat(i + 1))
+    );
+
+    if (asked && recorded && asked !== recorded) {
+        fail(`${p.track} already started as ${recorded}, not ${asked}`, 1);
+    }
+
+    const start = asked ?? recorded ?? "blind";
 
     mkdirSync(dir, { recursive: true });
     const created: string[] = [];
@@ -402,7 +435,7 @@ function cmdInit(flags: Map<string, string>): void {
 
     if (declared.length === 0) {
         const rows = seats.map((seat, i) =>
-            JSON.stringify({ ts: now, event: "seat", seat: i + 1, model: seat.model, effort: seat.effort })
+            JSON.stringify({ ts: now, event: "seat", seat: i + 1, model: seat.model, effort: seat.effort, start })
         );
         appendFileSync(p.track, `${rows.join("\n")}\n`);
         created.push(p.track);
@@ -1416,7 +1449,7 @@ function cmdStatus(flags: Map<string, string>): void {
         const file = p.seat(n);
         const text = existsSync(file) ? readFileSync(file, "utf8") : "";
         const rounds = (text.match(/^### Round \d+/gm) ?? []).length;
-        const original = /^start: case$/m.test(text) ? "skipped" : filled(text, "## 1. Original design");
+        const original = frontmatterField(file, "start") === "case" ? "skipped" : filled(text, "## 1. Original design");
         const last = events.filter((e) => e.seat === s.seat && e.event !== "seat").at(-1);
         lines.push(
             `seat ${n} (${s.model}, ${s.effort}): original ${original} · grounded ${filled(text, "## 2. Design with")} · current ${filled(text, "## 3. Current design")} · rounds ${rounds} · last ${last ? `${last.event} ${last.phase ?? ""} ${last.ts}` : "none"}`

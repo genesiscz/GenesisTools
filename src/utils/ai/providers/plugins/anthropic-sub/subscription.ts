@@ -129,7 +129,8 @@ export async function refreshProfileWithLongLivedToken(
     token: string,
     now: number = Date.now()
 ): Promise<void> {
-    if (await refreshSubscriptionProfile(account, token, now)) {
+    // Its own daily stamp throttles this read. The anchor backoff would also hold back the stale-plan re-check.
+    if (await refreshSubscriptionProfile(account, token, now, { anchorBackoff: false })) {
         return;
     }
 
@@ -152,16 +153,21 @@ export async function refreshProfileWithLongLivedToken(
  *
  * Never throws — a failed read only costs the renewal line and leaves the
  * previous plan reading in place. Returns whether the account was updated.
+ * `anchorBackoff: false` leaves a failure out of the anchor backoff, for a caller that throttles itself.
  */
 export async function refreshSubscriptionProfile(
     account: AccountEntry,
     token: string,
-    now: number = Date.now()
+    now: number = Date.now(),
+    { anchorBackoff = true }: { anchorBackoff?: boolean } = {}
 ): Promise<boolean> {
     const profile = await fetchOAuthProfile(token);
 
     if (!profile) {
-        markAnchorFailure(account.name, now);
+        if (anchorBackoff) {
+            markAnchorFailure(account.name, now);
+        }
+
         logger.warn(
             `[subscription:${account.name}] the profile could not be read; the plan label stays "${account.label ?? "none"}"`
         );
@@ -194,7 +200,10 @@ export async function refreshSubscriptionProfile(
             `[subscription:${account.name}] label ${patch.label ?? "none"}, plan ${patch.subscriptionPlan ?? "unknown"} (${patch.subscriptionStatus ?? "unknown"}), anchor ${patch.subscriptionCreatedAt ?? "unknown"}`
         );
     } catch (err) {
-        markAnchorFailure(account.name, now);
+        if (anchorBackoff) {
+            markAnchorFailure(account.name, now);
+        }
+
         logger.warn(
             `[subscription:${account.name}] could not persist profile: ${err instanceof Error ? err.message : err}`
         );

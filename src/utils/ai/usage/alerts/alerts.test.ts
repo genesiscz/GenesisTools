@@ -507,6 +507,15 @@ describe("rules over the stores", () => {
         expect(await healthPoll(held, minutes(110), 60)).toEqual(["Usage polling paused"]);
     });
 
+    test("health: failingMinutes counts from the first failed poll, not from the good reading before it", async () => {
+        const held = snapshot(10, { error: "timeout", blocked: { until: minutes(5).toISOString(), failures: 2 } });
+
+        expect(await healthPoll(snapshot(10), minutes(-1), 60)).toEqual([]);
+        expect(await healthPoll(held, NOW, 60)).toEqual([]);
+        expect(await healthPoll(held, minutes(59), 60)).toEqual([]);
+        expect(await healthPoll(held, minutes(60), 60)).toEqual(["Usage polling paused"]);
+    });
+
     test("health: an account its organization refuses alerts as refused, also while the poll gate holds it", async () => {
         const refused = snapshot(10, { error: "403", auth: { orgBlocked: true } });
         const gated = { ...refused, blocked: { until: minutes(30).toISOString(), failures: 9 } };
