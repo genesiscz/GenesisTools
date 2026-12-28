@@ -74,6 +74,7 @@ Most tools follow these common patterns:
     `scripts/ci/exec-deadline-ratchet.ts` lists the calls that still run on the default (lint `no-exec-without-deadline`);
     a call leaves it only when it really needs its own bound.
 -   Use `Bun.spawn()` for executing external commands
+-   `$` from `"bun"` is Bun's own shell, not zsh or bash: an unquoted `(` is a syntax error, an unmatched glob fails the command, and a string `${value}` is always one argument. Pass such text as a value (`${"--format=%(refname:short)"}`) and a list as an array
 -   Handle stdout/stderr streams properly using `new Response(proc.stdout).text()`
 -   Write files with Bun's native file APIs (`Bun.write()`).
 
