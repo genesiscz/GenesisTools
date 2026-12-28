@@ -179,7 +179,13 @@ function TemplateEditor({
     onCancel: () => void;
 }) {
     const projects = useQuery(workQuery("projects", {}));
-    const [draft, setDraft] = useState(template);
+    const [draft, setOwnDraft] = useState(template);
+    // The open list of a picker is no form control, so `disabled` does not reach it: a change during a save stops here.
+    const setDraft: typeof setOwnDraft = (next) => {
+        if (!pending) {
+            setOwnDraft(next);
+        }
+    };
     const fields = draft.fields;
     const setFields = (patch: Partial<WorkTemplate["fields"]>): void =>
         setDraft((old) => ({ ...old, fields: { ...old.fields, ...patch } }));
