@@ -1,0 +1,125 @@
+import Foundation
+
+// The live edit of the open clip. The recorder part draws it and changes it with the shared tools; the clips service changes it
+// with the tools of a clip. Both write one file: the desk writes before the service does, and reads what the service wrote.
+extension ClipsWindowModel {
+    /// The kinds that the live picture has grips for.
+    static let deskKinds: Set<String> = ["text", ClipsKind.note, "zoom", "layer", "shape", "redaction"]
+
+    /// The live picture is in front. An idea that is not in the clip yet is no part of the edit, so the service draws that one,
+    /// and the wide source has a player of its own.
+    var isLive: Bool { player.desk != nil }
+
+    func openDesk(_ detail: ClipsDetail, turn: Int) {
+        guard let open = EditorParts.openDesk else { return }
+        isDeskComing = true
+        Task { [weak self] in
+            defer { if let self, self.isStill(turn) { self.isDeskComing = false } }
+            do {
+                let desk = try await open(detail.clip.movie)
+                guard let self, self.isStill(turn) else { return desk.close() }
+                desk.onChange = { [weak self] name in self?.deskChanged(name) }
+                self.desk = desk
+                self.toolTable = ClipTools.table(self, shared: desk.tools)
+                // The still of the service stands there until the live picture is drawn.
+                for _ in 0..<200 where !desk.isDrawn && self.isStill(turn) { try? await Task.sleep(for: .milliseconds(30)) }
+                if self.isStill(turn) { self.chooseStage() }
+            } catch {
+                if let self, self.isStill(turn) {
+                    self.isDeskComing = false
+                    self.askPreview()
+                }
+                HubPerf.log("clips: the live edit did not open: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func closeDesk() {
+        guard let desk else { return }
+        player.put(desk: nil)
+        desk.close()
+        self.desk = nil
+        isDeskComing = false
+        toolTable = ClipTools.table(self, shared: [])
+    }
+
+    /// Which picture is in front: the live edit, or one that the service or the site gives.
+    func chooseStage() {
+        let isIdea = proposal.map { !isIn($0) || variant(of: $0) != $0.variant } ?? false
+        player.put(desk: preview.picture == .source || isPointing || isIdea || desk?.isDrawn == false ? nil : desk)
+    }
+
+    /// A rendered preview is only for what the live picture cannot show.
+    func askPreview(plays: Bool = false, after rest: Duration = .milliseconds(200)) {
+        guard clipID != nil else { return }
+        if isLive {
+            if plays { player.play() }
+            return
+        }
+        let isIdea = proposal.map { !isIn($0) || variant(of: $0) != $0.variant } ?? false
+        // A rendered movie of the whole clip would be done long after the live one is there.
+        guard !isDeskComing && desk == nil || isIdea else { return }
+        preview.ask(for: proposal.map(reference), plays: plays, after: rest)
+    }
+
+    /// The service has written the edit. The still lies over the live picture until the desk has read it, too.
+    func deskReads() {
+        guard let desk else { return }
+        Task { [weak self] in
+            do { try await desk.readAgain() } catch {
+                // The still shows the edit as it is, so it stays.
+                return HubPerf.log("clips: the live edit could not read the change: \(error)")
+            }
+            self?.edit.movieIsThere()
+        }
+    }
+
+    /// A shared tool changed the edit: one more step of this clip, and its effects are read again.
+    private func deskChanged(_ name: String) {
+        guard let id = clipID else { return }
+        steps.append(.edit(clip: id, name: name))
+        undone = []
+        Task { [weak self] in
+            await self?.refreshClip(id)
+        }
+    }
+
+    /// Something was taken or let go on the live picture or on a page of a shared tool.
+    func follow(desk next: ItemRef?) {
+        guard let next else {
+            if let element, Self.deskKinds.contains(element.kind) { self.element = nil }
+            return
+        }
+        guard element?.id != next.id else { return }
+        guard let item = item(next.id) else {
+            // It was added a moment ago, and the list of the elements is still on its way.
+            element = next
+            if let owner = toolTable.tool(owning: next.kind) { tool = owner.id }
+            return
+        }
+        choose(item.ref)
+    }
+
+    /// A click on the clip that hit nothing with a frame of its own: it takes the part of the stream that shows there.
+    func press(x: Double, y: Double) {
+        let point = ClipsPoint(x: x, y: y), second = player.second
+        func holds(_ box: ClipsBox) -> Bool { box.x <= point.x && point.x <= box.x + box.width && box.y <= point.y && point.y <= box.y + box.height }
+        // What has a frame takes the click itself.
+        if marks.contains(where: { holds($0.box) }) { return }
+        if let line = captionItems.first(where: { $0.holds(second) && $0.box.map(holds) == true }) { return choose(line.ref) }
+        if items.contains(where: { $0.by.who != .effect && !$0.isOnStream && $0.kind != "caption" && $0.holds(second) && $0.box.map(holds) == true }) { return }
+        guard let part = partAt(point) else { return player.toggle() }
+        choose(ItemRef(kind: ClipsKind.part, id: part))
+    }
+
+    private func partAt(_ point: ClipsPoint) -> String? {
+        guard let cut = stripCuts.last(where: { $0.from <= player.second }) ?? stripCuts.first, let index = cut.parts.firstIndex(where: { $0.place.contains(CGPoint(x: point.x, y: point.y)) }) else { return nil }
+        let parts = streamParts
+        guard cut.parts.count > 1, parts.count > 1 else { return parts.first }
+        // The small pictures know the places from the top down, and the layout names its parts from the camera on.
+        let source = cut.parts[index].source
+        return parts.min { a, b in Self.distance(box(a), source) < Self.distance(box(b), source) }
+    }
+
+    private static func distance(_ box: ClipsBox?, _ rect: CGRect) -> Double { box.map { abs($0.x - rect.minX) + abs($0.y - rect.minY) + abs($0.width - rect.width) + abs($0.height - rect.height) } ?? 9 }
+}

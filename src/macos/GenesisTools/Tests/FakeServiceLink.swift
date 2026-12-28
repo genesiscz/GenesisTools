@@ -222,7 +222,8 @@ enum FakeRules {
         // Round 4 fx-render: the edit-wide transition, the tilt and the lenses.
         case "transition":
             var settings = next.transitions ?? EditProject.Transitions()
-            if let kind = (op["kind"] as? String).flatMap(EditProject.TransitionKind.init(rawValue:)) { settings.default.kind = kind }
+            if let kind = (op["kind"] as? String).flatMap(EditProject.TransitionKind.init(rawValue:)) { settings.choose(kind) }
+            if let look = op["look"] as? String { settings.default.look = look }
             if let ms = op["ms"] as? Int { settings.default.ms = ms }
             next.transitions = settings
         case "tilt":

@@ -1,6 +1,12 @@
 import Foundation
 import GenesisKitBase
 
+/// A home as one spelling: a trailing slash, `.` and `..` parts and symlinks (`/tmp` is `/private/tmp`) name the same
+/// folder, so they give the same notification name and a later launch reaches the window that holds the lock.
+package func canonicalHome(_ path: String) -> String {
+    URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+}
+
 package enum NativePreview {
     package static var enabled: Bool { Bundle.main.object(forInfoDictionaryKey: "GenesisToolsPreview") as? Bool == true }
     package static var namespace: String {
@@ -10,6 +16,16 @@ package enum NativePreview {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(namespace, isDirectory: true)
     }
+    /// The names of a window's forwarded request and of its answer. They are distributed notifications, which every process
+    /// of the login session sees, while the lock is per home: a window started on a sandbox (`GENESIS_TOOLS_HOME`) followed
+    /// the requests meant for the real window, and the other way round. A sandbox home carries its path in the name; the real
+    /// home keeps the old name, so a window from an older build still takes the request.
+    package static func requestPrefix(_ window: String, home: String = GenesisToolsHome.home(), realHome: String = NSHomeDirectory()) -> String {
+        let base = namespace + "." + window
+        let canonical = canonicalHome(home)
+        return canonical == canonicalHome(realHome) ? base : base + ".home:" + canonical
+    }
+
     package static func hubFile(_ name: String) -> URL {
         if enabled { return root.appendingPathComponent("hub", isDirectory: true).appendingPathComponent(name) }
         // Under GenesisToolsHome.home() (GENESIS_TOOLS_HOME), as the face records a rebuild reads beside it.

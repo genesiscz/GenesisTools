@@ -1,0 +1,202 @@
+import Foundation
+
+/// What a person does with one sentence: choose it, write it, put the right number in, say yes to it, give it a page.
+extension StudioModel {
+    /// The state that a launch names, for a picture of it.
+    func show(face name: String) {
+        switch name {
+        case "source": showsSource = true
+        case "edit": edit(chosen)
+        case "new": edit(nil)
+        case "out": if let chosen { takeOut(chosen) }
+        case "fixed": if let row, let first = row.fixes.first { fix(row.id, first) }
+        case "bill": readBill()
+        case "make": make()
+        default: break
+        }
+    }
+
+    func choose(_ id: String, source: Bool? = nil) {
+        if draft != nil, draft?.scene != id { save() }
+        if chosen != id {
+            chosen = id
+            (showsSource, sourceFailure) = (false, nil)
+            seek()
+            drawPictures()
+        }
+        if let source { showsSource = source }
+    }
+
+    /// Up and down go over the sentences of the open video. In the list they go over the rows of posters.
+    func step(_ by: Int) {
+        guard isOpen else { return walk(down: by) }
+        guard !rows.isEmpty else { return }
+        let now = rows.firstIndex { $0.id == chosen }
+        choose(rows[now.map { min(rows.count - 1, max(0, $0 + by)) } ?? 0].id)
+    }
+
+    /// The arrows over the posters, group by group as they stand on the page.
+    func walk(across: Int = 0, down: Int = 0) {
+        guard let list = list.value else { return }
+        chosenVideo = TileRows(list.groups.map { $0.videos.map(\.id) }, columns: columns).step(from: chosenVideo, across: across, down: down) ?? chosenVideo
+    }
+
+    func edit(_ id: String?) {
+        guard can(ClipsAPI.StudioSet.name) else { return tell("Changing a sentence needs the next update of GenesisTools.", true) }
+        guard let id else { return draft = Draft(scene: nil, say: "") }
+        guard let scene = studio?.video.scenes.first(where: { $0.id == id }) else { return }
+        choose(id)
+        draft = Draft(scene: id, say: scene.say, spoken: scene.sayAs ?? StudioNumbers.spoken(scene.say, language), isSpokenOwn: scene.sayAs != nil)
+    }
+
+    func type(_ say: String) {
+        guard var now = draft, now.say != say else { return }
+        now.say = say
+        let idea = StudioNumbers.spoken(say, language)
+        // Older spoken words under a new sentence would let the voice say something else than the captions.
+        if idea == nil || !now.isSpokenOwn || now.scene.flatMap({ id in studio?.video.scenes.first { $0.id == id } })?.sayAs == now.spoken { (now.spoken, now.isSpokenOwn) = (idea, false) }
+        draft = now
+    }
+
+    func type(spoken: String) {
+        draft?.spoken = spoken
+        draft?.isSpokenOwn = true
+    }
+
+    func save() {
+        guard let done = draft else { return }
+        draft = nil
+        let say = done.say.split(whereSeparator: \.isWhitespace).joined(separator: " "), spoken = done.spoken.flatMap { $0.isEmpty || $0 == say ? nil : $0 }
+        guard !say.isEmpty else { return }
+        if let id = done.scene {
+            let language = language
+            change("Change a Sentence") { scenes in
+                scenes.map { scene in
+                    guard scene.id == id, scene.say != say || scene.sayAs != spoken else { return scene }
+                    return scene.says(say, as: spoken).claiming(scene.claimFields.map { claim in
+                        claim.setting("part", .text(StudioNumbers.follow(claim["part"]?.string ?? "", from: scene.say, to: say, language)))
+                    })
+                }
+            }
+        } else {
+            let name = Self.free(in: studio?.video.scenes ?? []), picture = firstPicture(for: say)
+            change("Add a Sentence") { $0 + [StudioScene(id: name, say: say, sayAs: spoken, shot: picture)] }
+            choose(name)
+        }
+    }
+
+    private static func free(in scenes: [StudioScene]) -> String {
+        (1...).lazy.map { "s\($0)" }.first { name in !scenes.contains { $0.id == name } } ?? "s"
+    }
+
+    /// A new sentence goes on with the picture before it. The first one asks the question itself.
+    private func firstPicture(for say: String) -> ClipsJSON {
+        studio?.video.scenes.last?.shots.last
+            ?? .fields(["from": .text("drawing"), "drawing": .text("source-line"),
+                        "values": .fields(["title": .text("?"), "label": .text(studio?.video.series.title ?? ""), "lines": .list([.text(studio?.video.question ?? say)])])])
+    }
+
+    func takeOut(_ id: String) {
+        guard let row = rows.first(where: { $0.id == id }) else { return }
+        draft = nil
+        let next = rows.indices.contains(row.number) ? rows[row.number].id : rows.dropLast().last?.id
+        change("Take Out") { scenes in scenes.filter { $0.id != id } }
+        if !rows.contains(where: { $0.id == id }) { (takenOut, chosen) = (row.say, next) }
+    }
+
+    func move(_ id: String, by: Int) {
+        change("Move") { scenes in
+            guard let now = scenes.firstIndex(where: { $0.id == id }), scenes.indices.contains(now + by) else { return nil }
+            var next = scenes
+            next.swapAt(now, now + by)
+            return next
+        }
+    }
+
+    func fix(_ id: String, _ fix: StudioRow.Fix) {
+        let language = language
+        change("Fix a Number") { scenes in scenes.map { $0.id == id ? StudioRow.fixed($0, fix, language) : $0 } }
+        showsSource = true
+    }
+
+    /// A photo that the video has already: it costs nothing and moves slowly.
+    func show(photo: String, in id: String) {
+        change("Change the Picture") { scenes in
+            scenes.map { $0.id == id ? $0.showing(.fields(["from": .text("found"), "picture": .text(photo), "move": .text("in")])) : $0 }
+        }
+    }
+
+    var photos: [ClipsStudio.Found] { studio?.video.found.filter { $0.kind == "picture" } ?? [] }
+
+    /// The yes of the person who pressed the key beside the words of the page, or the yes taken back.
+    func answer(_ id: String, _ holds: Bool) {
+        guard let shown = studio?.video.scenes.first(where: { $0.id == id }) else { return }
+        // The key of what he reads now. When an agent changes it before the yes arrives, the service refuses the yes.
+        let read = studio?.check.scenes.first { $0.scene == id && $0.say == shown.say }?.key
+        call(ClipsAPI.StudioVerdict.self) { [weak self] video in
+            // His own new words get their key when they are saved.
+            let saved = self?.studio?.video.scenes.first { $0.id == id }, isSame = saved?.say == shown.say && saved?.sayAs == shown.sayAs
+            let now = isSame ? self?.studio?.check.scenes.first { $0.scene == id && $0.say == shown.say }?.key : nil
+            return .init(videoId: video, scene: id, key: read ?? now ?? "changed", holds: holds)
+        }
+    }
+
+    /// He watched the movie, and all that is in it beside the sentences is right.
+    func accept(_ extras: ClipsStudio.Extras) {
+        call(ClipsAPI.StudioAccept.self) { .init(videoId: $0, key: extras.key) }
+    }
+
+    func speak(with voice: ClipsStudio.Voice) {
+        guard let now = saved else { return }
+        call(ClipsAPI.StudioSet.self) { .init(videoId: $0, revision: now.video.revision, change: .init(voice: voice)) }
+    }
+
+    /// The chosen sentence as its voice spoke it for the movie.
+    private var spokenFile: String? { studio?.needs.first { $0.scene == chosen && $0.part == "voice" && $0.isThere }?.path }
+    var canListen: Bool { studio?.video.series.voice.isOfThisMac == true || spokenFile != nil }
+
+    func listen() {
+        guard let studio else { return }
+        player.pause()
+        if !studio.video.series.voice.isOfThisMac, let spokenFile { return voices.play(spokenFile) }
+        let scene = studio.video.scenes.first { $0.id == chosen } ?? studio.video.scenes.first
+        voices.speak(scene.map { $0.sayAs ?? $0.say } ?? studio.video.question, studio.video.series.voice)
+    }
+
+    private func call<M: ClipsMethod>(_ method: M.Type, _ params: @escaping (String) -> M.Params) where M.Result == ClipsStudio {
+        guard let id = openId else { return }
+        guard can(M.name) else { return tell("This needs the next update of GenesisTools.", true) }
+        Task {
+            // The words that are on screen are the ones that the answer is about.
+            await settled()
+            do { take(try await backend.call(method, params(id))) } catch { say(error, of: M.name) }
+        }
+    }
+
+    /// The page, the words on it that say the sentence, and the sentence that they carry from now on.
+    func prove(_ id: String, url: String, quote: String) {
+        guard let video = openId, !isReadingSource, let say = rows.first(where: { $0.id == id })?.say else { return }
+        let address = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        (isReadingSource, sourceFailure) = (true, nil)
+        Task {
+            defer { isReadingSource = false }
+            do {
+                await settled()
+                var now = try await backend.call(ClipsAPI.StudioSource.self, .init(videoId: video, url: address))
+                guard let source = now.video.sources.last(where: { $0.url == address }) ?? now.video.sources.last else { return }
+                let known = Set(now.video.facts.map(\.id))
+                now = try await backend.call(ClipsAPI.StudioFact.self, .init(videoId: video, source: source.id, says: say, quote: quote.trimmingCharacters(in: .whitespacesAndNewlines)))
+                take(now)
+                guard let fact = now.video.facts.last(where: { !known.contains($0.id) }) ?? now.video.facts.last else { return }
+                let claim = ClipsJSON.fields(["part": .text(say), "kind": .text("fact"), "facts": .list([.text(fact.id)]), "sum": .null])
+                // A part that the check does not believe gives way to the whole sentence with its page.
+                let bad = Set(now.check.scenes.first { $0.scene == id }?.faults.compactMap(\.claim) ?? [])
+                change("Add a Source") { scenes in
+                    scenes.map { $0.id == id ? $0.claiming($0.claimFields.filter { !bad.contains($0["part"]?.string ?? "") } + [claim]) : $0 }
+                }
+            } catch {
+                sourceFailure = ClipsService.failure(error, of: "studio.source").sentence
+            }
+        }
+    }
+}

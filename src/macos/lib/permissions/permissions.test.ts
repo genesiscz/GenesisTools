@@ -1370,6 +1370,8 @@ describe("app parts", () => {
         expect(bundleStepsFor(["hub"]).has("diff-viewer")).toBe(true);
         expect(bundleStepsFor(["hub"]).has("clicky-library")).toBe(false);
         expect(bundleStepsFor(["clicky"]).has("clicky-library")).toBe(true);
+        expect(bundleStepsFor(["recorder"]).has("text-fonts")).toBe(true);
+        expect(bundleStepsFor(["clips"]).has("text-fonts")).toBe(true);
         expect(partForFace("--review")).toBe("hub");
         expect(partForFace("--rpc")).toBeUndefined();
     });

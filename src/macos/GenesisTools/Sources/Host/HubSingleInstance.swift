@@ -1,14 +1,14 @@
 import AppKit
 import Foundation
 
-/// One hub per login session, through GenesisKit's `SingleInstance` (Window/SingleInstance.swift): the hub holds
+/// One hub per home and login session, through GenesisKit's `SingleInstance` (Window/SingleInstance.swift): the hub holds
 /// an exclusive `flock` on `~/.genesis-tools/hub/hub.lock` for its whole life, and a later `GenesisTools --hub`
 /// that cannot take it hands its arguments to the hub and exits, so `tools hub` twice never opens two windows.
 package enum HubSingleInstance {
     private static let instance = SingleInstance(
         name: "hub",
         lockFile: NativePreview.hubFile("hub.lock"),
-        notificationPrefix: NativePreview.namespace + ".hub",
+        notificationPrefix: NativePreview.requestPrefix("hub"),
         retryHint: "quit that one, then run tools hub again.",
         log: { HubPerf.log($0) }
     )
