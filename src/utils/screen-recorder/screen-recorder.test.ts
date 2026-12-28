@@ -3476,7 +3476,8 @@ describe("frame recordings with continuous sound", () => {
     });
 
     test("each session fallback keeps recording; a second death within a minute or a refused restart falls back once", async () => {
-        for (const [mode, reason] of [
+        // At once: each case is a recording of its own.
+        const cases = [
             ["--fixture-audio-session-dies-at-start", "could not split system audio at the segment boundary"],
             [
                 "--fixture-audio-session-dies-later",
@@ -3484,7 +3485,8 @@ describe("frame recordings with continuous sound", () => {
             ],
             ["--fixture-audio-session-restart-fails", "could not split system audio at the segment boundary"],
             ["--fixture-no-audio-session", "the native recorder has no audio-record command"],
-        ] as const) {
+        ] as const;
+        const check = async ([mode, reason]: (typeof cases)[number]) => {
             const root = mkdtempSync(join(tmpdir(), "frames-sound-dies-"));
             class FallbackRecorder extends SessionRecorder {
                 readonly soundFrame = Promise.withResolvers<void>();
@@ -3550,7 +3552,8 @@ describe("frame recordings with continuous sound", () => {
                         : `The continuous sound did not start at ${time} (${reason}). The sound is recorded inside the screen pieces; sound between two pieces can be missing.`,
                 ]);
             }
-        }
+        };
+        await Promise.all(cases.map(check));
     }, 15_000);
 
     test("a startup audio failure uses the first observation time after the writer finishes cleanup", async () => {
@@ -3698,7 +3701,12 @@ describe("frame recordings with continuous sound", () => {
     }, 10_000);
 
     /** A recording whose continuous sound failed at its start and is tried again after `delaysMs`. */
-    function returningRecording(options: { fixture: string; delaysMs: number[]; preferTap?: boolean }) {
+    function returningRecording(options: {
+        fixture: string;
+        delaysMs: number[];
+        preferTap?: boolean;
+        proofMs?: number;
+    }) {
         const root = mkdtempSync(join(tmpdir(), "frames-sound-returns-"));
         class ReturningRecorder extends SessionRecorder {
             override startAudioSession(request: Parameters<NativeFrameRecorder["startAudioSession"]>[0]) {
@@ -3715,7 +3723,8 @@ describe("frame recordings with continuous sound", () => {
                     audioMode: "session",
                     pieceSec: 0.5,
                 });
-                this.config.soundRetry = { delaysMs: options.delaysMs, proofMs: 1500, quietMs: 200, healthyMs: 300 };
+                const { delaysMs, proofMs = 1500 } = options;
+                this.config.soundRetry = { delaysMs, proofMs, quietMs: 200, healthyMs: 300 };
             }
         }
         const recorder = new ReturningRecorder(options.fixture);
@@ -3745,6 +3754,8 @@ describe("frame recordings with continuous sound", () => {
             fixture: "--fixture-sound-returns-quiet",
             delaysMs: [50],
             preferTap: true,
+            // The try must fail, and it waits its whole proof time for that.
+            proofMs: 700,
         });
         await recording.start();
         try {
