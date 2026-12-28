@@ -345,6 +345,37 @@ export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> 
     });
 }
 
+/**
+ * At most `limit` calls in any `windowMs`; each call waits for its free place, shared by all who hold the same limiter.
+ * `clock` is for tests.
+ */
+export function createWindowLimiter({
+    limit,
+    windowMs,
+    clock = { now: Date.now, sleep: abortableSleep },
+}: {
+    limit: number;
+    windowMs: number;
+    clock?: { now: () => number; sleep: (ms: number, signal?: AbortSignal) => Promise<void> };
+}): (signal?: AbortSignal) => Promise<void> {
+    /** The times of the places given out, oldest first; a place may lie in the future. */
+    const taken: number[] = [];
+    return async (signal) => {
+        const now = clock.now();
+
+        while (taken.length > 0 && taken[0] <= now - windowMs) {
+            taken.shift();
+        }
+
+        const at = taken.length < limit ? now : Math.max(now, taken[taken.length - limit] + windowMs);
+        taken.push(at);
+
+        if (at > now) {
+            await clock.sleep(at - now, signal);
+        }
+    };
+}
+
 export { untilAborted } from "./until-aborted";
 
 // ============= Concurrent Map =============

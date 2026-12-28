@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest, test } from "bun:tes
 import {
     allOrAbort,
     concurrentMap,
+    createWindowLimiter,
     debounce,
     KeyedRerun,
     LaneWaitTimeoutError,
@@ -702,5 +703,31 @@ describe("SharedReads", () => {
         await later;
         await Bun.sleep(20);
         expect(disposed).toEqual(["a", "b"]);
+    });
+});
+
+describe("createWindowLimiter", () => {
+    it("lets the limit through at once and holds the next call until the window has passed", async () => {
+        let now = 1000;
+        const slept: number[] = [];
+        const take = createWindowLimiter({
+            limit: 3,
+            windowMs: 10_000,
+            clock: {
+                now: () => now,
+                sleep: async (ms) => {
+                    slept.push(ms);
+                },
+            },
+        });
+
+        await Promise.all([take(), take(), take()]);
+        expect(slept).toEqual([]);
+        now = 4000;
+        await take();
+        expect(slept).toEqual([7000]);
+        now = 40_000;
+        await take();
+        expect(slept).toEqual([7000]);
     });
 });
