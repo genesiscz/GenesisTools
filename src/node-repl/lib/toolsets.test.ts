@@ -26,6 +26,7 @@ import * as libraryHandlers from "@app/meetings/lib/service/library-handlers";
 import type { voiceLibraryMethods } from "@app/meetings/lib/service/toolset-api";
 import { settingsPatchFromFlags } from "@app/meetings/lib/settings-flags";
 import { meetingSound } from "@app/meetings/lib/sound";
+import { readSourceCopy } from "@app/meetings/lib/source-copy";
 import * as sourcesModule from "@app/meetings/lib/sources";
 import { deliverStartFailures } from "@app/meetings/lib/start-failures";
 import { compareRoute, isolatedRoutes, publicCall } from "@app/meetings/lib/testing/public-drivers";
@@ -72,6 +73,7 @@ import {
     withLength,
 } from "@app/recorder/lib/toolset";
 import { RecordingStartCancelled, recordVideo } from "@app/recorder/lib/video-recording";
+import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import * as workActor from "@app/work/adapters/actor";
 import * as workSession from "@app/work/session";
 import { renderDocs } from "@genesiscz/utils/api-descriptor";
@@ -3247,6 +3249,43 @@ describe("live recording settings from the movies and meetings toolsets", () => 
             allowDuplicates: true,
         });
         expect(new MeetingStore().read(record.id)?.items).toHaveLength(2);
+    });
+
+    test("meetings: items.add brings the record's copy of its source up to date", async () => {
+        const record = await new MeetingStore().create(
+            { title: "Copied", start: "2026-11-02T16:00:00.000Z", createdBy: "new" },
+            { command: "new", change: "test" }
+        );
+        await new MeetingStore().update(record.id, { command: "test", change: "source" }, (next) => {
+            next.sources = { wisprflow: { meetingId: "abc" } };
+        });
+        const load = spyOn(wisprflowSource, "load").mockResolvedValue({
+            sourceMeetingId: "abc",
+            title: "Copied",
+            start: "2026-11-02T16:00:00.000Z",
+            participants: [],
+            speakers: [],
+            folders: [],
+            transcript: [{ speaker: "Me", startSec: 0, text: "Ahoj." }],
+        });
+        const evidence = spyOn(wisprflowSource, "evidence").mockResolvedValue(null);
+        const clock = spyOn(wisprflowSource, "recordingClock").mockResolvedValue(null);
+
+        try {
+            const meetings = await loadMeetings();
+            await meetings.open(record.id).items.add({
+                findings: [{ kind: "question", from: 0, to: 5, question: "Who spoke first?" }],
+            });
+            const copy = readSourceCopy(new MeetingStore().folder(record.id), "meeting", {
+                sourceId: "wisprflow",
+                sourceMeetingId: "abc",
+            });
+            expect(copy?.value.transcript).toHaveLength(1);
+        } finally {
+            load.mockRestore();
+            evidence.mockRestore();
+            clock.mockRestore();
+        }
     });
 
     test("meetings: items.add with plan previews from the local transcript only and writes nothing", async () => {

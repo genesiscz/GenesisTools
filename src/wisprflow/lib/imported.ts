@@ -2,21 +2,24 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { join } from "node:path";
 import { cloneOrCopy, type Placement } from "@genesiscz/utils/fs/clone";
 import { sha256File } from "@genesiscz/utils/fs/hash";
-import { FileIdentityCache, fileIdentity } from "@genesiscz/utils/fs/identity-cache";
+import { type FileIdentity, FileIdentityCache, fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { calendarSchema, lineShiftSchema, type MeetingCalendar } from "@genesiscz/utils/meetings/record";
 import { loadRmConfig, moveToTrash, resolveTarget, rmCallerFromRuntime } from "@genesiscz/utils/rm";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import { finalTranscript, parseLive, withoutWordLoops } from "./live";
-import { type ListFilter, rowLimit } from "./local";
+import { type ListFilter, localAvailable, localMeetingIds, rowLimit } from "./local";
 import type { Meeting, MeetingSummary } from "./types";
 
 const { log } = logger.scoped("wisprflow-imported");
 
 const MEETING_FILE = "meeting.json";
+/** What a list reads of an import, derived from `meeting.json`: no file of the export. */
+const HEAD_FILE = ".head.json";
 /** The export's own files, written by `meetings export`. */
 const EXPORT_FILES = [MEETING_FILE, "Summary.md", "Transcript.md"] as const;
 /** The app's meeting folder files the evidence reader and the audio readers use. */
@@ -79,6 +82,15 @@ const exportSchema = z.object({
     source: z.string(),
     meeting: meetingSchema,
     calendar: calendarSchema.nullish().transform((calendar) => calendar ?? undefined),
+});
+
+const headSchema = meetingSchema.omit({ transcript: true, transcriptGap: true, lineShifts: true });
+
+const savedHeadSchema = z.object({
+    version: z.literal(1),
+    /** The `meeting.json` the head was read from: another identity is another content. */
+    identity: z.object({ ino: z.number(), size: z.number(), mtimeMs: z.number(), ctimeMs: z.number() }),
+    head: headSchema,
 });
 
 export interface ImportedExport {
@@ -197,8 +209,33 @@ export function readImportedExport(id: string, root: string = importedStoreRoot(
     return parsed;
 }
 
+/**
+ * Whether the app holds a meeting, read once, on the first ask. A list leaves such an import out whether or not the
+ * app's row passes its filter, because `loadMeeting` opens the app's.
+ */
+export function appMeetingHolds(): (id: string) => boolean {
+    let ids: ReadonlySet<string> | undefined;
+    const read = (): ReadonlySet<string> => {
+        try {
+            return localAvailable() ? localMeetingIds() : new Set();
+        } catch (error) {
+            log.warn({ error }, "the app's meetings do not read; no import is left out of the list");
+            return new Set();
+        }
+    };
+
+    return (id) => {
+        ids ??= read();
+        return ids.has(id);
+    };
+}
+
 /** The meetings of the import store that match the filter, newest first, read as `listLocalMeetings` reads the app's. */
-export function listImportedMeetings(filter: ListFilter, root: string = importedStoreRoot()): MeetingSummary[] {
+export function listImportedMeetings(
+    filter: ListFilter,
+    root: string = importedStoreRoot(),
+    appHolds: (id: string) => boolean = () => false
+): MeetingSummary[] {
     if (!existsSync(root)) {
         return [];
     }
@@ -209,7 +246,7 @@ export function listImportedMeetings(filter: ListFilter, root: string = imported
     const folder = filter.folder?.toLowerCase();
     const meetings = readdirSync(root).flatMap((id): ImportedHead[] => {
         try {
-            const meeting = importedMeetingHead(id, root);
+            const meeting = appHolds(id) ? undefined : importedMeetingHead(id, root);
             return meeting ? [meeting] : [];
         } catch (error) {
             log.warn({ error, id }, "an imported export does not read; the list goes on without it");
@@ -248,8 +285,8 @@ export function listImportedMeetings(filter: ListFilter, root: string = imported
 export type ImportedHead = Omit<Meeting, "transcript" | "transcriptGap" | "lineShifts">;
 
 /**
- * The imported meeting without its lines, for a list and for the owner of a recording: it reads neither the live lines
- * nor repairs the transcript, which is most of the cost of {@link readImportedExport}.
+ * The imported meeting without its lines, for a list and for the owner of a recording. It is kept beside the export
+ * (`.head.json`), so the transcript of an import is read once and not by every list.
  */
 export function importedMeetingHead(id: string, root: string = importedStoreRoot()): ImportedHead | undefined {
     const folder = importedMeetingFolder(id, root);
@@ -259,14 +296,56 @@ export function importedMeetingHead(id: string, root: string = importedStoreRoot
     }
 
     const path = join(folder, MEETING_FILE);
-    const cached = parsedExports.get(path, fileIdentity(path));
-    const {
-        transcript: _,
-        transcriptGap: __,
-        lineShifts: ___,
-        ...head
-    } = (cached ?? parseExport(readFileSync(path, "utf8"), path)).meeting;
-    return structuredClone(head);
+    const identity = fileIdentity(path);
+    const saved = identity ? readSavedHead(folder, identity) : undefined;
+
+    if (saved) {
+        return saved;
+    }
+
+    const cached = parsedExports.get(path, identity);
+    const head = headSchema.parse((cached ?? parseExport(readFileSync(path, "utf8"), path)).meeting);
+
+    if (identity) {
+        saveHead(folder, identity, head);
+    }
+
+    return head;
+}
+
+function readSavedHead(folder: string, identity: FileIdentity): ImportedHead | undefined {
+    const path = join(folder, HEAD_FILE);
+
+    if (!existsSync(path)) {
+        return undefined;
+    }
+
+    try {
+        const saved = savedHeadSchema.safeParse(SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }));
+
+        if (!saved.success) {
+            return undefined;
+        }
+
+        const { ino, size, mtimeMs, ctimeMs } = saved.data.identity;
+        const current =
+            ino === identity.ino &&
+            size === identity.size &&
+            mtimeMs === identity.mtimeMs &&
+            ctimeMs === identity.ctimeMs;
+        return current ? saved.data.head : undefined;
+    } catch (error) {
+        log.debug({ error, path }, "saved meeting head does not read; the export is read instead");
+        return undefined;
+    }
+}
+
+function saveHead(folder: string, identity: FileIdentity, head: ImportedHead): void {
+    try {
+        atomicWriteFileSync(join(folder, HEAD_FILE), SafeJSON.stringify({ version: 1, identity, head }));
+    } catch (error) {
+        log.debug({ error, folder }, "meeting head not saved; the next list reads the export again");
+    }
 }
 
 /** The recording user of an imported meeting: its participant marked as self on the recording Mac. */
@@ -316,7 +395,7 @@ function sameFile(a: string, b: string): boolean {
 
 /** The files that differ between a planned import and the stored one, by name. Empty when they hold the same. */
 function differences(sources: Map<string, string>, stored: string): string[] {
-    const storedNames = readdirSync(stored);
+    const storedNames = readdirSync(stored).filter((name) => !name.startsWith(HEAD_FILE));
     const extra = storedNames.filter((name) => !sources.has(name));
     const changed = [...sources].filter(([name, from]) => {
         const target = join(stored, name);
@@ -504,6 +583,12 @@ function importLocked(options: { folder: string; force?: boolean }, exported: Im
             // The new import is in place; the old one stays aside, hidden, until it is moved by hand.
             log.warn({ error, aside }, "the replaced import could not be moved to the trash");
         }
+    }
+
+    try {
+        importedMeetingHead(id, root);
+    } catch (error) {
+        log.debug({ error, id }, "meeting head not saved at import; the next list reads the export");
     }
 
     log.debug({ id, target, copied: copied.length, missing }, "export imported");

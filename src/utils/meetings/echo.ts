@@ -137,6 +137,8 @@ const cacheSchema = z.object({
     source: z.string(),
     layout: z.enum(["left-mic", "right-mic"]),
     blocks: z.array(echoMetricSchema),
+    /** Present when the recording is longer than what was read: nothing is known past this second. */
+    cutAtSec: z.number().optional(),
 });
 export type EchoCache = z.infer<typeof cacheSchema>;
 function sourceKey(audioPath: string): string {
@@ -239,7 +241,8 @@ export async function collectEcho(options: {
                 "2000",
                 // Also bounds the temporary file of a recording whose length the probe could not read.
                 "-t",
-                String(maxSec),
+                // One second more than is kept, so a longer recording shows that it was cut.
+                String(maxSec + 1),
                 "-f",
                 "s16le",
                 pcm,
@@ -258,11 +261,16 @@ export async function collectEcho(options: {
         }
         const fd = openSync(pcm, "r"),
             blocks: EchoMetric[] = [];
+        let cutAtSec: number | undefined;
         try {
             const window = Buffer.alloc(8000);
             for (;;) {
                 const read = readSync(fd, window, 0, window.length, null);
                 if (read === 0) {
+                    break;
+                }
+                if (blocks.length >= maxSec) {
+                    cutAtSec = blocks.length;
                     break;
                 }
                 const n = Math.floor(read / 4),
@@ -281,7 +289,13 @@ export async function collectEcho(options: {
         if (source !== sourceKey(options.audioPath)) {
             throw new Error("Audio changed during echo collection; evidence was not published");
         }
-        const result: EchoCache = { version: 2, source, layout: options.layout, blocks };
+        const result: EchoCache = {
+            version: 2,
+            source,
+            layout: options.layout,
+            blocks,
+            ...(cutAtSec === undefined ? {} : { cutAtSec }),
+        };
         atomicWriteFileSync(options.cachePath, SafeJSON.stringify(result));
         return result;
     } finally {
@@ -291,6 +305,11 @@ export async function collectEcho(options: {
     }
 }
 export function echoForRange(cache: EchoCache, fromSec: number, toSec: number): EchoMetric | undefined {
+    // An estimate from a part of the interval would stand for all of it.
+    if (cache.cutAtSec !== undefined && toSec > cache.cutAtSec) {
+        return undefined;
+    }
+
     const blocks = cache.blocks
         .slice(Math.max(0, Math.floor(fromSec)), Math.ceil(toSec))
         .filter((b) => b.quality === "linear-estimate");

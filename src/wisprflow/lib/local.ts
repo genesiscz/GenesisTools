@@ -138,6 +138,20 @@ function firstMatches(rows: Iterable<MeetingRow>, query: string, limit: number):
     return found;
 }
 
+/** The id of every meeting the app holds, deleted ones too: `getLocalMeeting` opens those as well. */
+export function localMeetingIds(dir = WISPR_DIR): ReadonlySet<string> {
+    return withDb(
+        (db) =>
+            new Set(
+                db
+                    .query<{ id: string }, []>("SELECT id FROM Meetings")
+                    .all()
+                    .map((row) => row.id)
+            ),
+        dir
+    );
+}
+
 export function listLocalMeetings(filter: ListFilter, dir = WISPR_DIR): MeetingSummary[] {
     return withDb((db) => {
         const where = ["isDeleted = 0"];

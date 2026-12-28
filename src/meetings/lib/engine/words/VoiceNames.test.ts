@@ -893,6 +893,7 @@ describe("saved voices without a project", () => {
             witnesses?: Parameters<typeof nameMeetingVoices>[0]["witnesses"];
             answered?: AnsweredVoice;
             withoutAnswers?: GroupName[];
+            sound?: GroupName[];
         } = {}
     ) => {
         const { names, search, taught } = await nameMeetingVoices({
@@ -922,7 +923,7 @@ describe("saved voices without a project", () => {
                 projects: { shop: { match: { people: [{ name: TOMAS, pairedBy: [{ kind: "manual", at: START }] }] } } },
             }),
             groups: options.groups ?? { ...groups, voices },
-            sound: [],
+            sound: options.sound ?? [],
             withoutAnswers: options.withoutAnswers,
             microphone: new Map([
                 ["R1", { voice: "owner", name: { person: OWNER, confidence: OWNER_VOICE_CONFIDENCE } }],
@@ -948,6 +949,15 @@ describe("saved voices without a project", () => {
         expect([...names.people].sort()).toEqual([ALICE, OWNER].sort());
         // The people paired with a project do not hide a voice of somebody else.
         expect((await heard({ project: "shop" })).people.C1).toBe(ALICE);
+    });
+
+    test("a sound name that a person refused leaves its voice to the saved voices", async () => {
+        const scores = { cosine: 0.9, normalised: 9, lead: 5 };
+        const sound = [
+            { group: "C1", person: TOMAS, confidence: 0.9, ...scores, outcome: "guess" },
+        ] satisfies GroupName[];
+        const answered = { confidence: 0.67, whole: true, answers: 1, refused: [TOMAS] };
+        expect((await heard({}, { sound, answered })).people.C1).toBe(ALICE);
     });
 
     test("an answer that agrees with a saved voice keeps its percentage, and one that disagrees keeps its own", async () => {

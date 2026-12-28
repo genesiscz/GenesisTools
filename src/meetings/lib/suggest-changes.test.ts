@@ -24,10 +24,51 @@ import { groupSpeakerQuestions, type QuestionItem, questionFor, refreshSpeakerQu
 import { heardPeople, LineSpeakers } from "./speaker-evidence";
 import type { LineLabel } from "./speaker-labels/types";
 import { applySuggestionChanges, planSuggestions, type SuggestInputs } from "./suggest";
+import { refreshTermItems } from "./suggest-terms";
 import { compareObservations, exercise, expectedChange, legacyDriver } from "./testing/behavior-driver";
 import { ordinary } from "./testing/scenarios";
 import { correctTranscript } from "./transcript-corrections";
 import { VOICE_TURNS_RETIREMENT } from "./voice-turn-retirement";
+
+test("a proposal of the source stays while the source's dictionary cannot be read", () => {
+    const at = "2026-11-01T09:00:00Z";
+    const word = (id: string, heard: string, proposed: string) =>
+        meetingItemSchema.parse({
+            kind: "term",
+            id,
+            status: "suggested",
+            heard,
+            proposed,
+            rules: [MeetingRule.UnknownWord],
+            evidence: { candidateSources: [{ term: proposed, source: "source" }] },
+            suggestedAt: at,
+        });
+    const items = () => [word("i1", "zorb", "Zorba"), word("i2", "quix", "Quixx")];
+    const proposed: NewItem[] = [
+        {
+            kind: "term",
+            status: "suggested",
+            heard: "zorb",
+            confidence: 0.3,
+            rules: [MeetingRule.UnknownWord],
+            evidence: {},
+        },
+    ];
+
+    const unread = items();
+    refreshTermItems({ items: unread, proposed, sourceWords: false, now: at });
+    expect(unread.map((item) => (item.kind === "term" ? [item.status, item.proposed] : []))).toEqual([
+        ["suggested", "Zorba"],
+        ["suggested", "Quixx"],
+    ]);
+
+    const read = items();
+    refreshTermItems({ items: read, proposed, sourceWords: true, now: at });
+    expect(read.map((item) => (item.kind === "term" ? [item.status, item.proposed] : []))).toEqual([
+        ["suggested", undefined],
+        ["rejected", "Quixx"],
+    ]);
+});
 
 test("a retired speaker range retires its question when no line choices can be rebuilt", () => {
     const meeting: SourceMeeting = {

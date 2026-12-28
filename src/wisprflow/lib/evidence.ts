@@ -226,7 +226,10 @@ function readJson(path: string): unknown {
  */
 export function readEvidence(folder: string, selfName: string | undefined): MeetingEvidence {
     const files = existsSync(folder)
-        ? readdirSync(folder).map((name) => ({ name, bytes: statSync(join(folder, name)).size }))
+        ? readdirSync(folder)
+              // What a tool keeps beside the files (`.head.json`) is no evidence.
+              .filter((name) => !name.startsWith("."))
+              .map((name) => ({ name, bytes: statSync(join(folder, name)).size }))
         : [];
     const livePath = join(folder, "live.ndjson");
     const live = existsSync(livePath) ? parseLive(readFileSync(livePath, "utf8")) : [];

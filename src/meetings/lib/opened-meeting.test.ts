@@ -14,6 +14,7 @@ import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { MeetingEvidence, SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { allowsFuzzyTerm } from "@genesiscz/utils/transcribe/terms";
 import { loadPresence } from "./attendance";
 import { segmentsEndSec } from "./audio";
 import { CallTimeline } from "./call-timeline";
@@ -634,7 +635,7 @@ describe("the word check provider per language", () => {
             },
         });
         const cs = spyOn(WORD_LANGUAGES.cs!, "open").mockResolvedValue(checkOf("cs", []));
-        const sk = spyOn(WORD_LANGUAGES.sk!, "open").mockResolvedValue(checkOf("sk", ["rovnaký"]));
+        const sk = spyOn(WORD_LANGUAGES.sk!, "open").mockResolvedValue(checkOf("sk", ["rovnaký", "mrakoplav"]));
         const czech = { speaker: "A", startSec: 10, text: "ještě rovnaký zelnworp" };
         try {
             const mixed = await wordCheckFor("hunspell", [
@@ -643,6 +644,9 @@ describe("the word check provider per language", () => {
             ]);
             expect(mixed.check?.verdict("rovnaký").class).toBe("dictionary");
             expect(mixed.check?.verdict("zelnworp").class).toBe("unknown");
+            // A stem of a heard word is not looked up in the dictionaries of the other languages.
+            expect(mixed.check?.verdict("rovnaký", { stemOf: "zelnworp" }).class).toBe("unknown");
+            expect(allowsFuzzyTerm("mrakoplavu", mixed.check!)).toBe(true);
             const alone = await wordCheckFor("hunspell", [czech]);
             expect(alone.check?.verdict("rovnaký").class).toBe("unknown");
         } finally {
@@ -1487,6 +1491,45 @@ test("a final call-channel goodbye uses a matched voice and later speech reopens
     expect(await collect()).toEqual(first);
     later = true;
     expect((await collect())[1]).toEqual({ fromSec: 10, source: "platform-roster", confidence: 1 });
+});
+
+test("a bare farewell that ends a person's own label ends the stay in every reader", async () => {
+    const { store, record } = await newRecord({
+        platform: "teams",
+        attendance: {
+            from: "fixture",
+            people: [
+                { name: "Sky Example", fromSec: 0, toSec: 1200, leftAtExact: false },
+                { name: "Lake Example", fromSec: 0, toSec: 1200, leftAtExact: false },
+            ],
+        },
+    });
+    const sky = Array.from({ length: 20 }, (_, i) => ({
+        speaker: "Sky Example",
+        startSec: i * 10,
+        text: i === 19 ? "Čau." : "We look at the next point now.",
+    }));
+    const lake = Array.from({ length: 30 }, (_, i) => ({
+        speaker: "Lake Example",
+        startSec: 200 + i * 30,
+        text: "And then the next one.",
+    }));
+    const source = fakeSource({
+        evidence: {
+            selfName: "River Example",
+            platform: "teams",
+            segments: [{ startSec: 0, endSec: 1200, channel: "system" }],
+            speaking: [
+                ...[5, 15, 25, 35].map((tSec) => ({ tSec, speaking: ["Sky Example"] })),
+                ...[500, 700].map((tSec) => ({ tSec, speaking: ["Lake Example"] })),
+            ],
+            files: [],
+        },
+    });
+    const meeting = await source.load("abc");
+    source.load = async () => ({ ...meeting, transcript: [...sky, ...lake] });
+    const presence = await OpenedMeeting.of(store, record, { source, sourceMeetingId: "abc" }).presence();
+    expect(presence?.find((stay) => stay.name === "Sky Example")?.toSec).toBeLessThan(210);
 });
 
 describe("the record's own copy of its source", () => {

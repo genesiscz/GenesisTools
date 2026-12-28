@@ -20,7 +20,8 @@ rules no longer make was still open, and an unknown word never got the proposal 
 2. **Developer names are loan words** (`DEV_WORDS`): a name that was heard right is no mistake to ask about. The list
    gives no proposals.
 3. **Each language of the meeting vouches for a word.** One clear Slovak line is enough for the Slovak dictionary to
-   be read for every unknown word of the meeting. Only its dictionary counts there, not its derived forms.
+   be read for every unknown word of the meeting. Only its dictionary counts there, not its derived forms,
+   and it vouches for the heard word only: a Czech case stem or an English root of the word is not looked up in it.
 4. **A word that was heard once, with no proposal, gets no item.** An acronym or a code name still does, because a
    question asks about it. `evidence --raw` still lists every unknown word for an agent.
    `global.suggest.words.minOccurrences` at 1 keeps the old behaviour and asks about each such word.

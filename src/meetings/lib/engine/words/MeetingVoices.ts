@@ -23,12 +23,25 @@ import { wordProfiles } from "./ProfileCache";
 import { LISTED, type PossiblePeople, possiblePeople, speechOutputNames } from "./people";
 import { type NameVoicesInput, nameVoices } from "./VoiceNames";
 
-/** The voices that neither the sound nor the microphone rule names. */
-function openVoices(groups: VoiceGroups, sound: readonly GroupName[], microphone: NameVoicesInput["microphone"]) {
-    const named = new Set(sound.flatMap((name) => (name.outcome === "unknown" ? [] : [name.group])));
-    return [...groups.voices].flatMap(([group, voice]) =>
-        named.has(group) || microphone?.get(group)?.name ? [] : [{ ...voice, group }]
+/** The voices that neither the sound nor the microphone rule names. A name that a person took off names nothing. */
+function openVoices({
+    groups,
+    sound,
+    microphone,
+    refused,
+}: {
+    groups: VoiceGroups;
+    sound: readonly GroupName[];
+    microphone: NameVoicesInput["microphone"];
+    refused: (voice: string, person: string | undefined) => boolean;
+}) {
+    const named = new Set(
+        sound.flatMap((name) => (name.outcome === "unknown" || refused(name.group, name.person) ? [] : [name.group]))
     );
+    return [...groups.voices].flatMap(([group, voice]) => {
+        const own = microphone?.get(group)?.name;
+        return named.has(group) || (own && !refused(group, own.person)) ? [] : [{ ...voice, group }];
+    });
 }
 
 /** One name for each voice, a later one instead of an open earlier one. */
@@ -49,6 +62,7 @@ function namesByLibrary(options: {
     microphone: NameVoicesInput["microphone"];
     library: VoiceLibrarySnapshot | undefined;
     excluded: (name: string) => boolean;
+    refused: (voice: string, person: string | undefined) => boolean;
     personName: (name: string) => string;
 }): { compared?: VoiceSearch["saved"]; names: GroupName[] } {
     const { people, library, microphone } = options;
@@ -58,7 +72,7 @@ function namesByLibrary(options: {
     }
 
     const names = nameGroupsByLibrary({
-        groups: openVoices(options.groups, options.sound, microphone),
+        groups: openVoices({ ...options, microphone }),
         view: library,
         ...(listed ? { listed: people.people.map((person) => person.name) } : {}),
         personName: options.personName,
@@ -165,6 +179,7 @@ export async function nameMeetingVoices(options: {
         microphone: options.microphone,
         library: options.library?.(),
         excluded,
+        refused,
         personName,
     });
     const saved = library.names.filter(({ group, person }) => !refused(group, person));
@@ -219,7 +234,11 @@ export async function nameMeetingVoices(options: {
         const called = nameGroupsByTranscript({
             groups: options.groups,
             transcript: meeting.transcript,
-            open: new Set(openVoices(options.groups, matched, options.microphone).map(({ group }) => group)),
+            open: new Set(
+                openVoices({ groups: options.groups, sound: matched, microphone: options.microphone, refused }).map(
+                    ({ group }) => group
+                )
+            ),
             personOf: labelPerson,
             labels: record.speakers.labels,
         }).filter(({ group, person }) => !refused(group, person));

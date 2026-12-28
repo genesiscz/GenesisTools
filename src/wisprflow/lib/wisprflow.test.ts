@@ -1423,6 +1423,29 @@ describe("an export imported from another Mac", () => {
         expect(left.filter((name) => /\.(replaced|staging)-/.test(name))).toEqual([]);
     });
 
+    test("a list reads no transcript of an import, also of one imported before heads were saved", async () => {
+        await importExport({ folder: exportFolder("Fixture sync, headed"), force: true });
+        const folder = importedMeetingFolder(meetingId)!;
+        const parse = spyOn(SafeJSON, "parse");
+        const transcripts = () => parse.mock.calls.filter(([text]) => String(text).includes('"transcript"')).length;
+        const titles = () => listImportedMeetings({ limit: 1 }).map((meeting) => meeting.title);
+
+        try {
+            expect(titles()).toEqual(["Fixture sync, headed"]);
+            expect(transcripts()).toBe(0);
+
+            // An export that changed on disk is read again, once.
+            const path = join(folder, "meeting.json");
+            writeFileSync(path, readFileSync(path, "utf8").replace("sync, headed", "sync, edited"));
+            parse.mockClear();
+            expect(titles()).toEqual(["Fixture sync, edited"]);
+            expect(titles()).toEqual(["Fixture sync, edited"]);
+            expect(transcripts()).toBe(1);
+        } finally {
+            parse.mockRestore();
+        }
+    });
+
     test("a removed import leaves the store, and the same export can be imported again", async () => {
         await importExport({ folder: exportFolder(), force: true });
         const folder = importedMeetingFolder(meetingId)!;
@@ -1533,6 +1556,7 @@ describe("an export imported from another Mac", () => {
         const own = [row("own-1", "2026-11-03T09:00:00.000Z"), row("own-2", "2026-11-01T09:00:00.000Z")];
         const available = spyOn(local, "localAvailable").mockReturnValue(true);
         const listed = spyOn(local, "listLocalMeetings").mockReturnValue(own);
+        const held = spyOn(local, "localMeetingIds").mockReturnValue(new Set(["own-1", "own-2"]));
         const calendar = spyOn(local, "listLocalCalendar").mockReturnValue([]);
         const missing = spyOn(local, "getLocalMeeting").mockReturnValue(undefined);
         const result = spyOn(out, "result").mockImplementation(() => undefined);
@@ -1562,7 +1586,11 @@ describe("an export imported from another Mac", () => {
             ]);
             // A meeting that the app holds too is the app's.
             listed.mockReturnValue([row(meetingId, "2026-11-02T09:00:00.000Z")]);
+            held.mockReturnValue(new Set([meetingId]));
             expect(await ids()).toEqual([meetingId]);
+            // Also when the app's row does not pass the filter: `show` would still open the app's meeting.
+            listed.mockReturnValue([]);
+            expect(await ids("Fixture sync")).toEqual([]);
 
             await run("show", meetingId);
             expect(String(print.mock.lastCall?.[0])).toContain("Carol Example");

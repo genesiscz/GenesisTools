@@ -38,6 +38,7 @@ import {
     unifyParticipants,
     withoutRosterControls,
 } from "./participant-names";
+import { joinsTwoPeople } from "./people";
 import type { PeopleMerge } from "./people-book";
 import { DEFAULT_POLISHED_PHRASES, POLISHED_PHRASES_BY_LANGUAGE } from "./polished";
 import {
@@ -1930,6 +1931,32 @@ test("a positive discovery limit parses only that many recent records", async ()
     }
 });
 
+describe("two people in one name", () => {
+    test("a whole title after the comma is no second person, a period alone is no title", () => {
+        const known = ["Ann Example"];
+
+        const titles = [
+            "Ph.D.",
+            "Ph. D.",
+            "MD",
+            "M.D.",
+            "CSc.",
+            "Jr",
+            "DiS.",
+            "Ph.D., MBA",
+            "Ph.D. MBA",
+            "M.Sc.",
+            "Ing. arch.",
+        ];
+        for (const title of titles) {
+            expect(joinsTwoPeople(`Ann Example, ${title}`, known)).toBe(false);
+        }
+
+        expect(joinsTwoPeople("Ann Example,J. Smith", known)).toBe(true);
+        expect(joinsTwoPeople("Ann Example,Bea", known)).toBe(true);
+    });
+});
+
 describe("isolated playback echo and speaker enrolment", () => {
     function noise(n: number, seed: number): Float32Array {
         let state = seed;
@@ -2022,6 +2049,17 @@ describe("isolated playback echo and speaker enrolment", () => {
             const cache = await collectEcho({ audioPath: input, cachePath, layout: "left-mic", maxSec: 1 });
             expect(cache?.blocks).toHaveLength(1);
             expect(echoForRange(cache!, 1, 2)).toBeUndefined();
+            // An interval that crosses the cut is known only in part, so it has no estimate.
+            expect(echoForRange(cache!, 0.5, 1.5)).toBeUndefined();
+            expect(echoForRange(cache!, 0, 1)).toBeDefined();
+            // A recording that was read whole is not cut: the last interval may end after its last sample.
+            const whole = await collectEcho({
+                audioPath: input,
+                cachePath: join(root, "whole.json"),
+                layout: "left-mic",
+            });
+            expect(whole?.cutAtSec).toBeUndefined();
+            expect(echoForRange(whole!, 1, 2.3)).toBeDefined();
             expect(fs.readdirSync(root).filter((name) => name.endsWith(".s16"))).toEqual([]);
         }
     );
