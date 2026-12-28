@@ -70,6 +70,8 @@ const ownWordsSchema = z.object({
     transcript: z.array(entrySchema),
     /** When a file of ours gave no sound. Absent: every file was read. */
     unread: z.array(unreadPartSchema).optional(),
+    /** The usual language of the meetings, when the sound chose `language`. Absent: it was set, or an older file. */
+    soundChoseOver: z.string().optional(),
 });
 
 export interface OwnWords {
@@ -78,6 +80,8 @@ export interface OwnWords {
     madeAt: string;
     /** The time whose words are missing, because its sound could not be read. */
     unread: UnreadPart[];
+    /** Set when the sound chose the languages the words are written in. */
+    bySound?: { languages: string[]; usual: string };
 }
 
 /** The words made from our own tracks. Undefined when nobody made them, or when the file does not read. */
@@ -95,14 +99,20 @@ export function readOwnWords(folder: string): OwnWords | undefined {
         return undefined;
     }
 
-    const { transcript, model, madeAt, unread = [] } = saved.data;
-    return { transcript, model, madeAt, unread };
+    const { transcript, model, madeAt, unread = [], language, soundChoseOver: usual } = saved.data;
+    const bySound = usual ? { bySound: { languages: language.split("+"), usual } } : {};
+    return { transcript, model, madeAt, unread, ...bySound };
 }
 
 /** What the lines of a meeting lack, in sentences. Lines of another source lack nothing that our recording knows of. */
 export function lineNotes(store: MeetingStore, record: MeetingRecord): string[] {
     const words = sourceRefOf(record)?.sourceId === "recorder" ? readOwnWords(store.folder(record.id)) : undefined;
-    return words ? notesOf(words) : [];
+    if (!words) {
+        return [];
+    }
+
+    const { bySound } = words;
+    return [...notesOf(words), ...(bySound ? languageNote(bySound.languages, bySound.usual, record.id) : [])];
 }
 
 const languageName = (code: string) => new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
@@ -641,6 +651,7 @@ async function writeDown(
                 provider,
                 model,
                 language: languages.join("+"),
+                ...(inputs.language ? {} : { soundChoseOver: usual }),
                 madeAt,
                 transcript,
                 ...(parts.length ? { unread: parts } : {}),
@@ -669,19 +680,24 @@ async function speechOf(
         throw new Error(`ffmpeg is not installed, and it reads the sound. Install it: brew install ffmpeg. ${again}`);
     }
 
-    if (!listener.available()) {
+    const install = async () => {
         await listener.install?.().catch((error: unknown) => {
             throw new Error(
                 `The model that finds speech is not on this Mac, and it could not be downloaded (${errorText(error)}). Connect this Mac to the internet. ${again}`,
                 { cause: error }
             );
         });
-    }
+    };
 
     let failed = new Map<string, unknown>();
     const hear = () => {
         failed = new Map();
-        return measureOwnChannels({ ...measure, listener, onUnread: (path, error) => failed.set(path, error) });
+        return measureOwnChannels({
+            ...measure,
+            listener,
+            install,
+            onUnread: (path, error) => failed.set(path, error),
+        });
     };
     let channels = await hear();
 

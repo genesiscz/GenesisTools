@@ -338,8 +338,10 @@ export async function measureOwnChannels(options: {
     onMeasured?: () => void;
     /** A file that gave no sound, and why. The coverage lacks it with and without a listener here. */
     onUnread?: (path: string, error: unknown) => void;
+    /** Gets the model, only when a piece has to be measured. Without it a missing model measures nothing. */
+    install?: () => Promise<void>;
 }): Promise<OwnChannels | undefined> {
-    const { folder, tracks, signal, listener = new FrameModelListener(), onMeasured, onUnread } = options;
+    const { folder, tracks, signal, listener = new FrameModelListener(), onMeasured, onUnread, install } = options;
     const placedPieces = ownPieces(folder, tracks);
     // A file that a step of the clock cuts has a piece on each side, and it is measured once, as a file.
     const pieces = [...new Map(placedPieces.toReversed().map((own) => [own.file, own])).values()].toReversed();
@@ -354,6 +356,10 @@ export async function measureOwnChannels(options: {
         return echo?.rule === ECHO_RULE && Bun.deepEquals(echo.against, beside);
     };
     const open = pieces.filter((own) => !speechOf(own) || (own.side === "mic" && !echoIsKnown(own)));
+    if (open.length && !listener.available()) {
+        await install?.();
+    }
+
     if (open.length && !listener.available()) {
         log.info({ folder, pieces: open.length }, "our own tracks are not measured: the speech model is not installed");
         return ownChannels({ pieces: placedPieces, tracks, saved, detector: listener.id });

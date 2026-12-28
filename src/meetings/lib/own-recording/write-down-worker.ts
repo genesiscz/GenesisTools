@@ -5,6 +5,7 @@ import { taskModelDefault } from "@genesiscz/utils/ai/tasks/task-models";
 import { pcm16, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { splitLines } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { TRANSPORT_ERROR_CODES } from "@genesiscz/utils/net/transport-codes";
 import type { z } from "zod";
 import type { LanguageShares } from "./language";
@@ -20,25 +21,36 @@ function answer(value: z.input<typeof writeAnswerSchema>): void {
     process.stdout.write(`${SafeJSON.stringify(value, { strict: true })}\n`);
 }
 
+const { log } = logger.scoped("meetings-own-words");
+
+type LocalEar = Pick<AILocalProvider, "languages" | "dispose">;
+
 /** Hears languages with the model that writes; for a provider on a server, with the local one when this Mac has it. */
-class LanguageEar {
-    private local?: AILocalProvider;
+export class LanguageEar {
+    private local?: LocalEar;
 
     constructor(
         private readonly provider: string,
-        private readonly model: string
+        private readonly model: string,
+        private readonly openLocal: () => LocalEar = () => new AILocalProvider()
     ) {}
 
+    /** Empty when this Mac cannot tell: the words are written down also without it. */
     async languages(samples: Float32Array): Promise<LanguageShares> {
-        const model = this.provider === LOCAL_PROVIDER ? this.model : await installedModel();
+        try {
+            const model = this.provider === LOCAL_PROVIDER ? this.model : await installedModel();
 
-        if (!model) {
+            if (!model) {
+                return {};
+            }
+
+            this.local ??= this.openLocal();
+            const shares = await this.local.languages(samples, model);
+            return Object.fromEntries(shares.slice(0, 5).map(({ language, confidence }) => [language, confidence]));
+        } catch (error) {
+            log.warn({ error }, "the language of the sound is not known");
             return {};
         }
-
-        this.local ??= new AILocalProvider();
-        const shares = await this.local.languages(samples, model);
-        return Object.fromEntries(shares.slice(0, 5).map(({ language, confidence }) => [language, confidence]));
     }
 
     /** Frees its model before the writer loads its own. */

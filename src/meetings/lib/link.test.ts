@@ -1331,6 +1331,23 @@ describe("permanent source audio", () => {
         });
     });
 
+    test("a placed file of another source meeting with the same bytes does not stand for this one", async () => {
+        const f = await fixture();
+        const first = await preserveSourceAudio(f.options);
+        await f.store.update(f.record.id, { command: "test", change: "placed" }, (current) => {
+            current.audio!.sources.wisprflow = {
+                ...first.audio,
+                sourceMeetingId: "source-zero",
+                placed: {
+                    fromSha256: first.audio.sha256,
+                    shifts: [{ channel: "mic", fromSec: 0, toSec: 1, shiftSec: 1, lines: 1 }],
+                },
+            };
+        });
+
+        expect((await preserveSourceAudio(f.options)).audio.sourceMeetingId).toBe("source-one");
+    });
+
     test("a repeated preservation writes no second history entry and lookup survives the provider file moving away", async () => {
         const f = await fixture();
         const first = await preserveSourceAudio(f.options);

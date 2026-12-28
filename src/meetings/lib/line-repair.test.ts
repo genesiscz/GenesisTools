@@ -1,16 +1,20 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { importedStoreRoot } from "@app/wisprflow/lib/imported";
+import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { channelEnergy } from "@genesiscz/utils/meetings/energy";
 import { type MeetingItem, type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import { finishMeeting } from "./finish";
+import { LineMoves, NO_ITEMS_MOVED } from "./line-moves";
 import { ffmpegPlacer, type PlacedSoundEncoder, repairLines as repair } from "./line-repair";
 import { ndjsonText, readNdjson } from "./ndjson-lines";
-import { readSourceCopy, saveSourceCopy } from "./source-copy";
+import { hasLinesElsewhere, readSourceCopy, saveSourceCopy } from "./source-copy";
 import { meetingSources } from "./source-report-read";
 import { linkedSource, localMeetingTranscript } from "./sources";
 import { GUEST, HOST, LOSS, shortFile } from "./testing/short-file";
@@ -196,6 +200,7 @@ describe("a source that wrote the lines of one side on the clock of a file with 
         const { source } = await linkedSource(after, store);
         importMeeting(ref.sourceMeetingId, [...refined, { id: "new", startSec: 899, speaker: GUEST, text: "bye" }], []);
         expect((await source.load(ref.sourceMeetingId)).transcript).toEqual(asSaid);
+        expect(await localMeetingTranscript(after, store)).toEqual(asSaid);
         expect(await repairLines({ store, records: [after], apply: true })).toMatchObject({ meetings: [], checked: 1 });
     });
 
@@ -261,6 +266,18 @@ describe("a source that wrote the lines of one side on the clock of a file with 
         expect(existsSync(join(folder, "evidence", "echo.json"))).toBe(false);
     });
 
+    test("a retry of a finish answers from its receipt and moves no line", async () => {
+        const { store, record } = await savedMeeting({ items: [range("i1", HOST, 400, 400)] });
+        const intent = randomUUID();
+        const receipts = join(store.root, ".finish");
+        mkdirSync(receipts, { recursive: true });
+        writeFileSync(join(receipts, `${sha256Json(intent)}.json`), "{}");
+
+        await finishMeeting({ ref: record.id, intent }, { store }).catch(() => undefined);
+
+        expect(store.read(record.id)!.items).toEqual(record.items);
+    });
+
     test("the report says that the lines stand early, then that they moved", async () => {
         const { store, record } = await savedMeeting();
         const words = async () => {
@@ -292,6 +309,111 @@ describe("a source that wrote the lines of one side on the clock of a file with 
     });
 });
 
+const entry = (id: string | undefined, startSec: number, speaker: string, text: string): TranscriptEntry => ({
+    ...(id ? { id } : {}),
+    startSec,
+    speakerId: speaker === HOST ? 1 : 2,
+    speaker,
+    text,
+});
+
+describe("the way from the old lines to the new ones", () => {
+    test("a range that the move would split keeps its place in the journal, and counts as unplaced only", () => {
+        const before = [entry("a", 100, HOST, "one"), entry("b", 110, HOST, "two")];
+        const moves = new LineMoves(before, [before[0]!, entry("b", 300, HOST, "two")]);
+        const counts = { ...NO_ITEMS_MOVED };
+        const assignment = { id: "a1", label: HOST, fromSec: 100, toSec: 110, person: "Kim Vale", at: START };
+        const change = { id: "a1", before: assignment, after: assignment };
+
+        expect(moves.journalEntry({ assignments: [change] }, counts)).toMatchObject({ assignments: [change] });
+        expect(counts).toEqual({ ...NO_ITEMS_MOVED, unplaced: 2 });
+    });
+
+    test("a term without a time of its own moves the lines that it names", () => {
+        const before = [entry("a", 400, HOST, "one")];
+        const moves = new LineMoves(before, [entry("a", 600, HOST, "one")]);
+        const term: MeetingItem = {
+            kind: "term",
+            id: "i1",
+            heard: "one",
+            proposed: "won",
+            scope: "everywhere",
+            status: "confirmed",
+            rules: [],
+            suggestedAt: START,
+            reach: { lines: [{ atSec: 400, line: 0 }] },
+            evidence: { examples: [{ atSec: 400 }] },
+        };
+
+        expect(moves.items([term]).items[0]).toMatchObject({
+            reach: { lines: [{ atSec: 600, line: 0 }] },
+            evidence: { examples: [{ atSec: 600 }] },
+        });
+    });
+
+    test("a label item on a repeated line takes the label of the final line that holds its words", () => {
+        const moves = new LineMoves(
+            [entry("live", 800, "Me", "see you then")],
+            [entry("final", 800, HOST, "see you then")]
+        );
+        const marked: MeetingItem = {
+            kind: "label",
+            id: "i1",
+            label: "Me",
+            fromSec: 800,
+            toSec: 800,
+            meaningless: true,
+            status: "confirmed",
+            rules: [],
+            suggestedAt: START,
+        };
+
+        expect(moves.items([marked]).items[0]).toMatchObject({ label: HOST });
+    });
+
+    test("a repeated short line goes to the nearest final line, not to the first one with its words", () => {
+        const moves = new LineMoves(
+            [entry("live", 800, "Me", "yes")],
+            [entry("other", 795, GUEST, "yes"), entry("own", 800, HOST, "yes")]
+        );
+
+        expect(moves.items([range("i1", "Me", 800, 800)]).items[0]).toMatchObject({ label: HOST, fromSec: 800 });
+    });
+
+    test("a question holds its clip when the two move by different amounts", () => {
+        const before = [entry("a", 400, HOST, "one"), entry("b", 405, HOST, "two")];
+        const moves = new LineMoves(before, [entry("b", 405, HOST, "two"), entry("a", 600, HOST, "one")]);
+        const question: MeetingItem = {
+            kind: "question",
+            id: "i1",
+            about: "speaker",
+            choices: [],
+            fromSec: 400,
+            toSec: 405,
+            question: "Who says this?",
+            decides: [],
+            status: "suggested",
+            rules: [],
+            suggestedAt: START,
+            clip: { fromSec: 400, toSec: 405 },
+        };
+        const [next] = moves.items([question]).items;
+
+        expect(next).toMatchObject({ clip: { fromSec: 600, toSec: 605 }, fromSec: 405, toSec: 605 });
+    });
+
+    test("lines without an id are known by their speaker and words", () => {
+        const before = [entry(undefined, 400, HOST, "the plan"), entry(undefined, 505, GUEST, "fine")];
+        const after = [entry(undefined, 505, GUEST, "fine"), entry(undefined, 600, HOST, "the plan")];
+
+        expect(hasLinesElsewhere(before, after)).toBe(true);
+        expect(hasLinesElsewhere(before, before)).toBe(false);
+        expect(new LineMoves(before, after).items([range("i1", HOST, 400, 400)]).items[0]).toMatchObject({
+            fromSec: 600,
+        });
+    });
+});
+
 describe.skipIf(!Bun.which("ffmpeg"))("the sound file with the lost side in its place", () => {
     const folder = join(importedStoreRoot(), "placed-sound");
     const inPath = join(folder, "in.wav");
@@ -313,5 +435,17 @@ describe.skipIf(!Bun.which("ffmpeg"))("the sound file with the lost side in its 
         expect(loud(energy.left)).toEqual([2, 10]);
         expect(loud(energy.right)).toEqual([8]);
         expect(Math.round(energy.left.length / 10)).toBe(12);
+    });
+
+    test("an encoder that does not finish in time is stopped", async () => {
+        await expect(
+            ffmpegPlacer({
+                inPath,
+                outPath,
+                shifts: [{ channel: 0, cutSec: 5, shiftSec: 4 }],
+                lengthSec: 3_600,
+                deadlineMs: 1,
+            })
+        ).rejects.toThrow("did not put the sound in its place");
     });
 });

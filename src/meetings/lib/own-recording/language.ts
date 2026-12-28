@@ -104,10 +104,12 @@ export async function inLanguages(options: {
 
     const gap = (a: EvidenceSegment, b: EvidenceSegment) => Math.max(a.startSec - b.endSec, b.startSec - a.endSec);
     const runs: Array<{ language: string; segments: EvidenceSegment[] }> = [];
+    // A side with no long stretch still speaks one of its own languages.
+    const unheard = languages.includes(usual) ? usual : (languages[0] ?? usual);
 
     for (const segment of segments) {
         const nearest = known.toSorted((a, b) => gap(a.segment, segment) - gap(b.segment, segment))[0];
-        const language = nearest?.language ?? usual;
+        const language = nearest?.language ?? unheard;
         const last = runs.at(-1);
 
         if (last?.language === language) {

@@ -3,8 +3,10 @@
  * process per arm and per run, in turns, through the provider that the app uses. The text of each clip is the check
  * value: an arm that changes one word is reported, never averaged away.
  *
- *     bun scripts/benchmarks/transcribe/speech-runtime.ts --sound <file> [--from 600] [--clips 6] [--runs 3]
- *         [--language cs] [--arms default,app,threads-4] [--out <folder>]
+ *     bun scripts/benchmarks/transcribe/speech-runtime.ts --sound <file> --out <folder> [--from 600] [--clips 6]
+ *         [--runs 5] [--language cs] [--arms default,app,threads-4] [--baseline [name] | --compare [name]]
+ *
+ * `--baseline` records the median CPU times and `--compare` fails when one of them got worse.
  *
  * CPU is the whole child: load and clips. `default` is ONNX Runtime's own choice on the CPU, `app` is what the app does
  * today: the GPU on a Mac with Apple silicon.
@@ -13,6 +15,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { compareToBaseline, formatComparison, recordBaseline } from "@app/benchmark/lib";
 import { TransformersJsRuntime } from "@genesiscz/utils/ai/local/runtimes/transformers-js";
 import { AILocalProvider } from "@genesiscz/utils/ai/providers/AILocalProvider";
 import { env } from "@genesiscz/utils/env";
@@ -44,6 +47,11 @@ const ARMS: Readonly<Record<string, Arm>> = {
 
 const MODEL = "onnx-community/whisper-large-v3-turbo";
 const CLIP_SEC = 28;
+const BASELINE = "transcribe-speech-runtime";
+const MIN_RUNS = 5;
+/** A child that has not answered by now has stopped: the model loads in seconds and a clip takes about one. */
+const CHILD_DEADLINE_MS = 15 * 60_000;
+const CUT_DEADLINE_MS = 60_000;
 
 interface Measured {
     arm: string;
@@ -100,6 +108,23 @@ async function child(name: string, folder: string, clips: number, language: stri
 }
 
 const median = (values: number[]) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+const spread = (values: number[]) => ({ min: Math.min(...values), median: median(values), max: Math.max(...values) });
+const shown = ({ min, median: middle, max }: ReturnType<typeof spread>) =>
+    `${min.toFixed(1)}/${middle.toFixed(1)}/${max.toFixed(1)} s`;
+
+/** Takes `--flag [name]` out of the arguments: `parseArgs` has no option with a value that can be left out. */
+function takeNamed(args: string[], flag: string): string | undefined {
+    const at = args.indexOf(flag);
+
+    if (at < 0) {
+        return undefined;
+    }
+
+    const named = args[at + 1] !== undefined && !args[at + 1]!.startsWith("--");
+    const [, name] = args.splice(at, named ? 2 : 1);
+    return name ?? BASELINE;
+}
+
 const words = (text: string) =>
     text
         .toLowerCase()
@@ -122,13 +147,65 @@ function changedWords(a: string[], b: string[]): number {
     return Math.max(a.length, b.length) - row[b.length]!;
 }
 
+/** CPU times only: wall time on a busy Mac says more about the other processes. */
+async function keepOrCheck(options: {
+    rows: ReadonlyArray<{ arm: string; cpuSec: { median: number }; clipCpuSec: { median: number } }>;
+    failures: number;
+    baselineName?: string;
+    compareName?: string;
+    notes: string;
+}): Promise<void> {
+    const { rows, failures, baselineName, compareName, notes } = options;
+
+    if (!baselineName && !compareName) {
+        return;
+    }
+
+    if (failures > 0 || rows.length === 0) {
+        throw new Error(`${failures} runs failed, so nothing is recorded or compared`);
+    }
+
+    const metrics = Object.fromEntries(
+        rows.flatMap(({ arm, cpuSec, clipCpuSec }) => [
+            [`${arm}.cpuSec`, cpuSec.median],
+            [`${arm}.clipCpuSec`, clipCpuSec.median],
+        ])
+    );
+
+    if (baselineName) {
+        await recordBaseline({ name: baselineName, metrics, notes });
+        return;
+    }
+
+    const comparison = await compareToBaseline({
+        name: compareName!,
+        metrics,
+        tolerancePct: 25,
+        lowerIsBetter: Object.keys(metrics),
+    });
+    out.println(formatComparison(comparison));
+
+    if (!comparison.ok) {
+        process.exitCode = 1;
+    }
+}
+
 async function main(): Promise<void> {
+    const args = Bun.argv.slice(2);
+    const baselineName = takeNamed(args, "--baseline");
+    const compareName = takeNamed(args, "--compare");
+
+    if (baselineName && compareName) {
+        throw new Error("give --baseline or --compare, not both");
+    }
+
     const { values } = parseArgs({
+        args,
         options: {
             sound: { type: "string" },
             from: { type: "string", default: "600" },
             clips: { type: "string", default: "6" },
-            runs: { type: "string", default: "3" },
+            runs: { type: "string", default: String(MIN_RUNS) },
             language: { type: "string", default: "cs" },
             arms: { type: "string", default: "default,app" },
             out: { type: "string" },
@@ -150,6 +227,11 @@ async function main(): Promise<void> {
         throw new Error("give --sound <file>");
     }
 
+    const runs = Number(values.runs);
+    if (!Number.isInteger(runs) || runs < MIN_RUNS) {
+        throw new Error(`--runs ${values.runs}: a time needs at least ${MIN_RUNS} runs`);
+    }
+
     const names = values.arms.split(",");
     const unknown = names.find((name) => !ARMS[name]);
     if (unknown) {
@@ -160,14 +242,18 @@ async function main(): Promise<void> {
     for (let clip = 0; clip < clips; clip++) {
         const at = Number(values.from) + clip * CLIP_SEC * 4;
         const cut = ["-ss", String(at), "-t", String(CLIP_SEC), "-i", sound, "-ac", "1", "-ar", "16000"];
-        const done = Bun.spawnSync(["ffmpeg", "-y", "-v", "error", ...cut, join(values.out, `clip-${clip}.wav`)]);
+        const done = Bun.spawnSync(["ffmpeg", "-y", "-v", "error", ...cut, join(values.out, `clip-${clip}.wav`)], {
+            timeout: CUT_DEADLINE_MS,
+            killSignal: "SIGKILL",
+        });
         if (!done.success) {
-            throw new Error(done.stderr.toString());
+            throw new Error(`ffmpeg did not cut clip ${clip} (exit ${done.exitCode}): ${done.stderr.toString()}`);
         }
     }
 
     const measured: Measured[] = [];
-    for (let run = 0; run < Number(values.runs); run++) {
+    let failures = 0;
+    for (let run = 0; run < runs; run++) {
         for (const name of run % 2 ? names.toReversed() : names) {
             const args = [
                 "--child",
@@ -183,11 +269,15 @@ async function main(): Promise<void> {
                 env: env.getProcessEnv(),
                 stdout: "ignore",
                 stderr: "pipe",
+                timeout: CHILD_DEADLINE_MS,
+                killSignal: "SIGKILL",
             });
             const [code, problems] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
             const answer = Bun.file(join(values.out, `answer-${proc.pid}.json`));
             if (code !== 0 || !(await answer.exists())) {
-                out.println(`${name}: failed (exit ${code}) ${problems.trim().slice(-300)}`);
+                const why = proc.signalCode === "SIGKILL" ? "killed, deadline or signal" : `exit ${code}`;
+                out.println(`${name}: failed (${why}) ${problems.trim().slice(-300)}`);
+                failures++;
                 continue;
             }
 
@@ -207,9 +297,9 @@ async function main(): Promise<void> {
                   {
                       arm: name,
                       runs: own.length,
-                      cpuSec: median(own.map((one) => one.cpuSec)),
-                      clipCpuSec: median(own.map((one) => (one.cpuSec - one.loadCpuSec) / Math.max(1, clips - 1))),
-                      wallSec: median(own.map((one) => one.wallSec)),
+                      cpuSec: spread(own.map((one) => one.cpuSec)),
+                      clipCpuSec: spread(own.map((one) => (one.cpuSec - one.loadCpuSec) / Math.max(1, clips - 1))),
+                      wallSec: spread(own.map((one) => one.wallSec)),
                       changedWords: Math.max(...changed),
                       sameText: own.every((one) => one.texts.every((text, clip) => text === reference[clip])),
                   },
@@ -221,11 +311,12 @@ async function main(): Promise<void> {
     );
     for (const row of rows) {
         out.println(
-            `${row.arm.padEnd(12)} cpu ${row.cpuSec.toFixed(1)} s, per clip ${row.clipCpuSec.toFixed(1)} s, wall ${row.wallSec.toFixed(1)} s, ` +
+            `${row.arm.padEnd(12)} min/median/max: cpu ${shown(row.cpuSec)}, per clip ${shown(row.clipCpuSec)}, wall ${shown(row.wallSec)}, ` +
                 `${row.sameText ? "same text" : `${row.changedWords} words differ from ${names[0]}`} (${row.runs} runs)`
         );
     }
 
+    await keepOrCheck({ rows, failures, baselineName, compareName, notes: `runs ${runs}, clips ${clips}` });
     out.result(SafeJSON.stringify({ clips, words: spoken, load: loadavg(), rows }));
 }
 

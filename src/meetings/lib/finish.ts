@@ -90,7 +90,7 @@ export async function finishMode(
  */
 export async function finishMeeting(params: FinishParams, context: FinishContext): Promise<FinishResult> {
     const input = finishParamsSchema.parse(params);
-    const { receiptMode, runFinishIntent } = await import("./finish-intent");
+    const { hasReceipt, receiptMode, runFinishIntent } = await import("./finish-intent");
     const claimed = input.mode ?? receiptMode(input, context);
     const resolved = await finishMode({ ref: input.ref, mode: claimed }, context);
     const runnable = mode.safeParse(resolved.mode);
@@ -112,7 +112,8 @@ export async function finishMeeting(params: FinishParams, context: FinishContext
 
     const record = input.review ? undefined : context.store.resolve(input.ref);
 
-    if (record) {
+    // A retry answers from its receipt, so it changes nothing: moved lines would no longer match it.
+    if (record && !hasReceipt(input.intent, context)) {
         // Before the finish reads the record: names given to lines at a wrong time would be names of other lines.
         const { repairLinesBefore } = await import("./line-repair");
         await repairLinesBefore(context.store, record);

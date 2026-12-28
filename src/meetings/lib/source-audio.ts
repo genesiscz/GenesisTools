@@ -208,7 +208,11 @@ export async function preserveSourceAudio(options: {
                     );
                 }
                 // The slot holds this file already, with its lost side put in place (`repairLines`).
-                if (previous?.placed?.fromSha256 === audio.sha256 && present(previous)) {
+                if (
+                    previous?.sourceMeetingId === audio.sourceMeetingId &&
+                    previous.placed?.fromSha256 === audio.sha256 &&
+                    present(previous)
+                ) {
                     return MEETING_UNCHANGED;
                 }
 
