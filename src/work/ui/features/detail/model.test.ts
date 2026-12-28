@@ -608,6 +608,15 @@ describe("detail layout helpers", () => {
         // No read knows it yet: the harness by its name all the same, and the label keeps the store's word (F3).
         expect(workerFace("claude-code 3f4e9da4", null).text).toBe("Claude Code 3f4e9da4");
         expect(workerFace("claude-code 3f4e9da4", null).label).toBe("claude-code 3f4e9da4");
+        // A session without a title carries its first prompt: a name is its first line, cut.
+        const prompt = {
+            ...rows[0],
+            kind: "agent" as const,
+            sessionTitle: `${"Build the layer ".repeat(20)}\n\nRead your brief.`,
+        };
+        expect(workerFace(prompt, null)).toMatchObject({
+            title: expect.stringMatching(/^Build the layer .{100,103}…$/),
+        });
         expect(harnessName("codex")).toBe("Codex");
         expect(harnessName("claude")).toBe("Claude Code");
         // A word no driver claims stays the store's word.
