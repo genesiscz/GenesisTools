@@ -74,7 +74,9 @@ describe("processesRoutes", () => {
         expect(processes.length).toBeLessThanOrEqual(3);
 
         for (let i = 1; i < processes.length; i++) {
-            expect(processes[i - 1].name.toLowerCase() <= processes[i].name.toLowerCase()).toBe(true);
+            // The order of the locale, as the list sorts: "_" stands before "-zsh" there, and after it by code unit.
+            const order = processes[i - 1].name.localeCompare(processes[i].name, undefined, { sensitivity: "base" });
+            expect(order).toBeLessThanOrEqual(0);
         }
     });
 
