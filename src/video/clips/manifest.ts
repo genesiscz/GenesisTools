@@ -2,7 +2,14 @@ import { basename, join } from "node:path";
 import { type JsonDocument, jsonDocument, prettyJson } from "@genesiscz/utils/storage/locked-document";
 import { z } from "zod";
 import type { ClipDownloadRow } from "./download";
-import { CLIP_PROVIDER_IDS, type ClipProviderId, type ClipSource, type Vod, type VodPlayback } from "./types";
+import {
+    CLIP_PROVIDER_IDS,
+    type ClipProviderId,
+    type ClipSource,
+    OFFSET_SOURCES,
+    type Vod,
+    type VodPlayback,
+} from "./types";
 
 /** One file per download folder: every clip saved there, the VODs they came from and the VOD parts cut there. */
 export const CLIPS_MANIFEST_FILE = "clips-manifest.json";
@@ -16,7 +23,7 @@ const clipSourceSchema = z.object({
     endAt: z.string().nullable(),
     vodOffsetSec: z.number().nullable(),
     vodEndOffsetSec: z.number().nullable(),
-    offsetFrom: z.enum(["site", "vod-playlist", "stream-start"]).nullable(),
+    offsetFrom: z.enum(OFFSET_SOURCES).nullable(),
 });
 
 /** One saved file of a clip; a clip may have several, one per quality. */
