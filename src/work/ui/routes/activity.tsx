@@ -1,5 +1,6 @@
 import { ActivityPage, type ActivitySearch } from "@app/work/ui/features/activity/ActivityPage";
 import { parseBucket } from "@app/work/ui/features/activity/activity-model";
+import { usePageSearch } from "@app/work/ui/lib/search";
 import { createFileRoute } from "@tanstack/react-router";
 
 function text(value: unknown): string | undefined {
@@ -10,6 +11,11 @@ function text(value: unknown): string | undefined {
     return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+/** A place in the journal: a sequence number or a time. */
+function moment(value: string | undefined): string | undefined {
+    return value !== undefined && (/^\d+$/.test(value) || !Number.isNaN(Date.parse(value))) ? value : undefined;
+}
+
 /** A filter that does not parse is dropped, so an old link still opens. */
 function parseActivitySearch(search: Record<string, unknown>): ActivitySearch {
     const out: ActivitySearch = {};
@@ -17,7 +23,7 @@ function parseActivitySearch(search: Record<string, unknown>): ActivitySearch {
     const actor = text(search.actor);
     const what = parseBucket(search.what);
     const item = text(search.item);
-    const since = text(search.since);
+    const since = moment(text(search.since));
 
     if (project !== undefined) {
         out.project = project;
@@ -51,7 +57,7 @@ export const Route = createFileRoute("/activity")({
 });
 
 function Activity() {
-    const search = Route.useSearch();
+    const search = usePageSearch(Route.useSearch(), parseActivitySearch);
     const navigate = Route.useNavigate();
 
     return (

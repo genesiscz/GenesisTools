@@ -1,5 +1,6 @@
 import { MyWorkPage } from "@app/work/ui/features/overview/MyWorkPage";
 import { type MyWorkTab, parseMyWorkTab } from "@app/work/ui/features/overview/needs-model";
+import { usePageSearch } from "@app/work/ui/lib/search";
 import { createFileRoute } from "@tanstack/react-router";
 
 interface MyWorkSearch {
@@ -10,15 +11,17 @@ interface MyWorkSearch {
 export const Route = createFileRoute("/me")({
     // Bundled with the shell, not split off: a page opens while the server is away (Y-03, router.tsx).
     codeSplitGroupings: [],
-    validateSearch: (search: Record<string, unknown>): MyWorkSearch => {
-        const tab = parseMyWorkTab(search.tab);
-        return tab === undefined ? {} : { tab };
-    },
+    validateSearch: parse,
     component: MyWork,
 });
 
+function parse(search: Record<string, unknown>): MyWorkSearch {
+    const tab = parseMyWorkTab(search.tab);
+    return tab === undefined ? {} : { tab };
+}
+
 function MyWork() {
-    const { tab } = Route.useSearch();
+    const { tab } = usePageSearch(Route.useSearch(), parse);
     const navigate = Route.useNavigate();
 
     return (

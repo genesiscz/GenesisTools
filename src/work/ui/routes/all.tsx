@@ -5,7 +5,7 @@ import { QuickViews } from "@app/work/ui/features/filters/QuickViews";
 import { GridView } from "@app/work/ui/features/grid/GridView";
 import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
-import { parseWorkSearch, patchWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
+import { parseWorkSearch, patchWorkSearch, usePageSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { createFileRoute } from "@tanstack/react-router";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
@@ -30,7 +30,7 @@ const VIEW_LABEL: Record<GridViewName, string> = { tree: "Tree", list: "List", t
 const STEP_KEYS: ReadonlySet<string> = new Set<string>(["view", ...FILTER_KEYS].filter((key) => key !== "q"));
 
 function AllProjects() {
-    const urlSearch = Route.useSearch();
+    const urlSearch = usePageSearch(Route.useSearch(), parseWorkSearch);
     const navigate = Route.useNavigate();
     const { settings } = useWorkSettings();
     const search: WorkSearch =

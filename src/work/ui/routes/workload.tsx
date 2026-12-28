@@ -1,5 +1,6 @@
 import { WorkloadPage, type WorkloadSearch } from "@app/work/ui/features/views/WorkloadPage";
 import { WORKLOAD_VIEWS, WORKLOAD_WEEKS } from "@app/work/ui/features/views/workload-model";
+import { usePageSearch } from "@app/work/ui/lib/search";
 import { isIsoDay } from "@genesiscz/utils/date";
 import { createFileRoute } from "@tanstack/react-router";
 
@@ -47,7 +48,7 @@ export const Route = createFileRoute("/workload")({
 });
 
 function Page() {
-    const search = Route.useSearch();
+    const search = usePageSearch(Route.useSearch(), parse);
     const navigate = Route.useNavigate();
 
     return (
