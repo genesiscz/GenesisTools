@@ -150,6 +150,8 @@ if (args[0] === "audio-record" && soundReturns) {
     let sequence = 0;
     let paused = args.includes("--paused");
     const openFiles = () => {
+        // One moment for both: on a slow machine the first file's write took longer than the 30 ms between them.
+        const now = Date.now();
         for (const source of sources) {
             if (paused || open.has(source) || (tap && source === "system" && /-(quiet|deaf)$/.test(soundReturns))) {
                 continue;
@@ -158,7 +160,7 @@ if (args[0] === "audio-record" && soundReturns) {
             sequence += 1;
             const file = `audio-${String(sequence).padStart(6, "0")}-${source}.m4a`;
             // The system sound's first sample is older than the microphone's, so a mix-up of the two shows.
-            const startedAt = Date.now() - (source === "system" ? 30 : 0);
+            const startedAt = now - (source === "system" ? 30 : 0);
             open.set(source, { file, startedAt });
             writeFileSync(join(outDir, file), "invented sound");
             print({ event: "segment-started", file, source, zeroAt: new Date(startedAt).toISOString() });
