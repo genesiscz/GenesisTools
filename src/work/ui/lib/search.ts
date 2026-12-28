@@ -3,6 +3,7 @@
  * parse is dropped, never an error: an old link still opens.
  */
 import { ITEM_STATES, ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { useMemo } from "react";
 import { z } from "zod/mini";
 
 export const WORK_VIEWS = ["tree", "list", "board", "timeline"] as const;
@@ -133,6 +134,14 @@ export function decodedSegment(segment: string): string {
 
 export function parseWorkSearch(raw: Record<string, unknown>): WorkSearch {
     return workSearchSchema.parse(raw);
+}
+
+/**
+ * The address of a page as its own parser reads it. The router hands a page every value of the address, also one that
+ * `validateSearch` left out, so `?tab=nope` reached the page as typed and stopped it.
+ */
+export function usePageSearch<T>(typed: object, parse: (raw: Record<string, unknown>) => T): T {
+    return useMemo(() => parse({ ...typed }), [typed, parse]);
 }
 
 /** A search with one patch applied; a key set to undefined or to an empty list leaves the URL. */

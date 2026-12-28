@@ -111,6 +111,12 @@ describe("the web door", () => {
         expect(await health?.json()).toMatchObject({ ok: true });
     });
 
+    test("a time nobody can read is refused as a parameter, not as a failure of the server", async () => {
+        const reply = await post("changes", { since: "yesterday-ish" });
+        expect(reply.status).toBe(400);
+        expect(await reply.text()).toContain("neither a sequence number nor a time");
+    });
+
     test("the events stream says hello, then reports a write with its item and its request id", async () => {
         const abort = new AbortController();
         const response = await handler(new Request(`${ORIGIN}/api/work/events`, { signal: abort.signal }));

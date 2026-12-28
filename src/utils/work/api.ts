@@ -401,7 +401,12 @@ export const workMethods = {
             actor: z.string().optional().describe("owner, a session id, a session title or a harness"),
             kinds: manyValues.optional().describe("created, edited, moved, claimed, commented, logged, …"),
             since: z
-                .union([z.number().int().nonnegative(), z.string()])
+                .union([
+                    z.number().int().nonnegative(),
+                    z.string().refine((text) => /^\d+$/.test(text) || !Number.isNaN(Date.parse(text)), {
+                        error: "neither a sequence number nor a time",
+                    }),
+                ])
                 .optional()
                 .describe("after this seq (a number), or at or after this time (ISO)"),
             before: z.number().int().positive().optional().describe("before this seq: the next page"),

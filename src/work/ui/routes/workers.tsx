@@ -1,5 +1,6 @@
 import { WorkersPage } from "@app/work/ui/features/overview/WorkersPage";
 import { parseWorkersSearch } from "@app/work/ui/features/overview/workers-filter";
+import { usePageSearch } from "@app/work/ui/lib/search";
 import { createFileRoute } from "@tanstack/react-router";
 
 /** Who holds what, since when, and which sessions are gone (M3-11), with the filter of round 4 (point 6). */
@@ -11,7 +12,7 @@ export const Route = createFileRoute("/workers")({
 });
 
 function Workers() {
-    const search = Route.useSearch();
+    const search = usePageSearch(Route.useSearch(), parseWorkersSearch);
     const navigate = Route.useNavigate();
 
     return (

@@ -1,4 +1,5 @@
 import { SettingsPage } from "@app/work/ui/features/settings/SettingsPage";
+import { usePageSearch } from "@app/work/ui/lib/search";
 import { createFileRoute } from "@tanstack/react-router";
 
 interface SettingsSearch {
@@ -19,7 +20,7 @@ export const Route = createFileRoute("/settings")({
 });
 
 function Page() {
-    const search = Route.useSearch();
+    const search = usePageSearch(Route.useSearch(), parse);
     const navigate = Route.useNavigate();
 
     return (

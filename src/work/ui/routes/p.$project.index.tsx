@@ -7,7 +7,14 @@ import { QuickViews } from "@app/work/ui/features/filters/QuickViews";
 import { GridView } from "@app/work/ui/features/grid/GridView";
 import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
-import { parseWorkSearch, patchWorkSearch, WORK_VIEWS, type WorkSearch, type WorkView } from "@app/work/ui/lib/search";
+import {
+    parseWorkSearch,
+    patchWorkSearch,
+    usePageSearch,
+    WORK_VIEWS,
+    type WorkSearch,
+    type WorkView,
+} from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
@@ -34,7 +41,7 @@ const VIEW_BODY: Record<WorkView, (props: WorkViewProps) => ReactNode> = {
 
 function Workspace() {
     const { project } = Route.useParams();
-    const urlSearch = Route.useSearch();
+    const urlSearch = usePageSearch(Route.useSearch(), parseWorkSearch);
     const navigate = Route.useNavigate();
     const { settings } = useWorkSettings();
     // The setting shows closed items where the address does not say; `closed=false` in the address hides them.

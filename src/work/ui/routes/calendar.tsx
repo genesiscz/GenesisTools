@@ -1,6 +1,6 @@
 import { CalendarPage, type CalendarSearch } from "@app/work/ui/features/views/CalendarPage";
 import { calendarDayKind, calendarListFilters, LIST_SORT_WORD, listSortOf } from "@app/work/ui/lib/calendar";
-import { parseWorkSearch } from "@app/work/ui/lib/search";
+import { parseWorkSearch, usePageSearch } from "@app/work/ui/lib/search";
 import { isIsoDay } from "@genesiscz/utils/date";
 import { createFileRoute } from "@tanstack/react-router";
 
@@ -45,7 +45,7 @@ export const Route = createFileRoute("/calendar")({
 });
 
 function Page() {
-    const search = Route.useSearch();
+    const search = usePageSearch(Route.useSearch(), parse);
     const navigate = Route.useNavigate();
 
     return (

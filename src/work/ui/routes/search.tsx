@@ -1,4 +1,5 @@
 import { SearchPage, type SearchPageSearch } from "@app/work/ui/features/views/SearchPage";
+import { usePageSearch } from "@app/work/ui/lib/search";
 import { createFileRoute } from "@tanstack/react-router";
 
 function text(value: unknown): string | undefined {
@@ -27,7 +28,7 @@ export const Route = createFileRoute("/search")({
 });
 
 function Page() {
-    const search = Route.useSearch();
+    const search = usePageSearch(Route.useSearch(), parse);
     const navigate = Route.useNavigate();
 
     return (
