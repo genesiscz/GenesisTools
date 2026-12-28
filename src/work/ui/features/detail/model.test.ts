@@ -10,6 +10,7 @@ import {
 import { workerWords } from "@app/work/ui/components/worker-words";
 import { WORKER_FACES_PATH, workerFaceText } from "@app/work/ui/lib/__fixtures__/make-worker-faces";
 import { activityMoment } from "@app/work/ui/lib/dates";
+import { workKeys } from "@app/work/ui/lib/hooks";
 import { parseSettings } from "@app/work/ui/lib/settings";
 import { gripReach } from "@genesiscz/utils/ui/components/reading-column";
 import { dropWords } from "@genesiscz/utils/ui/vitrinka/core/drag";
@@ -51,6 +52,7 @@ import {
     feedRowPerAction,
     fieldRows,
     groupRefs,
+    loadedBlockedBy,
     middleSplit,
     newestBlockedBy,
     oneRowPerAction,
@@ -869,6 +871,25 @@ describe("the blocker count of a held outline", () => {
     test("the newest read says it, and a stale one says nothing", () => {
         expect(newestBlockedBy([held(3, 10), held(1, 20)], "DEMO-1")).toBe(1);
         expect(newestBlockedBy([held(3, 30, true)], "DEMO-1")).toBeUndefined();
+    });
+
+    test("the control's own read never answers for another view, or it would turn itself off and on without end", () => {
+        const client = new QueryClient();
+        const own = workKeys.method("outline", { project: "atlas", root: "DEMO-1", depth: 1, closed: true });
+        const show = (queryKey: typeof own, blockedBy: number) => {
+            client.setQueryData(queryKey, { nodes: [{ ref: "DEMO-1", blockedBy }] });
+            return new QueryObserver(client, { queryKey, staleTime: Number.POSITIVE_INFINITY }).subscribe(() => {});
+        };
+
+        const closeOwn = show(own, 2);
+        expect(loadedBlockedBy(client, "DEMO-1", own)).toBeUndefined();
+
+        const closeGrid = show(workKeys.method("outline", { project: "atlas" }), 1);
+        expect(loadedBlockedBy(client, "DEMO-1", own)).toBe(1);
+
+        closeGrid();
+        closeOwn();
+        client.clear();
     });
 });
 
