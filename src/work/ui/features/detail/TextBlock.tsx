@@ -52,6 +52,7 @@ export function TextBlock({
     field,
     value,
     empty,
+    onOpenItem,
     onSave,
 }: {
     itemRef: string;
@@ -64,6 +65,7 @@ export function TextBlock({
     field: "body" | "acceptance";
     value: string | undefined;
     empty: string;
+    onOpenItem: (ref: string) => void;
     /** Saves the text; `ifRev` is the revision the edit started from. */
     onSave: (next: string | null, ifRev: number) => Promise<unknown>;
 }) {
@@ -249,6 +251,7 @@ export function TextBlock({
                             <ChecklistText
                                 md={text}
                                 className={cn(MARKDOWN_CLASS, "max-w-[78ch]")}
+                                onOpenItem={onOpenItem}
                                 onSave={(next) => onSave(next, rev)}
                             />
                             {folded && (

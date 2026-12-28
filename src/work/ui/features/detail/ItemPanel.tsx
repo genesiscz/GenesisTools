@@ -768,6 +768,7 @@ function ItemDetail({
             field="body"
             value={item.body}
             empty="No text yet."
+            onOpenItem={onOpenItem}
             onSave={(body, ifRev) => save({ body }, ifRev)}
         />
     );
@@ -782,6 +783,7 @@ function ItemDetail({
             field="acceptance"
             value={item.acceptance}
             empty="No acceptance yet."
+            onOpenItem={onOpenItem}
             onSave={(acceptance, ifRev) => save({ acceptance }, ifRev)}
         />
     );

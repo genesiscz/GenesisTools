@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathTarget } from "@genesiscz/utils/app-links/path-links";
@@ -1120,6 +1120,27 @@ describe("triggers (P3)", () => {
             folder: "finder",
             file: "finder",
         });
+    });
+
+    test("openers names the main checkout a project's changes came from, never a worktree or a folder that is gone", async () => {
+        const from = async (project: string, repoRoot: string) => {
+            const s = session(fakePort(new Map()));
+            const who = actor("s-a", { project, repoRoot });
+            ok(
+                await callWork("add", { title: "One", type: "task" }, { ...s, ctx: { ...s.ctx, actor: who, project } }),
+                String
+            );
+        };
+        const checkout = join(folder, "Atlas");
+        const worktree = join(folder, "atlas-fix");
+        mkdirSync(checkout);
+        mkdirSync(worktree);
+        await from("Atlas", checkout);
+        await from("Atlas", worktree);
+        await from("Gone", join(folder, "Gone"));
+
+        const reply = await callWork("openers", {}, session(fakePort(new Map())));
+        expect(ok(reply, (value) => workMethods.openers.result.parse(value)).roots).toEqual({ Atlas: checkout });
     });
 
     const report = (reply: Reply<unknown>) => ok(reply, (value) => workMethods.triggersRun.result.parse(value));
