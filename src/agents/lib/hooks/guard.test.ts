@@ -545,7 +545,12 @@ describe("a revert of files, with a look at the files", () => {
 
         // A folder the commit changes nothing in stays free.
         expect(guard("git checkout with-assets -- src").violations).toEqual([]);
-        expect(guard("git checkout $REF -- src").outcome).toBe("block");
+        // An unknown commit can take only an ignored file, so it blocks where one is and nowhere else.
+        writeFileSync(join(repo, ".git/info/exclude"), ".DS_Store\n");
+        writeFileSync(join(repo, "src/.DS_Store"), "finder\n");
+        expect(guard("git checkout $REF -- src").violations).toEqual([]);
+        expect(guard("git checkout $REF -- assets").outcome).toBe("block");
+        expect(guard("git checkout $REF -- $WHAT").message).toContain("assets/ is ignored");
     });
 
     it("counts the staged version toward the size limit", () => {

@@ -507,7 +507,7 @@ nothing. Changed, conflicted or, for a revert from a commit, untracked files: it
 window or cap hides. When only the shell knows the path (`$f` in a loop), it copies every changed file of that
 worktree. For a folder or an unknown path it also copies an ignored file that the source commit holds. The block stays
 when the folder is not certain, `git status` fails, the copy fails, there are more than 200 files or 100 MB, or only the
-shell knows the source commit of a folder or an unknown path. A copy stays 14 days; the next save moves the older ones to
+shell knows the source commit and an ignored file is in reach. A copy stays 14 days; the next save moves the older ones to
 the `tools rm` trash. The check reads the files as they are
 before the command: what the same command writes and then reverts is not saved. `hooks rules test` looks and copies
 nothing.

@@ -14,7 +14,6 @@ export const MAX_COPY_FILES = 200;
 export const MAX_COPY_BYTES = 100_000_000;
 /** How long a copy stays; the next save removes the older ones. */
 export const COPY_DAYS = 14;
-const NO_COST = { cpuMs: 0, wallMs: 0, spawns: 0 };
 
 interface FileOf {
     /** The top folder of the worktree. */
@@ -78,7 +77,34 @@ function unlistedInRef({ folder, paths, fromRef, ref }: WorktreeOverwrite): GitR
     }
 
     if (!ref) {
-        return { ok: false, reason: "exit", detail: "only the shell knows the commit", cost: NO_COST };
+        // Which files that commit holds is unknown. Without an ignored file in reach, there is nothing it could take.
+        const ignored = runGitSync(
+            folder,
+            [
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+                "-z",
+                "--",
+                ...(paths ?? [":/"]),
+            ],
+            undefined,
+            [0]
+        );
+
+        if (!ignored.ok) {
+            return ignored;
+        }
+
+        const first = ignored.value.split("\0").find((path) => path !== "" && basename(path) !== ".DS_Store");
+        if (!first) {
+            return { ...ignored, value: [] };
+        }
+
+        const detail = `only the shell knows the commit, and ${first} is ignored`;
+        return { ok: false, reason: "exit", detail, cost: ignored.cost };
     }
 
     const run = runGitSync(
