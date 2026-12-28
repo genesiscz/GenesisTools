@@ -42,7 +42,7 @@ This exists because inside a **git worktree** any `bunx` call creates a partial 
   (`preload-test-sandbox.ts` now points `OBSIDIAN_CONFIG_DIR` at an empty folder, and the override is exclusive; PR
   #500, 2026-10-13 17:30). A new tool that reads another app's config (an editor, a browser profile, a notes app)
   gets the same treatment, and after a run of a suite with a user-data sink, check the target folder.
-- **zsh does not split an unquoted variable:** `bun run test $PATHS` with several paths in one variable runs nothing
+- **zsh does not split an unquoted variable** (unless the shell sets `shwordsplit`)**:** `bun run test $PATHS` with several paths in one variable runs nothing
   ("filters did not match"). Pass the paths as separate words and read the pass count.
 - **A test of a child process that hangs until its limit, in a big parallel run only, can be bun itself.** On 2026-12-23
   (bun 1.4.2) `Bun.spawnSync(["git", …])` did not return although git had ended: the test worker ran at 97 % CPU and

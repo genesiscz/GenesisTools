@@ -100,7 +100,7 @@ BAABBA blocks of 4, load 37, 630 rows in both arms, <sha before> → <sha after>
 
 ## 8. Shell traps that make a run measure nothing (2026-10-13 17:22)
 
-- **zsh does not split an unquoted variable.** `T="a.test.ts b.test.ts"; bun run test $T` hands the wrapper one
+- **zsh does not split an unquoted variable** (unless the shell sets `shwordsplit`). `T="a.test.ts b.test.ts"; bun run test $T` hands the wrapper one
   filter, bun answers "The following filters did not match any test files", and the run "fails" or, worse, passes
   with nothing run. Pass paths as separate words (an array, or the paths themselves). Read the test count, never
   only the exit code.
