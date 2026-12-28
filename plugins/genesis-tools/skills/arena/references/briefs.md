@@ -49,6 +49,22 @@ the real output.
 > end your turn with your report. Do not count the time yourself: the command gives up for you
 > after 30 minutes.
 
+## Start with the case (spawn; replaces phases 1 and 2 with `--start case`)
+
+> You are seat <n> of a design arena on <Topic>. The other <k> seats, on other models, work on the
+> same task at the same time. Later you will read and critique each other's designs, so write for a
+> peer who will look for holes.
+>
+> Read `<dir>/<Topic>.brief.1.md` and `<dir>/<Topic>.brief.2.md`, then the real files that brief 2 names,
+> as far as you need them. Check every claim about them. Do NOT open another seat's file yet.
+>
+> Write section "## 2. Design with <case> in consideration" of `<dir>/<Topic>.<n>.arena.md`, and only that
+> section. Section 1 stays skipped. Name the alternatives you considered and why you rejected them. Say
+> where you kept the shape of today only because it exists, and what you would do without it. Score your
+> design against each rubric criterion in one line each. Set `status: grounded`. Report in at most five lines.
+
+Then the two paragraphs of phase 2 about the code folder and about `arena.ts wait` follow, word for word.
+
 ## Phase 3: review round R (resume, or fresh when `advise` says so)
 
 > Round <R> of the review. Read the other seats' frozen copies from the end of the previous round:

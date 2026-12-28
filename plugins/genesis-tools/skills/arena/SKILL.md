@@ -1,6 +1,6 @@
 ---
 name: gt:arena
-description: "Consensus arena: two to five agent seats (different models when possible) design one artifact, first blind, then grounded in the real case, then they read and critique each other in rounds until a ledger of their disagreements stops moving; the orchestrator writes a master, every seat signs it off as the design to build, the master is built and an independent judge checks the build against it. Tracks every spawn, resume and idle gap so the 5-minute prompt cache is not wasted, and reports tokens and cache breaks per seat, role and phase, and cost per seat, role and for the orchestrator, from the transcripts. Use it for a design, a method, a skill, a reference or an architecture where one attempt would lock in the wrong shape and the user wants several minds to agree, and whenever the user says \"arena\", \"consensus arena\", \"let the agents argue it out\", \"cross-review each other's designs\", \"until they agree\", \"debate this design\", \"three designers\", or asks for a master design that several models confirm. Not for: picking the best of N attempts without debate (a plain arena or race), reviewing finished code (an adversarial review), or a choice one agent can make."
+description: "Consensus arena: two to five agent seats (different models when possible) design one artifact, blind first or with the real case in view (the user chooses at the start), then they read and critique each other in rounds until a ledger of their disagreements stops moving; the orchestrator writes a master, every seat signs it off as the design to build, the master is built and an independent judge checks the build against it. Tracks every spawn, resume and idle gap so the 5-minute prompt cache is not wasted, and reports tokens and cache breaks per seat, role and phase, and cost per seat, role and for the orchestrator, from the transcripts. Use it for a design, a method, a skill, a reference or an architecture where one attempt would lock in the wrong shape and the user wants several minds to agree, and whenever the user says \"arena\", \"consensus arena\", \"let the agents argue it out\", \"cross-review each other's designs\", \"until they agree\", \"debate this design\", \"three designers\", or asks for a master design that several models confirm. Not for: picking the best of N attempts without debate (a plain arena or race), reviewing finished code (an adversarial review), or a choice one agent can make."
 ---
 
 # gt:arena: designs that several agents argue into agreement
@@ -15,15 +15,15 @@ The cost is real: about 4 to 6 turns per seat. Use it when a wrong shape is expe
 
 ## Files (one folder, one topic)
 
-`bun "${CLAUDE_PLUGIN_ROOT}/skills/arena/scripts/arena.ts" init --dir <folder> --topic <Topic> --seats "opus:xhigh,fable:xhigh,fable:xhigh" --case "<real case name>" --session <your session id>`
+`bun "${CLAUDE_PLUGIN_ROOT}/skills/arena/scripts/arena.ts" init --dir <folder> --topic <Topic> --seats "opus:xhigh,fable:xhigh,fable:xhigh" --start <blind|case> --case "<real case name>" --session <your session id>`
 creates what does not exist yet. `--session` is the orchestrator's own session id, so `usage` also
 counts the orchestrator; for an arena that already runs, add it with `track --event session --note <id>`.
 
 | File | Who writes it | What it holds |
 |---|---|---|
-| `<Topic>.brief.1.md` | orchestrator | The task and the rubric, with NO project context. The contract. |
-| `<Topic>.brief.2.md` | orchestrator | The real case: data, diffs, past failures. Read only after the blind draft. |
-| `<Topic>.<n>.arena.md` | seat n | Frontmatter (seat, model, effort, round, status). Sections: 1 Original design (blind, frozen), 2 Design with the case in consideration (frozen), 3 Current design (rewritten each round), 4 Round log (appended), 5 Sign-off. |
+| `<Topic>.brief.1.md` | orchestrator | The task and the rubric. The contract. With a blind start it has NO project context. |
+| `<Topic>.brief.2.md` | orchestrator | The real case: data, diffs, past failures. With a blind start it is read only after the blind draft. |
+| `<Topic>.<n>.arena.md` | seat n | Frontmatter (seat, model, effort, round, status). Sections: 1 Original design (blind, frozen; skipped with `--start case`), 2 Design with the case in consideration (frozen), 3 Current design (rewritten each round), 4 Round log (appended), 5 Sign-off. |
 | `rounds/<Topic>.<n>.r<R>.md` | `arena.ts snapshot` | A frozen copy of seat n's file after round R closed. Peers read these, never the live file. |
 | `rounds/<Topic>.<n>.r<R>.final.ts` | `arena.ts snapshot` | A frozen copy of seat n's `code/seat-<n>/final.ts`, taken with its file (none while the seat has no `final.ts`). Peers read its blocks with `blocks --round <R>`, never the live file. |
 | `<Topic>.ledger.md` | orchestrator | One row per question the seats answer differently: each seat's position, status `open`/`settled`/`decided`/`dropped`, the round that settled it. |
@@ -139,21 +139,41 @@ Keep a todo list with one entry per phase. Brief templates for every phase are i
 
 ### 0. Frame (orchestrator)
 
-1. Write brief 1: the task as the user meant it, polished, with no project names, plus a rubric of
-   3 to 6 gradeable criteria. The seats argue against the rubric, so they see it.
+0. **Ask the user which start this arena gets, with the explanation below, before `init`.** Skip the
+   question only when the user already chose. Recommend one by what the design is for:
+   - **Start with the case** (`--start case`): the seats see the real program, its files and its past
+     failures at once. Recommend it when the design lives in ONE program (a feature, an architecture, a
+     data model): most of its limits come from there, and a blind draft invents parts that exist already.
+     It saves one turn for each seat. Its risk: the seats copy the shape of today.
+   - **Blind first** (`--start blind`): the seats design from the bare task, then see the case. Section 1
+     against section 2 shows how far the case bent the design. Recommend it when the result must serve
+     many projects: a skill, a method, a reference, a public interface.
+   - Say the price: in the two arenas with numbers for each phase (RebaseSemantics 2026-12-01,
+     TenantModel 2026-12-19) the blind phase took 11 to 16 minutes and 26 % and 27 % of all output
+     tokens of the seats.
+   - Say what does not change: the seats stay independent, because no seat reads a peer before the first
+     snapshot.
+   When the user is away, go on with the recommended start and say so. (Martin, 2026-12-28: "the question
+   is if it is really that valuable ... maybe it should be optional ... ask the user on the start with
+   explanation".)
+1. Write brief 1: the task as the user meant it, polished, plus a rubric of 3 to 6 gradeable criteria.
+   With a blind start it names no project. The seats argue against the rubric, so they see it.
 2. Write brief 2: the real case. Give data, not conclusions: the facts, the sizes, the past
-   failures, links to the files. Say explicitly that the design must stay general and that the
-   case is one example.
+   failures, links to the files. With a blind start, say explicitly that the design must stay general and
+   that the case is one example. With the case in view, say that the design may be specific to it.
 3. Pick the seats: two to five, from at least two model families when you can. Same effort for all.
 4. Set the stop rules (phase 3) and what happens to a row that is still open at the end.
 5. Run `init`. `status` reports a brief that still holds only the template as `template only`.
 
-### 1. Blind draft
+### 1. Blind draft (only with `--start blind`)
 
 Spawn every seat in one message, in the background. Each seat reads brief 1 only, writes section 1
 of its own file and stops. Log `spawn` per seat.
 
 ### 2. Grounding
+
+With `--start case` this is the first phase: spawn every seat in one message with the brief "Start with
+the case", log `spawn` with `--phase ground`, and go on at "When every seat is grounded".
 
 On each completion: log `done`, then resume that seat at once with the grounding brief. It reads
 brief 2 and writes section 2: the design again, with what the case changed and why. It does not
@@ -238,8 +258,9 @@ sections, rounds, snapshots and sign-offs exist.
 
 ## Rules that keep the arena honest
 
-- **Blind first.** A seat that sees the case before it has a design adopts the case's shape. Section
-  1 is written without brief 2, and it is never edited later.
+- **Independent first.** No seat reads a peer before the first snapshot, whatever the start.
+- **A blind start stays blind.** A seat that sees the case before it has a design adopts the case's
+  shape. Section 1 is then written without brief 2, and it is never edited later.
 - **Evidence over votes.** A disagreement names a scenario, a measurement or a file. "I prefer" is
   not a position.
 - **One owner per file.** A seat writes only its own file, its sign-off included. The orchestrator

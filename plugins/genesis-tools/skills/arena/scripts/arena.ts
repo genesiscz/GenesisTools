@@ -3,7 +3,7 @@
  * Bookkeeping for a consensus arena: seat files, an event log, frozen round snapshots, cache-aware resume
  * advice, and token usage per seat, role and phase, read from the agents' own transcripts.
  *
- *   arena.ts init     --dir <d> --topic <T> --seats "opus:xhigh,fable:xhigh" [--case <name>] [--session <id>]
+ *   arena.ts init     --dir <d> --topic <T> --seats "opus:xhigh,fable:xhigh" [--start blind|case] [--case <name>] [--session <id>]
  *   arena.ts track    --dir <d> --topic <T> --event spawn|resume|fresh|done|note --seat <n|role>
  *                     --phase <p> [--agent <id>] [--model <m>] [--note <text>]
  *   arena.ts track    --dir <d> --topic <T> --event session --note <main session id>
@@ -121,9 +121,16 @@ const ARENA = "arena";
 const START_EVENTS: EventKind[] = ["spawn", "resume", "fresh"];
 const BRIEF1_BODY = "## Task\n\n## Rubric\n\n1. \n\n## Output\n\nWrite section 1 of your seat file only.\n";
 const BRIEF2_BODY = "Read this only after section 1 of your seat file is written.\n";
+const BRIEF1_CASE_BODY =
+    "## Task\n\n## Rubric\n\n1. \n\n## Output\n\nRead brief 2 too, then write section 2 of your seat file only.\n";
+const BRIEF2_CASE_BODY = "Read this together with brief 1, before you design anything.\n";
+
+/** "blind": a draft from the bare task comes first. "case": the seats see the real case from the start. */
+const ARENA_STARTS = ["blind", "case"] as const;
+type ArenaStart = (typeof ARENA_STARTS)[number];
 
 const USAGE = `usage:
-  arena.ts init     --dir <d> --topic <T> --seats "opus:xhigh,fable:xhigh" [--case <name>] [--session <main session id>]
+  arena.ts init     --dir <d> --topic <T> --seats "opus:xhigh,fable:xhigh" [--start blind|case] [--case <name>] [--session <main session id>]
   arena.ts track    --dir <d> --topic <T> --event spawn|resume|fresh|done|note --seat <n|role> --phase <p> [--agent <id>] [--model <m>] [--note <text>]
   arena.ts track    --dir <d> --topic <T> --event session --note <main session id>
   arena.ts track    --dir <d> --topic <T> --event end
@@ -270,12 +277,29 @@ export function isTemplate(text: string, body: string): boolean {
     return text.replace(/^#[^\n]*\n/, "").trim() === body.trim();
 }
 
-export function seatFile(topic: string, n: number, model: string, effort: string, caseName: string): string {
+export function seatFile(
+    topic: string,
+    n: number,
+    model: string,
+    effort: string,
+    caseName: string,
+    start: ArenaStart = "blind"
+): string {
+    const original =
+        start === "case"
+            ? "Skipped: this arena started with the case in view, so there is no blind draft."
+            : `<!-- Written from ${topic}.brief.1.md only, before reading brief 2 or any peer. Frozen after phase 1. -->`;
+    const grounded =
+        start === "case"
+            ? "<!-- The first draft, written from both briefs, before reading any peer. Frozen after phase 2. -->"
+            : `<!-- Written after reading ${topic}.brief.2.md. Name what the real case changed in section 1 and why. Frozen after phase 2. -->`;
+
     return `---
 seat: ${n}
 model: ${model}
 effort: ${effort}
 topic: ${topic}
+start: ${start}
 round: 0
 status: waiting
 ---
@@ -284,11 +308,11 @@ status: waiting
 
 ## 1. Original design
 
-<!-- Written from ${topic}.brief.1.md only, before reading brief 2 or any peer. Frozen after phase 1. -->
+${original}
 
 ## 2. Design with ${caseName} in consideration
 
-<!-- Written after reading ${topic}.brief.2.md. Name what the real case changed in section 1 and why. Frozen after phase 2. -->
+${grounded}
 
 ## 3. Current design
 
@@ -308,6 +332,13 @@ function cmdInit(flags: Map<string, string>): void {
     const dir = need(flags, "dir");
     const topic = need(flags, "topic");
     const caseName = flags.get("case") ?? "the real case";
+    const startFlag = flags.get("start") ?? "blind";
+    const start = ARENA_STARTS.find((known) => known === startFlag);
+
+    if (!start) {
+        fail(`--start must be ${ARENA_STARTS.join(" or ")}, got ${startFlag}`);
+    }
+
     const sessionFlag = flags.get("session");
     const session = sessionFlag === undefined ? undefined : literalId(sessionFlag, "--session");
     const seats = need(flags, "seats")
@@ -343,8 +374,17 @@ function cmdInit(flags: Map<string, string>): void {
         }
     };
 
-    writeIfMissing(p.brief1, `# ${topic}: brief 1 (the task, no project context)\n\n${BRIEF1_BODY}`);
-    writeIfMissing(p.brief2, `# ${topic}: brief 2 (grounding in ${caseName})\n\n${BRIEF2_BODY}`);
+    const withCase = start === "case";
+    writeIfMissing(
+        p.brief1,
+        withCase
+            ? `# ${topic}: brief 1 (the task)\n\n${BRIEF1_CASE_BODY}`
+            : `# ${topic}: brief 1 (the task, no project context)\n\n${BRIEF1_BODY}`
+    );
+    writeIfMissing(
+        p.brief2,
+        `# ${topic}: brief 2 (grounding in ${caseName})\n\n${withCase ? BRIEF2_CASE_BODY : BRIEF2_BODY}`
+    );
 
     const seatHeader = seats.map((_, i) => `Seat ${i + 1}`).join(" | ");
     const seatRule = seats.map(() => "---").join("|");
@@ -354,7 +394,7 @@ function cmdInit(flags: Map<string, string>): void {
     );
 
     for (const [i, seat] of seats.entries()) {
-        writeIfMissing(p.seat(i + 1), seatFile(topic, i + 1, seat.model, seat.effort, caseName));
+        writeIfMissing(p.seat(i + 1), seatFile(topic, i + 1, seat.model, seat.effort, caseName, start));
         mkdirSync(join(p.code(i + 1), "probes"), { recursive: true });
     }
 
@@ -1348,16 +1388,17 @@ function cmdStatus(flags: Map<string, string>): void {
     const events = readTrack(p.track);
     const seats = events.filter((e) => e.event === "seat");
     const lines: string[] = [`arena ${topic} in ${dir}`];
-    const has = (file: string, body?: string) => {
+    const has = (file: string, ...templates: string[]) => {
         if (!existsSync(file)) {
             return "NO";
         }
 
-        return body && isTemplate(readFileSync(file, "utf8"), body) ? "template only" : "yes";
+        const text = readFileSync(file, "utf8");
+        return templates.some((body) => isTemplate(text, body)) ? "template only" : "yes";
     };
 
     lines.push(
-        `brief 1: ${has(p.brief1, BRIEF1_BODY)} · brief 2: ${has(p.brief2, BRIEF2_BODY)} · master: ${has(p.master)}`
+        `brief 1: ${has(p.brief1, BRIEF1_BODY, BRIEF1_CASE_BODY)} · brief 2: ${has(p.brief2, BRIEF2_BODY, BRIEF2_CASE_BODY)} · master: ${has(p.master)}`
     );
 
     const session = events.filter((e) => e.event === "session").at(-1);
@@ -1375,9 +1416,10 @@ function cmdStatus(flags: Map<string, string>): void {
         const file = p.seat(n);
         const text = existsSync(file) ? readFileSync(file, "utf8") : "";
         const rounds = (text.match(/^### Round \d+/gm) ?? []).length;
+        const original = /^start: case$/m.test(text) ? "skipped" : filled(text, "## 1. Original design");
         const last = events.filter((e) => e.seat === s.seat && e.event !== "seat").at(-1);
         lines.push(
-            `seat ${n} (${s.model}, ${s.effort}): original ${filled(text, "## 1. Original design")} · grounded ${filled(text, "## 2. Design with")} · current ${filled(text, "## 3. Current design")} · rounds ${rounds} · last ${last ? `${last.event} ${last.phase ?? ""} ${last.ts}` : "none"}`
+            `seat ${n} (${s.model}, ${s.effort}): original ${original} · grounded ${filled(text, "## 2. Design with")} · current ${filled(text, "## 3. Current design")} · rounds ${rounds} · last ${last ? `${last.event} ${last.phase ?? ""} ${last.ts}` : "none"}`
         );
         verdicts.push(`seat ${n}: ${signOff(text, masterText, n) ?? "missing"}`);
     }
