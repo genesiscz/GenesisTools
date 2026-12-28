@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, type Stats, statSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readlinkSync, type Stats, statSync, symlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { cloneOrCopy } from "@genesiscz/utils/fs/clone";
 import { type GitRead, hookStatusArgs, runGitSync } from "@genesiscz/utils/git/hook-status";
@@ -14,6 +14,7 @@ export const MAX_COPY_FILES = 200;
 export const MAX_COPY_BYTES = 100_000_000;
 /** How long a copy stays; the next save removes the older ones. */
 export const COPY_DAYS = 14;
+const NO_COST = { cpuMs: 0, wallMs: 0, spawns: 0 };
 
 interface FileOf {
     /** The top folder of the worktree. */
@@ -67,6 +68,58 @@ function changesAt({ folder, paths, fromRef }: WorktreeOverwrite): GitRead<strin
     );
 }
 
+/**
+ * The files the source commit holds and the index does not, so an ignored one on disk is in no status. Asked only when
+ * the status left ignored files out (a folder, or any path), and answered from the commit, so no folder is walked.
+ */
+function unlistedInRef({ folder, paths, fromRef, ref }: WorktreeOverwrite): GitRead<string[]> | null {
+    if (!fromRef || (paths !== null && !paths.some((path) => isFolder(resolve(folder, path))))) {
+        return null;
+    }
+
+    if (!ref) {
+        return { ok: false, reason: "exit", detail: "only the shell knows the commit", cost: NO_COST };
+    }
+
+    const run = runGitSync(
+        folder,
+        [
+            "diff",
+            "--cached",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--no-relative",
+            "--no-ext-diff",
+            "--no-textconv",
+        ].concat(["--diff-filter=D", ref, "--", ...(paths ?? [])]),
+        undefined,
+        [0]
+    );
+
+    return run.ok ? { ...run, value: run.value.split("\0").filter(Boolean) } : run;
+}
+
+/** What a checkout of `path` replaces: the file there, or the file that stands where one of its folders goes. */
+function fileInTheWay(root: string, path: string): { path: string; stat: Stats } | null {
+    const parts = path.split("/");
+
+    for (let n = 1; n <= parts.length; n++) {
+        const at = parts.slice(0, n).join("/");
+        const stat = statOf(join(root, at));
+
+        if (!stat) {
+            return null;
+        }
+
+        if (!stat.isDirectory() || n === parts.length) {
+            return { path: at, stat };
+        }
+    }
+
+    return null;
+}
+
 /** Which versions of one entry the revert destroys. A version that stays in the index or a commit is not lost. */
 function lostVersions(entry: StatusEntry, resetsIndex: boolean): { work: boolean; staged: boolean } {
     if (entry.kind !== "changed" && entry.kind !== "renamed") {
@@ -98,7 +151,16 @@ export function checkOverwrites(overwrites: readonly WorktreeOverwrite[]): Overw
 
             const { entries } = parseStatusPorcelainV2Z(status.value);
 
-            if (entries.length === 0) {
+            const unlisted = unlistedInRef(overwrite);
+
+            if (unlisted && !unlisted.ok) {
+                const reason = `the ignored files there could not be checked (${unlisted.detail.trim()})`;
+                return { kind: "unsure", reason };
+            }
+
+            const hidden = unlisted?.value ?? [];
+
+            if (entries.length === 0 && hidden.length === 0) {
                 continue;
             }
 
@@ -123,6 +185,40 @@ export function checkOverwrites(overwrites: readonly WorktreeOverwrite[]): Overw
                 if (lost.staged) {
                     staged.set(absolute, { root, path: entry.path });
                 }
+            }
+
+            for (const path of hidden) {
+                const found = fileInTheWay(root, path);
+
+                if (!found) {
+                    continue;
+                }
+
+                const absolute = join(root, found.path);
+
+                if (found.stat.isDirectory()) {
+                    // A submodule is left alone; any other folder here goes, with whatever it holds.
+                    if (!statOf(join(absolute, ".git"))) {
+                        return { kind: "unsure", reason: `a folder stands where the commit holds the file ${path}` };
+                    }
+                } else if (!work.has(absolute)) {
+                    work.set(absolute, { root, path: found.path });
+                    bytes += found.stat.size;
+                }
+            }
+        }
+
+        // The staged versions are copied out of the index, so their size is the blob's. Past the file limit the answer
+        // is known, and asking would start a git for each file.
+        if (work.size + staged.size <= MAX_COPY_FILES) {
+            for (const { root, path } of staged.values()) {
+                const size = runGitSync(root, ["cat-file", "-s", `:${path}`], undefined, [0]);
+
+                if (!size.ok) {
+                    return { kind: "unsure", reason: `git could not size the staged ${path} (${size.detail.trim()})` };
+                }
+
+                bytes += Number(size.value.trim());
             }
         }
     } catch (err) {
@@ -236,6 +332,8 @@ function removeOldCopies(): void {
         return;
     }
 
+    const expired: string[] = [];
+
     for (const name of names) {
         // Only folders this module made: the date in the name is the time of the save.
         const saved = /^(\d{4}-\d{2}-\d{2})T\d{6}-[0-9a-f]{6}$/.exec(name);
@@ -244,10 +342,31 @@ function removeOldCopies(): void {
             continue;
         }
 
-        try {
-            rmSync(join(root, name), { recursive: true, force: true });
-        } catch (err) {
-            hookDiag("Could not remove an old revert copy", { err, name });
-        }
+        expired.push(join(root, name));
+    }
+
+    if (expired.length === 0) {
+        return;
+    }
+
+    try {
+        // Loaded only here: the guard runs before every shell command, and these modules would slow each one down.
+        const { moveToTrash } = require("@genesiscz/utils/rm/trash") as typeof import("@genesiscz/utils/rm/trash");
+        const { resolveTarget } = require("@genesiscz/utils/rm/rules") as typeof import("@genesiscz/utils/rm/rules");
+        const { loadRmConfig } = require("@genesiscz/utils/rm/config") as typeof import("@genesiscz/utils/rm/config");
+        const config = loadRmConfig();
+
+        // The next `tools rm` run drains the batch; a hook starts no background process.
+        moveToTrash(
+            expired.map((path) => ({ target: resolveTarget(path, root), rule: "agents-revert-copies" })),
+            {
+                config,
+                // Not `rmCallerFromRuntime`: its module brings the CLI runner and the profiler into every hook.
+                caller: { agent: "agents-hooks", sessionId: null, isInAgent: true },
+                graceMinutes: config.grace.otherMinutes,
+            }
+        );
+    } catch (err) {
+        hookDiag("Could not remove old revert copies", { err, expired });
     }
 }

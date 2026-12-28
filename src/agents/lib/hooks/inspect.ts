@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ShellViolation } from "@genesiscz/utils/shell/rules/types";
+import { scanShell } from "@genesiscz/utils/shell/scan";
 import type { HarnessName } from "./config";
 import { hookDiag } from "./log";
 import { HARNESS_HOOK_FACTS } from "./payload";
@@ -14,32 +15,65 @@ export interface Inspected {
     plan?: CopyPlan;
 }
 
-/** Whether `~/.zshenv` turns on word splitting for the shells of a harness that sets one of `markers`. */
-export function zshenvSplitsWords(text: string, markers: readonly string[]): boolean {
-    // The conditions of the `if` blocks around the current line; an `else` branch says nothing certain.
-    const open: string[] = [];
+/** An option change that can leave `SH_WORD_SPLIT` off again. `emulate -L zsh` is local to its function. */
+const STOPS_SPLITTING =
+    /\bunsetopt\b[^;&|]*\bsh_?word_?split\b|\bsetopt\b[^;&|]*\bno_?sh_?word_?split\b|\bset\s+\+o\s+sh_?word_?split\b|\bemulate\s+(?!-\S*L)(?:-\S+\s+)*zsh\b/i;
 
-    for (const line of text.split("\n").map((raw) => raw.trim())) {
-        if (/^if\b/.test(line)) {
-            if (!/\bfi\b/.test(line)) {
-                open.push(line);
-            }
+/** True or false when the harness's variables alone decide the test, null when anything else takes part. */
+function conditionTruth(line: string, markers: readonly string[]): boolean | null {
+    const test = line
+        .replace(/^if\s+/, "")
+        .replace(/;\s*then\b.*$/, "")
+        .replace(/\[\[|\]\]|(?<=^|\s)(?:\[|\]|test)(?=\s|;|$)/g, " ");
+
+    // With both operators the grouping decides, and this does not read it.
+    if (/[()]/.test(test) || (/\|\|/.test(test) && /&&/.test(test))) {
+        return null;
+    }
+
+    const atom = (text: string): boolean | null => {
+        const found = /^-([nz])\s+"?\$\{?([A-Za-z_]\w*)(?::-)?\}?"?$/.exec(text.trim());
+        return found && markers.includes(found[2]) ? found[1] === "n" : null;
+    };
+
+    if (test.includes("||")) {
+        const values = test.split("||").map(atom);
+        return values.includes(true) ? true : values.includes(null) ? null : false;
+    }
+
+    const values = test.split("&&").map(atom);
+    return values.includes(false) ? false : values.includes(null) ? null : true;
+}
+
+/** Whether `~/.zshenv` leaves word splitting on for the shells of a harness that sets one of `markers`. */
+export function zshenvSplitsWords(text: string, markers: readonly string[]): boolean {
+    // The truth of the `if` blocks around the current line; an `elif` or `else` branch says nothing certain.
+    const open: Array<boolean | null> = [];
+    let splits = false;
+
+    for (const line of text.split("\n").map((raw) => raw.replace(/(^|\s)#.*$/, "$1").trim())) {
+        if (/^if\b/.test(line) && !/\bfi\b/.test(line)) {
+            open.push(conditionTruth(line, markers));
         } else if (/^(?:elif|else)\b/.test(line)) {
-            open[open.length - 1] = line;
+            open[open.length - 1] = null;
         } else if (/^fi\b/.test(line)) {
             open.pop();
-        } else if (/^setopt\s[^#;]*\bsh_?word_?split\b/i.test(line)) {
-            // A negated test (`-z`, `!`) names the marker for the shells it is not set in.
-            const applies = (condition: string) =>
-                !/-z\b|!/.test(condition) && markers.some((marker) => new RegExp(`\\b${marker}\\b`).test(condition));
+        }
 
-            if (open.every(applies)) {
-                return true;
-            }
+        // A later change wins. Turning it on needs a sure block, turning it off only a block that may run.
+        if (STOPS_SPLITTING.test(line)) {
+            splits &&= open.includes(false);
+        } else if (/^setopt\s[^;]*\bsh_?word_?split\b/i.test(line)) {
+            splits ||= open.every((truth) => truth === true);
         }
     }
 
-    return false;
+    return splits;
+}
+
+/** Whether the command itself turns word splitting off, in the shell or in a body it runs. */
+function stopsSplitting(command: string): boolean {
+    return scanShell(command).units.some((unit) => unit.some((statement) => STOPS_SPLITTING.test(statement.text)));
 }
 
 /** Whether an unquoted `$list` splits in the zsh this harness runs commands in, as the user's `~/.zshenv` sets it. */
@@ -88,12 +122,12 @@ function inspectOverwrites(violation: ShellViolation): Inspected | null {
  * What a rule could not know from the command alone. Null when the look shows no problem. It reads only, so the hook
  * and `rules test` share it.
  */
-export function inspectViolation(violation: ShellViolation, harness: HarnessName): Inspected | null {
+export function inspectViolation(violation: ShellViolation, harness: HarnessName, command: string): Inspected | null {
     if (violation.overwrites) {
         return inspectOverwrites(violation);
     }
 
-    if (violation.ruleId === "zsh-word-split" && shellSplitsWords(harness)) {
+    if (violation.ruleId === "zsh-word-split" && shellSplitsWords(harness) && !stopsSplitting(command)) {
         return null;
     }
 

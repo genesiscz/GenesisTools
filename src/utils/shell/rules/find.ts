@@ -142,16 +142,19 @@ function readsOneLevel(scan: ShellScan, word: "find" | "fd", start: number): boo
     return limits.length > 0 && limits.every((limit) => /^0*[01]$/.test(limit));
 }
 
-// Shell words as typed, quotes kept.
-const RAW_WORD = /(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/g;
+// Shell words as typed, quotes kept. An unquoted operator ends a word.
+const RAW_WORD = /(?:[^\s'"\\;&|<>()`]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/g;
 
-// The path a token spells. The scan blanks quoted text, so of `'/a/b'/` only the last `/` is a token: when a
-// quoted part stands in front of the token in the same word, the path is the whole word, not the rest of it.
+// The path a token spells. The scan blanks quoted text, so of `'/a'/'b'` only the `/` between is a token: in a word
+// with quotes, the path is the whole word, the parts before and after the token too.
 function typedPath(scan: ShellScan, commandAt: number, token: Span): string {
-    for (const word of scan.command.slice(commandAt, token.start + token.text.length).matchAll(RAW_WORD)) {
+    // A `-c` body ends at its closing quote, which would otherwise open a quoted part of this word.
+    const ends = scan.executableRanges.filter((r) => r.start <= token.start && token.start < r.end).map((r) => r.end);
+
+    for (const word of scan.command.slice(commandAt, Math.min(scan.command.length, ...ends)).matchAll(RAW_WORD)) {
         const start = commandAt + word.index;
 
-        if (start < token.start - 1 && token.start < start + word[0].length) {
+        if (start <= token.start && token.start < start + word[0].length && /["']/.test(word[0])) {
             return word[0].replace(/["']/g, "");
         }
     }

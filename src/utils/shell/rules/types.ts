@@ -28,6 +28,8 @@ export interface WorktreeOverwrite {
     paths: string[] | null;
     /** The new content comes from a commit, so an untracked file at the same path is overwritten too. */
     fromRef: boolean;
+    /** That commit as git takes it; "" when only the shell knows it. Absent for a revert from the index. */
+    ref?: string;
     /** The index entries are replaced as well, and staged work goes with them. */
     resetsIndex: boolean;
 }

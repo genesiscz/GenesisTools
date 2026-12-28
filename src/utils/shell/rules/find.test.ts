@@ -106,6 +106,15 @@ describe("find-from-root: does not fire", () => {
         expect(fires('fd -e jsonl . "$HOME/.claude/projects"')).toBe(false);
     });
 
+    it("reads the quoted parts after the token too", () => {
+        expect(fires("find '/Users/alice'/'Projects' -type f")).toBe(false);
+        expect(fires("rg -l token '/Users/alice'/'Projects'")).toBe(false);
+        expect(fires("bash -c \"find '/Users/alice'/'Projects'\"")).toBe(false);
+        expect(fires("find '/Users/alice'/ -type f")).toBe(true);
+        expect(fires("find '/Users/alice'/; echo 'x'")).toBe(true);
+        expect(fires("sh -c 'find /' ; echo 'x'")).toBe(true);
+    });
+
     it("a double-quoted $HOME still expands, so it is still a root; single quotes make it a literal name", () => {
         expect(fires('find "$HOME" -name x')).toBe(true);
         expect(fires("find '$HOME' -name x")).toBe(false);

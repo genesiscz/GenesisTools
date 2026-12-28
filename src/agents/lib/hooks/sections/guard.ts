@@ -61,11 +61,12 @@ function mergeHarnesses(
     return merged;
 }
 
-/** Each stored pattern's rules merged over the shipped ones for that pattern; a new pattern comes after the shipped ones. */
+/** Each stored pattern's rules merged over the shipped ones for that pattern. A stored pattern comes after the rest, so it wins. */
 function mergeModels(base: GuardConfig["models"], stored: GuardConfig["models"] | undefined): GuardConfig["models"] {
     const merged: GuardConfig["models"] = { ...base };
 
     for (const [pattern, rules] of Object.entries(stored ?? {})) {
+        delete merged[pattern];
         merged[pattern] = { ...base[pattern], ...rules };
     }
 
@@ -240,10 +241,9 @@ function set(current: GuardConfig, key: string, value: string, { ruleIds }: Hook
             throw new Error(`no such rule: ${modelRule}`);
         }
 
-        next.models = {
-            ...current.models,
-            [pattern]: { ...current.models[pattern], [modelRule]: asOutcome(key, value) },
-        };
+        // Set again, the pattern goes last: the last matching pattern wins, and this is the newest wish.
+        const { [pattern]: existing, ...others } = current.models;
+        next.models = { ...others, [pattern]: { ...existing, [modelRule]: asOutcome(key, value) } };
         return next;
     }
 

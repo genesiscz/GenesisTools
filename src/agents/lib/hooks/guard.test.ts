@@ -6,6 +6,7 @@ import {
     readdirSync,
     readFileSync,
     rmSync,
+    symlinkSync,
     utimesSync,
     writeFileSync,
 } from "node:fs";
@@ -14,6 +15,7 @@ import { basename, join } from "node:path";
 import { compactedInTail } from "@genesiscz/utils/agent-sessions/readers/session-compaction";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { defaultRmConfig, saveRmConfig } from "@genesiscz/utils/rm/config";
 import { detectShellViolations, SHELL_RULES } from "@genesiscz/utils/shell/rules";
 import { DEFAULT_HOOKS_CONFIG, type HooksConfig, lastConfigProblems, loadHooksConfig } from "./config";
 import { recentBashCommands } from "./corpus";
@@ -24,7 +26,7 @@ import { inspectViolation, shellSplitsWords, zshenvSplitsWords } from "./inspect
 import { repoRoot } from "./install";
 import { matchesGlob, resolveOutcome } from "./outcome";
 import { HARNESS_HOOK_FACTS, type HookPayload } from "./payload";
-import { MAX_COPY_FILES, revertCopiesRoot } from "./revert-copies";
+import { MAX_COPY_BYTES, MAX_COPY_FILES, revertCopiesRoot } from "./revert-copies";
 import { checkRuleExamples, replayCorpus } from "./rules-check";
 import { applyRuleSelection, applySetting, ruleEnabled, setRuleSelection } from "./set-config";
 import { MAIN_LOOP, recordGuardShown } from "./state";
@@ -492,14 +494,89 @@ describe("a revert of files, with a look at the files", () => {
     it("only looks in a diagnostic, and removes copies older than their days at the next save", () => {
         writeFileSync(join(repo, "a.ts"), "work\n");
         const [found] = detectShellViolations("git checkout -- a.ts", BUILT_IN_RULES, { cwd: repo });
-        expect(inspectViolation(found, "claude")?.plan?.work).toHaveLength(1);
+        expect(inspectViolation(found, "claude", "git checkout -- a.ts")?.plan?.work).toHaveLength(1);
         expect(copies()).toEqual([]);
+        // An expired copy goes to the `tools rm` trash, which this home keeps inside itself.
+        const trashRoot = join(home, "GenesisTools", "trash");
+        saveRmConfig({ ...defaultRmConfig(), trashRoot });
 
         const root = join(home, ".genesis-tools/agents/revert-copies");
         mkdirSync(join(root, "2026-01-01T000000-abcdef"), { recursive: true });
         mkdirSync(join(root, "keep-me"));
         const verdict = guard("git checkout -- a.ts");
         expect(copies().sort()).toEqual([basename(verdict.copiedTo ?? ""), "keep-me"].sort());
+        expect(readdirSync(trashRoot).length).toBeGreaterThan(0);
+    });
+
+    it("shows a failed copy also when the rule is only a note and the session heard enough", () => {
+        writeFileSync(join(repo, "a.ts"), "work\n");
+        mkdirSync(join(home, ".genesis-tools/agents"), { recursive: true });
+        writeFileSync(join(home, ".genesis-tools/agents/revert-copies"), "a file where the folder must go");
+        const config: HooksConfig = {
+            ...DEFAULT_HOOKS_CONFIG,
+            guard: { ...DEFAULT_HOOKS_CONFIG.guard, default: { [RULE]: "context" } },
+        };
+        const verdict = guard(
+            "git checkout -- a.ts",
+            { seenRecently: () => true, contextCounts: { [RULE]: 50 } },
+            config
+        );
+
+        expect(verdict.message).toContain("could not copy the changed files aside");
+    });
+
+    it("copies an ignored file the commit holds under a folder or behind a path only the shell knows", () => {
+        mkdirSync(join(repo, "assets"));
+        writeFileSync(join(repo, "assets/local.txt"), "tracked\n");
+        git("add", "-f", "assets/local.txt");
+        git("commit", "-qm", "assets");
+        git("tag", "with-assets");
+        git("rm", "-q", "--cached", "assets/local.txt");
+        writeFileSync(join(repo, ".gitignore"), "assets/local.txt\n");
+        git("add", ".gitignore");
+        git("commit", "-qm", "ignore");
+        writeFileSync(join(repo, "assets/local.txt"), "only here\n");
+
+        for (const command of ["git checkout with-assets -- assets", "git checkout with-assets -- $WHAT"]) {
+            const verdict = guard(command);
+            expect([command, verdict.outcome]).toEqual([command, "context"]);
+            expect(readFileSync(join(verdict.copiedTo ?? "", "shop/assets/local.txt"), "utf8")).toBe("only here\n");
+        }
+
+        // A folder the commit changes nothing in stays free.
+        expect(guard("git checkout with-assets -- src").violations).toEqual([]);
+        expect(guard("git checkout $REF -- src").outcome).toBe("block");
+    });
+
+    it("counts the staged version toward the size limit", () => {
+        writeFileSync(join(repo, "a.ts"), new Uint8Array(MAX_COPY_BYTES + 1));
+        git("add", "a.ts");
+        writeFileSync(join(repo, "a.ts"), "x");
+
+        const verdict = guard("git checkout HEAD -- a.ts");
+
+        expect(verdict.outcome).toBe("block");
+        expect(verdict.message).toContain("more than the hook copies aside");
+        // The staged version stays in the index, so the small working copy alone is copied.
+        expect(guard("git checkout -- a.ts").outcome).toBe("context");
+    });
+
+    it("looks where git -C really goes through a symlink, and at a name with an apostrophe", () => {
+        mkdirSync(join(home, "outer"));
+        symlinkSync(join(repo, "src"), join(home, "outer/jump"));
+
+        // Nothing changed yet, so the same command is free.
+        expect(guard(`git -C ${join(home, "outer")}/jump/.. checkout -- a.ts`).violations).toEqual([]);
+        writeFileSync(join(repo, "a.ts"), "work\n");
+        const through = guard(`git -C ${join(home, "outer")}/jump/.. checkout -- a.ts`);
+        expect(readFileSync(join(through.copiedTo ?? "", "shop/a.ts"), "utf8")).toBe("work\n");
+
+        writeFileSync(join(repo, "it's.ts"), "committed\n");
+        git("add", "it's.ts");
+        git("commit", "-qm", "apostrophe");
+        expect(guard('git checkout -- "it\'s.ts"').violations).toEqual([]);
+        writeFileSync(join(repo, "it's.ts"), "mine\n");
+        expect(guard('git checkout -- "it\'s.ts"').message).toContain("shop/it's.ts");
     });
 });
 
@@ -520,10 +597,46 @@ describe("zsh-word-split follows the user's ~/.zshenv", () => {
             "setopt nullglob # shwordsplit",
             "unsetopt shwordsplit",
             block('[[ -z "$CLAUDECODE" ]]'),
+            block('[[ -n "$CLAUDECODE" && -f "$HOME/.enable-agent-splitting" ]]'),
+            "setopt shwordsplit\nunsetopt shwordsplit",
+            `${agents}setopt no_sh_word_split\n`,
+            `${agents}[[ -o interactive ]] && unsetopt shwordsplit\n`,
             block("[[ -o interactive ]]"),
             'if [[ -n "$CLAUDECODE" ]]; then\n  :\nelse\n  setopt shwordsplit\nfi',
         ]) {
             expect([text, zshenvSplitsWords(text, ["CLAUDECODE"])]).toEqual([text, false]);
+        }
+    });
+
+    it("keeps the option through a change the harness never runs, and takes a later enable", () => {
+        for (const text of [
+            `${agents}if [[ -z "$CLAUDECODE" ]]; then\n  unsetopt shwordsplit\nfi\n`,
+            "unsetopt shwordsplit\nsetopt shwordsplit",
+            block('[[ -n "$CLAUDECODE" && -n "${CLAUDECODE:-}" ]]'),
+        ]) {
+            expect([text, zshenvSplitsWords(text, ["CLAUDECODE"])]).toEqual([text, true]);
+        }
+    });
+
+    it("stays on for a command that turns the option off itself", () => {
+        const folder = mkdtempSync(join(tmpdir(), "guard-zshenv-"));
+        const list = "files=$(ls); for f in $files; do wc -l $f; done";
+        const saved = env.testing.snapshot();
+
+        try {
+            writeFileSync(join(folder, ".zshenv"), agents);
+            env.testing.set("HOME", folder);
+            const inspected = (command: string) => {
+                const [found] = detectShellViolations(command, BUILT_IN_RULES);
+                return inspectViolation(found, "claude", command);
+            };
+
+            expect(inspected(list)).toBeNull();
+            expect(inspected(`echo "unsetopt shwordsplit"; ${list}`)).toBeNull();
+            expect(inspected(`unsetopt shwordsplit; ${list}`)?.violation.ruleId).toBe("zsh-word-split");
+        } finally {
+            env.testing.restore(saved);
+            rmSync(folder, { recursive: true, force: true });
         }
     });
 
@@ -538,6 +651,21 @@ describe("zsh-word-split follows the user's ~/.zshenv", () => {
         } finally {
             rmSync(folder, { recursive: true, force: true });
         }
+    });
+});
+
+describe("hooks rules test", () => {
+    it("says that the per-model outcomes are skipped without --model", () => {
+        const run = (...extra: string[]) => {
+            const script = join(repoRoot(), "src/agents/index.ts");
+            const child = Bun.spawnSync(["bun", script, "hooks", "rules", "test", "rg -rn foo", ...extra], {
+                env: process.env,
+            });
+            return child.stdout.toString() + child.stderr.toString();
+        };
+
+        expect(run()).toContain("model overrides skipped; pass --model <id>");
+        expect(run("--model", "claude-sonnet-5-6")).not.toContain("model overrides skipped");
     });
 });
 
