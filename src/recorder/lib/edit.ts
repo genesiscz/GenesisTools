@@ -7,6 +7,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { fillerListsOf, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { mapStrings } from "@genesiscz/utils/object";
 import { isArbitrationBusy, withPathArbitrationSync } from "@genesiscz/utils/process/path-arbitration";
 import { type AudioFacts, audioLanesOf, movieTracksPlayed } from "@genesiscz/utils/recording-editor/audio-lanes";
 import { bubbleFromSidecar, cameraMoviePath, readCameraSidecar } from "@genesiscz/utils/recording-editor/camera";
@@ -39,14 +40,15 @@ import {
     EXPORT_FORMATS,
     type ExportFormat,
     editMarkerSchema,
-    editProjectSchema,
     type OpFacts,
     opPlacementWarnings,
     opTimeWarnings,
     outputTimeOf,
+    parseProject,
     partOf,
     projectPathFor,
     readProject,
+    savedProjectSchema,
     transcriptCachePath,
     transcriptLines,
     wholeProject,
@@ -56,6 +58,8 @@ import { readFrameFolder } from "@genesiscz/utils/recording-editor/source";
 import { formatSubtitles, type SubtitleFormat, subtitleCues } from "@genesiscz/utils/recording-editor/subtitles";
 import {
     type CutMatch,
+    FILLER_LEVELS,
+    type FillerLevel,
     type FillerLists,
     fillerCuts,
     fillerList,
@@ -74,6 +78,7 @@ import {
     readRecordingManifestSafe,
 } from "@genesiscz/utils/screen-recorder/library";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { inThisHome } from "@genesiscz/utils/storage/root";
 import { probeVideo, type VideoProbeLimits } from "@genesiscz/utils/video/probe";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
@@ -340,10 +345,11 @@ export async function openProject(value: string, options: { prepareAudio?: boole
 /**
  * A recording folder copied whole keeps an edit.json whose source paths name the ORIGINAL folder, so a transcript or a
  * still of the copy would read (and a refreshed transcript write) beside the original. When the edit's own folder
- * holds the same movie (same name and size), its paths are read from that folder instead; the file changes on the
- * next save only.
+ * holds the same movie (same name and size), or the original is gone, its paths are read from that folder instead. The
+ * paths of a home that was copied or moved are read from this one. The file changes on the next save only.
  */
-export function inItsFolder(path: string, project: EditProject): EditProject {
+export function inItsFolder(path: string, saved: EditProject): EditProject {
+    const project = inOneHome(path, saved);
     const folder = dirname(path);
     const video = project.source.video;
 
@@ -353,7 +359,7 @@ export function inItsFolder(path: string, project: EditProject): EditProject {
 
     const here = join(folder, basename(video));
 
-    if (!existsSync(here) || !existsSync(video) || statSync(here).size !== statSync(video).size) {
+    if (!existsSync(here) || (existsSync(video) && statSync(here).size !== statSync(video).size)) {
         return project;
     }
 
@@ -367,6 +373,16 @@ export function inItsFolder(path: string, project: EditProject): EditProject {
             ...(cursor && existsSync(cursor) ? { cursor } : {}),
         },
     };
+}
+
+function inOneHome(path: string, project: EditProject): EditProject {
+    let isMoved = false;
+    const next = mapStrings(project, (text) => {
+        const here = inThisHome(text);
+        isMoved ||= here !== text;
+        return here;
+    });
+    return isMoved ? parseProject(SafeJSON.stringify(next, { strict: true }), path) : project;
 }
 
 /** What a list of ops did to a project, before anything is saved. */
@@ -683,7 +699,15 @@ export interface TranscriptLineWords {
     /** Output seconds where the line starts in the edit now; null when that moment is cut. */
     plays: number | null;
     /** `fold` is the form `cutWords` matches (lowercase, no punctuation around it); times are source seconds. */
-    words: Array<{ word: string; fold: string; start: number; end: number; estimated: boolean }>;
+    words: Array<{
+        word: string;
+        fold: string;
+        start: number;
+        end: number;
+        estimated: boolean;
+        /** The level at which `cutFillers` takes this word; absent for every other word. */
+        filler?: FillerLevel;
+    }>;
 }
 
 /**
@@ -693,6 +717,11 @@ export interface TranscriptLineWords {
 export async function transcriptWords(value: string, options: { at?: TimeValue } = {}): Promise<TranscriptLineWords[]> {
     const { project } = await openProject(value);
     const segments = readTranscriptSegments(project);
+    const lists = await configuredFillerLists();
+    const levels = FILLER_LEVELS.map((level) => ({
+        level,
+        words: new Set(fillerList({ level, lists }).map(foldWord)),
+    }));
     const picked =
         options.at === undefined ? segments : [lineAt(segments, timeToUs(options.at) / 1_000_000)].filter(Boolean);
 
@@ -708,7 +737,11 @@ export async function transcriptWords(value: string, options: { at?: TimeValue }
                 end: segment.end,
                 text: segment.text.trim(),
                 plays: plays === undefined ? null : Math.round(plays / 1000) / 1000,
-                words: wordSpans(segment).map((span) => ({ ...span, fold: foldWord(span.word) })),
+                words: wordSpans(segment).map((span) => {
+                    const fold = foldWord(span.word);
+                    const filler = levels.find((each) => each.words.has(fold))?.level;
+                    return { ...span, fold, ...(filler ? { filler } : {}) };
+                }),
             },
         ];
     });
@@ -732,7 +765,7 @@ async function probeFacts({
 
     if (op.op === "layerAdd") {
         const facts: OpFacts = op.startUs === undefined && playheadUs !== undefined ? { playheadUs } : {};
-        if (op.kind === "video" && op.endUs === undefined) {
+        if (op.kind === "video" && op.file !== undefined && op.endUs === undefined) {
             const info = await probeVideo({
                 input: resolve(dirname(project.source.video), op.file),
                 limits: EDITOR_VIDEO_LIMITS,
@@ -850,7 +883,7 @@ async function probeFacts({
 export const UNDO_STEPS = 30;
 
 const undoStepSchema = z.object({
-    before: editProjectSchema,
+    before: savedProjectSchema,
     afterRevision: z.number().int().nonnegative(),
     /** The ops of the change; absent in a file from before it was kept. */
     ops: z.array(z.string()).optional(),
@@ -860,7 +893,7 @@ export type UndoStep = z.infer<typeof undoStepSchema>;
 
 const redoStepSchema = z.object({
     /** The edit as the undo found it, which a redo writes back. */
-    after: editProjectSchema,
+    after: savedProjectSchema,
     /** The revision the undo saved: a redo is refused once the edit moved past it. */
     undoneRevision: z.number().int().nonnegative(),
     ops: z.array(z.string()).optional(),

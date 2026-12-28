@@ -2063,6 +2063,14 @@ describe("movie chapters", () => {
         expect(line.plays).toBe(10);
         expect(line.words.map((word) => word.fold)).toEqual(["so", "jako", "we", "start", "jako", "now"]);
         expect(line.words.every((word) => word.estimated)).toBe(true);
+        expect(line.words.map((word) => word.filler)).toEqual([
+            undefined,
+            "all",
+            undefined,
+            undefined,
+            "all",
+            undefined,
+        ]);
         expect(await transcriptWords(path)).toHaveLength(1);
 
         // The second "jako" alone, the way the editor sends it through tools recorder apply.
@@ -2090,7 +2098,7 @@ describe("movie chapters", () => {
         writeProject(path, project);
         writeFileSync(join(root, "talk.transcript.json"), SafeJSON.stringify({ segments: transcriptCuts.segments }));
 
-        expect(await transcriptWords(path)).toEqual(transcriptWordsFixture.lines);
+        expect<unknown>(await transcriptWords(path)).toEqual(transcriptWordsFixture.lines);
     });
 
     test("an edit that hides an item warns, and an edit that changes nothing saves nothing", async () => {

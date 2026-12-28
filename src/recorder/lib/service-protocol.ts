@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { audioFactsSchema } from "@genesiscz/utils/recording-editor/audio-lanes";
 import { editOpSchema, editProjectSchema } from "@genesiscz/utils/recording-editor/project";
+import { STYLE_METHODS } from "@genesiscz/utils/recording-editor/style-library/methods";
 import { RECORDER_METHODS } from "@genesiscz/utils/screen-recorder/control";
 import { liveEntrySchema, liveSocketPath } from "@genesiscz/utils/screen-recorder/live";
 import {
@@ -199,6 +200,7 @@ export const serviceApi = defineApi({
             doc: "One control method of a live recording (status, pause, marker.add, stop, ...), answered by its process; 1020 when no such recording is registered.",
             effect: "reversible",
         }),
+        ...STYLE_METHODS,
     ],
 });
 

@@ -1,8 +1,10 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { clipsMatteCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type AudioFacts, audioLanesOf } from "./audio-lanes";
 import { bubbleRect } from "./camera";
+import { focusAt } from "./focus-track";
 import { layerOrderOf } from "./layers";
 import { isPictureFile } from "./overlays";
 import {
@@ -23,6 +25,7 @@ import {
     voiceoverExportSpans,
     zoomsLinked,
 } from "./project";
+import { cardBox } from "./text-layout";
 import { layoutText } from "./text-metrics";
 import { musicDucking } from "./voiceovers";
 
@@ -207,7 +210,7 @@ export function checkProject(project: EditProject, facts: EditFacts): EditIssue[
     const plan = exportPlanOf(project, { nominalFps: facts.nominalFps });
     const canvas = { ...canvasShape(project), shortSidePx: Math.min(plan.canvas.width, plan.canvas.height) };
     const shown = texts.flatMap((note) => {
-        const box = shownBox(note, canvas);
+        const box = shownBox(note, canvas, project.looks);
         return box ? [{ note, box }] : [];
     });
 
@@ -404,6 +407,18 @@ function layerAndLaneIssues(project: EditProject, facts: AudioFacts | undefined)
         }
     }
 
+    const cutOut = [...(project.texts ?? []), ...(project.layers?.media ?? [])].filter(
+        (item) => item.behind === "person"
+    );
+
+    if (cutOut.length > 0 && !(project.matte && existsSync(resolve(folder, project.matte)))) {
+        issues.push({
+            severity: "fix",
+            kind: "matte-missing",
+            item: cutOut[0].id,
+            message: `${cutOut.length} item${cutOut.length === 1 ? " stands" : "s stand"} behind the person, but the matte that cuts the person out is missing, so a text shows in front and a cut-out look is left out. Make it: ${clipsMatteCommand(project.source.video)}`,
+        });
+    }
     const stack = project.layers;
     if (!stack) {
         return issues;
@@ -672,6 +687,7 @@ type TextBoxNote = {
     y: number;
     style?: EditTextNote["style"];
     block?: EditTextNote["block"];
+    behind?: EditTextNote["behind"];
 };
 
 type CanvasBox = { left: number; top: number; right: number; bottom: number };
@@ -704,7 +720,9 @@ export function textBoxes(note: TextBoxNote, canvas: TextCanvas): { plate: Canva
     const canvasHeight = canvas.height * unit;
     const block = canvasWidth * Math.min(0.95, Math.max(0.15, note.block?.width ?? 0.8));
     const align = note.block?.align ?? "center";
-    const set = layoutText({ text: note.text, px: font, wrapPx: Math.max(font * 4, block - 2 * insetX), align });
+    // The letters of a text behind the person may take the whole block: its margin is as large as the letters are.
+    const wrap = note.behind ? block : block - 2 * insetX;
+    const set = layoutText({ text: note.text, px: font, wrapPx: Math.max(font * 4, wrap), align });
     const width = Math.ceil(set.width + 2 * insetX);
     const height = Math.ceil(set.height + 2 * insetY);
     // The plate's leftmost left edge: a plain text keeps its letters inside the canvas, and its plate may reach past the
@@ -743,7 +761,15 @@ export function textBoxes(note: TextBoxNote, canvas: TextCanvas): { plate: Canva
  * and its blank lines are empty space, and a subtitle may sit inside a title's inset without touching its letters.
  * Nothing for a plain text with no letters.
  */
-function shownBox(note: EditTextNote, canvas: TextCanvas): CanvasBox | undefined {
+function shownBox(note: EditTextNote, canvas: TextCanvas, looks: EditProject["looks"]): CanvasBox | undefined {
+    const look = note.look ? looks?.[note.look] : undefined;
+
+    if (look) {
+        const unit = canvas.shortSidePx ?? DEFAULT_SHORT_SIDE_PX;
+        const box = cardBox({ ...note, look }, { width: canvas.width * unit, height: canvas.height * unit });
+        return { left: box.left / unit, top: box.top / unit, right: box.right / unit, bottom: box.bottom / unit };
+    }
+
     const boxes = textBoxes(note, canvas);
     return note.style === "plain" ? boxes.letters : boxes.plate;
 }
@@ -1210,15 +1236,21 @@ type ScreenLine = NonNullable<EditFacts["screenText"]>[number]["lines"][number];
  * picture), as Looks.swift `framePlacement` crops it: under `fit: "cover"` the room's shape around `focus` (0..1 of
  * the picture from its top left; the renderer passes the cursor there, else the centre), then, when `layout.scale`
  * grows the picture past the room, the room's part of that around `layout.focus`. No frame: the whole picture.
+ * `camera` is the point of `layout.focusTrack` at the moment asked for (0..1 of the picture); it wins over both.
  * RecorderHuntZoomEdgeFrameCropTests.swift pins the Swift side with the same cases as the TS test.
  */
-export function frameCrop(project: EditProject, focus: { x: number; y: number } = { x: 0.5, y: 0.5 }): FrameCrop {
+export function frameCrop(
+    project: EditProject,
+    cursorFocus: { x: number; y: number } = { x: 0.5, y: 0.5 },
+    camera?: { x: number; y: number }
+): FrameCrop {
+    const focus = camera ?? cursorFocus;
     const frame = project.frame;
     if (!frame) {
         return { x: 0, y: 0, width: 1, height: 1, by: [] };
     }
 
-    // Canvas units with its short side 1; the picture's height is the canvas's short side, as in the export.
+    // Canvas units with its short side 1; the picture is fitted into them, so only its shape counts.
     const canvas = canvasShape(project);
     const picture = { width: (project.source.width || 16) / (project.source.height || 9), height: 1 };
     const planned = exportPlanOf(project).canvas;
@@ -1249,12 +1281,12 @@ export function frameCrop(project: EditProject, focus: { x: number; y: number } 
             height: Math.min(crop.height * scale, room.height) / scale,
         };
         const keep = frame.layout?.focus ?? { x: 0.5, y: 0.5 };
-        const centerX = Math.min(
-            Math.max(crop.x + keep.x * crop.width, crop.x + visible.width / 2),
-            crop.x + crop.width - visible.width / 2
-        );
+        const at = camera
+            ? { x: camera.x * picture.width, y: camera.y * picture.height }
+            : { x: crop.x + keep.x * crop.width, y: crop.y + keep.y * crop.height };
+        const centerX = Math.min(Math.max(at.x, crop.x + visible.width / 2), crop.x + crop.width - visible.width / 2);
         const centerY = Math.min(
-            Math.max(crop.y + keep.y * crop.height, crop.y + visible.height / 2),
+            Math.max(at.y, crop.y + visible.height / 2),
             crop.y + crop.height - visible.height / 2
         );
         crop = { x: centerX - visible.width / 2, y: centerY - visible.height / 2, ...visible };
@@ -1279,14 +1311,16 @@ export function frameCrop(project: EditProject, focus: { x: number; y: number } 
 function shownByZoom(
     project: EditProject,
     zoom: { scale: number; focusX: number; focusY: number },
-    followsCursor: boolean
+    followsCursor: boolean,
+    camera?: { x: number; y: number }
 ): { shown: PictureRect; crop: FrameCrop; alone: FrameCrop } {
     const view = zoomView(zoom);
     const crop = frameCrop(
         project,
         followsCursor
             ? { x: (zoom.focusX - view.x) / view.width, y: (zoom.focusY - view.y) / view.height }
-            : { x: 0.5, y: 0.5 }
+            : { x: 0.5, y: 0.5 },
+        camera && { x: (camera.x - view.x) / view.width, y: (camera.y - view.y) / view.height }
     );
     const shown = {
         x: view.x + crop.x * view.width,
@@ -1294,7 +1328,7 @@ function shownByZoom(
         width: crop.width * view.width,
         height: crop.height * view.height,
     };
-    const alone = frameCrop(project, followsCursor ? { x: zoom.focusX, y: zoom.focusY } : { x: 0.5, y: 0.5 });
+    const alone = frameCrop(project, followsCursor ? { x: zoom.focusX, y: zoom.focusY } : { x: 0.5, y: 0.5 }, camera);
     return { shown, crop, alone };
 }
 
@@ -1355,7 +1389,9 @@ function zoomEdgeIssues(project: EditProject, facts: EditFacts): EditIssue[] {
         }
 
         const all = [...during.values()];
-        const now = shownByZoom(project, zoom, followsCursor);
+        // A camera path moves during the zoom; its middle stands for it.
+        const camera = focusAt(project.frame?.layout?.focusTrack ?? [], (zoom.startUs + zoom.endUs) / 2);
+        const now = shownByZoom(project, zoom, followsCursor, camera);
         const lines = zoomCutLines(all, now);
 
         if (lines.length === 0) {
@@ -1377,7 +1413,7 @@ function zoomEdgeIssues(project: EditProject, facts: EditFacts): EditIssue[] {
         };
         const after =
             fitted >= 1.05 && fitted < zoom.scale
-                ? shownByZoom(project, { scale: fitted, focusX: focus.x, focusY: focus.y }, followsCursor)
+                ? shownByZoom(project, { scale: fitted, focusX: focus.x, focusY: focus.y }, followsCursor, camera)
                 : undefined;
         const fits =
             after !== undefined &&

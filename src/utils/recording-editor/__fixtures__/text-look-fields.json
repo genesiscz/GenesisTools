@@ -1,0 +1,699 @@
+[
+    {
+        "path": "title",
+        "kind": "text",
+        "optional": true
+    },
+    {
+        "path": "from.style",
+        "kind": "text"
+    },
+    {
+        "path": "from.revision",
+        "kind": "number",
+        "least": 1,
+        "most": 9007199254740991
+    },
+    {
+        "path": "type.font",
+        "kind": "text"
+    },
+    {
+        "path": "type.weight",
+        "kind": "number",
+        "least": 100,
+        "most": 900
+    },
+    {
+        "path": "type.italic",
+        "kind": "flag"
+    },
+    {
+        "path": "type.size",
+        "kind": "number",
+        "least": 0.4,
+        "most": 3
+    },
+    {
+        "path": "type.case",
+        "kind": "choice",
+        "options": [
+            "typed",
+            "upper",
+            "lower"
+        ]
+    },
+    {
+        "path": "type.spacing",
+        "kind": "number",
+        "least": -0.1,
+        "most": 0.5
+    },
+    {
+        "path": "type.line",
+        "kind": "number",
+        "least": 0.7,
+        "most": 2
+    },
+    {
+        "path": "type.slant",
+        "kind": "number",
+        "least": -20,
+        "most": 20
+    },
+    {
+        "path": "fill.color",
+        "kind": "color"
+    },
+    {
+        "path": "fill.to",
+        "kind": "color",
+        "optional": true
+    },
+    {
+        "path": "fill.angle",
+        "kind": "number",
+        "least": 0,
+        "most": 360
+    },
+    {
+        "path": "outline.#.color",
+        "kind": "color"
+    },
+    {
+        "path": "outline.#.width",
+        "kind": "number",
+        "least": 0.01,
+        "most": 0.4
+    },
+    {
+        "path": "shadow.color",
+        "kind": "color"
+    },
+    {
+        "path": "shadow.opacity",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "shadow.x",
+        "kind": "number",
+        "least": -0.5,
+        "most": 0.5
+    },
+    {
+        "path": "shadow.y",
+        "kind": "number",
+        "least": -0.5,
+        "most": 0.5
+    },
+    {
+        "path": "shadow.blur",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "shadow.solid",
+        "kind": "flag"
+    },
+    {
+        "path": "glow.color",
+        "kind": "color"
+    },
+    {
+        "path": "glow.size",
+        "kind": "number",
+        "least": 0.02,
+        "most": 1
+    },
+    {
+        "path": "glow.strength",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "box.around",
+        "kind": "choice",
+        "options": [
+            "text",
+            "line",
+            "word"
+        ]
+    },
+    {
+        "path": "box.shape",
+        "kind": "choice",
+        "options": [
+            "square",
+            "round",
+            "pill",
+            "marker",
+            "paper",
+            "bubble",
+            "underline"
+        ]
+    },
+    {
+        "path": "box.color",
+        "kind": "color"
+    },
+    {
+        "path": "box.to",
+        "kind": "color",
+        "optional": true
+    },
+    {
+        "path": "box.angle",
+        "kind": "number",
+        "least": 0,
+        "most": 360
+    },
+    {
+        "path": "box.opacity",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "box.padX",
+        "kind": "number",
+        "least": 0,
+        "most": 1.5
+    },
+    {
+        "path": "box.padY",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "box.radius",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "box.edge.color",
+        "kind": "color"
+    },
+    {
+        "path": "box.edge.width",
+        "kind": "number",
+        "least": 0.01,
+        "most": 0.2
+    },
+    {
+        "path": "box.bar.side",
+        "kind": "choice",
+        "options": [
+            "left",
+            "right",
+            "top",
+            "bottom"
+        ]
+    },
+    {
+        "path": "box.bar.color",
+        "kind": "color"
+    },
+    {
+        "path": "box.bar.width",
+        "kind": "number",
+        "least": 0.04,
+        "most": 0.6
+    },
+    {
+        "path": "box.bar.inset",
+        "kind": "number",
+        "least": 0,
+        "most": 0.4
+    },
+    {
+        "path": "box.come.how",
+        "kind": "choice",
+        "options": [
+            "none",
+            "fade",
+            "wipe",
+            "grow"
+        ]
+    },
+    {
+        "path": "box.come.ms",
+        "kind": "number",
+        "least": 0,
+        "most": 3000
+    },
+    {
+        "path": "box.come.barMs",
+        "kind": "number",
+        "least": 0,
+        "most": 3000
+    },
+    {
+        "path": "box.come.leadMs",
+        "kind": "number",
+        "least": 0,
+        "most": 3000
+    },
+    {
+        "path": "box.leave.how",
+        "kind": "choice",
+        "options": [
+            "none",
+            "fade",
+            "wipe",
+            "grow"
+        ]
+    },
+    {
+        "path": "box.leave.ms",
+        "kind": "number",
+        "least": 0,
+        "most": 3000
+    },
+    {
+        "path": "rows.#.size",
+        "kind": "number",
+        "least": 0.3,
+        "most": 1.5,
+        "optional": true
+    },
+    {
+        "path": "rows.#.font",
+        "kind": "text",
+        "optional": true
+    },
+    {
+        "path": "rows.#.weight",
+        "kind": "number",
+        "least": 100,
+        "most": 900,
+        "optional": true
+    },
+    {
+        "path": "rows.#.case",
+        "kind": "choice",
+        "options": [
+            "typed",
+            "upper",
+            "lower"
+        ],
+        "optional": true
+    },
+    {
+        "path": "rows.#.fill.color",
+        "kind": "color"
+    },
+    {
+        "path": "rows.#.fill.to",
+        "kind": "color",
+        "optional": true
+    },
+    {
+        "path": "rows.#.fill.angle",
+        "kind": "number",
+        "least": 0,
+        "most": 360
+    },
+    {
+        "path": "rows.#.opacity",
+        "kind": "number",
+        "least": 0,
+        "most": 1,
+        "optional": true
+    },
+    {
+        "path": "rows.#.box.color",
+        "kind": "color"
+    },
+    {
+        "path": "rows.#.box.to",
+        "kind": "color",
+        "optional": true
+    },
+    {
+        "path": "rows.#.box.angle",
+        "kind": "number",
+        "least": 0,
+        "most": 360
+    },
+    {
+        "path": "rows.#.box.opacity",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "card.words",
+        "kind": "number",
+        "least": 0,
+        "most": 14
+    },
+    {
+        "path": "card.letters",
+        "kind": "number",
+        "least": 0,
+        "most": 90
+    },
+    {
+        "path": "card.lines",
+        "kind": "number",
+        "least": 0,
+        "most": 4
+    },
+    {
+        "path": "card.stack",
+        "kind": "flag"
+    },
+    {
+        "path": "card.turn",
+        "kind": "number",
+        "least": -15,
+        "most": 15
+    },
+    {
+        "path": "show",
+        "kind": "choice",
+        "options": [
+            "all",
+            "said"
+        ]
+    },
+    {
+        "path": "come.how",
+        "kind": "choice",
+        "options": [
+            "none",
+            "fade",
+            "pop",
+            "rise",
+            "drop",
+            "slide",
+            "zoom",
+            "blur",
+            "type"
+        ]
+    },
+    {
+        "path": "come.by",
+        "kind": "choice",
+        "options": [
+            "text",
+            "line",
+            "word",
+            "letter"
+        ]
+    },
+    {
+        "path": "come.ms",
+        "kind": "number",
+        "least": 0,
+        "most": 3000
+    },
+    {
+        "path": "come.gapMs",
+        "kind": "number",
+        "least": 0,
+        "most": 3000
+    },
+    {
+        "path": "come.spring",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "stay.how",
+        "kind": "choice",
+        "options": [
+            "wave",
+            "float",
+            "shake",
+            "pulse",
+            "flicker"
+        ]
+    },
+    {
+        "path": "stay.size",
+        "kind": "number",
+        "least": 0.01,
+        "most": 0.5
+    },
+    {
+        "path": "stay.ms",
+        "kind": "number",
+        "least": 0,
+        "most": 3000
+    },
+    {
+        "path": "said.fill.color",
+        "kind": "color"
+    },
+    {
+        "path": "said.fill.to",
+        "kind": "color",
+        "optional": true
+    },
+    {
+        "path": "said.fill.angle",
+        "kind": "number",
+        "least": 0,
+        "most": 360
+    },
+    {
+        "path": "said.along",
+        "kind": "flag"
+    },
+    {
+        "path": "said.keep",
+        "kind": "flag"
+    },
+    {
+        "path": "said.size",
+        "kind": "number",
+        "least": 0.7,
+        "most": 1.8
+    },
+    {
+        "path": "said.lift",
+        "kind": "number",
+        "least": 0,
+        "most": 0.5
+    },
+    {
+        "path": "said.box.shape",
+        "kind": "choice",
+        "options": [
+            "square",
+            "round",
+            "pill",
+            "marker",
+            "paper",
+            "bubble",
+            "underline"
+        ]
+    },
+    {
+        "path": "said.box.color",
+        "kind": "color"
+    },
+    {
+        "path": "said.box.to",
+        "kind": "color",
+        "optional": true
+    },
+    {
+        "path": "said.box.angle",
+        "kind": "number",
+        "least": 0,
+        "most": 360
+    },
+    {
+        "path": "said.box.opacity",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "said.box.padX",
+        "kind": "number",
+        "least": 0,
+        "most": 1.5
+    },
+    {
+        "path": "said.box.padY",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "said.box.radius",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "said.box.edge.color",
+        "kind": "color"
+    },
+    {
+        "path": "said.box.edge.width",
+        "kind": "number",
+        "least": 0.01,
+        "most": 0.2
+    },
+    {
+        "path": "said.glide",
+        "kind": "flag"
+    },
+    {
+        "path": "said.before",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "accent.fill.color",
+        "kind": "color"
+    },
+    {
+        "path": "accent.fill.to",
+        "kind": "color",
+        "optional": true
+    },
+    {
+        "path": "accent.fill.angle",
+        "kind": "number",
+        "least": 0,
+        "most": 360
+    },
+    {
+        "path": "accent.size",
+        "kind": "number",
+        "least": 0.7,
+        "most": 2
+    },
+    {
+        "path": "accent.turn",
+        "kind": "number",
+        "least": -15,
+        "most": 15
+    },
+    {
+        "path": "accent.box.shape",
+        "kind": "choice",
+        "options": [
+            "square",
+            "round",
+            "pill",
+            "marker",
+            "paper",
+            "bubble",
+            "underline"
+        ]
+    },
+    {
+        "path": "accent.box.color",
+        "kind": "color"
+    },
+    {
+        "path": "accent.box.to",
+        "kind": "color",
+        "optional": true
+    },
+    {
+        "path": "accent.box.angle",
+        "kind": "number",
+        "least": 0,
+        "most": 360
+    },
+    {
+        "path": "accent.box.opacity",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "accent.box.padX",
+        "kind": "number",
+        "least": 0,
+        "most": 1.5
+    },
+    {
+        "path": "accent.box.padY",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "accent.box.radius",
+        "kind": "number",
+        "least": 0,
+        "most": 1
+    },
+    {
+        "path": "accent.box.edge.color",
+        "kind": "color"
+    },
+    {
+        "path": "accent.box.edge.width",
+        "kind": "number",
+        "least": 0.01,
+        "most": 0.2
+    },
+    {
+        "path": "shout.fill.color",
+        "kind": "color"
+    },
+    {
+        "path": "shout.fill.to",
+        "kind": "color",
+        "optional": true
+    },
+    {
+        "path": "shout.fill.angle",
+        "kind": "number",
+        "least": 0,
+        "most": 360
+    },
+    {
+        "path": "shout.size",
+        "kind": "number",
+        "least": 1,
+        "most": 2
+    },
+    {
+        "path": "shout.shake",
+        "kind": "number",
+        "least": 0,
+        "most": 0.3
+    },
+    {
+        "path": "speakers.#",
+        "kind": "color"
+    },
+    {
+        "path": "leave.how",
+        "kind": "choice",
+        "options": [
+            "none",
+            "fade",
+            "pop",
+            "rise",
+            "drop",
+            "slide",
+            "zoom",
+            "blur"
+        ]
+    },
+    {
+        "path": "leave.ms",
+        "kind": "number",
+        "least": 0,
+        "most": 3000
+    }
+]

@@ -14,9 +14,11 @@ import {
     syncExtraAudioLanes,
     unmuteAudioLaneRange,
 } from "./audio-lanes";
+import { LAYER_DEPTHS, namingMatte, TEXT_DEPTHS, TEXT_SIZE_MAX, TEXT_SIZE_MAX_BEHIND, textSizeMax } from "./behind";
 import { bubbleRect, CAMERA_CORNERS, CAMERA_SHAPES, cameraBubbleSchema, hideCamera, showCamera } from "./camera";
 import { cursorSmoothSchema } from "./cursor-smooth";
 import { DENOISE_METHODS, denoiseSchema } from "./denoise";
+import { FOCUS_TRACK_MAX, focusKeySchema, sortedFocusTrack } from "./focus-track";
 import {
     applyFxOp,
     describeFx,
@@ -28,6 +30,8 @@ import {
     transitionPlayingAt,
     transitionsSchema,
 } from "./fx";
+import { applyGradeOp, gradeOpSchemas, gradeSchema } from "./grade";
+import { hexColor } from "./hex-color";
 import { recordingItemId, withItemIds } from "./item-ids";
 import {
     circleAround,
@@ -36,6 +40,7 @@ import {
     deleteClip,
     denoiseTrack,
     duplicateItem,
+    moveClip,
     placedShape,
     removeCameraHidden,
     removeClickCircles,
@@ -43,6 +48,7 @@ import {
     setShape,
     setText,
     setZoom,
+    splitText,
     trimClip,
 } from "./item-ops";
 import {
@@ -70,12 +76,10 @@ import {
     moveLayer,
 } from "./layers";
 import {
-    applyCaptionsStyle,
     applyCard,
     applyProgress,
     CAPTION_KINDS,
     CHAPTER_PLACES,
-    captionsStyleSchema,
     cardsLeadUs,
     cardsSchema,
     isPictureFile,
@@ -85,7 +89,7 @@ import {
     textAnimateOf,
     textAnimateSchema,
 } from "./overlays";
-import { outputTimeSchema, sourceTimeSchema, timeSchema, timeToUs } from "./plan";
+import { CLIP_SPEED, outputTimeSchema, sourceTimeSchema, timeSchema, timeToUs } from "./plan";
 import {
     describeTextQuery,
     type FractionBox,
@@ -98,15 +102,28 @@ import {
     privacySchema,
     redactionBoxAt,
 } from "./private-data";
+import { lookIdSchema, textLookFields, textLookSchema } from "./text-look";
+import {
+    applyCaptionsStyle,
+    defineLook,
+    lookOpFields,
+    migrateCaptionsStyle,
+    movedText,
+    relook,
+    setLookOpFields,
+    withoutUnusedLooks,
+} from "./text-look-ops";
 import {
     cutRanges,
     FILLER_LEVELS,
     type FillerLists,
     fillerCuts,
     fillerList,
+    lineSpokenAt,
     type TranscriptSegment,
     wordCuts,
 } from "./transcript-cuts";
+import { migrateTransitionKinds } from "./transition-data";
 import {
     applyDucking,
     applyVoiceover,
@@ -152,7 +169,7 @@ const clipSchema = z.object({
     id: z.string(),
     fromUs: wholeUs(z.number().int().nonnegative()),
     toUs: wholeUs(z.number().int().nonnegative()),
-    speed: z.number().min(0.25).max(16).default(1),
+    speed: z.number().min(CLIP_SPEED.min).max(CLIP_SPEED.max).default(1),
 });
 
 const zoomSchema = z.object({
@@ -181,7 +198,7 @@ const zoomSchema = z.object({
     origin: z.enum(["auto"]).optional(),
 });
 
-export const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "a color is #RRGGBB");
+export { hexColor };
 
 /** What an export writes: the editor's movie, or a GIF or WebM ffmpeg makes from it. */
 export const EXPORT_FORMATS = ["mp4", "gif", "webm"] as const;
@@ -204,7 +221,8 @@ export const clicksSchema = z.object({
 
 /**
  * The canvas a framed movie sits on. Its short side is the movie's height, so a 1080p export is 1920 × 1080 at 16:9,
- * 1080 × 1080 at 1:1 and 1080 × 1920 at 9:16. Absent is the movie's own shape.
+ * 1080 × 1080 at 1:1 and 1080 × 1920 at 9:16. An upright movie at 9:16 keeps its own pixels. Absent is the movie's
+ * own shape.
  */
 export const CANVAS_ASPECTS = ["source", "16:9", "4:3", "1:1", "9:16"] as const;
 
@@ -250,6 +268,12 @@ export const frameSchema = z.object({
             // R7 9 phone layouts
             /** The part of a grown picture that stays in view, 0..1 of the picture from its top left; absent: centre. */
             focus: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).optional(),
+            /**
+             * The part that stays in view over time, in time order (focus-track.ts): a camera that follows a head. It
+             * wins over `focus` and, under `fit: "cover"`, over the cursor. Its points are of the source picture, so
+             * a picture zoom does not move them. Without a crop (the whole picture shows) it changes nothing.
+             */
+            focusTrack: z.array(focusKeySchema).min(1).max(FOCUS_TRACK_MAX).optional(),
         })
         .optional(),
 });
@@ -450,7 +474,7 @@ export function exportFps(nominal: number): number {
 /**
  * The exported file's canvas in pixels and its frame rate, by the export's one size rule. It mirrors Swift
  * EditRenderer.plannedOutput (keep the two in step; export-size.cases.json pins both): `export.size` exactly (to even
- * pixels, the other side from the canvas's shape), else the source height scaled down to `maxHeight`, the frame's
+ * pixels, the other side from the canvas's shape), else the canvas's short side scaled down to `maxHeight`, the frame's
  * aspect, and for H.264 the pixel budget at the export rate; even pixels. A GIF is made from that movie at 10 fps and
  * at most 960 wide. `nominalFps` is the movie track's rate; absent guesses 60, a screen recording's usual export rate.
  */
@@ -464,12 +488,17 @@ export function exportPlanOf(
     const aspect = project.frame?.aspect;
     const [aspectWidth, aspectHeight] = aspect && aspect !== "source" ? aspect.split(":").map(Number) : [];
     const ratio = aspectWidth && aspectHeight ? aspectWidth / aspectHeight : undefined;
-    const canvasAt = (height: number) => {
+    // EditRenderer.canvasSide: an upright movie on an upright canvas gets the smallest canvas that holds all of it.
+    const side =
+        ratio !== undefined && ratio < 1
+            ? Math.min(source.height, Math.max(source.width, source.height * ratio))
+            : source.height;
+    const canvasAt = (short: number) => {
         if (ratio === undefined) {
-            return { width: (source.width / source.height) * height, height };
+            return { width: (source.width / source.height) * short, height: short };
         }
 
-        return ratio >= 1 ? { width: height * ratio, height } : { width: height, height: height / ratio };
+        return ratio >= 1 ? { width: short * ratio, height: short } : { width: short, height: short / ratio };
     };
     const nearestEven = (value: number) => Math.max(2, Math.round(value / 2) * 2);
     const evenDown = (value: number) => Math.max(2, Math.floor(value / 2) * 2);
@@ -477,16 +506,15 @@ export function exportPlanOf(
     const fixed = settings.size;
 
     if (fixed && (fixed.width !== undefined || fixed.height !== undefined)) {
-        const shape = canvasAt(source.height);
+        const shape = canvasAt(side);
         const factor = fixed.height !== undefined ? fixed.height / shape.height : (fixed.width ?? 0) / shape.width;
-        const made = canvasAt(source.height * factor);
+        const made = canvasAt(side * factor);
         canvas = { width: nearestEven(fixed.width ?? made.width), height: nearestEven(fixed.height ?? made.height) };
     } else {
-        let scale =
-            settings.maxHeight > 0 && source.height > settings.maxHeight ? settings.maxHeight / source.height : 1;
+        let scale = settings.maxHeight > 0 && side > settings.maxHeight ? settings.maxHeight / side : 1;
 
         if (settings.codec === "h264") {
-            const full = canvasAt(source.height * scale);
+            const full = canvasAt(side * scale);
             const limit = H264_PIXEL_RATE / movieFps;
 
             if (full.width * full.height > limit) {
@@ -494,7 +522,7 @@ export function exportPlanOf(
             }
         }
 
-        const shape = canvasAt(source.height * scale);
+        const shape = canvasAt(side * scale);
         canvas = { width: evenDown(shape.width), height: evenDown(shape.height) };
     }
 
@@ -539,7 +567,7 @@ function oldTranscriptFixKey(startSeconds: number): string {
 }
 
 /** The fix of the line that starts at `start`, reading a fix saved under the old key when no line in `owned` has it. */
-function lineFixOf(
+export function lineFixOf(
     fixes: Readonly<Record<string, string>>,
     start: number,
     owned: ReadonlySet<string>
@@ -619,7 +647,7 @@ export const textNoteSchema = z.object({
     x: z.number().min(0).max(1).default(0.5),
     y: z.number().min(0).max(1).default(0.12),
     /** The text height, as a fraction of the canvas's short side. */
-    size: z.number().min(0.02).max(0.15).default(0.055),
+    size: z.number().min(0.02).max(TEXT_SIZE_MAX_BEHIND).default(0.055),
     /** `plate`: white on a dark rounded plate; `plain`: white with a soft shadow. */
     style: z.enum(TEXT_STYLES).default("plate"),
     /** The effect lane it sits on (lanes.ts); absent is the first lane that holds its kind. */
@@ -630,6 +658,9 @@ export const textNoteSchema = z.object({
     // R5 10 multi-line texts
     /** Where its lines wrap (width, 0.8 of the canvas) and how they align ("center"); absent is both defaults. */
     block: textBlockSchema.optional(),
+    /** "person": the person of the movie stands in front of it (behind.ts). Such a text is under the captions. */
+    behind: z.enum(TEXT_DEPTHS).optional(),
+    ...textLookFields,
 });
 export type EditTextNote = z.infer<typeof textNoteSchema>;
 
@@ -661,6 +692,11 @@ export const shapeSchema = z.object({
     appear: z.enum(SHAPE_APPEARS).optional(),
     /** The effect lane it sits on (lanes.ts); absent is the first lane that holds its kind. */
     lane: z.string().optional(),
+    /**
+     * Where the thing that it marks is over time: a box or a circle takes that place, an arrow keeps its length and
+     * direction and points at its edge. Such a shape also shows on the parts of the movie that layers show.
+     */
+    track: z.array(trackKeySchema).min(1).optional(),
 });
 export type EditShape = z.infer<typeof shapeSchema>;
 
@@ -794,6 +830,8 @@ export const editProjectSchema = z.object({
     camera: cameraBubbleSchema.optional(),
     /** The camera keeps its settings above. An absent stack draws the camera alone. */
     layers: layerStackSchema.optional(),
+    /** The matte of the person, a file beside the movie (behind.ts). Named once something stands behind the person. */
+    matte: z.string().min(1).optional(),
     /** Moments marked while editing, in source order; absent is none (the recording's own are in recording.json). */
     markers: z.array(editMarkerSchema).optional(),
     /** Round 4 fx-render: transitions at the joins of two clips (fx.ts); absent is a hard cut everywhere. */
@@ -802,6 +840,8 @@ export const editProjectSchema = z.object({
     lens: lensSchema.optional(),
     /** Round 4 fx-render: the 3D tilt of the framed picture (fx.ts); absent is flat. */
     tilt: tiltSchema.optional(),
+    /** Colour for the whole movie and for stretches of the source (grade.ts); absent is as recorded. */
+    grade: gradeSchema.optional(),
     // fx B (round 4): private data, smooth cursor, typing and waiting speed-ups. Absent is off.
     /** The private data hidden from the screen text scan (private-data.ts); absent is none. */
     privacy: privacySchema.optional(),
@@ -812,8 +852,10 @@ export const editProjectSchema = z.object({
     revision: z.number().int().nonnegative().default(0),
     updatedBy: z.string().optional(),
     // R4 6 animated captions
-    /** How the captions animate (overlays.ts); absent shows each line at once. */
-    captionsStyle: captionsStyleSchema.optional(),
+    /** The looks that the texts and the captions of this edit use, by id (text-look.ts). */
+    looks: z.record(lookIdSchema, textLookSchema).optional(),
+    /** The look of the captions; absent shows each line at once on a dark plate. */
+    captionsLook: lookIdSchema.optional(),
     // R4 10 progress bar and chapter strip
     /** A bar along the bottom showing the share played, divided at the markers (overlays.ts); absent is none. */
     progress: progressSchema.optional(),
@@ -832,6 +874,11 @@ export const editProjectSchema = z.object({
 });
 
 export type EditProject = z.infer<typeof editProjectSchema>;
+/** An edit as a file holds it, also one that an older build wrote. */
+export const savedProjectSchema = z.preprocess(
+    (raw) => migrateTransitionKinds(migrateCaptionsStyle(raw)),
+    editProjectSchema
+);
 export type EditClip = EditProject["clips"][number];
 export type EditZoom = EditProject["zooms"][number];
 
@@ -924,7 +971,7 @@ export function parseProject(text: string, path: string): EditProject {
         throw new Error(`${path} has version ${version}; this build reads up to ${EDIT_PROJECT_VERSION}`);
     }
 
-    const parsed = editProjectSchema.safeParse(raw);
+    const parsed = savedProjectSchema.safeParse(raw);
 
     if (!parsed.success) {
         throw new Error(
@@ -938,7 +985,7 @@ export function parseProject(text: string, path: string): EditProject {
 /** Writes atomically with the next revision, so the open window reloads it and knows who changed it. */
 export function writeProject(path: string, project: EditProject, by = "agent"): EditProject {
     const saved = {
-        ...layersForSave(project),
+        ...layersForSave(withoutUnusedLooks(project)),
         version: EDIT_PROJECT_VERSION,
         revision: project.revision + 1,
         updatedBy: by,
@@ -1736,12 +1783,12 @@ function partAudioOf(project: EditProject, firstSourceUs: number, fromOutUs: num
     };
 }
 
-/** Plays a source range at `speed` (0.25 to 16); the clips are split at its edges. */
+/** Plays a source range at `speed` (0.02 to 16); the clips are split at its edges. */
 export function speedRange(project: EditProject, fromUs: number, toUs: number, speed: number): EditProject {
     checkRange(project, fromUs, toUs);
 
-    if (!(speed >= 0.25 && speed <= 16)) {
-        throw new RangeError(`speed takes 0.25 to 16 (got ${speed})`);
+    if (!(speed >= CLIP_SPEED.min && speed <= CLIP_SPEED.max)) {
+        throw new RangeError(`speed takes ${CLIP_SPEED.min} to ${CLIP_SPEED.max} (got ${speed})`);
     }
 
     const split = splitAt(splitAt(project, fromUs), toUs);
@@ -1749,6 +1796,51 @@ export function speedRange(project: EditProject, fromUs: number, toUs: number, s
         ...split,
         clips: split.clips.map((clip) => (clip.fromUs >= fromUs && clip.toUs <= toUs ? { ...clip, speed } : clip)),
     };
+}
+
+/**
+ * Plays a range once more at `speed` where the movie reaches `atUs`. The first pass stays as it is, cuts included, and it
+ * alone is played again: a second replay of the same moment does not repeat the first replay too.
+ */
+/** A part of the movie as a clip of its own, inside the movie. */
+function playedPart(project: EditProject, { fromUs, toUs, speed }: Omit<EditClip, "id">): EditClip {
+    const end = Math.min(toUs, project.source.durationUs);
+
+    if (end - fromUs < MINIMUM_CLIP_US) {
+        throw new RangeError(`a part of the movie from ${fromUs} to ${toUs} is too short to play`);
+    }
+
+    return { id: newId("c"), fromUs, toUs: end, speed };
+}
+
+export function replayRange(
+    project: EditProject,
+    { fromUs, toUs, atUs, speed }: { fromUs: number; toUs: number; atUs: number; speed: number }
+): EditProject {
+    checkRange(project, fromUs, toUs);
+
+    if (atUs > fromUs && atUs < toUs) {
+        throw new RangeError("a range cannot play again inside itself: replayAt must not be between from and to");
+    }
+
+    const split = splitAt(project, atUs);
+    const again: EditClip[] = [];
+
+    for (const clip of split.clips) {
+        const from = Math.max(clip.fromUs, fromUs);
+        const to = Math.min(clip.toUs, toUs);
+
+        if (to - from >= MINIMUM_CLIP_US && !again.some((part) => part.fromUs < to && part.toUs > from)) {
+            again.push({ ...clip, id: newId("c"), fromUs: from, toUs: to, speed });
+        }
+    }
+
+    if (again.length === 0) {
+        throw new RangeError("the range to replay was cut out of the movie");
+    }
+
+    const before = split.clips.findLastIndex((clip) => clip.toUs <= atUs) + 1;
+    return { ...split, clips: [...split.clips.slice(0, before), ...again, ...split.clips.slice(before)] };
 }
 
 export interface ZoomOptions {
@@ -2343,7 +2435,19 @@ export const editOpSchema = z.discriminatedUnion("op", [
     z.object({ op: z.literal("split"), at: sourceTimeSchema }).strict(),
     z.object({ op: z.literal("cut"), ...rangeFields }).strict(),
     z.object({ op: z.literal("keep"), ...rangeFields }).strict(),
-    z.object({ op: z.literal("speed"), ...rangeFields, factor: z.number().min(0.25).max(16) }).strict(),
+    z
+        .object({
+            op: z.literal("speed"),
+            ...rangeFields,
+            /** Below 0.25 the movie is silent there: the picture all but stands, and one frame at 0.02 is a freeze. */
+            factor: z.number().min(CLIP_SPEED.min).max(CLIP_SPEED.max),
+            /**
+             * The range plays as it is, and once more at `factor` when the movie gets here: after the range it is an
+             * instant replay, before it a hook that shows what is to come.
+             */
+            replayAt: sourceTimeSchema.optional(),
+        })
+        .strict(),
     z
         .object({
             op: z.literal("zoom"),
@@ -2443,7 +2547,8 @@ export const editOpSchema = z.discriminatedUnion("op", [
             /** The centre, 0...1 of the canvas from the top left; 0.5, 0.12 (top middle) by default. */
             x: z.number().min(0).max(1).optional(),
             y: z.number().min(0).max(1).optional(),
-            size: z.number().min(0.02).max(0.15).optional(),
+            /** The text height as a share of the canvas's short side: up to 0.15, behind the person up to 0.4. */
+            size: z.number().min(0.02).max(TEXT_SIZE_MAX_BEHIND).optional(),
             style: z.enum(TEXT_STYLES).optional(),
             /** The effect lane to put it on (an id from info().lanes); absent is the first that holds it. */
             lane: z.string().optional(),
@@ -2456,8 +2561,13 @@ export const editOpSchema = z.discriminatedUnion("op", [
             // R5 10 multi-line texts
             /** Where its lines wrap (width 0.15 to 0.95 of the canvas, 0.8) and how they align ("center"). */
             block: textBlockSchema.strict().optional(),
+            /** "person" puts it behind the person of the movie; it needs the matte of `tools clips scan --matte`. */
+            behind: z.enum(TEXT_DEPTHS).optional(),
+            ...lookOpFields,
         })
         .strict(),
+    /** The edit's own version of a look, for every text and caption that names it (text-look.ts). */
+    z.object({ op: z.literal("look"), id: lookIdSchema, look: textLookSchema }).strict(),
     z.object({ op: z.literal("untext"), id: z.string() }).strict(),
     z
         .object({
@@ -2511,6 +2621,11 @@ export const editOpSchema = z.discriminatedUnion("op", [
             appear: z.enum(SHAPE_APPEARS).optional(),
             /** The effect lane to put it on (an id from info().lanes); absent is the first that holds it. */
             lane: z.string().optional(),
+            /** The place of the marked thing at source times (`at`, seconds): the shape follows it. */
+            track: z
+                .array(boxSchema.extend({ at: sourceTimeSchema }).strict())
+                .min(1)
+                .optional(),
         })
         .strict(),
     z.object({ op: z.literal("unshape"), id: z.string() }).strict(),
@@ -2576,7 +2691,19 @@ export const editOpSchema = z.discriminatedUnion("op", [
             size: exportSizeSchema.optional(),
         })
         .strict(),
-    z.object({ op: z.literal("reset") }).strict(),
+    /**
+     * Back to the whole movie without an edit. With `clips` only what plays changes: exactly these parts of the movie in
+     * this order, and everything else of the edit stays.
+     */
+    z
+        .object({
+            op: z.literal("reset"),
+            clips: z
+                .array(clipSchema.omit({ id: true }))
+                .min(1)
+                .optional(),
+        })
+        .strict(),
     z
         .object({
             op: z.literal("clicks"),
@@ -2651,6 +2778,8 @@ export const editOpSchema = z.discriminatedUnion("op", [
                         .object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) })
                         .strict()
                         .optional(),
+                    /** The whole camera path, in source microseconds; it replaces the one before, and [] removes it. */
+                    focusTrack: z.array(focusKeySchema.strict()).max(FOCUS_TRACK_MAX).optional(),
                 })
                 .strict()
                 .optional(),
@@ -2841,6 +2970,20 @@ export const editOpSchema = z.discriminatedUnion("op", [
                 .optional(),
             // R5 10 multi-line texts: merged into the text's block; {} keeps it.
             block: textBlockSchema.strict().optional(),
+            /** "none" puts it in front again. */
+            behind: z.enum([...TEXT_DEPTHS, "none"]).optional(),
+            ...setLookOpFields,
+        })
+        .strict(),
+    z
+        .object({
+            op: z.literal("splitText"),
+            id: z.string(),
+            /** The cut from `at` to `resume`, source seconds: the text ends at one and the rest starts at the other. */
+            at: sourceTimeSchema,
+            resume: sourceTimeSchema,
+            /** The id of the second piece; without it a new one. */
+            into: z.string().optional(),
         })
         .strict(),
     /** Changes a shape that exists: its kind, its two points (held inside the picture), colour, width, appearance. */
@@ -2862,7 +3005,9 @@ export const editOpSchema = z.discriminatedUnion("op", [
         .strict(),
     /** Deletes a clip by its id (its part of the source); the last clip stays. */
     z.object({ op: z.literal("deleteClip"), clip: z.string() }).strict(),
-    /** Plays one clip at `factor` (0.25 to 16). */
+    /** Puts one clip at another place in the playing order (0 is the first), whatever the movie's own order is. */
+    z.object({ op: z.literal("moveClip"), clip: z.string(), to: z.number().int().min(0) }).strict(),
+    /** Plays one clip at `factor` (0.02 to 16). */
     z.object({ op: z.literal("clipSpeed"), clip: z.string(), factor: z.number() }).strict(),
     /** A copy of a zoom, hidden part, text, shape or camera part right after it. */
     z.object({ op: z.literal("duplicate"), id: z.string() }).strict(),
@@ -2901,8 +3046,12 @@ export const editOpSchema = z.discriminatedUnion("op", [
     z
         .object({
             op: z.literal("captionsStyle"),
+            /** "karaoke" is the look of that name, "line" is none. */
             kind: z.enum(CAPTION_KINDS).optional(),
+            /** The colour of the word that is said. */
             color: hexColor.optional(),
+            /** A look of the library or of the edit; "none" removes it. */
+            look: z.union([z.literal("none"), lookIdSchema]).optional(),
             /** false removes it: each line shows at once again. */
             enabled: z.boolean().optional(),
         })
@@ -2966,6 +3115,7 @@ export const editOpSchema = z.discriminatedUnion("op", [
         .strict(),
     // Round 4 fx-render: transition, lens, setLens, unlens, tilt (fx.ts).
     ...fxOpSchemas,
+    ...gradeOpSchemas,
     // fx B (round 4): private data, smooth cursor, typing and waiting speed-ups.
     /**
      * Hides the private data the screen text holds (emails, tokens and keys, phone numbers, IBANs, card numbers):
@@ -3069,6 +3219,11 @@ export const editOpSchema = z.discriminatedUnion("op", [
             muted: z.boolean().optional(),
             volume: audioLaneSchema.shape.volume.unwrap().optional(),
             name: audioLaneSchema.shape.name,
+            /**
+             * A sound file beside the movie (or absolute) that plays instead of the movie's own track, with every cut
+             * and speed of the edit; "" plays the movie's own sound again. Only for a lane of the movie.
+             */
+            file: z.string().max(1024).optional(),
         })
         .strict(),
     /** Mutes a part of one sound lane over a source range; the part is an item of its own (a cough, a doorbell). */
@@ -3099,7 +3254,27 @@ export const editOpSchema = z.discriminatedUnion("op", [
                 { required: ["from", "to"], not: { required: ["part"] } },
             ],
         }),
-    z.object({ op: z.literal("layerAdd"), kind: layerFields.kind, file: layerFields.file, ...layerPlacement }).strict(),
+    /** A picture or video over the movie, or (source "movie", no file) a cropped part of the movie itself. */
+    z
+        .object({
+            op: z.literal("layerAdd"),
+            kind: layerFields.kind,
+            file: layerFields.file.optional(),
+            source: layerFields.source,
+            crop: layerFields.crop,
+            name: layerFields.name,
+            /** A video file starts here, in ms: two recordings of one moment do not start together. */
+            videoStartMs: layerFields.videoStartMs.unwrap().optional(),
+            behind: layerFields.behind,
+            look: layerFields.look,
+            shape: layerFields.shape,
+            corner: layerFields.corner,
+            soft: layerFields.soft,
+            shadow: layerFields.shadow,
+            track: layerFields.track,
+            ...layerPlacement,
+        })
+        .strict(),
     z
         .object({
             op: z.literal("layer"),
@@ -3113,11 +3288,20 @@ export const editOpSchema = z.discriminatedUnion("op", [
             width: z.number().positive().max(1).optional(),
             opacity: layerFields.opacity.unwrap().optional(),
             shape: layerFields.shape.unwrap().nullable().optional(),
+            corner: layerFields.corner,
+            soft: layerFields.soft,
+            shadow: layerFields.shadow,
+            /** The part of the source to show; null shows all of it again. */
+            crop: layerFields.crop.unwrap().nullable().optional(),
             hidden: z.boolean().optional(),
             name: layerFields.name,
             videoStartMs: layerFields.videoStartMs.unwrap().optional(),
             videoSound: z.boolean().optional(),
             loop: z.boolean().optional(),
+            /** "texts", "person", or "none": over everything again. */
+            behind: z.enum([...LAYER_DEPTHS, "none"]).optional(),
+            /** Its places over time; null ends the movement, and so does a new x, y, width or crop. */
+            track: layerFields.track.unwrap().nullable().optional(),
         })
         .strict(),
     z
@@ -3433,9 +3617,15 @@ function retimeItem(project: EditProject, op: Extract<EditOp, { op: "retime" }>)
     if (project.texts?.some((item) => item.id === op.id)) {
         return {
             ...project,
-            texts: project.texts.map((item) =>
-                item.id === op.id ? { ...item, ...place(item.startUs, item.endUs) } : item
-            ),
+            texts: project.texts.map((item) => {
+                if (item.id !== op.id) {
+                    return item;
+                }
+
+                const span = place(item.startUs, item.endUs);
+                const moved = keepsLength ? movedText(item, span.startUs - item.startUs) : item;
+                return { ...moved, ...span };
+            }),
         };
     }
 
@@ -3468,7 +3658,7 @@ function retimeItem(project: EditProject, op: Extract<EditOp, { op: "retime" }>)
 /** The start (seconds) of the transcript line spoken at `atUs` (source time); a time between lines is refused. */
 function lineStart(segments: readonly TranscriptSegment[], atUs: number): number {
     const seconds = atUs / 1_000_000;
-    const line = segments.find((segment) => segment.start <= seconds + 0.0005 && seconds < segment.end);
+    const line = lineSpokenAt(segments, seconds);
 
     if (!line) {
         const near = segments
@@ -3635,6 +3825,8 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
             return setRedaction(project, op);
         case "setText":
             return setText(project, op);
+        case "splitText":
+            return splitText(project, op);
         case "setShape":
             return setShape(project, op);
         case "trim":
@@ -3645,6 +3837,8 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
             });
         case "deleteClip":
             return deleteClip(project, op.clip);
+        case "moveClip":
+            return moveClip(project, op);
         case "clipSpeed":
             return clipSpeed(project, op);
         case "duplicate":
@@ -3729,7 +3923,14 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
         case "keep":
             return keepRange(project, timeToUs(op.from), timeToUs(op.to));
         case "speed":
-            return speedRange(project, timeToUs(op.from), timeToUs(op.to), op.factor);
+            return op.replayAt === undefined
+                ? speedRange(project, timeToUs(op.from), timeToUs(op.to), op.factor)
+                : replayRange(project, {
+                      fromUs: timeToUs(op.from),
+                      toUs: timeToUs(op.to),
+                      atUs: timeToUs(op.replayAt),
+                      speed: op.factor,
+                  });
         case "zoom":
             return addZoom(project, timeToUs(op.from), timeToUs(op.to), {
                 scale: op.scale,
@@ -3830,6 +4031,13 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
             const fromUs = timeToUs(op.from);
             const toUs = timeToUs(op.to);
             checkRange(project, fromUs, toUs);
+
+            if ((op.size ?? 0) > textSizeMax(op.behind)) {
+                throw new RangeError(
+                    `a text in front takes a size up to ${TEXT_SIZE_MAX}; larger is for behind: "person"`
+                );
+            }
+
             const note = textNoteSchema.parse({
                 id: newId("t"),
                 startUs: fromUs,
@@ -3844,8 +4052,13 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
                 ...(textAnimateOf(op.animate) ? { animate: textAnimateOf(op.animate) } : {}),
                 // R5 10 multi-line texts
                 ...(op.block && Object.keys(op.block).length > 0 ? { block: op.block } : {}),
+                ...(op.behind ? { behind: op.behind } : {}),
             });
-            return { ...project, texts: [...(project.texts ?? []), note] };
+            const looked = relook(project, { note, change: op });
+            return namingMatte(
+                { ...looked.project, texts: [...(project.texts ?? []), textNoteSchema.parse(looked.note)] },
+                op.behind
+            );
         }
         case "shape": {
             const fromUs = timeToUs(op.from);
@@ -3887,6 +4100,13 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
                 ...(op.color === undefined ? {} : { color: op.color.toUpperCase() }),
                 ...(op.width === undefined ? {} : { width: op.width }),
                 ...(op.appear === undefined || op.appear === "draw" ? {} : { appear: op.appear }),
+                ...(op.track
+                    ? {
+                          track: op.track
+                              .map(({ at, ...box }) => ({ ...box, atUs: timeToUs(at) }))
+                              .sort((a, b) => a.atUs - b.atUs),
+                      }
+                    : {}),
             });
             return { ...project, shapes: [...(project.shapes ?? []), shape] };
         }
@@ -3940,6 +4160,8 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
             const rest = list.filter((marker) => marker.id !== op.id);
             return { ...project, markers: rest.length ? rest : undefined };
         }
+        case "look":
+            return defineLook(project, op.id, op.look);
         case "untext": {
             const list = project.texts ?? [];
 
@@ -4106,7 +4328,9 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
                 },
             };
         case "reset":
-            return { ...wholeProject(project.source), revision: project.revision };
+            return op.clips
+                ? { ...project, clips: op.clips.map((clip) => playedPart(project, clip)) }
+                : { ...wholeProject(project.source), revision: project.revision };
         case "clicks": {
             const { op: _op, ...change } = op;
             // The editor window's JSON: no click sound is written as absent.
@@ -4233,8 +4457,17 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
 
             // R5 4 frame layouts: a preset first, then the op's own fields.
             const preset = op.preset ? FRAME_PRESET_VALUES[op.preset] : undefined;
+            const { focusTrack: track = current.layout?.focusTrack, ...asked } = op.layout ?? {};
+            const { focusTrack: _track, ...before } = current.layout ?? {};
             const layout =
-                preset || op.layout ? { ...current.layout, ...preset?.layout, ...op.layout } : current.layout;
+                preset || op.layout
+                    ? {
+                          ...before,
+                          ...preset?.layout,
+                          ...asked,
+                          ...(track?.length ? { focusTrack: sortedFocusTrack(track) } : {}),
+                      }
+                    : current.layout;
             const { aspect, fit, ...frame } = frameSchema.parse({
                 ...current,
                 ...(preset
@@ -4260,7 +4493,7 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
                 ...project,
                 frame: {
                     ...rest,
-                    ...(placed && (placed.align !== "center" || placed.scale !== 1 || placed.focus)
+                    ...(placed && (placed.align !== "center" || placed.scale !== 1 || placed.focus || placed.focusTrack)
                         ? { layout: placed }
                         : {}),
                     ...(aspect && aspect !== "source" ? { aspect } : {}),
@@ -4275,6 +4508,9 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
         case "unlens":
         case "tilt":
             return applyFxOp(project, op);
+        case "grade":
+        case "ungrade":
+            return applyGradeOp(project, op);
         // R5 5 redaction edges
         case "redactionJoins":
             return { ...project, redactionJoins: { snapMs: op.snapMs } };
@@ -4485,9 +4721,19 @@ export function describeProject(project: EditProject, path: string) {
             // R5 10 multi-line texts: the lines it was written with (a long one also wraps at the block's width).
             lines: note.text.split("\n").length,
             ...(note.block ? { block: note.block } : {}),
+            ...(note.behind ? { behind: note.behind } : {}),
+            ...(note.look ? { look: note.look } : {}),
+            ...(note.color ? { color: note.color } : {}),
+            ...(note.accent ? { accent: note.accent } : {}),
+            ...(note.voice ? { voice: note.voice } : {}),
+            ...(note.speaker === undefined ? {} : { speaker: note.speaker }),
+            ...(note.words ? { timedWords: note.words.length } : {}),
+            ...(note.track ? { trackKeys: note.track.length } : {}),
         })),
+        ...(project.matte ? { matte: project.matte } : {}),
         // R4 6 animated captions
-        captionsStyle: project.captionsStyle ?? null,
+        captionsLook: project.captionsLook ?? null,
+        looks: Object.keys(project.looks ?? {}),
         // R4 10 progress bar and chapter strip
         progress: project.progress ?? null,
         // R4 9 intro and end cards: the export plays them around the movie; outputSeconds is the movie alone.
@@ -4502,6 +4748,8 @@ export function describeProject(project: EditProject, path: string) {
         })),
         // Round 4 fx-render: transitions (with every join), lenses, tilt.
         ...describeFx(project),
+        // Colour (grade.ts).
+        grade: project.grade ?? null,
         // fx B (round 4)
         cursorSmooth: project.cursorSmooth ?? null,
         autoSpeed: project.autoSpeed ?? null,

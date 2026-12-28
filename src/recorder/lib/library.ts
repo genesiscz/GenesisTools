@@ -6,6 +6,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { genesisAppBundlePath } from "@genesiscz/utils/macos/genesis-app";
+import { loadSignal, mayStartChild, noteChild } from "@genesiscz/utils/process/child-scope";
 import { classifyPid } from "@genesiscz/utils/process-identity";
 import { readRecordingManifestSafe, recordingsLibraryDir } from "@genesiscz/utils/screen-recorder/library";
 import { liveRecordingFolders } from "@genesiscz/utils/screen-recorder/live";
@@ -541,20 +542,29 @@ export function openLibraryWindow({ focus = true }: { focus?: boolean } = {}): v
 
 /** Opens the editor through Launch Services; a running recorder takes the request. */
 /**
- * The editor window's inspector tabs, as `--tab` takes them: the Swift `InspectorTab` cases, in the same order
- * (service.test.ts reads the Swift enum and fails when the two lists differ).
+ * What `--tab` opens in the editor window: a tool, by the ids of the Swift `RecorderTools`, and after them the names that
+ * only a tab of the classic look has (service.test.ts reads both Swift lists and fails when this one differs).
  */
 export const EDITOR_TABS = [
+    "cut",
+    "transitions",
+    "frame",
     "zoom",
-    "clip",
-    "hide",
-    "text",
-    "style",
-    "cursor",
+    "words",
     "captions",
-    "audio",
-    "export",
+    "text",
+    "notes",
+    "picture",
+    "mark",
+    "hide",
+    "colour",
+    "sound",
+    "cursor",
     "find",
+    "export",
+    "clip",
+    "style",
+    "audio",
 ] as const;
 export type EditorTab = (typeof EDITOR_TABS)[number];
 
@@ -606,10 +616,13 @@ export interface FaceRun {
 }
 
 /** Runs the app's recorder face headless (`--export`, `--still`, `--snapshot`); `signal` ends the run. */
-export async function runFaceProcess(argv: string[], signal?: AbortSignal): Promise<FaceRun> {
+export async function runFaceProcess(argv: string[], own?: AbortSignal): Promise<FaceRun> {
+    mayStartChild();
+    const signal = loadSignal(own);
     const binary = join(genesisAppBundlePath(), "Contents/MacOS/GenesisTools");
     log.debug({ binary, argv }, "recorder: headless face run");
     const child = spawn(binary, argv, { stdio: ["ignore", "pipe", "pipe"], ...(signal ? { signal } : {}) });
+    noteChild(child.pid);
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk: Buffer) => {
@@ -708,6 +721,13 @@ export function stillArgv({ path, atSeconds, out, full = false }: StillRequest):
     ];
 }
 
+export const looksArgv = (order: string): string[] => ["--recorder", "--looks", order];
+export const looksAnswerSchema = z.object({
+    ok: z.boolean(),
+    pictures: z.number().optional(),
+    error: z.string().optional(),
+});
+
 /** One frame of the edit as it exports (zoom, clicks, frame style), from a headless run of the recorder face. */
 export function stillOfEdit(request: StillRequest) {
     return runRecorderFace({ argv: stillArgv(request), schema: stillAnswerSchema, what: "still" });
@@ -755,10 +775,20 @@ export function sheetOfEdit(request: SheetRequest & { out: string }) {
     return runRecorderFace({ argv: sheetArgv(request), schema: sheetAnswerSchema, what: "sheet" });
 }
 
-export function exportArgv(path: string, out?: string, size?: { width?: number; height?: number }): string[] {
+/** How one export differs from the edit's own settings; nothing of it is saved. */
+export interface ExportLook {
+    width?: number;
+    height?: number;
+    /** At most this many frames a second. An app built before the option ignores it. */
+    fps?: number;
+}
+
+export function exportArgv(path: string, out?: string, look: ExportLook = {}): string[] {
+    const { width, height, fps } = look;
     // R5 3 export size: "--size 1280x720", "--size 1280x" or "--size x720".
-    const sized = size ? ["--size", `${size.width ?? ""}x${size.height ?? ""}`] : [];
-    return ["--recorder", "--export", path, "--json", ...(out ? ["--out", resolve(out)] : []), ...sized];
+    const sized = width || height ? ["--size", `${width ?? ""}x${height ?? ""}`] : [];
+    const paced = fps ? ["--fps", String(fps)] : [];
+    return ["--recorder", "--export", path, "--json", ...(out ? ["--out", resolve(out)] : []), ...sized, ...paced];
 }
 
 /**

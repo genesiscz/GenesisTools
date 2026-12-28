@@ -71,7 +71,7 @@ import {
     zoomShownAt,
 } from "@genesiscz/utils/recording-editor/project";
 import { SUBTITLE_FORMATS, type SubtitleFormat } from "@genesiscz/utils/recording-editor/subtitles";
-import type { CutMatch, FillerLevel } from "@genesiscz/utils/recording-editor/transcript-cuts";
+import { type CutMatch, type FillerLevel, lineSpokenAt } from "@genesiscz/utils/recording-editor/transcript-cuts";
 import { VOICEOVER_CARDS, type VoiceoverCard } from "@genesiscz/utils/recording-editor/voiceovers";
 import { ReplToolset, type ToolsetContext } from "@genesiscz/utils/repl/toolset";
 import { recorderSetSchema, settingsPatchOf } from "@genesiscz/utils/repl/toolsets/recorder";
@@ -211,7 +211,7 @@ const demoParamsSchema = z
     .strict();
 
 const movieDoc =
-    "{ path, revision, updatedBy, video, sourceSeconds, outputSeconds, clips, zooms, redactions, audio, export, clicks, frame, cursor, camera, captions, keys, transcriptFixes, motion, shapes, texts, lanes, layers?, transitions, lenses, tilt, warnings? }";
+    "{ path, revision, updatedBy, video, sourceSeconds, outputSeconds, clips, zooms, redactions, audio, export, clicks, frame, cursor, camera, captions, keys, transcriptFixes, motion, shapes, texts, lanes, layers?, transitions, lenses, tilt, grade?, warnings? }";
 
 /** What every edit method returns, short: the full field list once, on info(), keeps describe()'s lines readable. */
 const editResult =
@@ -269,8 +269,9 @@ function editById(tag: "audioLane" | "layer", doc: string) {
     return edit(tag, fields.pick({ id: true }).extend({ changes: fields.omit({ id: true }) }), doc, ["id", "changes"]);
 }
 
-const layerAddFields = opParams("layerAdd");
-type LayerAddOptions = Omit<Extract<EditOp, { op: "layerAdd" }>, "op" | "file" | "kind"> & {
+/** `addLayer` takes a file; a part of the movie itself (source "movie") goes through `apply`. */
+const layerAddFields = opParams("layerAdd").omit({ source: true });
+type LayerAddOptions = Omit<Extract<EditOp, { op: "layerAdd" }>, "op" | "file" | "kind" | "source"> & {
     kind?: MediaLayer["kind"];
 };
 
@@ -324,7 +325,12 @@ const movieMethods = [
     ),
     opEdit(
         "text",
-        'animate { kind: "typewriter" | "slideUp" | "fade", ms (600) } is how it comes in (a fade by default). Puts a line of text over the picture from `from` to `to` (source seconds or "m:ss"): a title or a step\'s name. x, y is its centre (the centre of its block, below) as 0...1 of the CANVAS from the top left (0.5, 0.12, top middle, by default), so it stays put through a zoom; size is the text height as a fraction of the short side (0.055); style "plate" (white on a dark plate, default) | "plain" (white with a shadow). It fades in and out. The result lists texts with their ids. Several lines: "\\n" starts a new line (text: "Step 1\\nOpen the inbox"), and a line longer than the block wraps; the whole text is drawn, up to 500 characters (a longer one is refused, never cut). block { width: 0.15–0.95 of the canvas width (0.8), align: "left" | "center" | "right" } is the box the text sits in, centred on x: its lines wrap at its width, and align lines them up and places the text in the box by what shows of it: a "plate" text\'s plate, a "plain" text\'s letters (it draws no plate). "left" puts that left edge at the block\'s left edge (x - width / 2), "right" puts its right edge at the block\'s right edge (x + width / 2), and "center" (the default) centres the text on x; the plate, or a plain text\'s letters, stays inside the canvas. So texts with the same x, block and style line up whatever their lengths and sizes: with block: { width: 0.35, align: "left" } beside a phone (frame({ preset: "phone-left" }), x 0.62), a title and its subtitle both start at 0.445 of the width. info().texts[].lines counts the lines it was written with.'
+        'animate { kind: "typewriter" | "slideUp" | "fade", ms (600) } is how it comes in (a fade by default). Puts a line of text over the picture from `from` to `to` (source seconds or "m:ss"): a title or a step\'s name. x, y is its centre (the centre of its block, below) as 0...1 of the CANVAS from the top left (0.5, 0.12, top middle, by default), so it stays put through a zoom; size is the text height as a fraction of the short side (0.055); style "plate" (white on a dark plate, default) | "plain" (white with a shadow). It fades in and out. The result lists texts with their ids. Several lines: "\\n" starts a new line (text: "Step 1\\nOpen the inbox"), and a line longer than the block wraps; the whole text is drawn, up to 500 characters (a longer one is refused, never cut). block { width: 0.15–0.95 of the canvas width (0.8), align: "left" | "center" | "right" } is the box the text sits in, centred on x: its lines wrap at its width, and align lines them up and places the text in the box by what shows of it: a "plate" text\'s plate, a "plain" text\'s letters (it draws no plate). "left" puts that left edge at the block\'s left edge (x - width / 2), "right" puts its right edge at the block\'s right edge (x + width / 2), and "center" (the default) centres the text on x; the plate, or a plain text\'s letters, stays inside the canvas. So texts with the same x, block and style line up whatever their lengths and sizes: with block: { width: 0.35, align: "left" } beside a phone (frame({ preset: "phone-left" }), x 0.62), a title and its subtitle both start at 0.445 of the width. info().texts[].lines counts the lines it was written with. behind: "person" puts it behind the person of the movie and under the captions, and its size may then go up to 0.4 (0.15 in front); the person is cut out by the matte that `tools clips scan --matte` writes beside the movie, and check() says when that file is missing. look is a look of the library or of the edit (look()) in place of style: letters, box, how the words come and go. color colours the letters, accent { word (from 0), color } one word; without a look they keep the style as a look. words [{ from, to }] says when each word is said (a look can light it up then), voice "shout" and speaker (from 0) how and by whom, and track [{ at, x, y }] moves the centre over time (x or y in setText ends that).'
+    ),
+    opEdit(
+        "look",
+        "The edit's own version of a look, for every text and caption that names it: how the letters look (type, fill, outline, shadow, glow, box), what a note adds (rows: other letters for each line as it was typed; box.bar; box.come and box.leave: the box moves by itself), how many words stand together (card), how the words come, light up and go (show, come, stay, said, accent, shout, leave) and the colours of the speakers. Each length is a share of the letters' size. A look of the library needs no such call: text({ look: \"outline\" }) copies it into the edit, and look() with the same id then changes it here only. info().looks lists the ids this edit has.",
+        ["id", "look"]
     ),
     opEdit("untext", "Removes a text by its id.", ["id"]),
     opEdit(
@@ -403,7 +409,7 @@ const movieMethods = [
     }),
     editById(
         "audioLane",
-        `Mutes, sets volume (0–2), or renames one sound lane. Returns the edit summary from the audioLane op in ${toolCommand("recorder apply")}.`
+        `Mutes, sets volume (0–2), renames one sound lane, or with file plays a sound file instead of the movie's own track ("" goes back). Returns the edit summary from the audioLane op in ${toolCommand("recorder apply")}.`
     ),
     opEdit(
         "audioMute",
@@ -427,13 +433,13 @@ const movieMethods = [
         name: "addLayer",
         // The service resolves a param named "file" against the caller's cwd. A layer's bare file lives beside the movie.
         params: z.strictObject({
-            layerFile: layerAddFields.shape.file,
+            layerFile: z.string().min(1),
             options: layerAddFields.omit({ file: true }).partial({ kind: true }).optional(),
         }),
         positional: ["layerFile", "options"],
         result: z.string(),
         resultName: "string",
-        doc: `Adds an image or video above the existing layers and returns its id. A bare file name is beside the movie. Set options.kind when the extension does not identify the media. startUs and endUs are source microseconds. Runs the layerAdd op from ${toolCommand("recorder apply")}.`,
+        doc: `Adds an image or video above the existing layers and returns its id. A bare file name is beside the movie. Set options.kind when the extension does not identify the media. startUs and endUs are source microseconds. crop { x, y, width, height } (0..1 of the source from its top left) shows a part of it. A part of the movie itself, such as a webcam above the game, is apply([{ op: "layerAdd", kind: "video", source: "movie", crop, x, y, width }]): it plays with the movie and lies under the captions. behind: "texts" puts a layer under the captions and texts (a new video stands there unless you say otherwise), behind: "person" also behind the person of the movie (it needs the matte of tools clips scan --matte). With source "movie" and behind "person" the whole picture goes grey and the person keeps the colour; look: "depth" moves the camera towards the person instead, who comes nearer than the room (x and y are the point it goes to). track [{ atUs, x, y, width, crop }] moves a layer evenly from place to place over its time. Runs the layerAdd op from ${toolCommand("recorder apply")}.`,
         effect: "reversible",
     }),
     editById(
@@ -467,7 +473,7 @@ const movieMethods = [
     ),
     opEdit(
         "shape",
-        'Draws an "arrow", a "box" or a "circle" over the SOURCE picture from `from` to `to` (source seconds), so it moves with a zoom: an arrow from start { x, y } to its head at end (where it points), a box or circle between the two corners; 0...1 of the picture from its top left. Without start and end, at { x, y } is the point it marks (an arrow points at it, a box or circle goes round it; absent: the pointer at `from`, else the middle). color "#RRGGBB" (red #FF3B30), width 0.002 to 0.03 of the short side (0.006). It draws itself on and fades out; appear "fade" fades it in instead and "none" shows it at once. unshape(id) removes it.'
+        'Draws an "arrow", a "box" or a "circle" over the SOURCE picture from `from` to `to` (source seconds), so it moves with a zoom: an arrow from start { x, y } to its head at end (where it points), a box or circle between the two corners; 0...1 of the picture from its top left. Without start and end, at { x, y } is the point it marks (an arrow points at it, a box or circle goes round it; absent: the pointer at `from`, else the middle). color "#RRGGBB" (red #FF3B30), width 0.002 to 0.03 of the short side (0.006). It draws itself on and fades out; appear "fade" fades it in instead and "none" shows it at once. track [{ at, x, y, width, height }] is where the marked thing is over time: a box or circle takes that place, an arrow points at its edge. unshape(id) removes it.'
     ),
     edit(
         "arrow",
@@ -570,7 +576,7 @@ const movieMethods = [
     ),
     opEdit(
         "frame",
-        'Puts the movie on a background: aspect (the canvas: "16:9", "4:3", "1:1", "9:16" or "source"; its short side is the movie height), fit ("contain" the whole movie, or "cover": cropped to fill the room inside the padding, following the cursor; padding 0 for edge to edge), padding (0.06 of the canvas\'s short side), cornerRadius (0.012 of the canvas\'s short side), shadow, background { kind: "gradient" | "color" | "image" | "none", colors, image (a picture file; kind image), blur (0–1) }; enabled: false removes it. layout { align: "center" | "left" | "right" | "top" | "bottom", scale: 0.5–3 } places the picture against one edge (inside the padding) and sizes it. Above 1 the picture grows inside the padding and is cropped to it, and layout.focus { x, y } (0..1 of the picture from its top left, the centre by default) picks the part that stays in view: a whole phone is at most about 0.27 of a 16:9 width, so layout { scale: 1.5, focus: { x: 0.5, y: 1 } } makes it about 0.36 wide and keeps its bottom (a tab bar) in view while a third of its top is out. preset sets aspect, fit (contain, the whole phone), padding, corner radius and layout for a phone recording, and the call\'s own fields win: "phone-left" / "phone-right" (16:9, the whole phone against one side, about 0.24 to 0.27 of the width, the rest free for texts at x 0.62 or 0.38), "phone-portrait" (9:16, the phone from the top with the bottom eighth free for captions, for Shorts). Example: frame({ preset: "phone-left", layout: { scale: 1.1 } }), then text({ from, to, text: "Line one\\nLine two", x: 0.64 }).'
+        'Puts the movie on a background: aspect (the canvas: "16:9", "4:3", "1:1", "9:16" or "source"; its short side is the movie height, and an upright movie at "9:16" keeps its own pixels), fit ("contain" the whole movie, or "cover": cropped to fill the room inside the padding, following the cursor; padding 0 for edge to edge), padding (0.06 of the canvas\'s short side), cornerRadius (0.012 of the canvas\'s short side), shadow, background { kind: "gradient" | "color" | "image" | "none", colors, image (a picture file; kind image), blur (0–1) }; enabled: false removes it. layout { align: "center" | "left" | "right" | "top" | "bottom", scale: 0.5–3 } places the picture against one edge (inside the padding) and sizes it. Above 1 the picture grows inside the padding and is cropped to it, and layout.focus { x, y } (0..1 of the picture from its top left, the centre by default) picks the part that stays in view: a whole phone is at most about 0.27 of a 16:9 width, so layout { scale: 1.5, focus: { x: 0.5, y: 1 } } makes it about 0.36 wide and keeps its bottom (a tab bar) in view while a third of its top is out. layout.focusTrack [{ atUs, x, y, ease }] moves that part over time (a camera that follows a head; also under fit "cover", where it replaces the cursor): atUs are source microseconds, ease is how the view reaches the point ("smooth" by default, "linear" or "cut"), two points with the same place hold it, and [] removes the track. preset sets aspect, fit (contain, the whole phone), padding, corner radius and layout for a phone recording, and the call\'s own fields win: "phone-left" / "phone-right" (16:9, the whole phone against one side, about 0.24 to 0.27 of the width, the rest free for texts at x 0.62 or 0.38), "phone-portrait" (9:16, the phone from the top with the bottom eighth free for captions, for Shorts). Example: frame({ preset: "phone-left", layout: { scale: 1.1 } }), then text({ from, to, text: "Line one\\nLine two", x: 0.64 }).'
     ),
     opEdit(
         "removeIdle",
@@ -603,7 +609,7 @@ const movieMethods = [
         name: "lineWords",
         params: z.object({ at: sourceTimeSchema.optional() }).strict(),
         result: z.unknown(),
-        resultName: "{ start, end, text, plays, words: { word, fold, start, end, estimated }[] }[]",
+        resultName: "{ start, end, text, plays, words: { word, fold, start, end, estimated, filler? }[] }[]",
         doc: "The words of every transcript line (or of the line spoken at `at`) as cutWords splits and times them: pick words, then cutWords({ at: line.start, words, occurrence }), where occurrence counts the earlier places of the same folded words in that line.",
         effect: "read",
     }),
@@ -984,7 +990,7 @@ const movieMethods = [
             })
             .strict(),
         result: z.unknown(),
-        doc: 'Opens the edit in the recorder window (behind the front window unless focus: true), at OUTPUT seconds `at` and on the inspector `tab` ("zoom", "clip", "hide", "text", "style", "cursor", "captions", "audio", "export"), so you can show the user a moment.',
+        doc: 'Opens the edit in the recorder window (behind the front window unless focus: true), at OUTPUT seconds `at` and with the tool `tab` open ("cut", "frame", "zoom", "words", "captions", "text", "notes", "picture", "mark", "hide", "sound", "cursor", "find", "export"), so you can show the user a moment.',
         effect: "reversible",
         reaches: ["user"],
     }),
@@ -1030,7 +1036,7 @@ const movieMethods = [
     // R4 6 animated captions
     opEdit(
         "captionsStyle",
-        'How the captions animate: kind "karaoke" (the default once set) colours each word as it is said, in color ("#FFD60A"), from the transcript\'s word times (cut-words uses the same; estimated from the letters when the transcription has none); "line" shows each line at once. Captions themselves are captions({ show: true }). enabled: false goes back to plain lines.'
+        'The look of the captions: look is an id of the library (tools clips styles lists it) or one that apply([{ op: "look", id, look }]) defined. kind "karaoke" is the look of that name (the default once set): it colours each word as it is said, in color ("#FFD60A"), from the transcript\'s word times (cut-words uses the same; estimated from the letters when the transcription has none); "line" shows each line at once. Captions themselves are captions({ show: true }). enabled: false goes back to plain lines.'
     ),
     // R4 10 progress bar and chapter strip
     opEdit(
@@ -1064,6 +1070,12 @@ const movieMethods = [
         "tilt",
         "The 3D tilt camera: a slight perspective tilt of the framed picture and its shadow (strength 0 to 1, 0.5), drifting slowly (drift, on), tilting in over the first inMs (1200) and out over the last outMs (1200). Best with a frame (frame()); without one the picture tilts over black. enabled: false removes it."
     ),
+    // Colour (src/utils/recording-editor/grade.ts).
+    opEdit(
+        "grade",
+        "Colour of the source picture: exposure (stops, -2 to 2, 0), contrast (0.5 to 1.5, 1), saturation (0 is grey, 1 as recorded, 2), warmth and tint (-1 to 1, 0). Numbers not given stay; reset: true starts from the movie as recorded. Without from/to/id it sets the whole movie; from and to (SOURCE seconds) make a stretch with its own colour that replaces the whole one for its time; id changes a stretch. Texts, layers and the frame keep their colour. info().grade shows it."
+    ),
+    opEdit("ungrade", "Removes a colour stretch by its id; without id, the colour of the whole movie."),
     // fx B (round 4): private data, smooth cursor, typing and waiting speed-ups.
     defineMethod({
         name: "privateData",
@@ -1358,7 +1370,7 @@ export const moviesApi = defineApi({
         "In an answer, from, to, at, start and end are source seconds and plays is output seconds (null where that moment is cut). The exceptions say so: itemsAt() gives output and source, info() gives sourceSeconds and outputSeconds, still() and sheet() cells give source and output, and a comment's at is when it was written. Output time is the movie without its cards: the exported file plays an intro card first, so info().exportTime gives introSeconds, endSeconds and exportSeconds, and a voiceover's exportPlays, a comment's exportPlays and a cell's export are times in the exported file. The doors that make something for the exported file use its clock: subtitles(), chapters(), the MP4's chapters and importComments() (a board shows the export); their clock: \"output\" gives the movie's own times.",
         "Every edit reads the file fresh and saves once, so the open window and you never overwrite each other.",
         'The edit is a file: it stays after the worker ends, and the next run starts from it. apply([{ op: "reset" }]) starts over; undo() takes back the last change, one of an earlier run too (<edit>.undo.json, 30 steps).',
-        "Limits: speed 0.25–16, zoom scale 1–4, focus x and y 0–1, volume 0–2.",
+        "Limits: speed 0.02–16 (silent below 0.25; one frame at 0.02 is a freeze), zoom scale 1–4, focus x and y 0–1, volume 0–2.",
     ],
 });
 
@@ -1777,6 +1789,10 @@ export class Movie {
         return this.change([{ op: "retime", ...options }]);
     }
 
+    async look(id: string, look: Extract<EditOp, { op: "look" }>["look"]) {
+        return this.change([{ op: "look", id, look }]);
+    }
+
     async untext(id: string) {
         return this.change([{ op: "untext", id }]);
     }
@@ -1904,7 +1920,7 @@ export class Movie {
             .parse(SafeJSON.parse(readFileSync(cache, "utf8"), { strict: true }));
         const ops = fixes.map(({ at, text }): EditOp => {
             const seconds = timeToUs(at) / 1_000_000;
-            const line = raw.segments.find((segment) => segment.start <= seconds + 0.0005 && seconds < segment.end);
+            const line = lineSpokenAt(raw.segments, seconds);
 
             if (!line) {
                 const near = raw.segments
@@ -2901,6 +2917,14 @@ export class Movie {
 
     async tilt(options: Omit<Extract<EditOp, { op: "tilt" }>, "op"> = {}) {
         return this.change([{ op: "tilt", ...options }]);
+    }
+
+    async grade(options: Omit<Extract<EditOp, { op: "grade" }>, "op"> = {}) {
+        return this.change([{ op: "grade", ...options }]);
+    }
+
+    async ungrade(options: Omit<Extract<EditOp, { op: "ungrade" }>, "op"> = {}) {
+        return this.change([{ op: "ungrade", ...options }]);
     }
 
     // fx B (round 4): private data, smooth cursor, typing and waiting speed-ups.

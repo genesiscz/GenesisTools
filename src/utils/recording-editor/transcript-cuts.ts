@@ -102,12 +102,20 @@ function toMatch(spans: WordSpan[], segment: TranscriptSegment, padSec: number):
     };
 }
 
+/** The line spoken at `atSec`. A line can go on over the start of the next one, so the one that starts there wins. */
+export function lineSpokenAt<T extends { start: number; end: number }>(
+    segments: readonly T[],
+    atSec: number
+): T | undefined {
+    return (
+        segments.find((segment) => Math.abs(segment.start - atSec) <= 0.0005) ??
+        segments.find((segment) => segment.start <= atSec && atSec < segment.end)
+    );
+}
+
 /** The line spoken at `atSec` (or the nearest one that starts within 1 s of it). */
 export function lineAt(segments: readonly TranscriptSegment[], atSec: number): TranscriptSegment | undefined {
-    return (
-        segments.find((segment) => segment.start <= atSec + 0.0005 && atSec < segment.end) ??
-        segments.find((segment) => Math.abs(segment.start - atSec) <= 1)
-    );
+    return lineSpokenAt(segments, atSec) ?? segments.find((segment) => Math.abs(segment.start - atSec) <= 1);
 }
 
 function assertPadMs(padMs: number | undefined): void {

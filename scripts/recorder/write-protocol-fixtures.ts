@@ -14,6 +14,9 @@
  * computes every case again and fails when a rule changed and this was not run; Tests/RecorderFrameRulesTests.swift
  * replays the file against the Swift twins.
  *
+ * And `src/utils/recording-editor/transitions.cases.json` (transitionCases in transition-sides.ts): what both sides of
+ * each library transition draw, which the Swift renderer must match.
+ *
  * Run: bun scripts/recorder/write-protocol-fixtures.ts
  */
 import { writeFileSync } from "node:fs";
@@ -24,6 +27,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { zoomView } from "@genesiscz/utils/recording-editor/check";
 import { transitionJoins } from "@genesiscz/utils/recording-editor/fx";
+import { gradeCases } from "@genesiscz/utils/recording-editor/grade";
 import {
     type EditProject,
     editProjectSchema,
@@ -31,6 +35,7 @@ import {
     snappedRedactionSpans,
     sourceTimeOf,
 } from "@genesiscz/utils/recording-editor/project";
+import { transitionCases } from "@genesiscz/utils/recording-editor/transition-sides";
 import { RpcError, rpcErrorBody } from "@genesiscz/utils/rpc/errors";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -292,6 +297,8 @@ if (import.meta.main) {
         [join(RECORDER_FIXTURES, "editor-golden.json"), editorGolden()],
         [join(RECORDER_FIXTURES, "screen-hit-ops.json"), screenHitOpsFixture()],
         [join(EDITOR_FIXTURES, "frame-rules.json"), frameRules()],
+        [join(EDITOR_FIXTURES, "..", "transitions.cases.json"), transitionCases()],
+        [join(EDITOR_FIXTURES, "..", "grade.cases.json"), gradeCases()],
     ];
 
     for (const [path, content] of files) {

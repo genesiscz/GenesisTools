@@ -2316,9 +2316,11 @@ describe("the movie method of every edit op", () => {
         setZoom: `Changes a zoom by its id: ${window}, and check() offers it as a fix in its action ops.`,
         setRedaction: `Changes a hidden part by its id: ${window}, and check() offers it as a fix in its action ops.`,
         setText: `Changes a text by its id: ${window}, and check() offers it as a fix in its action ops.`,
+        splitText: "Splits a caption where a cut goes through it: the clips do it by themselves with a cut.",
         setShape: `Changes a shape by its id: ${window}.`,
         trim: `Moves one clip's edge on the timeline: ${window}; cut and keep work on source time.`,
         deleteClip: `Deletes one clip of the timeline: ${window}; cut works on source time.`,
+        moveClip: `Puts one clip at another place in the playing order: ${window}.`,
         clipSpeed: `Plays one clip of the timeline faster: ${window}; speed works on source time.`,
         removeClickCircles: `Takes back annotateClicks' circles: ${window}.`,
         renameLane: `Names a lane: ${window}.`,
@@ -2348,10 +2350,10 @@ describe("the movie method of every edit op", () => {
         }
 
         if (tag === "layerAdd") {
-            // addLayer infers kind from the file when the caller omits it.
+            // addLayer infers kind from the file when the caller omits it. A part of the movie (source) goes through apply.
             return z.strictObject({
-                layerFile: fields.shape.file,
-                options: fields.omit({ file: true }).partial({ kind: true }).optional(),
+                layerFile: z.string().min(1),
+                options: fields.omit({ file: true, source: true }).partial({ kind: true }).optional(),
             });
         }
 
@@ -2545,17 +2547,21 @@ describe("the protocol fixture the Swift host tests read", () => {
     });
 });
 
-describe("the inspector tabs", () => {
-    test("the tabs the service, the CLI and the REPL accept are the Swift editor's InspectorTab cases, in order", () => {
+describe("the tools of the editor", () => {
+    test("the tabs the service, the CLI and the REPL accept are the Swift editor's tools and its classic tabs", () => {
         // The Find tab reached the Swift editor after the service schema was written, so render.snapshot refused
         // tab "find" (2026-11-05). One list on each side; this test keeps them equal.
-        const swift = readFileSync(
-            join(moduleDir(import.meta), "../../macos/GenesisTools/Sources/Parts/Recorder/Editor/EditorModel.swift"),
-            "utf8"
+        const editor = join(moduleDir(import.meta), "../../macos/GenesisTools/Sources/Parts/Recorder/Editor");
+        const names = (file: string, list: RegExp) =>
+            (readFileSync(join(editor, file), "utf8").match(list)?.[1] ?? "").split(",").map((name) => name.trim());
+        const tools = names("RecorderTools.swift", /static let ids: \[EditorToolID\] = \[\.([a-z, .]+)\]/).map((name) =>
+            name.replace(/^\./, "")
         );
-        const cases = swift.match(/enum InspectorTab: String[^{]*\{\s*case ([a-z, ]+)\n/)?.[1];
-        expect(cases).toBeDefined();
-        expect(cases?.split(",").map((name) => name.trim())).toEqual([...EDITOR_TABS]);
+        const tabs = names("Model/EditorModelTypes.swift", /enum ClassicTab: String[^{]*\{\s*case ([a-z, ]+)\n/);
+        expect(tools).toContain("cut");
+        expect(tabs).toContain("clip");
+        const accepted: string[] = [...EDITOR_TABS];
+        expect(accepted).toEqual([...tools, ...tabs.filter((tab) => !tools.includes(tab))]);
     });
 });
 

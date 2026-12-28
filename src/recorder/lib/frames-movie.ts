@@ -284,10 +284,29 @@ export function fitEditToPicture(
     };
     const layout = project.frame?.layout;
     const focus = layout?.focus && point(layout.focus, project.clips[0]?.fromUs ?? 0);
+    const focusTrack = layout?.focusTrack?.map((key) => {
+        const at = point(key, key.atUs);
+        return count(at) ? { ...key, ...at } : key;
+    });
+    const focused = layout?.focus !== undefined && count(focus);
     const frame =
-        project.frame && layout?.focus && count(focus)
-            ? { ...project.frame, layout: { ...layout, focus } }
+        project.frame && layout && (focused || focusTrack)
+            ? {
+                  ...project.frame,
+                  layout: { ...layout, ...(focused ? { focus } : {}), ...(focusTrack ? { focusTrack } : {}) },
+              }
             : project.frame;
+    const layers = project.layers && {
+        ...project.layers,
+        media: project.layers.media.map((layer) => {
+            if (layer.source !== "movie" || !layer.crop) {
+                return layer;
+            }
+
+            const crop = place(layer.crop, layer.startUs);
+            return count(crop) && crop.width >= 0.01 && crop.height >= 0.01 ? { ...layer, crop } : layer;
+        }),
+    };
 
     return {
         project: {
@@ -297,6 +316,7 @@ export function fitEditToPicture(
             ...(shapes ? { shapes } : {}),
             ...(lens ? { lens } : {}),
             ...(frame ? { frame } : {}),
+            ...(layers ? { layers } : {}),
         },
         moved,
         unplaced,
