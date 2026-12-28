@@ -740,3 +740,43 @@ describe("the confidence of a line that takes its voice's name", () => {
         }
     });
 });
+
+test("a saved person's name on a line keeps whom a person took off its voice", () => {
+    const [line] = savedLines({
+        labels: [
+            {
+                labeler: "voice",
+                index: 4,
+                seat: "call",
+                person: "Carol Example",
+                score: 0.6,
+                band: "check",
+                voiceGroup: "a",
+                refused: ["Alice Example"],
+                reviewOnly: true,
+                reason: "named",
+            },
+        ],
+        voices: new Map([[4, { vector: [1, 0, 0], seat: "call", model: "m" }]]),
+        hearings: [
+            {
+                index: 4,
+                fromSec: 10,
+                toSec: 12,
+                side: "call",
+                verified: true,
+                kind: "single",
+                digest: "d",
+                samples: 0,
+                share: 0.4,
+                seconds: 80,
+                main: { group: "a", share: 0.9, seconds: 3, nearness: 0.5 },
+            },
+        ],
+        people: [{ person: "Bob Example", prints: [{ vector: [1, 0, 0], seat: "call" }] }],
+        model: "m",
+        elsewhere: () => false,
+    });
+
+    expect(line).toMatchObject({ person: "Bob Example", refused: ["Alice Example"] });
+});

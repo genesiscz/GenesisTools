@@ -278,6 +278,13 @@ export class SharedMicrophone {
         }
 
         const refused = refusedFor(said, same);
+        // A line that was confirmed earlier keeps its name, and no longer speaks for a voice that refused it since.
+        for (const [group, { person }] of answers) {
+            if (refused(group, person)) {
+                answers.delete(group);
+            }
+        }
+
         const notOwner = new Set(groups.flatMap(({ group }) => (refused(group, selfName) ? [group] : [])));
         const lines = new Map<number, MicrophoneLine>();
         const all = new Map<string, MicrophoneVoice>();

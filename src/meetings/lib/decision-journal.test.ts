@@ -8033,6 +8033,20 @@ test("somebody else on a line takes off every name that the line shows or would 
     expect(shown()).toEqual(before);
 });
 
+test("somebody else on one of two lines of one second leaves the range that covers both", async () => {
+    const { lineRefusals } = await import("./refused-names");
+    const transcript = [10, 10].map((startSec) => ({ startSec, speaker: "Voice", text: "Yes." }));
+    const fx = await fixture(
+        [speakerRange("i1", 10, { speaker: "Alice Example", confidence: 0.9 })],
+        {},
+        { participants: [{ name: "Alice Example", from: ["hand"] }] }
+    );
+    const plan = lineRefusals(fx.store.read(fx.meeting.id)!, transcript, [0]);
+
+    expect(plan.items).toEqual([]);
+    expect(plan.findings).toMatchObject([{ line: 0, speaker: "Alice Example" }]);
+});
+
 describe("an answer names the lines that its clip plays", () => {
     const voice = Array.from({ length: 9 }, (_, index) => ({
         startSec: index * 10,
@@ -8194,6 +8208,17 @@ describe("an answer names the lines that its clip plays", () => {
         expect(several.read().items).toEqual(before.items);
         expect(several.read().speakers.assignments).toBeUndefined();
 
+        // Replacing that answer with this one only takes its assignment away, which is a skip in the log.
+        const replaced = await long();
+        const first = await replaced.answer("several people");
+        await replaced.journal().apply({
+            meeting: replaced.fx.meeting.id,
+            actor: person,
+            action: { kind: "answer", question: "i3", answer: "I cannot tell", replaces: first.entry!.token },
+        });
+        expect(replaced.read().speakers.assignments).toBeUndefined();
+        expect(replaced.fx.events().at(-1)).toMatchObject({ event: "skipped", item: "i3" });
+
         const unsure = await long();
         const skipped = await unsure.answer("I cannot tell");
         expect(skipped.entry?.changes.map((change) => change.id)).toEqual(["i3"]);
@@ -8213,6 +8238,21 @@ describe("an answer names the lines that its clip plays", () => {
         const prose = await long();
         await prose.answer("not Zita Example, it is a recording");
         expect(question(prose)).toMatchObject({ status: "suggested", comment: "not Zita Example, it is a recording" });
+    });
+
+    test("several people says nothing of a target that was struck from the answer", async () => {
+        const { answerQuestion } = await import("./question-answers");
+        const { read } = await long();
+        const record = read();
+        const question = record.items.find((item) => item.id === "i3");
+        const struck = question?.kind === "question" ? [...question.decides] : [];
+        expect(struck.length).toBeGreaterThan(0);
+        const before = structuredClone(record.items.filter((item) => struck.includes(item.id)));
+
+        answerQuestion(record, "i3", { answer: "several people", except: struck, transcript: voice, now });
+
+        expect(record.speakers.assignments).toBeUndefined();
+        expect(record.items.filter((item) => struck.includes(item.id))).toEqual(before);
     });
 
     test("a one-word name of nobody known is offered as a new person, or as the known people of that name", async () => {

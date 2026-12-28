@@ -465,6 +465,30 @@ describe("several voices at a microphone without seats", () => {
         expect(at(0.47, [said("i1", flo, 20)])?.at(3)).toMatchObject({ voice: "other", named: { person: flo } });
     });
 
+    test("a voice that a person said is not the owner takes no owner's name from a line confirmed before", () => {
+        const none = {
+            id: "i2",
+            kind: "question",
+            status: "confirmed",
+            about: "speaker",
+            fromSec: 200,
+            toSec: 218,
+            question: "Who is it?",
+            choices: [dana],
+            decides: [],
+            answer: "none of these",
+            decidedAt: start,
+            suggestedAt: start,
+            rules: [MeetingRule.User],
+            evidence: { voiceGroup: "brief", witnesses: { state: "voice-only", people: "voices" } },
+        };
+
+        expect(heardBy([said("i1", dana, 200)]).microphone?.voices.get("brief")?.name?.person).toBe(dana);
+        const refused = heardBy([said("i1", dana, 200), none]).microphone;
+        expect(refused?.voices.get("brief")?.name?.person).not.toBe(dana);
+        expect(refused?.voices.get("brief")?.voice).not.toBe("owner");
+    });
+
     test("a short answered owner voice leaves no other voice to be the owner by elimination", () => {
         const { microphone } = heardBy([said("i1", dana, 200), said("i2", eli, 0)]);
         expect(microphone?.voices.get("brief")?.voice).toBe("owner");

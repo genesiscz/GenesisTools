@@ -74,7 +74,11 @@ function voicePrediction(match: VoiceMatch | undefined, covering: SpeakerRange[]
  * and the last confirmed range of the line's label that covers it, a person assignment, and the label's rename. The
  * polished file's speaker diff reads the same facts, so both name a line alike.
  */
-export function lineSpeakerFacts(record: MeetingRecord, window: { fromSec: number; toSec: number }) {
+export function lineSpeakerFacts(
+    record: MeetingRecord,
+    window: { fromSec: number; toSec: number },
+    nameOf: (name: string) => string = (name) => name
+) {
     const ranges = record.items.filter(
         (item): item is SpeakerRange =>
             item.kind === "speaker-range" &&
@@ -83,7 +87,7 @@ export function lineSpeakerFacts(record: MeetingRecord, window: { fromSec: numbe
             item.fromSec <= window.toSec
     );
     const unlabeled = unlabeledStretches(record.items).filter((item) => item.status === "confirmed");
-    const refused = refusedNames(record);
+    const refused = refusedNames(record, nameOf);
     return (line: Pick<LineEvidence, "index" | "label" | "startSec">) => {
         const covering = ranges.filter(
             (item) =>
@@ -106,7 +110,7 @@ export function lineSpeakerFacts(record: MeetingRecord, window: { fromSec: numbe
                         !refusedOnLine(
                             refused,
                             { label: line.label, atSec: line.startSec, index: line.index },
-                            item.speaker
+                            nameOf(item.speaker)
                         )
                 )
             ),
@@ -127,7 +131,7 @@ export function lineSpeakerFacts(record: MeetingRecord, window: { fromSec: numbe
 /** `shown` is a person's name as the meeting shows it (`meetingNamer`). The line's label stays the source's own. */
 function lineNames(record: MeetingRecord, window: { fromSec: number; toSec: number }, shown: (name: string) => string) {
     const person = (name: string | null | undefined) => (name ? shown(name) : null);
-    const facts = lineSpeakerFacts(record, window);
+    const facts = lineSpeakerFacts(record, window, shown);
     const pairs = new Map<number, z.output<typeof echoPair>>();
     for (const item of record.items) {
         const index = item.evidence?.transcriptLine;

@@ -2527,3 +2527,83 @@ test("a name no person confirmed is marked in the note and says who stands behin
     expect(confirmed).not.toContain("°");
     expect(render({ settings: off }).markdown).not.toContain("°");
 });
+
+test("a name that a person took off a line is not suggested there under a name that was merged with it", () => {
+    const at = "2026-11-02T15:00:00.000Z";
+    const record = {
+        ...base,
+        items: [
+            item({
+                id: "i1",
+                kind: "speaker-range",
+                status: "rejected",
+                label: "Speaker 2",
+                fromSec: 30,
+                toSec: 30,
+                speaker: "Alice Example",
+                decision: {
+                    token: "t",
+                    previous: { status: "suggested" },
+                    actor: { kind: "listen" },
+                    entry: { action: "reject" },
+                },
+            }),
+            item({
+                id: "i2",
+                kind: "speaker-range",
+                status: "suggested",
+                label: "Speaker 2",
+                fromSec: 30,
+                toSec: 30,
+                speaker: "Alicia Novak",
+                confidence: 0.9,
+            }),
+        ],
+    };
+    const merges: PeopleMerge[] = [
+        { token: "m1", people: [{ name: "Alice Example" }, { name: "Alicia Novak" }], name: "Alice", at },
+    ];
+    const corrected = correctTranscript({ record, transcript, config, format: "json", withSuggested: true, merges });
+    const facts = lineSpeakerFacts(
+        record,
+        { fromSec: 0, toSec: 40 },
+        meetingNamer(record, merges)
+    )({ index: 3, label: "Speaker 2", startSec: 30 });
+
+    expect(corrected.entries[3]?.suggestedSpeaker).toBeUndefined();
+    expect(facts.suggested).toBeUndefined();
+});
+
+test("a join takes no suggested name that a person took off its line", () => {
+    const guess = item({
+        id: "i2",
+        kind: "speaker-range",
+        status: "suggested",
+        label: "Carol Example",
+        fromSec: 20,
+        toSec: 20,
+        speaker: "Alice Example",
+        confidence: 0.9,
+    });
+    const join = item({ id: "i3", kind: "join", atSec: 20, speaker: "Carol Example" });
+    const refusal = item({
+        id: "i1",
+        kind: "speaker-range",
+        status: "rejected",
+        label: "Carol Example",
+        fromSec: 20,
+        toSec: 20,
+        speaker: "Alice Example",
+        decision: {
+            token: "t",
+            previous: { status: "suggested" },
+            actor: { kind: "listen" },
+            entry: { action: "reject" },
+        },
+    });
+    const joined = (items: MeetingItem[]) =>
+        correctionsOf({ ...base, items }, config, { withSuggested: true, format: "json" }).joins?.[0]?.speaker;
+
+    expect(joined([guess, join])).toBe("Alice Example");
+    expect(joined([refusal, guess, join])).toBe("Carol Example");
+});

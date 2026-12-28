@@ -185,9 +185,15 @@ function reopenOverheard(input: {
         for (const item of confirmed.get(onLine) ?? []) {
             const line = item.evidence?.transcriptLine;
             const other = !same(item.speaker!, person) && (typeof line !== "number" || line === label.index);
-            const knew = known
-                .get(onLine)
-                ?.some((one) => same(one.speaker!, person) && one.suggestedAt < (item.decidedAt ?? ""));
+            // Two lines can start in one second under one label: a finding about the other one said nothing of this one.
+            const knew = known.get(onLine)?.some((one) => {
+                const at = one.evidence?.transcriptLine;
+                return (
+                    (typeof at !== "number" || at === label.index) &&
+                    same(one.speaker!, person) &&
+                    one.suggestedAt < (item.decidedAt ?? "")
+                );
+            });
 
             if (!other || knew) {
                 continue;
@@ -279,6 +285,8 @@ export function labeledItems(options: {
     samePerson?: SamePerson;
     /** A person's name as the meeting shows it, as the labels carry it (`inOneSpelling`). */
     nameOf?: (name: string) => string;
+    /** Whether this run lost the sound of a line. Such a line keeps what an earlier run heard of its voice. */
+    lostSound?: (index: number) => boolean;
 }): NewItem[] {
     const fuses = (options.fusion?.mode ?? DEFAULT_SPEAKER_FUSION) === "independent";
     const voiceMargin = options.fusion?.voiceMargin ?? DEFAULT_FUSION_VOICE_MARGIN;
@@ -303,7 +311,8 @@ export function labeledItems(options: {
     retireStaleCuts(record.items, options.labels);
     const doubts = options.sourceDoubts;
     // Only a run that names whole voices makes their guesses again.
-    const voicesNamed = options.labels.some((label) => label.witnesses !== undefined);
+    const heardVoices = new Set(options.labels.flatMap(({ index, witnesses }) => (witnesses ? [index] : [])));
+    const voicesNamed = heardVoices.size > 0;
     if (voicesNamed) {
         forgetAgreement(record.items);
     }
@@ -800,8 +809,9 @@ export function labeledItems(options: {
                     one.speaker === now.speaker &&
                     earlierVoiceGuess(one)
             );
+        const unassessed = options.lostSound?.(line) === true && !heardVoices.has(line);
         const settledBySource =
-            voiceFindingOf(now?.evidence) === undefined && sourceNames(entry.speaker, entry.startSec);
+            !unassessed && voiceFindingOf(now?.evidence) === undefined && sourceNames(entry.speaker, entry.startSec);
         if (item.status === "suggested" && (twin || settledBySource)) {
             item.status = "rejected";
             item.evidence = { ...item.evidence, retired: SOURCE_NAME_RETIREMENT };

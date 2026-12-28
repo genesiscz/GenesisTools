@@ -869,7 +869,11 @@ export function answerQuestion(
               })
             : undefined;
     if (stated && stated.kind !== "people") {
-        if (stated.kind === "several") {
+        const targeted = question.decides.length > 0;
+        // Before the lines are read: a struck target keeps its lines and their names.
+        detachTargets({ question, except: options.except });
+        // With every target struck the question says nothing of any line, not of the ones its own span covers either.
+        if (stated.kind === "several" && (!targeted || question.decides.length > 0)) {
             answerSeveral(record, question, {
                 transcript: options.transcript,
                 longestClipSec: options.longestClipSec ?? DEFAULT_LONGEST_CLIP_SEC,

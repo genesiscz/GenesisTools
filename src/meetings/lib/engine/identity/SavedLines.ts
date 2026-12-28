@@ -101,6 +101,7 @@ export function savedLines(input: {
             band: SAVED_LINE_CONFIDENCE >= SURE_CONFIDENCE ? "sure" : "check",
             ownSound: first.cosine,
             ...(old?.person === undefined ? {} : { next: { person: old.person, score: old.score ?? 0 } }),
+            ...(old?.refused ? { refused: old.refused } : {}),
             reviewOnly: true,
             reason: "named",
         });
