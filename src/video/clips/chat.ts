@@ -1,11 +1,20 @@
-import { appendFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+    appendFileSync,
+    existsSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    statSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { mapPool } from "@genesiscz/utils/async";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { regularFileBytes, writeThenPublish } from "./files";
 import { type DownloadProgress, progressCounter } from "./progress";
-import type { ChatMessage, ChatReader, Vod } from "./types";
+import type { ChatMessage, ChatRecording, ChatSource, Vod } from "./types";
 import { vodPartFileName } from "./vod";
 
 export interface ChatDownloadResult {
@@ -84,8 +93,8 @@ function linesOf(messages: string[]): string {
 
 /** Saves the chat of `fromSec`..`toSec` as one JSON line per message. A stopped run continues at its last saved chunk. */
 export async function downloadChat({
-    vod,
-    reader,
+    recording,
+    source,
     fromSec,
     toSec,
     output,
@@ -94,8 +103,8 @@ export async function downloadChat({
     signal,
     onProgress,
 }: {
-    vod: Vod;
-    reader: ChatReader;
+    recording: ChatRecording;
+    source: ChatSource;
     fromSec: number;
     toSec: number;
     output: string;
@@ -111,6 +120,7 @@ export async function downloadChat({
         return { output, status: "exists", messages, bytes: present };
     }
 
+    const { vod } = recording;
     const part = `${output}.part`;
     const header = { chatOf: `${vod.provider}:${vod.id}`, fromSec, toSec };
     const saved = resumePart({ path: part, header });
@@ -123,8 +133,8 @@ export async function downloadChat({
 
     const chunks: Array<{ fromSec: number; toSec: number }> = [];
 
-    for (let at = saved.doneToSec; at < toSec; at += reader.stretchSec) {
-        chunks.push({ fromSec: at, toSec: Math.min(toSec, at + reader.stretchSec) });
+    for (let at = saved.doneToSec; at < toSec; at += source.stretchSec) {
+        chunks.push({ fromSec: at, toSec: Math.min(toSec, at + source.stretchSec) });
     }
 
     const progress = progressCounter({
@@ -140,10 +150,10 @@ export async function downloadChat({
 
     await mapPool({
         items: chunks,
-        jobs,
+        jobs: Math.min(jobs, source.jobs),
         signal,
         task: async (chunk, index) => {
-            waiting.set(index, await reader.read({ ...chunk, signal }));
+            waiting.set(index, await source.read({ recording, ...chunk, signal }));
 
             for (let ready = waiting.get(next); ready; ready = waiting.get(next)) {
                 const lines = ready.map((message) => SafeJSON.stringify(message));
@@ -170,3 +180,70 @@ export async function downloadChat({
     logger.debug({ vod: vod.id, output, fromSec, toSec, messages: messages.length, status }, "Chat saved");
     return { output, status, messages: messages.length, bytes: statSync(output).size };
 }
+
+/** How often a running recording is written down. */
+const LIVE_STRETCH_SEC = 30;
+
+/**
+ * Writes the chat of a running stream into `<output>.live` while it runs, and names it `output` when the stream ends.
+ * A run started again goes on after the last message it saved; the source fills what it did not see from the replay.
+ */
+export async function recordLiveChat({
+    recording,
+    source,
+    output,
+    isLive,
+    signal,
+    onProgress,
+}: {
+    recording: ChatRecording;
+    source: ChatSource;
+    output: string;
+    isLive: () => Promise<boolean>;
+    signal?: AbortSignal;
+    onProgress?: (progress: { doneToSec: number; messages: number }) => void;
+}): Promise<{ output: string; messages: number }> {
+    const live = `${output}.live`;
+    const lines = existsSync(live) ? readFileSync(live, "utf8").split("\n").filter(Boolean) : [];
+    const seen = new Set<string>();
+    let doneToSec = 0;
+
+    for (const line of lines) {
+        const message = parseLine(line);
+        const known = liveLineSchema.safeParse(message);
+
+        if (known.success) {
+            seen.add(known.data.id);
+            doneToSec = Math.max(doneToSec, known.data.offsetSec);
+        }
+    }
+
+    for (;;) {
+        const running = await isLive();
+        const toSec = doneToSec + LIVE_STRETCH_SEC;
+        const fresh = (await source.read({ recording, fromSec: doneToSec, toSec, signal })).filter(
+            (message) => !seen.has(message.id)
+        );
+
+        for (const message of fresh) {
+            seen.add(message.id);
+        }
+
+        appendFileSync(live, linesOf(fresh.map((message) => SafeJSON.stringify(message))));
+        // A quiet stretch writes nothing; the time still says that somebody is recording this stream.
+        const writtenAt = new Date();
+        utimesSync(live, writtenAt, writtenAt);
+        doneToSec = toSec;
+        onProgress?.({ doneToSec, messages: seen.size });
+
+        // The stretch after the end of the stream was read too, so nothing is left.
+        if (!running) {
+            break;
+        }
+    }
+
+    renameSync(live, output);
+    return { output, messages: seen.size };
+}
+
+const liveLineSchema = z.object({ id: z.string(), offsetSec: z.number() });

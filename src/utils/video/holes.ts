@@ -160,9 +160,15 @@ export function missingSec(holes: readonly MediaHole[]): number {
     return Math.round(sum * 10) / 10;
 }
 
+/** The holes one after the other. One of the picture and one of the sound at the same time are one place. */
+export function holePlaces(holes: readonly MediaHole[]): MediaHole[] {
+    const sorted = holes.toSorted((a, b) => a.fromSec - b.fromSec);
+    return sorted.filter((hole, i) => !sorted.slice(0, i).some((other) => other.toSec > hole.fromSec));
+}
+
 /** "6.0 s are missing in 3 places, the first at 0:10". */
 export function sayHoles(holes: readonly MediaHole[]): string {
-    const places = holes.filter((hole, i) => !holes.slice(0, i).some((other) => other.toSec > hole.fromSec));
+    const places = holePlaces(holes);
     const where = formatTimecode(places[0]?.fromSec ?? 0);
     return `${missingSec(holes).toFixed(1)} s are missing ${places.length === 1 ? `at ${where}` : `in ${places.length} places, the first at ${where}`}`;
 }

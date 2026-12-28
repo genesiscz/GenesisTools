@@ -11,12 +11,13 @@ import {
     KICK_CLIP_SORTS,
     type KickClipSort,
     type KickVodInfo,
+    kickChannelHead,
+    kickClipPage,
     listKickClips,
     listKickVods,
     parseKickTarget,
 } from "./api";
 import { readKickChannel } from "./channel";
-import { openKickChat } from "./chat";
 import { readVodStartByClock } from "./clock";
 
 /** The 26 character ULID of a clip id (`clip_<ULID>`), which ends every Kick clip file name. */
@@ -385,6 +386,9 @@ export const kickProvider: ClipProvider = {
 
         return listKickClips({ ...options, sort });
     },
+    channelHead: kickChannelHead,
+    clipPage: kickClipPage,
+    playsAsListed: true,
     fetchClip: fetchKickClip,
     clipQualities: false,
     clipTimesFromPlaylist: true,
@@ -421,13 +425,7 @@ export const kickProvider: ClipProvider = {
         return readVodPlayback({ masterUrl: playlistOf(info), quality, fetchText: fetchKickText, signal });
     },
     fetchPlaylist: fetchKickText,
-    openChat: async (vod, signal) => {
-        const info = await fetchKickVod(vod.id, signal);
-        // The stream starts a few seconds after the VOD's first frame, so only a closed VOD counts from the stream start.
-        const playback = info.playlistUrl
-            ? await readVodPlayback({ masterUrl: info.playlistUrl, fetchText: fetchKickText, signal })
-            : null;
-        return openKickChat({ channel: vod.channel, startAt: playback?.startAt ?? vod.startedAt, signal });
-    },
+    refusal: async (vod) =>
+        vod.access === "public" ? null : "This recording is for subscribers only, so it is left alone.",
     placeClips: placeKickClips,
 };

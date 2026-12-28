@@ -21,7 +21,8 @@ import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { createBoxTable, formatDotStatus, truncateDisplay } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import { registerChannelCommand } from "../channel/command";
-import { chatFileName, downloadChat } from "./chat";
+import { chatFileName, downloadChat, recordLiveChat } from "./chat";
+import { pickChatSource } from "./chat-sources";
 import { type ClipFileState, checkClipFiles, sayCheck } from "./check";
 import { type ClipDownloadRow, downloadClips } from "./download";
 import { regularFileBytes } from "./files";
@@ -39,7 +40,15 @@ import {
 } from "./manifest";
 import { progressReporter } from "./progress";
 import { CLIP_PROVIDERS } from "./providers";
-import { CLIP_PROVIDER_IDS, CLIP_RANGES, type Clip, type ClipProvider, type ClipRange, type Vod } from "./types";
+import {
+    CHAT_SOURCE_IDS,
+    CLIP_PROVIDER_IDS,
+    CLIP_RANGES,
+    type Clip,
+    type ClipProvider,
+    type ClipRange,
+    type Vod,
+} from "./types";
 import { downloadVodPart } from "./vod";
 
 interface ListFlags {
@@ -78,6 +87,8 @@ interface ChatFlags {
     force?: boolean;
     progress?: boolean;
     json?: boolean;
+    source?: string;
+    chatFile?: string;
 }
 
 interface CheckFlags {
@@ -873,9 +884,40 @@ async function runDownloadChat(provider: ClipProvider, input: string, flags: Cha
     await withInterrupt(
         async (signal) => {
             const vod = await vodFromInput(provider, input, signal);
+            const refusal = await provider.refusal(vod, signal);
+
+            if (refusal) {
+                throw new Error(refusal);
+            }
+
+            const recording = { vod, file: flags.chatFile ? resolve(flags.chatFile) : undefined };
+            const prefer = await pickEnumFlag({
+                tool: `tools video ${provider.id}`,
+                subcommand: ["download-chat", input],
+                flag: "--source",
+                given: flags.source,
+                values: CHAT_SOURCE_IDS,
+            });
+
+            if (prefer === null) {
+                return;
+            }
+
+            const { source, why } = await pickChatSource(recording, { prefer, signal });
+            out.log.info(`Chat from ${source.title}: ${why}`);
 
             if (vod.live) {
-                throw new Error(`VOD ${vod.id} is still live; its chat can be saved once the stream has ended`);
+                const output = resolve(flags.out ?? chatFileName({ vod, fromSec: 0, toSec: vod.durationSec }));
+                mkdirSync(dirname(output), { recursive: true });
+                const saved = await recordLiveChat({
+                    recording,
+                    source,
+                    output,
+                    isLive: async () => (await provider.fetchVod(vod.id, signal)).live,
+                    signal,
+                });
+                out.println(`${saved.messages} messages written to ${saved.output}`);
+                return;
             }
 
             const toSec = Math.min(toFlag ?? vod.durationSec, vod.durationSec);
@@ -894,8 +936,8 @@ async function runDownloadChat(provider: ClipProvider, input: string, flags: Cha
                 progress: Boolean(flags.progress),
             });
             const result = await downloadChat({
-                vod,
-                reader: await provider.openChat(vod, signal),
+                recording,
+                source,
                 fromSec,
                 toSec,
                 output,
@@ -1060,6 +1102,11 @@ export function registerClipCommands(program: Command, provider: ClipProvider): 
         .option("--to <time>", "End, into the VOD (default: the VOD's end)")
         .option("--out <file>", "The file to write (default: named after the VOD, in this folder)")
         .option("--jobs <n>", "Stretches of the chat read at once", "4")
+        .option(
+            "--source [id]",
+            `Where the chat comes from (${CHAT_SOURCE_IDS.join(", ")}; default: the fastest that fits)`
+        )
+        .option("--chat-file <file>", "A saved chat or a TwitchDownloader JSON file to read instead")
         .option("--force", "Save it again even when the file exists")
         .option("--progress", "With --json: one JSON line per progress step on stderr")
         .option("--json", "Print where it was saved, and how many messages, as JSON")

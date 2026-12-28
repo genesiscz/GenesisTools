@@ -2,11 +2,21 @@ import { abortableSleep } from "@genesiscz/utils/async";
 import { fetchWithCheckedRedirects, readResponseTextBounded } from "@genesiscz/utils/http/checked-response";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { loadSignal } from "@genesiscz/utils/process/child-scope";
 import { redactUrlQueries } from "@genesiscz/utils/video/process";
 import { z } from "zod";
 import { requireProviderMediaUrl, validateProviderPlaylist } from "../clips/files";
 import type { FetchedText } from "../clips/hls";
-import { CLIP_RANGES, type Clip, type ClipRange, type ClipTarget, type Vod } from "../clips/types";
+import {
+    type ChannelHead,
+    CLIP_RANGES,
+    type Clip,
+    type ClipPage,
+    type ClipPageOptions,
+    type ClipRange,
+    type ClipTarget,
+    type Vod,
+} from "../clips/types";
 
 export const API_ROOT = "https://kick.com/api/v2";
 /**
@@ -17,6 +27,8 @@ export const API_ROOT = "https://kick.com/api/v2";
 export const WEB_ROOT = "https://web.kick.com/api/v1";
 /** The clip pages of a channel that may be empty in a row before the listing gives up. */
 const MAX_EMPTY_PAGES = 50;
+/** A wall asks for its next page again, so it does not walk far through empty ones at once. */
+const MAX_EMPTY_PAGES_OF_A_WALL = 5;
 const REQUEST_TIMEOUT_MS = 20_000;
 /**
  * Kick answers HTTP 429 after a few hundred quick requests (measured 2026-11-20: a backfill of 389 clips at 4 at once
@@ -105,12 +117,21 @@ const vodSchema = z.object({
     status: z.string().nullish(),
     /** The master playlist; empty in the list, while the stream is live and for a VOD Kick keeps closed. */
     recording_url: z.string().nullish(),
+    /** When Kick takes it away, about 30 days after the stream. */
+    original_expires_at: z.string().nullish(),
     channel: z.object({ slug: z.string() }),
 });
 
 const vodListSchema = z.object({ data: z.array(vodSchema) });
 const vodDetailSchema = z.object({ data: vodSchema });
-const channelIdSchema = z.object({ id: z.number() });
+const channelIdSchema = z.object({
+    id: z.number(),
+    slug: z.string().nullish(),
+    followers_count: z.coerce.number().nullish(),
+    livestream: z.object({ is_live: z.boolean() }).nullish(),
+    chatroom: z.object({ id: z.number() }).nullish(),
+    user: z.object({ profile_pic: z.string().nullish(), username: z.string().nullish() }).nullish(),
+});
 const clipListSchema = z.object({ data: z.object({ clips: z.array(clipSchema), cursor: z.string().nullish() }) });
 const clipDetailSchema = z.object({ data: clipSchema });
 
@@ -422,24 +443,74 @@ function toVod(raw: z.infer<typeof vodSchema>): KickVodInfo {
             live: raw.is_live,
             access,
             pageUrl: `https://kick.com/${raw.channel.slug}/videos/${raw.id}`,
+            expiresAt: raw.original_expires_at ?? null,
         },
         playlistUrl: raw.recording_url && access === "public" ? raw.recording_url : null,
     };
 }
 
-/** The web API takes a channel by its number only. */
-export async function kickChannelId(channel: string, signal?: AbortSignal): Promise<number> {
-    const { id } = await getKickJson({
+const readChannelHead = (channel: string, signal?: AbortSignal) =>
+    getKickJson({
         url: `${API_ROOT}/channels/${encodeURIComponent(channel)}`,
         schema: channelIdSchema,
         signal,
     });
-    return id;
+
+/** The web API takes a channel by its number only. */
+export async function kickChannelId(channel: string, signal?: AbortSignal): Promise<number> {
+    return (await readChannelHead(channel, signal)).id;
+}
+
+/** The channel's chat room, which the live chat is read from; its number is not the channel's. */
+export async function kickChatroomId(channel: string, signal?: AbortSignal): Promise<number> {
+    const { chatroom } = await readChannelHead(channel, signal);
+
+    if (!chatroom) {
+        throw new KickApiError(`Kick names no chat room for ${channel}`, null);
+    }
+
+    return chatroom.id;
+}
+
+const realtimeSchema = z.object({
+    data: z.object({
+        connections: z.array(z.object({ provider: z.string(), credentials: z.record(z.string(), z.unknown()) })),
+    }),
+});
+/** These two end up in a host name, so nothing but letters, digits, `_` and `-` is taken. */
+const pusherSchema = z.object({ app_key: z.string().regex(/^[\w-]+$/), cluster: z.string().regex(/^[\w-]+$/) });
+
+/**
+ * The WebSocket of Kick's chat. Kick rotates the key without notice (a fixed one stopped working on 2026-10-17 with
+ * Pusher error 4001), so it is asked for before every connection, as kick.com's own page does.
+ */
+export async function kickPusherUrl(signal?: AbortSignal): Promise<string> {
+    const response = await fetch(`${WEB_ROOT}/realtime/connection`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "user-agent": BROWSER_USER_AGENT },
+        body: SafeJSON.stringify({
+            client: { id: crypto.randomUUID(), type: "web" },
+            capabilities: { accepted_providers: [{ provider: "pusher" }] },
+        }),
+        signal: loadSignal(signal, REQUEST_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+        throw new KickApiError(`Kick names no chat server: HTTP ${response.status}`, response.status);
+    }
+
+    const text = await readResponseTextBounded({ response, maxBytes: 64 * 1024 });
+    const { data } = realtimeSchema.parse(SafeJSON.parse(text, { strict: true }));
+    const pusher = data.connections.find((connection) => connection.provider === "pusher");
+    const { app_key, cluster } = pusherSchema.parse(pusher?.credentials);
+    return `wss://ws-${cluster}.pusher.com/app/${app_key}?protocol=7&client=js&version=8.4.0&flash=false`;
 }
 
 /** The channel's recent streams with their VODs, newest first, as the channel's Videos tab lists them. */
 export async function listKickVods(channel: string, signal?: AbortSignal): Promise<Vod[]> {
-    return vodsOfChannel(await kickChannelId(channel, signal), signal);
+    const { id, user } = await readChannelHead(channel, signal);
+    const vods = await vodsOfChannel(id, signal);
+    return vods.map((vod) => ({ ...vod, channelPicture: user?.profile_pic ?? null }));
 }
 
 async function vodsOfChannel(channelId: number, signal?: AbortSignal): Promise<Vod[]> {
@@ -519,6 +590,67 @@ function vodAt(vods: Vod[], at: string): Vod | undefined {
 }
 
 /**
+ * One page for a list that a person scrolls. The cursor carries the channel's number, so only the first page asks for it.
+ * Kick orders by time itself, and a page can be empty while more follow.
+ */
+export async function kickClipPage({ channel, sort, range, cursor, signal }: ClipPageOptions): Promise<ClipPage> {
+    const at = cursor?.match(/^(\d+):([\s\S]*)$/);
+    const channelId = at ? Number(at[1]) : await kickChannelId(channel, signal);
+    const kind: KickClipSort = sort === "newest" ? "date" : "view";
+    let next = at?.[2] ?? "";
+
+    for (let empty = 0; empty < MAX_EMPTY_PAGES_OF_A_WALL; empty++) {
+        const page = await kickClipPageRaw({ channelId, sort: kind, range, cursor: next, signal });
+        const after = page.cursor && page.cursor !== next ? `${channelId}:${page.cursor}` : null;
+
+        if (page.clips.length > 0 || !after) {
+            return { clips: page.clips.map((raw) => toClip(raw, null)), next: after, partial: null };
+        }
+
+        next = page.cursor ?? "";
+    }
+
+    return { clips: [], next: `${channelId}:${next}`, partial: null };
+}
+
+async function kickClipPageRaw({
+    channelId,
+    sort,
+    range,
+    cursor,
+    signal,
+}: {
+    channelId: number;
+    sort: KickClipSort;
+    range: ClipRange;
+    cursor: string;
+    signal?: AbortSignal;
+}): Promise<z.infer<typeof clipListSchema>["data"]> {
+    const params = new URLSearchParams({ sort: WEB_SORT[sort], time: range, cursor });
+    const { data } = await getKickJson({
+        url: `${WEB_ROOT}/channels/${channelId}/clips?${params}`,
+        schema: clipListSchema,
+        signal,
+    });
+    return data;
+}
+
+/** The head of a channel for a search by name. */
+export async function kickChannelHead(channel: string, signal?: AbortSignal): Promise<ChannelHead> {
+    const head = await readChannelHead(channel, signal);
+    const slug = head.slug ?? channel.toLowerCase();
+    return {
+        provider: "kick",
+        channel: slug,
+        name: head.user?.username ?? slug,
+        picture: head.user?.profile_pic ?? null,
+        followers: head.followers_count ?? null,
+        live: head.livestream?.is_live ?? false,
+        url: `https://kick.com/${slug}`,
+    };
+}
+
+/**
  * The channel's clips, page after page, until `limit` clips or the last page, which is the one without a cursor: a page
  * can be empty and still have pages after it. `since` keeps only clips made at or after it; sorted by date, the pages
  * stop at the first page that reaches back past it. The list names no VOD, so each clip gets the one of the channel's
@@ -549,10 +681,11 @@ export async function listKickClips({
     const seen = new Set<string>();
 
     while (clips.size < max) {
-        const params = new URLSearchParams({ sort: WEB_SORT[sort], time: range, cursor: cursor ?? "" });
-        const { data: page }: z.infer<typeof clipListSchema> = await getKickJson({
-            url: `${WEB_ROOT}/channels/${channelId}/clips?${params}`,
-            schema: clipListSchema,
+        const page: z.infer<typeof clipListSchema>["data"] = await kickClipPageRaw({
+            channelId,
+            sort,
+            range,
+            cursor: cursor ?? "",
             signal,
         });
         pages++;

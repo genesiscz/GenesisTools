@@ -7,17 +7,23 @@ import { type HlsMediaPlaylist, parsePlaylist } from "@genesiscz/utils/hls/playl
 import { SafeJSON } from "@genesiscz/utils/json";
 import { firstPictureSec, holesOf } from "@genesiscz/utils/video/holes";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
-import { readKickEmotes } from "../kick/chat";
+import { readVttCues, rollingWords } from "../kick/captions";
 import { kickProvider } from "../kick/provider";
 import { fetchTwitchClip } from "../twitch/api";
-import { openTwitchChat } from "../twitch/chat";
 import { downloadChat } from "./chat";
+import { pickChatSource } from "./chat-sources";
+import { readChatterinoLog } from "./chat-sources/chatterino";
+import { readChatFile } from "./chat-sources/file";
+import { parseIrcLine, twitchTagMessage } from "./chat-sources/irc";
+import { readKickEmotes } from "./chat-sources/kick-replay";
+import { uncovered } from "./chat-sources/live";
+import { twitchReplayReader } from "./chat-sources/twitch-replay";
 import { checkClipFiles } from "./check";
 import { clipFileName, downloadClip } from "./download";
 import { copyToMp4Command } from "./files";
 import { readStreamSpan } from "./hls";
 import { providerSection, readManifest, recordClips, updateManifestFile } from "./manifest";
-import type { ChatMessage, ChatReader, Clip, Vod } from "./types";
+import type { ChatMessage, ChatSource, Clip, Vod } from "./types";
 import { cutPlaylist } from "./vod";
 import { downloadVodParts, partCandidates } from "./vod-parts";
 
@@ -61,9 +67,16 @@ describe("downloadChat", () => {
     });
 
     /** One message a minute; `failFrom` makes the ranges from there on fail. */
-    function minuteReader(reads: number[], failFrom = Number.POSITIVE_INFINITY): ChatReader {
+    function minuteReader(reads: number[], failFrom = Number.POSITIVE_INFINITY): ChatSource {
         return {
+            id: "twitch-replay",
+            title: "one a minute",
+            kind: "replay",
+            version: 1,
+            speed: 1,
             stretchSec: 300,
+            jobs: 4,
+            can: async () => ({ ok: true, why: "test" }),
             read: async ({ fromSec, toSec }) => {
                 reads.push(fromSec);
 
@@ -76,8 +89,8 @@ describe("downloadChat", () => {
         };
     }
 
-    const run = (reader: ChatReader, output: string, toSec = 1200) =>
-        downloadChat({ vod: VOD, reader, fromSec: 0, toSec, output, force: false, jobs: 1 });
+    const run = (source: ChatSource, output: string, toSec = 1200) =>
+        downloadChat({ recording: { vod: VOD }, source, fromSec: 0, toSec, output, force: false, jobs: 1 });
 
     it("goes on after the last saved stretch, also when the run was killed in the middle of a write", async () => {
         const output = join(dir, "chat.jsonl");
@@ -139,7 +152,10 @@ describe("chat messages", () => {
         });
 
         try {
-            const messages = await openTwitchChat("123456").read({ fromSec: 100, toSec: 120 });
+            const messages = await twitchReplayReader("123456", { pace: async () => {} })({
+                fromSec: 100,
+                toSec: 120,
+            });
             expect(messages.map(({ offsetSec }) => offsetSec)).toEqual([100, 110]);
             expect(messages[0]).toMatchObject({ text: "hi Kappa", emotes: [{ id: "25", name: "Kappa" }], user: null });
             expect(queries).toHaveLength(2);
@@ -172,19 +188,19 @@ describe("Twitch's silent limit", () => {
             queries.push(String(init?.body));
             return Response.json({ data: { video: answers[queries.length - 1] } });
         });
-        const reader = openTwitchChat("123456", {
+        const read = twitchReplayReader("123456", {
             wait: async (ms) => {
                 waits.push(ms);
             },
         });
-        return { queries, waits, reader, done: () => fake.mockRestore() };
+        return { queries, waits, read, done: () => fake.mockRestore() };
     }
 
     it("waits for an empty page that was promised, and loses nothing", async () => {
         const site = twitch([{ comments: page([100], true) }, { comments: empty }, { comments: page([110], false) }]);
 
         try {
-            const messages = await site.reader.read({ fromSec: 100, toSec: 200 });
+            const messages = await site.read({ fromSec: 100, toSec: 200 });
             expect(messages.map(({ offsetSec }) => offsetSec)).toEqual([100, 110]);
             expect(site.waits).toEqual([10_500]);
         } finally {
@@ -201,13 +217,118 @@ describe("Twitch's silent limit", () => {
         ]);
 
         try {
-            await site.reader.read({ fromSec: 100, toSec: 200 });
-            expect(await site.reader.read({ fromSec: 500, toSec: 800 })).toEqual([]);
+            await site.read({ fromSec: 100, toSec: 200 });
+            expect(await site.read({ fromSec: 500, toSec: 800 })).toEqual([]);
             expect(site.queries[2]).toContain("canary: comments(contentOffsetSeconds: 100)");
             expect(site.waits).toEqual([10_500]);
         } finally {
             site.done();
         }
+    });
+});
+
+describe("chat sources", () => {
+    const ORIGIN = Date.parse("2026-01-02T10:00:00Z");
+
+    it("reads a Twitch IRC line with its emotes, and a sub notice as the replay shows it", () => {
+        const line = parseIrcLine(
+            "@display-name=Alice;emotes=25:6-10;id=m1;user-id=7;tmi-sent-ts=1 :alice!alice@alice.tmi.twitch.tv PRIVMSG #streamer_a :hello Kappa"
+        );
+        expect([line.command, line.nick, line.trailing]).toEqual(["PRIVMSG", "alice", "hello Kappa"]);
+        const said = twitchTagMessage({
+            tags: line.tags,
+            text: "hello Kappa",
+            sentAtMs: ORIGIN + 61_400,
+            originMs: ORIGIN,
+        });
+        expect(said).toMatchObject({
+            offsetSec: 61,
+            text: "hello Kappa",
+            user: { id: "7", name: "Alice" },
+            emotes: [{ id: "25", name: "Kappa" }],
+        });
+
+        const notice = parseIrcLine(
+            "@id=m2;system-msg=bob\\ssubscribed.;emotes= :tmi.twitch.tv USERNOTICE #streamer_a :yo"
+        );
+        const sub = twitchTagMessage({
+            tags: notice.tags,
+            text: notice.trailing ?? "",
+            sentAtMs: ORIGIN,
+            originMs: ORIGIN,
+        });
+        expect(sub?.text).toBe("bob subscribed. yo");
+        expect(twitchTagMessage({ tags: { "ban-duration": "5" }, text: "x", sentAtMs: 0, originMs: 0 })).toBeNull();
+    });
+
+    it("asks the replay for every stretch that no open connection saw", () => {
+        const covered = [
+            { from: 40, to: 70 },
+            { from: 80, to: null },
+        ];
+        expect(uncovered(covered, 0, 100)).toEqual([
+            { from: 0, to: 40 },
+            { from: 70, to: 80 },
+        ]);
+        expect(uncovered([], 5, 9)).toEqual([{ from: 5, to: 9 }]);
+        expect(uncovered(covered, 85, 200)).toEqual([]);
+    });
+
+    it("reads a Chatterino log in local time with its sessions", () => {
+        const origin = new Date("2026-01-02T10:00:00").getTime();
+        const read = readChatterinoLog(
+            "# Start logging at 2026-01-02 10:00:00 CET\n[10:00:05] alice: hi\n[10:00:09] Šárka sarka: ahoj: ty\n[10:00:10] bob subscribed with Prime.\n# Stop logging at 2026-01-02 10:30:00 CET\n",
+            "2026-01-02",
+            origin
+        );
+        expect(read.sessions).toEqual([{ from: origin, to: origin + 1_800_000 }]);
+        expect(read.messages.map((m) => [m.offsetSec, m.user?.name ?? null, m.text])).toEqual([
+            [5, "alice", "hi"],
+            [9, "sarka", "ahoj: ty"],
+            [10, null, "bob subscribed with Prime."],
+        ]);
+    });
+
+    it("reads a TwitchDownloader file and a saved chat", () => {
+        const downloaded = readChatFile(
+            SafeJSON.stringify({
+                comments: [
+                    {
+                        _id: "a",
+                        created_at: "2026-01-02T10:00:03Z",
+                        content_offset_seconds: 3,
+                        commenter: { _id: "1", display_name: "alice" },
+                        message: { body: "Kappa", fragments: [{ text: "Kappa", emoticon: { emoticon_id: "25" } }] },
+                    },
+                ],
+            })
+        );
+        expect(downloaded[0]).toMatchObject({ offsetSec: 3, text: "Kappa", emotes: [{ id: "25", name: "Kappa" }] });
+        const saved = `${SafeJSON.stringify(downloaded[0])}\n`;
+        expect(readChatFile(saved)).toEqual(downloaded);
+    });
+
+    it("takes the fastest source that can and says why the faster ones cannot", async () => {
+        const source = (id: "file" | "twitch-log" | "twitch-replay", speed: number, ok: boolean): ChatSource => ({
+            id,
+            title: id,
+            kind: "replay",
+            version: 1,
+            speed,
+            stretchSec: 1,
+            jobs: 1,
+            can: async () => ({ ok, why: `${id} ${ok}` }),
+            read: async () => [],
+        });
+        const sources = [
+            source("twitch-replay", 20, true),
+            source("twitch-log", 60, false),
+            source("file", 100, false),
+        ];
+        const picked = await pickChatSource({ vod: VOD }, { sources });
+        expect([picked.source.id, picked.why]).toEqual(["twitch-replay", "twitch-replay true"]);
+        expect(picked.refused.map((r) => r.id)).toEqual(["file", "twitch-log"]);
+        await expect(pickChatSource({ vod: VOD }, { sources, prefer: "twitch-log" })).rejects.toThrow("cannot read");
     });
 });
 
@@ -236,6 +357,21 @@ describe("Twitch clip places", () => {
         } finally {
             fake.mockRestore();
         }
+    });
+});
+
+describe("Kick's rolling subtitles", () => {
+    it("gives each word the time of the first cue that shows it, on the clock of the saved file", () => {
+        const cues = readVttCues(
+            "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:900000\n\n00:00:20.000 --> 00:00:20.500\nso we\n\n00:00:20.500 --> 00:00:21.000\nso we go\n\n00:00:21.000 --> 00:00:21.500\ngo\nhome\n"
+        );
+
+        expect(rollingWords(cues, 30).map(({ word, start }) => [word, start])).toEqual([
+            ["so", 0],
+            ["we", 0],
+            ["go", 0.5],
+            ["home", 1],
+        ]);
     });
 });
 

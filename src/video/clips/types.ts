@@ -56,6 +56,10 @@ export interface Vod {
     /** The site's own word (`public`, `subscriber_only`, …); `unknown` when the site's list does not say (Twitch). */
     access: string;
     pageUrl: string | null;
+    /** When the site takes the recording away, when it says so (Kick). */
+    expiresAt?: string | null;
+    /** The picture of the channel, when the same answer names it. */
+    channelPicture?: string | null;
 }
 
 /** What a command-line argument names. `sort` and `range` come from a clips page URL. */
@@ -144,12 +148,90 @@ export interface ChatMessage {
     emotes: ChatEmote[];
 }
 
-/** The chat replay of one VOD. */
-export interface ChatReader {
+/** What a chat is read for: the recording, and a chat file that a person names. */
+export interface ChatRecording {
+    vod: Vod;
+    file?: string;
+}
+
+export const CHAT_SOURCE_IDS = [
+    "file",
+    "chatterino",
+    "twitch-log",
+    "twitch-replay",
+    "kick-replay",
+    "twitch-live",
+    "kick-live",
+] as const;
+export type ChatSourceId = (typeof CHAT_SOURCE_IDS)[number];
+
+/** replay: the site's own replay. live: written while the stream runs. log: a public log service or a log on disk. */
+export type ChatSourceKind = "replay" | "live" | "log" | "file";
+
+/** `why`: one sentence for a person, why this source can give the chat, or why it cannot. */
+export interface ChatAbility {
+    ok: boolean;
+    why: string;
+}
+
+export interface ChatRange {
+    recording: ChatRecording;
+    fromSec: number;
+    toSec: number;
+    signal?: AbortSignal;
+}
+
+/**
+ * One way to get the chat of a recording: one file and one row in `CHAT_SOURCES` (`chat-sources/index.ts`).
+ */
+export interface ChatSource {
+    id: ChatSourceId;
+    title: string;
+    kind: ChatSourceKind;
+    /** Goes up when a repair changes what this reader saves. What an older one saved is read again. */
+    version: number;
+    /** The higher number is tried first. */
+    speed: number;
     /** How much is read, and saved, in one go: a stopped run loses at most this much of each worker's chat. */
     stretchSec: number;
+    /** How many stretches it reads side by side at most; a caller may ask for fewer. */
+    jobs: number;
+    /** Never loads the whole chat, but it proves what it says (it may read a few pages to compare). */
+    can(recording: ChatRecording, signal?: AbortSignal): Promise<ChatAbility>;
     /** The messages of `fromSec` (included) to `toSec` (not included), in order. Ranges can be read side by side. */
-    read(range: { fromSec: number; toSec: number; signal?: AbortSignal }): Promise<ChatMessage[]>;
+    read(range: ChatRange): Promise<ChatMessage[]>;
+}
+
+/** What a search by name shows of one channel. One request. */
+export interface ChannelHead {
+    provider: ClipProviderId;
+    channel: string;
+    name: string;
+    picture: string | null;
+    followers: number | null;
+    live: boolean;
+    url: string;
+}
+
+/** The orders that both sites can give a page in. */
+export const CLIP_PAGE_SORTS = ["views", "newest"] as const;
+export type ClipPageSort = (typeof CLIP_PAGE_SORTS)[number];
+
+export interface ClipPageOptions {
+    channel: string;
+    sort: ClipPageSort;
+    range: ClipRange;
+    /** `next` of the page before; null for the first page. */
+    cursor: string | null;
+    signal?: AbortSignal;
+}
+
+export interface ClipPage {
+    clips: Clip[];
+    /** The cursor of the next page, or null when there is none. */
+    next: string | null;
+    /** The order covers only so many of the most watched clips, because the site has no such order; null: all of them. */
+    partial: number | null;
 }
 
 /** Everything `tools video <provider>` needs from a site. Each member is one folder under `src/video/`. */
@@ -164,6 +246,12 @@ export interface ClipProvider {
     /** Throws when the input is not this site's clip, VOD, clips page or channel. */
     parseTarget(input: string): ClipTarget;
     listClips(options: ListClipsOptions): Promise<Clip[]>;
+    /** The head of a channel: its name and picture. One request, and it names a channel that there is not. */
+    channelHead(channel: string, signal?: AbortSignal): Promise<ChannelHead>;
+    /** One page of the clips of a channel, for a list that a person scrolls. One request for each page. */
+    clipPage(options: ClipPageOptions): Promise<ClipPage>;
+    /** Whether `Clip.mediaUrl` plays as it is listed; else `clipMedia` signs it, one request for one clip. */
+    playsAsListed: boolean;
     fetchClip(id: string, signal?: AbortSignal): Promise<Clip>;
     /** True when the site serves a clip in more than one quality (Twitch). Kick serves only the stream's own. */
     clipQualities: boolean;
@@ -180,6 +268,11 @@ export interface ClipProvider {
     /** What the channel says about itself; a source that fails is named in `failed`. Throws when the channel is unknown. */
     readChannel(channel: string, signal?: AbortSignal): Promise<ChannelProfile>;
     listVods(channel: string, signal?: AbortSignal): Promise<Vod[]>;
+    /**
+     * One sentence when the recording can be watched only with a login (subscribers only), so that nothing of it is
+     * loaded; null when anybody can watch it.
+     */
+    refusal(vod: Vod, signal?: AbortSignal): Promise<string | null>;
     /** One VOD by the id in its URL. */
     fetchVod(id: string, signal?: AbortSignal): Promise<Vod>;
     /** The VOD of the stream the clip was cut from; throws with the reason when the site gives no such VOD. */
@@ -188,8 +281,6 @@ export interface ClipProvider {
     vodPlayback(options: { vod: Vod; quality?: string; signal?: AbortSignal }): Promise<VodPlayback>;
     /** A playlist from the site's CDN, checked to name only that CDN. */
     fetchPlaylist: FetchText;
-    /** The chat replay of a finished stream; throws with the reason when the site keeps none. */
-    openChat(vod: Vod, signal?: AbortSignal): Promise<ChatReader>;
     /**
      * Each clip's place in its VOD, and the VODs it read for that. A failed request leaves a clip unplaced. `vod`: the
      * VOD and variant already read (a cut), used instead of reading the channel's VODs again.
