@@ -1,9 +1,9 @@
-import { formatLocalDate } from "@genesiscz/utils/date";
+import { formatLocalDate, getDaysInPeriodInclusive } from "@genesiscz/utils/date";
 import { readLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { dayLogPath } from "@genesiscz/utils/logger/day-logs";
-import type { ProcessMark } from "./process-mark";
+import { type ProcessMark, processMarksDir } from "./process-mark";
 
 function isProcessMark(value: unknown): value is ProcessMark {
     return (
@@ -36,12 +36,18 @@ export function findProcessMark({
     to: Date;
     dir?: string;
 }): ProcessMark | null {
-    const days = [...new Set([formatLocalDate(from), formatLocalDate(to)])];
+    // Every local day of the life: a test worker writes a line per file, and a start can cross midnight.
+    const days = getDaysInPeriodInclusive(
+        formatLocalDate(new Date(from.getTime() - SLACK_MS)),
+        formatLocalDate(new Date(to.getTime() + SLACK_MS))
+    ).map((day) => day.date);
     const needle = `"pid":${pid},`;
     let found: ProcessMark | null = null;
 
+    const logsDir = dir ?? processMarksDir();
+
     for (const day of days) {
-        const path = dayLogPath(day, { kind: "processes", dir });
+        const path = dayLogPath(day, { kind: "processes", dir: logsDir });
 
         if (!path) {
             continue;

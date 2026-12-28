@@ -11,10 +11,20 @@ import { describeProcessMark, findProcessMark } from "./process-marks";
 
 const REPO = join(import.meta.dir, "../../..");
 
-function marksDir(lines: object[], day = "2026-12-26"): string {
+/** Each line goes into the file of its local day, as the writer files it, so the tests hold in any time zone. */
+function marksDir<T extends { at: string }>(lines: T[]): string {
     const dir = mkdtempSync(join(tmpdir(), "process-marks-"));
-    const text = lines.map((line) => SafeJSON.stringify(line, { strict: true })).join("\n");
-    writeFileSync(join(dir, dayLogName(day, "processes")), `${text}\n{"v":1,"pid":91885,"cut`);
+    const byDay = new Map<string, string[]>();
+
+    for (const line of lines) {
+        const day = formatLocalDate(new Date(line.at));
+        byDay.set(day, [...(byDay.get(day) ?? []), SafeJSON.stringify(line, { strict: true })]);
+    }
+
+    for (const [day, texts] of byDay) {
+        writeFileSync(join(dir, dayLogName(day, "processes")), `${texts.join("\n")}\n{"v":1,"pid":91885,"cut`);
+    }
+
     return dir;
 }
 
@@ -26,6 +36,36 @@ describe("process marks", () => {
             shownArgs(["meetings", "join", "extra", "--token", "hunter", "--key=abc", "-pX9", "./a.ts", "Hi you"])
         ).toEqual(["meetings", "join", "…", "--token", "…", "--key…", "-p…", "./a.ts", "…"]);
         expect(shownArgs(["https://user:pw@example.com/a", "/tmp/x"])).toEqual(["…", "/tmp/x"]);
+    });
+
+    test("a file suffix does not show a URL, a login or the value of a flag or a secret's name", () => {
+        expect(shownArgs(["--url", "https://user:pw@example.com/a.json"])).toEqual(["--url", "…"]);
+        expect(shownArgs(["https://example.com/a.json?key=1", "user:pw@host/a.json"])).toEqual(["…", "…"]);
+        expect(shownArgs(["--password", "secret.json", "--api-key", "/a/b"])).toEqual([
+            "--password",
+            "…",
+            "--api-key",
+            "…",
+        ]);
+        expect(shownArgs(["set", "token", "abc.json"])).toEqual(["set", "token", "…"]);
+        expect(shownArgs(["-p", "hunter.md"])).toEqual(["-p", "…"]);
+        expect(shownArgs(["run", "x.test.ts", "--config", "conf/a.json"])).toEqual([
+            "run",
+            "x.test.ts",
+            "--config",
+            "conf/a.json",
+        ]);
+    });
+
+    test("Windows drive and share paths are paths", () => {
+        const paths = ["C:\\work\\data", "\\\\server\\share\\data", ".\\work"];
+        expect(shownArgs(paths)).toEqual(paths);
+    });
+
+    test("a day between the start and the crash is read too", () => {
+        const dir = marksDir([{ ...mark, at: "2026-12-26T12:00:00.000Z" }]);
+        const life = { from: new Date("2026-12-25T12:00:00.000Z"), to: new Date("2026-12-27T12:00:00.000Z") };
+        expect(findProcessMark({ pid: 91885, ...life, dir })?.main).toBe(mark.main);
     });
 
     test("the pid's line is the one inside the process's life, and a worker's last file wins", () => {
@@ -90,7 +130,14 @@ describe("process marks", () => {
         const script = join(home, "fixture.ts");
         writeFileSync(
             script,
-            `import { markProcess } from "${join(import.meta.dir, "process-mark.ts")}"; markProcess(); console.log(process.pid);`
+            [
+                `import { markProcess } from "${join(import.meta.dir, "process-mark.ts")}";`,
+                `import { findProcessMark } from "${join(import.meta.dir, "process-marks.ts")}";`,
+                "markProcess();",
+                // No `dir`: the reader must look where the writer wrote, not in the logs of GENESIS_TOOLS_HOME.
+                "const life = { from: new Date(Date.now() - 60_000), to: new Date() };",
+                "console.log(process.pid, findProcessMark({ pid: process.pid, ...life })?.pid);",
+            ].join("\n")
         );
         const child = Bun.spawnSync([process.execPath, script, "serve", "--token", "hunter"], {
             cwd: REPO,
@@ -108,8 +155,10 @@ describe("process marks", () => {
             .split("\n");
         expect(lines).toHaveLength(1);
         const written = SafeJSON.parse(lines[0] ?? "", { strict: true });
+        const [pid, found] = child.stdout.toString().trim().split(" ").map(Number);
+        expect(found).toBe(pid);
         expect(written).toMatchObject({
-            pid: Number(child.stdout.toString()),
+            pid,
             args: ["serve", "--token", "…"],
             store: "/scratch/store",
         });

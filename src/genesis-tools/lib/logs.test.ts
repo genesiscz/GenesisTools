@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendFailure, type FailureCaller, type ToolFailure } from "@genesiscz/utils/cli/failures/record";
 import { compressFile } from "@genesiscz/utils/compress/file";
+import { crashReports } from "./crash-reports";
 import { matchesDayLog, newestEntries, parseDayLogLine, prefilterFor } from "./day-log";
 import { groupFailures, loadFailures, matchesFailure, usageGaps } from "./failures";
 import { parseProfileLine, queryProfileLog } from "./profile-log";
@@ -52,6 +53,22 @@ function failure(overrides: Partial<ToolFailure>): ToolFailure {
         ...overrides,
     };
 }
+
+describe("crash reports", () => {
+    it("lists a report it cannot read beside the others", () => {
+        const dir = mkdtempSync(join(tmpdir(), "gt-crashes-"));
+        // A folder under a report's name refuses the read the way a permission does, on every system.
+        mkdirSync(join(dir, "bun-2026-12-26-041358.ips"));
+        writeFileSync(join(dir, "bun-2026-12-26-041400.ips"), "not a report");
+        const window = { from: new Date(0), to: new Date(Date.now() + 60_000) };
+
+        expect(
+            crashReports(window, dir)
+                .map((report) => report.summary)
+                .sort()
+        ).toEqual(["the report could not be read", "the report has no process facts"]);
+    });
+});
 
 describe("window", () => {
     it("reads relative and clock times and lists every day it touches", () => {

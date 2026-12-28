@@ -727,24 +727,28 @@ describe("recordSignalEnd", () => {
 describe("a run whose status reader went away", () => {
     it("finishes with its own exit code and records no failure", () => {
         const home = mkdtempSync(join(tmpdir(), "gt-failures-epipe-"));
+        const closed = join(home, "reader-closed");
         const script = [
             `import { watchToolRun } from "${join(import.meta.dir, "watch.ts")}";`,
+            `import { waitForPath } from "@genesiscz/utils/fs/watcher";`,
             `watchToolRun({ tool: "fixture", argv: ["run"], caller: () => null });`,
-            // The reader (`true`) ends at once, so some of these writes meet a closed pipe.
-            `for (let i = 0; i < 40; i++) { process.stderr.write("status\\n"); await Bun.sleep(5); }`,
-            `process.stdout.write("finished");`,
+            // Writes start only once the reader has closed the pipe, so every one of them meets a closed pipe.
+            `if (await waitForPath(process.env.READER_CLOSED, { timeoutMs: 10_000 })) {`,
+            `  for (let i = 0; i < 40; i++) { process.stderr.write("status\\n"); await Bun.sleep(5); }`,
+            `  process.stdout.write("finished");`,
+            `}`,
         ].join("\n");
         const startedAt = new Date();
         const child = Bun.spawnSync(
             [
                 "bash",
                 "-c",
-                'exec 3>&1; "$0" -e "$1" 2>&1 >&3 | true; exit "${PIPESTATUS[0]}"',
+                'exec 3>&1; "$0" -e "$1" 2>&1 >&3 | { exec 0<&-; : > "$READER_CLOSED"; }; exit "${PIPESTATUS[0]}"',
                 process.execPath,
                 script,
             ],
             {
-                env: { ...process.env, GENESIS_TOOLS_HOME: home, TZ: TEST_ZONE },
+                env: { ...process.env, GENESIS_TOOLS_HOME: home, TZ: TEST_ZONE, READER_CLOSED: closed },
                 stdout: "pipe",
                 stderr: "ignore",
                 timeout: 20_000,
