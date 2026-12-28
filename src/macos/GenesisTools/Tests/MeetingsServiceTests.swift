@@ -2023,7 +2023,8 @@ extension MeetingsServiceTests {
         let shown = try MeetingQuestionPicture.text(answer, name: "I2-question-typed", native: true)
         let words = shown.split { !$0.isLetter }.joined(separator: " ")
         XCTAssertTrue(words.contains("Use Alice Example"), shown)
-        XCTAssertTrue(words.contains("Use Example Alice as typed"), shown)
+        // Not the "Use" before the quotation mark: the reader takes that mark for a letter now and then ("UseiExample").
+        XCTAssertTrue(words.contains("Example Alice as typed"), shown)
         XCTAssertFalse(words.contains("as new speaker"), shown)
 
         let contacts = PersonPicker(people: [person], query: .constant(typed), pick: { _ in }, addNew: { _ in })
