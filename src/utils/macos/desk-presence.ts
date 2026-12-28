@@ -50,15 +50,20 @@ export async function readDeskPresence(): Promise<DeskPresence> {
     return presence;
 }
 
-/** Away from the desk: locked, or idle at least `idleMinutes`. Unknown counts as away, so a push is never lost. */
-export function awayFromDesk(presence: DeskPresence, idleMinutes: number): boolean {
-    if (presence.locked !== false) {
-        return true;
+/**
+ * Away from the desk: locked, or idle at least `idleMinutes`. What a Mac under load does not say in time counts as away
+ * for a push, so that none is lost. Work that must not disturb him passes `unknown: "here"`: it began while he typed.
+ */
+export function awayFromDesk(
+    { locked, idleSeconds }: DeskPresence,
+    idleMinutes: number,
+    { unknown = "away" }: { unknown?: "away" | "here" } = {}
+): boolean {
+    const isIdle = idleSeconds !== null && idleSeconds >= idleMinutes * 60;
+
+    if (unknown === "here") {
+        return locked === true || isIdle;
     }
 
-    if (presence.idleSeconds === null) {
-        return true;
-    }
-
-    return presence.idleSeconds >= idleMinutes * 60;
+    return locked !== false || idleSeconds === null || isIdle;
 }

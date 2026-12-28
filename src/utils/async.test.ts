@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, jest, test } from "bun:tes
 import {
     allOrAbort,
     concurrentMap,
-    createWindowLimiter,
     debounce,
     KeyedRerun,
     LaneWaitTimeoutError,
@@ -10,6 +9,7 @@ import {
     rateLimitAwareDelay,
     retry,
     SerialLane,
+    takeWindowPlace,
     throttle,
     withTimeout,
 } from "./async";
@@ -706,28 +706,14 @@ describe("SharedReads", () => {
     });
 });
 
-describe("createWindowLimiter", () => {
-    it("lets the limit through at once and holds the next call until the window has passed", async () => {
-        let now = 1000;
-        const slept: number[] = [];
-        const take = createWindowLimiter({
-            limit: 3,
-            windowMs: 10_000,
-            clock: {
-                now: () => now,
-                sleep: async (ms) => {
-                    slept.push(ms);
-                },
-            },
-        });
+describe("takeWindowPlace", () => {
+    it("lets the limit through at once and puts the next call after the window", () => {
+        const taken: number[] = [];
+        const take = (now: number) => takeWindowPlace(taken, { now, limit: 3, windowMs: 10_000 });
 
-        await Promise.all([take(), take(), take()]);
-        expect(slept).toEqual([]);
-        now = 4000;
-        await take();
-        expect(slept).toEqual([7000]);
-        now = 40_000;
-        await take();
-        expect(slept).toEqual([7000]);
+        expect([take(1000), take(1000), take(1000)]).toEqual([1000, 1000, 1000]);
+        expect(take(4000)).toBe(11_000);
+        expect(take(40_000)).toBe(40_000);
+        expect(taken).toEqual([40_000]);
     });
 });

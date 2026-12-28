@@ -41,3 +41,18 @@ export function deepMerge<T extends object>(target: T, source: Partial<T>): T {
     }
     return result;
 }
+
+/** The same JSON value with every string in it changed, at any depth. Keys stay. */
+export function mapStrings(value: unknown, change: (text: string) => string): unknown {
+    if (typeof value === "string") {
+        return change(value);
+    }
+
+    if (Array.isArray(value)) {
+        return value.map((item) => mapStrings(item, change));
+    }
+
+    return isObject(value)
+        ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapStrings(item, change)]))
+        : value;
+}

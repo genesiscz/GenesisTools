@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 
@@ -24,4 +25,23 @@ export function genesisToolsDirIn(home: string, ...segments: string[]): string {
 /** `~/.genesis-tools/<tool>/<segments>`: the directory `new Storage(tool).getBaseDir()` returns. */
 export function toolDataDir(tool: string, ...segments: string[]): string {
     return genesisToolsDir(tool, ...segments);
+}
+
+const ROOT_IN_PATH = "/.genesis-tools/";
+
+/**
+ * A path that was saved below another home (a copied or a moved one, a new Mac) as the same path below this one. It
+ * stays as it is when only the old one is there.
+ */
+export function inThisHome(path: string): string {
+    // A command line ("/bin/tool --out /home/.genesis-tools/x") also starts with "/", and it is no path.
+    const isPath = path.startsWith("/") && !/\s\//u.test(path);
+    const at = isPath ? path.lastIndexOf(ROOT_IN_PATH) : -1;
+
+    if (at < 0) {
+        return path;
+    }
+
+    const here = genesisToolsDir(path.slice(at + ROOT_IN_PATH.length));
+    return here === path || existsSync(here) || !existsSync(path) ? here : path;
 }

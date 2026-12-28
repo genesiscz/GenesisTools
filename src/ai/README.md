@@ -67,6 +67,29 @@ Local providers avoid a network round trip and an API bill, at the cost of disk 
 `models clean` is the disk-recovery path. Models live in the Hugging Face caches: `~/.cache/huggingface/hub` (it
 honours `HF_HOME`) and the cache directory of `@huggingface/transformers`.
 
+### Videos, pictures and voices made to order
+
+```bash
+tools ai media offers [--kind video|image|speech]     # every model with its price and what it can do
+tools ai video "a cloud drifts over a hill" --model xai/grok-imagine-video-1.5-lite --account <id> \
+    --seconds 5 --size 720p --first first.png --to out.mp4
+tools ai media list [scope] [--state unsure]          # the orders, what each one cost or holds
+tools ai media show <order>
+tools ai media resume [order]                         # go on after a crash or a restart
+tools ai media limit [usd]                            # look at the spending limit, or set it
+tools ai media settle <order> [--as paid|not-paid]    # say how an order ended that nobody knows the end of
+```
+
+- Each part is one **order**: `~/.genesis-tools/ai/media/orders/<id>.json`, its result under `files/`. The same ask is
+  the same order, so asking twice pays once. `--take 2` asks for another version, and that is paid again.
+- **The spending limit is 0 until a person raises it.** "10" means 10 dollars from now on; it never fills up again by
+  itself. A paid order also needs a yes to exactly that ask at that price. `limit`, `settle` and the yes need a person at
+  the terminal, and an agent is refused.
+- An order whose answer was lost is `unsure` and holds the most that it could cost. Look at the service, then `settle` it.
+- A new model is one row in `src/utils/ai/catalog/media/<provider>.ts`. The one place where a paid request leaves is
+  `maker.start(permit)` in `src/utils/ai/media/drive.ts`, and only `reserve()` in `gate.ts` makes a permit.
+- No paid provider was tried with a real account yet: their shapes are read from their documents and run against fakes.
+
 ### `ai config`: accounts, defaults, links, secrets
 
 `ai config` enters and manages a credential you already hold. With no subcommand in a terminal it opens an

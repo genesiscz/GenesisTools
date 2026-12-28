@@ -233,3 +233,8 @@ export const recorderCommands = {
     serve: toolCommand("recorder serve"),
     startFrames: toolCommand("recorder start", "--frames", "--exclude-window-ids"),
 };
+
+/** Cuts the person out of every frame of a clip, for a text or a layer behind them. */
+export function clipsMatteCommand(movie: string): string {
+    return `${toolCommand("clips scan --matte")} ${movie}`;
+}

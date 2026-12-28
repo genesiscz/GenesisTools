@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
 import { argvWithChildDeadline } from "./child-deadline";
+import { loadSignal, mayStartChild, noteChild } from "./child-scope";
 import { killProcessGroup } from "./killWithEscalation";
 
 /** Our deadline plus the TERM to KILL escalation, with room for a busy event loop. */
@@ -43,7 +44,9 @@ export async function boundedCommand(options: {
     onStdout?: (chunk: Uint8Array) => unknown;
     onStderr?: (chunk: Uint8Array) => unknown;
 }): Promise<BoundedCommandResult> {
-    options.signal?.throwIfAborted();
+    mayStartChild();
+    const signal = loadSignal(options.signal);
+    signal?.throwIfAborted();
     const timeoutMs = Math.floor(options.timeoutMs);
     const maxBufferBytes = options.maxBufferBytes ?? 4 * 1024 * 1024;
     if (
@@ -74,6 +77,7 @@ export async function boundedCommand(options: {
                     env: options.environment ?? env.getProcessEnv(),
                 },
             });
+            noteChild(child.pid);
         } catch (error) {
             resolve({
                 status: null,
@@ -126,7 +130,7 @@ export async function boundedCommand(options: {
             clearTimeout(deadline);
             clearTimeout(escalation);
             clearTimeout(reap);
-            options.signal?.removeEventListener("abort", cancel);
+            signal?.removeEventListener("abort", cancel);
             resolve({
                 status: child.exitCode,
                 signal: child.signalCode,
@@ -268,8 +272,8 @@ export async function boundedCommand(options: {
 
             finish();
         });
-        options.signal?.addEventListener("abort", cancel, { once: true });
-        if (options.signal?.aborted) {
+        signal?.addEventListener("abort", cancel, { once: true });
+        if (signal?.aborted) {
             cancel();
         }
     });

@@ -1,6 +1,8 @@
 import { existsSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { rememberVoice } from "@genesiscz/utils/ai/media/voice-prints";
+import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage/storage.ts";
 import { detectLanguage } from "./nlp";
 
@@ -188,6 +190,14 @@ export async function renderToBuffer(text: string, options?: { voice?: string; r
     }
 
     try {
+        // Its licence goes with its sound, into whatever file it is put later.
+        await rememberVoice({
+            path: tmpFile,
+            provider: "macos",
+            model: "system",
+            name: voiceName ?? "",
+            scope: null,
+        }).catch((error) => logger.warn({ error }, "macOS say: the sound of this voice could not be noted"));
         const file = Bun.file(tmpFile);
         return Buffer.from(await file.arrayBuffer());
     } finally {

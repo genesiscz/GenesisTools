@@ -1,5 +1,6 @@
 import { createWriteStream, existsSync, renameSync, statSync, truncateSync, type WriteStream } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
+import { loadSignal } from "@genesiscz/utils/process/child-scope";
 
 export interface FileDownloadProgress {
     /** Bytes in the part file, earlier runs included. */
@@ -119,7 +120,7 @@ export async function downloadFile({
         try {
             const response = await fetch(url, {
                 headers: have > 0 ? { ...headers, range: `bytes=${have}-` } : headers,
-                signal: signal ? AbortSignal.any([signal, idle.signal]) : idle.signal,
+                signal: loadSignal(signal ? AbortSignal.any([signal, idle.signal]) : idle.signal),
             });
             touch();
             const range = parseContentRange(response.headers.get("content-range"));

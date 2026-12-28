@@ -5,12 +5,15 @@ import { createOpenAI } from "@ai-sdk/openai";
 import type { AiSdkProvider } from "@genesiscz/utils/ask/types/provider";
 import { getLanguageModel } from "@genesiscz/utils/ask/types/provider";
 import type { SpeechModel, TranscriptionModel } from "ai";
+import { OPENAI_MEDIA } from "../../catalog/media/openai";
 import { resolveCredential } from "../credentials";
-import type { BindContext, Capability, ProviderBinding, ProviderPlugin } from "../plugin-types";
+import type { BindContext, Capability, MediaFeatures, ProviderBinding, ProviderPlugin } from "../plugin-types";
+import { restVideoModel } from "../rest-video-model";
 import { toSpeechModel } from "../speech-adapter";
 import { speechEngineFor } from "../speech-engines";
 import { toTranscriptionModel } from "../transcription-adapter";
 import { AIXAITranscriptionProvider } from "../xai/AIXAITranscriptionProvider";
+import { xaiImageModel, xaiMedia, xaiVideo } from "../xai/media";
 
 /**
  * Metered API-key providers.
@@ -38,7 +41,16 @@ interface ApiKeyProviderSpec {
         baseURL?: string;
         fetch?: typeof fetch;
     }) => { languageModel: (id: string) => never } | unknown;
+    media?: MediaFeatures;
+    /** What the SDK factory cannot make: videos, and pictures that are asked for in another shape. */
+    own?: (settings: {
+        apiKey: string;
+        baseURL?: string;
+        transport?: typeof fetch;
+    }) => Pick<ProviderBinding, "image" | "video">;
 }
+
+const XAI_BASE_URL = "https://api.x.ai/v1";
 
 const SPECS: ApiKeyProviderSpec[] = [
     // summarize/translate are plain chat calls (the facade builds the prompt),
@@ -47,8 +59,9 @@ const SPECS: ApiKeyProviderSpec[] = [
     {
         id: "openai",
         envKeys: ["OPENAI_API_KEY"],
-        capabilities: ["chat", "summarize", "translate", "embed", "transcribe", "tts"],
+        capabilities: ["chat", "summarize", "translate", "embed", "transcribe", "tts", "image"],
         create: createOpenAI,
+        media: { offers: OPENAI_MEDIA, repeat: { how: "ask" } },
     },
     {
         id: "anthropic",
@@ -74,9 +87,14 @@ const SPECS: ApiKeyProviderSpec[] = [
     {
         id: "xai",
         envKeys: ["XAI_API_KEY", "X_AI_API_KEY"],
-        capabilities: ["chat", "summarize", "translate", "tts", "transcribe"],
-        baseURL: "https://api.x.ai/v1",
+        capabilities: ["chat", "summarize", "translate", "tts", "transcribe", "image", "video"],
+        baseURL: XAI_BASE_URL,
         create: createOpenAI,
+        media: xaiMedia,
+        own: ({ apiKey, baseURL = XAI_BASE_URL, transport }) => ({
+            image: (modelId) => xaiImageModel({ apiKey, baseUrl: baseURL, modelId, transport }),
+            video: (modelId) => restVideoModel(xaiVideo(apiKey, baseURL, transport), modelId),
+        }),
     },
     {
         id: "jinaai",
@@ -143,6 +161,7 @@ function buildPlugin(spec: ApiKeyProviderSpec): ProviderPlugin {
         kind: "api-key",
         capabilities: new Set(spec.capabilities),
         credential: { fields: ["apiKey"], envKeys: spec.envKeys, required: ["apiKey"] },
+        ...(spec.media ? { media: spec.media } : {}),
 
         async bind(ctx: BindContext): Promise<ProviderBinding> {
             const { apiKey } = await resolveCredential(ctx.account, this.credential);
@@ -181,6 +200,7 @@ function buildPlugin(spec: ApiKeyProviderSpec): ProviderPlugin {
                 ...transcriptionFor(spec.id, apiKey, provider.transcriptionModel, ctx.fetch),
                 ...speechFor(spec.id, provider.speechModel),
                 ...(provider.imageModel ? { image: (modelId: string) => provider.imageModel?.(modelId) } : {}),
+                ...spec.own?.({ apiKey, baseURL: spec.baseURL, transport: ctx.fetch }),
             } as ProviderBinding;
         },
     };

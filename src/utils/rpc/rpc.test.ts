@@ -229,6 +229,7 @@ describe("the supersede lane of a peer", () => {
             },
             handle,
             supersedes: (method) => (method === "cut" ? "cut" : undefined),
+            ahead: (method) => method === "stop",
             invalid: "answer",
             log: logger.scoped("rpc-test").log,
             label: "fixture",
@@ -237,6 +238,24 @@ describe("the supersede lane of a peer", () => {
             `${SafeJSON.stringify({ jsonrpc: "2.0", id, method, params: { n: id } })}\n`;
         return { peer, replies, frame };
     }
+
+    test("a Stop is answered while the call before it still runs, and every other call waits for its turn", async () => {
+        const slow = Promise.withResolvers<void>();
+        const { peer, replies, frame } = lanePeer(async ({ method }) => {
+            await (method === "load" ? slow.promise : undefined);
+            return method;
+        });
+        peer.receive(Buffer.from(frame(1, "load") + frame(2, "status") + frame(3, "stop")));
+        await Bun.sleep(5);
+        expect([...replies]).toEqual([[3, "stop"]]);
+        slow.resolve();
+        await withTimeout(peer.queue, 5_000);
+        expect([...replies]).toEqual([
+            [3, "stop"],
+            [1, "load"],
+            [2, "status"],
+        ]);
+    });
 
     test("a newer call cancels the one that runs and the one that waits; the waiting one never starts", async () => {
         const started: number[] = [];
