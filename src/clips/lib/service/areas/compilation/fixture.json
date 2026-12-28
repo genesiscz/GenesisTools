@@ -1,0 +1,3449 @@
+{
+    "methods": {
+        "compilation.list": {
+            "params": {},
+            "result": {
+                "compilations": [
+                    {
+                        "id": "best-of-the-week",
+                        "title": "Best of the week",
+                        "format": "16x9",
+                        "entries": 6,
+                        "durationSec": 242.6,
+                        "state": "stale",
+                        "poster": "/invented/clips/bridge/poster.jpg",
+                        "clipId": "compilation-best-of-the-week",
+                        "updatedAt": "2026-12-28T17:20:00.000Z"
+                    },
+                    {
+                        "id": "short-ones",
+                        "title": "Short ones",
+                        "format": "9x16",
+                        "entries": 3,
+                        "durationSec": 61.5,
+                        "state": "ready",
+                        "poster": "/invented/clips/cat/poster.jpg",
+                        "clipId": "compilation-short-ones",
+                        "updatedAt": "2026-12-27T19:00:00.000Z"
+                    },
+                    {
+                        "id": "new-compilation",
+                        "title": "New compilation",
+                        "format": "1x1",
+                        "entries": 0,
+                        "durationSec": 0,
+                        "state": "empty",
+                        "poster": null,
+                        "clipId": null,
+                        "updatedAt": "2026-12-26T09:00:00.000Z"
+                    }
+                ],
+                "formats": [
+                    {
+                        "id": "16x9",
+                        "title": "Wide",
+                        "full": {
+                            "width": 1920,
+                            "height": 1080
+                        }
+                    },
+                    {
+                        "id": "9x16",
+                        "title": "Upright",
+                        "full": {
+                            "width": 1080,
+                            "height": 1920
+                        }
+                    },
+                    {
+                        "id": "1x1",
+                        "title": "Square",
+                        "full": {
+                            "width": 1080,
+                            "height": 1080
+                        }
+                    }
+                ],
+                "fields": [
+                    {
+                        "id": "streamer",
+                        "title": "Streamer"
+                    },
+                    {
+                        "id": "title",
+                        "title": "Title of the clip"
+                    },
+                    {
+                        "id": "game",
+                        "title": "Game"
+                    },
+                    {
+                        "id": "clipper",
+                        "title": "Who clipped it"
+                    },
+                    {
+                        "id": "date",
+                        "title": "Day of the stream"
+                    },
+                    {
+                        "id": "number",
+                        "title": "Number in the video"
+                    }
+                ]
+            }
+        },
+        "compilation.new": {
+            "params": {
+                "title": "Best of the week",
+                "format": "16x9",
+                "clipIds": [
+                    "twitch-1000001-bridge",
+                    "twitch-1000001-boss",
+                    "twitch-1000001-chat",
+                    "twitch-1000001-cat",
+                    "twitch-1000001-drive",
+                    "twitch-1000001-win"
+                ]
+            },
+            "result": {
+                "compilation": {
+                    "title": "Best of the week",
+                    "format": "16x9",
+                    "entries": [
+                        {
+                            "id": "e-bridge",
+                            "clipId": "twitch-1000001-bridge",
+                            "trim": {
+                                "fromSec": 1.5,
+                                "toSec": 43.9
+                            },
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-boss",
+                            "clipId": "twitch-1000001-boss",
+                            "trim": null,
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-chat",
+                            "clipId": "twitch-1000001-chat",
+                            "trim": null,
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-cat",
+                            "clipId": "twitch-1000001-cat",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "whip"
+                            }
+                        },
+                        {
+                            "id": "e-drive",
+                            "clipId": "twitch-1000001-drive",
+                            "trim": null,
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-win",
+                            "clipId": "twitch-1000001-win",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600
+                            }
+                        }
+                    ],
+                    "defaults": {
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": {
+                            "look": "crossfade"
+                        },
+                        "captions": {
+                            "style": "yellow-punch"
+                        }
+                    },
+                    "intro": {
+                        "title": "Best of the week",
+                        "subtitle": "Six clips from three streams",
+                        "seconds": 3
+                    },
+                    "end": {
+                        "text": "Thanks for watching",
+                        "link": "youtube.com/@example",
+                        "seconds": 4
+                    },
+                    "music": null,
+                    "loudness": {
+                        "lufs": -14
+                    },
+                    "thumbnail": null,
+                    "post": null,
+                    "version": 1,
+                    "id": "best-of-the-week",
+                    "createdAt": "2026-12-28T17:00:00.000Z",
+                    "updatedAt": "2026-12-28T17:20:00.000Z"
+                },
+                "state": "stale",
+                "clipId": "compilation-best-of-the-week",
+                "durationSec": 242.6,
+                "entries": [
+                    {
+                        "id": "e-bridge",
+                        "clipId": "twitch-1000001-bridge",
+                        "trim": {
+                            "fromSec": 1.5,
+                            "toSec": 43.9
+                        },
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "The bridge is out",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/bridge/poster.jpg",
+                            "durationSec": 42.4,
+                            "gone": null
+                        },
+                        "playsSec": 40,
+                        "startsSec": 3,
+                        "played": {
+                            "fromSec": 1.4,
+                            "toSec": 41.4
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "The bridge is out"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": null,
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-boss",
+                        "clipId": "twitch-1000001-boss",
+                        "trim": null,
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "“That was my last life”",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/boss/poster.jpg",
+                            "durationSec": 38,
+                            "gone": null
+                        },
+                        "playsSec": 38,
+                        "startsSec": 43,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 38
+                        },
+                        "face": "by-hand",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "“That was my last life”"
+                                ],
+                                "byHand": true
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-chat",
+                        "clipId": "twitch-1000001-chat",
+                        "trim": null,
+                        "note": {
+                            "style": "strip",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Chat was right all along",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/chat/poster.jpg",
+                            "durationSec": 51.2,
+                            "gone": null
+                        },
+                        "playsSec": 51.2,
+                        "startsSec": 81,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 51.2
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "to-make",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "Chat was right all along"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-cat",
+                        "clipId": "twitch-1000001-cat",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "whip"
+                        },
+                        "clip": {
+                            "title": "The cat on the keyboard",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/cat/poster.jpg",
+                            "durationSec": 24.6,
+                            "gone": null
+                        },
+                        "playsSec": 24.6,
+                        "startsSec": 132.2,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 24.6
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "The cat on the keyboard"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "whip",
+                                "ms": 320,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-drive",
+                        "clipId": "twitch-1000001-drive",
+                        "trim": null,
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "clipped by {clipper}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Straight into the lake",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/drive/poster.jpg",
+                            "durationSec": 46.8,
+                            "gone": null
+                        },
+                        "playsSec": 46.8,
+                        "startsSec": 156.8,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 46.8
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "working",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "clipped by alice"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-win",
+                        "clipId": "twitch-1000001-win",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "dip-black",
+                            "ms": 600
+                        },
+                        "clip": {
+                            "title": "One second left",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/win/poster.jpg",
+                            "durationSec": 35,
+                            "gone": null
+                        },
+                        "playsSec": 35,
+                        "startsSec": 203.6,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 35
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "One second left"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        },
+                        "captions": null
+                    }
+                ],
+                "toRender": {
+                    "draft": {
+                        "parts": 2,
+                        "seconds": 98,
+                        "say": "2 clips are to be rendered, 98 s of video."
+                    },
+                    "full": {
+                        "parts": 6,
+                        "seconds": 235.6,
+                        "say": "6 clips are to be rendered, 236 s of video."
+                    }
+                },
+                "byHand": [
+                    {
+                        "item": "plan-note-e-boss",
+                        "entry": "e-boss",
+                        "say": "The note of “That was my last life”"
+                    }
+                ],
+                "chapters": {
+                    "chapters": [
+                        {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        }
+                    ],
+                    "text": "0:00 Streamer A: The bridge is out\n0:43 Streamer B: “That was my last life”\n1:21 Streamer A: Chat was right all along\n2:12 Streamer C: The cat on the keyboard\n2:36 Streamer B: Straight into the lake\n3:23 Streamer C: One second left",
+                    "why": null
+                },
+                "undo": "Move One second left",
+                "redo": null,
+                "jobId": null
+            }
+        },
+        "compilation.get": {
+            "params": {
+                "id": "best-of-the-week"
+            },
+            "result": {
+                "compilation": {
+                    "title": "Best of the week",
+                    "format": "16x9",
+                    "entries": [
+                        {
+                            "id": "e-bridge",
+                            "clipId": "twitch-1000001-bridge",
+                            "trim": {
+                                "fromSec": 1.5,
+                                "toSec": 43.9
+                            },
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-boss",
+                            "clipId": "twitch-1000001-boss",
+                            "trim": null,
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-chat",
+                            "clipId": "twitch-1000001-chat",
+                            "trim": null,
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-cat",
+                            "clipId": "twitch-1000001-cat",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "whip"
+                            }
+                        },
+                        {
+                            "id": "e-drive",
+                            "clipId": "twitch-1000001-drive",
+                            "trim": null,
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-win",
+                            "clipId": "twitch-1000001-win",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600
+                            }
+                        }
+                    ],
+                    "defaults": {
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": {
+                            "look": "crossfade"
+                        },
+                        "captions": {
+                            "style": "yellow-punch"
+                        }
+                    },
+                    "intro": {
+                        "title": "Best of the week",
+                        "subtitle": "Six clips from three streams",
+                        "seconds": 3
+                    },
+                    "end": {
+                        "text": "Thanks for watching",
+                        "link": "youtube.com/@example",
+                        "seconds": 4
+                    },
+                    "music": null,
+                    "loudness": {
+                        "lufs": -14
+                    },
+                    "thumbnail": null,
+                    "post": null,
+                    "version": 1,
+                    "id": "best-of-the-week",
+                    "createdAt": "2026-12-28T17:00:00.000Z",
+                    "updatedAt": "2026-12-28T17:20:00.000Z"
+                },
+                "state": "stale",
+                "clipId": "compilation-best-of-the-week",
+                "durationSec": 242.6,
+                "entries": [
+                    {
+                        "id": "e-bridge",
+                        "clipId": "twitch-1000001-bridge",
+                        "trim": {
+                            "fromSec": 1.5,
+                            "toSec": 43.9
+                        },
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "The bridge is out",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/bridge/poster.jpg",
+                            "durationSec": 42.4,
+                            "gone": null
+                        },
+                        "playsSec": 40,
+                        "startsSec": 3,
+                        "played": {
+                            "fromSec": 1.4,
+                            "toSec": 41.4
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "The bridge is out"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": null,
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-boss",
+                        "clipId": "twitch-1000001-boss",
+                        "trim": null,
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "“That was my last life”",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/boss/poster.jpg",
+                            "durationSec": 38,
+                            "gone": null
+                        },
+                        "playsSec": 38,
+                        "startsSec": 43,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 38
+                        },
+                        "face": "by-hand",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "“That was my last life”"
+                                ],
+                                "byHand": true
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-chat",
+                        "clipId": "twitch-1000001-chat",
+                        "trim": null,
+                        "note": {
+                            "style": "strip",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Chat was right all along",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/chat/poster.jpg",
+                            "durationSec": 51.2,
+                            "gone": null
+                        },
+                        "playsSec": 51.2,
+                        "startsSec": 81,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 51.2
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "to-make",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "Chat was right all along"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-cat",
+                        "clipId": "twitch-1000001-cat",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "whip"
+                        },
+                        "clip": {
+                            "title": "The cat on the keyboard",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/cat/poster.jpg",
+                            "durationSec": 24.6,
+                            "gone": null
+                        },
+                        "playsSec": 24.6,
+                        "startsSec": 132.2,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 24.6
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "The cat on the keyboard"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "whip",
+                                "ms": 320,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-drive",
+                        "clipId": "twitch-1000001-drive",
+                        "trim": null,
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "clipped by {clipper}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Straight into the lake",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/drive/poster.jpg",
+                            "durationSec": 46.8,
+                            "gone": null
+                        },
+                        "playsSec": 46.8,
+                        "startsSec": 156.8,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 46.8
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "working",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "clipped by alice"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-win",
+                        "clipId": "twitch-1000001-win",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "dip-black",
+                            "ms": 600
+                        },
+                        "clip": {
+                            "title": "One second left",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/win/poster.jpg",
+                            "durationSec": 35,
+                            "gone": null
+                        },
+                        "playsSec": 35,
+                        "startsSec": 203.6,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 35
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "One second left"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        },
+                        "captions": null
+                    }
+                ],
+                "toRender": {
+                    "draft": {
+                        "parts": 2,
+                        "seconds": 98,
+                        "say": "2 clips are to be rendered, 98 s of video."
+                    },
+                    "full": {
+                        "parts": 6,
+                        "seconds": 235.6,
+                        "say": "6 clips are to be rendered, 236 s of video."
+                    }
+                },
+                "byHand": [
+                    {
+                        "item": "plan-note-e-boss",
+                        "entry": "e-boss",
+                        "say": "The note of “That was my last life”"
+                    }
+                ],
+                "chapters": {
+                    "chapters": [
+                        {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        }
+                    ],
+                    "text": "0:00 Streamer A: The bridge is out\n0:43 Streamer B: “That was my last life”\n1:21 Streamer A: Chat was right all along\n2:12 Streamer C: The cat on the keyboard\n2:36 Streamer B: Straight into the lake\n3:23 Streamer C: One second left",
+                    "why": null
+                },
+                "undo": "Move One second left",
+                "redo": null,
+                "jobId": null
+            }
+        },
+        "compilation.set": {
+            "params": {
+                "id": "best-of-the-week",
+                "change": {
+                    "op": "move",
+                    "entry": "e-win",
+                    "to": 5
+                }
+            },
+            "result": {
+                "compilation": {
+                    "title": "Best of the week",
+                    "format": "16x9",
+                    "entries": [
+                        {
+                            "id": "e-bridge",
+                            "clipId": "twitch-1000001-bridge",
+                            "trim": {
+                                "fromSec": 1.5,
+                                "toSec": 43.9
+                            },
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-boss",
+                            "clipId": "twitch-1000001-boss",
+                            "trim": null,
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-chat",
+                            "clipId": "twitch-1000001-chat",
+                            "trim": null,
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-cat",
+                            "clipId": "twitch-1000001-cat",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "whip"
+                            }
+                        },
+                        {
+                            "id": "e-drive",
+                            "clipId": "twitch-1000001-drive",
+                            "trim": null,
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-win",
+                            "clipId": "twitch-1000001-win",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600
+                            }
+                        }
+                    ],
+                    "defaults": {
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": {
+                            "look": "crossfade"
+                        },
+                        "captions": {
+                            "style": "yellow-punch"
+                        }
+                    },
+                    "intro": {
+                        "title": "Best of the week",
+                        "subtitle": "Six clips from three streams",
+                        "seconds": 3
+                    },
+                    "end": {
+                        "text": "Thanks for watching",
+                        "link": "youtube.com/@example",
+                        "seconds": 4
+                    },
+                    "music": null,
+                    "loudness": {
+                        "lufs": -14
+                    },
+                    "thumbnail": null,
+                    "post": null,
+                    "version": 1,
+                    "id": "best-of-the-week",
+                    "createdAt": "2026-12-28T17:00:00.000Z",
+                    "updatedAt": "2026-12-28T17:20:00.000Z"
+                },
+                "state": "stale",
+                "clipId": "compilation-best-of-the-week",
+                "durationSec": 242.6,
+                "entries": [
+                    {
+                        "id": "e-bridge",
+                        "clipId": "twitch-1000001-bridge",
+                        "trim": {
+                            "fromSec": 1.5,
+                            "toSec": 43.9
+                        },
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "The bridge is out",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/bridge/poster.jpg",
+                            "durationSec": 42.4,
+                            "gone": null
+                        },
+                        "playsSec": 40,
+                        "startsSec": 3,
+                        "played": {
+                            "fromSec": 1.4,
+                            "toSec": 41.4
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "The bridge is out"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": null,
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-boss",
+                        "clipId": "twitch-1000001-boss",
+                        "trim": null,
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "“That was my last life”",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/boss/poster.jpg",
+                            "durationSec": 38,
+                            "gone": null
+                        },
+                        "playsSec": 38,
+                        "startsSec": 43,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 38
+                        },
+                        "face": "by-hand",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "“That was my last life”"
+                                ],
+                                "byHand": true
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-chat",
+                        "clipId": "twitch-1000001-chat",
+                        "trim": null,
+                        "note": {
+                            "style": "strip",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Chat was right all along",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/chat/poster.jpg",
+                            "durationSec": 51.2,
+                            "gone": null
+                        },
+                        "playsSec": 51.2,
+                        "startsSec": 81,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 51.2
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "to-make",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "Chat was right all along"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-cat",
+                        "clipId": "twitch-1000001-cat",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "whip"
+                        },
+                        "clip": {
+                            "title": "The cat on the keyboard",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/cat/poster.jpg",
+                            "durationSec": 24.6,
+                            "gone": null
+                        },
+                        "playsSec": 24.6,
+                        "startsSec": 132.2,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 24.6
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "The cat on the keyboard"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "whip",
+                                "ms": 320,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-drive",
+                        "clipId": "twitch-1000001-drive",
+                        "trim": null,
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "clipped by {clipper}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Straight into the lake",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/drive/poster.jpg",
+                            "durationSec": 46.8,
+                            "gone": null
+                        },
+                        "playsSec": 46.8,
+                        "startsSec": 156.8,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 46.8
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "working",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "clipped by alice"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-win",
+                        "clipId": "twitch-1000001-win",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "dip-black",
+                            "ms": 600
+                        },
+                        "clip": {
+                            "title": "One second left",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/win/poster.jpg",
+                            "durationSec": 35,
+                            "gone": null
+                        },
+                        "playsSec": 35,
+                        "startsSec": 203.6,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 35
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "One second left"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        },
+                        "captions": null
+                    }
+                ],
+                "toRender": {
+                    "draft": {
+                        "parts": 2,
+                        "seconds": 98,
+                        "say": "2 clips are to be rendered, 98 s of video."
+                    },
+                    "full": {
+                        "parts": 6,
+                        "seconds": 235.6,
+                        "say": "6 clips are to be rendered, 236 s of video."
+                    }
+                },
+                "byHand": [
+                    {
+                        "item": "plan-note-e-boss",
+                        "entry": "e-boss",
+                        "say": "The note of “That was my last life”"
+                    }
+                ],
+                "chapters": {
+                    "chapters": [
+                        {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        }
+                    ],
+                    "text": "0:00 Streamer A: The bridge is out\n0:43 Streamer B: “That was my last life”\n1:21 Streamer A: Chat was right all along\n2:12 Streamer C: The cat on the keyboard\n2:36 Streamer B: Straight into the lake\n3:23 Streamer C: One second left",
+                    "why": null
+                },
+                "undo": "Move One second left",
+                "redo": null,
+                "jobId": null
+            }
+        },
+        "compilation.reset": {
+            "params": {
+                "id": "best-of-the-week",
+                "items": [
+                    "plan-note-e-boss"
+                ]
+            },
+            "result": {
+                "compilation": {
+                    "title": "Best of the week",
+                    "format": "16x9",
+                    "entries": [
+                        {
+                            "id": "e-bridge",
+                            "clipId": "twitch-1000001-bridge",
+                            "trim": {
+                                "fromSec": 1.5,
+                                "toSec": 43.9
+                            },
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-boss",
+                            "clipId": "twitch-1000001-boss",
+                            "trim": null,
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-chat",
+                            "clipId": "twitch-1000001-chat",
+                            "trim": null,
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-cat",
+                            "clipId": "twitch-1000001-cat",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "whip"
+                            }
+                        },
+                        {
+                            "id": "e-drive",
+                            "clipId": "twitch-1000001-drive",
+                            "trim": null,
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-win",
+                            "clipId": "twitch-1000001-win",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600
+                            }
+                        }
+                    ],
+                    "defaults": {
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": {
+                            "look": "crossfade"
+                        },
+                        "captions": {
+                            "style": "yellow-punch"
+                        }
+                    },
+                    "intro": {
+                        "title": "Best of the week",
+                        "subtitle": "Six clips from three streams",
+                        "seconds": 3
+                    },
+                    "end": {
+                        "text": "Thanks for watching",
+                        "link": "youtube.com/@example",
+                        "seconds": 4
+                    },
+                    "music": null,
+                    "loudness": {
+                        "lufs": -14
+                    },
+                    "thumbnail": null,
+                    "post": null,
+                    "version": 1,
+                    "id": "best-of-the-week",
+                    "createdAt": "2026-12-28T17:00:00.000Z",
+                    "updatedAt": "2026-12-28T17:20:00.000Z"
+                },
+                "state": "stale",
+                "clipId": "compilation-best-of-the-week",
+                "durationSec": 242.6,
+                "entries": [
+                    {
+                        "id": "e-bridge",
+                        "clipId": "twitch-1000001-bridge",
+                        "trim": {
+                            "fromSec": 1.5,
+                            "toSec": 43.9
+                        },
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "The bridge is out",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/bridge/poster.jpg",
+                            "durationSec": 42.4,
+                            "gone": null
+                        },
+                        "playsSec": 40,
+                        "startsSec": 3,
+                        "played": {
+                            "fromSec": 1.4,
+                            "toSec": 41.4
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "The bridge is out"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": null,
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-boss",
+                        "clipId": "twitch-1000001-boss",
+                        "trim": null,
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "“That was my last life”",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/boss/poster.jpg",
+                            "durationSec": 38,
+                            "gone": null
+                        },
+                        "playsSec": 38,
+                        "startsSec": 43,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 38
+                        },
+                        "face": "by-hand",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "“That was my last life”"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-chat",
+                        "clipId": "twitch-1000001-chat",
+                        "trim": null,
+                        "note": {
+                            "style": "strip",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Chat was right all along",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/chat/poster.jpg",
+                            "durationSec": 51.2,
+                            "gone": null
+                        },
+                        "playsSec": 51.2,
+                        "startsSec": 81,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 51.2
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "to-make",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "Chat was right all along"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-cat",
+                        "clipId": "twitch-1000001-cat",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "whip"
+                        },
+                        "clip": {
+                            "title": "The cat on the keyboard",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/cat/poster.jpg",
+                            "durationSec": 24.6,
+                            "gone": null
+                        },
+                        "playsSec": 24.6,
+                        "startsSec": 132.2,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 24.6
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "The cat on the keyboard"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "whip",
+                                "ms": 320,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-drive",
+                        "clipId": "twitch-1000001-drive",
+                        "trim": null,
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "clipped by {clipper}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Straight into the lake",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/drive/poster.jpg",
+                            "durationSec": 46.8,
+                            "gone": null
+                        },
+                        "playsSec": 46.8,
+                        "startsSec": 156.8,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 46.8
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "working",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "clipped by alice"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-win",
+                        "clipId": "twitch-1000001-win",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "dip-black",
+                            "ms": 600
+                        },
+                        "clip": {
+                            "title": "One second left",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/win/poster.jpg",
+                            "durationSec": 35,
+                            "gone": null
+                        },
+                        "playsSec": 35,
+                        "startsSec": 203.6,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 35
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "One second left"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        },
+                        "captions": null
+                    }
+                ],
+                "toRender": {
+                    "draft": {
+                        "parts": 2,
+                        "seconds": 98,
+                        "say": "2 clips are to be rendered, 98 s of video."
+                    },
+                    "full": {
+                        "parts": 6,
+                        "seconds": 235.6,
+                        "say": "6 clips are to be rendered, 236 s of video."
+                    }
+                },
+                "byHand": [],
+                "chapters": {
+                    "chapters": [
+                        {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        }
+                    ],
+                    "text": "0:00 Streamer A: The bridge is out\n0:43 Streamer B: “That was my last life”\n1:21 Streamer A: Chat was right all along\n2:12 Streamer C: The cat on the keyboard\n2:36 Streamer B: Straight into the lake\n3:23 Streamer C: One second left",
+                    "why": null
+                },
+                "undo": "Move One second left",
+                "redo": null,
+                "jobId": null
+            }
+        },
+        "compilation.undo": {
+            "params": {
+                "id": "best-of-the-week"
+            },
+            "result": {
+                "compilation": {
+                    "title": "Best of the week",
+                    "format": "16x9",
+                    "entries": [
+                        {
+                            "id": "e-bridge",
+                            "clipId": "twitch-1000001-bridge",
+                            "trim": {
+                                "fromSec": 1.5,
+                                "toSec": 43.9
+                            },
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-boss",
+                            "clipId": "twitch-1000001-boss",
+                            "trim": null,
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-chat",
+                            "clipId": "twitch-1000001-chat",
+                            "trim": null,
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-cat",
+                            "clipId": "twitch-1000001-cat",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "whip"
+                            }
+                        },
+                        {
+                            "id": "e-drive",
+                            "clipId": "twitch-1000001-drive",
+                            "trim": null,
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-win",
+                            "clipId": "twitch-1000001-win",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600
+                            }
+                        }
+                    ],
+                    "defaults": {
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": {
+                            "look": "crossfade"
+                        },
+                        "captions": {
+                            "style": "yellow-punch"
+                        }
+                    },
+                    "intro": {
+                        "title": "Best of the week",
+                        "subtitle": "Six clips from three streams",
+                        "seconds": 3
+                    },
+                    "end": {
+                        "text": "Thanks for watching",
+                        "link": "youtube.com/@example",
+                        "seconds": 4
+                    },
+                    "music": null,
+                    "loudness": {
+                        "lufs": -14
+                    },
+                    "thumbnail": null,
+                    "post": null,
+                    "version": 1,
+                    "id": "best-of-the-week",
+                    "createdAt": "2026-12-28T17:00:00.000Z",
+                    "updatedAt": "2026-12-28T17:20:00.000Z"
+                },
+                "state": "stale",
+                "clipId": "compilation-best-of-the-week",
+                "durationSec": 242.6,
+                "entries": [
+                    {
+                        "id": "e-bridge",
+                        "clipId": "twitch-1000001-bridge",
+                        "trim": {
+                            "fromSec": 1.5,
+                            "toSec": 43.9
+                        },
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "The bridge is out",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/bridge/poster.jpg",
+                            "durationSec": 42.4,
+                            "gone": null
+                        },
+                        "playsSec": 40,
+                        "startsSec": 3,
+                        "played": {
+                            "fromSec": 1.4,
+                            "toSec": 41.4
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "The bridge is out"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": null,
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-boss",
+                        "clipId": "twitch-1000001-boss",
+                        "trim": null,
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "“That was my last life”",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/boss/poster.jpg",
+                            "durationSec": 38,
+                            "gone": null
+                        },
+                        "playsSec": 38,
+                        "startsSec": 43,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 38
+                        },
+                        "face": "by-hand",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "“That was my last life”"
+                                ],
+                                "byHand": true
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-chat",
+                        "clipId": "twitch-1000001-chat",
+                        "trim": null,
+                        "note": {
+                            "style": "strip",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Chat was right all along",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/chat/poster.jpg",
+                            "durationSec": 51.2,
+                            "gone": null
+                        },
+                        "playsSec": 51.2,
+                        "startsSec": 81,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 51.2
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "to-make",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "Chat was right all along"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-cat",
+                        "clipId": "twitch-1000001-cat",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "whip"
+                        },
+                        "clip": {
+                            "title": "The cat on the keyboard",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/cat/poster.jpg",
+                            "durationSec": 24.6,
+                            "gone": null
+                        },
+                        "playsSec": 24.6,
+                        "startsSec": 132.2,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 24.6
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "The cat on the keyboard"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "whip",
+                                "ms": 320,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-drive",
+                        "clipId": "twitch-1000001-drive",
+                        "trim": null,
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "clipped by {clipper}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Straight into the lake",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/drive/poster.jpg",
+                            "durationSec": 46.8,
+                            "gone": null
+                        },
+                        "playsSec": 46.8,
+                        "startsSec": 156.8,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 46.8
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "working",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "clipped by alice"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-win",
+                        "clipId": "twitch-1000001-win",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "dip-black",
+                            "ms": 600
+                        },
+                        "clip": {
+                            "title": "One second left",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/win/poster.jpg",
+                            "durationSec": 35,
+                            "gone": null
+                        },
+                        "playsSec": 35,
+                        "startsSec": 203.6,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 35
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "One second left"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        },
+                        "captions": null
+                    }
+                ],
+                "toRender": {
+                    "draft": {
+                        "parts": 2,
+                        "seconds": 98,
+                        "say": "2 clips are to be rendered, 98 s of video."
+                    },
+                    "full": {
+                        "parts": 6,
+                        "seconds": 235.6,
+                        "say": "6 clips are to be rendered, 236 s of video."
+                    }
+                },
+                "byHand": [
+                    {
+                        "item": "plan-note-e-boss",
+                        "entry": "e-boss",
+                        "say": "The note of “That was my last life”"
+                    }
+                ],
+                "chapters": {
+                    "chapters": [
+                        {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        }
+                    ],
+                    "text": "0:00 Streamer A: The bridge is out\n0:43 Streamer B: “That was my last life”\n1:21 Streamer A: Chat was right all along\n2:12 Streamer C: The cat on the keyboard\n2:36 Streamer B: Straight into the lake\n3:23 Streamer C: One second left",
+                    "why": null
+                },
+                "undo": "All notes",
+                "redo": "Move One second left",
+                "jobId": null
+            }
+        },
+        "compilation.redo": {
+            "params": {
+                "id": "best-of-the-week"
+            },
+            "result": {
+                "compilation": {
+                    "title": "Best of the week",
+                    "format": "16x9",
+                    "entries": [
+                        {
+                            "id": "e-bridge",
+                            "clipId": "twitch-1000001-bridge",
+                            "trim": {
+                                "fromSec": 1.5,
+                                "toSec": 43.9
+                            },
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-boss",
+                            "clipId": "twitch-1000001-boss",
+                            "trim": null,
+                            "note": null,
+                            "transition": null
+                        },
+                        {
+                            "id": "e-chat",
+                            "clipId": "twitch-1000001-chat",
+                            "trim": null,
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-cat",
+                            "clipId": "twitch-1000001-cat",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "whip"
+                            }
+                        },
+                        {
+                            "id": "e-drive",
+                            "clipId": "twitch-1000001-drive",
+                            "trim": null,
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5
+                            },
+                            "transition": null
+                        },
+                        {
+                            "id": "e-win",
+                            "clipId": "twitch-1000001-win",
+                            "trim": null,
+                            "note": null,
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600
+                            }
+                        }
+                    ],
+                    "defaults": {
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": {
+                            "look": "crossfade"
+                        },
+                        "captions": {
+                            "style": "yellow-punch"
+                        }
+                    },
+                    "intro": {
+                        "title": "Best of the week",
+                        "subtitle": "Six clips from three streams",
+                        "seconds": 3
+                    },
+                    "end": {
+                        "text": "Thanks for watching",
+                        "link": "youtube.com/@example",
+                        "seconds": 4
+                    },
+                    "music": null,
+                    "loudness": {
+                        "lufs": -14
+                    },
+                    "thumbnail": null,
+                    "post": null,
+                    "version": 1,
+                    "id": "best-of-the-week",
+                    "createdAt": "2026-12-28T17:00:00.000Z",
+                    "updatedAt": "2026-12-28T17:20:00.000Z"
+                },
+                "state": "stale",
+                "clipId": "compilation-best-of-the-week",
+                "durationSec": 242.6,
+                "entries": [
+                    {
+                        "id": "e-bridge",
+                        "clipId": "twitch-1000001-bridge",
+                        "trim": {
+                            "fromSec": 1.5,
+                            "toSec": 43.9
+                        },
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "The bridge is out",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/bridge/poster.jpg",
+                            "durationSec": 42.4,
+                            "gone": null
+                        },
+                        "playsSec": 40,
+                        "startsSec": 3,
+                        "played": {
+                            "fromSec": 1.4,
+                            "toSec": 41.4
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "The bridge is out"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": null,
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-boss",
+                        "clipId": "twitch-1000001-boss",
+                        "trim": null,
+                        "note": null,
+                        "transition": null,
+                        "clip": {
+                            "title": "“That was my last life”",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/boss/poster.jpg",
+                            "durationSec": 38,
+                            "gone": null
+                        },
+                        "playsSec": 38,
+                        "startsSec": 43,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 38
+                        },
+                        "face": "by-hand",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "“That was my last life”"
+                                ],
+                                "byHand": true
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-chat",
+                        "clipId": "twitch-1000001-chat",
+                        "trim": null,
+                        "note": {
+                            "style": "strip",
+                            "lines": [
+                                "{streamer}",
+                                "{title}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Chat was right all along",
+                            "streamer": "Streamer A",
+                            "poster": "/invented/clips/chat/poster.jpg",
+                            "durationSec": 51.2,
+                            "gone": null
+                        },
+                        "playsSec": 51.2,
+                        "startsSec": 81,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 51.2
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "to-make",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "strip",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer A",
+                                    "Chat was right all along"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-cat",
+                        "clipId": "twitch-1000001-cat",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "whip"
+                        },
+                        "clip": {
+                            "title": "The cat on the keyboard",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/cat/poster.jpg",
+                            "durationSec": 24.6,
+                            "gone": null
+                        },
+                        "playsSec": 24.6,
+                        "startsSec": 132.2,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 24.6
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "The cat on the keyboard"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "whip",
+                                "ms": 320,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-drive",
+                        "clipId": "twitch-1000001-drive",
+                        "trim": null,
+                        "note": {
+                            "style": "bar-plate",
+                            "lines": [
+                                "{streamer}",
+                                "clipped by {clipper}"
+                            ],
+                            "at": "start",
+                            "delaySec": 0.6,
+                            "holdSec": 5
+                        },
+                        "transition": null,
+                        "clip": {
+                            "title": "Straight into the lake",
+                            "streamer": "Streamer B",
+                            "poster": "/invented/clips/drive/poster.jpg",
+                            "durationSec": 46.8,
+                            "gone": null
+                        },
+                        "playsSec": 46.8,
+                        "startsSec": 156.8,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 46.8
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "working",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "clipped by {clipper}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer B",
+                                    "clipped by alice"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "crossfade",
+                                "ms": 300,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "in-style"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        "captions": null
+                    },
+                    {
+                        "id": "e-win",
+                        "clipId": "twitch-1000001-win",
+                        "trim": null,
+                        "note": null,
+                        "transition": {
+                            "look": "dip-black",
+                            "ms": 600
+                        },
+                        "clip": {
+                            "title": "One second left",
+                            "streamer": "Streamer C",
+                            "poster": "/invented/clips/win/poster.jpg",
+                            "durationSec": 35,
+                            "gone": null
+                        },
+                        "playsSec": 35,
+                        "startsSec": 203.6,
+                        "played": {
+                            "fromSec": 0,
+                            "toSec": 35
+                        },
+                        "face": "derived",
+                        "part": {
+                            "draft": "have",
+                            "full": "to-make"
+                        },
+                        "shows": {
+                            "note": {
+                                "style": "bar-plate",
+                                "lines": [
+                                    "{streamer}",
+                                    "{title}"
+                                ],
+                                "at": "start",
+                                "delaySec": 0.6,
+                                "holdSec": 5,
+                                "filled": [
+                                    "Streamer C",
+                                    "One second left"
+                                ],
+                                "byHand": false
+                            },
+                            "transition": {
+                                "look": "dip-black",
+                                "ms": 600,
+                                "byHand": false
+                            },
+                            "captions": {
+                                "style": "yellow-punch",
+                                "state": "none"
+                            }
+                        },
+                        "chapter": {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        },
+                        "captions": null
+                    }
+                ],
+                "toRender": {
+                    "draft": {
+                        "parts": 2,
+                        "seconds": 98,
+                        "say": "2 clips are to be rendered, 98 s of video."
+                    },
+                    "full": {
+                        "parts": 6,
+                        "seconds": 235.6,
+                        "say": "6 clips are to be rendered, 236 s of video."
+                    }
+                },
+                "byHand": [
+                    {
+                        "item": "plan-note-e-boss",
+                        "entry": "e-boss",
+                        "say": "The note of “That was my last life”"
+                    }
+                ],
+                "chapters": {
+                    "chapters": [
+                        {
+                            "atSec": 0,
+                            "title": "Streamer A: The bridge is out"
+                        },
+                        {
+                            "atSec": 43,
+                            "title": "Streamer B: “That was my last life”"
+                        },
+                        {
+                            "atSec": 81,
+                            "title": "Streamer A: Chat was right all along"
+                        },
+                        {
+                            "atSec": 132.2,
+                            "title": "Streamer C: The cat on the keyboard"
+                        },
+                        {
+                            "atSec": 156.8,
+                            "title": "Streamer B: Straight into the lake"
+                        },
+                        {
+                            "atSec": 203.6,
+                            "title": "Streamer C: One second left"
+                        }
+                    ],
+                    "text": "0:00 Streamer A: The bridge is out\n0:43 Streamer B: “That was my last life”\n1:21 Streamer A: Chat was right all along\n2:12 Streamer C: The cat on the keyboard\n2:36 Streamer B: Straight into the lake\n3:23 Streamer C: One second left",
+                    "why": null
+                },
+                "undo": "Move One second left",
+                "redo": null,
+                "jobId": null
+            }
+        },
+        "compilation.forget": {
+            "params": {
+                "id": "new-compilation"
+            },
+            "result": {
+                "compilations": [
+                    {
+                        "id": "best-of-the-week",
+                        "title": "Best of the week",
+                        "format": "16x9",
+                        "entries": 6,
+                        "durationSec": 242.6,
+                        "state": "stale",
+                        "poster": "/invented/clips/bridge/poster.jpg",
+                        "clipId": "compilation-best-of-the-week",
+                        "updatedAt": "2026-12-28T17:20:00.000Z"
+                    },
+                    {
+                        "id": "short-ones",
+                        "title": "Short ones",
+                        "format": "9x16",
+                        "entries": 3,
+                        "durationSec": 61.5,
+                        "state": "ready",
+                        "poster": "/invented/clips/cat/poster.jpg",
+                        "clipId": "compilation-short-ones",
+                        "updatedAt": "2026-12-27T19:00:00.000Z"
+                    }
+                ]
+            }
+        },
+        "compilation.build": {
+            "params": {
+                "id": "best-of-the-week",
+                "quality": "draft"
+            },
+            "result": {
+                "status": "started",
+                "jobId": "job-31"
+            },
+            "otherResults": [
+                {
+                    "status": "confirm",
+                    "lost": [
+                        "the text “Look here”"
+                    ],
+                    "touched": [],
+                    "question": "This is lost: the text “Look here”."
+                }
+            ]
+        },
+        "compilation.export": {
+            "params": {
+                "id": "best-of-the-week"
+            },
+            "result": {
+                "status": "started",
+                "jobId": "job-32"
+            }
+        },
+        "compilation.chapters": {
+            "params": {
+                "id": "best-of-the-week"
+            },
+            "result": {
+                "chapters": [
+                    {
+                        "atSec": 0,
+                        "title": "Streamer A: The bridge is out"
+                    },
+                    {
+                        "atSec": 43,
+                        "title": "Streamer B: “That was my last life”"
+                    },
+                    {
+                        "atSec": 81,
+                        "title": "Streamer A: Chat was right all along"
+                    },
+                    {
+                        "atSec": 132.2,
+                        "title": "Streamer C: The cat on the keyboard"
+                    },
+                    {
+                        "atSec": 156.8,
+                        "title": "Streamer B: Straight into the lake"
+                    },
+                    {
+                        "atSec": 203.6,
+                        "title": "Streamer C: One second left"
+                    }
+                ],
+                "text": "0:00 Streamer A: The bridge is out\n0:43 Streamer B: “That was my last life”\n1:21 Streamer A: Chat was right all along\n2:12 Streamer C: The cat on the keyboard\n2:36 Streamer B: Straight into the lake\n3:23 Streamer C: One second left",
+                "why": null
+            }
+        },
+        "compilation.still": {
+            "params": {
+                "id": "best-of-the-week",
+                "atSec": 44.5,
+                "width": 640
+            },
+            "result": {
+                "path": "/invented/compilations/best-of-the-week/still.png",
+                "atSec": 44.5
+            }
+        },
+        "compilation.card": {
+            "params": {
+                "id": "best-of-the-week",
+                "card": "intro",
+                "width": 960
+            },
+            "result": {
+                "path": "/invented/compilations/best-of-the-week/cards/intro.jpg"
+            }
+        },
+        "compilation.face": {
+            "params": {
+                "id": "best-of-the-week",
+                "entry": "e-boss"
+            },
+            "result": {
+                "clipId": "twitch-1000001-boss",
+                "format": "16x9",
+                "edit": "/invented/clips/boss/faces/16x9/edit.json",
+                "face": "by-hand"
+            }
+        },
+        "compilation.clippers": {
+            "params": {
+                "streamer": "streamer-a",
+                "shown": true
+            },
+            "result": {
+                "streamer": "streamer-a",
+                "shown": true
+            }
+        }
+    }
+}

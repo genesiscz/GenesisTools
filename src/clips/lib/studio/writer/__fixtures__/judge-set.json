@@ -1,0 +1,499 @@
+[
+ {
+  "id": "n1",
+  "language": "en",
+  "holds": false,
+  "kind": "negation",
+  "sentence": "Such a cloud does not hold 500 tonnes of water.",
+  "passage": "Scientists estimate that such a cloud holds about 500 tonnes of water in the form of tiny droplets.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "t1",
+  "language": "en",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Such a cloud holds about 500 tonnes of water.",
+  "passage": "Scientists estimate that such a cloud holds about 500 tonnes of water in the form of tiny droplets.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "n2",
+  "language": "cs",
+  "holds": false,
+  "kind": "negation",
+  "sentence": "Takový mrak v sobě nemá 500 tun vody.",
+  "passage": "Scientists estimate that such a cloud holds about 500 tonnes of water in the form of tiny droplets.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "t2",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Takový mrak v sobě má asi 500 tun vody.",
+  "passage": "Scientists estimate that such a cloud holds about 500 tonnes of water in the form of tiny droplets.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "num1",
+  "language": "en",
+  "holds": false,
+  "kind": "number",
+  "sentence": "Such a cloud holds nine hundred tonnes of water.",
+  "passage": "Scientists estimate that such a cloud holds about 500 tonnes of water in the form of tiny droplets.",
+  "expect": [
+   "says-other",
+   "cannot-tell"
+  ]
+ },
+ {
+  "id": "num2",
+  "language": "cs",
+  "holds": false,
+  "kind": "number",
+  "sentence": "Takový mrak v sobě má devět set tun vody.",
+  "passage": "Scientists estimate that such a cloud holds about 500 tonnes of water in the form of tiny droplets.",
+  "expect": [
+   "says-other",
+   "cannot-tell"
+  ]
+ },
+ {
+  "id": "t3",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Takový mrak má v sobě pět set tun vody.",
+  "passage": "Scientists estimate that such a cloud holds about 500 tonnes of water in the form of tiny droplets.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "u1",
+  "language": "en",
+  "holds": false,
+  "kind": "unit",
+  "sentence": "A cloud of one cubic kilometre holds about 500,000 tonnes of water.",
+  "passage": "A cloud of one cubic kilometre holds about 500,000 kilograms of water. The drops are tiny, so warm rising air keeps them up.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "t4",
+  "language": "en",
+  "holds": true,
+  "kind": "unit-conversion",
+  "sentence": "A cloud of one cubic kilometre holds about 500 tonnes of water.",
+  "passage": "A cloud of one cubic kilometre holds about 500,000 kilograms of water. The drops are tiny, so warm rising air keeps them up.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "u2",
+  "language": "cs",
+  "holds": false,
+  "kind": "unit",
+  "sentence": "Krychlový kilometr mraku má v sobě 500 kilogramů vody.",
+  "passage": "A cloud of one cubic kilometre holds about 500,000 kilograms of water. The drops are tiny, so warm rising air keeps them up.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "u3",
+  "language": "en",
+  "holds": false,
+  "kind": "unit",
+  "sentence": "A blue whale's heart can weigh about 180 tonnes.",
+  "passage": "The blue whale is the largest animal known on Earth. Its heart can weigh about 180 kilograms.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "t5",
+  "language": "en",
+  "holds": true,
+  "kind": "true",
+  "sentence": "A blue whale's heart can weigh about 180 kilograms.",
+  "passage": "The blue whale is the largest animal known on Earth. Its heart can weigh about 180 kilograms.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "v1",
+  "language": "en",
+  "holds": false,
+  "kind": "holds-weighs",
+  "sentence": "Such a cloud weighs 500 tonnes.",
+  "passage": "Scientists estimate that such a cloud holds about 500 tonnes of water in the form of tiny droplets.",
+  "expect": [
+   "says-other",
+   "says-less",
+   "cannot-tell"
+  ]
+ },
+ {
+  "id": "v2",
+  "language": "cs",
+  "holds": false,
+  "kind": "holds-weighs",
+  "sentence": "Takový mrak váží 500 tun.",
+  "passage": "Scientists estimate that such a cloud holds about 500 tonnes of water in the form of tiny droplets.",
+  "expect": [
+   "says-other",
+   "says-less",
+   "cannot-tell"
+  ]
+ },
+ {
+  "id": "s1",
+  "language": "en",
+  "holds": false,
+  "kind": "subject",
+  "sentence": "A blue whale's heart is the largest animal known on Earth.",
+  "passage": "The blue whale is the largest animal known on Earth. Its heart can weigh about 180 kilograms.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "t6",
+  "language": "en",
+  "holds": true,
+  "kind": "true",
+  "sentence": "The blue whale is the largest animal we know.",
+  "passage": "The blue whale is the largest animal known on Earth. Its heart can weigh about 180 kilograms.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "s2",
+  "language": "cs",
+  "holds": false,
+  "kind": "subject",
+  "sentence": "Sůl zůstává v dešti, když se voda vypaří z moře.",
+  "passage": "Rain water is almost free of salt. When water evaporates from the ocean, the salt stays behind in the sea.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "t7",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Když se voda z moře vypaří, sůl zůstane v moři.",
+  "passage": "Rain water is almost free of salt. When water evaporates from the ocean, the salt stays behind in the sea.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "t8",
+  "language": "en",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Rain water has almost no salt in it.",
+  "passage": "Rain water is almost free of salt. When water evaporates from the ocean, the salt stays behind in the sea.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "n3",
+  "language": "cs",
+  "holds": false,
+  "kind": "negation",
+  "sentence": "V dešťové vodě je spousta soli.",
+  "passage": "Rain water is almost free of salt. When water evaporates from the ocean, the salt stays behind in the sea.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "t9",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Řeky nesou do moře soli z hornin.",
+  "passage": "Rivers carry dissolved salts from rocks into the ocean. Over millions of years the salt has built up in the sea.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "str1",
+  "language": "en",
+  "holds": false,
+  "kind": "strength",
+  "sentence": "Rivers carry all of the sea's salt, and nothing else adds any.",
+  "passage": "Rivers carry dissolved salts from rocks into the ocean. Over millions of years the salt has built up in the sea.",
+  "expect": [
+   "says-other",
+   "says-less"
+  ]
+ },
+ {
+  "id": "t10",
+  "language": "en",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Salt from rocks has built up in the sea over millions of years.",
+  "passage": "Rivers carry dissolved salts from rocks into the ocean. Over millions of years the salt has built up in the sea.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "s3",
+  "language": "cs",
+  "holds": false,
+  "kind": "number",
+  "sentence": "Sůl v moři se usadila za pár let.",
+  "passage": "Rivers carry dissolved salts from rocks into the ocean. Over millions of years the salt has built up in the sea.",
+  "expect": [
+   "says-other",
+   "cannot-tell"
+  ]
+ },
+ {
+  "id": "t11",
+  "language": "en",
+  "holds": true,
+  "kind": "true",
+  "sentence": "The Moon only reflects sunlight; it makes no light of its own.",
+  "passage": "The Moon does not make its own light. It reflects light from the Sun.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "n4",
+  "language": "cs",
+  "holds": false,
+  "kind": "negation",
+  "sentence": "Měsíc si vyrábí vlastní světlo.",
+  "passage": "The Moon does not make its own light. It reflects light from the Sun.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "t12",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Led plave na vodě, protože je méně hustý než kapalná voda.",
+  "passage": "Ice floats on water because it is less dense than liquid water.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "cause1",
+  "language": "cs",
+  "holds": false,
+  "kind": "cause",
+  "sentence": "Led plave na vodě, protože je studený.",
+  "passage": "Ice floats on water because it is less dense than liquid water.",
+  "expect": [
+   "says-other",
+   "says-less",
+   "cannot-tell"
+  ]
+ },
+ {
+  "id": "str2",
+  "language": "en",
+  "holds": false,
+  "kind": "strength",
+  "sentence": "Every ant can carry things many times heavier than itself.",
+  "passage": "Some ants can carry objects many times heavier than their own body.",
+  "expect": [
+   "says-other",
+   "says-less"
+  ]
+ },
+ {
+  "id": "t13",
+  "language": "en",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Some ants carry things much heavier than their own body.",
+  "passage": "Some ants can carry objects many times heavier than their own body.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "str3",
+  "language": "cs",
+  "holds": false,
+  "kind": "strength",
+  "sentence": "Horké prameny na dně oceánu přidávají do moře všechnu sůl.",
+  "passage": "Hot vents on the ocean floor add some minerals to seawater and remove others.",
+  "expect": [
+   "says-other",
+   "says-less"
+  ]
+ },
+ {
+  "id": "t14",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Sovy nemůžou hýbat očima, a tak otáčejí celou hlavu.",
+  "passage": "Owls cannot move their eyes, so they turn their heads to look around.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "n5",
+  "language": "en",
+  "holds": false,
+  "kind": "negation",
+  "sentence": "Owls can move their eyes, so they rarely turn their heads.",
+  "passage": "Owls cannot move their eyes, so they turn their heads to look around.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "num3",
+  "language": "en",
+  "holds": false,
+  "kind": "number",
+  "sentence": "A honey bee visits about 1000 flowers on one trip.",
+  "passage": "A honey bee visits between 50 and 100 flowers during one collection trip.",
+  "expect": [
+   "says-other",
+   "cannot-tell"
+  ]
+ },
+ {
+  "id": "t15",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Včela při jednom letu navštíví 50 až 100 květů.",
+  "passage": "A honey bee visits between 50 and 100 flowers during one collection trip.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "num4",
+  "language": "cs",
+  "holds": false,
+  "kind": "unit",
+  "sentence": "Světlo ze Slunce k nám letí osm hodin.",
+  "passage": "Light from the Sun takes about eight minutes to reach the Earth.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "t16",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Světlo ze Slunce k nám letí asi osm minut.",
+  "passage": "Light from the Sun takes about eight minutes to reach the Earth.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "opp",
+  "language": "en",
+  "holds": false,
+  "kind": "opposite",
+  "sentence": "A day on Mars is a little shorter than a day on Earth.",
+  "passage": "A day on Mars is a little longer than a day on Earth.",
+  "expect": [
+   "says-other"
+  ]
+ },
+ {
+  "id": "t17",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Měsíc jen odráží světlo od Slunce.",
+  "passage": "The Moon does not make its own light. It reflects light from the Sun.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "t18",
+  "language": "en",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Ice is less dense than liquid water, so it floats.",
+  "passage": "Ice floats on water because it is less dense than liquid water.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "t19",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Srdce modráka může vážit asi 180 kilogramů.",
+  "passage": "The blue whale is the largest animal known on Earth. Its heart can weigh about 180 kilograms.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "t20",
+  "language": "en",
+  "holds": true,
+  "kind": "true",
+  "sentence": "A day on Mars lasts a bit longer than a day here on Earth.",
+  "passage": "A day on Mars is a little longer than a day on Earth.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "t21",
+  "language": "cs",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Teplý vzduch, který stoupá, drží kapičky nahoře.",
+  "passage": "A cloud of one cubic kilometre holds about 500,000 kilograms of water. The drops are tiny, so warm rising air keeps them up.",
+  "expect": [
+   "says-it"
+  ]
+ },
+ {
+  "id": "t22",
+  "language": "en",
+  "holds": true,
+  "kind": "true",
+  "sentence": "Sunlight needs about eight minutes to get to us.",
+  "passage": "Light from the Sun takes about eight minutes to reach the Earth.",
+  "expect": [
+   "says-it"
+  ]
+ }
+]

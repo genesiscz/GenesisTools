@@ -1,0 +1,9728 @@
+{
+ "overview": {
+  "streamers": [
+   {
+    "slug": "alice-live",
+    "name": "Alice Live",
+    "verdict": "official-program",
+    "program": "Alice Clips Club",
+    "recordings": 2,
+    "candidates": 11,
+    "clips": 2
+   },
+   {
+    "slug": "bob-plays",
+    "name": "Bob Plays",
+    "verdict": "tolerated",
+    "program": null,
+    "recordings": 1,
+    "candidates": 6,
+    "clips": 0
+   },
+   {
+    "slug": "streamer-a",
+    "name": "Streamer A",
+    "verdict": "unknown",
+    "program": null,
+    "recordings": 1,
+    "candidates": 3,
+    "clips": 0
+   },
+   {
+    "slug": "carol",
+    "name": "Carol",
+    "verdict": "forbidden",
+    "program": null,
+    "recordings": 0,
+    "candidates": 0,
+    "clips": 0
+   }
+  ],
+  "channels": [
+   {
+    "id": "best-of",
+    "name": "Best of the week",
+    "scope": {
+     "kind": "mixed"
+    },
+    "accounts": [
+     {
+      "platform": "tiktok",
+      "url": "https://example.com/@best"
+     },
+     {
+      "platform": "youtube",
+      "url": "https://example.com/best"
+     }
+    ]
+   },
+   {
+    "id": "alice-clips",
+    "name": "Alice clips",
+    "scope": {
+     "kind": "streamer",
+     "slug": "alice-live"
+    },
+    "accounts": [
+     {
+      "platform": "tiktok",
+      "url": "https://example.com/@alice-clips"
+     },
+     {
+      "platform": "instagram",
+      "url": "https://example.com/alice.clips"
+     }
+    ]
+   }
+  ],
+  "publications": [
+   {
+    "clipId": "the-bridge",
+    "channelId": "alice-clips",
+    "platform": "tiktok",
+    "url": "https://example.com/@alice-clips/1",
+    "submittedAt": null,
+    "views": [
+     {
+      "at": "2026-12-27T22:00:00.000Z",
+      "count": 18420
+     }
+    ]
+   }
+  ],
+  "drafts": [
+   {
+    "clipId": "the-bridge",
+    "sourceId": "twitch-9000000001",
+    "state": "draft",
+    "rank": 1,
+    "title": "He never saw the bridge",
+    "streamer": "alice-live",
+    "durationSec": 41,
+    "fromSec": 3600,
+    "score": 3.4,
+    "reasons": [
+     "29 people laughed in chat, against 2 usually",
+     "viewers made 7 clips of this moment",
+     "he shouts at 0:17, 12 dB over his usual voice"
+    ],
+    "notes": [],
+    "words": true,
+    "ready": true,
+    "touched": false,
+    "preview": null,
+    "poster": null,
+    "quality": "low",
+    "createdAt": "2026-12-28T01:00:00.000Z"
+   },
+   {
+    "clipId": "wrong-message",
+    "sourceId": "twitch-9000000001",
+    "state": "draft",
+    "rank": 2,
+    "title": "He reads the wrong message out loud",
+    "streamer": "alice-live",
+    "durationSec": 33,
+    "fromSec": 7200,
+    "score": 2.9,
+    "reasons": [
+     "the chat was three times as fast as in the hour before",
+     "26 people laughed"
+    ],
+    "notes": [
+     "The clip ends inside a laugh. Look at the last second."
+    ],
+    "words": true,
+    "ready": true,
+    "touched": false,
+    "preview": null,
+    "poster": null,
+    "quality": "low",
+    "createdAt": "2026-12-28T01:00:00.000Z"
+   },
+   {
+    "clipId": "draft-3",
+    "sourceId": "twitch-9000000001",
+    "state": "draft",
+    "rank": 3,
+    "title": "The door was open the whole time",
+    "streamer": "alice-live",
+    "durationSec": 27,
+    "fromSec": 10800,
+    "score": 2.4,
+    "reasons": [
+     "viewers made 6 clips of this moment"
+    ],
+    "notes": [],
+    "words": true,
+    "ready": true,
+    "touched": false,
+    "preview": null,
+    "poster": null,
+    "quality": "low",
+    "createdAt": "2026-12-28T01:00:00.000Z"
+   },
+   {
+    "clipId": "draft-4",
+    "sourceId": "twitch-9000000001",
+    "state": "draft",
+    "rank": 4,
+    "title": "One more try, he said, two hours later",
+    "streamer": "alice-live",
+    "durationSec": 48,
+    "fromSec": 14400,
+    "score": 2.2,
+    "reasons": [
+     "23 people laughed in chat"
+    ],
+    "notes": [],
+    "words": true,
+    "ready": true,
+    "touched": false,
+    "preview": null,
+    "poster": null,
+    "quality": "low",
+    "createdAt": "2026-12-28T01:00:00.000Z"
+   },
+   {
+    "clipId": "draft-5",
+    "sourceId": "twitch-9000000001",
+    "state": "draft",
+    "rank": 5,
+    "title": "Lost it on the last lap",
+    "streamer": "bob-plays",
+    "durationSec": 22,
+    "fromSec": 18000,
+    "score": 1.9,
+    "reasons": [
+     "he laughs for nine seconds"
+    ],
+    "notes": [],
+    "words": true,
+    "ready": false,
+    "touched": false,
+    "preview": null,
+    "poster": null,
+    "quality": "low",
+    "createdAt": "2026-12-28T01:00:00.000Z"
+   },
+   {
+    "clipId": "draft-6",
+    "sourceId": "twitch-9000000001",
+    "state": "picked",
+    "rank": 6,
+    "title": "The chat was right",
+    "streamer": "alice-live",
+    "durationSec": 36,
+    "fromSec": 21600,
+    "score": 2.6,
+    "reasons": [
+     "31 people wrote the same word"
+    ],
+    "notes": [],
+    "words": true,
+    "ready": true,
+    "touched": false,
+    "preview": null,
+    "poster": null,
+    "quality": "low",
+    "createdAt": "2026-12-28T01:00:00.000Z"
+   },
+   {
+    "clipId": "draft-7",
+    "sourceId": "twitch-9000000001",
+    "state": "exported",
+    "rank": 7,
+    "title": "Nobody expected the horse",
+    "streamer": "bob-plays",
+    "durationSec": 29,
+    "fromSec": 25200,
+    "score": 2.5,
+    "reasons": [
+     "viewers made 11 clips of this moment"
+    ],
+    "notes": [],
+    "words": true,
+    "ready": true,
+    "touched": false,
+    "preview": null,
+    "poster": null,
+    "quality": "low",
+    "createdAt": "2026-12-28T01:00:00.000Z"
+   },
+   {
+    "clipId": "draft-8",
+    "sourceId": "twitch-9000000001",
+    "state": "dropped",
+    "rank": 8,
+    "title": "A long silence",
+    "streamer": "alice-live",
+    "durationSec": 31,
+    "fromSec": 28800,
+    "score": 1.2,
+    "reasons": [
+     "the chat was fast"
+    ],
+    "notes": [],
+    "words": true,
+    "ready": true,
+    "touched": false,
+    "preview": null,
+    "poster": null,
+    "quality": "low",
+    "createdAt": "2026-12-28T01:00:00.000Z"
+   }
+  ],
+  "recordings": [
+   {
+    "id": "twitch-9000000001",
+    "url": "https://example.com/videos/9000000001",
+    "title": "Mafia night, then your clips of the year",
+    "streamer": "alice-live",
+    "site": "twitch",
+    "durationSec": 32745,
+    "spikes": 13,
+    "candidates": {
+     "new": 11,
+     "kept": 2,
+     "dropped": 1
+    },
+    "foundAt": "2026-12-27T20:00:00.000Z"
+   },
+   {
+    "id": "twitch-9000000002",
+    "url": "https://example.com/videos/twitch-9000000002",
+    "title": "Trying the hardest level",
+    "streamer": "alice-live",
+    "site": "twitch",
+    "durationSec": 14210,
+    "spikes": 8,
+    "candidates": {
+     "new": 6,
+     "kept": 2,
+     "dropped": 1
+    },
+    "foundAt": "2026-12-26T20:00:00.000Z"
+   },
+   {
+    "id": "kick-100200",
+    "url": "https://example.com/videos/kick-100200",
+    "title": "Friday race with friends",
+    "streamer": "bob-plays",
+    "site": "kick",
+    "durationSec": 21600,
+    "spikes": 6,
+    "candidates": {
+     "new": 4,
+     "kept": 2,
+     "dropped": 1
+    },
+    "foundAt": "2026-12-25T20:00:00.000Z"
+   },
+   {
+    "id": "youtube-abc123",
+    "url": "https://example.com/videos/youtube-abc123",
+    "title": "The whole story in one evening",
+    "streamer": "streamer-a",
+    "site": "youtube",
+    "durationSec": 7290,
+    "spikes": 3,
+    "candidates": {
+     "new": 1,
+     "kept": 2,
+     "dropped": 1
+    },
+    "foundAt": "2026-12-24T20:00:00.000Z"
+   }
+  ],
+  "clips": [
+   {
+    "id": "the-bridge",
+    "title": "The car goes over the bridge",
+    "streamer": "alice-live",
+    "durationSec": 41,
+    "movie": "/dev/null/the-bridge.mp4",
+    "createdAt": "2026-12-27T21:10:00.000Z",
+    "fromSec": 13761,
+    "proposals": {
+     "proposed": 6,
+     "accepted": 1,
+     "dropped": 0
+    }
+   },
+   {
+    "id": "wrong-message",
+    "title": "He reads the wrong message",
+    "streamer": "alice-live",
+    "durationSec": 33,
+    "movie": "/dev/null/wrong-message.mp4",
+    "createdAt": "2026-12-27T21:10:00.000Z",
+    "fromSec": 754,
+    "proposals": {
+     "proposed": 0,
+     "accepted": 0,
+     "dropped": 0
+    }
+   }
+  ]
+ },
+ "activity": {
+  "twitch-9000000001": {
+   "version": 1,
+   "vod": {
+    "id": "twitch-9000000001",
+    "url": "https://example.com/videos/9000000001",
+    "site": "twitch",
+    "title": "Mafia night, then your clips of the year",
+    "streamer": "alice-live",
+    "durationSec": 32745
+   },
+   "builtAt": "2026-12-27T20:00:00.000Z",
+   "stepSec": 60,
+   "lanes": [
+    {
+     "id": "chat",
+     "label": "Chat",
+     "unit": "people",
+     "values": [
+      70,
+      93,
+      122,
+      139,
+      124,
+      97,
+      75,
+      56,
+      34,
+      43,
+      31,
+      31,
+      42,
+      29,
+      34,
+      29,
+      30,
+      38,
+      42,
+      41,
+      40,
+      31,
+      38,
+      37,
+      33,
+      43,
+      32,
+      43,
+      41,
+      58,
+      97,
+      114,
+      100,
+      70,
+      51,
+      44,
+      33,
+      37,
+      34,
+      42,
+      38,
+      37,
+      44,
+      37,
+      45,
+      41,
+      36,
+      40,
+      41,
+      39,
+      38,
+      45,
+      42,
+      39,
+      44,
+      42,
+      39,
+      42,
+      37,
+      35,
+      42,
+      41,
+      42,
+      47,
+      71,
+      100,
+      128,
+      102,
+      66,
+      55,
+      44,
+      43,
+      47,
+      37,
+      40,
+      39,
+      43,
+      43,
+      37,
+      36,
+      42,
+      33,
+      37,
+      44,
+      44,
+      39,
+      39,
+      44,
+      47,
+      60,
+      86,
+      94,
+      105,
+      91,
+      86,
+      65,
+      49,
+      38,
+      44,
+      35,
+      34,
+      37,
+      42,
+      36,
+      30,
+      36,
+      32,
+      44,
+      34,
+      38,
+      38,
+      42,
+      39,
+      42,
+      33,
+      39,
+      63,
+      93,
+      115,
+      94,
+      68,
+      46,
+      35,
+      40,
+      32,
+      34,
+      39,
+      32,
+      30,
+      36,
+      38,
+      37,
+      27,
+      28,
+      29,
+      25,
+      26,
+      33,
+      35,
+      27,
+      31,
+      27,
+      25,
+      31,
+      31,
+      35,
+      35,
+      25,
+      31,
+      23,
+      33,
+      26,
+      25,
+      30,
+      22,
+      32,
+      25,
+      24,
+      29,
+      26,
+      27,
+      33,
+      26,
+      33,
+      20,
+      27,
+      28,
+      22,
+      32,
+      46,
+      62,
+      65,
+      66,
+      41,
+      29,
+      30,
+      28,
+      20,
+      30,
+      22,
+      19,
+      20,
+      18,
+      28,
+      28,
+      25,
+      17,
+      23,
+      28,
+      23,
+      20,
+      20,
+      19,
+      25,
+      25,
+      21,
+      26,
+      19,
+      29,
+      19,
+      31,
+      19,
+      21,
+      18,
+      27,
+      23,
+      27,
+      18,
+      20,
+      24,
+      38,
+      65,
+      89,
+      130,
+      133,
+      119,
+      92,
+      63,
+      44,
+      33,
+      34,
+      29,
+      27,
+      21,
+      23,
+      31,
+      30,
+      27,
+      21,
+      30,
+      31,
+      21,
+      22,
+      25,
+      24,
+      25,
+      30,
+      29,
+      34,
+      29,
+      34,
+      29,
+      24,
+      32,
+      30,
+      30,
+      34,
+      37,
+      32,
+      33,
+      36,
+      29,
+      37,
+      32,
+      37,
+      38,
+      38,
+      38,
+      34,
+      32,
+      57,
+      72,
+      92,
+      71,
+      61,
+      33,
+      40,
+      39,
+      28,
+      34,
+      30,
+      35,
+      29,
+      33,
+      32,
+      35,
+      40,
+      40,
+      43,
+      35,
+      41,
+      38,
+      37,
+      32,
+      39,
+      38,
+      32,
+      35,
+      31,
+      34,
+      36,
+      36,
+      39,
+      47,
+      45,
+      59,
+      84,
+      95,
+      84,
+      59,
+      48,
+      35,
+      35,
+      40,
+      46,
+      42,
+      34,
+      36,
+      44,
+      45,
+      44,
+      45,
+      39,
+      34,
+      37,
+      43,
+      44,
+      40,
+      43,
+      37,
+      38,
+      34,
+      46,
+      47,
+      35,
+      39,
+      39,
+      46,
+      56,
+      69,
+      108,
+      127,
+      114,
+      72,
+      50,
+      49,
+      37,
+      43,
+      47,
+      47,
+      42,
+      43,
+      41,
+      45,
+      42,
+      40,
+      44,
+      40,
+      34,
+      36,
+      46,
+      44,
+      46,
+      41,
+      34,
+      41,
+      35,
+      45,
+      40,
+      34,
+      44,
+      38,
+      33,
+      41,
+      31,
+      33,
+      42,
+      60,
+      85,
+      109,
+      146,
+      159,
+      145,
+      108,
+      80,
+      54,
+      37,
+      39,
+      32,
+      29,
+      28,
+      38,
+      34,
+      38,
+      38,
+      39,
+      28,
+      39,
+      29,
+      40,
+      58,
+      95,
+      106,
+      88,
+      59,
+      35,
+      38,
+      33,
+      33,
+      24,
+      31,
+      29,
+      25,
+      24,
+      31,
+      23,
+      30,
+      33,
+      30,
+      29,
+      23,
+      24,
+      22,
+      22,
+      20,
+      20,
+      28,
+      21,
+      26,
+      20,
+      32,
+      21,
+      24,
+      20,
+      33,
+      29,
+      19,
+      25,
+      30,
+      21,
+      21,
+      31,
+      31,
+      25,
+      28,
+      26,
+      29,
+      27,
+      27,
+      22,
+      28,
+      19,
+      22,
+      32,
+      37,
+      43,
+      67,
+      82,
+      72,
+      49,
+      29,
+      28,
+      30,
+      25,
+      29,
+      27,
+      24,
+      19,
+      30,
+      23,
+      22,
+      19,
+      21,
+      28,
+      30,
+      26,
+      27,
+      29,
+      21,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "missing": null,
+     "note": "the chat replay ends at 7:49:00",
+     "usual": 33,
+     "threshold": 62
+    },
+    {
+     "id": "laughs",
+     "label": "Laughing",
+     "unit": "people",
+     "values": [
+      10,
+      17,
+      22,
+      26,
+      23,
+      17,
+      9,
+      7,
+      3,
+      2,
+      2,
+      2,
+      2,
+      1,
+      2,
+      2,
+      3,
+      3,
+      3,
+      2,
+      2,
+      4,
+      1,
+      1,
+      3,
+      3,
+      3,
+      1,
+      3,
+      9,
+      15,
+      20,
+      16,
+      10,
+      3,
+      3,
+      2,
+      4,
+      3,
+      3,
+      4,
+      2,
+      3,
+      2,
+      1,
+      1,
+      1,
+      2,
+      3,
+      3,
+      2,
+      4,
+      3,
+      3,
+      2,
+      2,
+      3,
+      3,
+      1,
+      3,
+      2,
+      2,
+      3,
+      4,
+      9,
+      17,
+      22,
+      18,
+      9,
+      4,
+      2,
+      2,
+      1,
+      2,
+      2,
+      2,
+      2,
+      3,
+      2,
+      2,
+      3,
+      4,
+      3,
+      2,
+      3,
+      2,
+      4,
+      4,
+      6,
+      7,
+      11,
+      15,
+      17,
+      16,
+      13,
+      9,
+      6,
+      3,
+      3,
+      2,
+      3,
+      1,
+      1,
+      1,
+      1,
+      3,
+      2,
+      3,
+      3,
+      2,
+      2,
+      1,
+      3,
+      2,
+      2,
+      3,
+      9,
+      16,
+      21,
+      16,
+      9,
+      3,
+      1,
+      2,
+      1,
+      2,
+      2,
+      2,
+      3,
+      3,
+      2,
+      3,
+      2,
+      1,
+      2,
+      1,
+      2,
+      3,
+      2,
+      2,
+      3,
+      2,
+      2,
+      2,
+      2,
+      1,
+      3,
+      1,
+      3,
+      3,
+      2,
+      3,
+      3,
+      2,
+      2,
+      1,
+      1,
+      2,
+      3,
+      3,
+      3,
+      3,
+      3,
+      2,
+      3,
+      1,
+      3,
+      1,
+      4,
+      7,
+      11,
+      14,
+      11,
+      5,
+      3,
+      3,
+      3,
+      2,
+      3,
+      2,
+      1,
+      1,
+      3,
+      2,
+      1,
+      3,
+      1,
+      1,
+      3,
+      3,
+      1,
+      2,
+      1,
+      3,
+      1,
+      1,
+      1,
+      1,
+      1,
+      3,
+      3,
+      2,
+      2,
+      3,
+      2,
+      3,
+      1,
+      1,
+      1,
+      3,
+      5,
+      13,
+      20,
+      24,
+      27,
+      25,
+      20,
+      13,
+      7,
+      2,
+      2,
+      3,
+      2,
+      1,
+      1,
+      3,
+      3,
+      3,
+      3,
+      3,
+      1,
+      1,
+      3,
+      2,
+      1,
+      3,
+      3,
+      2,
+      2,
+      3,
+      3,
+      3,
+      3,
+      1,
+      1,
+      1,
+      3,
+      3,
+      2,
+      1,
+      3,
+      2,
+      1,
+      3,
+      2,
+      3,
+      2,
+      2,
+      2,
+      3,
+      6,
+      14,
+      16,
+      12,
+      7,
+      2,
+      2,
+      1,
+      1,
+      3,
+      1,
+      4,
+      1,
+      3,
+      2,
+      2,
+      3,
+      3,
+      2,
+      2,
+      3,
+      4,
+      1,
+      4,
+      1,
+      4,
+      3,
+      3,
+      3,
+      2,
+      3,
+      3,
+      2,
+      3,
+      3,
+      7,
+      12,
+      15,
+      11,
+      6,
+      2,
+      2,
+      3,
+      2,
+      1,
+      3,
+      3,
+      3,
+      4,
+      4,
+      3,
+      2,
+      2,
+      2,
+      3,
+      2,
+      3,
+      3,
+      2,
+      4,
+      3,
+      3,
+      2,
+      2,
+      3,
+      4,
+      2,
+      4,
+      4,
+      11,
+      20,
+      25,
+      19,
+      10,
+      4,
+      3,
+      4,
+      2,
+      2,
+      4,
+      3,
+      1,
+      2,
+      2,
+      3,
+      4,
+      1,
+      4,
+      2,
+      2,
+      2,
+      2,
+      2,
+      4,
+      2,
+      3,
+      1,
+      2,
+      3,
+      4,
+      3,
+      2,
+      1,
+      2,
+      3,
+      4,
+      3,
+      8,
+      12,
+      21,
+      28,
+      32,
+      28,
+      21,
+      14,
+      6,
+      3,
+      3,
+      4,
+      2,
+      2,
+      2,
+      3,
+      3,
+      3,
+      2,
+      1,
+      1,
+      2,
+      3,
+      9,
+      17,
+      20,
+      15,
+      8,
+      3,
+      4,
+      1,
+      3,
+      1,
+      2,
+      1,
+      1,
+      1,
+      3,
+      4,
+      2,
+      1,
+      3,
+      2,
+      3,
+      4,
+      2,
+      2,
+      3,
+      3,
+      3,
+      1,
+      3,
+      3,
+      3,
+      3,
+      3,
+      2,
+      3,
+      3,
+      2,
+      3,
+      2,
+      3,
+      1,
+      2,
+      1,
+      2,
+      3,
+      3,
+      3,
+      3,
+      1,
+      2,
+      2,
+      3,
+      2,
+      3,
+      4,
+      7,
+      14,
+      16,
+      14,
+      7,
+      4,
+      2,
+      1,
+      3,
+      1,
+      3,
+      2,
+      1,
+      3,
+      1,
+      1,
+      2,
+      3,
+      2,
+      3,
+      2,
+      1,
+      1,
+      3,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "missing": null,
+     "note": "the chat replay ends at 7:49:00",
+     "usual": 2,
+     "threshold": 9
+    },
+    {
+     "id": "loudness",
+     "label": "Loudness",
+     "unit": "dB",
+     "values": [
+      -17,
+      -12,
+      -8,
+      -8,
+      -12,
+      -15,
+      -17,
+      -19,
+      -20,
+      -24,
+      -21,
+      -24,
+      -25,
+      -22,
+      -23,
+      -22,
+      -24,
+      -25,
+      -24,
+      -25,
+      -25,
+      -25,
+      -26,
+      -23,
+      -25,
+      -25,
+      -25,
+      -26,
+      -23,
+      -20,
+      -20,
+      -19,
+      -21,
+      -25,
+      -25,
+      -27,
+      -28,
+      -28,
+      -29,
+      -29,
+      -26,
+      -26,
+      -29,
+      -29,
+      -30,
+      -27,
+      -28,
+      -28,
+      -28,
+      -29,
+      -27,
+      -28,
+      -29,
+      -27,
+      -29,
+      -29,
+      -27,
+      -29,
+      -27,
+      -27,
+      -31,
+      -27,
+      -27,
+      -28,
+      -25,
+      -18,
+      -19,
+      -18,
+      -23,
+      -26,
+      -30,
+      -26,
+      -28,
+      -28,
+      -30,
+      -27,
+      -26,
+      -30,
+      -27,
+      -27,
+      -30,
+      -29,
+      -30,
+      -27,
+      -26,
+      -26,
+      -29,
+      -27,
+      -26,
+      -24,
+      -19,
+      -22,
+      -18,
+      -18,
+      -19,
+      -25,
+      -24,
+      -26,
+      -25,
+      -26,
+      -24,
+      -28,
+      -25,
+      -27,
+      -24,
+      -24,
+      -26,
+      -23,
+      -22,
+      -22,
+      -23,
+      -22,
+      -26,
+      -25,
+      -22,
+      -21,
+      -20,
+      -16,
+      -12,
+      -14,
+      -18,
+      -21,
+      -24,
+      -21,
+      -21,
+      -23,
+      -24,
+      -20,
+      -19,
+      -21,
+      -20,
+      -22,
+      -18,
+      -18,
+      -21,
+      -18,
+      -19,
+      -19,
+      -20,
+      -20,
+      -20,
+      -16,
+      -16,
+      -16,
+      -19,
+      -19,
+      -20,
+      -18,
+      -15,
+      -18,
+      -17,
+      -14,
+      -16,
+      -18,
+      -17,
+      -18,
+      -15,
+      -16,
+      -16,
+      -17,
+      -17,
+      -14,
+      -17,
+      -14,
+      -17,
+      -15,
+      -16,
+      -14,
+      -13,
+      -10,
+      -8,
+      -9,
+      -11,
+      -13,
+      -11,
+      -12,
+      -13,
+      -16,
+      -11,
+      -14,
+      -12,
+      -12,
+      -12,
+      -11,
+      -13,
+      -12,
+      -12,
+      -15,
+      -14,
+      -12,
+      -14,
+      -14,
+      -13,
+      -12,
+      -11,
+      -13,
+      -12,
+      -15,
+      -14,
+      -15,
+      -13,
+      -12,
+      -14,
+      -12,
+      -13,
+      -12,
+      -16,
+      -14,
+      -13,
+      -15,
+      -12,
+      -7,
+      -4,
+      -4,
+      -4,
+      -4,
+      -4,
+      -10,
+      -13,
+      -12,
+      -17,
+      -12,
+      -13,
+      -15,
+      -16,
+      -17,
+      -14,
+      -14,
+      -14,
+      -15,
+      -18,
+      -18,
+      -14,
+      -15,
+      -16,
+      -16,
+      -16,
+      -15,
+      -15,
+      -17,
+      -16,
+      -16,
+      -16,
+      -16,
+      -17,
+      -17,
+      -19,
+      -17,
+      -20,
+      -17,
+      -19,
+      -20,
+      -21,
+      -22,
+      -18,
+      -21,
+      -21,
+      -19,
+      -22,
+      -23,
+      -21,
+      -15,
+      -15,
+      -15,
+      -18,
+      -20,
+      -21,
+      -23,
+      -24,
+      -22,
+      -24,
+      -22,
+      -22,
+      -22,
+      -23,
+      -23,
+      -26,
+      -23,
+      -23,
+      -25,
+      -24,
+      -25,
+      -27,
+      -23,
+      -23,
+      -27,
+      -25,
+      -28,
+      -26,
+      -24,
+      -28,
+      -27,
+      -29,
+      -28,
+      -25,
+      -23,
+      -23,
+      -18,
+      -22,
+      -23,
+      -26,
+      -28,
+      -27,
+      -27,
+      -27,
+      -26,
+      -30,
+      -28,
+      -29,
+      -27,
+      -29,
+      -28,
+      -29,
+      -27,
+      -28,
+      -30,
+      -30,
+      -29,
+      -28,
+      -26,
+      -30,
+      -26,
+      -29,
+      -30,
+      -29,
+      -29,
+      -29,
+      -31,
+      -29,
+      -24,
+      -18,
+      -18,
+      -17,
+      -25,
+      -26,
+      -27,
+      -29,
+      -29,
+      -26,
+      -27,
+      -30,
+      -30,
+      -28,
+      -27,
+      -28,
+      -27,
+      -26,
+      -26,
+      -29,
+      -27,
+      -26,
+      -26,
+      -26,
+      -26,
+      -27,
+      -26,
+      -26,
+      -26,
+      -27,
+      -23,
+      -27,
+      -23,
+      -24,
+      -23,
+      -26,
+      -25,
+      -23,
+      -20,
+      -17,
+      -12,
+      -12,
+      -7,
+      -8,
+      -12,
+      -16,
+      -18,
+      -21,
+      -22,
+      -22,
+      -22,
+      -22,
+      -24,
+      -23,
+      -19,
+      -20,
+      -22,
+      -22,
+      -21,
+      -19,
+      -18,
+      -18,
+      -13,
+      -7,
+      -10,
+      -17,
+      -17,
+      -17,
+      -18,
+      -19,
+      -17,
+      -20,
+      -19,
+      -18,
+      -20,
+      -18,
+      -19,
+      -15,
+      -17,
+      -16,
+      -14,
+      -15,
+      -14,
+      -15,
+      -16,
+      -18,
+      -18,
+      -15,
+      -18,
+      -14,
+      -15,
+      -13,
+      -14,
+      -15,
+      -17,
+      -16,
+      -14,
+      -13,
+      -13,
+      -13,
+      -14,
+      -14,
+      -16,
+      -11,
+      -11,
+      -14,
+      -15,
+      -14,
+      -15,
+      -16,
+      -15,
+      -15,
+      -15,
+      -15,
+      -11,
+      -10,
+      -10,
+      -7,
+      -4,
+      -7,
+      -9,
+      -12,
+      -13,
+      -12,
+      -11,
+      -15,
+      -14,
+      -11,
+      -13,
+      -11,
+      -14,
+      -13,
+      -14,
+      -13,
+      -15,
+      -12,
+      -12,
+      -12,
+      -12,
+      -12,
+      -16,
+      -15,
+      -13,
+      -14,
+      -13,
+      -14,
+      -15,
+      -16,
+      -16,
+      -16,
+      -13,
+      -14,
+      -17,
+      -18,
+      -13,
+      -14,
+      -16,
+      -15,
+      -15,
+      -15,
+      -16,
+      -15,
+      -15,
+      -15,
+      -17,
+      -17,
+      -17,
+      -16,
+      -18,
+      -18,
+      -17,
+      -16,
+      -19,
+      -21,
+      -19,
+      -20,
+      -20,
+      -21,
+      -21,
+      -17,
+      -19,
+      -20,
+      -18,
+      -23,
+      -18,
+      -18,
+      -23,
+      -20,
+      -23,
+      -19,
+      -23,
+      -23,
+      -24,
+      -21,
+      -20,
+      -23,
+      -25,
+      -25,
+      -25,
+      -25,
+      -23,
+      -25,
+      -25,
+      -26,
+      -25,
+      -25,
+      -26,
+      -24,
+      -24,
+      -25,
+      -26,
+      -24,
+      -24,
+      -26,
+      -26,
+      -25,
+      -26
+     ],
+     "missing": null,
+     "note": null,
+     "usual": -20,
+     "threshold": -20
+    },
+    {
+     "id": "clips",
+     "label": "Clips made",
+     "unit": "clips",
+     "values": [
+      0,
+      0,
+      5,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      3,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      5,
+      2,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      4,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      2,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3,
+      4,
+      2,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      5,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3,
+      1,
+      7,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      3,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      2,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "missing": null,
+     "note": null,
+     "usual": 0,
+     "threshold": null
+    },
+    {
+     "id": "subs",
+     "label": "Subs",
+     "unit": "subs and gifts",
+     "values": null,
+     "missing": "the saved chat of this site names no subs",
+     "note": null,
+     "usual": null,
+     "threshold": null
+    }
+   ],
+   "clips": [
+    {
+     "atSec": 122,
+     "durationSec": 30,
+     "title": "Lost it on the last lap",
+     "views": 1870,
+     "url": "https://example.com/clip/5"
+    },
+    {
+     "atSec": 140,
+     "durationSec": 21,
+     "title": "The car goes over the bridge",
+     "views": 759,
+     "url": "https://example.com/clip/0"
+    },
+    {
+     "atSec": 140,
+     "durationSec": 45,
+     "title": "Nobody saw the door",
+     "views": 1283,
+     "url": "https://example.com/clip/2"
+    },
+    {
+     "atSec": 163,
+     "durationSec": 44,
+     "title": "The laugh of the year",
+     "views": 437,
+     "url": "https://example.com/clip/7"
+    },
+    {
+     "atSec": 175,
+     "durationSec": 56,
+     "title": "He reads the wrong message",
+     "views": 2281,
+     "url": "https://example.com/clip/1"
+    },
+    {
+     "atSec": 212,
+     "durationSec": 36,
+     "title": "Wait for it",
+     "views": 1535,
+     "url": "https://example.com/clip/6"
+    },
+    {
+     "atSec": 215,
+     "durationSec": 54,
+     "title": "One more try, he said",
+     "views": 1076,
+     "url": "https://example.com/clip/3"
+    },
+    {
+     "atSec": 228,
+     "durationSec": 24,
+     "title": "The chat was right",
+     "views": 1003,
+     "url": "https://example.com/clip/4"
+    },
+    {
+     "atSec": 1826,
+     "durationSec": 39,
+     "title": "The chat was right",
+     "views": 2995,
+     "url": "https://example.com/clip/23"
+    },
+    {
+     "atSec": 1833,
+     "durationSec": 37,
+     "title": "Lost it on the last lap",
+     "views": 982,
+     "url": "https://example.com/clip/24"
+    },
+    {
+     "atSec": 1860,
+     "durationSec": 43,
+     "title": "Wait for it",
+     "views": 3903,
+     "url": "https://example.com/clip/25"
+    },
+    {
+     "atSec": 1864,
+     "durationSec": 33,
+     "title": "He reads the wrong message",
+     "views": 1623,
+     "url": "https://example.com/clip/20"
+    },
+    {
+     "atSec": 1913,
+     "durationSec": 38,
+     "title": "Nobody saw the door",
+     "views": 84,
+     "url": "https://example.com/clip/21"
+    },
+    {
+     "atSec": 1934,
+     "durationSec": 27,
+     "title": "One more try, he said",
+     "views": 3853,
+     "url": "https://example.com/clip/22"
+    },
+    {
+     "atSec": 3072,
+     "durationSec": 30,
+     "title": "Nobody saw the door",
+     "views": 16,
+     "url": "https://example.com/clip/x18"
+    },
+    {
+     "atSec": 3349,
+     "durationSec": 30,
+     "title": "Lost it on the last lap",
+     "views": 68,
+     "url": "https://example.com/clip/x21"
+    },
+    {
+     "atSec": 3909,
+     "durationSec": 45,
+     "title": "The laugh of the year",
+     "views": 649,
+     "url": "https://example.com/clip/45"
+    },
+    {
+     "atSec": 3917,
+     "durationSec": 56,
+     "title": "The chat was right",
+     "views": 564,
+     "url": "https://example.com/clip/42"
+    },
+    {
+     "atSec": 3922,
+     "durationSec": 42,
+     "title": "One more try, he said",
+     "views": 1095,
+     "url": "https://example.com/clip/41"
+    },
+    {
+     "atSec": 3928,
+     "durationSec": 45,
+     "title": "Wait for it",
+     "views": 2683,
+     "url": "https://example.com/clip/44"
+    },
+    {
+     "atSec": 3947,
+     "durationSec": 54,
+     "title": "The car goes over the bridge",
+     "views": 3306,
+     "url": "https://example.com/clip/46"
+    },
+    {
+     "atSec": 3980,
+     "durationSec": 41,
+     "title": "Nobody saw the door",
+     "views": 461,
+     "url": "https://example.com/clip/40"
+    },
+    {
+     "atSec": 4007,
+     "durationSec": 54,
+     "title": "Lost it on the last lap",
+     "views": 748,
+     "url": "https://example.com/clip/43"
+    },
+    {
+     "atSec": 5155,
+     "durationSec": 30,
+     "title": "He reads the wrong message",
+     "views": 13,
+     "url": "https://example.com/clip/x9"
+    },
+    {
+     "atSec": 5467,
+     "durationSec": 39,
+     "title": "The laugh of the year",
+     "views": 2925,
+     "url": "https://example.com/clip/64"
+    },
+    {
+     "atSec": 5523,
+     "durationSec": 30,
+     "title": "He reads the wrong message",
+     "views": 32,
+     "url": "https://example.com/clip/x17"
+    },
+    {
+     "atSec": 5551,
+     "durationSec": 30,
+     "title": "Wait for it",
+     "views": 90,
+     "url": "https://example.com/clip/63"
+    },
+    {
+     "atSec": 5554,
+     "durationSec": 24,
+     "title": "Lost it on the last lap",
+     "views": 3015,
+     "url": "https://example.com/clip/62"
+    },
+    {
+     "atSec": 5571,
+     "durationSec": 46,
+     "title": "The chat was right",
+     "views": 233,
+     "url": "https://example.com/clip/61"
+    },
+    {
+     "atSec": 5595,
+     "durationSec": 33,
+     "title": "One more try, he said",
+     "views": 34,
+     "url": "https://example.com/clip/60"
+    },
+    {
+     "atSec": 6196,
+     "durationSec": 30,
+     "title": "The chat was right",
+     "views": 68,
+     "url": "https://example.com/clip/x20"
+    },
+    {
+     "atSec": 7059,
+     "durationSec": 49,
+     "title": "The laugh of the year",
+     "views": 63,
+     "url": "https://example.com/clip/83"
+    },
+    {
+     "atSec": 7063,
+     "durationSec": 41,
+     "title": "He reads the wrong message",
+     "views": 863,
+     "url": "https://example.com/clip/85"
+    },
+    {
+     "atSec": 7066,
+     "durationSec": 20,
+     "title": "The car goes over the bridge",
+     "views": 530,
+     "url": "https://example.com/clip/84"
+    },
+    {
+     "atSec": 7082,
+     "durationSec": 22,
+     "title": "Lost it on the last lap",
+     "views": 736,
+     "url": "https://example.com/clip/81"
+    },
+    {
+     "atSec": 7087,
+     "durationSec": 39,
+     "title": "The chat was right",
+     "views": 1129,
+     "url": "https://example.com/clip/80"
+    },
+    {
+     "atSec": 7132,
+     "durationSec": 30,
+     "title": "Wait for it",
+     "views": 32,
+     "url": "https://example.com/clip/82"
+    },
+    {
+     "atSec": 8535,
+     "durationSec": 30,
+     "title": "The laugh of the year",
+     "views": 70,
+     "url": "https://example.com/clip/x7"
+    },
+    {
+     "atSec": 9398,
+     "durationSec": 30,
+     "title": "Wait for it",
+     "views": 41,
+     "url": "https://example.com/clip/x14"
+    },
+    {
+     "atSec": 10200,
+     "durationSec": 34,
+     "title": "The laugh of the year",
+     "views": 714,
+     "url": "https://example.com/clip/102"
+    },
+    {
+     "atSec": 10256,
+     "durationSec": 41,
+     "title": "Wait for it",
+     "views": 22,
+     "url": "https://example.com/clip/101"
+    },
+    {
+     "atSec": 10312,
+     "durationSec": 55,
+     "title": "The car goes over the bridge",
+     "views": 2068,
+     "url": "https://example.com/clip/103"
+    },
+    {
+     "atSec": 10316,
+     "durationSec": 25,
+     "title": "Lost it on the last lap",
+     "views": 795,
+     "url": "https://example.com/clip/100"
+    },
+    {
+     "atSec": 10533,
+     "durationSec": 30,
+     "title": "Nobody saw the door",
+     "views": 25,
+     "url": "https://example.com/clip/x2"
+    },
+    {
+     "atSec": 12811,
+     "durationSec": 53,
+     "title": "Nobody saw the door",
+     "views": 3935,
+     "url": "https://example.com/clip/124"
+    },
+    {
+     "atSec": 12820,
+     "durationSec": 57,
+     "title": "Lost it on the last lap",
+     "views": 5003,
+     "url": "https://example.com/clip/127"
+    },
+    {
+     "atSec": 12825,
+     "durationSec": 30,
+     "title": "He reads the wrong message",
+     "views": 1973,
+     "url": "https://example.com/clip/123"
+    },
+    {
+     "atSec": 12853,
+     "durationSec": 30,
+     "title": "One more try, he said",
+     "views": 306,
+     "url": "https://example.com/clip/125"
+    },
+    {
+     "atSec": 12868,
+     "durationSec": 54,
+     "title": "Wait for it",
+     "views": 42,
+     "url": "https://example.com/clip/120"
+    },
+    {
+     "atSec": 12874,
+     "durationSec": 58,
+     "title": "The laugh of the year",
+     "views": 881,
+     "url": "https://example.com/clip/121"
+    },
+    {
+     "atSec": 12892,
+     "durationSec": 25,
+     "title": "The car goes over the bridge",
+     "views": 870,
+     "url": "https://example.com/clip/122"
+    },
+    {
+     "atSec": 12901,
+     "durationSec": 38,
+     "title": "Wait for it",
+     "views": 2579,
+     "url": "https://example.com/clip/128"
+    },
+    {
+     "atSec": 12905,
+     "durationSec": 33,
+     "title": "The chat was right",
+     "views": 2312,
+     "url": "https://example.com/clip/126"
+    },
+    {
+     "atSec": 14056,
+     "durationSec": 30,
+     "title": "Wait for it",
+     "views": 50,
+     "url": "https://example.com/clip/x6"
+    },
+    {
+     "atSec": 14856,
+     "durationSec": 30,
+     "title": "The car goes over the bridge",
+     "views": 24,
+     "url": "https://example.com/clip/x8"
+    },
+    {
+     "atSec": 15721,
+     "durationSec": 34,
+     "title": "He reads the wrong message",
+     "views": 1958,
+     "url": "https://example.com/clip/142"
+    },
+    {
+     "atSec": 15746,
+     "durationSec": 27,
+     "title": "Nobody saw the door",
+     "views": 1163,
+     "url": "https://example.com/clip/143"
+    },
+    {
+     "atSec": 15756,
+     "durationSec": 50,
+     "title": "The laugh of the year",
+     "views": 958,
+     "url": "https://example.com/clip/140"
+    },
+    {
+     "atSec": 15761,
+     "durationSec": 39,
+     "title": "One more try, he said",
+     "views": 195,
+     "url": "https://example.com/clip/144"
+    },
+    {
+     "atSec": 15787,
+     "durationSec": 51,
+     "title": "The car goes over the bridge",
+     "views": 1087,
+     "url": "https://example.com/clip/141"
+    },
+    {
+     "atSec": 17768,
+     "durationSec": 22,
+     "title": "One more try, he said",
+     "views": 484,
+     "url": "https://example.com/clip/163"
+    },
+    {
+     "atSec": 17812,
+     "durationSec": 40,
+     "title": "The car goes over the bridge",
+     "views": 1357,
+     "url": "https://example.com/clip/160"
+    },
+    {
+     "atSec": 17844,
+     "durationSec": 20,
+     "title": "He reads the wrong message",
+     "views": 340,
+     "url": "https://example.com/clip/161"
+    },
+    {
+     "atSec": 17871,
+     "durationSec": 53,
+     "title": "Nobody saw the door",
+     "views": 292,
+     "url": "https://example.com/clip/162"
+    },
+    {
+     "atSec": 19717,
+     "durationSec": 30,
+     "title": "The car goes over the bridge",
+     "views": 62,
+     "url": "https://example.com/clip/x16"
+    },
+    {
+     "atSec": 19794,
+     "durationSec": 28,
+     "title": "He reads the wrong message",
+     "views": 249,
+     "url": "https://example.com/clip/180"
+    },
+    {
+     "atSec": 19802,
+     "durationSec": 51,
+     "title": "The laugh of the year",
+     "views": 1661,
+     "url": "https://example.com/clip/186"
+    },
+    {
+     "atSec": 19872,
+     "durationSec": 35,
+     "title": "Wait for it",
+     "views": 3634,
+     "url": "https://example.com/clip/185"
+    },
+    {
+     "atSec": 19875,
+     "durationSec": 51,
+     "title": "One more try, he said",
+     "views": 392,
+     "url": "https://example.com/clip/182"
+    },
+    {
+     "atSec": 19875,
+     "durationSec": 37,
+     "title": "Lost it on the last lap",
+     "views": 596,
+     "url": "https://example.com/clip/184"
+    },
+    {
+     "atSec": 19898,
+     "durationSec": 36,
+     "title": "Nobody saw the door",
+     "views": 655,
+     "url": "https://example.com/clip/181"
+    },
+    {
+     "atSec": 19900,
+     "durationSec": 48,
+     "title": "The chat was right",
+     "views": 722,
+     "url": "https://example.com/clip/183"
+    },
+    {
+     "atSec": 21085,
+     "durationSec": 30,
+     "title": "The chat was right",
+     "views": 86,
+     "url": "https://example.com/clip/x12"
+    },
+    {
+     "atSec": 22144,
+     "durationSec": 30,
+     "title": "Lost it on the last lap",
+     "views": 47,
+     "url": "https://example.com/clip/x5"
+    },
+    {
+     "atSec": 22187,
+     "durationSec": 50,
+     "title": "The chat was right",
+     "views": 4623,
+     "url": "https://example.com/clip/202"
+    },
+    {
+     "atSec": 22190,
+     "durationSec": 30,
+     "title": "The car goes over the bridge",
+     "views": 64,
+     "url": "https://example.com/clip/x0"
+    },
+    {
+     "atSec": 22228,
+     "durationSec": 48,
+     "title": "The car goes over the bridge",
+     "views": 4749,
+     "url": "https://example.com/clip/206"
+    },
+    {
+     "atSec": 22283,
+     "durationSec": 57,
+     "title": "One more try, he said",
+     "views": 227,
+     "url": "https://example.com/clip/209"
+    },
+    {
+     "atSec": 22294,
+     "durationSec": 28,
+     "title": "Nobody saw the door",
+     "views": 1218,
+     "url": "https://example.com/clip/208"
+    },
+    {
+     "atSec": 22295,
+     "durationSec": 37,
+     "title": "Wait for it",
+     "views": 2691,
+     "url": "https://example.com/clip/204"
+    },
+    {
+     "atSec": 22295,
+     "durationSec": 26,
+     "title": "The laugh of the year",
+     "views": 162,
+     "url": "https://example.com/clip/205"
+    },
+    {
+     "atSec": 22296,
+     "durationSec": 52,
+     "title": "Nobody saw the door",
+     "views": 1961,
+     "url": "https://example.com/clip/200"
+    },
+    {
+     "atSec": 22309,
+     "durationSec": 27,
+     "title": "One more try, he said",
+     "views": 120,
+     "url": "https://example.com/clip/201"
+    },
+    {
+     "atSec": 22311,
+     "durationSec": 46,
+     "title": "Lost it on the last lap",
+     "views": 3206,
+     "url": "https://example.com/clip/203"
+    },
+    {
+     "atSec": 22320,
+     "durationSec": 28,
+     "title": "He reads the wrong message",
+     "views": 345,
+     "url": "https://example.com/clip/207"
+    },
+    {
+     "atSec": 22780,
+     "durationSec": 30,
+     "title": "The laugh of the year",
+     "views": 25,
+     "url": "https://example.com/clip/x15"
+    },
+    {
+     "atSec": 23093,
+     "durationSec": 30,
+     "title": "The chat was right",
+     "views": 80,
+     "url": "https://example.com/clip/x4"
+    },
+    {
+     "atSec": 23458,
+     "durationSec": 55,
+     "title": "The car goes over the bridge",
+     "views": 3564,
+     "url": "https://example.com/clip/225"
+    },
+    {
+     "atSec": 23471,
+     "durationSec": 25,
+     "title": "The chat was right",
+     "views": 2226,
+     "url": "https://example.com/clip/221"
+    },
+    {
+     "atSec": 23528,
+     "durationSec": 37,
+     "title": "The laugh of the year",
+     "views": 731,
+     "url": "https://example.com/clip/224"
+    },
+    {
+     "atSec": 23529,
+     "durationSec": 28,
+     "title": "One more try, he said",
+     "views": 1857,
+     "url": "https://example.com/clip/220"
+    },
+    {
+     "atSec": 23568,
+     "durationSec": 48,
+     "title": "Wait for it",
+     "views": 131,
+     "url": "https://example.com/clip/223"
+    },
+    {
+     "atSec": 23582,
+     "durationSec": 35,
+     "title": "Lost it on the last lap",
+     "views": 100,
+     "url": "https://example.com/clip/222"
+    },
+    {
+     "atSec": 23788,
+     "durationSec": 30,
+     "title": "He reads the wrong message",
+     "views": 57,
+     "url": "https://example.com/clip/x1"
+    },
+    {
+     "atSec": 26747,
+     "durationSec": 54,
+     "title": "Lost it on the last lap",
+     "views": 36,
+     "url": "https://example.com/clip/241"
+    },
+    {
+     "atSec": 26748,
+     "durationSec": 32,
+     "title": "Wait for it",
+     "views": 190,
+     "url": "https://example.com/clip/242"
+    },
+    {
+     "atSec": 26761,
+     "durationSec": 42,
+     "title": "The laugh of the year",
+     "views": 1606,
+     "url": "https://example.com/clip/243"
+    },
+    {
+     "atSec": 26794,
+     "durationSec": 52,
+     "title": "The chat was right",
+     "views": 293,
+     "url": "https://example.com/clip/240"
+    },
+    {
+     "atSec": 26863,
+     "durationSec": 38,
+     "title": "The car goes over the bridge",
+     "views": 464,
+     "url": "https://example.com/clip/244"
+    },
+    {
+     "atSec": 27735,
+     "durationSec": 30,
+     "title": "One more try, he said",
+     "views": 37,
+     "url": "https://example.com/clip/x3"
+    },
+    {
+     "atSec": 27891,
+     "durationSec": 30,
+     "title": "One more try, he said",
+     "views": 44,
+     "url": "https://example.com/clip/x11"
+    },
+    {
+     "atSec": 28703,
+     "durationSec": 30,
+     "title": "Nobody saw the door",
+     "views": 52,
+     "url": "https://example.com/clip/x10"
+    },
+    {
+     "atSec": 29275,
+     "durationSec": 30,
+     "title": "One more try, he said",
+     "views": 60,
+     "url": "https://example.com/clip/x19"
+    },
+    {
+     "atSec": 32271,
+     "durationSec": 30,
+     "title": "Lost it on the last lap",
+     "views": 11,
+     "url": "https://example.com/clip/x13"
+    }
+   ],
+   "spikes": [
+    {
+     "number": 1,
+     "id": "twitch-9000000001-22225",
+     "fromSec": 22225,
+     "toSec": 22310,
+     "score": 12.8,
+     "state": "new",
+     "summary": "chat +368 %, 29 people laughed, 7 clips",
+     "chatPercent": 368,
+     "laughed": 29,
+     "clips": 7,
+     "subs": 2,
+     "reasons": [
+      "29 people laughed in chat, against 2 usually",
+      "louder than the last hour by 8 dB"
+     ]
+    },
+    {
+     "number": 2,
+     "id": "twitch-9000000001-12805",
+     "fromSec": 12805,
+     "toSec": 12886,
+     "score": 11.6,
+     "state": "kept",
+     "summary": "chat +291 %, 26 people laughed, 6 clips",
+     "chatPercent": 291,
+     "laughed": 26,
+     "clips": 6,
+     "subs": 0,
+     "reasons": [
+      "26 people laughed in chat, against 2 usually"
+     ]
+    },
+    {
+     "number": 3,
+     "id": "twitch-9000000001-145",
+     "fromSec": 145,
+     "toSec": 221,
+     "score": 10.4,
+     "state": "new",
+     "summary": "chat +309 %, 23 people laughed, 4 clips",
+     "chatPercent": 309,
+     "laughed": 23,
+     "clips": 4,
+     "subs": 0,
+     "reasons": [
+      "23 people laughed in chat, against 2 usually",
+      "louder than the last hour by 10 dB"
+     ]
+    },
+    {
+     "number": 4,
+     "id": "twitch-9000000001-19825",
+     "fromSec": 19825,
+     "toSec": 19899,
+     "score": 9.6,
+     "state": "new",
+     "summary": "chat +274 %, 22 people laughed, 4 clips",
+     "chatPercent": 274,
+     "laughed": 22,
+     "clips": 4,
+     "subs": 5,
+     "reasons": [
+      "22 people laughed in chat, against 2 usually"
+     ]
+    },
+    {
+     "number": 5,
+     "id": "twitch-9000000001-3925",
+     "fromSec": 3925,
+     "toSec": 3996,
+     "score": 8.8,
+     "state": "kept",
+     "summary": "chat +276 %, 20 people laughed, 3 clips",
+     "chatPercent": 276,
+     "laughed": 20,
+     "clips": 3,
+     "subs": 0,
+     "reasons": [
+      "20 people laughed in chat, against 2 usually",
+      "louder than the last hour by 12 dB"
+     ]
+    },
+    {
+     "number": 6,
+     "id": "twitch-9000000001-23485",
+     "fromSec": 23485,
+     "toSec": 23554,
+     "score": 8.4,
+     "state": "new",
+     "summary": "chat +212 %, 19 people laughed, 2 clips",
+     "chatPercent": 212,
+     "laughed": 19,
+     "clips": 2,
+     "subs": 0,
+     "reasons": [
+      "19 people laughed in chat, against 2 usually"
+     ]
+    },
+    {
+     "number": 7,
+     "id": "twitch-9000000001-7045",
+     "fromSec": 7045,
+     "toSec": 7113,
+     "score": 8,
+     "state": "new",
+     "summary": "chat +238 %, 18 people laughed, 5 clips",
+     "chatPercent": 238,
+     "laughed": 18,
+     "clips": 5,
+     "subs": 8,
+     "reasons": [
+      "18 people laughed in chat, against 2 usually",
+      "louder than the last hour by 14 dB"
+     ]
+    },
+    {
+     "number": 8,
+     "id": "twitch-9000000001-1825",
+     "fromSec": 1825,
+     "toSec": 1892,
+     "score": 7.6,
+     "state": "new",
+     "summary": "chat +235 %, 17 people laughed, 4 clips",
+     "chatPercent": 235,
+     "laughed": 17,
+     "clips": 4,
+     "subs": 0,
+     "reasons": [
+      "17 people laughed in chat, against 2 usually"
+     ]
+    },
+    {
+     "number": 10,
+     "id": "twitch-9000000001-26785",
+     "fromSec": 26785,
+     "toSec": 26847,
+     "score": 6.4,
+     "state": "new",
+     "summary": "chat +141 %, 14 people laughed, 1 clips",
+     "chatPercent": 141,
+     "laughed": 14,
+     "clips": 1,
+     "subs": 11,
+     "reasons": [
+      "14 people laughed in chat, against 2 usually"
+     ]
+    },
+    {
+     "number": 11,
+     "id": "twitch-9000000001-15685",
+     "fromSec": 15685,
+     "toSec": 15746,
+     "score": 6,
+     "state": "new",
+     "summary": "chat +171 %, 14 people laughed, 1 clips",
+     "chatPercent": 171,
+     "laughed": 14,
+     "clips": 1,
+     "subs": 0,
+     "reasons": [
+      "14 people laughed in chat, against 2 usually",
+      "louder than the last hour by 18 dB"
+     ]
+    },
+    {
+     "number": 12,
+     "id": "twitch-9000000001-17785",
+     "fromSec": 17785,
+     "toSec": 17843,
+     "score": 5.2,
+     "state": "new",
+     "summary": "chat +179 %, 12 people laughed, 1 clips",
+     "chatPercent": 179,
+     "laughed": 12,
+     "clips": 1,
+     "subs": 0,
+     "reasons": [
+      "12 people laughed in chat, against 2 usually"
+     ]
+    },
+    {
+     "number": 13,
+     "id": "twitch-9000000001-10225",
+     "fromSec": 10225,
+     "toSec": 10282,
+     "score": 4.8,
+     "state": "new",
+     "summary": "chat +94 %, 11 people laughed, 1 clips",
+     "chatPercent": 94,
+     "laughed": 11,
+     "clips": 1,
+     "subs": 14,
+     "reasons": [
+      "11 people laughed in chat, against 2 usually",
+      "louder than the last hour by 20 dB"
+     ]
+    }
+   ]
+  }
+ },
+ "candidates": {
+  "twitch-9000000001": {
+   "version": 1,
+   "vod": {
+    "id": "twitch-9000000001",
+    "url": "https://example.com/videos/9000000001",
+    "site": "twitch",
+    "title": "Mafia night, then your clips of the year",
+    "streamer": "alice-live",
+    "durationSec": 32745,
+    "chat": null
+   },
+   "foundAt": "2026-12-27T20:00:00.000Z",
+   "candidates": [
+    {
+     "id": "twitch-9000000001-22225",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 22225,
+     "toSec": 22310,
+     "score": 12.8,
+     "reasons": [
+      "29 people laughed in chat, against 2 usually",
+      "louder than the last hour by 8 dB"
+     ],
+     "state": "new"
+    },
+    {
+     "id": "twitch-9000000001-12805",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 12805,
+     "toSec": 12886,
+     "score": 11.6,
+     "reasons": [
+      "26 people laughed in chat, against 2 usually"
+     ],
+     "state": "kept"
+    },
+    {
+     "id": "twitch-9000000001-145",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 145,
+     "toSec": 221,
+     "score": 10.4,
+     "reasons": [
+      "23 people laughed in chat, against 2 usually",
+      "louder than the last hour by 10 dB"
+     ],
+     "state": "new"
+    },
+    {
+     "id": "twitch-9000000001-19825",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 19825,
+     "toSec": 19899,
+     "score": 9.6,
+     "reasons": [
+      "22 people laughed in chat, against 2 usually"
+     ],
+     "state": "new"
+    },
+    {
+     "id": "twitch-9000000001-3925",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 3925,
+     "toSec": 3996,
+     "score": 8.8,
+     "reasons": [
+      "20 people laughed in chat, against 2 usually",
+      "louder than the last hour by 12 dB"
+     ],
+     "state": "kept"
+    },
+    {
+     "id": "twitch-9000000001-23485",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 23485,
+     "toSec": 23554,
+     "score": 8.4,
+     "reasons": [
+      "19 people laughed in chat, against 2 usually"
+     ],
+     "state": "new"
+    },
+    {
+     "id": "twitch-9000000001-7045",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 7045,
+     "toSec": 7113,
+     "score": 8,
+     "reasons": [
+      "18 people laughed in chat, against 2 usually",
+      "louder than the last hour by 14 dB"
+     ],
+     "state": "new"
+    },
+    {
+     "id": "twitch-9000000001-1825",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 1825,
+     "toSec": 1892,
+     "score": 7.6,
+     "reasons": [
+      "17 people laughed in chat, against 2 usually"
+     ],
+     "state": "new"
+    },
+    {
+     "id": "twitch-9000000001-5485",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 5485,
+     "toSec": 5549,
+     "score": 6.8,
+     "reasons": [
+      "15 people laughed in chat, against 2 usually",
+      "louder than the last hour by 16 dB"
+     ],
+     "state": "dropped"
+    },
+    {
+     "id": "twitch-9000000001-26785",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 26785,
+     "toSec": 26847,
+     "score": 6.4,
+     "reasons": [
+      "14 people laughed in chat, against 2 usually"
+     ],
+     "state": "new"
+    },
+    {
+     "id": "twitch-9000000001-15685",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 15685,
+     "toSec": 15746,
+     "score": 6,
+     "reasons": [
+      "14 people laughed in chat, against 2 usually",
+      "louder than the last hour by 18 dB"
+     ],
+     "state": "new"
+    },
+    {
+     "id": "twitch-9000000001-17785",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 17785,
+     "toSec": 17843,
+     "score": 5.2,
+     "reasons": [
+      "12 people laughed in chat, against 2 usually"
+     ],
+     "state": "new"
+    },
+    {
+     "id": "twitch-9000000001-10225",
+     "vodUrl": "https://example.com/videos/9000000001",
+     "fromSec": 10225,
+     "toSec": 10282,
+     "score": 4.8,
+     "reasons": [
+      "11 people laughed in chat, against 2 usually",
+      "louder than the last hour by 20 dB"
+     ],
+     "state": "new"
+    }
+   ]
+  }
+ },
+ "clips": {
+  "the-bridge": {
+   "clip": {
+    "version": 1,
+    "id": "the-bridge",
+    "title": "The car goes over the bridge",
+    "streamer": "alice-live",
+    "language": "cs",
+    "movie": "/dev/null/the-bridge.mp4",
+    "durationSec": 41,
+    "source": {
+     "site": "twitch",
+     "url": "https://example.com/videos/9000000001",
+     "fromSec": 12805,
+     "toSec": 12846,
+     "chat": null
+    },
+    "candidateId": "twitch-9000000001-12805",
+    "createdAt": "2026-12-27T21:10:00.000Z"
+   },
+   "facts": {
+    "scanned": true,
+    "faceSec": 22,
+    "sensors": [],
+    "counts": {
+     "head": 205,
+     "word": 96
+    },
+    "webcam": {
+     "x": 0.742,
+     "y": 0,
+     "width": 0.258,
+     "height": 0.315
+    }
+   },
+   "proposals": [
+    {
+     "id": "p1",
+     "effect": "face-over-game",
+     "atSec": 0,
+     "toSec": 41,
+     "size": "small",
+     "reason": "The face stands in a corner for the whole clip, so it goes above and the game below.",
+     "score": 0.94,
+     "ops": [],
+     "state": "accepted",
+     "values": {
+      "face-height": 0.34,
+      "swap": false,
+      "face-part": {
+       "x": 0.742,
+       "y": 0,
+       "width": 0.258,
+       "height": 0.315
+      },
+      "game-part": {
+       "x": 0.18,
+       "y": 0,
+       "width": 0.4818,
+       "height": 1
+      }
+     },
+     "params": [
+      {
+       "id": "face-height",
+       "label": "Height of the face",
+       "kind": "number",
+       "min": 0.2,
+       "max": 0.7,
+       "step": 0.01,
+       "unit": "percent",
+       "default": null,
+       "main": true,
+       "part": "seam"
+      },
+      {
+       "id": "swap",
+       "label": "Game above, face below",
+       "kind": "switch",
+       "default": false,
+       "main": true
+      },
+      {
+       "id": "face-part",
+       "label": "Part of the webcam",
+       "kind": "box",
+       "of": "source",
+       "default": null,
+       "main": true,
+       "part": "face"
+      },
+      {
+       "id": "game-part",
+       "label": "Part of the game",
+       "kind": "box",
+       "of": "source",
+       "default": null,
+       "part": "game"
+      }
+     ],
+     "changed": false,
+     "may": {
+      "move": false,
+      "stretch": false
+     },
+     "seenAtSec": 1,
+     "handles": [],
+     "nothingToChange": null
+    },
+    {
+     "id": "p2",
+     "effect": "acting-captions",
+     "atSec": 0,
+     "toSec": 41,
+     "size": "small",
+     "reason": "The clip has word times, so each word can grow with the voice.",
+     "score": 0.88,
+     "ops": [],
+     "state": "proposed",
+     "values": {
+      "style": "plate",
+      "follow": "still",
+      "size": 1,
+      "place": {
+       "x": 0.44,
+       "y": 0.4
+      },
+      "words": 4,
+      "lines": [
+       {
+        "fromSec": 1.2,
+        "toSec": 2.29,
+        "text": "So we take the"
+       },
+       {
+        "fromSec": 2.34,
+        "toSec": 3.51,
+        "text": "car over the old"
+       },
+       {
+        "fromSec": 3.56,
+        "toSec": 3.94,
+        "text": "bridge."
+       },
+       {
+        "fromSec": 5.29,
+        "toSec": 6.57,
+        "text": "It will hold, trust"
+       },
+       {
+        "fromSec": 6.62,
+        "toSec": 6.86,
+        "text": "me."
+       },
+       {
+        "fromSec": 8.21,
+        "toSec": 9.66,
+        "text": "Slowly now, very slowly."
+       },
+       {
+        "fromSec": 11.01,
+        "toSec": 11.83,
+        "text": "Nobody breathe."
+       },
+       {
+        "fromSec": 13.18,
+        "toSec": 14.3,
+        "text": "Oh no, the left"
+       },
+       {
+        "fromSec": 14.36,
+        "toSec": 14.71,
+        "text": "wheel."
+       },
+       {
+        "fromSec": 16.05,
+        "toSec": 17.25,
+        "text": "The left wheel is"
+       },
+       {
+        "fromSec": 17.3,
+        "toSec": 17.62,
+        "text": "gone!"
+       },
+       {
+        "fromSec": 18.97,
+        "toSec": 20.1,
+        "text": "Why is it gone?"
+       },
+       {
+        "fromSec": 21.45,
+        "toSec": 22.51,
+        "text": "I told you it"
+       },
+       {
+        "fromSec": 22.56,
+        "toSec": 23.24,
+        "text": "would hold."
+       },
+       {
+        "fromSec": 24.59,
+        "toSec": 25.76,
+        "text": "It did not hold."
+       },
+       {
+        "fromSec": 27.11,
+        "toSec": 28.05,
+        "text": "Okay, we swim."
+       },
+       {
+        "fromSec": 29.4,
+        "toSec": 30.55,
+        "text": "Everybody swims now."
+       },
+       {
+        "fromSec": 31.9,
+        "toSec": 33.06,
+        "text": "Bob, you said it"
+       },
+       {
+        "fromSec": 33.11,
+        "toSec": 33.79,
+        "text": "would hold."
+       }
+      ],
+      "loud-larger": true,
+      "mark": true,
+      "speakers": true,
+      "color": "#FFFFFF",
+      "said-color": null,
+      "accent-color": null,
+      "font": "system",
+      "capitals": "loud",
+      "edge": 0,
+      "edge-color": null,
+      "shadow": 0,
+      "box": "text",
+      "box-shape": "round",
+      "box-color": "#000000",
+      "come": "fade",
+      "come-by": "text",
+      "show": "all",
+      "stay": "none",
+      "turn": 0,
+      "leave": "fade"
+     },
+     "params": [
+      {
+       "id": "style",
+       "label": "Style",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "plate",
+         "title": "Dark plate"
+        },
+        {
+         "id": "plain",
+         "title": "Soft shadow"
+        },
+        {
+         "id": "yellow-punch",
+         "title": "Yellow punch"
+        },
+        {
+         "id": "one-word",
+         "title": "One word"
+        },
+        {
+         "id": "candy",
+         "title": "Candy"
+        },
+        {
+         "id": "comic",
+         "title": "Comic"
+        },
+        {
+         "id": "bubble",
+         "title": "Speech bubble"
+        },
+        {
+         "id": "arcade",
+         "title": "Arcade"
+        },
+        {
+         "id": "neon",
+         "title": "Neon sign"
+        },
+        {
+         "id": "breaking",
+         "title": "Breaking news"
+        },
+        {
+         "id": "film",
+         "title": "Film"
+        },
+        {
+         "id": "typewriter",
+         "title": "Typewriter"
+        }
+       ],
+       "default": null,
+       "main": true
+      },
+      {
+       "id": "follow",
+       "label": "Where they stand",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "still",
+         "title": "Stays in place"
+        },
+        {
+         "id": "seam",
+         "title": "On the seam"
+        },
+        {
+         "id": "face",
+         "title": "Follows the face"
+        },
+        {
+         "id": "speaker",
+         "title": "Beside who speaks"
+        },
+        {
+         "id": "behind",
+         "title": "Behind the head"
+        },
+        {
+         "id": "free",
+         "title": "In the free room"
+        }
+       ],
+       "default": null,
+       "main": true
+      },
+      {
+       "id": "size",
+       "label": "Size",
+       "kind": "number",
+       "min": 0.5,
+       "max": 1.6,
+       "step": 0.05,
+       "unit": "times",
+       "default": 1,
+       "main": true,
+       "part": "size"
+      },
+      {
+       "id": "place",
+       "label": "Place",
+       "kind": "place",
+       "default": null
+      },
+      {
+       "id": "words",
+       "label": "Words at a time",
+       "kind": "number",
+       "min": 1,
+       "max": 9,
+       "step": 1,
+       "unit": "count",
+       "default": null
+      },
+      {
+       "id": "lines",
+       "label": "The words",
+       "kind": "lines",
+       "maxChars": 80,
+       "default": null
+      },
+      {
+       "id": "loud-larger",
+       "label": "Loud words are larger",
+       "kind": "switch",
+       "default": true
+      },
+      {
+       "id": "mark",
+       "label": "Colour the strongest word",
+       "kind": "switch",
+       "default": true
+      },
+      {
+       "id": "speakers",
+       "label": "A colour for each speaker",
+       "kind": "switch",
+       "default": true
+      },
+      {
+       "id": "color",
+       "label": "Letters",
+       "kind": "color",
+       "default": null
+      },
+      {
+       "id": "said-color",
+       "label": "The word he says",
+       "kind": "color",
+       "default": null
+      },
+      {
+       "id": "accent-color",
+       "label": "The strongest word",
+       "kind": "color",
+       "default": null
+      },
+      {
+       "id": "font",
+       "label": "Font",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "system",
+         "title": "System"
+        },
+        {
+         "id": "inter",
+         "title": "Inter"
+        },
+        {
+         "id": "poppins",
+         "title": "Poppins"
+        },
+        {
+         "id": "rubik",
+         "title": "Rubik"
+        },
+        {
+         "id": "nunito",
+         "title": "Nunito"
+        },
+        {
+         "id": "montserrat",
+         "title": "Montserrat"
+        }
+       ],
+       "default": null
+      },
+      {
+       "id": "capitals",
+       "label": "Capital letters",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "loud",
+         "title": "Loud words"
+        },
+        {
+         "id": "all",
+         "title": "Everything"
+        },
+        {
+         "id": "none",
+         "title": "Nothing"
+        }
+       ],
+       "default": null
+      },
+      {
+       "id": "edge",
+       "label": "Edge of the letters",
+       "kind": "number",
+       "min": 0,
+       "max": 0.25,
+       "step": 0.01,
+       "unit": "percent",
+       "default": null
+      },
+      {
+       "id": "edge-color",
+       "label": "Colour of the edge",
+       "kind": "color",
+       "default": null
+      },
+      {
+       "id": "shadow",
+       "label": "Shadow",
+       "kind": "number",
+       "min": 0,
+       "max": 1,
+       "step": 0.05,
+       "unit": "percent",
+       "default": null
+      },
+      {
+       "id": "box",
+       "label": "Box",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "none",
+         "title": "None"
+        },
+        {
+         "id": "text",
+         "title": "Behind the text"
+        },
+        {
+         "id": "line",
+         "title": "Behind each line"
+        },
+        {
+         "id": "word",
+         "title": "Behind each word"
+        }
+       ],
+       "default": null
+      },
+      {
+       "id": "box-shape",
+       "label": "Shape of the box",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "round",
+         "title": "Round corners"
+        },
+        {
+         "id": "square",
+         "title": "Square"
+        },
+        {
+         "id": "pill",
+         "title": "Pill"
+        },
+        {
+         "id": "marker",
+         "title": "Highlighter"
+        },
+        {
+         "id": "paper",
+         "title": "Torn paper"
+        },
+        {
+         "id": "bubble",
+         "title": "Speech bubble"
+        }
+       ],
+       "default": null
+      },
+      {
+       "id": "box-color",
+       "label": "Colour of the box",
+       "kind": "color",
+       "default": null
+      },
+      {
+       "id": "come",
+       "label": "How it comes",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "none",
+         "title": "At once"
+        },
+        {
+         "id": "fade",
+         "title": "Fades in"
+        },
+        {
+         "id": "pop",
+         "title": "Pops up"
+        },
+        {
+         "id": "rise",
+         "title": "Rises"
+        },
+        {
+         "id": "drop",
+         "title": "Falls"
+        },
+        {
+         "id": "slide",
+         "title": "Slides in"
+        },
+        {
+         "id": "zoom",
+         "title": "Crashes in"
+        },
+        {
+         "id": "blur",
+         "title": "Out of the haze"
+        },
+        {
+         "id": "type",
+         "title": "Typed"
+        }
+       ],
+       "default": null
+      },
+      {
+       "id": "come-by",
+       "label": "What comes together",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "text",
+         "title": "All words"
+        },
+        {
+         "id": "line",
+         "title": "Line by line"
+        },
+        {
+         "id": "word",
+         "title": "Word by word"
+        },
+        {
+         "id": "letter",
+         "title": "Letter by letter"
+        }
+       ],
+       "default": null
+      },
+      {
+       "id": "show",
+       "label": "When a word shows",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "all",
+         "title": "With its card"
+        },
+        {
+         "id": "said",
+         "title": "When he says it"
+        }
+       ],
+       "default": null
+      },
+      {
+       "id": "stay",
+       "label": "While it stands",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "none",
+         "title": "Still"
+        },
+        {
+         "id": "wave",
+         "title": "A wave"
+        },
+        {
+         "id": "float",
+         "title": "Floats"
+        },
+        {
+         "id": "pulse",
+         "title": "Beats"
+        },
+        {
+         "id": "flicker",
+         "title": "Flickers"
+        }
+       ],
+       "default": null
+      },
+      {
+       "id": "turn",
+       "label": "Turn",
+       "kind": "number",
+       "min": -12,
+       "max": 12,
+       "step": 1,
+       "unit": "count",
+       "default": null
+      },
+      {
+       "id": "leave",
+       "label": "How it goes",
+       "kind": "choice",
+       "options": [
+        {
+         "id": "none",
+         "title": "At once"
+        },
+        {
+         "id": "fade",
+         "title": "Fades out"
+        },
+        {
+         "id": "drop",
+         "title": "Falls"
+        },
+        {
+         "id": "slide",
+         "title": "Slides out"
+        },
+        {
+         "id": "zoom",
+         "title": "Bursts"
+        },
+        {
+         "id": "blur",
+         "title": "Into the haze"
+        }
+       ],
+       "default": null
+      }
+     ],
+     "changed": false,
+     "may": {
+      "move": false,
+      "stretch": false
+     },
+     "seenAtSec": 1,
+     "handles": [],
+     "nothingToChange": null,
+     "options": {
+      "style": [
+       {
+        "id": "plate",
+        "title": "Dark plate"
+       },
+       {
+        "id": "plain",
+        "title": "Soft shadow"
+       },
+       {
+        "id": "yellow-punch",
+        "title": "Yellow punch"
+       },
+       {
+        "id": "one-word",
+        "title": "One word"
+       },
+       {
+        "id": "candy",
+        "title": "Candy"
+       },
+       {
+        "id": "comic",
+        "title": "Comic"
+       },
+       {
+        "id": "bubble",
+        "title": "Speech bubble"
+       },
+       {
+        "id": "arcade",
+        "title": "Arcade"
+       },
+       {
+        "id": "neon",
+        "title": "Neon sign"
+       },
+       {
+        "id": "breaking",
+        "title": "Breaking news"
+       },
+       {
+        "id": "film",
+        "title": "Film"
+       },
+       {
+        "id": "typewriter",
+        "title": "Typewriter"
+       }
+      ]
+     }
+    },
+    {
+     "id": "p3",
+     "effect": "punch-in",
+     "atSec": 17.4,
+     "toSec": 20.1,
+     "size": "large",
+     "reason": "He shouts at 0:17 and the chat laughs two seconds later.",
+     "score": 0.83,
+     "ops": [],
+     "state": "proposed",
+     "values": {
+      "strength": 1.4,
+      "speed": 0.3,
+      "target": {
+       "x": 0.5,
+       "y": 0.2
+      },
+      "when": {
+       "fromSec": 17.4,
+       "toSec": 20.1
+      }
+     },
+     "params": [
+      {
+       "id": "strength",
+       "label": "How close",
+       "kind": "number",
+       "min": 1.05,
+       "max": 2.2,
+       "step": 0.05,
+       "unit": "times",
+       "default": null,
+       "main": true
+      },
+      {
+       "id": "speed",
+       "label": "How long it takes to get there",
+       "kind": "number",
+       "min": 0.1,
+       "max": 2,
+       "step": 0.05,
+       "unit": "seconds",
+       "default": null,
+       "main": true
+      },
+      {
+       "id": "target",
+       "label": "What it goes to",
+       "kind": "place",
+       "default": null
+      },
+      {
+       "id": "when",
+       "label": "When",
+       "kind": "span",
+       "minSec": 0.6,
+       "maxSec": 12,
+       "default": null
+      }
+     ],
+     "changed": false,
+     "may": {
+      "move": true,
+      "stretch": true
+     },
+     "seenAtSec": 18.75,
+     "handles": [],
+     "nothingToChange": null
+    },
+    {
+     "id": "p4",
+     "effect": "chat-punchline",
+     "atSec": 21.2,
+     "toSec": 24.6,
+     "size": "large",
+     "reason": "14 people wrote the same joke at 0:21; one of them shows as the punchline.",
+     "score": 0.71,
+     "ops": [],
+     "state": "proposed",
+     "values": {
+      "message": "m1",
+      "size": 1,
+      "place": {
+       "x": 0.44,
+       "y": 0.55
+      },
+      "color": "#FFFFFF",
+      "when": {
+       "fromSec": 21.2,
+       "toSec": 24.6
+      }
+     },
+     "options": {
+      "message": [
+       {
+        "id": "m1",
+        "title": "he forgot the brakes"
+       },
+       {
+        "id": "m2",
+        "title": "bridge 1, car 0"
+       },
+       {
+        "id": "m3",
+        "title": "that was on purpose"
+       }
+      ]
+     },
+     "may": {
+      "move": true,
+      "stretch": true
+     },
+     "params": [
+      {
+       "id": "message",
+       "label": "Message",
+       "kind": "choice",
+       "options": [],
+       "default": null,
+       "main": true
+      },
+      {
+       "id": "size",
+       "label": "Size",
+       "kind": "number",
+       "min": 0.5,
+       "max": 2,
+       "step": 0.05,
+       "unit": "times",
+       "default": 1,
+       "main": true,
+       "part": "size"
+      },
+      {
+       "id": "place",
+       "label": "Place",
+       "kind": "place",
+       "default": null,
+       "main": true
+      },
+      {
+       "id": "color",
+       "label": "Colour",
+       "kind": "color",
+       "default": "#FFFFFF"
+      },
+      {
+       "id": "when",
+       "label": "When",
+       "kind": "span",
+       "minSec": 0.6,
+       "maxSec": 12,
+       "default": null
+      }
+     ],
+     "changed": false,
+     "seenAtSec": 22.9,
+     "handles": [],
+     "nothingToChange": null
+    },
+    {
+     "id": "p5",
+     "effect": "instant-replay",
+     "atSec": 26,
+     "toSec": 31.5,
+     "size": "star",
+     "reason": "The fall takes under a second, so it plays again at half speed.",
+     "score": 0.69,
+     "ops": [],
+     "state": "proposed",
+     "params": [],
+     "values": {},
+     "changed": false,
+     "may": {
+      "move": false,
+      "stretch": false
+     },
+     "seenAtSec": 28.75,
+     "handles": [],
+     "nothingToChange": "It only tells you something, so there is nothing to change."
+    },
+    {
+     "id": "hook-text-0",
+     "effect": "hook-text",
+     "atSec": 0,
+     "toSec": 2.5,
+     "size": "small",
+     "reason": "A hook over the first 2.5 s.",
+     "score": 0.8,
+     "ops": [],
+     "state": "proposed",
+     "variants": [
+      {
+       "id": "hook-1",
+       "title": "He never saw the bridge",
+       "reason": "From line 1.",
+       "ops": []
+      },
+      {
+       "id": "hook-2",
+       "title": "Watch the left wheel",
+       "reason": "From line 3.",
+       "ops": []
+      },
+      {
+       "id": "hook-3",
+       "title": "Bob said it would hold",
+       "reason": "From line 4.",
+       "ops": []
+      }
+     ],
+     "variant": "hook-1",
+     "params": [
+      {
+       "id": "text",
+       "label": "Text",
+       "kind": "text",
+       "maxChars": 60,
+       "default": null,
+       "main": true
+      },
+      {
+       "id": "place",
+       "label": "Place",
+       "kind": "place",
+       "default": null,
+       "main": true
+      },
+      {
+       "id": "when",
+       "label": "When",
+       "kind": "span",
+       "minSec": 0.6,
+       "maxSec": 8,
+       "default": null
+      }
+     ],
+     "values": {
+      "text": "He never saw the bridge",
+      "place": {
+       "x": 0.44,
+       "y": 0.24
+      },
+      "when": {
+       "fromSec": 0,
+       "toSec": 2.5
+      }
+     },
+     "changed": false,
+     "may": {
+      "move": true,
+      "stretch": true
+     },
+     "seenAtSec": 1.25,
+     "handles": [],
+     "nothingToChange": null
+    },
+    {
+     "id": "p6",
+     "effect": "cut-warning",
+     "atSec": 39.2,
+     "toSec": 41,
+     "size": "small",
+     "reason": "The clip ends inside a laugh. Two more seconds would keep the whole reaction.",
+     "score": 0.6,
+     "ops": [],
+     "state": "proposed",
+     "params": [],
+     "values": {},
+     "changed": false,
+     "may": {
+      "move": false,
+      "stretch": false
+     },
+     "seenAtSec": 40.1,
+     "handles": [],
+     "nothingToChange": "It only tells you something, so there is nothing to change."
+    }
+   ],
+   "spans": [
+    {
+     "id": "s0",
+     "fromSec": 0,
+     "toSec": 11.6,
+     "atSec": 5.8,
+     "layout": "camera-full",
+     "chosen": false,
+     "values": {},
+     "boxes": {
+      "camera": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "game": null,
+      "camera-2": null,
+      "picture": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      }
+     },
+     "found": {
+      "camera": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "game": null,
+      "camera-2": null,
+      "picture": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      }
+     },
+     "byHand": [],
+     "head": null,
+     "overlays": [],
+     "sure": 0.93,
+     "say": "The camera fills the picture",
+     "by": "found",
+     "known": null
+    },
+    {
+     "id": "s116",
+     "fromSec": 11.6,
+     "toSec": 15.8,
+     "atSec": 13.7,
+     "layout": "split",
+     "chosen": false,
+     "values": {},
+     "boxes": {
+      "camera": {
+       "x": 0.742,
+       "y": 0,
+       "width": 0.258,
+       "height": 0.315
+      },
+      "game": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "camera-2": null,
+      "picture": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      }
+     },
+     "found": {
+      "camera": {
+       "x": 0.742,
+       "y": 0,
+       "width": 0.258,
+       "height": 0.315
+      },
+      "game": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "camera-2": null,
+      "picture": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      }
+     },
+     "byHand": [],
+     "head": {
+      "x": 0.83,
+      "y": 0.02,
+      "width": 0.09,
+      "height": 0.2
+     },
+     "overlays": [],
+     "sure": 0.93,
+     "say": "The camera gets smaller (top right)",
+     "by": "found",
+     "known": null
+    },
+    {
+     "id": "s158",
+     "fromSec": 15.8,
+     "toSec": 41,
+     "atSec": 20,
+     "layout": "camera-full",
+     "chosen": false,
+     "values": {},
+     "boxes": {
+      "camera": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "game": null,
+      "camera-2": null,
+      "picture": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      }
+     },
+     "found": {
+      "camera": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "game": null,
+      "camera-2": null,
+      "picture": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      }
+     },
+     "byHand": [],
+     "head": null,
+     "overlays": [],
+     "sure": 0.52,
+     "say": "The camera fills the picture",
+     "by": "found",
+     "known": null
+    }
+   ],
+   "transcript": true,
+   "exports": [],
+   "titles": {
+    "version": 1,
+    "movie": "/dev/null/the-bridge.mp4",
+    "model": "claude-sonnet-5-6",
+    "provider": "anthropic-sub",
+    "effort": "low",
+    "askedAt": "2026-12-27T21:30:00.000Z",
+    "calls": 1,
+    "durationMs": 4000,
+    "costUsd": 0.004,
+    "hooks": [
+     {
+      "text": "He never saw the bridge",
+      "lines": [
+       1
+      ],
+      "fromSec": 3,
+      "toSec": 6,
+      "unheardNames": []
+     },
+     {
+      "text": "Watch the left wheel",
+      "lines": [
+       3
+      ],
+      "fromSec": 9,
+      "toSec": 12,
+      "unheardNames": []
+     },
+     {
+      "text": "Bob said it would hold",
+      "lines": [
+       4
+      ],
+      "fromSec": 12,
+      "toSec": 15,
+      "unheardNames": [
+       "Bob"
+      ]
+     }
+    ],
+    "title": {
+     "text": "The car, the bridge and three seconds of silence",
+     "lines": [
+      2
+     ],
+     "fromSec": 6,
+     "toSec": 9,
+     "unheardNames": []
+    },
+    "leftOut": []
+   },
+   "post": {
+    "title": null,
+    "hook": null
+   },
+   "notes": {
+    "cards": [],
+    "voice": [],
+    "claims": [
+     {
+      "atSec": 12,
+      "claim": "The bridge is 200 metres long"
+     },
+     {
+      "atSec": 27,
+      "claim": "This car was built in 1998"
+     }
+    ],
+    "checks": [
+     {
+      "atSec": 27,
+      "claim": "This car was built in 1998",
+      "verdict": "true",
+      "source": "https://example.com/cars/1998"
+     }
+    ]
+   },
+   "webcam": null,
+   "look": {
+    "layout": {
+     "value": "steady",
+     "options": [
+      {
+       "id": "steady",
+       "title": "Face on top",
+       "blocked": null
+      },
+      {
+       "id": "moving",
+       "title": "They take turns",
+       "blocked": null
+      },
+      {
+       "id": "face",
+       "title": "Only the face",
+       "blocked": null
+      },
+      {
+       "id": "whole",
+       "title": "Whole picture",
+       "blocked": null
+      }
+     ]
+    },
+    "zooms": {
+     "value": "few",
+     "options": [
+      {
+       "id": "none",
+       "title": "None",
+       "blocked": null
+      },
+      {
+       "id": "few",
+       "title": "Few",
+       "blocked": null
+      },
+      {
+       "id": "many",
+       "title": "Many",
+       "blocked": null
+      }
+     ]
+    },
+    "chat": {
+     "value": "few",
+     "options": [
+      {
+       "id": "none",
+       "title": "None",
+       "blocked": null
+      },
+      {
+       "id": "few",
+       "title": "Few",
+       "blocked": null
+      },
+      {
+       "id": "many",
+       "title": "Many",
+       "blocked": null
+      }
+     ]
+    },
+    "captions": {
+     "value": false,
+     "options": [
+      {
+       "id": true,
+       "title": "On",
+       "blocked": null
+      },
+      {
+       "id": false,
+       "title": "Off",
+       "blocked": null
+      }
+     ]
+    },
+    "mode": {
+     "value": "normal",
+     "options": [
+      {
+       "id": "careful",
+       "title": "Careful",
+       "blocked": null
+      },
+      {
+       "id": "normal",
+       "title": "Normal",
+       "blocked": null
+      },
+      {
+       "id": "wild",
+       "title": "Wild",
+       "blocked": null
+      }
+     ]
+    }
+   },
+   "audience": {
+     "level": "grown-ups",
+     "levels": [
+       {
+         "id": "raw",
+         "title": "Raw",
+         "about": "Nothing is hidden.",
+         "hides": [],
+         "shows": [
+           "word-1510",
+           "word-2620"
+         ],
+         "say": "Lets 2 words be heard. 1 stays, because you said so."
+       },
+       {
+         "id": "grown-ups",
+         "title": "Grown-ups",
+         "about": "The worst words are hidden.",
+         "hides": [],
+         "shows": [],
+         "say": "Changes nothing in this clip. 1 stays, because you said so."
+       },
+       {
+         "id": "every-app",
+         "title": "Every app",
+         "about": "The worst words are hidden, and in the first 7 seconds, the hook, the title and the chat every rude word.",
+         "hides": [
+           "word-300"
+         ],
+         "shows": [],
+         "say": "Hides 1 word. 1 stays, because you said so."
+       },
+       {
+         "id": "with-children",
+         "title": "With children",
+         "about": "Mild words are hidden too, and a scream is softer.",
+         "hides": [
+           "word-300",
+           "word-2060",
+           "word-2850"
+         ],
+         "shows": [],
+         "say": "Hides 3 words. 1 stays, because you said so."
+       }
+     ],
+     "words": [
+       {
+         "id": "word-300",
+         "fromSec": 3,
+         "toSec": 3.35,
+         "text": "heck",
+         "reads": "heck",
+         "level": "mild",
+         "estimated": false,
+         "censored": false,
+         "hidden": false,
+         "cover": null,
+         "wanted": false,
+         "by": "level",
+         "proposal": null
+       },
+       {
+         "id": "word-1510",
+         "fromSec": 15.1,
+         "toSec": 15.45,
+         "text": "damn",
+         "reads": "d•••",
+         "level": "strong",
+         "estimated": false,
+         "censored": false,
+         "hidden": true,
+         "cover": {
+           "fromSec": 15.03,
+           "toSec": 15.52
+         },
+         "wanted": true,
+         "by": "level",
+         "proposal": "bleep-151"
+       },
+       {
+         "id": "word-1800",
+         "fromSec": 18,
+         "toSec": 18.4,
+         "text": "damned",
+         "reads": "damned",
+         "level": "strong",
+         "estimated": false,
+         "censored": false,
+         "hidden": false,
+         "cover": null,
+         "wanted": true,
+         "by": "hand",
+         "proposal": null
+       },
+       {
+         "id": "word-2060",
+         "fromSec": 20.6,
+         "toSec": 20.95,
+         "text": "crap",
+         "reads": "crap",
+         "level": "mild",
+         "estimated": false,
+         "censored": false,
+         "hidden": false,
+         "cover": null,
+         "wanted": false,
+         "by": "level",
+         "proposal": null
+       },
+       {
+         "id": "word-2620",
+         "fromSec": 26.2,
+         "toSec": 26.6,
+         "text": "",
+         "reads": "",
+         "level": "strong",
+         "estimated": false,
+         "censored": true,
+         "hidden": true,
+         "cover": {
+           "fromSec": 26.13,
+           "toSec": 26.67
+         },
+         "wanted": true,
+         "by": "level",
+         "proposal": "bleep-262"
+       },
+       {
+         "id": "word-2850",
+         "fromSec": 28.5,
+         "toSec": 28.8,
+         "text": "heck",
+         "reads": "heck",
+         "level": "mild",
+         "estimated": false,
+         "censored": false,
+         "hidden": false,
+         "cover": null,
+         "wanted": false,
+         "by": "level",
+         "proposal": null
+       }
+     ],
+     "say": "2 of 6 words hidden.",
+     "byHand": 1,
+     "open": []
+   },
+   "trim": {
+    "fromSec": 0,
+    "toSec": 41,
+    "beforeSec": 60,
+    "afterSec": 60,
+    "whyBefore": "One drag adds at most a minute.",
+    "whyAfter": "One drag adds at most a minute.",
+    "edges": {
+     "starts": [
+      1.1,
+      4.9,
+      8.3
+     ],
+     "ends": [
+      4.4,
+      7.8,
+      33.9
+     ]
+    },
+    "pieces": [
+     {
+      "id": "clip-1",
+      "fromSec": 0,
+      "toSec": 41
+     }
+    ]
+   },
+   "effects": [
+    {
+     "effect": "punch-in",
+     "title": "Zoom on the reaction",
+     "came": true,
+     "why": "It comes at 0:17, because he shouts there (strength 0.83).",
+     "when": {
+      "say": "he laughs or shouts stronger than 60 %, for at least 0.4 s",
+      "params": [
+       {
+        "id": "over",
+        "label": "How strong",
+        "kind": "number",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "unit": "percent",
+        "default": 0.6
+       },
+       {
+        "id": "lasting",
+        "label": "At least",
+        "kind": "number",
+        "min": 0.1,
+        "max": 3,
+        "step": 0.1,
+        "unit": "seconds",
+        "default": 0.4
+       }
+      ],
+      "values": {
+       "over": 0.6,
+       "lasting": 0.4
+      }
+     },
+     "moments": [
+      {
+       "peakSec": 18.75,
+       "came": true,
+       "why": null,
+       "fromSec": 17.4,
+       "toSec": 20.1,
+       "score": 0.83,
+       "say": "a shout"
+      },
+      {
+       "peakSec": 9.649999999999999,
+       "came": false,
+       "why": null,
+       "fromSec": 9.1,
+       "toSec": 10.2,
+       "score": 0.66,
+       "say": "a laugh"
+      },
+      {
+       "peakSec": 33.7,
+       "came": false,
+       "why": null,
+       "fromSec": 33,
+       "toSec": 34.4,
+       "score": 0.61,
+       "say": "a laugh"
+      }
+     ],
+     "notByHand": null
+    },
+    {
+     "effect": "freeze-frame",
+     "title": "Freeze on the reaction",
+     "came": false,
+     "why": "No freeze: the strongest laugh has 0.66 and the freeze needs 0.80.",
+     "when": {
+      "say": "he laughs stronger than 80 % with an open mouth",
+      "params": [
+       {
+        "id": "over",
+        "label": "How strong",
+        "kind": "number",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "unit": "percent",
+        "default": 0.8
+       }
+      ],
+      "values": {
+       "over": 0.8
+      }
+     },
+     "moments": [],
+     "notByHand": null
+    },
+    {
+     "effect": "vote-bar",
+     "title": "Vote bar",
+     "came": false,
+     "why": "No vote bar: chat does not vote in this clip.",
+     "when": null,
+     "moments": [],
+     "notByHand": "Chat did not vote, so there is nothing to count."
+    },
+    {
+     "effect": "rewind",
+     "title": "Record scratch and rewind",
+     "came": false,
+     "why": "No rewind: nothing falls or breaks twice in this clip.",
+     "when": null,
+     "moments": [],
+     "notByHand": null
+    }
+   ],
+   "undo": null,
+   "redo": null,
+   "items": [
+    {
+     "id": "note-1",
+     "kind": "text",
+     "fromSec": 24.8,
+     "toSec": 28.8,
+     "by": {
+      "who": "you"
+     },
+     "depth": 1,
+     "values": {
+      "text": "Alice Novak\nstreamer-a",
+      "x": 0.34,
+      "y": 0.82,
+      "size": 0.04,
+      "look": "bar-plate"
+     }
+    },
+    {
+     "id": "zoom-1",
+     "kind": "zoom",
+     "fromSec": 32,
+     "toSec": 35,
+     "by": {
+      "who": "you"
+     },
+     "depth": 1,
+     "values": {
+      "x": 0.62,
+      "y": 0.55,
+      "scale": 1.8
+     }
+    }
+   ]
+  },
+  "wrong-message": {
+   "clip": {
+    "version": 1,
+    "id": "wrong-message",
+    "title": "He reads the wrong message",
+    "streamer": "alice-live",
+    "language": "cs",
+    "movie": "/dev/null/wrong-message.mp4",
+    "durationSec": 33,
+    "source": {
+     "site": "twitch",
+     "url": "https://example.com/videos/9000000001",
+     "fromSec": 12805,
+     "toSec": 12838,
+     "chat": null
+    },
+    "candidateId": "twitch-9000000001-12805",
+    "createdAt": "2026-12-27T21:10:00.000Z"
+   },
+   "facts": {
+    "scanned": true,
+    "sensors": [],
+    "counts": {
+     "head": 205,
+     "word": 96
+    },
+    "webcam": null
+   },
+   "proposals": [],
+   "spans": [],
+   "transcript": false,
+   "exports": [],
+   "titles": null,
+   "post": {
+    "title": null,
+    "hook": null
+   },
+   "notes": {
+    "cards": [],
+    "voice": [],
+    "claims": [],
+    "checks": []
+   },
+   "webcam": {
+    "streamer": "alice-live",
+    "box": {
+     "x": 0.734,
+     "y": 0.056,
+     "width": 0.234,
+     "height": 0.276
+    },
+    "fromSec": 4,
+    "toSec": 29
+   },
+   "undo": null,
+   "redo": null,
+   "look": {
+    "layout": {
+     "value": "steady",
+     "options": [
+      {
+       "id": "steady",
+       "title": "Face on top",
+       "blocked": null
+      },
+      {
+       "id": "moving",
+       "title": "They take turns",
+       "blocked": null
+      },
+      {
+       "id": "face",
+       "title": "Only the face",
+       "blocked": null
+      },
+      {
+       "id": "whole",
+       "title": "Whole picture",
+       "blocked": null
+      }
+     ]
+    },
+    "zooms": {
+     "value": "few",
+     "options": [
+      {
+       "id": "none",
+       "title": "None",
+       "blocked": null
+      },
+      {
+       "id": "few",
+       "title": "Few",
+       "blocked": null
+      },
+      {
+       "id": "many",
+       "title": "Many",
+       "blocked": null
+      }
+     ]
+    },
+    "chat": {
+     "value": "few",
+     "options": [
+      {
+       "id": "none",
+       "title": "None",
+       "blocked": null
+      },
+      {
+       "id": "few",
+       "title": "Few",
+       "blocked": null
+      },
+      {
+       "id": "many",
+       "title": "Many",
+       "blocked": null
+      }
+     ]
+    },
+    "captions": {
+     "value": false,
+     "options": [
+      {
+       "id": true,
+       "title": "On",
+       "blocked": null
+      },
+      {
+       "id": false,
+       "title": "Off",
+       "blocked": null
+      }
+     ]
+    },
+    "mode": {
+     "value": "normal",
+     "options": [
+      {
+       "id": "careful",
+       "title": "Careful",
+       "blocked": null
+      },
+      {
+       "id": "normal",
+       "title": "Normal",
+       "blocked": null
+      },
+      {
+       "id": "wild",
+       "title": "Wild",
+       "blocked": null
+      }
+     ]
+    }
+   },
+   "effects": [],
+   "trim": {
+    "fromSec": 0,
+    "toSec": 33,
+    "beforeSec": 60,
+    "afterSec": 60,
+    "whyBefore": "One drag adds at most a minute.",
+    "whyAfter": "One drag adds at most a minute.",
+    "edges": {
+     "starts": [],
+     "ends": []
+    },
+    "pieces": [
+     {
+      "id": "clip-1",
+      "fromSec": 0,
+      "toSec": 33
+     }
+    ]
+   }
+  }
+ },
+ "effects": [
+  {
+   "id": "chat-punchline",
+   "title": "Chat has the punchline",
+   "about": "One real message stands large in the picture when chat explodes. Names never show.",
+   "group": "chat",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "chat-storm",
+   "title": "Chat storm",
+   "about": "At a chat spike the real messages fly in around the person when they were written. Names never show.",
+   "group": "chat",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 5,
+    "droppedInARow": 5
+   },
+   "silent": true
+  },
+  {
+   "id": "mood-line",
+   "title": "Chat mood line",
+   "about": "A thin line at the bottom edge jumps like a heart monitor with the number of people who write.",
+   "group": "chat",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "vote-bar",
+   "title": "Vote bar",
+   "about": "When chat splits on two answers, a bar fills with the real votes, one for each person.",
+   "group": "chat",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "called-it",
+   "title": "The one who was right",
+   "about": "A message that saw the moment coming is shown at the start and again when it happens. You check that it did.",
+   "group": "chat",
+   "kind": "effect",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "No rule can tell whether the message really saw the moment coming.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "emote-rain",
+   "title": "Emote rain",
+   "about": "The emote that the chat used most falls and lands on the head and the shoulders.",
+   "group": "chat",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "acting-captions",
+   "title": "Captions that act",
+   "about": "Two to four words at a time. A shout is large, a whisper is small. Not for a source with captions of its own.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 6,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "word-behind",
+   "title": "The word behind the head",
+   "about": "The loudest word stands huge behind the person for about a second. It needs the cut-out of the person, which every scan from this window makes.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "silence-meter",
+   "title": "Silence meter",
+   "about": "After a sentence that nobody answers, a counter shows the seconds without a word.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "three-hooks",
+   "title": "Three hooks",
+   "about": "The clip in up to three versions that start with another strong moment. Export each and let the views decide.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "hook-text",
+   "title": "Hook text",
+   "about": "Writes one of the hooks over the first seconds. Claude writes them in the Hooks tab.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "said-before",
+   "title": "He said the opposite",
+   "about": "Looks in the archive of the streamer for an earlier sentence that says the opposite, and only names it.",
+   "group": "words",
+   "kind": "effect",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "Most hits are unrelated sentences, and a false one harms a real person.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "speech-bubble",
+   "title": "Speech bubble",
+   "about": "The words leave the mouth and follow the head. One speaker: who else speaks is not known.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "dictionary-card",
+   "title": "Dictionary card",
+   "about": "A rare word gets a card with its meaning. Ask Claude for the words in the Hooks tab.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "fact-check",
+   "title": "Fact check",
+   "about": "A stamp on a claim that you checked and gave a source for, in the Hooks tab.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "excuse-counter",
+   "title": "Excuse counter",
+   "about": "Counts a word over the whole recording up to the moment. It needs the recording's full captions in the archive.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "inner-voice",
+   "title": "Subtitle of the inner voice",
+   "about": "In a pause, one made-up thought, marked as such. Ask Claude for it in the Hooks tab.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "running-gag",
+   "title": "Running gag counter",
+   "about": "A phrase that you name as a gag shows in how many recordings it was said. Name it in the streamer's `gag` list.",
+   "group": "words",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "series-card",
+   "title": "Series card",
+   "about": "A one second card with the streamer and the number of the clip, and a progress line in their colour.",
+   "group": "words",
+   "kind": "effect",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "It delays the start of every clip, which is a choice for a whole channel.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "unfinished-end",
+   "title": "Unfinished end",
+   "about": "Cuts the clip just before the answer and says that part two follows. You have to publish that part.",
+   "group": "words",
+   "kind": "effect",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "It takes the point of the clip away and promises a part that you have to publish.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "face-over-game",
+   "title": "Face over game",
+   "about": "The webcam fills the top of the 9:16 picture and the game stands below it.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 4,
+    "dropped": 1,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "head-center",
+   "title": "Head in the centre",
+   "about": "Fills the 9:16 picture, and a calm camera keeps the head in the middle.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "whole-picture",
+   "title": "The whole picture",
+   "about": "Shows the wide picture whole in the middle of the 9:16 screen, when nobody is there to follow.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "punch-in",
+   "title": "Zoom on the reaction",
+   "about": "A fast zoom on the face at a shout, a laugh or a chat spike, and a slow one in the silence after a story.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 3,
+    "dropped": 1,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "freeze-frame",
+   "title": "Freeze on the reaction",
+   "about": "The picture stops for 0.8 seconds on the face, close, with the word that caused it.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "cut-out",
+   "title": "The person cut out",
+   "about": "The picture stops on a reaction, the background goes grey and the person stays in colour. It needs the cut-out of the person, which every scan from this window makes.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "instant-replay",
+   "title": "Instant replay",
+   "about": "The moment before a strong reaction plays again at half speed. At most one in a clip.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 1,
+    "dropped": 2,
+    "droppedInARow": 1
+   },
+   "silent": false
+  },
+  {
+   "id": "before-after",
+   "title": "Before and after",
+   "about": "The first try above and this one below. Name the first try under File, Pair With Another Clip.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "breathing-layout",
+   "title": "Layout that breathes",
+   "about": "Face above and game below, and the face grows while he talks and the game while he is quiet.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "small-thing",
+   "title": "Zoom into the small thing",
+   "about": "A line on the screen that he reads aloud stands large in the picture while he reads it.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "tracked-mark",
+   "title": "Arrow or circle that follows",
+   "about": "A circle or an arrow goes with the thing that you pointed at. Point at it under View, Follow a Thing.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "reaction-first",
+   "title": "Reaction first",
+   "about": "The clip starts with the face that reacts, close. Then it plays in its real order, and the picture says how much earlier that is.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "score-change",
+   "title": "Score and money",
+   "about": "A counter in the picture (lives, money, a donation goal) stands large for a moment when it changes.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "look-there",
+   "title": "Look there",
+   "about": "When the head turns, the picture goes to that side, shows what is there and comes back.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "depth-move",
+   "title": "Depth move",
+   "about": "The picture stops, and the person comes nearer than the room behind them. It needs the cut-out of the person, which every scan from this window makes.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "game-interface",
+   "title": "Game interface over real life",
+   "about": "A health bar over a clip without a game: each time somebody says the favourite filler word, one life is gone.",
+   "group": "picture",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "music-out",
+   "title": "Music out, voice in",
+   "about": "The clip plays only the voice, because known music can take it down. The game goes with the music.",
+   "group": "sound",
+   "kind": "effect",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "The sound of the game goes with the music.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "bleep",
+   "title": "Bleep with style",
+   "about": "A swear word becomes a tone, a duck, a horn or a black bar over the mouth.",
+   "group": "sound",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "dramatic-stop",
+   "title": "Dramatic stop",
+   "about": "The music stops one moment before the punchline. Only for a clip with music, its own or a new one.",
+   "group": "sound",
+   "kind": "effect",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "Nobody has checked it on real clips yet.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "rewind",
+   "title": "Record scratch and rewind",
+   "about": "After a sentence that people react to, the picture runs back with a scratch, and the sentence plays again.",
+   "group": "sound",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "beat-cut",
+   "title": "Cut on the beat",
+   "about": "Moves the new music so that cuts and zooms fall on its beats, and steps closer from bar to bar. Needs music in the edit.",
+   "group": "sound",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "perfect-loop",
+   "title": "Perfect loop",
+   "about": "Cuts the clip where its last picture is close to its first one, so it runs round without a jump.",
+   "group": "sound",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "remix",
+   "title": "Remix",
+   "about": "A sentence that he repeats becomes a rhythm with drums. Only for a streamer whose programme or word allows it.",
+   "group": "sound",
+   "kind": "effect",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "The streamer has to allow it.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "own-captions",
+   "title": "The source has captions",
+   "about": "Names it when the source shows captions in its picture. Then no second row is proposed.",
+   "group": "guards",
+   "kind": "warning",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "cut-warning",
+   "title": "Cut in the middle",
+   "about": "Warns when the clip starts or ends inside a laugh or a sentence.",
+   "group": "guards",
+   "kind": "warning",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "do-not-clip",
+   "title": "Do not clip this",
+   "about": "Marks where somebody says \"neklipujte\", \"neklipovat\" and \"neklipuj\".",
+   "group": "guards",
+   "kind": "warning",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "safe-zones",
+   "title": "Safe zones",
+   "about": "Keeps every added text clear of the buttons and captions of TikTok, Reels and Shorts.",
+   "group": "guards",
+   "kind": "warning",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "private-blur",
+   "title": "Blur private data",
+   "about": "Blurs email addresses, phone numbers, keys, card and bank numbers, licence plates and postal addresses that show on screen. It is applied by itself; undo takes it back.",
+   "group": "guards",
+   "kind": "warning",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "music-warning",
+   "title": "Music plays",
+   "about": "Warns when music plays for more than a few seconds. It does not know which song it is.",
+   "group": "guards",
+   "kind": "warning",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "sponsor-warning",
+   "title": "Sponsor segment",
+   "about": "Warns when a sponsor or a discount code is said or shows on screen.",
+   "group": "guards",
+   "kind": "warning",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "Nobody has checked it on real clips yet.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "casino-warning",
+   "title": "Casino or betting",
+   "about": "Warns when a casino or a betting brand is said or shows on screen. Platforms limit such posts.",
+   "group": "guards",
+   "kind": "warning",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "Nobody has checked it on real clips yet.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "mail-warning",
+   "title": "Open mail",
+   "about": "Warns when a mail box shows on screen. Its names and subject lines are not blurred.",
+   "group": "guards",
+   "kind": "warning",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "Nobody has checked it on real clips yet.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "other-faces",
+   "title": "Other faces",
+   "about": "In a clip from the street, asks you to look when several other faces show. It cannot tell a child from an adult.",
+   "group": "guards",
+   "kind": "warning",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "Nobody has checked it on real clips yet.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "two-sides",
+   "title": "Two sides of one moment",
+   "about": "Cuts to the other streamer while they speak. It needs a second clip of the same moment: File, Pair With Another Clip.",
+   "group": "two-streams",
+   "kind": "effect",
+   "on": true,
+   "offAtFirst": false,
+   "whyOff": null,
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "call-split",
+   "title": "Call split",
+   "about": "Two faces above each other, the one who speaks larger. It needs a second clip of the same moment: File, Pair With Another Clip.",
+   "group": "two-streams",
+   "kind": "effect",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "Nobody has checked it on real clips yet.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  },
+  {
+   "id": "everyone-reacts",
+   "title": "Everyone reacts",
+   "about": "Shows every streamer's face at the same second. It needs a second clip of the same moment: File, Pair With Another Clip.",
+   "group": "two-streams",
+   "kind": "effect",
+   "on": false,
+   "offAtFirst": true,
+   "whyOff": "Nobody has checked it on real clips yet.",
+   "learned": {
+    "accepted": 0,
+    "dropped": 0,
+    "droppedInARow": 0
+   },
+   "silent": false
+  }
+ ],
+ "publishers": [
+  {
+   "id": "tiktok",
+   "title": "TikTok",
+   "platforms": [
+    "tiktok"
+   ],
+   "capabilities": {
+    "posts": true,
+    "progress": "bytes",
+    "resumes": true,
+    "link": true,
+    "review": "A direct post stays private until TikTok has audited the app, and TikTok refuses apps for private use. A draft needs no audit, only the sandbox or an approved app."
+   },
+   "connectMethods": [
+    {
+     "id": "browser",
+     "title": "Sign in to TikTok in the browser",
+     "about": "With your own TikTok app (its sandbox is enough for drafts).",
+     "redirectUrl": "http://127.0.0.1:*/callback/",
+     "fields": [
+      {
+       "id": "clientKey",
+       "label": "Client key",
+       "secret": false,
+       "optional": false,
+       "ofApp": true,
+       "help": null
+      },
+      {
+       "id": "clientSecret",
+       "label": "Client secret",
+       "secret": true,
+       "optional": false,
+       "ofApp": true,
+       "help": null
+      },
+      {
+       "id": "direct",
+       "label": "Also allow direct posts? (yes or no)",
+       "secret": false,
+       "optional": true,
+       "ofApp": false,
+       "help": "The app needs the scope video.publish. Without an audit such a post is seen by you only."
+      }
+     ]
+    }
+   ],
+   "setup": [
+    "Make a developer account on developers.tiktok.com and connect an app under Manage apps.",
+    "Switch the app to Sandbox and create a sandbox.",
+    "Add the products Login Kit and Content Posting API.",
+    "Add the scopes user.info.basic, user.info.profile and video.upload (video.publish only for direct posts).",
+    "In Login Kit choose Desktop and register the redirect address http://127.0.0.1:*/callback/",
+    "Add your TikTok accounts under Target users. This can take an hour."
+   ],
+   "savedAppFields": [
+    "clientKey",
+    "clientSecret"
+   ],
+   "connections": [
+    {
+     "channelId": "alice-clips",
+     "platform": "tiktok",
+     "name": "Alice clips",
+     "handle": "alice.clips",
+     "connectedAt": "2026-01-02T10:00:00.000Z",
+     "scopes": [
+      "user.info.basic",
+      "user.info.profile",
+      "video.upload",
+      "video.publish"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "instagram",
+   "title": "Instagram",
+   "platforms": [
+    "instagram"
+   ],
+   "capabilities": {
+    "posts": true,
+    "progress": "none",
+    "resumes": true,
+    "link": true,
+    "review": null
+   },
+   "connectMethods": [
+    {
+     "id": "token",
+     "title": "Paste the token from the Meta dashboard",
+     "about": "The way that Meta names for your own accounts. It needs no app secret.",
+     "redirectUrl": null,
+     "fields": [
+      {
+       "id": "accessToken",
+       "label": "Access token",
+       "secret": true,
+       "optional": false,
+       "ofApp": false,
+       "help": "Shown once under Generate access tokens."
+      },
+      {
+       "id": "accountId",
+       "label": "Number of the Instagram account (empty: ask Instagram)",
+       "secret": false,
+       "optional": true,
+       "ofApp": false,
+       "help": "Only when Instagram lists no account for the token."
+      }
+     ]
+    },
+    {
+     "id": "browser",
+     "title": "Sign in through Facebook or Instagram in the browser",
+     "about": "Not proven: Meta's guide asks for an https address, and people report that http://localhost works while the app is in development.",
+     "redirectUrl": "http://localhost:47831/callback/",
+     "fields": [
+      {
+       "id": "appId",
+       "label": "Meta app ID",
+       "secret": false,
+       "optional": false,
+       "ofApp": true,
+       "help": null
+      },
+      {
+       "id": "appSecret",
+       "label": "Meta app secret",
+       "secret": true,
+       "optional": false,
+       "ofApp": true,
+       "help": null
+      },
+      {
+       "id": "configId",
+       "label": "Configuration ID",
+       "secret": false,
+       "optional": false,
+       "ofApp": true,
+       "help": "Of the configuration under API setup with Unified login."
+      },
+      {
+       "id": "accountId",
+       "label": "Number of the Instagram account (empty: ask Instagram)",
+       "secret": false,
+       "optional": true,
+       "ofApp": false,
+       "help": null
+      }
+     ]
+    }
+   ],
+   "setup": [
+    "Switch the Instagram account to a professional account (business or creator).",
+    "Make a business portfolio on business.facebook.com and put the Instagram account into it.",
+    "Make an app on developers.facebook.com with the use case Manage messaging & content on Instagram. The portfolio must own it.",
+    "Open API setup with Unified login and create a configuration with instagram_basic and instagram_content_publish. Choose a token that never expires.",
+    "Under Generate access tokens add the account, accept the invitation on instagram.com and generate the token."
+   ],
+   "savedAppFields": [],
+   "connections": []
+  },
+  {
+   "id": "manual",
+   "title": "By hand",
+   "platforms": [
+    "tiktok",
+    "instagram",
+    "youtube",
+    "facebook"
+   ],
+   "capabilities": {
+    "posts": false,
+    "progress": "none",
+    "resumes": false,
+    "link": false,
+    "review": null
+   },
+   "connectMethods": [],
+   "setup": [],
+   "savedAppFields": [],
+   "connections": []
+  }
+ ],
+ "postPreviews": {
+  "tiktok": {
+   "clipId": "the-bridge",
+   "channelId": "alice-clips",
+   "channelName": "Alice clips",
+   "movie": "/dev/null/the-bridge.mp4",
+   "durationSec": 41,
+   "bytes": 24000000,
+   "picture": "/dev/null/the-bridge.jpg",
+   "coverSec": 0,
+   "hashtags": [
+    "#aliceclips"
+   ],
+   "disclosure": null,
+   "resumes": false,
+   "fingerprint": "shown",
+   "platform": "tiktok",
+   "publisher": "tiktok",
+   "publisherTitle": "TikTok",
+   "posts": true,
+   "account": {
+    "name": "Alice clips",
+    "handle": "alice.clips",
+    "url": "https://example.com/@alice.clips"
+   },
+   "caption": "He never saw the bridge\n\nAlice Live: https://example.com/alice\n\n#aliceclips",
+   "fields": [
+    {
+     "id": "way",
+     "label": "How",
+     "help": "A draft arrives in the inbox of your TikTok app, and you finish it there.",
+     "options": [
+      {
+       "id": "draft",
+       "label": "Draft in the TikTok app",
+       "blocked": null
+      },
+      {
+       "id": "direct",
+       "label": "Post directly",
+       "blocked": "TikTok has not audited the app"
+      }
+     ],
+     "value": "draft"
+    }
+   ],
+   "findings": [
+    {
+     "rule": "disclosure",
+     "status": "missing",
+     "message": "Alice Clips Club pays for clips. Choose how the post is labelled"
+    },
+    {
+     "rule": "on-screen",
+     "status": "ok",
+     "message": "the link of Alice shows in the picture"
+    },
+    {
+     "rule": "bio",
+     "status": "check",
+     "message": "the link of Alice must stand in the bio of the account"
+    }
+   ],
+   "ready": false,
+   "consent": [],
+   "cost": null,
+   "afterwards": [
+    "Open the TikTok app of this account and tap the message in the inbox.",
+    "Paste the caption. A draft arrives without it."
+   ]
+  },
+  "instagram": {
+   "clipId": "the-bridge",
+   "channelId": "alice-clips",
+   "channelName": "Alice clips",
+   "movie": "/dev/null/the-bridge.mp4",
+   "durationSec": 41,
+   "bytes": 24000000,
+   "picture": "/dev/null/the-bridge.jpg",
+   "coverSec": 0,
+   "hashtags": [
+    "#aliceclips"
+   ],
+   "disclosure": null,
+   "resumes": false,
+   "fingerprint": "shown",
+   "platform": "instagram",
+   "publisher": "manual",
+   "publisherTitle": "By hand",
+   "posts": false,
+   "account": null,
+   "caption": "He never saw the bridge\n\nAlice Live: https://example.com/alice\n\n#aliceclips",
+   "fields": [],
+   "findings": [
+    {
+     "rule": "disclosure",
+     "status": "missing",
+     "message": "Alice Clips Club pays for clips. Choose how the post is labelled"
+    }
+   ],
+   "ready": false,
+   "consent": [],
+   "cost": null,
+   "afterwards": [
+    "Drag the file from the Finder window onto the opened page.",
+    "Paste the caption. It is in the clipboard."
+   ]
+  }
+ },
+ "runs": [
+  {
+   "id": "prepare-1",
+   "source": "bob-plays",
+   "sourceId": "kick-100200",
+   "title": "Friday race with friends",
+   "streamer": "bob-plays",
+   "state": "running",
+   "step": "scan",
+   "clipId": "draft-5",
+   "clip": 3,
+   "clips": 5,
+   "ready": 2,
+   "failed": 0,
+   "message": "Looking for faces, texts and sounds",
+   "words": null,
+   "updatedAt": "2026-12-28T01:10:00.000Z"
+  }
+ ],
+ "check": {
+  "verdict": "refused",
+  "findings": [
+   {
+    "rule": "platform",
+    "status": "ok",
+    "message": "TikTok is one of the programme's platforms"
+   },
+   {
+    "rule": "onScreen",
+    "status": "missing",
+    "message": "the picture never shows \"example.com/alice\", read in 12 frames"
+   },
+   {
+    "rule": "hashtags",
+    "status": "ok",
+    "message": "#aliceclips is in the caption"
+   },
+   {
+    "rule": "bio",
+    "status": "check",
+    "message": "the bio of @alice-clips must link to example.com/alice"
+   }
+  ],
+  "suggestedCaption": "@alice-live #aliceclips",
+  "movie": "/dev/null/the-bridge.mp4"
+ },
+ "jobs": [
+  {
+   "id": "j1",
+   "kind": "clip.cut",
+   "label": "Cutting spike 4 of Alice Live",
+   "progress": 0.62,
+   "state": "running",
+   "message": "26 of 41 s loaded",
+   "target": {
+    "vodId": "twitch-9000000001"
+   },
+   "result": null,
+   "createdAt": "2026-12-27T21:20:00.000Z",
+   "finishedAt": null
+  },
+  {
+   "id": "j2",
+   "kind": "clip.propose",
+   "label": "Proposals for “The car goes over the bridge”",
+   "progress": null,
+   "state": "queued",
+   "message": null,
+   "target": {
+    "vodId": "twitch-9000000001"
+   },
+   "result": null,
+   "createdAt": "2026-12-27T21:20:00.000Z",
+   "finishedAt": null
+  }
+ ],
+ "layouts": {
+  "full": [
+   {
+    "id": "split",
+    "title": "Face on top",
+    "about": "The camera above, the game below.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": "The camera fills the whole picture here, so there is no game beside it.",
+    "parts": [],
+    "params": [
+     {
+      "id": "height",
+      "label": "How high is the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.7,
+      "step": 0.01,
+      "unit": "percent",
+      "default": null,
+      "main": true,
+      "part": "seam"
+     }
+    ],
+    "values": {
+     "height": 0.38
+    },
+    "warnings": []
+   },
+   {
+    "id": "camera-below",
+    "title": "Face below",
+    "about": "The game above, the camera below.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": "The camera fills the whole picture here, so there is no game beside it.",
+    "parts": [],
+    "params": [
+     {
+      "id": "height",
+      "label": "How high is the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.7,
+      "step": 0.01,
+      "unit": "percent",
+      "default": null,
+      "main": true,
+      "part": "seam"
+     }
+    ],
+    "values": {
+     "height": 0.38
+    },
+    "warnings": []
+   },
+   {
+    "id": "half",
+    "title": "Half and half",
+    "about": "The camera and the game get half of the picture each.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": "The camera fills the whole picture here, so there is no game beside it.",
+    "parts": [],
+    "params": [
+     {
+      "id": "swap",
+      "label": "The other one on top",
+      "kind": "switch",
+      "default": false,
+      "main": true
+     }
+    ],
+    "values": {
+     "swap": false
+    },
+    "warnings": []
+   },
+   {
+    "id": "camera-full",
+    "title": "Only the face",
+    "about": "The camera fills the picture, and the head stays in the middle.",
+    "needs": [
+     "camera"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "camera",
+      "title": "Camera",
+      "source": {
+       "x": 0.3618,
+       "y": 0,
+       "width": 0.3164,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     }
+    ],
+    "params": [],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "game-full",
+    "title": "Only the game",
+    "about": "The game fills the picture. The camera does not show.",
+    "needs": [
+     "game"
+    ],
+    "blocked": "The camera fills the whole picture here, so there is no game beside it.",
+    "parts": [],
+    "params": [],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "whole",
+    "title": "Whole picture",
+    "about": "The wide picture as it was, on a soft background.",
+    "needs": [
+     "picture"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "picture",
+      "title": "Whole picture",
+      "source": {
+       "x": 0.3418,
+       "y": 0,
+       "width": 0.3164,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "shape": "rect",
+      "soft": true,
+      "over": false,
+      "anyShape": false
+     },
+     {
+      "id": "picture",
+      "title": "Whole picture",
+      "source": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0.3418,
+       "width": 1,
+       "height": 0.3164
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": true
+     }
+    ],
+    "params": [],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "small-camera",
+    "title": "Face in a card",
+    "about": "The game fills the picture, and the camera is a small card on it.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": "The camera fills the whole picture here, so there is no game beside it.",
+    "parts": [],
+    "params": [
+     {
+      "id": "width",
+      "label": "Size of the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.8,
+      "step": 0.01,
+      "unit": "percent",
+      "default": 0.46,
+      "main": true,
+      "part": "size"
+     },
+     {
+      "id": "place",
+      "label": "Place of the face",
+      "kind": "place",
+      "default": null,
+      "main": true
+     }
+    ],
+    "values": {
+     "width": 0.46,
+     "place": {
+      "x": 0.44,
+      "y": 0.25
+     }
+    },
+    "warnings": []
+   },
+   {
+    "id": "round-camera",
+    "title": "Round corner",
+    "about": "The game fills the picture, and the face stands in a circle on it.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": "The camera fills the whole picture here, so there is no game beside it.",
+    "parts": [],
+    "params": [
+     {
+      "id": "width",
+      "label": "Size of the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.8,
+      "step": 0.01,
+      "unit": "percent",
+      "default": 0.38,
+      "main": true,
+      "part": "size"
+     },
+     {
+      "id": "place",
+      "label": "Place of the face",
+      "kind": "place",
+      "default": null,
+      "main": true
+     }
+    ],
+    "values": {
+     "width": 0.38,
+     "place": {
+      "x": 0.44,
+      "y": 0.25
+     }
+    },
+    "warnings": []
+   },
+   {
+    "id": "watching",
+    "title": "He watches",
+    "about": "What he watches stands whole on top, and the camera fills the rest.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": "The camera fills the whole picture here, so there is no game beside it.",
+    "parts": [],
+    "params": [
+     {
+      "id": "swap",
+      "label": "The other one on top",
+      "kind": "switch",
+      "default": false,
+      "main": true
+     }
+    ],
+    "values": {
+     "swap": false
+    },
+    "warnings": []
+   },
+   {
+    "id": "two-cameras",
+    "title": "Two cameras",
+    "about": "Two people side by side above, the game below.",
+    "needs": [
+     "camera",
+     "camera-2",
+     "game"
+    ],
+    "blocked": "This layout needs a frame over the second camera.",
+    "parts": [],
+    "params": [
+     {
+      "id": "height",
+      "label": "How high is the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.7,
+      "step": 0.01,
+      "unit": "percent",
+      "default": 0.36,
+      "main": true,
+      "part": "seam"
+     },
+     {
+      "id": "swap",
+      "label": "The other one on top",
+      "kind": "switch",
+      "default": false,
+      "main": true
+     }
+    ],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "two-people",
+    "title": "Two people",
+    "about": "Two people, one above the other. The game does not show.",
+    "needs": [
+     "camera",
+     "camera-2"
+    ],
+    "blocked": "This layout needs a frame over the second camera.",
+    "parts": [],
+    "params": [
+     {
+      "id": "swap",
+      "label": "The other one on top",
+      "kind": "switch",
+      "default": false,
+      "main": true
+     }
+    ],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "two-games",
+    "title": "Two games",
+    "about": "Two pictures of the game, one above the other, and the face in a circle between them.",
+    "needs": [
+     "game",
+     "game-2"
+    ],
+    "blocked": "This layout needs a frame over the second game.",
+    "parts": [],
+    "params": [
+     {
+      "id": "swap",
+      "label": "The other one on top",
+      "kind": "switch",
+      "default": false,
+      "main": true
+     },
+     {
+      "id": "width",
+      "label": "Size of the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.8,
+      "step": 0.01,
+      "unit": "percent",
+      "default": 0.3,
+      "main": true,
+      "part": "size"
+     },
+     {
+      "id": "place",
+      "label": "Place of the face",
+      "kind": "place",
+      "default": null,
+      "main": true
+     }
+    ],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "detail",
+    "title": "With a detail",
+    "about": "The camera above, the game below, and one part of the screen large on it: the map, the score, the kills.",
+    "needs": [
+     "camera",
+     "game",
+     "detail"
+    ],
+    "blocked": "This layout needs a frame over the detail.",
+    "parts": [],
+    "params": [
+     {
+      "id": "height",
+      "label": "How high is the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.7,
+      "step": 0.01,
+      "unit": "percent",
+      "default": null,
+      "main": true,
+      "part": "seam"
+     }
+    ],
+    "values": {},
+    "warnings": []
+   }
+  ],
+  "corner": [
+   {
+    "id": "split",
+    "title": "Face on top",
+    "about": "The camera above, the game below.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "game",
+      "title": "Game",
+      "source": {
+       "x": 0.1948,
+       "y": 0,
+       "width": 0.5103,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0.38,
+       "width": 1,
+       "height": 0.62
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     },
+     {
+      "id": "camera",
+      "title": "Camera",
+      "source": {
+       "x": 0.742,
+       "y": 0.0026,
+       "width": 0.258,
+       "height": 0.3099
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 0.38
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     }
+    ],
+    "params": [
+     {
+      "id": "height",
+      "label": "How high is the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.7,
+      "step": 0.01,
+      "unit": "percent",
+      "default": null,
+      "main": true,
+      "part": "seam"
+     }
+    ],
+    "values": {
+     "height": 0.38
+    },
+    "warnings": []
+   },
+   {
+    "id": "camera-below",
+    "title": "Face below",
+    "about": "The game above, the camera below.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "game",
+      "title": "Game",
+      "source": {
+       "x": 0.1948,
+       "y": 0,
+       "width": 0.5103,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 0.62
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     },
+     {
+      "id": "camera",
+      "title": "Camera",
+      "source": {
+       "x": 0.742,
+       "y": 0.0026,
+       "width": 0.258,
+       "height": 0.3099
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0.62,
+       "width": 1,
+       "height": 0.38
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     }
+    ],
+    "params": [
+     {
+      "id": "height",
+      "label": "How high is the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.7,
+      "step": 0.01,
+      "unit": "percent",
+      "default": null,
+      "main": true,
+      "part": "seam"
+     }
+    ],
+    "values": {
+     "height": 0.38
+    },
+    "warnings": [
+     "The face stands under the caption of the post of the apps."
+    ]
+   },
+   {
+    "id": "half",
+    "title": "Half and half",
+    "about": "The camera and the game get half of the picture each.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "camera",
+      "title": "Camera",
+      "source": {
+       "x": 0.7713,
+       "y": 0,
+       "width": 0.1993,
+       "height": 0.315
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 0.5
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     },
+     {
+      "id": "game",
+      "title": "Game",
+      "source": {
+       "x": 0.1336,
+       "y": 0,
+       "width": 0.6328,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0.5,
+       "width": 1,
+       "height": 0.5
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     }
+    ],
+    "params": [
+     {
+      "id": "swap",
+      "label": "The other one on top",
+      "kind": "switch",
+      "default": false,
+      "main": true
+     }
+    ],
+    "values": {
+     "swap": false
+    },
+    "warnings": []
+   },
+   {
+    "id": "camera-full",
+    "title": "Only the face",
+    "about": "The camera fills the picture, and the head stays in the middle.",
+    "needs": [
+     "camera"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "camera",
+      "title": "Camera",
+      "source": {
+       "x": 0.8212,
+       "y": 0,
+       "width": 0.0997,
+       "height": 0.315
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     }
+    ],
+    "params": [],
+    "values": {},
+    "warnings": [
+     "The camera is drawn 7 times larger, so it looks soft."
+    ]
+   },
+   {
+    "id": "game-full",
+    "title": "Only the game",
+    "about": "The game fills the picture. The camera does not show.",
+    "needs": [
+     "game"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "game",
+      "title": "Game",
+      "source": {
+       "x": 0.2918,
+       "y": 0,
+       "width": 0.3164,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     }
+    ],
+    "params": [],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "whole",
+    "title": "Whole picture",
+    "about": "The wide picture as it was, on a soft background.",
+    "needs": [
+     "picture"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "picture",
+      "title": "Whole picture",
+      "source": {
+       "x": 0.3418,
+       "y": 0,
+       "width": 0.3164,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "shape": "rect",
+      "soft": true,
+      "over": false,
+      "anyShape": false
+     },
+     {
+      "id": "picture",
+      "title": "Whole picture",
+      "source": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0.3418,
+       "width": 1,
+       "height": 0.3164
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": true
+     }
+    ],
+    "params": [],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "small-camera",
+    "title": "Face in a card",
+    "about": "The game fills the picture, and the camera is a small card on it.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "game",
+      "title": "Game",
+      "source": {
+       "x": 0.2918,
+       "y": 0,
+       "width": 0.3164,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     },
+     {
+      "id": "camera",
+      "title": "Camera",
+      "source": {
+       "x": 0.742,
+       "y": 0,
+       "width": 0.258,
+       "height": 0.315
+      },
+      "canvas": {
+       "x": 0.21,
+       "y": 0.1611,
+       "width": 0.46,
+       "height": 0.1777
+      },
+      "shape": "rounded",
+      "soft": false,
+      "over": true,
+      "anyShape": false
+     }
+    ],
+    "params": [
+     {
+      "id": "width",
+      "label": "Size of the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.8,
+      "step": 0.01,
+      "unit": "percent",
+      "default": 0.46,
+      "main": true,
+      "part": "size"
+     },
+     {
+      "id": "place",
+      "label": "Place of the face",
+      "kind": "place",
+      "default": null,
+      "main": true
+     }
+    ],
+    "values": {
+     "width": 0.46,
+     "place": {
+      "x": 0.44,
+      "y": 0.25
+     }
+    },
+    "warnings": []
+   },
+   {
+    "id": "round-camera",
+    "title": "Round corner",
+    "about": "The game fills the picture, and the face stands in a circle on it.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "game",
+      "title": "Game",
+      "source": {
+       "x": 0.2918,
+       "y": 0,
+       "width": 0.3164,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     },
+     {
+      "id": "camera",
+      "title": "Camera",
+      "source": {
+       "x": 0.7824,
+       "y": 0,
+       "width": 0.1772,
+       "height": 0.315
+      },
+      "canvas": {
+       "x": 0.25,
+       "y": 0.1431,
+       "width": 0.38,
+       "height": 0.2138
+      },
+      "shape": "circle",
+      "soft": false,
+      "over": true,
+      "anyShape": false
+     }
+    ],
+    "params": [
+     {
+      "id": "width",
+      "label": "Size of the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.8,
+      "step": 0.01,
+      "unit": "percent",
+      "default": 0.38,
+      "main": true,
+      "part": "size"
+     },
+     {
+      "id": "place",
+      "label": "Place of the face",
+      "kind": "place",
+      "default": null,
+      "main": true
+     }
+    ],
+    "values": {
+     "width": 0.38,
+     "place": {
+      "x": 0.44,
+      "y": 0.25
+     }
+    },
+    "warnings": []
+   },
+   {
+    "id": "watching",
+    "title": "He watches",
+    "about": "What he watches stands whole on top, and the camera fills the rest.",
+    "needs": [
+     "camera",
+     "game"
+    ],
+    "blocked": null,
+    "parts": [
+     {
+      "id": "game",
+      "title": "Game",
+      "source": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 0.3164
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": true
+     },
+     {
+      "id": "camera",
+      "title": "Camera",
+      "source": {
+       "x": 0.7981,
+       "y": 0,
+       "width": 0.1458,
+       "height": 0.315
+      },
+      "canvas": {
+       "x": 0,
+       "y": 0.3164,
+       "width": 1,
+       "height": 0.6836
+      },
+      "shape": "rect",
+      "soft": false,
+      "over": false,
+      "anyShape": false
+     }
+    ],
+    "params": [
+     {
+      "id": "swap",
+      "label": "The other one on top",
+      "kind": "switch",
+      "default": false,
+      "main": true
+     }
+    ],
+    "values": {
+     "swap": false
+    },
+    "warnings": []
+   },
+   {
+    "id": "two-cameras",
+    "title": "Two cameras",
+    "about": "Two people side by side above, the game below.",
+    "needs": [
+     "camera",
+     "camera-2",
+     "game"
+    ],
+    "blocked": "This layout needs a frame over the second camera.",
+    "parts": [],
+    "params": [
+     {
+      "id": "height",
+      "label": "How high is the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.7,
+      "step": 0.01,
+      "unit": "percent",
+      "default": 0.36,
+      "main": true,
+      "part": "seam"
+     },
+     {
+      "id": "swap",
+      "label": "The other one on top",
+      "kind": "switch",
+      "default": false,
+      "main": true
+     }
+    ],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "two-people",
+    "title": "Two people",
+    "about": "Two people, one above the other. The game does not show.",
+    "needs": [
+     "camera",
+     "camera-2"
+    ],
+    "blocked": "This layout needs a frame over the second camera.",
+    "parts": [],
+    "params": [
+     {
+      "id": "swap",
+      "label": "The other one on top",
+      "kind": "switch",
+      "default": false,
+      "main": true
+     }
+    ],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "two-games",
+    "title": "Two games",
+    "about": "Two pictures of the game, one above the other, and the face in a circle between them.",
+    "needs": [
+     "game",
+     "game-2"
+    ],
+    "blocked": "This layout needs a frame over the second game.",
+    "parts": [],
+    "params": [
+     {
+      "id": "swap",
+      "label": "The other one on top",
+      "kind": "switch",
+      "default": false,
+      "main": true
+     },
+     {
+      "id": "width",
+      "label": "Size of the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.8,
+      "step": 0.01,
+      "unit": "percent",
+      "default": 0.3,
+      "main": true,
+      "part": "size"
+     },
+     {
+      "id": "place",
+      "label": "Place of the face",
+      "kind": "place",
+      "default": null,
+      "main": true
+     }
+    ],
+    "values": {},
+    "warnings": []
+   },
+   {
+    "id": "detail",
+    "title": "With a detail",
+    "about": "The camera above, the game below, and one part of the screen large on it: the map, the score, the kills.",
+    "needs": [
+     "camera",
+     "game",
+     "detail"
+    ],
+    "blocked": "This layout needs a frame over the detail.",
+    "parts": [],
+    "params": [
+     {
+      "id": "height",
+      "label": "How high is the face",
+      "kind": "number",
+      "min": 0.2,
+      "max": 0.7,
+      "step": 0.01,
+      "unit": "percent",
+      "default": null,
+      "main": true,
+      "part": "seam"
+     }
+    ],
+    "values": {},
+    "warnings": []
+   }
+  ]
+ },
+ "captions": {
+  "groups": [
+   {
+    "id": "calm",
+    "title": "Calm"
+   },
+   {
+    "id": "loud",
+    "title": "Loud"
+   },
+   {
+    "id": "playful",
+    "title": "Playful"
+   },
+   {
+    "id": "game",
+    "title": "Game"
+   },
+   {
+    "id": "news",
+    "title": "News"
+   },
+   {
+    "id": "cinema",
+    "title": "Cinema"
+   }
+  ],
+  "styles": [
+   {
+    "id": "plate",
+    "title": "Dark plate",
+    "group": "calm",
+    "about": "White letters on a dark plate.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#FFFFFF",
+     "said-color": null,
+     "accent-color": null,
+     "font": "system",
+     "capitals": "loud",
+     "edge": 0,
+     "edge-color": null,
+     "shadow": 0,
+     "box": "text",
+     "box-shape": "round",
+     "box-color": "#000000",
+     "come": "fade",
+     "come-by": "text",
+     "show": "all",
+     "stay": "none",
+     "turn": 0,
+     "leave": "fade"
+    }
+   },
+   {
+    "id": "plain",
+    "title": "Soft shadow",
+    "group": "calm",
+    "about": "White letters with a soft shadow.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#FFFFFF",
+     "said-color": null,
+     "accent-color": null,
+     "font": "system",
+     "capitals": "loud",
+     "edge": 0,
+     "edge-color": null,
+     "shadow": 0.85,
+     "box": "none",
+     "box-shape": null,
+     "box-color": null,
+     "come": "fade",
+     "come-by": "text",
+     "show": "all",
+     "stay": "none",
+     "turn": 0,
+     "leave": "fade"
+    }
+   },
+   {
+    "id": "yellow-punch",
+    "title": "Yellow punch",
+    "group": "loud",
+    "about": "Leaning yellow capitals. The word that is said is larger and white.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#FFE81A",
+     "said-color": "#FFFFFF",
+     "accent-color": "#FFE81A",
+     "font": "kanit",
+     "capitals": "all",
+     "edge": 0.12,
+     "edge-color": "#0B0B0F",
+     "shadow": 1,
+     "box": "none",
+     "box-shape": null,
+     "box-color": null,
+     "come": "pop",
+     "come-by": "text",
+     "show": "all",
+     "stay": "none",
+     "turn": 0,
+     "leave": "fade"
+    }
+   },
+   {
+    "id": "one-word",
+    "title": "One word",
+    "group": "loud",
+    "about": "One huge word at a time, with the voice.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#FFFFFF",
+     "said-color": null,
+     "accent-color": "#FF3B30",
+     "font": "anton",
+     "capitals": "all",
+     "edge": 0.07,
+     "edge-color": "#0B0B0F",
+     "shadow": 0.9,
+     "box": "none",
+     "box-shape": null,
+     "box-color": null,
+     "come": "pop",
+     "come-by": "text",
+     "show": "all",
+     "stay": "none",
+     "turn": 0,
+     "leave": "none"
+    }
+   },
+   {
+    "id": "candy",
+    "title": "Candy",
+    "group": "playful",
+    "about": "Round letters from pink to orange with a white rim. They bounce in.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#FF5FA8",
+     "said-color": null,
+     "accent-color": "#7A3CFF",
+     "font": "paytone-one",
+     "capitals": "loud",
+     "edge": 0.08,
+     "edge-color": "#FFFFFF",
+     "shadow": 0.55,
+     "box": "none",
+     "box-shape": null,
+     "box-color": null,
+     "come": "pop",
+     "come-by": "word",
+     "show": "said",
+     "stay": "none",
+     "turn": 0,
+     "leave": "fade"
+    }
+   },
+   {
+    "id": "comic",
+    "title": "Comic",
+    "group": "playful",
+    "about": "Letters of a comic book with a deep black edge. The strongest word stands askew.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#FFF04A",
+     "said-color": null,
+     "accent-color": "#FF4D4D",
+     "font": "bangers",
+     "capitals": "all",
+     "edge": 0.09,
+     "edge-color": "#111111",
+     "shadow": 1,
+     "box": "none",
+     "box-shape": null,
+     "box-color": null,
+     "come": "pop",
+     "come-by": "word",
+     "show": "said",
+     "stay": "none",
+     "turn": -2,
+     "leave": "fade"
+    }
+   },
+   {
+    "id": "bubble",
+    "title": "Speech bubble",
+    "group": "playful",
+    "about": "What he says, in a white bubble.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#17171C",
+     "said-color": null,
+     "accent-color": "#E11D74",
+     "font": "nunito",
+     "capitals": "loud",
+     "edge": 0,
+     "edge-color": null,
+     "shadow": 0,
+     "box": "text",
+     "box-shape": "bubble",
+     "box-color": "#FFFFFF",
+     "come": "pop",
+     "come-by": "text",
+     "show": "all",
+     "stay": "none",
+     "turn": 0,
+     "leave": "zoom"
+    }
+   },
+   {
+    "id": "arcade",
+    "title": "Arcade",
+    "group": "game",
+    "about": "Pixel letters of an old machine, typed one by one.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#8CFF6B",
+     "said-color": null,
+     "accent-color": "#FFE93B",
+     "font": "press-start-2p",
+     "capitals": "loud",
+     "edge": 0.12,
+     "edge-color": "#06210A",
+     "shadow": 1,
+     "box": "none",
+     "box-shape": null,
+     "box-color": null,
+     "come": "type",
+     "come-by": "letter",
+     "show": "said",
+     "stay": "none",
+     "turn": 0,
+     "leave": "none"
+    }
+   },
+   {
+    "id": "neon",
+    "title": "Neon sign",
+    "group": "game",
+    "about": "Pink light in the dark. For night scenes.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#FFF1FA",
+     "said-color": null,
+     "accent-color": "#9DF7FF",
+     "font": "nunito",
+     "capitals": "loud",
+     "edge": 0.035,
+     "edge-color": "#FF2FA0",
+     "shadow": 0,
+     "box": "none",
+     "box-shape": null,
+     "box-color": null,
+     "come": "fade",
+     "come-by": "word",
+     "show": "all",
+     "stay": "flicker",
+     "turn": 0,
+     "leave": "fade"
+    }
+   },
+   {
+    "id": "breaking",
+    "title": "Breaking news",
+    "group": "news",
+    "about": "White capitals on a red strip, as on television.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#FFFFFF",
+     "said-color": null,
+     "accent-color": "#FFE14A",
+     "font": "barlow-condensed",
+     "capitals": "all",
+     "edge": 0,
+     "edge-color": null,
+     "shadow": 0,
+     "box": "line",
+     "box-shape": "square",
+     "box-color": "#C8102E",
+     "come": "slide",
+     "come-by": "line",
+     "show": "all",
+     "stay": "none",
+     "turn": 0,
+     "leave": "slide"
+    }
+   },
+   {
+    "id": "film",
+    "title": "Film",
+    "group": "cinema",
+    "about": "Cream letters with feet, as under a film.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#FFF4D8",
+     "said-color": null,
+     "accent-color": "#FFC857",
+     "font": "dm-serif-display",
+     "capitals": "loud",
+     "edge": 0,
+     "edge-color": null,
+     "shadow": 0.9,
+     "box": "none",
+     "box-shape": null,
+     "box-color": null,
+     "come": "fade",
+     "come-by": "text",
+     "show": "all",
+     "stay": "none",
+     "turn": 0,
+     "leave": "fade"
+    }
+   },
+   {
+    "id": "typewriter",
+    "title": "Typewriter",
+    "group": "cinema",
+    "about": "Typed letter by letter, as the first line of a crime story.",
+    "own": false,
+    "picture": null,
+    "values": {
+     "color": "#FFFFFF",
+     "said-color": null,
+     "accent-color": "#FF6B5E",
+     "font": "courier-prime",
+     "capitals": "loud",
+     "edge": 0,
+     "edge-color": null,
+     "shadow": 0.95,
+     "box": "none",
+     "box-shape": null,
+     "box-color": null,
+     "come": "type",
+     "come-by": "letter",
+     "show": "said",
+     "stay": "none",
+     "turn": 0,
+     "leave": "none"
+    }
+   }
+  ],
+  "params": [
+   {
+    "id": "color",
+    "label": "Letters",
+    "kind": "color",
+    "default": null,
+    "main": true
+   },
+   {
+    "id": "said-color",
+    "label": "The word he says",
+    "kind": "color",
+    "default": null,
+    "main": true
+   },
+   {
+    "id": "accent-color",
+    "label": "The strongest word",
+    "kind": "color",
+    "default": null
+   },
+   {
+    "id": "font",
+    "label": "Font",
+    "kind": "choice",
+    "options": [
+     {
+      "id": "system",
+      "title": "System"
+     },
+     {
+      "id": "inter",
+      "title": "Inter"
+     },
+     {
+      "id": "poppins",
+      "title": "Poppins"
+     },
+     {
+      "id": "rubik",
+      "title": "Rubik"
+     },
+     {
+      "id": "nunito",
+      "title": "Nunito"
+     },
+     {
+      "id": "montserrat",
+      "title": "Montserrat"
+     },
+     {
+      "id": "anton",
+      "title": "Anton"
+     },
+     {
+      "id": "bebas-neue",
+      "title": "Bebas Neue"
+     },
+     {
+      "id": "oswald",
+      "title": "Oswald"
+     },
+     {
+      "id": "barlow-condensed",
+      "title": "Barlow Condensed"
+     },
+     {
+      "id": "kanit",
+      "title": "Kanit"
+     },
+     {
+      "id": "exo-2",
+      "title": "Exo 2"
+     },
+     {
+      "id": "bangers",
+      "title": "Bangers"
+     },
+     {
+      "id": "paytone-one",
+      "title": "Paytone One"
+     },
+     {
+      "id": "shrikhand",
+      "title": "Shrikhand"
+     },
+     {
+      "id": "bungee",
+      "title": "Bungee"
+     },
+     {
+      "id": "russo-one",
+      "title": "Russo One"
+     },
+     {
+      "id": "press-start-2p",
+      "title": "Press Start 2P"
+     },
+     {
+      "id": "vt323",
+      "title": "VT323"
+     },
+     {
+      "id": "caveat-brush",
+      "title": "Caveat Brush"
+     },
+     {
+      "id": "dm-serif-display",
+      "title": "DM Serif Display"
+     },
+     {
+      "id": "playfair-display",
+      "title": "Playfair Display"
+     },
+     {
+      "id": "courier-prime",
+      "title": "Courier Prime"
+     }
+    ],
+    "default": null
+   },
+   {
+    "id": "capitals",
+    "label": "Capital letters",
+    "kind": "choice",
+    "options": [
+     {
+      "id": "loud",
+      "title": "Loud words"
+     },
+     {
+      "id": "all",
+      "title": "Everything"
+     },
+     {
+      "id": "none",
+      "title": "Nothing"
+     }
+    ],
+    "default": null
+   },
+   {
+    "id": "edge",
+    "label": "Edge of the letters",
+    "kind": "number",
+    "min": 0,
+    "max": 0.25,
+    "step": 0.01,
+    "unit": "percent",
+    "default": null
+   },
+   {
+    "id": "edge-color",
+    "label": "Colour of the edge",
+    "kind": "color",
+    "default": null
+   },
+   {
+    "id": "shadow",
+    "label": "Shadow",
+    "kind": "number",
+    "min": 0,
+    "max": 1,
+    "step": 0.05,
+    "unit": "percent",
+    "default": null
+   },
+   {
+    "id": "box",
+    "label": "Box",
+    "kind": "choice",
+    "options": [
+     {
+      "id": "none",
+      "title": "None"
+     },
+     {
+      "id": "text",
+      "title": "Behind the text"
+     },
+     {
+      "id": "line",
+      "title": "Behind each line"
+     },
+     {
+      "id": "word",
+      "title": "Behind each word"
+     }
+    ],
+    "default": null
+   },
+   {
+    "id": "box-shape",
+    "label": "Shape of the box",
+    "kind": "choice",
+    "options": [
+     {
+      "id": "round",
+      "title": "Round corners"
+     },
+     {
+      "id": "square",
+      "title": "Square"
+     },
+     {
+      "id": "pill",
+      "title": "Pill"
+     },
+     {
+      "id": "marker",
+      "title": "Highlighter"
+     },
+     {
+      "id": "paper",
+      "title": "Torn paper"
+     },
+     {
+      "id": "bubble",
+      "title": "Speech bubble"
+     }
+    ],
+    "default": null
+   },
+   {
+    "id": "box-color",
+    "label": "Colour of the box",
+    "kind": "color",
+    "default": null
+   },
+   {
+    "id": "come",
+    "label": "How it comes",
+    "kind": "choice",
+    "options": [
+     {
+      "id": "none",
+      "title": "At once"
+     },
+     {
+      "id": "fade",
+      "title": "Fades in"
+     },
+     {
+      "id": "pop",
+      "title": "Pops up"
+     },
+     {
+      "id": "rise",
+      "title": "Rises"
+     },
+     {
+      "id": "drop",
+      "title": "Falls"
+     },
+     {
+      "id": "slide",
+      "title": "Slides in"
+     },
+     {
+      "id": "zoom",
+      "title": "Crashes in"
+     },
+     {
+      "id": "blur",
+      "title": "Out of the haze"
+     },
+     {
+      "id": "type",
+      "title": "Typed"
+     }
+    ],
+    "default": null
+   },
+   {
+    "id": "come-by",
+    "label": "What comes together",
+    "kind": "choice",
+    "options": [
+     {
+      "id": "text",
+      "title": "All words"
+     },
+     {
+      "id": "line",
+      "title": "Line by line"
+     },
+     {
+      "id": "word",
+      "title": "Word by word"
+     },
+     {
+      "id": "letter",
+      "title": "Letter by letter"
+     }
+    ],
+    "default": null
+   },
+   {
+    "id": "show",
+    "label": "When a word shows",
+    "kind": "choice",
+    "options": [
+     {
+      "id": "all",
+      "title": "With its card"
+     },
+     {
+      "id": "said",
+      "title": "When he says it"
+     }
+    ],
+    "default": null
+   },
+   {
+    "id": "stay",
+    "label": "While it stands",
+    "kind": "choice",
+    "options": [
+     {
+      "id": "none",
+      "title": "Still"
+     },
+     {
+      "id": "wave",
+      "title": "A wave"
+     },
+     {
+      "id": "float",
+      "title": "Floats"
+     },
+     {
+      "id": "pulse",
+      "title": "Beats"
+     },
+     {
+      "id": "flicker",
+      "title": "Flickers"
+     }
+    ],
+    "default": null
+   },
+   {
+    "id": "turn",
+    "label": "Turn",
+    "kind": "number",
+    "min": -12,
+    "max": 12,
+    "step": 1,
+    "unit": "count",
+    "default": null
+   },
+   {
+    "id": "leave",
+    "label": "How it goes",
+    "kind": "choice",
+    "options": [
+     {
+      "id": "none",
+      "title": "At once"
+     },
+     {
+      "id": "fade",
+      "title": "Fades out"
+     },
+     {
+      "id": "drop",
+      "title": "Falls"
+     },
+     {
+      "id": "slide",
+      "title": "Slides out"
+     },
+     {
+      "id": "zoom",
+      "title": "Bursts"
+     },
+     {
+      "id": "blur",
+      "title": "Into the haze"
+     }
+    ],
+    "default": null
+   }
+  ],
+  "follows": [
+   {
+    "id": "still",
+    "title": "Stays in place",
+    "about": "One height for the whole scene, clear of the face.",
+    "blocked": null
+   },
+   {
+    "id": "seam",
+    "title": "On the seam",
+    "about": "On the line between the camera and the game.",
+    "blocked": null
+   },
+   {
+    "id": "face",
+    "title": "Follows the face",
+    "about": "Under the chin, and it glides along when he moves.",
+    "blocked": null
+   },
+   {
+    "id": "speaker",
+    "title": "Beside who speaks",
+    "about": "Next to the one of two people whose mouth moves.",
+    "blocked": "This clip shows no two people together."
+   },
+   {
+    "id": "behind",
+    "title": "Behind the head",
+    "about": "He stands in front of the words.",
+    "blocked": null
+   },
+   {
+    "id": "free",
+    "title": "In the free room",
+    "about": "Where the least happens in the picture.",
+    "blocked": null
+   }
+  ]
+ },
+ "styles": [
+  {
+   "id": "plate",
+   "title": "Dark plate",
+   "about": "White letters on a dark plate.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "caption",
+    "text"
+   ],
+   "look": {
+    "title": "Dark plate",
+    "type": {
+     "font": "system",
+     "weight": 600,
+     "italic": false,
+     "size": 1,
+     "case": "typed",
+     "spacing": 0,
+     "line": 1.12,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFFFFF",
+     "angle": 90
+    },
+    "outline": [],
+    "box": {
+     "around": "text",
+     "shape": "round",
+     "color": "#000000",
+     "angle": 90,
+     "opacity": 0.72,
+     "padX": 0.7,
+     "padY": 0.38,
+     "radius": 0.45
+    },
+    "card": {
+     "words": 4,
+     "letters": 22,
+     "lines": 2,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "all",
+    "come": {
+     "how": "fade",
+     "by": "text",
+     "ms": 200,
+     "gapMs": 40,
+     "spring": 0.3
+    },
+    "speakers": [],
+    "leave": {
+     "how": "fade",
+     "ms": 200
+    }
+   }
+  },
+  {
+   "id": "plain",
+   "title": "Soft shadow",
+   "about": "White letters with a soft shadow.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "caption",
+    "text"
+   ],
+   "look": {
+    "title": "Soft shadow",
+    "type": {
+     "font": "system",
+     "weight": 600,
+     "italic": false,
+     "size": 1,
+     "case": "typed",
+     "spacing": 0,
+     "line": 1.12,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFFFFF",
+     "angle": 90
+    },
+    "outline": [],
+    "shadow": {
+     "color": "#000000",
+     "opacity": 0.85,
+     "x": 0,
+     "y": 0.04,
+     "blur": 0.25,
+     "solid": false
+    },
+    "card": {
+     "words": 4,
+     "letters": 22,
+     "lines": 2,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "all",
+    "come": {
+     "how": "fade",
+     "by": "text",
+     "ms": 200,
+     "gapMs": 40,
+     "spring": 0.3
+    },
+    "speakers": [],
+    "leave": {
+     "how": "fade",
+     "ms": 200
+    }
+   }
+  },
+  {
+   "id": "outline",
+   "title": "Dark outline",
+   "about": "White letters with a dark line round each of them.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "caption",
+    "text"
+   ],
+   "look": {
+    "title": "Dark outline",
+    "type": {
+     "font": "inter",
+     "weight": 800,
+     "italic": false,
+     "size": 1,
+     "case": "typed",
+     "spacing": 0,
+     "line": 1.12,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFFFFF",
+     "angle": 90
+    },
+    "outline": [
+     {
+      "color": "#101010",
+      "width": 0.1
+     }
+    ],
+    "shadow": {
+     "color": "#000000",
+     "opacity": 0.5,
+     "x": 0,
+     "y": 0.05,
+     "blur": 0.12,
+     "solid": false
+    },
+    "card": {
+     "words": 4,
+     "letters": 22,
+     "lines": 2,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "all",
+    "come": {
+     "how": "fade",
+     "by": "text",
+     "ms": 140,
+     "gapMs": 40,
+     "spring": 0.3
+    },
+    "accent": {
+     "fill": {
+      "color": "#FFD60A",
+      "angle": 90
+     },
+     "size": 1,
+     "turn": 0
+    },
+    "speakers": [],
+    "leave": {
+     "how": "fade",
+     "ms": 120
+    }
+   }
+  },
+  {
+   "id": "yellow-punch",
+   "title": "Yellow punch",
+   "about": "Leaning yellow capitals. The word that is said is larger and white.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "caption",
+    "text"
+   ],
+   "look": {
+    "title": "Yellow punch",
+    "type": {
+     "font": "kanit",
+     "weight": 900,
+     "italic": true,
+     "size": 1,
+     "case": "upper",
+     "spacing": 0,
+     "line": 1.12,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFE81A",
+     "angle": 90
+    },
+    "outline": [
+     {
+      "color": "#0B0B0F",
+      "width": 0.12
+     }
+    ],
+    "shadow": {
+     "color": "#000000",
+     "opacity": 1,
+     "x": 0.04,
+     "y": 0.09,
+     "blur": 0,
+     "solid": true
+    },
+    "card": {
+     "words": 4,
+     "letters": 20,
+     "lines": 2,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "all",
+    "come": {
+     "how": "pop",
+     "by": "text",
+     "ms": 170,
+     "gapMs": 40,
+     "spring": 0.5
+    },
+    "said": {
+     "fill": {
+      "color": "#FFFFFF",
+      "angle": 90
+     },
+     "along": false,
+     "keep": false,
+     "size": 1.16,
+     "lift": 0,
+     "glide": false,
+     "before": 1
+    },
+    "accent": {
+     "fill": {
+      "color": "#FFE81A",
+      "angle": 90
+     },
+     "size": 1.15,
+     "turn": 0
+    },
+    "shout": {
+     "fill": {
+      "color": "#FF4B33",
+      "angle": 90
+     },
+     "size": 1.25,
+     "shake": 0.06
+    },
+    "speakers": [
+     "#FFE81A",
+     "#5CE1FF",
+     "#FF8AD8"
+    ],
+    "leave": {
+     "how": "fade",
+     "ms": 120
+    }
+   }
+  },
+  {
+   "id": "red-block",
+   "title": "Red block",
+   "about": "White capitals on red blocks, one block for each word.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "caption",
+    "text"
+   ],
+   "look": {
+    "title": "Red block",
+    "type": {
+     "font": "barlow-condensed",
+     "weight": 800,
+     "italic": true,
+     "size": 1.15,
+     "case": "upper",
+     "spacing": 0,
+     "line": 1.12,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFFFFF",
+     "angle": 90
+    },
+    "outline": [],
+    "box": {
+     "around": "word",
+     "shape": "square",
+     "color": "#E5202B",
+     "angle": 90,
+     "opacity": 1,
+     "padX": 0.16,
+     "padY": 0.12,
+     "radius": 0.2
+    },
+    "card": {
+     "words": 4,
+     "letters": 22,
+     "lines": 2,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "said",
+    "come": {
+     "how": "zoom",
+     "by": "word",
+     "ms": 120,
+     "gapMs": 40,
+     "spring": 0.3
+    },
+    "accent": {
+     "fill": {
+      "color": "#111111",
+      "angle": 90
+     },
+     "size": 1,
+     "turn": 0,
+     "box": {
+      "shape": "square",
+      "color": "#FFE81A",
+      "angle": 90,
+      "opacity": 1,
+      "padX": 0.16,
+      "padY": 0.12,
+      "radius": 0.2
+     }
+    },
+    "shout": {
+     "size": 1.25,
+     "shake": 0.06
+    },
+    "speakers": [
+     "#FFFFFF",
+     "#FFE81A",
+     "#BDF4FF"
+    ],
+    "leave": {
+     "how": "fade",
+     "ms": 120
+    }
+   }
+  },
+  {
+   "id": "comic",
+   "title": "Comic",
+   "about": "Letters of a comic book with a deep black edge. The strongest word stands askew.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "caption",
+    "text"
+   ],
+   "look": {
+    "title": "Comic",
+    "type": {
+     "font": "bangers",
+     "weight": 400,
+     "italic": false,
+     "size": 1.2,
+     "case": "upper",
+     "spacing": 0.02,
+     "line": 1.12,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFF04A",
+     "to": "#FF9D1E",
+     "angle": 90
+    },
+    "outline": [
+     {
+      "color": "#111111",
+      "width": 0.09
+     }
+    ],
+    "shadow": {
+     "color": "#111111",
+     "opacity": 1,
+     "x": 0.07,
+     "y": 0.08,
+     "blur": 0,
+     "solid": true
+    },
+    "card": {
+     "words": 4,
+     "letters": 22,
+     "lines": 2,
+     "stack": false,
+     "turn": -2
+    },
+    "show": "said",
+    "come": {
+     "how": "pop",
+     "by": "word",
+     "ms": 180,
+     "gapMs": 40,
+     "spring": 0.8
+    },
+    "accent": {
+     "fill": {
+      "color": "#FF4D4D",
+      "to": "#D3123A",
+      "angle": 90
+     },
+     "size": 1.28,
+     "turn": -5
+    },
+    "shout": {
+     "size": 1.25,
+     "shake": 0.07
+    },
+    "speakers": [
+     "#FFF04A",
+     "#7DF9FF",
+     "#FF9CEB"
+    ],
+    "leave": {
+     "how": "fade",
+     "ms": 120
+    }
+   }
+  },
+  {
+   "id": "neon",
+   "title": "Neon sign",
+   "about": "Pink light in the dark. For night scenes.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "caption",
+    "text"
+   ],
+   "look": {
+    "title": "Neon sign",
+    "type": {
+     "font": "nunito",
+     "weight": 900,
+     "italic": false,
+     "size": 1,
+     "case": "typed",
+     "spacing": 0,
+     "line": 1.12,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFF1FA",
+     "angle": 90
+    },
+    "outline": [
+     {
+      "color": "#FF2FA0",
+      "width": 0.035
+     }
+    ],
+    "glow": {
+     "color": "#FF2FA0",
+     "size": 0.42,
+     "strength": 1
+    },
+    "card": {
+     "words": 4,
+     "letters": 20,
+     "lines": 2,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "all",
+    "come": {
+     "how": "fade",
+     "by": "word",
+     "ms": 120,
+     "gapMs": 60,
+     "spring": 0.3
+    },
+    "stay": {
+     "how": "flicker",
+     "size": 0.35,
+     "ms": 1700
+    },
+    "accent": {
+     "fill": {
+      "color": "#9DF7FF",
+      "angle": 90
+     },
+     "size": 1.1,
+     "turn": 0
+    },
+    "speakers": [
+     "#FFF1FA",
+     "#CFF9FF",
+     "#FFF6B8"
+    ],
+    "leave": {
+     "how": "fade",
+     "ms": 120
+    }
+   }
+  },
+  {
+   "id": "film",
+   "title": "Film",
+   "about": "Cream letters with feet, as under a film.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "caption",
+    "text"
+   ],
+   "look": {
+    "title": "Film",
+    "type": {
+     "font": "dm-serif-display",
+     "weight": 400,
+     "italic": false,
+     "size": 0.94,
+     "case": "typed",
+     "spacing": 0,
+     "line": 1.12,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFF4D8",
+     "angle": 90
+    },
+    "outline": [],
+    "shadow": {
+     "color": "#000000",
+     "opacity": 0.9,
+     "x": 0,
+     "y": 0.04,
+     "blur": 0.24,
+     "solid": false
+    },
+    "card": {
+     "words": 7,
+     "letters": 36,
+     "lines": 2,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "all",
+    "come": {
+     "how": "fade",
+     "by": "text",
+     "ms": 260,
+     "gapMs": 40,
+     "spring": 0.3
+    },
+    "accent": {
+     "fill": {
+      "color": "#FFC857",
+      "angle": 90
+     },
+     "size": 1,
+     "turn": 0
+    },
+    "speakers": [
+     "#FFF4D8",
+     "#CFE8FF",
+     "#FFC857"
+    ],
+    "leave": {
+     "how": "fade",
+     "ms": 220
+    }
+   }
+  },
+  {
+   "id": "poster",
+   "title": "Poster",
+   "about": "High narrow capitals that come out of the haze.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "caption",
+    "text"
+   ],
+   "look": {
+    "title": "Poster",
+    "type": {
+     "font": "bebas-neue",
+     "weight": 400,
+     "italic": false,
+     "size": 1.45,
+     "case": "upper",
+     "spacing": 0.05,
+     "line": 1.12,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFFFFF",
+     "angle": 90
+    },
+    "outline": [],
+    "shadow": {
+     "color": "#000000",
+     "opacity": 0.8,
+     "x": 0,
+     "y": 0.03,
+     "blur": 0.22,
+     "solid": false
+    },
+    "card": {
+     "words": 3,
+     "letters": 18,
+     "lines": 2,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "all",
+    "come": {
+     "how": "blur",
+     "by": "text",
+     "ms": 320,
+     "gapMs": 40,
+     "spring": 0.3
+    },
+    "accent": {
+     "fill": {
+      "color": "#FF4438",
+      "angle": 90
+     },
+     "size": 1,
+     "turn": 0
+    },
+    "speakers": [
+     "#FFFFFF",
+     "#FFD38A",
+     "#A9D8FF"
+    ],
+    "leave": {
+     "how": "blur",
+     "ms": 220
+    }
+   }
+  },
+  {
+   "id": "typewriter",
+   "title": "Typewriter",
+   "about": "Typed letter by letter, as the first line of a crime story.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "caption",
+    "text"
+   ],
+   "look": {
+    "title": "Typewriter",
+    "type": {
+     "font": "courier-prime",
+     "weight": 700,
+     "italic": false,
+     "size": 0.96,
+     "case": "typed",
+     "spacing": 0,
+     "line": 1.12,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFFFFF",
+     "angle": 90
+    },
+    "outline": [],
+    "shadow": {
+     "color": "#000000",
+     "opacity": 0.95,
+     "x": 0,
+     "y": 0.03,
+     "blur": 0.16,
+     "solid": false
+    },
+    "card": {
+     "words": 5,
+     "letters": 26,
+     "lines": 2,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "said",
+    "come": {
+     "how": "type",
+     "by": "letter",
+     "ms": 0,
+     "gapMs": 30,
+     "spring": 0.3
+    },
+    "accent": {
+     "fill": {
+      "color": "#FF6B5E",
+      "angle": 90
+     },
+     "size": 1,
+     "turn": 0
+    },
+    "speakers": [
+     "#FFFFFF",
+     "#FFE08A",
+     "#A7E3FF"
+    ],
+    "leave": {
+     "how": "none",
+     "ms": 120
+    }
+   }
+  },
+  {
+   "id": "bar-plate",
+   "title": "Bar and plate",
+   "about": "A name in fat capitals and a smaller line on a dark plate with a yellow bar.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "note"
+   ],
+   "look": {
+    "title": "Bar and plate",
+    "type": {
+     "font": "montserrat",
+     "weight": 900,
+     "italic": false,
+     "size": 1,
+     "case": "upper",
+     "spacing": 0,
+     "line": 1.36,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#FFFFFF",
+     "angle": 90
+    },
+    "outline": [],
+    "box": {
+     "around": "text",
+     "shape": "round",
+     "color": "#0B0C10",
+     "angle": 90,
+     "opacity": 0.94,
+     "padX": 0.44,
+     "padY": 0.36,
+     "radius": 0.18,
+     "bar": {
+      "side": "left",
+      "color": "#F7C531",
+      "width": 0.15,
+      "inset": 0
+     },
+     "come": {
+      "how": "wipe",
+      "ms": 460,
+      "barMs": 100,
+      "leadMs": 150
+     },
+     "leave": {
+      "how": "wipe",
+      "ms": 340
+     }
+    },
+    "rows": [
+     {},
+     {
+      "size": 0.6,
+      "font": "poppins",
+      "weight": 600,
+      "case": "typed",
+      "fill": {
+       "color": "#E9EAEE",
+       "angle": 90
+      }
+     }
+    ],
+    "card": {
+     "words": 0,
+     "letters": 0,
+     "lines": 0,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "all",
+    "come": {
+     "how": "rise",
+     "by": "line",
+     "ms": 380,
+     "gapMs": 90,
+     "spring": 0.3
+    },
+    "speakers": [],
+    "leave": {
+     "how": "rise",
+     "ms": 220
+    }
+   }
+  },
+  {
+   "id": "strip",
+   "title": "Name strip",
+   "about": "A name on a block of colour, and dark letters on a white strip under it.",
+   "owner": "built-in",
+   "revision": 1,
+   "basedOn": null,
+   "updatedAt": null,
+   "kind": "text",
+   "uses": [
+    "note"
+   ],
+   "look": {
+    "title": "Name strip",
+    "type": {
+     "font": "montserrat",
+     "weight": 900,
+     "italic": false,
+     "size": 1,
+     "case": "upper",
+     "spacing": 0,
+     "line": 0.7,
+     "slant": 0
+    },
+    "fill": {
+     "color": "#14161C",
+     "angle": 90
+    },
+    "outline": [],
+    "box": {
+     "around": "line",
+     "shape": "square",
+     "color": "#FFFFFF",
+     "angle": 90,
+     "opacity": 1,
+     "padX": 0.36,
+     "padY": 0.24,
+     "radius": 0.2,
+     "come": {
+      "how": "wipe",
+      "ms": 380,
+      "barMs": 100,
+      "leadMs": 140
+     },
+     "leave": {
+      "how": "wipe",
+      "ms": 300
+     }
+    },
+    "rows": [
+     {
+      "box": {
+       "color": "#FFC928",
+       "angle": 90,
+       "opacity": 1
+      }
+     },
+     {
+      "size": 0.58,
+      "font": "poppins",
+      "weight": 600,
+      "case": "typed",
+      "box": {
+       "color": "#FFFFFF",
+       "angle": 90,
+       "opacity": 1
+      }
+     }
+    ],
+    "card": {
+     "words": 0,
+     "letters": 0,
+     "lines": 0,
+     "stack": false,
+     "turn": 0
+    },
+    "show": "all",
+    "come": {
+     "how": "slide",
+     "by": "line",
+     "ms": 340,
+     "gapMs": 110,
+     "spring": 0.3
+    },
+    "speakers": [],
+    "leave": {
+     "how": "slide",
+     "ms": 200
+    }
+   }
+  }
+ ],
+ "loose": {
+  "pauses": [
+   {
+    "fromSec": 9.4,
+    "toSec": 10.6,
+    "text": ""
+   }
+  ],
+  "sounds": [
+   {
+    "fromSec": 12.1,
+    "toSec": 12.4,
+    "text": "ehm"
+   }
+  ],
+  "fillers": [
+   {
+    "fromSec": 3.2,
+    "toSec": 3.5,
+    "text": "jako"
+   },
+   {
+    "fromSec": 14.1,
+    "toSec": 14.4,
+    "text": "jako"
+   }
+  ],
+  "swears": []
+ }
+}

@@ -1,0 +1,18 @@
+{
+    "methods": {
+        "export.settings.get": {
+            "params": {},
+            "result": {
+                "loudness": "apps"
+            }
+        },
+        "export.settings.set": {
+            "params": {
+                "loudness": "as-is"
+            },
+            "result": {
+                "loudness": "as-is"
+            }
+        }
+    }
+}

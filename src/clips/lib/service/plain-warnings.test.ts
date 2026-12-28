@@ -1,0 +1,18 @@
+import { expect, test } from "bun:test";
+import { plainWarnings } from "./plain-warnings";
+
+test("a person reads no command, and nothing about a part that is cut away", () => {
+    expect(
+        plainWarnings([
+            'The text "one two" (0 to 1.7 s) never shows: that time is cut from the movie; movie.untext("t1") removes it',
+            'The text "ne" (26.8 to 27.3 s) loses 0.3 s of its 0.5 s to a cut and plays for 0.2 s',
+            'The text "three" shows for only 0.2 s; movie.retime({ id: "t2", to: 4 }) fixes it',
+            "The song is shorter than the clip.",
+            "acting-captions-0 holds what you typed into it: only its untouched texts took the correction.",
+        ])
+    ).toEqual([
+        'The text "three" shows for only 0.2 s.',
+        "The song is shorter than the clip.",
+        "The lines that you wrote yourself keep their words, and every other one took the correction.",
+    ]);
+});

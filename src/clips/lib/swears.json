@@ -1,0 +1,39 @@
+{
+    "common": {
+        "strong": ["(?:mother)?fuck\\p{L}*", "bitch\\p{L}*", "cunt\\p{L}*", "nigg\\p{L}+"],
+        "mild": ["(?:bull)?shit\\p{L}*", "asshole\\p{L}*"]
+    },
+    "cs": {
+        "strong": [
+            "(?:ne)?(?:z|s|vy|na|po|za|do|od|roz|u)?kurv\\p{L}*",
+            "(?:do|na|nad|vy|za|roz|u)?p[ií]č\\p{L}*",
+            "pi[cč](?:o|ovin\\p{L}*|us\\p{L}*)",
+            "(?:ne)?(?:z|vy|na|po|za|do|od|roz|u|o|pro|pře|při|před)*jeb\\p{L}*",
+            "zmrd\\p{L}*",
+            "(?:ne)?(?:vy|na|po|za|do|od|roz|u|o|pro|pře|při)?mrd\\p{L}+",
+            "\\p{L}{0,3}kokot\\p{L}*",
+            "č[uů]r[aá][kc]\\p{L}*",
+            "curak\\p{L}*",
+            "buzerant\\p{L}*",
+            "buzn[aeyuoií]\\p{L}*"
+        ],
+        "mild": [
+            "debil\\p{L}*",
+            "kret[eé]n\\p{L}*",
+            "hovn\\p{L}*",
+            "hovad\\p{L}*",
+            "prdel\\p{L}*",
+            "hajzl\\p{L}*",
+            "(?:na|po|za|vy|do)?sr[aá](?:t|l|la|li|lo|č|čka|čky|čku|n[ýáéíaoey]\\p{L}*)",
+            "(?:ne|na|po|za|vy)?ser(?:e|eš|u|ou|eme|ete|te|me)"
+        ]
+    },
+    "sk": {
+        "strong": [
+            "(?:ne)?(?:z|vy|na|po|za|do|od|roz|u|pre|pri)*jeb\\p{L}*",
+            "pizd\\p{L}*",
+            "č[uú]r[aá][kc]\\p{L}*"
+        ],
+        "mild": ["(?:na|po|za|vy|do)?srať", "ri(?:ť|ti)", "sprost[aá]k\\p{L}*"]
+    }
+}

@@ -1,0 +1,85 @@
+import { describe, expect, test } from "bun:test";
+import { planCamera } from "./camera-path";
+import type { FactsFile } from "./facts";
+import { followTalker, splitStretches, twoPeople } from "./two-people";
+
+const screen = { source: { width: 1920, height: 1080 }, canvas: { width: 1080, height: 1920 } };
+
+/** Two heads far apart, five readings a second; a talking mouth opens and closes, a still one does not. */
+function twoFacts(talks: (atSec: number) => { left: boolean; right: boolean }): FactsFile {
+    const facts: FactsFile["facts"] = [];
+
+    for (let i = 0; i < 60; i++) {
+        const atSec = i * 0.2;
+        const talking = talks(atSec);
+        const mouth = (speaks: boolean) => (speaks && i % 2 === 0 ? 0.9 : 0.3);
+        const head = (x: number, speaks: boolean) => ({
+            kind: "head" as const,
+            atSec,
+            box: { x, y: 0.2, width: 0.1, height: 0.18 },
+            mouthOpen: mouth(speaks),
+        });
+        facts.push(head(0.15, talking.left), head(0.72, talking.right));
+    }
+
+    return { version: 1, movie: "/tmp/a.mp4", durationSec: 12, sensors: [], facts };
+}
+
+describe("two people in the picture", () => {
+    test("the camera goes to the one who speaks, and waits before it goes over", () => {
+        const frames = twoPeople(
+            twoFacts((at) => ({ left: at < 6, right: at >= 6 })),
+            0.316
+        );
+        const targets = followTalker(frames);
+        expect(targets.get(2)).toBeCloseTo(0.2, 2);
+        expect(targets.get(6)).toBeCloseTo(0.2, 2);
+        expect(targets.get(10)).toBeCloseTo(0.77, 2);
+    });
+
+    test("the picture is split while both speak, or while the room laughs", () => {
+        const both = twoFacts((at) => ({ left: true, right: at >= 4 && at < 8 }));
+        const [split, ...more] = splitStretches(twoPeople(both, 0.316), screen);
+        expect(more).toEqual([]);
+        expect(split.fromSec).toBeLessThan(5);
+        expect(split.toSec).toBeGreaterThan(7);
+        expect(split.top.x).toBeLessThan(split.bottom.x);
+
+        const quiet = twoFacts(() => ({ left: false, right: false }));
+        expect(splitStretches(twoPeople(quiet, 0.316), screen)).toEqual([]);
+        const laughing = { ...screen, reactions: [{ fromSec: 2, toSec: 5 }] };
+        expect(splitStretches(twoPeople(quiet, 0.316), laughing)).toHaveLength(1);
+    });
+
+    test("two who fit into the crop are both kept in it", () => {
+        const near = twoFacts(() => ({ left: false, right: false }));
+        near.facts = near.facts.map((fact) =>
+            fact.kind === "head" ? { ...fact, box: { ...fact.box, x: fact.box.x < 0.5 ? 0.4 : 0.52 } } : fact
+        );
+        const frames = twoPeople(near, 0.316);
+        expect(frames.every((frame) => frame.fits)).toBe(true);
+        expect(followTalker(frames).get(1)).toBeCloseTo(0.51, 2);
+    });
+});
+
+describe("another camera angle of the source", () => {
+    test("is taken with a cut, not travelled to", () => {
+        const head = (atSec: number, x: number, width: number) => ({
+            kind: "head" as const,
+            atSec,
+            box: { x: x - width / 2, y: 0.2, width, height: width * 1.8 },
+            mouthOpen: 0.3,
+        });
+        const facts: FactsFile["facts"] = [];
+
+        for (let i = 0; i < 40; i++) {
+            const atSec = i * 0.2;
+            facts.push(...(i < 20 ? [head(atSec, 0.52, 0.12)] : [head(atSec, 0.26, 0.07), head(atSec, 0.76, 0.06)]));
+        }
+
+        const file = { version: 1 as const, movie: "/tmp/a.mp4", durationSec: 8, sensors: [], facts };
+        const keys = planCamera({ facts: file, shown: 0.316, spans: [] })?.keys ?? [];
+        expect(keys).toHaveLength(2);
+        expect(keys.at(1)).toMatchObject({ atUs: 4_000_000, ease: "cut" });
+    });
+});

@@ -1,0 +1,853 @@
+{
+    "methods": {
+        "clip.list": {
+            "params": {},
+            "result": {
+                "clips": [
+                    {
+                        "clipId": "twitch-1000001-9042",
+                        "title": "He opens the wrong door",
+                        "streamer": "streamer-a",
+                        "durationSec": 42.4,
+                        "stage": "new",
+                        "ready": true,
+                        "step": null,
+                        "atSec": 9021,
+                        "recordingId": "twitch-1000001",
+                        "origin": "viewers",
+                        "decidedBy": null,
+                        "why": [
+                            {
+                                "signal": "viewers-clipped",
+                                "reason": "viewers",
+                                "score": 0.8,
+                                "weight": 19,
+                                "count": 24,
+                                "fromSec": 9023,
+                                "toSec": 9053,
+                                "say": "24 viewers made a clip of it, seen 466 times"
+                            },
+                            {
+                                "signal": "laugh",
+                                "reason": "laugh",
+                                "score": 0.7,
+                                "weight": 6,
+                                "count": null,
+                                "fromSec": 9040,
+                                "toSec": 9043,
+                                "say": "He laughs for 3 s"
+                            }
+                        ],
+                        "main": "viewers",
+                        "warnings": [
+                            {
+                                "kind": "music-warning",
+                                "short": "8 s of music",
+                                "say": "Music plays for 8 of 42 s (4 to 12 s). A known song can get the post muted or blocked."
+                            }
+                        ],
+                        "gone": null,
+                        "poster": "/invented/clips/twitch-1000001-9042/previews/whole.jpg",
+                        "preview": "/invented/clips/twitch-1000001-9042/previews/whole.mp4",
+                        "sound": [
+                            0.3,
+                            0.36,
+                            0.42,
+                            0.47,
+                            0.51,
+                            0.54,
+                            0.55,
+                            0.55,
+                            0.53,
+                            0.49,
+                            0.45,
+                            0.4,
+                            0.34,
+                            0.27,
+                            0.21,
+                            0.16,
+                            0.11,
+                            0.08,
+                            0.06,
+                            0.05,
+                            0.06,
+                            0.09,
+                            0.12,
+                            0.17,
+                            0.23,
+                            0.29,
+                            0.35,
+                            0.41,
+                            0.46,
+                            0.91,
+                            0.93,
+                            0.95,
+                            0.95,
+                            0.93,
+                            0.5,
+                            0.46,
+                            0.4,
+                            0.34,
+                            0.28,
+                            0.22,
+                            0.16,
+                            0.12,
+                            0.08,
+                            0.06,
+                            0.05,
+                            0.06,
+                            0.08,
+                            0.12
+                        ],
+                        "cover": {
+                            "person": "/invented/clips/twitch-1000001-9042/cover.png",
+                            "head": {
+                                "x": 0.31,
+                                "y": 0.08,
+                                "width": 0.38
+                            },
+                            "quality": 0.86,
+                            "movie": "/invented/clips/twitch-1000001-9042/cover.mov",
+                            "game": "/invented/clips/twitch-1000001-9042/cover-game.jpg",
+                            "gameMovie": null,
+                            "poster": false
+                        },
+                        "createdAt": "2026-01-02T03:35:00.000Z",
+                        "marks": [
+                            {
+                                "reason": "laugh",
+                                "fromSec": 19,
+                                "toSec": 22,
+                                "say": "He laughs, 0:19 to 0:22"
+                            },
+                            {
+                                "reason": "shout",
+                                "fromSec": 28,
+                                "toSec": 29.5,
+                                "say": "He shouts, 0:28 to 0:29"
+                            }
+                        ],
+                        "emote": {
+                            "name": "KEKW",
+                            "picture": null,
+                            "count": 67
+                        }
+                    },
+                    {
+                        "clipId": "twitch-1000001-3300",
+                        "title": "The chat laughs at the hat",
+                        "streamer": "streamer-a",
+                        "durationSec": 31,
+                        "stage": "new",
+                        "ready": true,
+                        "step": null,
+                        "atSec": 3281,
+                        "recordingId": "twitch-1000001",
+                        "origin": "app",
+                        "decidedBy": null,
+                        "why": [
+                            {
+                                "signal": "chat-spike",
+                                "reason": "chat",
+                                "score": 0.9,
+                                "weight": 12,
+                                "count": 67,
+                                "fromSec": 3290,
+                                "toSec": 3312,
+                                "say": "67 people laughed in chat, against 4 usually"
+                            }
+                        ],
+                        "main": "chat",
+                        "warnings": [],
+                        "gone": null,
+                        "poster": "/invented/clips/twitch-1000001-9042/previews/whole.jpg",
+                        "preview": "/invented/clips/twitch-1000001-9042/previews/whole.mp4",
+                        "sound": [
+                            0.3,
+                            0.36,
+                            0.42,
+                            0.47,
+                            0.51,
+                            0.54,
+                            0.55,
+                            0.55,
+                            0.53,
+                            0.49,
+                            0.45,
+                            0.4,
+                            0.34,
+                            0.27,
+                            0.21,
+                            0.16,
+                            0.11,
+                            0.08,
+                            0.06,
+                            0.05,
+                            0.06,
+                            0.09,
+                            0.12,
+                            0.17,
+                            0.23,
+                            0.29,
+                            0.35,
+                            0.41,
+                            0.46,
+                            0.91,
+                            0.93,
+                            0.95,
+                            0.95,
+                            0.93,
+                            0.5,
+                            0.46,
+                            0.4,
+                            0.34,
+                            0.28,
+                            0.22,
+                            0.16,
+                            0.12,
+                            0.08,
+                            0.06,
+                            0.05,
+                            0.06,
+                            0.08,
+                            0.12
+                        ],
+                        "cover": {
+                            "person": "/invented/clips/twitch-1000001-3300/cover.png",
+                            "head": {
+                                "x": 0.31,
+                                "y": 0.08,
+                                "width": 0.38
+                            },
+                            "quality": 0.41,
+                            "movie": null,
+                            "game": "/invented/clips/twitch-1000001-9042/cover-game.jpg",
+                            "gameMovie": null,
+                            "poster": true
+                        },
+                        "createdAt": "2026-01-02T03:35:00.000Z"
+                    },
+                    {
+                        "clipId": "twitch-1000001-14400",
+                        "title": "A long night",
+                        "streamer": "streamer-a",
+                        "durationSec": 38,
+                        "stage": "new",
+                        "ready": false,
+                        "step": "It waits for the preview",
+                        "atSec": 14380,
+                        "recordingId": "twitch-1000001",
+                        "origin": "app",
+                        "decidedBy": null,
+                        "why": [
+                            {
+                                "signal": "shout",
+                                "reason": "shout",
+                                "score": 0.8,
+                                "weight": 7,
+                                "count": null,
+                                "fromSec": 14400,
+                                "toSec": 14404,
+                                "say": "He shouts for 4 s"
+                            }
+                        ],
+                        "main": "shout",
+                        "warnings": [],
+                        "gone": null,
+                        "poster": null,
+                        "preview": null,
+                        "sound": null,
+                        "cover": null,
+                        "createdAt": "2026-01-02T03:35:00.000Z"
+                    },
+                    {
+                        "clipId": "streamer-a-out-1",
+                        "title": "The door that was a wall",
+                        "streamer": "streamer-a",
+                        "durationSec": 42.4,
+                        "stage": "out",
+                        "ready": true,
+                        "step": null,
+                        "atSec": 9021,
+                        "recordingId": "twitch-1000001",
+                        "origin": "viewers",
+                        "decidedBy": "you",
+                        "why": [
+                            {
+                                "signal": "viewers-clipped",
+                                "reason": "viewers",
+                                "score": 0.8,
+                                "weight": 19,
+                                "count": 24,
+                                "fromSec": 9023,
+                                "toSec": 9053,
+                                "say": "24 viewers made a clip of it, seen 466 times"
+                            },
+                            {
+                                "signal": "laugh",
+                                "reason": "laugh",
+                                "score": 0.7,
+                                "weight": 6,
+                                "count": null,
+                                "fromSec": 9040,
+                                "toSec": 9043,
+                                "say": "He laughs for 3 s"
+                            }
+                        ],
+                        "main": "viewers",
+                        "warnings": [
+                            {
+                                "kind": "holes",
+                                "short": "8.2 s are missing",
+                                "say": "This file has 4 holes, 8.2 s are missing. Load it again."
+                            }
+                        ],
+                        "lost": {
+                            "say": "This file has 4 holes, 8.2 s are missing. Load it again.",
+                            "what": "This file has 4 holes, 8.2 s are missing.",
+                            "holes": 4,
+                            "missingSec": 8.2,
+                            "atSec": 3.22,
+                            "canLoad": true,
+                            "whyNot": null
+                        },
+                        "gone": null,
+                        "poster": "/invented/clips/twitch-1000001-9042/previews/whole.jpg",
+                        "preview": "/invented/clips/twitch-1000001-9042/previews/whole.mp4",
+                        "sound": [
+                            0.3,
+                            0.36,
+                            0.42,
+                            0.47,
+                            0.51,
+                            0.54,
+                            0.55,
+                            0.55,
+                            0.53,
+                            0.49,
+                            0.45,
+                            0.4,
+                            0.34,
+                            0.27,
+                            0.21,
+                            0.16,
+                            0.11,
+                            0.08,
+                            0.06,
+                            0.05,
+                            0.06,
+                            0.09,
+                            0.12,
+                            0.17,
+                            0.23,
+                            0.29,
+                            0.35,
+                            0.41,
+                            0.46,
+                            0.91,
+                            0.93,
+                            0.95,
+                            0.95,
+                            0.93,
+                            0.5,
+                            0.46,
+                            0.4,
+                            0.34,
+                            0.28,
+                            0.22,
+                            0.16,
+                            0.12,
+                            0.08,
+                            0.06,
+                            0.05,
+                            0.06,
+                            0.08,
+                            0.12
+                        ],
+                        "cover": {
+                            "person": "/invented/clips/twitch-1000001-9042/cover.png",
+                            "head": {
+                                "x": 0.31,
+                                "y": 0.08,
+                                "width": 0.38
+                            },
+                            "quality": 0.86,
+                            "movie": "/invented/clips/twitch-1000001-9042/cover.mov",
+                            "game": "/invented/clips/twitch-1000001-9042/cover-game.jpg",
+                            "gameMovie": null,
+                            "poster": false
+                        },
+                        "createdAt": "2026-01-01T03:35:00.000Z",
+                        "out": [
+                            {
+                                "platform": "tiktok",
+                                "views": 18400,
+                                "url": "https://www.tiktok.com/@mixed.one/video/1"
+                            },
+                            {
+                                "platform": "youtube",
+                                "views": null,
+                                "url": null
+                            }
+                        ]
+                    },
+                    {
+                        "clipId": "streamer-b-old",
+                        "title": "Its movie was deleted",
+                        "streamer": "streamer-b",
+                        "durationSec": 42.4,
+                        "stage": "kept",
+                        "ready": false,
+                        "step": null,
+                        "atSec": null,
+                        "recordingId": null,
+                        "origin": "person",
+                        "decidedBy": "claude",
+                        "why": [],
+                        "main": null,
+                        "warnings": [],
+                        "gone": "The movie of this clip was moved or deleted.",
+                        "poster": null,
+                        "preview": null,
+                        "sound": null,
+                        "cover": null,
+                        "createdAt": "2026-01-02T03:35:00.000Z",
+                        "missing": {
+                            "state": "movie-gone",
+                            "path": "/invented/clips/streamer-b-old/movie.mp4",
+                            "canLoad": false,
+                            "whyNot": "It came from a file on this Mac, so no site has it."
+                        }
+                    }
+                ],
+                "unreadable": [
+                    {
+                        "path": "/invented/clips/broken/clip.json",
+                        "why": "made by a newer version"
+                    }
+                ]
+            }
+        },
+        "clip.decide": {
+            "params": {
+                "clipId": "twitch-1000001-9042",
+                "is": "kept"
+            },
+            "result": {
+                "clip": {
+                    "clipId": "twitch-1000001-9042",
+                    "title": "He opens the wrong door",
+                    "streamer": "streamer-a",
+                    "durationSec": 42.4,
+                    "stage": "kept",
+                    "ready": true,
+                    "step": null,
+                    "atSec": 9021,
+                    "recordingId": "twitch-1000001",
+                    "origin": "viewers",
+                    "decidedBy": "you",
+                    "why": [
+                        {
+                            "signal": "viewers-clipped",
+                            "reason": "viewers",
+                            "score": 0.8,
+                            "weight": 19,
+                            "count": 24,
+                            "fromSec": 9023,
+                            "toSec": 9053,
+                            "say": "24 viewers made a clip of it, seen 466 times"
+                        },
+                        {
+                            "signal": "laugh",
+                            "reason": "laugh",
+                            "score": 0.7,
+                            "weight": 6,
+                            "count": null,
+                            "fromSec": 9040,
+                            "toSec": 9043,
+                            "say": "He laughs for 3 s"
+                        }
+                    ],
+                    "main": "viewers",
+                    "warnings": [
+                        {
+                            "kind": "music-warning",
+                            "short": "8 s of music",
+                            "say": "Music plays for 8 of 42 s (4 to 12 s). A known song can get the post muted or blocked."
+                        }
+                    ],
+                    "gone": null,
+                    "poster": "/invented/clips/twitch-1000001-9042/previews/whole.jpg",
+                    "preview": "/invented/clips/twitch-1000001-9042/previews/whole.mp4",
+                    "sound": [
+                        0.3,
+                        0.36,
+                        0.42,
+                        0.47,
+                        0.51,
+                        0.54,
+                        0.55,
+                        0.55,
+                        0.53,
+                        0.49,
+                        0.45,
+                        0.4,
+                        0.34,
+                        0.27,
+                        0.21,
+                        0.16,
+                        0.11,
+                        0.08,
+                        0.06,
+                        0.05,
+                        0.06,
+                        0.09,
+                        0.12,
+                        0.17,
+                        0.23,
+                        0.29,
+                        0.35,
+                        0.41,
+                        0.46,
+                        0.91,
+                        0.93,
+                        0.95,
+                        0.95,
+                        0.93,
+                        0.5,
+                        0.46,
+                        0.4,
+                        0.34,
+                        0.28,
+                        0.22,
+                        0.16,
+                        0.12,
+                        0.08,
+                        0.06,
+                        0.05,
+                        0.06,
+                        0.08,
+                        0.12
+                    ],
+                    "cover": {
+                        "person": "/invented/clips/twitch-1000001-9042/cover.png",
+                        "head": {
+                            "x": 0.31,
+                            "y": 0.08,
+                            "width": 0.38
+                        },
+                        "quality": 0.86,
+                        "movie": "/invented/clips/twitch-1000001-9042/cover.mov",
+                        "game": "/invented/clips/twitch-1000001-9042/cover-game.jpg",
+                        "gameMovie": null,
+                        "poster": false
+                    },
+                    "createdAt": "2026-01-02T03:35:00.000Z",
+                    "marks": [
+                        {
+                            "reason": "laugh",
+                            "fromSec": 19,
+                            "toSec": 22,
+                            "say": "He laughs, 0:19 to 0:22"
+                        },
+                        {
+                            "reason": "shout",
+                            "fromSec": 28,
+                            "toSec": 29.5,
+                            "say": "He shouts, 0:28 to 0:29"
+                        }
+                    ],
+                    "emote": {
+                        "name": "KEKW",
+                        "picture": null,
+                        "count": 67
+                    }
+                }
+            }
+        },
+        "clip.cover": {
+            "params": {
+                "clipId": "twitch-1000001-3300",
+                "poster": false
+            },
+            "result": {
+                "clip": {
+                    "clipId": "twitch-1000001-3300",
+                    "title": "The chat laughs at the hat",
+                    "streamer": "streamer-a",
+                    "durationSec": 31,
+                    "stage": "new",
+                    "ready": true,
+                    "step": null,
+                    "atSec": 3281,
+                    "recordingId": "twitch-1000001",
+                    "origin": "app",
+                    "decidedBy": null,
+                    "why": [
+                        {
+                            "signal": "chat-spike",
+                            "reason": "chat",
+                            "score": 0.9,
+                            "weight": 12,
+                            "count": 67,
+                            "fromSec": 3290,
+                            "toSec": 3312,
+                            "say": "67 people laughed in chat, against 4 usually"
+                        }
+                    ],
+                    "main": "chat",
+                    "warnings": [],
+                    "gone": null,
+                    "poster": "/invented/clips/twitch-1000001-9042/previews/whole.jpg",
+                    "preview": "/invented/clips/twitch-1000001-9042/previews/whole.mp4",
+                    "sound": [
+                        0.3,
+                        0.36,
+                        0.42,
+                        0.47,
+                        0.51,
+                        0.54,
+                        0.55,
+                        0.55,
+                        0.53,
+                        0.49,
+                        0.45,
+                        0.4,
+                        0.34,
+                        0.27,
+                        0.21,
+                        0.16,
+                        0.11,
+                        0.08,
+                        0.06,
+                        0.05,
+                        0.06,
+                        0.09,
+                        0.12,
+                        0.17,
+                        0.23,
+                        0.29,
+                        0.35,
+                        0.41,
+                        0.46,
+                        0.91,
+                        0.93,
+                        0.95,
+                        0.95,
+                        0.93,
+                        0.5,
+                        0.46,
+                        0.4,
+                        0.34,
+                        0.28,
+                        0.22,
+                        0.16,
+                        0.12,
+                        0.08,
+                        0.06,
+                        0.05,
+                        0.06,
+                        0.08,
+                        0.12
+                    ],
+                    "cover": {
+                        "person": "/invented/clips/twitch-1000001-3300/cover.png",
+                        "head": {
+                            "x": 0.31,
+                            "y": 0.08,
+                            "width": 0.38
+                        },
+                        "quality": 0.41,
+                        "movie": null,
+                        "game": "/invented/clips/twitch-1000001-9042/cover-game.jpg",
+                        "gameMovie": null,
+                        "poster": false
+                    },
+                    "createdAt": "2026-01-02T03:35:00.000Z"
+                }
+            }
+        },
+        "clip.movie.find": {
+            "params": {
+                "clipId": "twitch-1000001-9042",
+                "path": "/invented/Movies/movie.mp4"
+            },
+            "result": {
+                "clip": {
+                    "clipId": "twitch-1000001-9042",
+                    "title": "He opens the wrong door",
+                    "streamer": "streamer-a",
+                    "durationSec": 42.4,
+                    "stage": "kept",
+                    "ready": true,
+                    "step": null,
+                    "atSec": 9021,
+                    "recordingId": "twitch-1000001",
+                    "origin": "viewers",
+                    "decidedBy": "you",
+                    "why": [
+                        {
+                            "signal": "viewers-clipped",
+                            "reason": "viewers",
+                            "score": 0.8,
+                            "weight": 19,
+                            "count": 24,
+                            "fromSec": 9023,
+                            "toSec": 9053,
+                            "say": "24 viewers made a clip of it, seen 466 times"
+                        },
+                        {
+                            "signal": "laugh",
+                            "reason": "laugh",
+                            "score": 0.7,
+                            "weight": 6,
+                            "count": null,
+                            "fromSec": 9040,
+                            "toSec": 9043,
+                            "say": "He laughs for 3 s"
+                        }
+                    ],
+                    "main": "viewers",
+                    "warnings": [
+                        {
+                            "kind": "music-warning",
+                            "short": "8 s of music",
+                            "say": "Music plays for 8 of 42 s (4 to 12 s). A known song can get the post muted or blocked."
+                        }
+                    ],
+                    "gone": null,
+                    "poster": "/invented/clips/twitch-1000001-9042/previews/whole.jpg",
+                    "preview": "/invented/clips/twitch-1000001-9042/previews/whole.mp4",
+                    "sound": [
+                        0.3,
+                        0.36,
+                        0.42,
+                        0.47,
+                        0.51,
+                        0.54,
+                        0.55,
+                        0.55,
+                        0.53,
+                        0.49,
+                        0.45,
+                        0.4,
+                        0.34,
+                        0.27,
+                        0.21,
+                        0.16,
+                        0.11,
+                        0.08,
+                        0.06,
+                        0.05,
+                        0.06,
+                        0.09,
+                        0.12,
+                        0.17,
+                        0.23,
+                        0.29,
+                        0.35,
+                        0.41,
+                        0.46,
+                        0.91,
+                        0.93,
+                        0.95,
+                        0.95,
+                        0.93,
+                        0.5,
+                        0.46,
+                        0.4,
+                        0.34,
+                        0.28,
+                        0.22,
+                        0.16,
+                        0.12,
+                        0.08,
+                        0.06,
+                        0.05,
+                        0.06,
+                        0.08,
+                        0.12
+                    ],
+                    "cover": {
+                        "person": "/invented/clips/twitch-1000001-9042/cover.png",
+                        "head": {
+                            "x": 0.31,
+                            "y": 0.08,
+                            "width": 0.38
+                        },
+                        "quality": 0.86,
+                        "movie": "/invented/clips/twitch-1000001-9042/cover.mov",
+                        "game": "/invented/clips/twitch-1000001-9042/cover-game.jpg",
+                        "gameMovie": null,
+                        "poster": false
+                    },
+                    "createdAt": "2026-01-02T03:35:00.000Z",
+                    "marks": [
+                        {
+                            "reason": "laugh",
+                            "fromSec": 19,
+                            "toSec": 22,
+                            "say": "He laughs, 0:19 to 0:22"
+                        },
+                        {
+                            "reason": "shout",
+                            "fromSec": 28,
+                            "toSec": 29.5,
+                            "say": "He shouts, 0:28 to 0:29"
+                        }
+                    ],
+                    "emote": {
+                        "name": "KEKW",
+                        "picture": null,
+                        "count": 67
+                    },
+                    "missing": null
+                }
+            }
+        },
+        "clip.movie.load": {
+            "params": {
+                "clipId": "twitch-1000001-9042"
+            },
+            "result": {
+                "job": {
+                    "id": "job-9a9a9a9a",
+                    "kind": "clip.movie",
+                    "label": "Loading the movie of He opens the wrong door again",
+                    "progress": null,
+                    "state": "queued",
+                    "message": null,
+                    "target": {
+                        "clipId": "twitch-1000001-9042"
+                    },
+                    "result": null,
+                    "createdAt": "2026-01-02T03:00:00.000Z",
+                    "finishedAt": null
+                }
+            }
+        },
+        "clip.add": {
+            "params": {
+                "path": "/invented/Movies/holiday.mp4",
+                "streamer": "streamer-a"
+            },
+            "result": {
+                "job": {
+                    "id": "job-1a1a1a1a",
+                    "kind": "clip.add",
+                    "label": "Adding holiday.mp4",
+                    "progress": null,
+                    "state": "queued",
+                    "message": null,
+                    "target": {
+                        "url": "/invented/Movies/holiday.mp4"
+                    },
+                    "result": null,
+                    "createdAt": "2026-01-02T03:00:00.000Z",
+                    "finishedAt": null
+                }
+            }
+        }
+    }
+}
+
