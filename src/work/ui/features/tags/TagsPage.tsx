@@ -249,7 +249,7 @@ export function TagsPage() {
                     </Button>
                 </form>
             </div>
-            <div className="work-scroll px-[var(--work-pad-x)] py-3">
+            <div className="work-scroll w-full px-[var(--work-pad-x)] py-3">
                 <p className="mb-3 max-w-3xl text-xs text-muted-foreground">
                     A saved tag shows first in every tag field; an ad hoc tag is any other tag an item carries. Tags
                     compare without case, so "Perf" and "perf" are one tag; the other spellings in use show under its
@@ -278,108 +278,112 @@ export function TagsPage() {
                         onNew={() => newTag.current?.focus()}
                     />
                 ) : (
-                    <table className="w-full max-w-5xl border-collapse text-[0.8125rem]" data-e2e="work-tags">
-                        <thead className="text-left text-xs text-muted-foreground">
-                            <tr className="border-b border-[var(--work-hairline)]">
-                                <th className="py-1.5 pr-3 font-normal">Tag</th>
-                                <th className="py-1.5 pr-3 font-normal">Saved</th>
-                                <th className="py-1.5 pr-3 text-right font-normal">Open</th>
-                                <th className="py-1.5 pr-3 text-right font-normal">Items</th>
-                                <th className="py-1.5 pr-3 font-normal">Projects</th>
-                                <th className="py-1.5 font-normal">
-                                    <span className="sr-only">Actions</span>
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {rows.map((row) => (
-                                <tr
-                                    key={`${row.scope}:${row.name}`}
-                                    className="border-b border-[var(--work-hairline)]"
-                                    data-tag={row.name}
-                                >
-                                    <td className="py-1.5 pr-3">
-                                        <div className="flex items-center gap-2">
-                                            <ColorPicker
-                                                row={row}
-                                                onPick={(color) =>
+                    <div className="relative overflow-x-auto">
+                        <table className="w-full max-w-5xl border-collapse text-[0.8125rem]" data-e2e="work-tags">
+                            <thead className="text-left text-xs text-muted-foreground">
+                                <tr className="border-b border-[var(--work-hairline)]">
+                                    <th className="py-1.5 pr-3 font-normal">Tag</th>
+                                    <th className="py-1.5 pr-3 font-normal">Saved</th>
+                                    <th className="py-1.5 pr-3 text-right font-normal">Open</th>
+                                    <th className="py-1.5 pr-3 text-right font-normal">Items</th>
+                                    <th className="py-1.5 pr-3 font-normal">Projects</th>
+                                    <th className="py-1.5 font-normal">
+                                        <span className="sr-only">Actions</span>
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {rows.map((row) => (
+                                    <tr
+                                        key={`${row.scope}:${row.name}`}
+                                        className="border-b border-[var(--work-hairline)]"
+                                        data-tag={row.name}
+                                    >
+                                        <td className="py-1.5 pr-3">
+                                            <div className="flex items-center gap-2">
+                                                <ColorPicker
+                                                    row={row}
+                                                    onPick={(color) =>
+                                                        void setFact(
+                                                            row,
+                                                            { color },
+                                                            color === null
+                                                                ? `Clear the colour of ${row.name}`
+                                                                : `Colour ${row.name}`
+                                                        )
+                                                    }
+                                                />
+                                                <Link
+                                                    to="/all"
+                                                    search={{ tag: [row.name], view: "list" }}
+                                                    className="work-link font-medium"
+                                                    title={`List the items tagged ${row.name}`}
+                                                >
+                                                    {row.name}
+                                                </Link>
+                                                {row.scope !== EVERY && (
+                                                    <span className="text-xs text-muted-foreground">
+                                                        only {row.scope}
+                                                    </span>
+                                                )}
+                                                {project !== EVERY && row.scope === EVERY && (
+                                                    <button
+                                                        type="button"
+                                                        className="work-link py-0 text-xs"
+                                                        aria-pressed={hiddenHere(row.name)}
+                                                        title={
+                                                            hiddenHere(row.name)
+                                                                ? `The tag pickers of ${project} do not offer ${row.name}. Click to offer it again.`
+                                                                : `Keep ${row.name} out of the tag pickers of ${project}; other projects still offer it.`
+                                                        }
+                                                        data-hide-tag={row.name}
+                                                        onClick={() => toggleHidden(row.name)}
+                                                    >
+                                                        {hiddenHere(row.name)
+                                                            ? `Hidden in ${project}`
+                                                            : `Hide in ${project}`}
+                                                    </button>
+                                                )}
+                                            </div>
+                                            {row.variants.length > 0 && (
+                                                <p className="m-0 text-xs text-muted-foreground">
+                                                    Also spelled {row.variants.join(", ")}
+                                                </p>
+                                            )}
+                                        </td>
+                                        <td className="py-1.5 pr-3">
+                                            <Switch
+                                                aria-label={`${row.name} is saved`}
+                                                checked={row.saved}
+                                                onCheckedChange={(saved) =>
                                                     void setFact(
                                                         row,
-                                                        { color },
-                                                        color === null
-                                                            ? `Clear the colour of ${row.name}`
-                                                            : `Colour ${row.name}`
+                                                        { saved },
+                                                        saved ? `Save ${row.name}` : `Make ${row.name} ad hoc`
                                                     )
                                                 }
                                             />
-                                            <Link
-                                                to="/all"
-                                                search={{ tag: [row.name], view: "list" }}
-                                                className="work-link font-medium"
-                                                title={`List the items tagged ${row.name}`}
-                                            >
-                                                {row.name}
-                                            </Link>
-                                            {row.scope !== EVERY && (
-                                                <span className="text-xs text-muted-foreground">only {row.scope}</span>
-                                            )}
-                                            {project !== EVERY && row.scope === EVERY && (
-                                                <button
-                                                    type="button"
-                                                    className="work-link py-0 text-xs"
-                                                    aria-pressed={hiddenHere(row.name)}
-                                                    title={
-                                                        hiddenHere(row.name)
-                                                            ? `The tag pickers of ${project} do not offer ${row.name}. Click to offer it again.`
-                                                            : `Keep ${row.name} out of the tag pickers of ${project}; other projects still offer it.`
-                                                    }
-                                                    data-hide-tag={row.name}
-                                                    onClick={() => toggleHidden(row.name)}
-                                                >
-                                                    {hiddenHere(row.name)
-                                                        ? `Hidden in ${project}`
-                                                        : `Hide in ${project}`}
-                                                </button>
-                                            )}
-                                        </div>
-                                        {row.variants.length > 0 && (
-                                            <p className="m-0 text-xs text-muted-foreground">
-                                                Also spelled {row.variants.join(", ")}
-                                            </p>
-                                        )}
-                                    </td>
-                                    <td className="py-1.5 pr-3">
-                                        <Switch
-                                            aria-label={`${row.name} is saved`}
-                                            checked={row.saved}
-                                            onCheckedChange={(saved) =>
-                                                void setFact(
-                                                    row,
-                                                    { saved },
-                                                    saved ? `Save ${row.name}` : `Make ${row.name} ad hoc`
-                                                )
-                                            }
-                                        />
-                                    </td>
-                                    <td className="py-1.5 pr-3 text-right tabular-nums">{row.open}</td>
-                                    <td className="py-1.5 pr-3 text-right tabular-nums">{row.usages}</td>
-                                    <td className="py-1.5 pr-3 text-xs text-muted-foreground">
-                                        {row.projects.length === 0 ? "None" : row.projects.join(", ")}
-                                    </td>
-                                    <td className="py-1.5">
-                                        <div className="flex justify-end gap-1">
-                                            <Button size="sm" variant="ghost" onClick={() => setRenaming(row)}>
-                                                {row.variants.length > 0 ? "Rename or merge" : "Rename"}
-                                            </Button>
-                                            <Button size="sm" variant="ghost" onClick={() => setDeleting(row)}>
-                                                Delete
-                                            </Button>
-                                        </div>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
+                                        </td>
+                                        <td className="py-1.5 pr-3 text-right tabular-nums">{row.open}</td>
+                                        <td className="py-1.5 pr-3 text-right tabular-nums">{row.usages}</td>
+                                        <td className="py-1.5 pr-3 text-xs text-muted-foreground">
+                                            {row.projects.length === 0 ? "None" : row.projects.join(", ")}
+                                        </td>
+                                        <td className="py-1.5">
+                                            <div className="flex justify-end gap-1">
+                                                <Button size="sm" variant="ghost" onClick={() => setRenaming(row)}>
+                                                    {row.variants.length > 0 ? "Rename or merge" : "Rename"}
+                                                </Button>
+                                                <Button size="sm" variant="ghost" onClick={() => setDeleting(row)}>
+                                                    Delete
+                                                </Button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
                 )}
             </div>
             {renaming !== null && (

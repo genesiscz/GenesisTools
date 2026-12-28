@@ -595,7 +595,7 @@ function TriageCounts({ project, counts }: { project: string; counts: Record<Tri
         <Link
             to="/p/$project/triage"
             params={{ project }}
-            className="work-link flex min-w-0 items-center gap-2 py-0.5"
+            className="work-link flex min-w-0 flex-wrap items-center gap-x-2 py-0.5"
             aria-label={`Triage of ${project}`}
         >
             {groups.map((group) => (

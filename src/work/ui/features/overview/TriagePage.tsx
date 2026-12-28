@@ -735,7 +735,7 @@ function TriageGroupBlock({ section, count: shown, children }: TriageGroupBlockP
     return (
         <section className="pt-3" data-group={section.group} aria-label={face.label}>
             <div className="flex h-7 items-center gap-2 px-[var(--work-pad-x)]">
-                <h2 className="text-[0.8125rem] font-medium">{face.label}</h2>
+                <h2 className="flex-none text-[0.8125rem] font-medium">{face.label}</h2>
                 <span className={cn("work-count", toneClass(face.tone))} data-group-count={section.group}>
                     {shown}
                 </span>
@@ -744,7 +744,7 @@ function TriageGroupBlock({ section, count: shown, children }: TriageGroupBlockP
                 </span>
                 <button
                     type="button"
-                    className="work-link ml-auto py-0.5"
+                    className="work-link ml-auto flex-none py-0.5"
                     onClick={() => {
                         const refs = section.rows.map((row) => row.ref);
                         selection.replace(
@@ -831,7 +831,8 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
     return (
         <div
             className={cn(
-                "work-row",
+                // On a phone the title takes a line of its own, over the ref, the time and the actions.
+                "work-row max-sm:h-auto max-sm:flex-wrap max-sm:py-2",
                 // A row with facts grows to hold them under its title (X-14).
                 facts && "h-auto min-h-[var(--work-row-h)] py-1",
                 pending && "opacity-50",
@@ -858,7 +859,7 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                 <LabelIcon kind="type" value={row.type} />
             </span>
             <span className="work-ref">{row.ref}</span>
-            <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 flex-1 flex-col max-sm:order-first max-sm:basis-full">
                 <span className="flex min-w-0 items-center gap-2">
                     <ItemLink
                         itemRef={row.ref}

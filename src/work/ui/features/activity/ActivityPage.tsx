@@ -339,7 +339,7 @@ function ActivityLine({ change, onActor }: { change: ChangeRow; onActor: (actor:
                 to="/p/$project"
                 params={{ project: change.project }}
                 search={{ item: change.item }}
-                className="flex min-w-0 max-w-[45%] shrink items-baseline gap-2 hover:underline"
+                className="flex min-w-0 max-w-[45%] shrink items-baseline gap-2 overflow-hidden hover:underline"
                 title={change.title ?? change.item}
             >
                 <span className="min-w-0 truncate">{change.title ?? change.item}</span>
