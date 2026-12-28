@@ -3,17 +3,16 @@ import { failureWords, InlineError, retryOf } from "@app/work/ui/components/Fail
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { VerbDialog } from "@app/work/ui/features/board/VerbDialog";
-import { type StateVerb, useStateVerb, workKeys, workQuery } from "@app/work/ui/lib/hooks";
+import { type StateVerb, useStateVerb, workQuery } from "@app/work/ui/lib/hooks";
 import { blockedSentence } from "@app/work/ui/lib/outline";
 import { verbLabel } from "@app/work/ui/lib/verbs";
 import { stateFace } from "@app/work/ui/lib/vocab";
-import type { OutlineResult } from "@genesiscz/utils/work/tree";
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Ban } from "lucide-react";
 import { type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { allowedVerbs, newestBlockedBy } from "./model";
+import { allowedVerbs, loadedBlockedBy } from "./model";
 
 /**
  * The verbs that ask the person for words: the proof of a finish, the reason of a drop or a reopen, and the optional
@@ -43,27 +42,13 @@ function verbParams(verb: StateVerb, ref: string, said: string, commits: string[
     }
 }
 
-/** The open blockers of the item as an outline this tab already holds says them (the grid's, the board's, the timeline's). */
-function loadedBlockedBy(client: QueryClient, ref: string): number | undefined {
-    // Only an outline a view shows now: one that nothing watches is not read again and can be long out of date.
-    const shown = client.getQueryCache().findAll({ queryKey: workKeys.of("outline"), type: "active" });
-    return newestBlockedBy(
-        shown.map((query) => ({
-            data: client.getQueryData<OutlineResult>(query.queryKey),
-            updatedAt: query.state.dataUpdatedAt,
-            stale: query.state.isInvalidated,
-        })),
-        ref
-    );
-}
-
 /**
  * The count from a loaded outline, kept current as that outline refreshes. An item opened from a list then needs no read
  * of its own for it, so the open is one read (show) and one draw instead of a second read and its draws (w_jx04jrby).
  */
-function useLoadedBlockedBy(ref: string): number | undefined {
+function useLoadedBlockedBy(ref: string, own: QueryKey): number | undefined {
     const client = useQueryClient();
-    const read = () => loadedBlockedBy(client, ref);
+    const read = () => loadedBlockedBy(client, ref, own);
     // One subscription for the life of the control: a new function per render made React subscribe again each time.
     const subscribe = useCallback((listener: () => void) => client.getQueryCache().subscribe(listener), [client]);
     return useSyncExternalStore(subscribe, read, read);
@@ -86,9 +71,10 @@ export function StateControl({
     const verbs = allowedVerbs(state);
     // The open blockers come from the item's own outline node, so the count is the one the grid and the board show.
     // An outline on screen already holds that node; only an item opened on its own (its page, a link) reads its own.
-    const loaded = useLoadedBlockedBy(itemRef);
+    const ownRead = workQuery("outline", { project, root: itemRef, depth: 1, closed: true }, { project });
+    const loaded = useLoadedBlockedBy(itemRef, ownRead.queryKey);
     const own = useQuery({
-        ...workQuery("outline", { project, root: itemRef, depth: 1, closed: true }, { project }),
+        ...ownRead,
         select: (data) => data.nodes.find((node) => node.ref === itemRef)?.blockedBy ?? 0,
         enabled: loaded === undefined,
     });

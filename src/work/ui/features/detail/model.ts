@@ -4,6 +4,7 @@
  */
 import { type ChangeRow, moveWords } from "@app/work/ui/features/activity/activity-model";
 import { formatDate } from "@app/work/ui/lib/dates";
+import { workKeys } from "@app/work/ui/lib/hooks";
 import { PAIRED_WORDS, type PairingFace } from "@app/work/ui/lib/pairing";
 import { typedTags } from "@app/work/ui/lib/tags";
 import { MENTION_KEY_PREFIX } from "@genesiscz/utils/work/mentions";
@@ -18,7 +19,8 @@ import {
     REF_KINDS,
     type RefKind,
 } from "@genesiscz/utils/work/model/vocab";
-import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
+import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
 export { allowedVerbs, VERB_ORDER } from "@app/work/ui/lib/verbs";
 
@@ -1132,6 +1134,29 @@ export function newestBlockedBy(
     }
 
     return best?.count;
+}
+
+/**
+ * The open blockers of the item as an outline a view shows now says them (the grid's, the board's, the timeline's). One
+ * that nothing watches is not read again and can be long out of date. The control's own read never counts: it runs only
+ * while no other outline answers, so its answer would turn it off, take the count away and turn it on again, without end.
+ */
+export function loadedBlockedBy(client: QueryClient, ref: string, own: QueryKey): number | undefined {
+    const ownHash = hashKey(own);
+    const shown = client.getQueryCache().findAll({
+        queryKey: workKeys.of("outline"),
+        type: "active",
+        predicate: (query) => query.queryHash !== ownHash,
+    });
+
+    return newestBlockedBy(
+        shown.map((query) => ({
+            data: client.getQueryData<OutlineResult>(query.queryKey),
+            updatedAt: query.state.dataUpdatedAt,
+            stale: query.state.isInvalidated,
+        })),
+        ref
+    );
 }
 
 /**
