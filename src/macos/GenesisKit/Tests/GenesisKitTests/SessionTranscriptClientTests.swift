@@ -72,6 +72,22 @@ final class SessionTranscriptClientTests: XCTestCase {
         XCTAssertEqual(envelope.turnCount, 420)
         XCTAssertEqual(envelope.nextOffset, 150)
     }
+
+    func testAFailedReadNamesTheErrorAndNotTheTimingsBeforeIt() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tail-fails-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let timings = (0..<12).map { "[profile:ai-transcript] step:\($0) 12.5ms" }.joined(separator: "\n")
+        try "#!/bin/sh\ncat >&2 <<'END'\n\(timings)\nERROR: no transcript for fixture\nEND\nexit 1\n"
+            .write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        do {
+            _ = try await SessionTranscriptClient.fetch(
+                using: ToolsBridge(binaryPath: file.path), sessionId: "fixture")
+            XCTFail("a failed read must throw")
+        } catch let error as ToolsBridgeError {
+            XCTAssertEqual(error, .refused("tools ai sessions tail: ERROR: no transcript for fixture"))
+        }
+    }
 }
 
 private actor TranscriptCacheProbe {

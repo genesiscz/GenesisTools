@@ -67,7 +67,13 @@ import { readAssetManifest } from "../composer/serialize";
 import { ImageLiftBudget, liftCardImages } from "./card-images";
 import { WIDGET_DISCOVERY_REUSE_MS, WIDGET_ROSTER_HOURS, WIDGET_ROSTER_LIMIT } from "./roster-index";
 import { readWidgetState } from "./storage";
-import { parseWidgetSessionKey, shownOutgoing, type WidgetTarget, widgetSessionKey } from "./types";
+import {
+    canonicalWidgetTarget,
+    parseWidgetSessionKey,
+    shownOutgoing,
+    type WidgetTarget,
+    widgetSessionKey,
+} from "./types";
 
 const prof = profiler.scope("widget");
 /** A step of a snapshot shorter than this is not logged: at one snapshot a second they were 40% of the widget's lines. */
@@ -1099,10 +1105,7 @@ export async function widgetSnapshot({
     const addSession = (given: WidgetTarget, title: string, project: string, activityAt: number): WidgetSession => {
         // Every post without a session shares one row, whatever harness or folder it came from: three rows, each named
         // "No session", stood in the session list.
-        const target: WidgetTarget =
-            given.sessionId === EXTERNAL_SESSION_ID
-                ? { ...given, provider: "unknown", sourceHome: "", cwd: "" }
-                : given;
+        const target = canonicalWidgetTarget(given);
         const key = widgetSessionKey(target);
         const existing = sessions.get(key);
         if (existing) {
@@ -1645,7 +1648,7 @@ export async function widgetSnapshot({
         }
 
         const at = timeOf(row.answeredTs ?? row.updatedTs);
-        const session = at >= answeredSince ? findSession(row.sessionId, row.provider) : undefined;
+        const session = at >= answeredSince ? decisionSessions.get(row.id) : undefined;
         if (!session) {
             continue;
         }
@@ -1893,7 +1896,7 @@ export async function widgetSnapshot({
 
         const target = decisionsById.get(row.supersededBy);
         const number = target?.number ?? Number(/^d_(\d+)_/.exec(row.supersededBy)?.[1] ?? 0);
-        const sessionKey = target ? findSession(target.sessionId, target.provider)?.key : undefined;
+        const sessionKey = target ? decisionSessions.get(target.id)?.key : undefined;
         const title = target ? widgetTitle(target.title ?? target.prompt) : undefined;
         return {
             supersededBy: {
@@ -1905,7 +1908,7 @@ export async function widgetSnapshot({
         };
     };
     for (const row of decisions) {
-        const session = findSession(row.sessionId, row.provider);
+        const session = decisionSessions.get(row.id);
         if (!session || (cardKeys && !cardKeys.has(session.key))) {
             continue;
         }

@@ -223,7 +223,7 @@ struct WidgetInboxOverview: View {
                 items: [.init("all", "All"), .init("needs", "Waiting"), .init("unread", "Unread")],
                 selection: Binding(get: { filter }, set: { value in
                     model.holdAgentFit()
-                    model.overviewFilterPick = value
+                    model.pickOverviewFilter(value)
                 }), minSegmentWidth: 54, identifier: "widget.overview.filter", fillsWidth: true)
             Spacer(minLength: 4)
             orderMenu
@@ -251,7 +251,7 @@ struct WidgetInboxOverview: View {
             } else if items.isEmpty {
                 let showAll: (() -> Void)? = !model.inboxOverviewItems.isEmpty && filter != "all" ? {
                     model.holdAgentFit()
-                    model.overviewFilterPick = "all"
+                    model.pickOverviewFilter("all")
                 } : nil
                 if model.inbox.complete {
                     WidgetEmptyState(size: .regular, text: filter == "needs" ? "Nothing waits for your answer."

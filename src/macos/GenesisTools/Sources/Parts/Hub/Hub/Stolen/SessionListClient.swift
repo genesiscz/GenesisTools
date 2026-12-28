@@ -34,7 +34,7 @@ public enum SessionListClient {
         )
         if result.exitCode != 0 {
             throw ToolsBridgeError.refused(
-                "usage sessions failed (exit \(result.exitCode)): \(MonitorJSON.preview(result.stderr))"
+                "usage sessions failed (exit \(result.exitCode)): \(MonitorJSON.failureReason(result.stderr))"
             )
         }
         do {

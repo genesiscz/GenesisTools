@@ -14,7 +14,7 @@ enum WidgetInboxRender {
     }
 
     static func model(sessions: [WidgetSession], items: [WidgetInboxItem], read: [WidgetInboxItem] = [],
-                      preferences: WidgetPreferences = .hubDefaults) throws -> WidgetModel {
+                      preferences: WidgetPreferences = .hubDefaults, selectedKey: String? = nil) throws -> WidgetModel {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "widget.fixture." + UUID().uuidString))
         let model = WidgetModel(binaryPath: "/usr/bin/true", stateRoot: root.path, defaults: defaults,
@@ -24,13 +24,15 @@ enum WidgetInboxRender {
             guard let row = (items + read).first(where: { $0.sourceId == id }) else { throw CocoaError(.fileNoSuchFile) }
             return WidgetEntryBody(body: row.reply?.text ?? row.message?.text ?? "", question: row.reply?.question)
         }
-        try receive(model, sessions: sessions, items: items, read: read, preferences: preferences)
+        try receive(model, sessions: sessions, items: items, read: read, preferences: preferences,
+                    selectedKey: selectedKey)
         return model
     }
 
     /// `read`: the answers and messages already read, sent as the summary's `recentlyRead`.
     static func receive(_ model: WidgetModel, sessions: [WidgetSession], items: [WidgetInboxItem],
-                        read: [WidgetInboxItem] = [], preferences: WidgetPreferences) throws {
+                        read: [WidgetInboxItem] = [], preferences: WidgetPreferences,
+                        selectedKey: String? = nil) throws {
         let groups = sessions.map { session in
             let rows = items.filter { $0.key == session.key }
             return WidgetInboxSession(key: session.key, unread: rows.filter { !$0.needsAnswer }.count,
@@ -43,8 +45,10 @@ enum WidgetInboxRender {
                                          complete: true, truncated: false, sessions: groups)
         summary.recentlyRead = read.isEmpty ? nil : read
         let state = WidgetState(version: 1, revision: 1, preferences: preferences, assets: [:], drafts: [:], outgoing: [])
-        let snapshot = WidgetSnapshot(notifications: summary, version: 1, state: state, sessions: sessions,
+        var snapshot = WidgetSnapshot(notifications: summary, version: 1, state: state, sessions: sessions,
                                       cards: [], manifests: [:], errors: [])
+        // The session the snapshot read in full: without it that session's inbox still loads.
+        snapshot.selectedKey = selectedKey
         let data = try JSONEncoder().encode(snapshot)
         XCTAssertNil(try JSONDecoder().decode(WidgetSnapshot.self, from: data).state.preferencesUnreadable)
         model.receive([try XCTUnwrap(String(bytes: data, encoding: .utf8))])
