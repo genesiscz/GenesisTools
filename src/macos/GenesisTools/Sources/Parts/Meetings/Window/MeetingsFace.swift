@@ -300,11 +300,12 @@ final class MeetingsWindow: NSObject, NSWindowDelegate {
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize { Self.floored(frameSize) }
 
     /// A window that holds one part at its own size, for a snapshot of a popover or a sheet.
-    static func partWindow(_ part: AnyView) -> NSWindow {
-        let hosting = NSHostingView(rootView: part.background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
+    static func partWindow(_ part: AnyView, light: Bool = false) -> NSWindow {
+        let hosting = NSHostingView(rootView: part.background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, light ? .light : .dark))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.borderless],
                               backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
         window.isReleasedWhenClosed = false
         window.contentView = hosting
         return window
@@ -735,7 +736,7 @@ private func runMeetingsSnapshot(_ request: MeetingsRequest, to path: String) ->
                     FileHandle.standardError.write(Data("meetings snapshot: no such part (--card needs a row id of --meeting, --sheet takes history, history:<row id>, voice-tools, word-timings, link-source, seats, people-details, room-devices, voice-library-settings, selection:<from>-<to>, person:<name> or person-voices:<name or email>)\n".utf8))
                     exit(1)
                 }
-                window = MeetingsWindow.partWindow(part)
+                window = MeetingsWindow.partWindow(part, light: request.light)
             } else {
                 window = MeetingsWindow.makeWindow(model: model, size: NSSize(width: request.width, height: request.height), roomDevices: roomDevices)
             }

@@ -172,7 +172,8 @@ struct MeetingsVoiceNaming: Equatable {
         if case .number(let value) = block.at(["maxConfidence"]), (0...1).contains(value) { exclusion.maxConfidence = value }
         // Clamped as a Double first: `Int(_:)` traps on a hand-written 1e300 in the config.
         if case .number(let value) = block.at(["minLines"]), value >= 1, value == value.rounded() {
-            exclusion.minLines = Int(min(Double(Exclusion.maxLines), value))
+            // The config has no upper bound, so a count the field can hold shows as saved; a nonsense one is clamped.
+            exclusion.minLines = value <= Double(Int32.max) ? Int(value) : Exclusion.maxLines
         }
         if case .number(let value) = block.at(["coherence"]), (0...1).contains(value) { exclusion.coherence = value }
     }
@@ -205,7 +206,9 @@ struct MeetingsVoiceNamingCard: View {
             if naming.exclusion.enabled {
                 ForEach(Self.exclusionSliders, id: \.key) { exclusionSlider($0) }
                 NativeSettingsRow("Lines in one stay", detail: "The fewest lines in the same stay before an offer, so one stray sound names nobody.") {
-                    NativeSettingsNumberPicker("Lines in one stay", range: 1..<(MeetingsVoiceNaming.Exclusion.maxLines + 1),
+                    NativeSettingsNumberPicker("Lines in one stay",
+                                               range: MeetingsConfigCatalog.pickerRange(1..<(MeetingsVoiceNaming.Exclusion.maxLines + 1),
+                                                                                        showing: naming.exclusion.minLines),
                                                identifier: "meetings.voice.exclusion.minLines", suffix: .counted("line"),
                                                value: exclusionMinLines)
                 }

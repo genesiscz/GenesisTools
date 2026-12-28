@@ -404,6 +404,9 @@ final class MeetingsWindowModel {
                     }
                     let qualityPath = MeetingsVoiceCompute.libraryPath + ["outlierBelow"]
                     if settingsRaw != nil, settingsRaw?.at(qualityPath) != shown.raw.at(qualityPath) { voiceLibrary.refresh() }
+                    // The apply line decides which questions still wait.
+                    let applyAbove = MeetingsApplyThreshold.segments
+                    if settingsRaw != nil, settingsRaw?.at(applyAbove) != shown.raw.at(applyAbove) { questions.load() }
                     settingsRaw = shown.raw
                 }
                 next = .loaded(shown.value)
@@ -619,6 +622,8 @@ final class MeetingsWindowModel {
                 self.setLive(true)
                 // A run that ended after the first list and before the subscription sent no event to this window.
                 self.jobs.load()
+                // An answer given after the first queue read and before the subscription sent none either.
+                self.questions.load()
             } catch {
                 // No service yet: the kept subscription connects by itself once one runs (`.resumed`).
                 self.setLive(false)

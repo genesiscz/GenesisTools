@@ -134,6 +134,84 @@ final class MeetingsOpenQuestionsTests: XCTestCase {
         XCTAssertEqual(model.detail?.rowTakesKeyboard, true)
     }
 
+    /// A keyboard request waits for the rows of its meeting; anything the reader does meanwhile ends it.
+    func testAPendingKeyboardRequestEndsWhenTheReaderDoesSomethingElse() throws {
+        let model = try window()
+        let question = try XCTUnwrap(try Self.decoded([Self.question("m1", "i7")]).questions.first)
+        _ = NSApplication.shared
+        func ask() throws -> MeetingDetailModel {
+            model.openQuestion(question, in: nil, takesKeyboard: true)
+            let detail = try XCTUnwrap(model.detail)
+            XCTAssertTrue(detail.rowTakesKeyboard)
+            return detail
+        }
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        var detail = try ask()
+        NSApplication.shared.sendEvent(click)
+        XCTAssertFalse(detail.rowTakesKeyboard, "a click moved the reader on")
+
+        detail = try ask()
+        NSApplication.shared.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil, characters: "\t",
+            charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)))
+        XCTAssertFalse(detail.rowTakesKeyboard, "so did Tab")
+
+        detail = try ask()
+        detail.show(.transcript)
+        XCTAssertFalse(detail.rowTakesKeyboard, "and another tab")
+
+        detail = try ask()
+        detail.rows = .failed(.init(sentence: "the rows did not load", detail: ""), previous: nil)
+        XCTAssertFalse(detail.rowTakesKeyboard, "and rows that did not load")
+    }
+
+    /// An answer given between the first queue read and the subscription sends this window no event.
+    func testTheSubscriptionReadsTheQuestionsAgain() async throws {
+        let fake = try service { _ in Self.answer([Self.question("m1")]) }
+        try await fake.withVoiceWindow { model in
+            model.questions.countDelay = .milliseconds(20)
+            model.questions.listDelay = .milliseconds(20)
+            model.go(.questions(nil))
+            let first = await waitUntil(5) { model.questions.count(nil) == 1 }
+            XCTAssertTrue(first)
+            let before = self.asked(fake).count
+            model.startLiveUpdates()
+            let again = await waitUntil(5) { self.asked(fake).count > before }
+            XCTAssertTrue(again, "the list reads once the subscription is on")
+            model.stopLiveUpdates()
+        }
+    }
+
+    /// A changed apply line moves questions in or out of the queue, and the settings edit sends no meeting event.
+    func testAChangedApplyLineReadsTheQuestionsAgain() async throws {
+        let fake = try service { _ in Self.answer([Self.question("m1")]) }
+        try await fake.withVoiceWindow { model in
+            func config(_ line: Double) throws -> ConfigShow {
+                try JSONDecoder().decode(ConfigShow.self, from: Data("""
+                {"path":"/x/config.json","value":{"version":3,"global":{"dictionary":{"entries":[]},"language":"cs",
+                 "capture":{"backend":"native","displays":2,"activeFps":1,"idleFps":0.1,"threshold":0.02,"jpegQuality":0.75,
+                 "resolutionCap":2880,"retentionDays":30,"recorders":{}},"assign":{"ask":true,"lookbackHours":48,"maxProposals":5,
+                 "calendarSlackMin":15},"suggest":{"applyAbove":\(line),"listenBelow":0.6}},
+                 "projects":{},"sources":{},"languages":{}}}
+                """.utf8))
+            }
+            var line = 0.5
+            model.readSettings = { _ in try config(line) }
+            model.questions.countDelay = .milliseconds(20)
+            model.questions.listDelay = .milliseconds(20)
+            model.go(.questions(nil))
+            model.loadSettings(quiet: true)
+            let first = await waitUntil(5) { model.settingsRaw != nil && model.questions.count(nil) == 1 }
+            XCTAssertTrue(first)
+            let before = self.asked(fake).count
+            line = 0.8
+            model.loadSettings(quiet: true)
+            let again = await waitUntil(5) { self.asked(fake).count > before }
+            XCTAssertTrue(again, "the queue reads again at the new line")
+        }
+    }
+
     func testTheKeyThatOpensTheListGivesItTheArrows() throws {
         let model = try window()
         model.questions.show(.loaded(try Self.decoded([Self.question("m1"), Self.question("m2")])), in: nil)

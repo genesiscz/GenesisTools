@@ -40,6 +40,10 @@ struct MeetingsRootView: View {
             }
             .onChange(of: model.overview, initial: true) { _, _ in checkService() }
             .onChange(of: model.service?.state) { _, _ in checkService() }
+            // The apply line decides which questions wait, and a change of it sends no meeting event.
+            .onChange(of: MeetingsApplyThreshold.shared.percent) { previous, _ in
+                if previous != nil { model.questions.load() }
+            }
             .environment(\.meetingsDockInset, dockHeight)
             .sheet(item: Bindable(model.people).pendingAssign) { pending in
                 AssignReachSheet(pending: pending, window: model)

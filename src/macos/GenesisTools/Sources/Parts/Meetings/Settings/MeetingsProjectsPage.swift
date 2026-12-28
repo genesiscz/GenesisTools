@@ -30,7 +30,9 @@ struct MeetingsProjectsPage: View {
                 Group {
                     Text("Questions").kicker()
                     NativeSettingsRow("Look back", detail: "Only a meeting that started within this time gets a question.") {
-                        NativeSettingsNumberPicker("Look back (hours)", range: 1..<337, identifier: "meetings.assign.lookback",
+                        NativeSettingsNumberPicker("Look back (hours)",
+                                                   range: MeetingsConfigCatalog.pickerRange(1..<337, showing: assign.lookbackHours),
+                                                   identifier: "meetings.assign.lookback",
                                                    suffix: .counted("hour"),
                                                    value: Binding(get: { assign.lookbackHours }, set: { model.set(["global", "assign", "lookbackHours"], $0) }))
                     }

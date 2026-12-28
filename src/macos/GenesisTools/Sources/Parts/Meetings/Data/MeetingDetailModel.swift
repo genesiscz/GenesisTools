@@ -40,7 +40,11 @@ final class MeetingDetailModel {
     weak var window: MeetingsWindowModel?
     /// The defaults the window settings live in: the window's (a test passes its own suite), `.standard` without one.
     var defaults: UserDefaults { window?.defaults ?? .standard }
-    var tab: Tab = .transcript
+    var tab: Tab = .transcript {
+        didSet {
+            if tab != .items { rowTakesKeyboard = false }
+        }
+    }
     var showingMeetingPeopleEditor = false
     /// The tab is the one the meeting opened on by itself, not one a request named or the reader picked.
     var tabIsDefault = false
@@ -117,14 +121,41 @@ final class MeetingDetailModel {
     // MARK: Review rows (F6; the logic is in MeetingDetailModel+Rows.swift)
 
     /// The review rows (`meeting.rows`): what the Items tab lists, computed by the engine.
-    var rows: Loadable<ReviewRows> = .idle
+    var rows: Loadable<ReviewRows> = .idle {
+        didSet {
+            if case .failed = rows { rowTakesKeyboard = false }
+        }
+    }
     @ObservationIgnored var rowsGeneration = 0
     /// The Items kind filter lives with the selection, so an explicit reveal can make its row visible.
     var itemsFilter: ItemsFilter = .all
     /// The keyboard's row.
     var selectedRow: String?
-    /// A key outside the Items tab chose the row: the list takes the keyboard once, so the number keys answer it.
-    var rowTakesKeyboard = false
+    /// A key outside the Items tab chose the row: the list takes the keyboard once, so the number keys answer it. While
+    /// the rows load the request waits, and it ends when the reader does something else: a key, a click, another tab, or
+    /// rows that did not load.
+    var rowTakesKeyboard = false {
+        didSet {
+            if rowTakesKeyboard != oldValue { watchReader(rowTakesKeyboard) }
+        }
+    }
+    @ObservationIgnored private var readerWatch: Any?
+
+    private func watchReader(_ watching: Bool) {
+        if watching {
+            let events: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            readerWatch = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+                // A held Return repeats the key that made the request, which is no new act of the reader.
+                if event.type != .keyDown || !event.isARepeat {
+                    MainActor.assumeIsolated { self?.rowTakesKeyboard = false }
+                }
+                return event
+            }
+        } else if let watch = readerWatch {
+            NSEvent.removeMonitor(watch)
+            readerWatch = nil
+        }
+    }
     /// The row whose editor is open (a spelling, a person, a typed answer, a reason).
     var editingRow: String?
     /// What was typed in a row's editor, by row id (R10, R11, G4): it survives a re-read, a fold and a decision made
@@ -449,6 +480,7 @@ final class MeetingDetailModel {
     /// none starts again.
     func cancelReads() {
         isDropped = true
+        rowTakesKeyboard = false
         for task in inFlight.values { task.cancel() }
         inFlight.removeAll()
         pairRead?.cancel()

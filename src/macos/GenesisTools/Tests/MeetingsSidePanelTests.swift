@@ -473,6 +473,42 @@ extension MeetingsSidePanelTests {
         XCTAssertEqual(try MeetingsConfigCatalog.neverCapture(wrong).rows.required(0).choices.last?.title, "later", "a newer value stays")
     }
 
+    func testASettingsControlNeverOffersOrClampsAValueTheConfigCannotHold() throws {
+        let rows = MeetingsConfigCatalog.language(try raw("{}"), known: ["cs", "en-US"]).rows
+        func values(_ path: String) throws -> [SidePanelValue] {
+            try XCTUnwrap(rows.first { $0.id == path }).choices.map(\.value)
+        }
+        XCTAssertTrue(try values("global.language").contains(.text("en-US")))
+        XCTAssertEqual(try values("sources.recorder.words.language"), [.text(""), .text("auto"), .text("cs")])
+
+        XCTAssertEqual(MeetingsRecordingPage.soundRetentionDays(40_000), 40_000)
+        XCTAssertEqual(MeetingsRecordingPage.pauseReminder(.number(7200)), 7200)
+        XCTAssertEqual(MeetingsRecordingPage.pauseReminder(nil), 120)
+        XCTAssertEqual(MeetingsRecordingPage.pauseReminder(.number(1e300)), 9_007_199_254_740_992)
+        XCTAssertEqual(MeetingsConfigCatalog.pickerRange(0..<3601, showing: 7200), 0..<7201)
+        XCTAssertEqual(MeetingsConfigCatalog.pickerRange(1..<337, showing: 48), 1..<337)
+    }
+
+    /// `--light` must reach the SwiftUI content of a card or sheet picture, not only its window.
+    func testAPartPictureTakesTheAskedAppearance() {
+        final class Seen { var scheme: ColorScheme? }
+        struct Probe: View {
+            @Environment(\.colorScheme) private var scheme
+            let seen: Seen
+            var body: some View {
+                seen.scheme = scheme
+                return Color.clear.frame(width: 10, height: 10)
+            }
+        }
+        for light in [true, false] {
+            let seen = Seen()
+            let window = MeetingsWindow.partWindow(AnyView(Probe(seen: seen)), light: light)
+            window.layoutIfNeeded()
+            XCTAssertEqual(seen.scheme, light ? .light : .dark)
+            XCTAssertEqual(window.appearance?.name, light ? .aqua : .darkAqua)
+        }
+    }
+
     func testTheConfigCardsDrawTheirRows() throws {
         let raw = try raw(#"{"global":{"capture":{"recorders":{"native":{"neverCapture":{"action":"quit"}}}}}}"#)
         for section in catalog(raw) {
