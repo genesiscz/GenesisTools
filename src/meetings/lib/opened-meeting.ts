@@ -803,7 +803,8 @@ export class OpenedMeeting {
         await this.prepareChannels(backend, signal);
         const energy = await this.energy();
         const layout = energy.calibration?.layout;
-        const audioPath = (await this.sourceEvidence())?.audioPath;
+        const evidence = await this.sourceEvidence();
+        const audioPath = evidence?.audioPath;
         if (!layout || layout === "unknown" || !audioPath) {
             return;
         }
@@ -816,7 +817,7 @@ export class OpenedMeeting {
             signal
         );
         signal?.throwIfAborted();
-        this.energyOnce = Promise.resolve({ ...energy, share: previewShare(energy, echo) });
+        this.energyOnce = Promise.resolve({ ...energy, share: previewShare(energy, echo, evidence.callLost) });
     }
 
     /** The stretches where the call's channel stayed silent (the call played through the room); E1 says nothing there. */

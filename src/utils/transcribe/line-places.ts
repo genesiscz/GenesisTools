@@ -431,7 +431,12 @@ export function placeBeforeReconnects<
             const limitSec = placed[index]!.startSec;
             const last = own
                 .slice(0, at)
-                .filter((one) => one.segment.startSec >= before.segment.startSec - BEFORE_RECONNECT_SEC)
+                // Only the connection that ended: what an earlier one said says nothing about the clock of this one.
+                .filter(
+                    (one) =>
+                        (one.segment.connection ?? 0) === (before.segment.connection ?? 0) &&
+                        one.segment.startSec >= before.segment.startSec - BEFORE_RECONNECT_SEC
+                )
                 .map((one) => ({ ...one, shiftSec: shiftOf(clock!, one.segment, limitSec) }));
             const isLate = (one: (typeof last)[number]) =>
                 one.shiftSec !== undefined &&
@@ -446,11 +451,15 @@ export function placeBeforeReconnects<
             }
 
             let shiftSec = found[0]!;
+            let applied = shiftSec;
 
             for (const one of run) {
                 shiftSec = Math.max(shiftSec, one.shiftSec ?? shiftSec);
                 const { startSec, endSec } = one.segment;
-                moved[one.index] = { ...placed[one.index]!, startSec: startSec + shiftSec, endSec: endSec + shiftSec };
+                // Nothing that was said before the new connection ends after it began, also a segment whose words
+                // stand nowhere. A segment that the energy already put further keeps that place.
+                applied = Math.max(Math.min(shiftSec, limitSec - endSec), placed[one.index]!.startSec - startSec);
+                moved[one.index] = { ...placed[one.index]!, startSec: startSec + applied, endSec: endSec + applied };
             }
 
             shifts.push({
@@ -458,7 +467,7 @@ export function placeBeforeReconnects<
                 toSec: run.at(-1)!.segment.startSec,
                 channel,
                 shiftSec: Math.round(found[0]!),
-                toShiftSec: Math.round(shiftSec),
+                toShiftSec: Math.round(applied),
                 segments: run.length,
             });
         }

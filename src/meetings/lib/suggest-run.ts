@@ -596,7 +596,7 @@ async function readInputs(
             "No saved echo evidence is available. A full run can collect it before scoring speaker proposals."
         );
     }
-    const share = previewShare(energy, echo);
+    const share = previewShare(energy, echo, evidence?.callLost);
     options.onStep?.("voices");
     // The automatic reader already has measured turns. Only the legacy planner and
     // explicit projection trials use the older pitch pass.

@@ -9280,6 +9280,28 @@ test("a voice cell without a name of its own shows the whole voice's name, or th
     expect(facts).toContain("Codes no decision can name (a source label, or a voice outside this meeting): S1");
     expect(facts).toContain("- Voice ?few: Waits for more voice samples");
 
+    // A name that a person took off a line stays off, also when the pass still has it as an open finding.
+    const refusedOn = (speaker: string) =>
+        meetingRecordSchema.parse({
+            ...known,
+            items: [
+                named(0, 0, "suggested", speaker),
+                {
+                    ...named(0, 0, "rejected"),
+                    id: "i9",
+                    decision: {
+                        token: "fixture",
+                        previous: { status: "suggested" },
+                        actor: { kind: "listen" },
+                        entry: { action: "reject" },
+                    },
+                },
+            ],
+        });
+    expect([...wholeVoiceNames(refusedOn("Bob Example")).keys()]).toEqual([]);
+    expect([...wholeVoiceNames(refusedOn("Alice Example + Bob Example")).keys()]).toEqual([]);
+    expect([...wholeVoiceNames(refusedOn("Alice Example")).keys()]).toEqual([0]);
+
     // Without a voice reading the column stays empty, stored names included.
     const bare = lineTable({ raw, people: decisionPeople(known), whole: wholeVoiceNames(known) });
     expect(new Set(bare.rows.map((row) => row.voice))).toEqual(new Set(["-"]));

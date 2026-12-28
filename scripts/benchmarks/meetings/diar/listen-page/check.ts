@@ -381,13 +381,33 @@ async function main(): Promise<void> {
         ]);
         const file = await download.path();
         const exported = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true }) as Exported;
-        const given = [...exported.answers, ...(exported.cuts ?? []).map((cut) => ({ ...cut, side: undefined }))];
-        const keys = new Set(given.map((answer) => `${answer.meeting}#${answer.line}`));
-        const missing = items.filter((item) => !keys.has(item));
+        const given = [
+            ...exported.answers.map((answer) => ({ ...answer, asCut: false })),
+            ...(exported.cuts ?? []).map((cut) => ({ ...cut, side: undefined, asCut: true })),
+        ];
+        const times = new Map<string, number>();
+        for (const answer of given) {
+            const key = `${answer.meeting}#${answer.line}`;
+            times.set(key, (times.get(key) ?? 0) + 1);
+        }
+
+        const missing = items.filter((item) => !times.has(item));
+        const repeated = [...times].filter(([, count]) => count > 1).map(([key]) => key);
+        const misplaced = given.filter((answer) => {
+            const asked = expected.get(`${answer.meeting}#${answer.line}`);
+            return asked !== undefined && asked.cut !== answer.asCut;
+        });
         const wrong = given.filter((answer) => {
             const asked = expected.get(`${answer.meeting}#${answer.line}`);
             return asked?.answer !== answer.answer || (!asked.cut && asked.side !== answer.side);
         });
+        const marked: string[] = [];
+        for (const item of items.filter((item) => expected.get(item)?.cut)) {
+            const badges = main.locator(`[data-item="${item}"] [data-saved]`).getByText(/^(Not this name|Matches)$/);
+            if (await badges.count()) {
+                marked.push(item);
+            }
+        }
         const unbound = await unboundAnswers(browser, url, items);
         const widths = await overflow(main);
         const hard = await hardships(browser, url);
@@ -412,6 +432,11 @@ async function main(): Promise<void> {
             ...(unbound ? [`${unbound} saved answers that name no clip are shown`] : []),
             ...(exported.check === EXPORT_CHECK ? [] : [`export check is ${exported.check}`]),
             ...(missing.length ? [`the export lacks ${missing.length} answered lines`] : []),
+            ...(repeated.length ? [`the export holds these lines more than once: ${repeated.join(", ")}`] : []),
+            ...(misplaced.length
+                ? [`${misplaced.length} answers stand in the wrong list of the export (answers or cuts)`]
+                : []),
+            ...(marked.length ? [`a cut judgement is compared with the saved speaker: ${marked.join(", ")}`] : []),
             ...(wrong.length ? [`${wrong.length} exported answers hold another answer or side than was given`] : []),
             ...(download.suggestedFilename() === "room-truth-answers.json"
                 ? []
