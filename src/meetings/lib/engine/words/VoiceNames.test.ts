@@ -24,11 +24,12 @@ import { shareQuestion } from "../../shared-voices/evidence";
 import { showText } from "../../show-text";
 import { saveSourceCopy } from "../../source-copy";
 import { sourceRefOf } from "../../sources";
+import type { LineLabel } from "../../speaker-labels/types";
 import { applySuggestionChanges, type SuggestInputs } from "../../suggest";
 import { correctTranscript } from "../../transcript-corrections";
 import type { VoiceGroups } from "../../voice-names";
 import { OWNER_VOICE_CONFIDENCE } from "../evidence/SharedMicrophone";
-import { type AnsweredVoice, answeredVoices } from "../identity/AnsweredVoices";
+import { type AnsweredVoice, answeredVoices, withoutRefusedNames } from "../identity/AnsweredVoices";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import { type GroupName, groupBand } from "../identity/GroupNaming";
 import { CHANNEL_CONFIDENCE, type LentVoice } from "../identity/MainVoice";
@@ -1528,6 +1529,45 @@ describe("suggestions from whole voices", () => {
         const full = await planned({ questionBudget: 2, items: [...first.items, ...others] });
         const voices = full.questions.flatMap(({ evidence }) => evidence?.voiceGroup ?? []);
         expect(voices.sort()).toEqual(["C2", "C3"]);
+
+        // The cap of one is taken by the word question, and one voice is asked beside it (ADR 0131).
+        const word = askedOf("i904", 7, line.id, { about: "term", decides: [], rules: ["agent"] });
+        const over = await planned({ questionBudget: 1, items: [...first.items, word] });
+        expect(over.questions.flatMap(({ evidence }) => evidence?.voiceGroup ?? [])).toHaveLength(1);
+        expect(over.questions.filter(({ status }) => status === "suggested")).toHaveLength(2);
+    });
+
+    test("without the words witness a name that a person took off a voice leaves the lines of that voice", () => {
+        const label = (index: number, person: string): LineLabel => ({
+            labeler: "voice",
+            index,
+            seat: "call",
+            person,
+            score: 0.9,
+            band: "sure",
+            reason: "named",
+        });
+        const answered = new Map<string, AnsweredVoice>([
+            ["C2", { confidence: 0.67, whole: false, answers: 1, refused: [TOMAS] }],
+        ]);
+        const kept = withoutRefusedNames([label(3, TOMAS), label(6, ALICE), label(7, TOMAS)], answered, {
+            groups: {
+                voices: new Map(),
+                lines: new Map([
+                    [3, "C2"],
+                    [6, "C2"],
+                    [7, "C3"],
+                ]),
+            },
+            same: sameName,
+        });
+
+        expect(kept.map(({ person, band }) => [person, band])).toEqual([
+            [undefined, "check"],
+            [ALICE, "sure"],
+            [TOMAS, "sure"],
+        ]);
+        expect(kept[0]!.refused).toEqual([TOMAS]);
     });
 
     test("a question about a voice that a run closed opens again under its id when the voice needs an answer again", async () => {

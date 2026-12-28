@@ -45,7 +45,7 @@ import {
     OWNER_NOT_ALONE,
     ownerIsNotAlone,
 } from "./engine/evidence/SharedMicrophone";
-import { answeredVoices, refusedFor } from "./engine/identity/AnsweredVoices";
+import { answeredVoices, refusedFor, withoutRefusedNames } from "./engine/identity/AnsweredVoices";
 import { channelCutLabels, undoneCuts } from "./engine/identity/ChannelCuts";
 import { type GroupName, groupBand } from "./engine/identity/GroupNaming";
 import { savedLines, savedPeople } from "./engine/identity/SavedLines";
@@ -971,6 +971,8 @@ async function nameHeardVoices(options: {
         inputs.wordsWitness = { witness, calls: named.calls };
         inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
         warnings.push(...named.notes);
+    } else if (engine.wholeVoices && grouped.groups && enabled) {
+        inputs.labels = withoutRefusedNames(inputs.labels, answered, { groups: grouped.groups, same });
     }
     if (engine.wholeVoices && enabled && !options.learning) {
         const saved = tiers.everybody()?.voiceLibrary();

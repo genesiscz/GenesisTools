@@ -121,7 +121,10 @@ export function lineRefusals(
                     typeof item.evidence?.transcriptLine !== "number" ||
                     item.evidence.transcriptLine === line)
         );
-        const alone = (range: (typeof ranges)[number]) => range.fromSec === range.toSec;
+        // A range of one second without a line's address covers every line of the label that starts there.
+        const shared = transcript.filter((row) => row.speaker === label && row.startSec === atSec).length > 1;
+        const alone = (range: (typeof ranges)[number]) =>
+            range.fromSec === range.toSec && (typeof range.evidence?.transcriptLine === "number" || !shared);
         const standing = ranges.find(
             (range) => range.status === "confirmed" && (isPersonActor(range.decision?.actor?.kind) || !alone(range))
         );

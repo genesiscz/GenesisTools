@@ -58,7 +58,7 @@ function planRows(plan: OwnWordsPlan): string[] {
 
 function madeText({ use, lines, meeting }: OwnWordsMade): string {
     if (use === "nothing") {
-        return "Nobody speaks in the recording. The meeting stays as it was.";
+        return "No transcript line came out of the recording. The meeting stays as it was.";
     }
 
     return use === "lines"

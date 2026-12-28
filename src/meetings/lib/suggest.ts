@@ -390,7 +390,10 @@ export interface SuggestInputs {
     listenBelow?: number;
     /** The summary's action items and decisions: a range that cites one matters more. */
     points?: SummaryPoint[];
-    /** At most this many questions, speakers and terms together (`global.suggest.questionCap`). */
+    /**
+     * At most this many questions, speakers and terms together (`global.suggest.questionCap`). A question about a whole
+     * voice counts only the open ones of its own kind, so a meeting can hold more than this (ADR 0131).
+     */
     questionBudget?: number;
     /** A word form heard this often is a question of the group `words`, outside the budget (`global.suggest.words`). */
     wordQuestions?: { minOccurrences: number };
@@ -825,10 +828,21 @@ function buildSuggestions(
                 speakers.takesVoiceName(label.index, label.person, label.witnesses)
             );
         });
+        const lost = options.unheard ?? [];
+        const lostSound = (index: number) => {
+            const side = speakers.eligibility.get(index)?.channel.side;
+            const entry = options.meeting.transcript[index];
+            const endSec = entry?.endSec ?? entry?.startSec ?? 0;
+            return lost.some(
+                (one) =>
+                    (!one.side || !side || one.side === side) && (one.fromSec === undefined || endSec > one.fromSec)
+            );
+        };
         found.splice(
             0,
             found.length,
             ...labeledItems({
+                lostSound,
                 agreement: assignment.agreement,
                 labels: eligible,
                 found,

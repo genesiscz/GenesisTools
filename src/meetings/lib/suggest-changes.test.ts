@@ -2253,6 +2253,9 @@ test("automatic counts a physical reading once and requires a measured voice riv
     const secondVoice = { ...energy, confidence: 0.7, rules: [MeetingRule.Channel, MeetingRule.LocalVoice] };
     expect(new LegacyAgreement().combine(alone, secondVoice).confidence).toBe(0.7);
     expect(new LegacyAgreement().combine(secondVoice, alone).confidence).toBe(0.7);
+    // The default mode scores two ranges in a branch of its own.
+    expect(automatic.combine(alone, secondVoice).confidence).toBe(0.7);
+    expect(automatic.combine(secondVoice, alone).confidence).toBe(0.7);
 });
 
 test("the selected term adapter needs a declared and observed acronym, and a rival spelling suppresses the proposal", async () => {
@@ -3583,5 +3586,91 @@ describe("a name that the source program wrote is one witness", () => {
                 .map((item) => item.id)
                 .toSorted()
         ).toEqual(ids.toSorted());
+    });
+});
+
+describe("what a run knows of one line", () => {
+    const witnesses = { state: "voice-only", people: "voices" } as const;
+    const at = "2026-03-01T10:00:00Z";
+    const range = (fields: Record<string, unknown>) =>
+        meetingItemSchema.parse({
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: at,
+            rules: [MeetingRule.VoiceEmbedding],
+            label: "Voice",
+            fromSec: 10,
+            toSec: 10,
+            ...fields,
+        });
+    const sure = (index: number, person: string): LineLabel => ({
+        labeler: "voice",
+        index,
+        seat: "mic",
+        person,
+        score: 0.95,
+        reason: "named",
+        witnesses,
+    });
+    const run = (
+        items: MeetingItem[],
+        labels: LineLabel[],
+        transcript: SourceMeeting["transcript"],
+        extra: Partial<Parameters<typeof labeledItems>[0]> = {}
+    ) =>
+        labeledItems({
+            agreement: new LegacyAgreement(),
+            labels,
+            found: [],
+            record: { items, speakers: {}, participants: [] } as unknown as MeetingRecord,
+            meeting: { transcript, participants: [{ name: "Cy Example" }] } as unknown as SourceMeeting,
+            ...extra,
+        });
+
+    test("a finding about the other line of the same second does not keep an agent's name from being asked again", () => {
+        const transcript = [10, 10].map((startSec) => ({ speaker: "Voice", startSec, text: "Yes." }));
+        const confirmedAfter = (historicLine: number) => {
+            const confirmed = range({
+                id: "i2",
+                status: "confirmed",
+                speaker: "Bea Example",
+                decidedAt: "2026-03-02T10:00:00Z",
+                decision: {
+                    token: "t",
+                    previous: { status: "suggested" },
+                    actor: { kind: "agent", harness: "claude-code", session: "s" },
+                },
+                evidence: { transcriptLine: 1 },
+            });
+            const historic = range({
+                id: "i1",
+                speaker: "Ann Example",
+                evidence: { transcriptLine: historicLine, witnesses },
+            });
+            run([historic, confirmed], [sure(1, "Ann Example")], transcript);
+            return confirmed.status;
+        };
+
+        expect(confirmedAfter(1)).toBe("confirmed");
+        // Asked again: the confirm is a guess once more, and this run's sure voice then replaces it.
+        expect(confirmedAfter(0)).not.toBe("confirmed");
+    });
+
+    test("an earlier voice guess stays on a line whose sound this run lost", () => {
+        const transcript = [10, 20].map((startSec) => ({ speaker: "Cy Example", startSec, text: "Yes." }));
+        const after = (lostSound?: (index: number) => boolean) => {
+            const guess = range({
+                id: "i1",
+                label: "Cy Example",
+                speaker: "Ann Example",
+                confidence: 0.6,
+                evidence: { transcriptLine: 0, witnesses },
+            });
+            run([guess], [sure(1, "Cy Example")], transcript, { lostSound });
+            return guess.status;
+        };
+
+        expect(after()).toBe("rejected");
+        expect(after((index) => index === 0)).toBe("suggested");
     });
 });

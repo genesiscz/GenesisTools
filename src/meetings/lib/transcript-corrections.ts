@@ -412,7 +412,8 @@ export function correctionsOf(
                 range.label === label &&
                 range.fromSec <= atSec &&
                 atSec <= range.toSec &&
-                (rangeLine(range) === undefined || line === undefined || rangeLine(range) === line)
+                (rangeLine(range) === undefined || line === undefined || rangeLine(range) === line) &&
+                !("refusable" in range && refusedOnLine(refused, { label, atSec, index: line }, range.speaker))
         );
 
         // The strongest range answers, and a name that is only its guess stays one, as on the range's own line: another
@@ -718,7 +719,7 @@ export function correctTranscript(options: {
                         item.status === "suggested" &&
                         item.speaker &&
                         atSec !== undefined &&
-                        refusedOnLine(refused, { label: item.label, atSec, index: sourceIndex }, item.speaker)
+                        refusedOnLine(refused, { label: item.label, atSec, index: sourceIndex }, nameOf(item.speaker))
                     )
             );
             const proposal = strongestRange(proposals);

@@ -1082,6 +1082,19 @@ describe("speaker candidate scores (G31)", () => {
         ).toBe(true);
     });
 
+    test("some of the words of a name name a person only when one person has them", () => {
+        const same = directoryMatcher([
+            { name: "Bob Example", aliases: ["work"] },
+            { name: "Example Bob Smith", aliases: ["personal"] },
+        ]);
+
+        expect(same("work", "Example Bob Smith")).toBe(false);
+        // Words of both people: it names neither.
+        expect(same("work", "Bob Example Smith Junior")).toBe(false);
+        expect(same("work", "Example, Bob")).toBe(true);
+        expect(same("personal", "Bob Smith")).toBe(true);
+    });
+
     test("rounded scores never add up to more than the confidence they share", () => {
         const present = Array.from({ length: 17 }, (_, index) => `Person ${index + 1} Example`);
         const scores = scoreCandidates({

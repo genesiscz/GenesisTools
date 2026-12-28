@@ -2,7 +2,7 @@ import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import type { MeetingItem } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
-import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { onlyNames, sameName } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
 import { channelFor, type Eligibility, mutedAccountsFor } from "./speaker-eligibility";
 
@@ -130,11 +130,21 @@ export function directoryMatcher(people: Array<{ name: string; email?: string; a
         }
 
         const own = name.toLowerCase();
-        const found = new Set(
-            groups.flatMap((names, at) =>
-                names.some((one) => one.toLowerCase() === own || sameName(one, name)) ? [at] : []
-            )
-        );
+        const holding = (matches: (one: string) => boolean) =>
+            groups.flatMap((names, at) => (names.some(matches) ? [at] : []));
+        // The name as a person holds it, then the same words in another order. Some of the words name a person only
+        // when one person has them: "Anna Novak" is not also "Anna Maria Novak".
+        let held = holding((one) => one.toLowerCase() === own);
+        if (held.length === 0) {
+            held = holding((one) => onlyNames(one, name) && onlyNames(name, one));
+        }
+
+        if (held.length === 0) {
+            const partly = holding((one) => sameName(one, name));
+            held = partly.length === 1 ? partly : [];
+        }
+
+        const found = new Set(held);
         known.set(name, found);
         return found;
     };

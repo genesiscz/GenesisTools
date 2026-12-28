@@ -2,6 +2,8 @@ import { isPersonActor, type MeetingItem } from "@genesiscz/utils/meetings/recor
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { NONE_OF_THESE } from "../../questions";
+import type { LineLabel } from "../../speaker-labels/types";
+import type { VoiceGroups } from "../../voice-names";
 import type { Hearing } from "../input/RecordingObservations";
 import { majority, type samePerson, type Vote, voteOf } from "../learning/heard-voice";
 import { voiceFindingOf } from "../words/finding";
@@ -241,6 +243,28 @@ export function refusedFor(
             person !== undefined && !!said && !said.unproven && said.refused.some((refused) => same(refused, person))
         );
     };
+}
+
+/**
+ * The labels without a name that a person took off their voice. The words witness names every line of a voice again
+ * (`voiceLabels`); without it the labels of the saved samples stand, and they still hold that name.
+ */
+export function withoutRefusedNames(
+    labels: readonly LineLabel[],
+    answered: ReadonlyMap<string, AnsweredVoice> | undefined,
+    options: { groups: VoiceGroups; same: (a: string, b: string) => boolean }
+): LineLabel[] {
+    const refused = refusedFor(answered, options.same);
+    const { lines, mains } = options.groups;
+    return labels.map((label) => {
+        const voice = label.voiceGroup ?? lines.get(label.index) ?? mains?.get(label.index)?.group;
+        if (label.turns || !refused(voice, label.person)) {
+            return label;
+        }
+
+        const { person: _person, score: _score, voiceConfidence: _confidence, ...rest } = label;
+        return { ...rest, band: "check", refused: answered!.get(voice!)!.refused, reason: "below-gate" };
+    });
 }
 
 /**

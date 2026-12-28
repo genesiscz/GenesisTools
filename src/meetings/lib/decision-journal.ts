@@ -1710,7 +1710,8 @@ function answerEventOf(entry: JournalEntry, reverted: JournalEntry | undefined):
     }
 
     // "I cannot tell" is a skip in words. "Several people" also closes the question, and says something of its lines.
-    if (question.status === "rejected" && !entry.assignments?.length) {
+    // The removal of an earlier answer's assignment says nothing of a line: only an added one does.
+    if (question.status === "rejected" && !entry.assignments?.some((change) => change.after)) {
         return { event: "skipped", at, item };
     }
 

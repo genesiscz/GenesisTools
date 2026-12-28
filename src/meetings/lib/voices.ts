@@ -71,7 +71,6 @@ import type { LinkedSource } from "./sources";
 import { proposeSpeakerLabels } from "./speaker-labels";
 import type { LineLabel } from "./speaker-labels/types";
 import { embedSeatLines, voiceProgressForMeeting, voiceSignalForMeeting } from "./speaker-labels/voice";
-import { directoryMatcher } from "./speaker-scores";
 import { runSuggest } from "./suggest-run";
 import { correctTranscript } from "./transcript-corrections";
 import {
@@ -442,12 +441,13 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
 
 /**
  * Two listed owners that look like one person while no people merge joins their voice samples: their names have the
- * same words (`directoryMatcher`), or one is a single word ("Example") that only the other one has (`maybe`). Two
+ * same words (`sameName`), or one is a single word ("Example") that only the other one has (`maybe`). Two
  * addresses are two people. Samples follow an explicit merge only, so the listing names that merge.
  */
 function voiceMergeHints(people: readonly VoicePersonRow[]) {
     const ref = (owner: VoiceOwner) => owner.email ?? owner.name;
-    const same = directoryMatcher(people.map(({ owner }) => ({ ...owner, aliases: [] })));
+    // A hint asks somebody to look, so some of the words are enough here, also when several owners have them.
+    const same = sameName;
     const words = new Map(people.map(({ owner }) => [owner, nameKey(owner.name).split(" ")]));
     /** The people with this one word in their name are one person, so the word can only mean them. */
     const onlyOneHas = (word: string, own: VoiceOwner) => {

@@ -1276,7 +1276,10 @@ Only what is unsure and matters (Martin, 2026-11-02: "just on those which are re
    unsure question usually scores 1 to 3, a cluster 6 or more. A question an agent adds takes `priority` on the same
    scale, so suggested and added questions sort in one order and `minPriority` means the same for both.
 
-A meeting has at most `global.suggest.questionCap` (12) open questions, whatever the number of `suggest` runs; `listen` asks by priority, at most
+A meeting has at most `global.suggest.questionCap` (12) open questions, whatever the number of `suggest` runs. A question
+about a whole voice is the exception: only the open questions about whole voices take its place, so a meeting with one
+open word question and a cap of 1 still asks about a voice (`docs/adr/0131-meetings-a-run-asks-its-own-questions-afresh.md`).
+`listen` asks by priority, at most
 `playback.listen.roundCap` (12) per round and none under `minPriority` (0.5). A split
 uses no budget: its parts come next and share their parent's unit, so the header shows `3/12 · part 2/4`. Each
 word answer settles its look-alikes: the questions with the same heard words and choices that decide exclusively global terms ("settled by the answer to i7"); the `answered` event lists them in `settled`, and an undo

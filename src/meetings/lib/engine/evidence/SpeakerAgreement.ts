@@ -133,7 +133,7 @@ export class SpeakerAgreement extends LegacyAgreement {
         const independent =
             mode === "independent" && left.length && right.length && right.every((source) => !left.includes(source));
         const score = independent ? fuseConfidence([a, b]) : Math.max(a, b);
-        return Math.min(score, FUSED_MAX, seatLimit(first), seatLimit(second));
+        return Math.min(score, FUSED_MAX, seatLimit(first), seatLimit(second), secondVoiceLimit(first, second));
     }
 }
 
