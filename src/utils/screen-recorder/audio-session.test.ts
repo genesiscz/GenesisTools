@@ -356,6 +356,28 @@ describe("continuous sound over the fake tool", () => {
         expect(readdirSync(join(dir, ".piece", "sound")).filter((name) => name.endsWith(".handoff.json"))).toEqual([]);
     });
 
+    test("a trial whose held file cannot be kept refuses to be accepted", async () => {
+        const dir = folder();
+        const session = await AudioSession.start({
+            folder: dir,
+            outDir: join(dir, ".piece", "sound"),
+            request: { sources: ["mic", "system"], micDeviceId: "built-in-mic" },
+            argv: [process.execPath, fake, "--fixture-audio-three"],
+            launch: (argv) => argv,
+            trial: true,
+        });
+        try {
+            // Closed files of a trial stay in the capture folder until it is accepted.
+            await Bun.sleep(500);
+            mkdirSync(join(dir, "audio.jsonl"));
+            expect(() => session.accept()).toThrow();
+            expect(session.failureReason).toBeDefined();
+            expect(existsSync(join(dir, ".piece", "sound", "audio-000001-mic.m4a"))).toBe(true);
+        } finally {
+            await session.stop().catch(() => undefined);
+        }
+    });
+
     test("a handoff cut off by a process death is finished once, after the move or before it", () => {
         const dir = folder();
         const pieces = join(dir, ".piece");

@@ -767,6 +767,8 @@ describe("the continuous sound comes back after the screen pieces took it over",
             const { folder, recorder, changes, files, saved } = await recordReturn({ fixture });
             const handovers = changes.filter((change) => change.kind === "handover");
             expect(handovers.map((change) => change.source)).toEqual(["mic", "system"]);
+            // Each source hands over at its own first sample.
+            expect(Number(handovers[1]?.atMs)).toBeLessThan(Number(handovers[0]?.atMs));
             expect(recorder.sessionStarts).toBe(fixture.endsWith("-late") ? 3 : 2);
             for (const source of ["mic", "system"] as const) {
                 const own = files.filter((row) => row.source === source).sort((a, b) => a.from - b.from);

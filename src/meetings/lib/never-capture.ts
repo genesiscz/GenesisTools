@@ -244,34 +244,48 @@ export async function relaunchAppsOfDeadRecorder(options: {
     }
 
     const files = recorderFiles(store);
-    let apps: LaunchTarget[];
-
-    try {
-        const claim = await claimRecorderPid(files.pid);
-
-        try {
-            const { state } = readRecorderState(store);
-            apps = state?.quitApps ?? [];
-
-            if (state) {
-                atomicWriteFileSync(files.state, SafeJSON.stringify({ ...state, quitApps: undefined }, null, 2));
-            }
-        } finally {
-            claim.release();
-        }
-    } catch (error) {
-        log.debug({ error }, "a recorder runs, so it starts the quit apps again itself");
-        return [];
-    }
-
+    // Before the list is touched: a failure here leaves it for the next try.
     const { recorder, settings } = await neverCaptureContext(options);
+    const underClaim = async <T>(run: () => T): Promise<{ result: T } | undefined> => {
+        try {
+            const claim = await claimRecorderPid(files.pid);
 
-    if (!settings.relaunch) {
+            try {
+                return { result: run() };
+            } finally {
+                claim.release();
+            }
+        } catch (error) {
+            log.debug({ error }, "a recorder runs, so it starts the quit apps again itself");
+            return undefined;
+        }
+    };
+
+    const owed = await underClaim(() => readRecorderState(store).state);
+
+    if (!owed?.result) {
         return [];
     }
 
-    const failures = await relaunchQuitApps({ recorder, apps });
-    log.info({ apps: apps.map((app) => app.name), failures }, "started the apps of a killed recorder again");
+    const { meetingId, pid } = owed.result;
+    const apps: LaunchTarget[] = owed.result.quitApps ?? [];
+    let failures: string[] = [];
+
+    // The claim is not held while the apps start, so a recording that begins now is not refused; it inherits the list.
+    if (settings.relaunch) {
+        failures = await relaunchQuitApps({ recorder, apps });
+        log.info({ apps: apps.map((app) => app.name), failures }, "started the apps of a killed recorder again");
+    }
+
+    // Cleared only now: a process that dies before the apps start leaves them owed.
+    await underClaim(() => {
+        const { state } = readRecorderState(store);
+
+        if (state && state.meetingId === meetingId && state.pid === pid) {
+            atomicWriteFileSync(files.state, SafeJSON.stringify({ ...state, quitApps: undefined }, null, 2));
+        }
+    });
+
     return failures;
 }
 

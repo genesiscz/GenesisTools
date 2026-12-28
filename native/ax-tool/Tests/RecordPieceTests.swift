@@ -68,6 +68,12 @@ final class RecordPieceTests: XCTestCase {
         }
     }
 
+    func testAJPEGQualityOfZeroIsAccepted() {
+        XCTAssertTrue(frameJpegQualityRange.contains(0))
+        XCTAssertTrue(frameJpegQualityRange.contains(1))
+        XCTAssertFalse(frameJpegQualityRange.contains(1.01))
+    }
+
     func testAnAudioReceiverMadeWhilePausedStartsPaused() throws {
         let recorder = recorder(out: try directory())
         XCTAssertFalse(recorder.newAudio().isPaused)

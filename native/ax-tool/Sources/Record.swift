@@ -88,6 +88,9 @@ enum SystemAudioScope: String {
     case all, app
 }
 
+/// What `--frame-jpeg` accepts. 0 is a quality too: the TS option `jpegQuality` goes from 0 to 1.
+let frameJpegQualityRange: ClosedRange<Double> = 0...1
+
 private func recordOptions(startWarnings: [String]) -> RecordOptions {
     let mode = argValue("--mode") ?? "window"
     guard ["screen", "window", "region", "isolated"].contains(mode) else {
@@ -230,7 +233,8 @@ private func recordOptions(startWarnings: [String]) -> RecordOptions {
         quietMs: optionalNumber("--quiet-ms", min: 0, max: 3_600_000).map { Int($0) },
         heartbeatSec: number("--heartbeat-sec", default: 0, min: 0, max: 3600),
         maxMb: optionalNumber("--max-mb", min: 0.01, max: 1_000_000),
-        frameJpeg: optionalNumber("--frame-jpeg", min: 0.01, max: 1),
+        frameJpeg: optionalNumber(
+            "--frame-jpeg", min: frameJpegQualityRange.lowerBound, max: frameJpegQualityRange.upperBound),
         controlStdin: controlStdin,
         untilStop: untilStop,
         keepOverlays: CommandLine.arguments.contains("--keep-overlays"),

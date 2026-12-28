@@ -168,6 +168,12 @@ export const displayPlanSchema = z.object({
 });
 export type DisplayPlan = z.infer<typeof displayPlanSchema>;
 const audioRowSchema = z.object({ file: z.string(), at: z.string() });
+/** A closed segment of the continuous sound: it names its source, so it shares the timeline with the piece tracks. */
+const soundSegmentRowSchema = audioRowSchema.extend({
+    source: z.enum(["mic", "system"]),
+    zeroAt: z.string().optional(),
+    durationMs: z.number().nonnegative().optional(),
+});
 
 export const PROXY_PLAN_FILE = "proxy.json";
 const DEFAULT_WINDOW_SEC = 10;
@@ -392,6 +398,13 @@ export function readDisplayPlan(folder: string): DisplayPlan | undefined {
  * folder (by its path or through a symlink) is not mixed.
  */
 function meetingAudioPieces(folder: string, startedMs: number): Array<{ path: string; delayMs: number }> {
+    return audioIndexRows(folder, audioRowSchema)
+        .map((row) => ({ path: join(folder, row.file), delayMs: Math.max(0, Date.parse(row.at) - startedMs) }))
+        .filter((piece) => existsSync(piece.path) && isInsideDir(folder, piece.path));
+}
+
+/** The rows of `audio.jsonl` that `schema` reads; a row that is not JSON is skipped with a warning. */
+function audioIndexRows<T>(folder: string, schema: z.ZodType<T>): T[] {
     const index = join(folder, "audio.jsonl");
 
     if (!existsSync(index)) {
@@ -403,14 +416,24 @@ function meetingAudioPieces(folder: string, startedMs: number): Array<{ path: st
         .filter((line) => line.trim())
         .flatMap((line) => {
             try {
-                const row = audioRowSchema.safeParse(SafeJSON.parse(line, { strict: true }));
+                const row = schema.safeParse(SafeJSON.parse(line, { strict: true }));
                 return row.success ? [row.data] : [];
             } catch (err) {
                 log.warn({ err, index }, "skipping malformed audio index row");
                 return [];
             }
-        })
-        .map((row) => ({ path: join(folder, row.file), delayMs: Math.max(0, Date.parse(row.at) - startedMs) }))
+        });
+}
+
+/** The segments of the continuous sound, which recording.json does not list. */
+function soundSegmentPieces(folder: string, origin: number) {
+    return audioIndexRows(folder, soundSegmentRowSchema)
+        .map((row) => ({
+            path: join(folder, row.file),
+            source: row.source,
+            durationMs: row.durationMs,
+            delayMs: Math.round(Date.parse(row.zeroAt ?? row.at) - origin),
+        }))
         .filter((piece) => existsSync(piece.path) && isInsideDir(folder, piece.path));
 }
 
@@ -423,6 +446,8 @@ export interface ProxyAudioPiece {
     displayId?: number;
     /** The file's length; absent when neither recording.json nor ffprobe knew it, and then the piece hides nothing. */
     durationMs?: number;
+    /** A screen piece beside the continuous sound: its file may run past `durationMs`, and that part never plays. */
+    trimmed?: boolean;
 }
 
 /** What the proxy mixes of one piece: the whole file, or its `part` (ms of the file), placed at `delayMs`. */
@@ -471,7 +496,7 @@ export function audioOncePerSource(pieces: readonly ProxyAudioPiece[]): ProxyAud
             const toMs = piece.delayMs + piece.durationMs;
 
             for (const [partFrom, partTo] of uncoveredParts(fromMs, toMs, covered)) {
-                if (partFrom === fromMs && partTo === toMs) {
+                if (partFrom === fromMs && partTo === toMs && !piece.trimmed) {
                     segments.push({ path: piece.path, delayMs: fromMs });
                 } else if (partTo - partFrom >= AUDIO_JITTER_MS) {
                     segments.push({
@@ -593,6 +618,7 @@ export function proxyAudioInputPaths(movie: string): string[] {
             ...legacyAudioNames(folder)
                 .filter((name) => AUDIO_PIECE.test(name))
                 .map((name) => join(folder, "audio", name)),
+            ...soundSegmentPieces(folder, Date.parse(manifest.startedAt)).map((piece) => piece.path),
         ]),
     ];
 }
@@ -638,6 +664,19 @@ async function libraryAudioPieces(folder: string, manifest?: RecordingManifest) 
             displayId: track.displayId ?? named?.displayId,
             delayMs: Math.round(start + (track.startOffsetMs ?? 0)),
         });
+    }
+
+    // A recording with no piece sound left plays its whole index (`meetingAudioPieces`).
+    if (pieces.size > 0) {
+        const segments = soundSegmentPieces(folder, origin);
+        for (const piece of pieces.values()) {
+            // Its length was cut where the continuous sound took over; the file still holds what follows.
+            piece.trimmed =
+                piece.durationMs !== undefined && segments.some((segment) => segment.source === piece.source);
+        }
+        for (const segment of segments) {
+            pieces.set(segment.path, segment);
+        }
     }
 
     const result = [...pieces.values()];

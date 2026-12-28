@@ -5559,6 +5559,22 @@ describe("the meetings recorder loop", () => {
             expect(existsSync(recorderFiles(store).pid)).toBe(false);
         });
 
+        test("a killed recorder's apps stay owed until they were started again", async () => {
+            const { recorder, store } = await recordWith({ displays: [[builtIn]], steps: ["frames"] });
+            const config = meetingsConfigSchema.parse({});
+            await killed(store, "m1");
+            let owedAtLaunch: unknown;
+            spyOn(recorder, "launchApps").mockImplementationOnce(async () => {
+                owedAtLaunch = readRecorderState(store).state?.quitApps?.map((app) => app.name);
+                return [];
+            });
+
+            await relaunchAppsOfDeadRecorder({ store, recorder, config });
+
+            expect(owedAtLaunch).toEqual(["Dimmer"]);
+            expect(readRecorderState(store).state?.quitApps).toBeUndefined();
+        });
+
         test("quit with relaunch off leaves the quit app closed; an app outside the list is never quit", async () => {
             const run = await recordWith({
                 displays: [[builtIn]],

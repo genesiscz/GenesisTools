@@ -573,13 +573,18 @@ export class AudioSession {
         this.options.onSegment?.(kept);
     }
 
-    /** Ends the trial: the files closed so far and every later one belong to the recording. */
+    /**
+     * Ends the trial: the files closed so far and every later one belong to the recording. Throws when the session
+     * failed or a held file cannot be kept. The files kept before that stay in the recording; the others stay held.
+     */
     accept(): void {
         const held = this.held;
         if (!held || !("outDir" in this.options)) {
             return;
         }
-        this.held = undefined;
+        if (this.failure) {
+            throw this.failure;
+        }
         rmSync(join(this.options.outDir, TRIAL_MARKER), { force: true });
         try {
             for (const segment of held) {
@@ -587,7 +592,9 @@ export class AudioSession {
             }
         } catch (error) {
             this.fail(error);
+            throw error;
         }
+        this.held = undefined;
     }
 
     private event(line: string): void {

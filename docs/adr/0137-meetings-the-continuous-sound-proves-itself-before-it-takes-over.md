@@ -28,9 +28,10 @@ later.
 5. **The files of a try stay out of the recording until the take-over.** The session keeps its closed files back, and a
    marker lies in its folder. After a crash the pieces hold that sound, so the salvage leaves the folder out. At the
    take-over the marker goes first and the journal comes second: a crash between them leaves doubled sound, never a hole.
+   A held file that cannot be kept fails the try, and the pieces record on.
 6. **A quiet tap may take over.** The Core Audio tap gives no sample until something plays, which can be never when people
-   meet in a room. When every other source gave a sample, 5 more seconds pass, and the pieces heard nothing either, the
-   session takes over. The time until its first file is silence and is not called lost. When the pieces did hear
+   meet in a room. When every other source gave a sample, 5 more seconds pass, and the pieces measured the system sound
+   in that try and heard nothing, the session takes over. Without a piece meter the try waits for a real sample. The time until its first file is silence and is not called lost. When the pieces did hear
    something, the tap is deaf and the try fails.
 7. **A mute, another microphone or a pause ends a try.** A session copies them at its start. The next try starts with them.
 
