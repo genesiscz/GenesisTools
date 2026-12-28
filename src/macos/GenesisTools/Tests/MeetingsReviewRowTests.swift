@@ -769,6 +769,16 @@ final class MeetingsReviewRowTests: XCTestCase {
         XCTAssertEqual(MeetingDetailModel.commandArgs(meeting: "m", action: .reject(["i2"]), reason: nil), ["reject", "m", "i2", "--json"])
         XCTAssertEqual(MeetingDetailModel.commandArgs(meeting: "m", action: .answer("Q1", "JSON"), reason: nil),
                        ["listen", "m", "--item", "Q1", "--answer", "JSON", "--json"])
+        // An answer that carries more than the short command takes goes whole to the journal.
+        var newPerson = DecisionAction.answer("Q1", "Dana")
+        newPerson.newPerson = true
+        var learning = DecisionAction.answer("Q1", "Dana")
+        learning.learn = "JSON"
+        var split = DecisionAction.answer("Q1", "Dana")
+        split.splitAtWords = [3]
+        for action in [newPerson, learning, split] {
+            XCTAssertEqual(MeetingDetailModel.commandArgs(meeting: "m", action: action, reason: nil)?.first, "decide")
+        }
         var bulk = DecisionAction.confirm([])
         bulk.minConfidence = 0.8
         XCTAssertEqual(MeetingDetailModel.commandArgs(meeting: "m", action: bulk, reason: nil), ["confirm", "m", "--min-confidence", "0.8", "--json"])

@@ -103,13 +103,16 @@ enum MeetingsConfigCatalog {
     static func language(_ raw: JSONValue, known: [String]) -> SidePanelSection {
         let codes = known.sorted { MeetingsLanguage.name($0) < MeetingsLanguage.name($1) }
         let named = codes.map { (raw: $0, title: MeetingsLanguage.name($0), note: String?.none) }
+        // `sources.recorder.words.language` takes a two- or three-letter code only (config.ts), so a block such as
+        // `en-US` is a meeting language and no spoken one.
+        let spoken = named.filter { $0.raw.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil }
         return SidePanelSection(id: "language", title: "Language", rows: [
             choice(raw, "global.language", "Meetings are held in",
                    "Sets the labels of a transcript, the filler words and what is read on the screen.", named, default: "cs"),
             choice(raw, "sources.recorder.words.language", "Write our own recordings down in",
                    "For a meeting that no other app wrote down.",
                    [("", "The language above", "While that one is unchanged, each part is written down as it sounds."),
-                    ("auto", "As each part sounds", "Best for a meeting in several languages.")] + named, default: nil),
+                    ("auto", "As each part sounds", "Best for a meeting in several languages.")] + spoken, default: nil),
         ])
     }
 
@@ -184,6 +187,18 @@ enum MeetingsConfigCatalog {
 
     static func number(_ raw: JSONValue, _ path: String) -> Double? {
         if case .number(let value) = raw.at(SidePanelCatalog.segments(path)) { return value } else { return nil }
+    }
+
+    /// A saved number as the count a field shows: whole, and within what a `Double` holds exactly, so no huge value traps.
+    static func count(_ value: Double) -> Int {
+        let limit = 9_007_199_254_740_992.0
+        return Int(min(limit, max(-limit, value.rounded())))
+    }
+
+    /// A number picker's range with the saved value in it. A field that cannot show a value writes the end of its range
+    /// over it as soon as it loses the keyboard.
+    static func pickerRange(_ offered: Range<Int>, showing saved: Int) -> Range<Int> {
+        min(offered.lowerBound, saved)..<max(offered.upperBound, saved + 1)
     }
 
     static func flag(_ raw: JSONValue, _ path: String, _ title: String, _ detail: String, default fallback: Bool) -> SidePanelRow {

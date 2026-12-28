@@ -163,6 +163,9 @@ final class MeetingsVoiceSettingsTests: XCTestCase {
         XCTAssertEqual(read.maxConfidence, 0.69)
         XCTAssertEqual(read.minLines, MeetingsVoiceNaming.Exclusion.maxLines, "a huge count is clamped, never a trap")
 
+        let many = try raw(#"{"global":{"speakerLabels":{"voice":{"exclusion":{"minLines":5000}}}}}"#)
+        XCTAssertEqual(MeetingsVoiceNaming(raw: many).exclusion.minLines, 5000, "a saved count shows as it is")
+
         // The controls the card draws: each shows its own key's value and writes that key.
         var writes = [String: String]()
         let card = MeetingsVoiceNamingCard(naming: MeetingsVoiceNaming(raw: set)) { path, value in

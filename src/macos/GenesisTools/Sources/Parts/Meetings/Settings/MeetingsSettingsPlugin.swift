@@ -294,13 +294,17 @@ struct MeetingsRecordingPage: View {
                                  else if days == nil { model.set(Self.soundRetentionPath, 365) }
                              }))
         if let days {
+            let shown = Self.soundRetentionDays(days)
             NativeSettingsRow("Keep the sound for", detail: "The sound is deleted this many days after the meeting.") {
-                NativeSettingsNumberPicker("Keep the sound for", range: 1..<36_501, identifier: "meetings.capture.soundRetentionDays",
-                                           suffix: .counted("day"),
-                                           value: Binding(get: { Int(min(36_500, max(1, days))) }, set: { model.set(Self.soundRetentionPath, $0) }))
+                NativeSettingsNumberPicker("Keep the sound for", range: MeetingsConfigCatalog.pickerRange(1..<36_501, showing: shown),
+                                           identifier: "meetings.capture.soundRetentionDays", suffix: .counted("day"),
+                                           value: Binding(get: { shown }, set: { model.set(Self.soundRetentionPath, $0) }))
             }
         }
     }
+
+    /// The saved `audioRetentionDays` as the field shows it; the config takes any whole number of days from 1.
+    static func soundRetentionDays(_ saved: Double) -> Int { max(1, MeetingsConfigCatalog.count(saved)) }
 
     /// `when` names the case the worst cost belongs to: a screen that keeps changing, or one that changes a little at
     /// every slow check.
@@ -321,12 +325,14 @@ struct MeetingsRecordingPage: View {
             .disabled(!on)
         Divider()
         let reminder = ["sources", source, "autoRecord", "pauseReminderSec"]
+        let pauseSeconds = Self.pauseReminder(model.settingsRaw?.at(reminder))
         NativeSettingsRow("Remind about a paused recording after",
                           detail: "While the call goes on and the screen is not recorded. 0 never reminds."
                               + (on && auto?.notify == false ? " Off while it does not notify." : "")) {
-            NativeSettingsNumberPicker("Remind about a paused recording after", range: 0..<3601,
+            NativeSettingsNumberPicker("Remind about a paused recording after",
+                                       range: MeetingsConfigCatalog.pickerRange(0..<3601, showing: pauseSeconds),
                                        identifier: "\(identifier).pauseReminder", suffix: .text("s"),
-                                       value: Binding(get: { Self.pauseReminder(model.settingsRaw?.at(reminder)) },
+                                       value: Binding(get: { pauseSeconds },
                                                       set: { model.set(reminder, $0) }))
         }
         .disabled(!on || auto?.notify == false)
@@ -342,7 +348,7 @@ struct MeetingsRecordingPage: View {
     /// `pauseReminderSec` has no default in the config; the watcher then waits `PAUSE_REMINDER_SEC` (watch-auto.ts).
     static func pauseReminder(_ saved: JSONValue?) -> Int {
         guard case .number(let seconds)? = saved else { return 120 }
-        return Int(min(3600, max(0, seconds)))
+        return max(0, MeetingsConfigCatalog.count(seconds))
     }
 
     private func costLine(_ state: Loadable<CaptureCost>) -> String {
