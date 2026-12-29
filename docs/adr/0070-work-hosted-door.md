@@ -46,9 +46,14 @@ the `h_` prefix, and its members are slots `t1`, `t2` and so on), because a serv
 Main disadvantage: every new method must add a row to `METHOD_NEEDS` and decide who may call it on a server. That
 is the point of the table, but it is one more place to touch.
 
-Not built yet: the routed door of a Mac (`stores.json`, `tools work store join|use`, `--store`), which sends a project
-of a hosted store to its server. It waits for the owner's answer to the question where the store lives when the work
-web is hosted (one program with two modes and one remote door, a hosted read-only copy, or two stores that sync).
+Added 2026-12-29 19:32: the routed door of a Mac is built. The owner chose one program with two modes and one remote
+door. `callWorkDoor` (`src/work/doors/`) is the one call of every surface of a machine: `stores.json` names the joined
+servers and the project of each, a bound project goes through `remoteDoor` with the device token from the vault, and a
+name the file does not hold is refused, never written locally. With no file every call is local and reads no vault. The
+lint rule `no-local-work-door` keeps a new surface from calling the local door past the route. The trigger daemon and
+the loopback dashboard stay on the local store. A secret deposit says who sends it in the header `x-work-caller`, so the
+server refuses an agent's deposit; as with the claims of a call, this is what the sending machine says, and the device
+token is what proves the person.
 
 Rejected: a networked SQLite (a database connection has no person, and the rules would run on each caller's Mac); a
 separate server with a resource API (every method would exist twice); every door as an HTTP client, also on a Mac

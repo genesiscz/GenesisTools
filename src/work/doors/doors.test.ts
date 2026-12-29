@@ -23,6 +23,7 @@ interface Sent {
     url: string;
     authorization: string | null;
     body: string;
+    caller: string | null;
 }
 
 const sent: Sent[] = [];
@@ -38,6 +39,7 @@ function fakeServer(answer: (request: Sent) => unknown, failures = 0): void {
             url: String(input),
             authorization: headers.get("authorization"),
             body: typeof init?.body === "string" ? init.body : "",
+            caller: headers.get("x-work-caller"),
         };
         sent.push(request);
 
@@ -156,6 +158,19 @@ describe("callWorkDoor", () => {
         });
         expect(codes(await callWorkDoor("add", { title: "x", project: "Lost" }, HUB))).toEqual(["STORE_UNBOUND"]);
         expect(sent).toEqual([]);
+    });
+
+    test("a person's deposit says who sends it, and the secret is the body alone", async () => {
+        fakeServer(() => okAnswer({ slot: "connector-api-token", saved: true }));
+        const slot = {
+            kind: "connector-api-token" as const,
+            connector: "tracker",
+            project: PROJECT,
+            baseUrl: "https://tracker.example",
+        };
+        expect((await depositWorkDoor(slot, "dana-secret", HUB)).ok).toBe(true);
+        expect(sent[0]).toMatchObject({ method: "PUT", body: "dana-secret" });
+        expect(decodeURIComponent(sent[0]?.caller ?? "")).toContain('"kind":"owner"');
     });
 
     test("an agent saves no secret on a server store", async () => {

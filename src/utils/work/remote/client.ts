@@ -20,6 +20,7 @@ import {
     replyEnvelopeSchema,
     type SecretSlot,
     secretQueryOf,
+    WORK_CALLER_HEADER,
     WORK_ROUTES,
 } from "./routes";
 
@@ -87,7 +88,11 @@ export type ClientAuth = { kind: "cookie" } | { kind: "bearer"; token: () => Pro
 export interface WorkServerClient {
     readonly base: string;
     call(method: string, params: unknown, extra?: { call?: CallExtras; caller?: ActorClaims }): Promise<Reply<unknown>>;
-    deposit(slot: SecretSlot, secret: string): Promise<Reply<{ slot: SecretSlot["kind"]; saved: boolean }>>;
+    deposit(
+        slot: SecretSlot,
+        secret: string,
+        extra?: { caller?: ActorClaims }
+    ): Promise<Reply<{ slot: SecretSlot["kind"]; saved: boolean }>>;
     healthz(): Promise<Healthz>;
     auth<T>(provider: string, step: string, body: unknown): Promise<T>;
     codes(ask: CodesAsk): Promise<{ code: string; expiresTs: string }>;
@@ -240,14 +245,23 @@ export function workServerClient(options: { base: string; auth: ClientAuth; fetc
             return reply(method, text);
         },
 
-        async deposit(slot, secret) {
+        async deposit(slot, secret, extra = {}) {
             const name = `secret:${slot.kind}`;
             const text = await send({
                 name,
                 kind: "write",
                 verb: WORK_ROUTES.secret.verb,
                 path: `${WORK_ROUTES.secret.path(slot.kind)}?${secretQueryOf(slot).toString()}`,
-                headers: { "content-type": "text/plain; charset=utf-8" },
+                headers: {
+                    "content-type": "text/plain; charset=utf-8",
+                    ...(extra.caller !== undefined
+                        ? {
+                              [WORK_CALLER_HEADER]: encodeURIComponent(
+                                  SafeJSON.stringify(extra.caller, { strict: true })
+                              ),
+                          }
+                        : {}),
+                },
                 body: secret,
             });
             const answer = reply(name, text);

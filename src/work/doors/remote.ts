@@ -136,15 +136,17 @@ export function remoteDoor(route: ServerRoute, deps: { client?: WorkServerClient
                 return personRefusal("deposit");
             }
 
-            // The secret route takes no claims, so the rule "a person, never a person's agent" is held here.
-            if (actorOf(caller, { model: false }).actor.kind === "agent") {
+            const { claims } = await claimsOf(caller, false);
+
+            // The server refuses an agent too; refusing here keeps the secret on this machine.
+            if (claims.kind === "agent") {
                 return failReply("deposit", [
                     errorDiagnostic("HUMAN_ONLY", "A person saves a secret on a server store, not an agent."),
                 ]);
             }
 
             try {
-                return await client.deposit(slot, secret);
+                return await client.deposit(slot, secret, { caller: claims });
             } catch (error) {
                 return failed("deposit", route, error);
             }

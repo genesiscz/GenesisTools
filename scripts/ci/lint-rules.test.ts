@@ -1034,6 +1034,34 @@ describe("no-raw-clack-import", () => {
     });
 });
 
+describe("no-local-work-door", () => {
+    test("flags the local door's calls in every import shape", () => {
+        for (const source of [
+            'import { callWorkHere } from "./doors/service";',
+            'import { depositWorkHere, workServiceDoor } from "../doors/service";',
+            'export { callWorkHere } from "./doors/service";',
+            'import * as door from "./doors/service";',
+            'const { callWorkHere } = await import("@app/work/doors/service");',
+        ]) {
+            expect({ source, rules: rules(source, "src/work/example.ts") }).toEqual({
+                source,
+                rules: ["no-local-work-door"],
+            });
+        }
+    });
+
+    test("the doors, the hosts and serve keep it, and the other names of the module are free", () => {
+        const source = 'import { callWorkHere } from "../../doors/service";';
+
+        for (const file of ["src/work/doors/index.ts", "src/work/hosts/server.ts", "src/work/lib/server/serve.ts"]) {
+            expect({ file, rules: rules(source, file) }).toEqual({ file, rules: [] });
+        }
+
+        expect(rules('import { workServiceDoor } from "../../doors/service";')).toEqual([]);
+        expect(rules('import { callWorkDoor } from "./doors";')).toEqual([]);
+    });
+});
+
 describe("no-process-tool-spawn", () => {
     test("flags ps, lsof and pgrep in every spawn shape", () => {
         for (const source of [

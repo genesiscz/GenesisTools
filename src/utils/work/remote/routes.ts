@@ -12,6 +12,12 @@ export const WORK_API_PREFIX = "/api/work";
 /** The version of this wire. A server answers it in `healthz`. */
 export const WORK_API_VERSION = 1;
 
+/**
+ * Who deposits a secret, on the secret route: the claims of the call body as URI-encoded JSON, because the body there
+ * is the secret alone. Absent: a person. A cookie request is its person at the web, whatever this says.
+ */
+export const WORK_CALLER_HEADER = "x-work-caller";
+
 const callerHostSchema = z.object({
     app: z.literal("t3code"),
     threadId: z.string(),
