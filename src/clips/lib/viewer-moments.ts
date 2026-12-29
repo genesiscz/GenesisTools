@@ -69,8 +69,13 @@ export function groupViewerClips<C extends ViewerClip>(clips: readonly C[]): Vie
     return chainsOf(clips)
         .flatMap((chain): ViewerGroup<C>[] => {
             const peakSec = peakOf(chain);
-            const own = chain.filter((clip) => clip.atSec <= peakSec && endOf(clip) >= peakSec);
-            const rest = chain.filter((clip) => !own.includes(clip));
+            const own: C[] = [];
+            const rest: C[] = [];
+
+            for (const clip of chain) {
+                (clip.atSec <= peakSec && endOf(clip) >= peakSec ? own : rest).push(clip);
+            }
+
             const group = {
                 clips: own,
                 fromSec: middle(own, (clip) => clip.atSec),

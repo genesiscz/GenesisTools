@@ -13,7 +13,7 @@ import { setPaused } from "../auto";
 import { PLACES_VERSION, saveCandidates } from "../candidates";
 import { ratedWith } from "../chat-load";
 import { listClips, readClip, saveClip } from "../clip";
-import { clipCards } from "../clip-cards";
+import { clipCards, openRuns } from "../clip-cards";
 import { decideClip, PERSON } from "../clip-decision";
 import { nameOf } from "../clip-name";
 import { acceptProposals, proposeForMovie } from "../clip-proposals";
@@ -268,6 +268,32 @@ test("a job has the name of a clip, a stream or a folder, and says what came of 
     expect(whatCame(run("twitch-1", { state: "failed" }))).toBeNull();
 });
 
+test("a clip finds in the one reading of the queue the run that two searches of it found", () => {
+    const sources = ["https://example.com/v/1", "https://example.com/v/2", "twitch-1000001", "clip:c1", "clip:c2"];
+    const rows = Array.from({ length: 80 }, (_, i) =>
+        run(sources[i % 7] ?? "folder-x", {
+            state: i % 11 === 0 ? "done" : "queued",
+            target: { vodId: i % 3 === 0 ? undefined : `vod-${i % 9}` },
+        })
+    );
+    const asked = (row: SavedJob) => (row.params as { request: { source: string } }).request.source;
+    const open = rows.filter((row) => isOpen(row) && row.job.kind === "prepare");
+    const runFor = openRuns(rows);
+
+    for (const clipId of ["c1", "c2", "c3"]) {
+        for (let vod = 0; vod < 12; vod++) {
+            const source = { id: `vod-${vod}`, from: sources[vod % sources.length] };
+            const own = open.find((row) => asked(row) === `clip:${clipId}`);
+            const stream = open.find(
+                (row) => row.job.target.vodId === source.id || [source.from, source.id].includes(String(asked(row)))
+            );
+            const found = runFor(clipId, { source } as PrepareFile);
+            expect(found?.run).toBe(own ?? stream);
+            expect(found?.isOwn).toBe(own ? true : found && false);
+        }
+    }
+});
+
 test("a clip that is made says how far it is, also when somebody asked for it alone", () => {
     const own = clip("a");
     writeFileSync(own.movie, "");
@@ -353,6 +379,8 @@ test("a finished clip has the length, the laughs and the colour of what is left 
     const later = new Date(Date.now() + 5000);
     utimesSync(projectPathFor(movie), later, later);
     expect(card()?.previewIsNow).toBe(false);
+    // Nobody saved where its cuts were, so no second of the clip's own movie says anything about it.
+    expect(card()?.marks).toBeUndefined();
 });
 
 test("two names of one person are put together by him alone, and he can take it back", async () => {

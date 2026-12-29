@@ -26,6 +26,9 @@ const LOOP_WORDS = 8;
 /** In a loop the model says the same few words again and again. Real speech repeats itself less. */
 const LEAST_NEW_WORDS = 0.6;
 const NO_VOWEL = /^[^aeiouyáéěíóúůýäôö]+$/iu;
+/** A letter of another script. The vowels above are Latin ones and say nothing about such a word. */
+const OTHER_SCRIPT = /[^\p{Script=Latin}\p{N}\p{M}]/u;
+const isNoise = (word: string) => NO_VOWEL.test(word) && !OTHER_SCRIPT.test(word);
 
 const wordsOf = (text: string) =>
     foldChat(text)
@@ -72,7 +75,7 @@ function withoutEchoes(lines: readonly HeardLine[]): HeardLine[] {
 export function heardLines(lines: readonly HeardLine[], durationSec: number): SpokenLine[] {
     const said = withoutEchoes(lines).filter(({ text }) => {
         const words = wordsOf(text);
-        return words.length > 0 && !words.every((word) => NO_VOWEL.test(word)) && !isLoop(text);
+        return words.length > 0 && !words.every(isNoise) && !isLoop(text);
     });
     const nexts = nextGreater(said.map(({ start }) => start));
     return said.flatMap(({ text, start, end }, index) => {

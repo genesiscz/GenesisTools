@@ -11,6 +11,7 @@ import {
     wholeProject,
     writeProject,
 } from "@genesiscz/utils/recording-editor/project";
+import { warningsOf } from "./card-warnings";
 import { fights } from "./claims";
 import { saveClip } from "./clip";
 import { acceptProposals, dropProposals, mayStand, proposeForMovie, viewersOf } from "./clip-proposals";
@@ -19,7 +20,7 @@ import { effectsOff, switchEffect } from "./effect-settings";
 import { withoutNames } from "./effects/chat-punchline";
 import type { Box, Fact } from "./facts";
 import { saveFacts } from "./facts";
-import type { Proposal } from "./proposals";
+import { type Proposal, proposalSchema, saveProposals } from "./proposals";
 import { readStreamerMemory, streamerMemorySchema } from "./streamer-memory";
 import { closeness, contextWith, factsWith, HEAD, heads, of, SOURCE, speech, WEBCAM } from "./test-facts";
 
@@ -312,6 +313,24 @@ describe("the budget", () => {
         expect(
             fights(made({ ops: [{ op: "frame", aspect: "9:16" }] }), made({ ops: [{ op: "frame", aspect: "1:1" }] }))
         ).toBe(true);
+    });
+});
+
+describe("warnings beside a finished clip", () => {
+    test("a stretch whose start was cut away keeps its warning, at the first second that plays", () => {
+        const folder = mkdtempSync(join(tmpdir(), "clips-warning-"));
+        const movie = join(folder, "movie.mp4");
+        const warning = { id: "w1", effect: "do-not-clip", atSec: 2, toSec: 9, size: "small", score: 1, ops: [] };
+        const reason = "He asks for no clip at 2 to 9 s";
+        saveProposals({
+            version: 1,
+            movie,
+            proposals: [proposalSchema.parse({ ...warning, reason, state: "proposed" })],
+        });
+        const spans = [{ atSec: 0, fromSec: 5, toSec: 20, speed: 1 }];
+        const [shown] = warningsOf(movie, { path: movie, isNow: true, spans }, null);
+        expect(shown).toMatchObject({ atSec: 0, say: "He asks for no clip at 0:00" });
+        rmSync(folder, { recursive: true, force: true });
     });
 });
 

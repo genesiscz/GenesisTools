@@ -106,6 +106,29 @@ describe("the lists of a site", () => {
     });
 });
 
+describe("the movie under the pointer", () => {
+    test("a kept address asks the site about the clip no second time", async () => {
+        const { asked, providers } = standIn();
+        const sources = new BrowseSources(
+            {
+                ...providers,
+                kick: {
+                    ...providers.kick,
+                    fetchClip: async (id) => {
+                        asked.push(`clip ${id}`);
+                        return siteClip(id);
+                    },
+                    clipMedia: async () => ({ url: "https://example.com/movie.m3u8", quality: "source", best: true }),
+                },
+            },
+            () => 1_000
+        );
+        await sources.play("kick", "z");
+        expect(await sources.play("kick", "z")).toBe("https://example.com/movie.m3u8");
+        expect(asked).toEqual(["clip z"]);
+    });
+});
+
 describe("what cannot be taken", () => {
     test("a stream for subscribers is told in the list, and no network in plain words", async () => {
         const { providers } = standIn();
@@ -146,8 +169,8 @@ describe("a take", () => {
             made.push(`video ${ids.join(",")}`);
             return "video-1";
         },
-        addToVideo: async (video, ids) => {
-            made.push(`${video} gets ${ids.join(",")}`);
+        addToVideo: async (video, ids, before) => {
+            made.push(`${video} gets ${ids.join(",")}${before ? ` before ${before}` : ""}`);
         },
         changed: () => {},
     });
@@ -206,7 +229,7 @@ describe("a take", () => {
         expect(readTake(take.id)?.items.map((item) => item.state)).toEqual(["done", "failed", "done"]);
         expect(readTake(take.id)?.items[1].error).toContain("The site did not answer");
         await run(new Set(), ["i2"]);
-        expect(made).toEqual(["prepare 1", "prepare 3", "video 1,3", "prepare 2", "video-1 gets 2"]);
+        expect(made).toEqual(["prepare 1", "prepare 3", "video 1,3", "prepare 2", "video-1 gets 2 before 3"]);
         expect(readTake(take.id)?.video).toBe("video-1");
     });
 });

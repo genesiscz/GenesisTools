@@ -40,6 +40,7 @@ describe("the post of a video", () => {
         expect(post.madeText).toContain("Clips from:\nalice:");
         expect(post.titles[0]).toBe("Hook of a");
         expect(writePost({ title: "My <week>", language: "en" }, clips, "").titles[0]).toBe("My week");
+        expect(writePost({ title: "<<>>", language: "en" }, [], "").titles).toEqual(["Video"]);
     });
 
     test("a wide video is no Short for YouTube, and nothing about it stops the post", () => {

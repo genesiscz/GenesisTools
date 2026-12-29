@@ -241,6 +241,19 @@ describe("clips of viewers", () => {
         );
     });
 
+    test("every clip stands in exactly one moment, also in a long chain of them", () => {
+        const many = Array.from({ length: 200 }, (_, at) => clip((at * 7) % 900, 1 + (at % 5), at));
+        const groups = groupViewerClips(many);
+        const placed = groups.flatMap((group) => group.clips);
+
+        expect(placed).toHaveLength(many.length);
+        expect(new Set(placed)).toEqual(new Set(many));
+
+        for (const { clips, peakSec } of groups) {
+            expect(clips.every((item) => item.atSec <= peakSec && item.atSec + item.durationSec >= peakSec)).toBe(true);
+        }
+    });
+
     test("what most viewers cut out says where the moment starts and ends", () => {
         const cut = (atSec: number, toSec: number, views = 1) => ({
             ...clip(atSec, views, "x"),
@@ -343,6 +356,11 @@ describe("words that a model heard", () => {
             ...loop,
         ];
         expect(heardLines(lines, 30)).toEqual([{ text: "Hej, kdo mi to naboural?", start: 9, end: 11 }]);
+    });
+
+    test("a line in another script is speech, not a noise", () => {
+        const lines = [line("Привет всем", 1, 2), line("こんにちは", 3, 4), line("Khh...", 5, 6)];
+        expect(heardLines(lines, 30).map(({ text }) => text)).toEqual(["Привет всем", "こんにちは"]);
     });
 
     test("a line without an end stops at the next one or at the end of the clip", () => {

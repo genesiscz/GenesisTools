@@ -316,7 +316,10 @@ describe("reaction first", () => {
         const scene = contextWith({ layout });
         const moment = { fromSec: 18, toSec: 20, peakSec: 18.2, score: 1, sure: 1, say: "", parts: [] };
         const own = { ...scene.values(reactionFirst.id, reactionFirst.params), when: { fromSec: 6, toSec: 8 } };
-        expect(reactionFirst.build(moment, own, { facts, context: scene })).toMatchObject({ fromSec: 0, toSec: 2 });
+        const built = reactionFirst.build(moment, own, { facts, context: scene });
+        expect(built).toMatchObject({ fromSec: 0, toSec: 2 });
+        // The words count back from what was shown, not from a peak that the moved teaser does not hold.
+        expect(built).toMatchObject({ values: { text: "O 8 s dřív" } });
     });
 
     test("a loud voice alone, a reaction at the start and a hidden face give none", () => {

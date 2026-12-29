@@ -88,7 +88,8 @@ export interface TakeDeps {
     /** Every step that a new clip gets (scan, ideas, titles). */
     prepare(clip: Clip, by: Actor): void;
     startVideo(clipIds: string[], options: { title: string | null; format: string }): Promise<string>;
-    addToVideo(video: string, clipIds: string[]): Promise<void>;
+    /** `before` is the clip in front of which they go; null, or one that is no longer in the video, means the end. */
+    addToVideo(video: string, clipIds: string[], before: string | null): Promise<void>;
     changed(): void;
 }
 
@@ -188,10 +189,31 @@ async function makeVideo({ id, came, deps }: { id: string; came: string[]; deps:
     }
 
     if (take.video) {
+        // Each goes in front of the next clip of the list that the video has, so the order stays the one of the list.
+        const comes = new Set(came);
+        const places = new Map<string | null, string[]>();
+        let next: string | null = null;
+
+        for (const { clipId, state } of take.items.toReversed()) {
+            if (clipId && comes.has(clipId)) {
+                places.set(next, [clipId, ...(places.get(next) ?? [])]);
+            } else if (clipId && state === "done") {
+                next = clipId;
+            }
+        }
+
+        const waiting = new Set(came);
+
         try {
-            await deps.addToVideo(take.video, came);
+            for (const [before, clipIds] of [...places].toReversed()) {
+                await deps.addToVideo(take.video, clipIds, before);
+
+                for (const clipId of clipIds) {
+                    waiting.delete(clipId);
+                }
+            }
         } catch (error) {
-            for (const item of take.items.filter(({ clipId }) => clipId && came.includes(clipId))) {
+            for (const item of take.items.filter(({ clipId }) => clipId && waiting.has(clipId))) {
                 setItem(id, item.key, { state: "failed", error: "It did not get into the video." });
             }
 

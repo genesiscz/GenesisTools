@@ -6,6 +6,9 @@ export interface SourceText {
     text: string;
     /** Where it stands in the finished picture. */
     box: Box;
+    /** When the source shows it, in seconds of the clip: it is read once a second. */
+    fromSec: number;
+    toSec: number;
 }
 
 /** A line of which less is seen is a rest at the edge, and no text to keep free. */
@@ -25,6 +28,11 @@ export function sourceTextsIn(
             const sec = Math.min(toSec, Math.max(fromSec, line.atSec)) + 0.05;
             return shownIn(viewsAt(project, sec), line.box)
                 .filter(({ across, down }) => across > LEAST_SEEN && down > LEAST_SEEN)
-                .map(({ box }) => ({ text: line.text, box }));
+                .map(({ box }) => ({
+                    text: line.text,
+                    box,
+                    fromSec: line.atSec,
+                    toSec: (line.toSec ?? line.atSec) + 1,
+                }));
         });
 }

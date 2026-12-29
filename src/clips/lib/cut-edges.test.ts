@@ -58,6 +58,13 @@ describe("a clean cut", () => {
         expect(cut.toSec).toBeLessThan(32);
     });
 
+    test("no sentence or pause inside a reaction ends the cut", () => {
+        const sound = levels([[29, 29.4]], [[30.5, 36]]);
+        const words = [...sentence(10, "tohle je začátek"), ...sentence(34.3, "a to je")];
+        const cut = snapCut({ fromSec: 10, toSec: 31, words, levels: sound, within });
+        expect(cut.toSec).toBeGreaterThanOrEqual(35.75);
+    });
+
     test("keeps the laugh after the joke", () => {
         const sound = levels(
             [

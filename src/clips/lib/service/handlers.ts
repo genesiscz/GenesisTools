@@ -80,7 +80,7 @@ import { compilationHandlers } from "./areas/compilation/handlers";
 import { exportHandlers } from "./areas/export/handlers";
 import { jobHandlers } from "./areas/job/handlers";
 import { momentsHandlers } from "./areas/moments/handlers";
-import { postPlanHandlers, stopPost } from "./areas/post-plan/handlers";
+import { postPlanHandlers, stopPost, TOO_LATE_TO_STOP } from "./areas/post-plan/handlers";
 import { recordingHandlers } from "./areas/recording/handlers";
 import { settingsHandlers } from "./areas/settings/handlers";
 import { shapeHandlers } from "./areas/shape/handlers";
@@ -847,8 +847,7 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
             // Only a person's Stop comes this way; a service that ends cancels its jobs itself. His word is on the disk
             // before the run is cut. A post that its site may have is not cut: only the answer would be lost.
             if (saved && isOpen(saved) && !stopPost(saved.job)) {
-                const why = "It is too late to stop it: the site may have the post already. Look there.";
-                throw new RpcError(CLIPS_ERRORS.refused, why);
+                throw new RpcError(CLIPS_ERRORS.refused, TOO_LATE_TO_STOP);
             }
 
             const job = jobs.cancel(jobId);

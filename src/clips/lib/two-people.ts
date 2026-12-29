@@ -67,8 +67,20 @@ export function twoPeople(
         })
         .sort((a, b) => a.atSec - b.atSec);
 
+    // The pairs are in the order of time, so the two ends of the window only move on.
+    let low = 0;
+    let high = 0;
+
     return pairs.map((pair) => {
-        const near = pairs.filter((other) => Math.abs(other.atSec - pair.atSec) <= AROUND_SEC);
+        while (pair.atSec - pairs[low].atSec > AROUND_SEC) {
+            low++;
+        }
+
+        while (high < pairs.length && pairs[high].atSec - pair.atSec <= AROUND_SEC) {
+            high++;
+        }
+
+        const near = pairs.slice(low, high);
         const mouths = (side: "left" | "right") =>
             near.flatMap((other) => (other[side].mouthOpen === null ? [] : [other[side].mouthOpen]));
         return { ...pair, talk: { left: spread(mouths("left")), right: spread(mouths("right")) } };

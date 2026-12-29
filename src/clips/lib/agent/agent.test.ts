@@ -22,10 +22,11 @@ import { clipSecondAt, playedRange, playsAt, spread } from "./clock";
 import { differenceOf } from "./diff";
 import { seekOf } from "./frames";
 import { clipHandle } from "./handle";
+import { isWholeClip } from "./on-screen";
 import { opsHelp, unknownOps } from "./ops-help";
 import { patchPlan } from "./patch";
 import { columnsFor, wrapped } from "./pictures";
-import { barsOf, loudestSeconds, quietParts, saidBetween } from "./sound";
+import { barsOf, clipStretches, loudestSeconds, quietParts, saidBetween } from "./sound";
 import { clipIdOf, secondIn } from "./start";
 import { shownIn, viewsAt } from "./views";
 
@@ -308,6 +309,16 @@ describe("the editor's eye", () => {
         expect(seen(0.1)[0].repair?.ops?.[0].op).toBe("redact");
         expect(seen(0.3)).toEqual([]);
         expect(seen(0)).toEqual([]);
+        // Two sightings get a blur each, and what stands between them stays sharp.
+        const early = { ...line(0.1, "Top donation: alice 300"), toSec: 3 };
+        const late = { ...early, atSec: 12, toSec: 14 };
+        const apart = findingsOf(evidence({ project, facts: { ...facts(early), facts: [early, late] } })).find(
+            ({ rule }) => rule === "text-cut"
+        );
+        const blurs = (apart?.repair?.ops ?? []).flatMap((op) => (op.op === "redact" ? [[op.from, op.to]] : []));
+        expect(blurs).toHaveLength(2);
+        expect(Number(blurs[0]?.[1])).toBeLessThan(6);
+        expect(Number(blurs[1]?.[0])).toBeGreaterThan(10);
         // The viewer sees the line for as long as the result shows it: half as long at double speed.
         const fast = { ...project, clips: [{ id: "c1", fromUs: 0, toUs: 20 * SECOND, speed: 2 }] };
         const twice = [line(0.1, "Top donation: alice 300"), line(0.1, "Top donation: alice 300")];
@@ -590,6 +601,12 @@ describe("the doors for an agent", () => {
         expect(shown.map(([, n, id]) => clipIdOf("same words", Number(n)) === id)).toEqual([true, true]);
     });
 
+    it("a blank name picks no clip, also when there is only one that it could mean", () => {
+        saveClip({ ...CLIP, id: "x-first", title: "Something else" });
+
+        expect(() => clipIdOf("   ")).toThrow("Name the clip");
+    });
+
     it("the command of a preview posts what was shown, with every choice in it", () => {
         const shown = {
             channel: "my-clips",
@@ -695,6 +712,39 @@ describe("two texts over one text of the stream", () => {
         const found = textOverText(evidence({ project: both, texts: drawnTexts(both), facts, faces: [] }));
         const ids = found.flatMap(({ repair }) => repair?.ops ?? []).map((op) => (op.op === "setText" ? op.id : ""));
         expect(ids.sort()).toEqual(["t1", "t2"]);
+    });
+
+    it("counts only the time in which both show", () => {
+        const texts = editProjectSchema.parse({ ...edit(), texts: [text("t1", 0.4)] }).texts;
+        const found = (fact: Fact, project = edit({ texts })) =>
+            textOverText(
+                evidence({ project, texts: drawnTexts(project), facts: { ...facts, facts: [fact] }, faces: [] })
+            );
+        const short = { ...line, atSec: 5, toSec: 5 };
+        expect(found(short)[0]?.sees).toContain("for 1 s");
+        // What the cut took away is not seen: the text shows from 2 to 6 s, the line only before 2.5 s of it.
+        expect(found({ ...line, atSec: 1, toSec: 1.5 })).toEqual([]);
+    });
+});
+
+describe("what counts is what plays", () => {
+    it("names the seconds of each piece between two seconds of the result", () => {
+        expect(clipStretches(cutAtFive(), 3, 7)).toEqual([
+            { from: 3, to: 5 },
+            { from: 8, to: 10 },
+        ]);
+        expect(clipStretches(edit(), 3, 7)).toEqual([{ from: 3, to: 7 }]);
+    });
+
+    it("takes a slowed part as long as it plays", () => {
+        const slowed = edit({
+            clips: [
+                { id: "c1", fromUs: 0, toUs: 10 * SECOND, speed: 1 },
+                { id: "c2", fromUs: 10 * SECOND, toUs: 12 * SECOND, speed: 0.1 },
+            ],
+        });
+        expect(isWholeClip({ atSec: 0, toSec: 10 }, slowed)).toBe(false);
+        expect(isWholeClip({ atSec: 2, toSec: 12 }, slowed)).toBe(true);
     });
 });
 

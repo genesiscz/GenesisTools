@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { htmlToText } from "@genesiscz/utils/markdown/html-to-text";
 import { CZECH_PAIRS, ENGLISH_PAIRS, type Pair } from "./__fixtures__/sentence-pairs";
 import { checkSentence } from "./evidence";
-import { saysSame } from "./same-words";
+import { heardAgainst, saysSame } from "./same-words";
 import { SCIENCE } from "./science";
 import type { StudioScene } from "./types";
 
@@ -105,4 +105,10 @@ test("a page that says a thing is hot does not say that it is too hot", () => {
     });
     expect(saysSame("The oven is too hot", page("The oven is hot."), "en")).toBe(false);
     expect(saysSame("The oven is hot too", page("The oven is hot."), "en")).toBe(true);
+});
+
+test("a voice that names another operator than the written one is a fault", () => {
+    expect(heardAgainst("3 + 4", "three plus four", "en").faults).toEqual([]);
+    expect(heardAgainst("3 + 4", "three times four", "en").faults).toEqual([expect.stringContaining("other words")]);
+    expect(heardAgainst("3 = 3", "three plus three", "en").faults).toEqual([expect.stringContaining("other words")]);
 });

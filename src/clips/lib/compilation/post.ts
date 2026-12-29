@@ -102,7 +102,9 @@ export function writePost(
     const madeText = [intro.join("\n"), chapters, credits.length > 0 ? `Clips from:\n${credits.join("\n")}` : ""]
         .filter(Boolean)
         .join("\n\n");
-    return { titles: titles.length > 0 ? titles : [title || "Video"], chapters, credits, madeText };
+    // Nothing to offer: a title of only < and > leaves nothing after cleaning, so it is cleaned here too.
+    const fallback = short(clean(title) || "Video", MOST_TITLE);
+    return { titles: titles.length > 0 ? titles : [fallback], chapters, credits, madeText };
 }
 
 /** What is made is made for the viewers of the video: a rude word that its level keeps out of a title is not in it. */

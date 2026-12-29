@@ -1,4 +1,4 @@
-import type { EditProject } from "@genesiscz/utils/recording-editor/project";
+import { clipOutputUs, type EditProject } from "@genesiscz/utils/recording-editor/project";
 import { EFFECTS } from "../director";
 import type { Proposal } from "../proposals";
 import { clipSecondAt, piecesOf, playingsOf, STILL_SPEED } from "./clock";
@@ -12,12 +12,18 @@ export const titleOf = (effect: string) => EFFECTS.find(({ id }) => id === effec
 
 /** Whether an effect is on for nearly all that plays: after a trim that is another part than the loaded seconds. */
 export function isWholeClip(item: { atSec: number; toSec: number }, project: EditProject): boolean {
-    const parts = project.clips.map(({ fromUs, toUs }) => ({ from: fromUs / 1e6, to: toUs / 1e6 }));
-    const plays = parts.reduce((sum, { from, to }) => sum + to - from, 0);
-    const covered = parts.reduce(
-        (sum, { from, to }) => sum + Math.max(0, Math.min(to, item.toSec) - Math.max(from, item.atSec)),
-        0
-    );
+    let plays = 0;
+    let covered = 0;
+
+    // By what a viewer sees: a slowed part or a held frame plays longer than its seconds of the clip.
+    for (const piece of project.clips) {
+        const [from, to] = [piece.fromUs / 1e6, piece.toUs / 1e6];
+        const length = clipOutputUs(piece) / 1e6;
+        const shared = Math.max(0, Math.min(to, item.toSec) - Math.max(from, item.atSec));
+        plays += length;
+        covered += to > from ? (length * shared) / (to - from) : 0;
+    }
+
     return covered >= plays * WHOLE_SHARE;
 }
 

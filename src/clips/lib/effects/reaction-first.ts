@@ -115,7 +115,9 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
         }
 
         const during = { fromSec: start, toSec: start + LABEL_SEC };
-        const text = own.text ?? earlier(context.language, Math.round(moment.peakSec - start));
+        // The jump is measured from what was shown first: a teaser that a person moved may not hold the peak.
+        const shown = own.when ? Math.min(to, Math.max(from, moment.peakSec)) : moment.peakSec;
+        const text = own.text ?? earlier(context.language, Math.round(shown - start));
         const label = writeText({
             scene,
             own,

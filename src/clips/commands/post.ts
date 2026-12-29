@@ -359,6 +359,10 @@ function registerPosts(program: Command): void {
         .option("--json", "print as JSON")
         .action(async (clipId: string | undefined, flags: PostsFlags) => {
             if (flags.link !== undefined || flags.forget) {
+                if (flags.link !== undefined && flags.forget) {
+                    throw new Error("--link says that the post is out, --forget that it is not. Give one of them.");
+                }
+
                 if (!clipId) {
                     throw new Error(`Name the clip: ${toolCommand("clips posts")} <clip> --link <url>`);
                 }

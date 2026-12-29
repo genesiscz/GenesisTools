@@ -20,6 +20,8 @@ import type { Changed, clipsApi, Job } from "../../protocol";
 const CLOCK: Actor = { kind: "app", name: "the clock of the posts", session: null };
 type PostPlanMethod = "post.plan" | "post.due" | "queue.alarm";
 
+export const TOO_LATE_TO_STOP = "It is too late to stop it: the site may have the post already. Look there.";
+
 /**
  * A person stopped the job of a post, and the clock must not take that post up again. It is written before the job is
  * cut. False: the site may have the post already, so the job is left alone until it knows what became of it.

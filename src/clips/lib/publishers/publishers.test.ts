@@ -5,6 +5,7 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { testChildEnv } from "@genesiscz/utils/test/child-env";
 import { Command } from "commander";
+import { registerPostCommands } from "../../commands/post";
 import { pickMethod } from "../../commands/publishers";
 import { registerPublishingCommands } from "../../commands/publishing";
 import { readChannels, saveChannels } from "../channels";
@@ -565,6 +566,17 @@ test("the preview of a video of many clips has no note about the title, the cred
     saveClip({ ...readClip(CLIP_ID), streamer: null, origin: { kind: "compilation", compilation: id } });
     // Nothing is in this video yet, so its text is empty, and that is all there is to say.
     expect(await notes()).toEqual(["the caption is empty"]);
+});
+
+describe("clips posts", () => {
+    test("takes a link or the word that it is not there, never both at once", async () => {
+        const program = new Command();
+        registerPostCommands(program);
+        const run = program.parseAsync(["posts", CLIP_ID, "--link", "https://x.com/a/status/1", "--forget"], {
+            from: "user",
+        });
+        await expect(run).rejects.toThrow("Give one of them");
+    });
 });
 
 describe("clips config", () => {

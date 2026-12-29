@@ -882,6 +882,9 @@ describe("a person changes a clip", () => {
         changeByFlags("silence-meter", { off: true });
         expect(comes()).toBe("never");
         expect(() => changeByFlags("silence-meter", { on: true, off: true })).toThrow("not both");
+        expect(() => changeByFlags("silence-meter", { always: true, on: true, off: true })).toThrow("not both");
+        expect(() => changeByFlags("silence-meter", { always: true, off: true })).toThrow("--always or --off");
+        expect(comes()).toBe("never");
         expect(() => changeEffects("music-warning", { comes: "always" })).toThrow("cannot be in every clip");
         expect(() => changeEffects("bleep", { comes: "always" })).toThrow("cannot be in every clip");
         // A command that is refused changes nothing, also the part of it that stands before the wrong flag.

@@ -184,7 +184,7 @@ const sameEdit = (a: EditProject, b: EditProject): boolean =>
     Bun.deepEquals({ ...a, revision: 0, updatedBy: undefined }, { ...b, revision: 0, updatedBy: undefined });
 
 /** A yes counts for what the person saw: everything that would go now was in it. */
-function isCovered(ask: WorkQuestion, seen: Pick<WorkQuestion, "lost" | "touched">): boolean {
+export function isCovered(ask: WorkQuestion, seen: Pick<WorkQuestion, "lost" | "touched">): boolean {
     const within = (now: readonly string[], then: readonly string[]) => {
         const left = [...then];
         return now.every((item) => {

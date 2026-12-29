@@ -28,7 +28,7 @@ const written = fileMemory<Raw[]>(MOST_CLIPS);
 const music = fileMemory<Array<{ fromSec: number; toSec: number }>>(MOST_CLIPS);
 const clock = (sec: number) => formatTimecode(sec, { hours: "auto" });
 /** " at 54.4 s", " at 2 to 6 s": the time of the clip's own movie in a sentence. */
-const AT = / at (\d+(?:\.\d+)?)(?: to \d+(?:\.\d+)?)? s\b/u;
+const AT = / at (\d+(?:\.\d+)?)(?: to (\d+(?:\.\d+)?))? s\b/u;
 /** A cut is named by a rounded second, and that can lie a little beside the part that is kept. */
 const BESIDE = [0, 0.06, -0.06];
 
@@ -58,9 +58,12 @@ function onStage(row: Raw, stage: StageMovie | null): ClipCard["warnings"] {
         return [row];
     }
 
-    const named = AT.exec(row.say)?.[1];
+    const [, named, end] = AT.exec(row.say) ?? [];
     const wanted = named === undefined ? row.atSec : Number(named);
-    const at = BESIDE.map((by) => secondIn(spans, wanted + by)).find((sec) => sec !== null);
+    // Of a stretch whose start is cut away, the first second that still plays counts.
+    const at =
+        BESIDE.map((by) => secondIn(spans, wanted + by)).find((sec) => sec !== null) ??
+        (end === undefined ? undefined : playedAt(spans, { fromSec: wanted, toSec: Number(end) })[0]?.fromSec);
     return at === undefined || at === null ? [] : [{ ...row, atSec: at, say: row.say.replace(AT, ` at ${clock(at)}`) }];
 }
 

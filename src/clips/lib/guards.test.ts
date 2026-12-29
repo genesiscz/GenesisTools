@@ -306,6 +306,13 @@ describe("private data that stands on a line more than once", () => {
         const [built] = privateBlur.propose(facts, contextWith({ values: words }));
 
         expect(built.ops).toHaveLength(3);
+        const onTheLine = built.ops.flatMap((op) =>
+            op.op === "redact" && op.rect.y < 0.5 ? [[op.rect.x, op.rect.x + op.rect.width]] : []
+        );
+        // One stands at the start of the line and one at its end: two on the same word would be two as well.
+        expect(onTheLine).toHaveLength(2);
+        expect(Math.min(...onTheLine.map(([from]) => from))).toBeLessThanOrEqual(0.1);
+        expect(Math.max(...onTheLine.map(([, to]) => to))).toBeGreaterThanOrEqual(0.7);
     });
 
     test("a value that was read a little beside its place stays covered at both", () => {
@@ -317,6 +324,7 @@ describe("private data that stands on a line more than once", () => {
         const [op] = proposal.ops;
 
         expect(proposal.ops).toHaveLength(1);
+        expect(op.op === "redact" ? op.rect.x : 1).toBeLessThanOrEqual(0.11);
         expect(op.op === "redact" ? op.rect.x + op.rect.width : 0).toBeGreaterThanOrEqual(0.47);
     });
 });

@@ -20,6 +20,7 @@ const ROOM_AGAIN_MS = 10_000;
 /** A share is written to the disk at most this often; the window hears each one. */
 const WRITE_EVERY_MS = 2_000;
 const STUCK = "Nothing moved for 30 minutes, so it was stopped to let the others go on.";
+const MAY_BE_OUT = "The site may have the post already. Look there.";
 
 export interface JobRequest extends Partial<Omit<SavedRequest, "kind" | "label" | "target" | "by">> {
     kind: JobKind;
@@ -147,6 +148,13 @@ export class JobQueue extends JobDesk {
 
     cancel(id: string): Job | undefined {
         const live = this.live.get(id);
+
+        if (live && isOnItsWay(live)) {
+            // As with "Stop all": cutting it would only lose the answer of the site. He reads that the post may be out.
+            live.saved = { ...live.saved, job: { ...live.saved.job, message: MAY_BE_OUT } };
+            this.publish(live.saved.job);
+            return live.saved.job;
+        }
 
         if (live) {
             live.stop = "cancel";
@@ -514,7 +522,8 @@ export class JobQueue extends JobDesk {
         return this.runners.run(job, params, context);
     }
 
-    private failed({ saved, stop }: Live, error: unknown): void {
+    private failed(live: Live, error: unknown): void {
+        const { saved, stop } = live;
         const { id, kind } = saved.job;
 
         if (stop === "service") {
@@ -528,7 +537,7 @@ export class JobQueue extends JobDesk {
         }
 
         if (stop === "stuck") {
-            this.end(id, "failed", STUCK);
+            this.end(id, "failed", isOnItsWay(live) ? `${STUCK} ${MAY_BE_OUT}` : STUCK);
             return;
         }
 

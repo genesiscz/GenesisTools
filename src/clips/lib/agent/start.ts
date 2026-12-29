@@ -102,6 +102,12 @@ export function clipIdOf(name: string | number, n?: number): string {
     }
 
     const wanted = name.trim().toLowerCase();
+
+    // Every title holds the empty text, so a blank name would pick a clip that nobody named.
+    if (!wanted) {
+        throw new Error(`Name the clip. There are:\n${list(rows)}`);
+    }
+
     const own = clipRows({ streamer: wanted });
 
     if (own.length > 0) {

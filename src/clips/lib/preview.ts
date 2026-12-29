@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { computeEdit, openProject } from "@app/recorder/lib/edit";
 import { exportAnswerSchema, exportArgv, type FaceRun, faceAnswer } from "@app/recorder/lib/library";
@@ -175,7 +175,9 @@ export async function renderPreview(
             throw new Error(answer.error ?? "the picture of the clip could not be drawn");
         }
 
-        // The player may still show the old file; a rename leaves it the one it opened.
+        // The player may still show the old file; a rename leaves it the one it opened. The old key goes first, so a run
+        // that ends before the new one is written never passes the new picture for the old edit.
+        rmSync(plan.saved, { force: true });
         renameSync(fresh, plan.movie);
         writeJsonFile(plan.saved, savedSchema, { version: 1, key: plan.key, spans: plan.spans });
     } finally {

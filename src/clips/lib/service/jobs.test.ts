@@ -18,7 +18,7 @@ import type { ClipCard } from "../clip-card";
 import { movieOf } from "../clip-context";
 import { clipDir, clipsDir } from "../paths";
 import { draftRows } from "../prepare/rows";
-import { renderPreview } from "../preview";
+import { isRendered, renderPreview } from "../preview";
 import { savePost } from "../publishers/post-record";
 import { changeStreamerMemory } from "../streamer-memory";
 import type { OrderDoor } from "../studio/needs";
@@ -873,6 +873,24 @@ test("a preview is drawn beside what an older renderer left, and nothing of eith
     );
     expect(readFileSync(movie, "utf8")).toBe("whole");
     expect(readdirSync(clipsDir()).filter((name) => name.includes(".new"))).toEqual([]);
+});
+
+test("a preview that stops after the new movie is there does not pass it for the old edit", async () => {
+    const movie = join(clipsDir("cut.mp4"));
+    mkdirSync(clipsDir(), { recursive: true });
+    const project = wholeProject({ video: movie, durationUs: 1e6, width: 90, height: 160 });
+    const plan = { movie, edit: `${movie}.edit`, saved: `${movie}.saved.json`, project, key: "a", spans: [] };
+    const draw = async (argv: string[]) => {
+        writeFileSync(argv.find((item) => item.endsWith(".mp4")) ?? "", "drawn");
+        return { code: 0, stdout: '{"ok":true}', stderr: "" };
+    };
+    const signal = new AbortController().signal;
+    await renderPreview(plan, draw, signal);
+    expect(isRendered(plan)).toBe(true);
+    // The new movie is in place, and then writing what it shows fails.
+    const broken = { ...plan, key: "b", spans: "no list" as unknown as [] };
+    await expect(renderPreview(broken, draw, signal)).rejects.toThrow();
+    expect(isRendered(plan)).toBe(false);
 });
 
 test("a job file of a newer version stays on the disk and takes no other job away", () => {

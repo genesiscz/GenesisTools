@@ -1,4 +1,5 @@
 import type { Box } from "../../facts";
+import { coveredSec, type PlayedRange, playingsOf } from "../clock";
 import { sourceTextsIn } from "../source-texts";
 import type { DrawnText, Evidence } from "./evidence";
 import type { Finding } from "./finding";
@@ -14,7 +15,8 @@ const area = ({ width, height }: { width: number; height: number }) => width * h
 /** A text of the clip over a text that the stream shows itself: neither of them can be read. */
 export function textOverText(evidence: Evidence): Finding[] {
     const { facts, project, texts } = evidence;
-    const found = new Map<string, { texts: DrawnText[]; seconds: number }>();
+    /** `plays`: the stretches of the result in which one of the texts and the line of the stream show together. */
+    const found = new Map<string, { texts: DrawnText[]; plays: PlayedRange[] }>();
 
     if (!facts) {
         return [];
@@ -23,20 +25,26 @@ export function textOverText(evidence: Evidence): Finding[] {
     for (const text of texts) {
         const { note, box } = text;
         const during = { fromSec: note.startUs / 1e6, toSec: note.endUs / 1e6 };
-        const hit = note.behind
-            ? undefined
-            : sourceTextsIn(project, facts, during).find((line) => {
+        const under = note.behind
+            ? []
+            : sourceTextsIn(project, facts, during).filter((line) => {
                   const width = Math.min(box.x + box.width, line.box.x + line.box.width) - Math.max(box.x, line.box.x);
                   const height =
                       Math.min(box.y + box.height, line.box.y + line.box.height) - Math.max(box.y, line.box.y);
                   const shared = Math.max(0, width) * Math.max(0, height);
                   return shared / Math.min(area(box), area(line.box)) >= LEAST_SHARE;
               });
+        const [hit] = under;
 
         if (hit) {
-            const known = found.get(hit.text) ?? { texts: [], seconds: 0 };
+            const known = found.get(hit.text) ?? { texts: [], plays: [] };
             known.texts.push(text);
-            known.seconds += during.toSec - during.fromSec;
+
+            for (const line of under.filter((item) => item.text === hit.text)) {
+                const from = Math.max(during.fromSec, line.fromSec);
+                known.plays.push(...playingsOf(project, from, Math.min(during.toSec, line.toSec)));
+            }
+
             found.set(hit.text, known);
         }
     }
@@ -44,7 +52,9 @@ export function textOverText(evidence: Evidence): Finding[] {
     // Where the earlier repairs put their texts, so that two that show at once are not moved onto each other.
     const placed: Array<{ box: Box; note: DrawnText["note"] }> = [];
 
-    return [...found].flatMap(([line, { texts: over, seconds }]): Finding[] => {
+    return [...found].flatMap(([line, { texts: over, plays }]): Finding[] => {
+        const seconds = coveredSec(plays);
+
         if (seconds < LEAST_SEC) {
             return [];
         }
