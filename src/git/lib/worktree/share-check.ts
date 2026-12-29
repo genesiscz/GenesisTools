@@ -8,9 +8,14 @@ export interface ShareCheck {
     /** Files that are the same clone in the main checkout, and their size: what this worktree does not hold itself. */
     shared: number;
     sharedBytes: number;
-    /** Tracked files whose content or executable bit is not what git's index has: an edit, or damage. */
-    different: string[];
-    missing: string[];
+    /** Edited or deleted files that `git status` shows too: normal work. */
+    edited: string[];
+    /** Files that are not what git's index has although `git status` shows nothing: a hidden edit, or damage. */
+    hidden: string[];
+    /** Files of a merge that is not finished; git has no single content for them. */
+    unmerged: string[];
+    /** Files a sparse checkout leaves out on purpose. */
+    sparse: number;
     /** Names with a line break, which git cannot take in a list. */
     unchecked: string[];
 }
@@ -23,14 +28,38 @@ const LISTS = { ms: 300_000, reason: "it reads every tracked file of the worktre
  */
 export async function checkSharedSource(worktree: string, main: string): Promise<ShareCheck> {
     const { executor } = createGit({ cwd: worktree });
-    const listed = await executor.execOrThrow(["ls-files", "-s", "-z"], "git ls-files failed", { timeout: LISTS });
-    const check: ShareCheck = { files: 0, shared: 0, sharedBytes: 0, different: [], missing: [], unchecked: [] };
+    const [listed, changed, fileMode] = await Promise.all([
+        executor.execOrThrow(["ls-files", "-t", "-s", "-z"], "git ls-files failed", { timeout: LISTS }),
+        executor.execOrThrow(["--no-optional-locks", "diff-files", "--name-only", "-z"], "git diff-files failed", {
+            timeout: LISTS,
+        }),
+        executor.exec(["config", "--type=bool", "core.fileMode"]),
+    ]);
+    const visible = new Set(changed.stdout.split("\0"));
+    const modeCounts = fileMode.stdout.trim() !== "false";
+    const check: ShareCheck = {
+        files: 0,
+        shared: 0,
+        sharedBytes: 0,
+        edited: [],
+        hidden: [],
+        unmerged: [],
+        sparse: 0,
+        unchecked: [],
+    };
     const expected: Array<{ path: string; oid: string }> = [];
+    const unmerged = new Set<string>();
+    const differs = (path: string) => (visible.has(path) ? check.edited : check.hidden).push(path);
 
     for (const line of listed.stdout.split("\0")) {
-        const [, mode, oid, path] = line.match(/^(100644|100755) (\S+) \d\t([\s\S]+)$/) ?? [];
+        const [, tag, mode, oid, stage, path] = line.match(/^(\S) (100644|100755) (\S+) (\d)\t([\s\S]+)$/) ?? [];
 
         if (!mode || !oid || !path) {
+            continue;
+        }
+
+        if (stage !== "0") {
+            unmerged.add(path);
             continue;
         }
 
@@ -38,7 +67,13 @@ export async function checkSharedSource(worktree: string, main: string): Promise
         const file = join(worktree, path);
 
         if (!existsSync(file)) {
-            check.missing.push(path);
+            // `S`: git knows that the file is not there.
+            if (tag === "S") {
+                check.sparse++;
+            } else {
+                differs(path);
+            }
+
             continue;
         }
 
@@ -50,8 +85,8 @@ export async function checkSharedSource(worktree: string, main: string): Promise
             check.sharedBytes += stat.size;
         }
 
-        if (!stat.isFile() || ((stat.mode & 0o100) !== 0) !== (mode === "100755")) {
-            check.different.push(path);
+        if (!stat.isFile() || (modeCounts && ((stat.mode & 0o100) !== 0) !== (mode === "100755"))) {
+            differs(path);
         } else if (path.includes("\n")) {
             check.unchecked.push(path);
         } else {
@@ -79,9 +114,11 @@ export async function checkSharedSource(worktree: string, main: string): Promise
 
     for (const [index, { path, oid }] of expected.entries()) {
         if (actual[index] !== oid) {
-            check.different.push(path);
+            differs(path);
         }
     }
+
+    check.unmerged = [...unmerged];
 
     return check;
 }

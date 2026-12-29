@@ -275,15 +275,21 @@ describe("tools git worktree share --everywhere, one global hook", () => {
         git("worktree", "remove", target);
     });
 
-    test("--check counts the shared files and names an edit that git status cannot see", async () => {
+    test("--check tells an edit, a sparse checkout and a hidden change apart", async () => {
         const target = join(dirname(repo.dir), "share-check-worktree");
+        const run = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: target, env: process.env });
         git("worktree", "add", "-q", "--detach", target);
-        const [name] = git("ls-files").split("\n");
-        expect(await checkSharedSource(target, repo.dir)).toMatchObject({ different: [], missing: [], unchecked: [] });
+        const [first, second] = git("ls-files").split("\n");
+        const clean = { edited: [], hidden: [], unmerged: [], sparse: 0, unchecked: [] };
+        expect(await checkSharedSource(target, repo.dir)).toMatchObject(clean);
 
-        Bun.spawnSync(["git", "update-index", "--assume-unchanged", name], { cwd: target, env: process.env });
-        writeFileSync(join(target, name), "damaged\n");
-        expect((await checkSharedSource(target, repo.dir)).different).toEqual([name]);
+        writeFileSync(join(target, first), "edited\n");
+        run("update-index", "--skip-worktree", second);
+        unlinkSync(join(target, second));
+        expect(await checkSharedSource(target, repo.dir)).toMatchObject({ ...clean, edited: [first], sparse: 1 });
+
+        run("update-index", "--assume-unchanged", first);
+        expect(await checkSharedSource(target, repo.dir)).toMatchObject({ ...clean, hidden: [first], sparse: 1 });
         git("worktree", "remove", "--force", target);
     });
 });
