@@ -5,7 +5,7 @@
  */
 import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { GlanceSwitch } from "@app/work/ui/features/blocks/ProjectGlance";
-import { COLUMN_DETAIL, COLUMN_LABEL, LEAD_COLUMNS } from "@app/work/ui/features/grid/columns";
+import { COLUMN_DETAIL, COLUMN_LABEL, movableColumns } from "@app/work/ui/features/grid/columns";
 import {
     type ColumnState,
     FIXED_COLUMNS,
@@ -157,15 +157,15 @@ export function ColumnList({
 }) {
     const shown = states.filter((column) => column.visible).map((column) => column.id);
     const sized = states.some((column) => column.width !== undefined);
-    const trailingShown = shown.filter((id) => !LEAD_COLUMNS.includes(id));
+    // The other columns stand in fixed places, so an arrow on them would change nothing on screen.
+    const movable = movableColumns(shown);
 
     return (
         <>
             <ul className="flex max-h-[60vh] flex-col overflow-y-auto">
                 {states.map((column) => {
                     const name = column.id;
-                    const lead = LEAD_COLUMNS.includes(name);
-                    const at = trailingShown.indexOf(name);
+                    const at = movable.indexOf(name);
                     const id = `grid-column-${name}`;
 
                     return (
@@ -186,14 +186,14 @@ export function ColumnList({
                                     <span className="ms-1.5 text-xs text-muted-foreground">{column.width} px</span>
                                 )}
                             </label>
-                            {column.visible && !lead && (
+                            {at >= 0 && (
                                 <>
                                     <button
                                         type="button"
                                         className="relative rounded-sm p-0.5 text-muted-foreground after:absolute after:-inset-0.5 after:content-[''] hover:text-foreground disabled:opacity-30"
                                         aria-label={`Move ${COLUMN_LABEL[name]} earlier`}
                                         disabled={at <= 0}
-                                        onClick={() => onChange(withStep(states, name, -1))}
+                                        onClick={() => onChange(withStep(states, name, -1, movable))}
                                     >
                                         <ArrowUp className="size-3.5" />
                                     </button>
@@ -201,8 +201,8 @@ export function ColumnList({
                                         type="button"
                                         className="relative rounded-sm p-0.5 text-muted-foreground after:absolute after:-inset-0.5 after:content-[''] hover:text-foreground disabled:opacity-30"
                                         aria-label={`Move ${COLUMN_LABEL[name]} later`}
-                                        disabled={at === trailingShown.length - 1}
-                                        onClick={() => onChange(withStep(states, name, 1))}
+                                        disabled={at === movable.length - 1}
+                                        onClick={() => onChange(withStep(states, name, 1, movable))}
                                     >
                                         <ArrowDown className="size-3.5" />
                                     </button>

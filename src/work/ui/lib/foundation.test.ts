@@ -36,6 +36,7 @@ import {
 } from "@app/work/ui/lib/drafts";
 import { Term } from "@app/work/ui/lib/glossary";
 import { CONNECTION_KEY, editInverse, MINE_KEY, signedOut, workKeys, workQueryClient } from "@app/work/ui/lib/hooks";
+import { itemLinkOpensPage } from "@app/work/ui/lib/item-link";
 import { keyHint, matchKeys, WORK_KEYS } from "@app/work/ui/lib/keys";
 import {
     colorsOfKinds,
@@ -55,7 +56,14 @@ import {
     setLabelOverride,
 } from "@app/work/ui/lib/labels";
 import { createEscapeStack, escapeRoute } from "@app/work/ui/lib/layers";
-import { listOrderRefs, publishListOrder } from "@app/work/ui/lib/list-order";
+import {
+    dropWantedRow,
+    forgetListOrder,
+    listOrderRefs,
+    publishListOrder,
+    wantedRow,
+    wantRow,
+} from "@app/work/ui/lib/list-order";
 import { accessFollower } from "@app/work/ui/lib/live";
 import { createOtherTabs, type StoredText } from "@app/work/ui/lib/other-tabs";
 import { decodedSegment, patchWorkSearch } from "@app/work/ui/lib/search";
@@ -1559,6 +1567,20 @@ describe("the call record", () => {
         ]);
     });
 
+    test("an add is heard with the ref of the item it made", async () => {
+        const heard: WorkCallRecord[] = [];
+        const stop = onWorkCall((call) => heard.push(call));
+
+        try {
+            globalThis.fetch = answers({ ...envelope, verb: "add", ok: true, data: { items: [{ id: "w_new" }] } });
+            await callWork("add", { title: "New", type: "task" });
+        } finally {
+            stop();
+        }
+
+        expect(heard.map((call) => call.refs)).toEqual([["w_new"]]);
+    });
+
     test("the read methods are those of the method table", () => {
         const reads = Object.values(workMethods).flatMap((method) => (method.effect === "read" ? [method.name] : []));
         expect([...WORK_READ_METHODS].sort()).toEqual(reads.sort());
@@ -1612,6 +1634,29 @@ describe("list order and number pick", () => {
         expect(listOrderRefs()).toEqual(["w_c"]);
         publishListOrder("board", []);
         expect(listOrderRefs()).toEqual([]);
+    });
+
+    test("a forgotten order is empty, and a late drop of a wanted row leaves a newer one", () => {
+        publishListOrder("grid", ["w_a"]);
+        forgetListOrder();
+        expect(listOrderRefs()).toEqual([]);
+
+        wantRow("w_b");
+        dropWantedRow("w_a");
+        expect(wantedRow()).toBe("w_b");
+        dropWantedRow("w_b");
+        expect(wantedRow()).toBeUndefined();
+    });
+
+    test("an ?item= link leaves the list only for the page setting, once the settings read ended", () => {
+        const opens = (placement: "page" | "drawer" | "modal", settled: boolean) =>
+            itemLinkOpensPage({ item: "w_a", placement, settled });
+
+        expect(opens("page", true)).toBe(true);
+        expect(opens("page", false)).toBe(false);
+        expect(opens("drawer", true)).toBe(false);
+        expect(opens("modal", true)).toBe(false);
+        expect(itemLinkOpensPage({ item: undefined, placement: "page", settled: true })).toBe(false);
     });
 
     test("a digit picks a row of the menu, never past its rows or with a modifier", () => {

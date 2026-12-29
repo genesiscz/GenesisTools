@@ -4,7 +4,7 @@ import { PageReadingColumn } from "@app/work/ui/features/detail/sizing";
 import { ItemPageKeys } from "@app/work/ui/features/filters/ItemKeys";
 import { useItem } from "@app/work/ui/lib/hooks";
 import { keyHint, useWorkKeys } from "@app/work/ui/lib/keys";
-import { useListOrder, wantRow } from "@app/work/ui/lib/list-order";
+import { dropWantedRow, useListOrder, wantRow } from "@app/work/ui/lib/list-order";
 import { createFileRoute, Link, useCanGoBack, useRouter } from "@tanstack/react-router";
 import { Breadcrumb } from "@ui/arc/breadcrumb/breadcrumb";
 import { IconButton } from "@ui/vitrinka/atoms/button";
@@ -39,13 +39,18 @@ function returnToRow(ref: string): void {
         if (row !== null) {
             row.scrollIntoView({ block: "nearest" });
             row.focus({ preventScroll: true });
+            dropWantedRow(ref);
             return;
         }
 
         if (frames < ROW_FRAMES) {
             frames += 1;
             requestAnimationFrame(find);
+            return;
         }
+
+        // A later filter change must not move the cursor to a row asked for long ago.
+        dropWantedRow(ref);
     };
     requestAnimationFrame(find);
 }

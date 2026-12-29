@@ -7,6 +7,7 @@ import { GridView } from "@app/work/ui/features/grid/GridView";
 import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useItemLinkOpensPage } from "@app/work/ui/lib/item-link";
+import { useForgetListOrder } from "@app/work/ui/lib/list-order";
 import {
     parseWorkSearch,
     patchWorkSearch,
@@ -40,13 +41,21 @@ const VIEW_BODY: Record<WorkView, (props: WorkViewProps) => ReactNode> = {
 };
 
 /**
- * A card of the board always opens the item's own page: the board has no room for a panel beside its lanes, so the
- * `detailPlacement` setting does not apply to it.
+ * A card of the board opens the item's page, or the dialog when the detail opens in one. The board has no room for a
+ * panel beside its lanes, so the side panel setting opens the page too.
  */
 function BoardRoute(props: WorkViewProps) {
     const navigate = Route.useNavigate();
-    const openPage = (ref: string): void => void navigate({ to: "/item/$ref", params: { ref } });
-    return <BoardView {...props} onOpenItem={openPage} />;
+    const { settings } = useWorkSettings();
+    const openItem = (ref: string): void => {
+        if (settings.detailPlacement === "modal") {
+            void navigate({ search: (prev) => patchWorkSearch(prev, { item: ref }) });
+            return;
+        }
+
+        void navigate({ to: "/item/$ref", params: { ref } });
+    };
+    return <BoardView {...props} onOpenItem={openItem} />;
 }
 
 function Workspace() {
@@ -83,6 +92,7 @@ function Workspace() {
     const viewProps: WorkViewProps = { project, search, onSearchChange, onOpenItem };
 
     useItemLinkOpensPage(search.item);
+    useForgetListOrder(view);
 
     return (
         <div className="work-page">

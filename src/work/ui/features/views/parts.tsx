@@ -5,6 +5,7 @@
 import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
 import { workQuery } from "@app/work/ui/lib/hooks";
+import { useItemLinkOpensPage } from "@app/work/ui/lib/item-link";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@genesiscz/utils/ui/components/select";
 import { useQuery } from "@tanstack/react-query";
@@ -28,7 +29,10 @@ export function useOpenItem(setItem: (ref: string | undefined) => void): (ref: s
     };
 }
 
-/** A view page with the open item beside it (or over it as a dialog). */
+/**
+ * A view page with the open item beside it (the side panel setting) or over it (the dialog setting). With the page
+ * setting a `?item=` link opens the item's own page, as on the project page.
+ */
 export function WithDetail({
     item,
     onClose,
@@ -41,11 +45,12 @@ export function WithDetail({
     children: ReactNode;
 }) {
     const { settings } = useWorkSettings();
+    useItemLinkOpensPage(item);
 
     return (
         <div className="work-body">
             <div className="work-main">{children}</div>
-            {item !== undefined && settings.detailPlacement !== "modal" && (
+            {item !== undefined && settings.detailPlacement === "drawer" && (
                 <aside className="work-detail" aria-label="Item detail">
                     <ItemPanel itemRef={item} host="drawer" onClose={onClose} onOpenItem={onOpenItem} />
                 </aside>

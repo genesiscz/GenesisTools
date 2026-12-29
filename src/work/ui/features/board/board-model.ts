@@ -401,11 +401,24 @@ export function isLaneFolded(id: string, setting: readonly string[], visit: Read
     return visit.get(id) ?? setting.includes(id);
 }
 
-/** The refs the board shows, column by column and top to bottom; a folded column shows none. */
-export function visibleRefs(columns: readonly BoardColumn[], folded: (id: string) => boolean): string[] {
+/**
+ * The refs the board shows, column by column and top to bottom, band by band inside a column when the board has
+ * swimlanes; a folded column shows none.
+ */
+export function visibleRefs(
+    columns: readonly BoardColumn[],
+    folded: (id: string) => boolean,
+    bands: readonly BoardBand[] | null = null
+): string[] {
     return columns
         .filter((column) => !folded(column.id))
-        .flatMap((column) => column.cards.map((card) => card.node.ref));
+        .flatMap((column) => {
+            const cards =
+                bands === null
+                    ? column.cards
+                    : bands.flatMap((band) => column.cards.filter((card) => card.band === band.id));
+            return cards.map((card) => card.node.ref);
+        });
 }
 
 /** Done and dropped below an item, out of everything below it; null when nothing hangs below it. */

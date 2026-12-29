@@ -12,6 +12,7 @@ import { CreateAction } from "@app/work/ui/features/create";
 import { allOutlineParams } from "@app/work/ui/features/grid/data";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { publishListOrder } from "@app/work/ui/lib/list-order";
 import { outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings, WORK_SETTING_DETAILS } from "@app/work/ui/lib/settings";
@@ -23,7 +24,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/arc/button/button";
 import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import { CircleHelp, SlidersHorizontal } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod/mini";
 import { linkReadParams, linksOf } from "../views/link-reads";
 import { SprintsMenu, sprintBand, useSprints } from "./Sprints";
@@ -228,6 +229,12 @@ export function TimelineView({ project, search, onSearchChange, onOpenItem }: Ti
 
         return criticalPath(ends, links);
     }, [rows, links]);
+    // The item page walks the rows in the order the chart shows them; a worker head is no item.
+    const walkRefs = useMemo(
+        () => [...new Set(rows.filter((row) => row.node.type !== "project").map((row) => row.node.ref))],
+        [rows]
+    );
+    useEffect(() => publishListOrder(`${project}:timeline`, walkRefs), [project, walkRefs]);
 
     if (outline.isPending) {
         return <LoadingRows />;
