@@ -3,6 +3,8 @@ export interface PaletteRequest {
     /** Show only this group of commands ("Projects" for the project jump). */
     only?: string;
     query?: string;
+    /** The item the menu acts on; without it, the menu takes the one a key would act on. */
+    item?: string;
 }
 
 type PaletteListener = (request: PaletteRequest) => void;
