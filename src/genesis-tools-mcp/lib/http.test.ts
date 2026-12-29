@@ -10,6 +10,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { serveHostedGenesisTools } from "./hosted";
 import { CAPABILITIES_HEADER, serveGenesisToolsHttp } from "./http";
+import { type ToolTextRow, toolTextId, toolTextLogPath } from "./tool-text-log";
 
 /**
  * One resident server, many sessions: each request must be recorded as the session that sent
@@ -81,6 +82,25 @@ describe("genesis-tools MCP over HTTP (resident, per-request caller)", () => {
         const byQuestion = Object.fromEntries(rows.map((row) => [row.question, row]));
         expect(byQuestion["qa from a"]).toMatchObject({ sessionId: "session-alpha", cwd: cwdA, agent: "claude-code" });
         expect(byQuestion["qa from b"]).toMatchObject({ sessionId: "unknown", cwd: cwdB, agent: "codex" });
+    }, 20000);
+
+    it("records which text of genesis_replace each session was given, and nothing for a session without the tool", async () => {
+        const [a, b] = await Promise.all([connect("a", "replace"), connect("b", "question_answer")]);
+        const given = (await a.listTools()).tools.find((tool) => tool.name === "genesis_replace");
+        await b.listTools();
+        await Promise.all([a.close(), b.close()]);
+
+        const rows = readFileSync(toolTextLogPath(), "utf8")
+            .trim()
+            .split("\n")
+            .map((line): ToolTextRow => SafeJSON.parse(line, { strict: true }));
+        const mine = rows.filter((row) => row.session === "session-alpha").at(-1);
+        expect(mine).toMatchObject({ agent: "claude-code", tool: "genesis_replace" });
+        expect(mine?.text).toBe(
+            toolTextId({ description: given?.description ?? "", inputSchema: given?.inputSchema ?? {} })
+        );
+        expect(mine?.version).toMatch(/^\d+\.\d+\.\d+$/);
+        expect(rows.some((row) => row.agent === "codex")).toBe(false);
     }, 20000);
 
     it("returns durable image metadata across the actual tools/call boundary", async () => {

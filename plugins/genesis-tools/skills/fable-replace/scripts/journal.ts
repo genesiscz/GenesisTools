@@ -43,6 +43,8 @@ export interface JournalEntry {
     runId: string;
     pid: number;
     cwd: string;
+    /** The plugin version whose code ran. Which text of the tool the session was shown is in `tool-text.jsonl` beside this file. */
+    version?: string;
     /** The agent session that ran it (Claude Code, Codex), so its diff hook finds the files it wrote. */
     session?: string;
     kind: "run" | "rollback" | "prune";
@@ -102,6 +104,22 @@ export const estimateTokens = (chars: number): number => Math.round(chars / TOKE
 const clipField = (text: string, max = MAX_FIELD_CHARS): string =>
     text.length <= max ? text : `${text.slice(0, max)}…`;
 
+let version: string | null | undefined;
+
+/** The version of the plugin this file stands in, or undefined when the skill was copied out of it. */
+export const pluginVersion = (): string | undefined => {
+    if (version === undefined) {
+        try {
+            const manifest = path.join(import.meta.dirname, "..", "..", "..", ".claude-plugin", "plugin.json");
+            version = (parseJson(fs.readFileSync(manifest, "utf8")) as { version?: string }).version ?? null;
+        } catch {
+            version = null;
+        }
+    }
+
+    return version ?? undefined;
+};
+
 /** Append one line. Never throws. Long fields are clipped so a runaway command string cannot bloat every line. */
 export const appendJournal = (entry: JournalEntry): void => {
     const file = journalPath();
@@ -109,6 +127,7 @@ export const appendJournal = (entry: JournalEntry): void => {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const clipped: JournalEntry = {
             ...entry,
+            version: pluginVersion(),
             specError: entry.specError === undefined ? undefined : clipField(entry.specError),
             reasons: entry.reasons?.slice(0, 3).map((reason) => clipField(reason, MAX_REASON_CHARS)),
             verify: entry.verify === undefined ? undefined : { ...entry.verify, cmd: clipField(entry.verify.cmd) },

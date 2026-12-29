@@ -62,6 +62,7 @@ intact.
   empties the temp folder anyway; the prune matters on machines that stay up for weeks.
 - One spec or script per logical sweep, so the report maps to one reviewable change.
 - Every real CLI run, rollback and prune is journaled to `~/.genesis-tools/fable-replace/journal.jsonl`
+  with the plugin `version` whose code ran
   (a `--dry` run writes nothing at all, not even the journal, and never prunes)
   (`GENESIS_TOOLS_HOME` or `FABLE_REPLACE_HOME` move it). The spec text is never stored there,
   only its size and hash; the text goes to `<backupDir>/spec.frspec`. `--history [N]` lists the

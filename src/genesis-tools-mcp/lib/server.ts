@@ -19,6 +19,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { TOOL_GROUPS } from "./groups";
+import { recordToolText } from "./tool-text-log";
 import { ANNOTATE_IMAGE_INPUT_SCHEMA, type AnnotateImageArgs, handleAnnotateImage } from "./tools/annotate-image";
 import {
     GENESIS_REPLACE_DESCRIPTION,
@@ -441,14 +442,18 @@ export async function createGenesisToolsServer(opts: {
 
     server.setRequestHandler(
         "tools/list",
-        async (): Promise<ListToolsResult> => ({
-            tools: Object.entries(registry).map(([name, t]) => ({
-                name,
-                description: t.description,
-                inputSchema: t.inputSchema as ListToolsResult["tools"][number]["inputSchema"],
-                ...(t.annotations ? { annotations: t.annotations } : {}),
-            })),
-        })
+        (): Promise<ListToolsResult> =>
+            runCall(async () => {
+                recordToolText(registry);
+                return {
+                    tools: Object.entries(registry).map(([name, t]) => ({
+                        name,
+                        description: t.description,
+                        inputSchema: t.inputSchema as ListToolsResult["tools"][number]["inputSchema"],
+                        ...(t.annotations ? { annotations: t.annotations } : {}),
+                    })),
+                };
+            })
     );
 
     server.setRequestHandler("tools/call", async (request, context): Promise<CallToolResult> => {
