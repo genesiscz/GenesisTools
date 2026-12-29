@@ -1277,13 +1277,20 @@ export async function drawScriptRow(
         code.code === "summary"
             ? plan.kind === "summary" || (plan.first && plan.folded)
             : claimHeader($, facts, props.tool_use_id, [props.tool_use_id]);
-    const showCode = holds && (await codeShown($, facts.id, code));
-    const moreOpen = showCode && (await read($, codeMore)).includes(facts.id);
+    // A Write splits its script, and the code stands above the first part only. A later part looked like a script whose
+    // code is missing (Martin, 2026-12-29), so it says "continued" and opens the same code at its own row.
+    const isLaterPart = plan.kind === "summary" && plan.segment > 0 && !holds;
+    const codeId = isLaterPart ? `${facts.id}:${plan.segment}` : facts.id;
+    const showCode = isLaterPart
+        ? (await read($, codeOpen)).includes(codeId)
+        : holds && (await codeShown($, facts.id, code));
+    const moreOpen = showCode && (await read($, codeMore)).includes(codeId);
     const head = (open: boolean) => (
         <Box key={`${facts.id}:${plan.segment}:head`} flexDirection="row">
             <Text color={plan.part.failed > 0 ? "red" : "green"}>{"⏺ "}</Text>
             <Text bold>{"script"}</Text>
-            {holds ? <Box marginLeft={1}>{codeButton($, ui, facts.id, showCode)}</Box> : null}
+            {isLaterPart ? <Text dimColor>{" continued"}</Text> : null}
+            {holds || isLaterPart ? <Box marginLeft={1}>{codeButton($, ui, codeId, showCode)}</Box> : null}
             <Text> </Text>
             <Text>{`${name + summaryText(plan.part, code.repeatAt, showPath)} `}</Text>
             <Button
@@ -1303,11 +1310,11 @@ export async function drawScriptRow(
                 {head(open)}
                 {showCode
                     ? codeLines(ui, {
-                          id: facts.id,
+                          id: codeId,
                           script: scriptCode(facts),
                           code,
                           whole: moreOpen,
-                          toggle: (isOpen) => void setCodeMore($, facts.id, isOpen),
+                          toggle: (isOpen) => void setCodeMore($, codeId, isOpen),
                       })
                     : null}
                 {open

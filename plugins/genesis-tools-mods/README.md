@@ -57,7 +57,8 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   row only and quotes the whole script. A shown call that is not a write draws as the mod's own `Tool(<what>)` line
   (`rows label`), because Claude Code draws a script's SendMessage, Skill or TaskStop as nothing. A script draws a header,
   `⏺ script <description> [hide code]` with its code under it, above its earliest row or group line (`code open`;
-  `button` keeps the code closed until pressed). The mod colours the code itself (`codeColors mod`), so a template literal or a block comment keeps its colour on each of its lines. A script's calls draw with a hollow dot, `◦ Read(...)`, because their
+  `button` keeps the code closed until pressed). A Write cuts its script in two: the part after it reads `script continued`
+  and opens the same code at its own row. The mod colours the code itself (`codeColors mod`), so a template literal or a block comment keeps its colour on each of its lines. A script's calls draw with a hollow dot, `◦ Read(...)`, because their
   output stays in the script unless it returns it; a call of the model draws `⏺ Read(...)` and enters the context (`mark dot`). A script that threw draws one red line. The spinner names the running script.
   After 3 missing probes a loop gets one note that suggests one Glob instead (`hint once`). `writes line` draws a
   script's Write as one line, `Wrote 12 lines to <path>`, with no preview. Each step is a `tools metrics` event,
