@@ -79,6 +79,9 @@ export const APP_SOURCE_DIR = resolve(import.meta.dirname, "../../GenesisTools")
 /** GenesisKit's markdown renderer (markdown-it, highlight.js, mermaid); the viewer reads Contents/Resources/webview first. */
 const MARKDOWN_WEBVIEW_SOURCE = resolve(APP_SOURCE_DIR, "../GenesisKit/Sources/GenesisKit/Markdown/Resources/webview");
 
+/** The fonts of the recording editor's looks with their licences (TextFonts.swift reads Contents/Resources/text-fonts first). */
+const TEXT_FONTS_ROOT = "../../utils/recording-editor/text-fonts";
+
 /** One SwiftPM scratch folder per parts set (parts.ts `scratchName`): `.build/opt` for every part. */
 function appScratchPath(parts: readonly string[]): string {
     return join(APP_SOURCE_DIR, ".build", scratchName(parts));
@@ -92,6 +95,7 @@ const SOURCE_ROOTS = [
     "scripts/AppIcon.icns",
     "web",
     "ClickyLibrary.json",
+    TEXT_FONTS_ROOT,
     "../GenesisKit/Package.swift",
     "../GenesisKit/Sources",
 ];
@@ -128,12 +132,14 @@ export function sourceRootsFor(parts: readonly string[]): readonly string[] {
     const bundleSteps = bundleStepsFor(parts);
     const web = bundleSteps.has("diff-viewer") ? ["web"] : [];
     const clicky = bundleSteps.has("clicky-library") ? ["ClickyLibrary.json"] : [];
+    const fonts = bundleSteps.has("text-fonts") ? [TEXT_FONTS_ROOT] : [];
 
     return [
         ...HOST_SOURCE_ROOTS.filter((root) => root !== "../GenesisKit/Sources/GenesisKitBase"),
         ...partFolders,
         ...web,
         ...clicky,
+        ...fonts,
         "../GenesisKit/Sources",
     ];
 }
@@ -166,6 +172,8 @@ export interface AppSourceInfo {
 export interface AppManifest extends AppSourceInfo {
     builtAt: string;
     sourceHash: string;
+    /** The mark of the code that draws an edit, for the keys of kept previews. Absent in builds from before 2026-12-28. */
+    drawingHash?: string;
     sourceToolsPath?: string;
     signedWith: string;
     /** The SHA-1 of the certificate that signed, when the name is shared by several: the next build tries it first. */
@@ -185,8 +193,9 @@ export interface AppManifest extends AppSourceInfo {
  * install, while `tools` always runs the main checkout. Add a name in the commit that teaches the Swift the rule.
  * - `launcher-config`: a bun caller's `--config=<checkout>/src/utils/bun/launcher.bunfig.toml` is the checkout's own
  *   (VaultUnlock.swift `ownConfig`), and a bun caller without any `--config=` can only be allowed once.
+ * - `text-looks`: the recorder draws texts with a look, and `--recorder --looks <file>` makes pictures of looks.
  */
-export const APP_ACCEPTS: readonly AppCapability[] = ["launcher-config"];
+export const APP_ACCEPTS: readonly AppCapability[] = ["launcher-config", "text-looks"];
 
 export interface SignatureInfo {
     /** "adhoc" or the certificate authority line */
@@ -393,9 +402,17 @@ export function swiftFileListHash(sourceDir = APP_SOURCE_DIR): string {
 
 /** Every file under the source roots, so a new Swift file or a re-rendered icon marks the build stale. */
 export function sourceHash(sourceDir = APP_SOURCE_DIR, parts: readonly string[] = ALL_PART_IDS): string {
+    return hashOfRoots(sourceDir, sourceRootsFor(parts));
+}
+
+/** What draws an edit: the renderer of the recorder. A change of a window leaves this as it is. */
+const DRAWING_ROOTS = ["Sources/Parts/Recorder/Render"];
+export const drawingHash = (sourceDir = APP_SOURCE_DIR): string => hashOfRoots(sourceDir, DRAWING_ROOTS);
+
+function hashOfRoots(sourceDir: string, roots: readonly string[]): string {
     const hash = createHash("sha256");
 
-    for (const root of sourceRootsFor(parts)) {
+    for (const root of roots) {
         const full = join(sourceDir, root);
 
         if (!existsSync(full)) {
@@ -1545,6 +1562,14 @@ async function stageAndInstall(options: StageAndInstallOptions): Promise<BuildRe
         cpSync(MARKDOWN_WEBVIEW_SOURCE, join(contents, "Resources", "webview"), { recursive: true });
     }
 
+    if (bundleSteps.has("text-fonts")) {
+        step("copy text fonts");
+        cpSync(resolve(APP_SOURCE_DIR, TEXT_FONTS_ROOT), join(contents, "Resources", "text-fonts"), {
+            recursive: true,
+            filter: (path) => !path.endsWith(".ts"),
+        });
+    }
+
     if (bundleSteps.has("clicky-library")) {
         await bundleClickyLibrary({ contents, step });
     }
@@ -1590,6 +1615,7 @@ async function stageAndInstall(options: StageAndInstallOptions): Promise<BuildRe
     const manifest: AppManifest = {
         builtAt: new Date().toISOString(),
         sourceHash: sourceHash(APP_SOURCE_DIR, parts),
+        drawingHash: drawingHash(),
         ...(await readSourceInfo()),
         sourceToolsPath: APP_TOOLS_PATH,
         signedWith: signature.authority,

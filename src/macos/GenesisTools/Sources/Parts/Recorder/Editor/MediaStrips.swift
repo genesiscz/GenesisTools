@@ -228,12 +228,3 @@ final class Waveform {
         return scale > 0.0005 ? peak / scale : peak
     }
 }
-
-extension EditProject.AudioSettings {
-    /// The source audio tracks the preview and the export play, of `count`: none while the sound is off, else every
-    /// track `mutedTracks` does not name (the rule of `EditRenderer.render`).
-    func audibleTracks(count: Int) -> IndexSet {
-        guard include else { return [] }
-        return IndexSet((0..<max(0, count)).filter { !mutedTracks.contains($0) })
-    }
-}

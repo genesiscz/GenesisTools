@@ -27,17 +27,17 @@ private struct TransitionsControls: View {
     @Bindable var model: EditorModel
 
     var body: some View {
-        let current = model.project.transitions?.default ?? EditProject.Transition()
+        let current = model.project.transitions?.default ?? EditProject.Transition(), kind = current.kind ?? EditProject.TransitionKind.none
         let joins = RenderFxSection.joinCount(model.project)
         let own = model.project.transitions?.joins?.count ?? 0
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Transitions at cuts", value: joins == 0 ? nil : Plural.count(joins, "cut"))
             GenSegmentedTabs("Transition", items: [.init(EditProject.TransitionKind.none, "None"), .init(.crossfade, "Fade"),
                                                    .init(.zoom, "Zoom"), .init(.blur, "Blur")],
-                             selection: Binding(get: { current.kind }, set: { kind in model.setTransitionKind(kind) }),
+                             selection: Binding(get: { kind }, set: { kind in model.setTransitionKind(kind) }),
                              minSegmentWidth: 44, identifier: "recorder.style.transition", fillsWidth: true)
                 .instantTooltip("What every cut does: a hard cut (None), a crossfade, a zoom through, or a blurred wipe")
-            if current.kind != .none {
+            if kind != EditProject.TransitionKind.none {
                 SectionLabel(text: "Length", value: "\(current.ms) ms")
                 Slider(value: Binding(get: { Double(current.ms) }, set: { value in
                     model.setTransitionLength(Int((value / 50).rounded()) * 50)

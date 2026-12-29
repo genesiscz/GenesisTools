@@ -101,10 +101,10 @@ final class RecorderHuntR2TransitionOverlaysPerSideTests: XCTestCase {
         XCTAssertEqual(TransitionLook.side(mark, live: false, extent: extent).scale, 1 + 0.4 * (1 - p), accuracy: 0.0001)
         mark.incoming = true
         XCTAssertEqual(TransitionLook.side(mark, live: true, extent: extent).scale, 1 + 0.4 * (1 - p), accuracy: 0.0001)
-        mark.kind = .blur
+        mark.shape = TransitionLook.shape(.blur)
         XCTAssertEqual(TransitionLook.side(mark, live: true, extent: extent).scale, 1)
         XCTAssertEqual(TransitionLook.side(mark, live: true, extent: extent).blur, sin(.pi * 0.25) * 180 * 0.018, accuracy: 0.0001)
-        mark.kind = .crossfade
+        mark.shape = TransitionLook.shape(.crossfade)
         XCTAssertEqual(TransitionLook.side(mark, live: true, extent: extent).blur, 0)
     }
 }

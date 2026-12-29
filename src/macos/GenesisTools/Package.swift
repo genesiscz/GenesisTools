@@ -35,7 +35,7 @@ let allParts: [AppPart] = [
     // pages in the feature settings window (Settings → Recorder), so it makes that window too.
     // GenesisKitCamera: the camera (CameraFrameSource, CameraPreviewView) for the camera bubble, without the posture code.
     AppPart(id: "recorder", target: "GenesisToolsRecorder", path: "Sources/Parts/Recorder", requires: ["features"],
-            kits: ["GenesisKitCamera"]),
+            kits: ["GenesisKitCamera", "GenesisKitEditing"]),
     AppPart(id: "meetings", target: "GenesisToolsMeetings", path: "Sources/Parts/Meetings", requires: ["features"]),
 ]
 
