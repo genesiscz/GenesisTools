@@ -10,10 +10,11 @@
 //  - A preferences suite lives in that folder. A suite with a plain name is a file in ~/Library/Preferences for ever, also
 //    after removePersistentDomain(forName:); the tests had left more than 80,000 of them. CFPreferences takes a path as
 //    a suite name, so every plain name becomes a path here.
+//  - The general pasteboard is a private one. A test cleared the user's clipboard and put only its plain text back.
 //  - A program that a test starts sees the same variables as one of `bun test`: it knows that it belongs to a test.
 //
 
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #import "GenesisKitTestHooks.h"
 
@@ -40,7 +41,12 @@ static void wrap(SEL selector, id (^make)(IMP original)) {
     }
 }
 
+static NSPasteboard *sandboxPasteboard(id self, SEL _cmd) {
+    return [NSPasteboard pasteboardWithName:sandboxHome.lastPathComponent];
+}
+
 static void removeSandboxHome(void) {
+    [[NSPasteboard pasteboardWithName:sandboxHome.lastPathComponent] releaseGlobally];
     [NSFileManager.defaultManager removeItemAtPath:sandboxHome error:NULL];
 }
 
@@ -57,6 +63,8 @@ __attribute__((constructor)) static void GenesisKitTestHomeInstall(void) {
         GenesisKitTestHomeRestore();
         setenv("GENESIS_TOOLS_TEST_RUNTIME", "1", 1);
         setenv("NODE_ENV", "test", 1);
+
+        method_setImplementation(class_getClassMethod([NSPasteboard class], @selector(generalPasteboard)), (IMP)sandboxPasteboard);
 
         SEL initialize = @selector(initWithSuiteName:);
         wrap(initialize, ^id(IMP original) {
