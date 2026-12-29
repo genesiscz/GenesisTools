@@ -42,7 +42,8 @@ This exists because inside a **git worktree** any `bunx` call creates a partial 
      `GENESIS_TOOLS_TEST_HOME_SANDBOX=0` switches it off for a comparison.
   5. Swift: every test target links `GenesisKitTestHooks`, whose `GenesisKitTestHome.m` gives the process a temporary
      `GENESIS_TOOLS_HOME`, keeps `UserDefaults(suiteName:)` out of `~/Library/Preferences` and makes
-     `NSPasteboard.general` a private pasteboard.
+     `NSPasteboard.general` a private pasteboard. Two lint rules keep it so: `swift-test-target-without-hooks`, and
+     `swift-suite-name-per-run` for app code, where a snapshot or a bench uses `UserDefaults.scratch(_:)`.
 - **Never start an executable the test just made and then rename or delete it.** macOS checks every new executable in
   `syspolicyd` after it starts; a check that found the file gone crashed `syspolicyd` five times in ten minutes on
   2026-10-14 and froze the whole Mac (WindowServer watchdog). Make a test program once with `persistentFixture` from
