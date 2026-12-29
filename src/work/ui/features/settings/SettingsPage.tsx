@@ -938,12 +938,12 @@ function SettingsGroups() {
                 </Setting>
                 <Setting
                     name="quickViews"
-                    label="Quick view tabs"
-                    detail="The built-in views that show as tabs above the list, in this order."
+                    label="Quick views"
+                    detail="The built-in views listed first in the Views menu of the toolbar, in this order."
                     wide
                 >
                     <ChipGroup
-                        label="Quick view tabs"
+                        label="Quick views"
                         options={BUILTIN_VIEWS.map((view) => ({ value: view.id, label: view.name }))}
                         value={scopedSettings.quickViews}
                         onValueChange={(picked) =>

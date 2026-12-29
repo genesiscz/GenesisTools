@@ -1495,6 +1495,7 @@ describe("the key table", () => {
                 "view-board": "G then B",
                 "view-timeline": "G then D",
                 "toggle-board": "⌘B",
+                "toggle-sidebar": "[",
                 "go-overview": "G then O",
                 "go-my-work": "G then I",
                 "go-recent": "G then R",

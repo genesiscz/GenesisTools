@@ -42,6 +42,8 @@ export const WORK_KEYS = [
     { id: "view-board", keys: "g b", label: "Board view", group: "View" },
     { id: "view-timeline", keys: "g d", label: "Timeline view", group: "View" },
     { id: "toggle-board", keys: "mod+b", label: "Switch between the list and the board", group: "View" },
+    // The shell's sidebar listens for this one itself; the table lists it for the sheet and names its key.
+    { id: "toggle-sidebar", keys: "[", label: "Open or close the sidebar", group: "View" },
     { id: "go-overview", keys: "g o", label: "Overview", group: "View" },
     { id: "go-my-work", keys: "g i", label: "My work", group: "View" },
     { id: "go-recent", keys: "g r", label: "Recent places", group: "View" },

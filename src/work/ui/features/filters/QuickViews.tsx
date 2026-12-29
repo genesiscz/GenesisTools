@@ -1,6 +1,5 @@
 import { BUILTIN_VIEWS, nodeMatchesView, viewMatches } from "@app/work/ui/features/filters/filters";
 import { useGridOutline } from "@app/work/ui/features/grid/data";
-import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
@@ -27,14 +26,6 @@ function countIn(nodes: readonly OutlineNode[], search: Partial<WorkSearch>): nu
     }
 
     return count;
-}
-
-/**
- * The quick views are in the Views menu of the one toolbar (D27), so this row of tabs draws nothing. The routes
- * still mount it.
- */
-export function QuickViews(_props: WorkViewProps) {
-    return null;
 }
 
 /**

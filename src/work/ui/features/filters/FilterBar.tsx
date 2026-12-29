@@ -82,7 +82,7 @@ export function FilterBar(props: FilterBarProps) {
                     onSearchChange({ ...withOperators(search, patch), q: rest.length === 0 ? undefined : rest });
                 }}
             />
-            <div className={cn(styles.filters, settings.filterLine === "line" && styles.ownLine)}>
+            <div className={cn(styles.filters, settings.filterLine === "line" ? styles.ownLine : styles.inlineChips)}>
                 <FilterToolbar
                     label="Filters"
                     filters={toolbarChips(chips)}
