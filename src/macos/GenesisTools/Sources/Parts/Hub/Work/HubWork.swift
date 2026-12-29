@@ -309,8 +309,13 @@ struct WorkMain: View {
 
     /// The inspector's width beside the list at first and after a double click on its edge.
     static let inspectorWidth: CGFloat = 420
-    /// The room the inspector may take beside the list: all but the 270 pt the list keeps, never under its minimum.
-    static func inspectorRoom(_ width: CGFloat) -> CGFloat { max(320, width - 270) }
+    /// The list's least width beside the inspector: a one-line row needs it.
+    static let listMinWidth: CGFloat = 560
+    static let inspectorMinWidth: CGFloat = 320
+    /// The room the inspector may take beside the list: all but what the list keeps, never under its minimum.
+    static func inspectorRoom(_ width: CGFloat) -> CGFloat { max(inspectorMinWidth, width - listMinWidth) }
+    /// Below this width the two do not fit side by side, and the open item takes the list's place.
+    static func fitsBeside(_ width: CGFloat) -> Bool { width >= listMinWidth + inspectorMinWidth }
 
     private var inspector: some View {
         WorkItemInspector(model: screen, drafts: drafts, projectRoot: mainCheckout, foldsLongLists: foldLongLists,
@@ -361,13 +366,14 @@ struct WorkMain: View {
         } else {
             GeometryReader { geometry in
                 // Work fills the trailing edge. The sidebar contributes to window width, even when folded.
-                let beside = geometry.frame(in: .global).maxX >= 900 && preferences.workDetailPlacement == "beside"
+                let beside = geometry.frame(in: .global).maxX >= 900 && Self.fitsBeside(geometry.size.width)
+                    && preferences.workDetailPlacement == "beside"
                 Group {
                     if beside {
                         HStack(spacing: 0) {
                             itemList
                             ResizableSidePanel(key: "work.inspector", edge: .trailing, title: "Item details",
-                                               defaultWidth: Self.inspectorWidth, minWidth: 320,
+                                               defaultWidth: Self.inspectorWidth, minWidth: Self.inspectorMinWidth,
                                                maxWidth: Self.inspectorRoom(geometry.size.width),
                                                collapsedStore: HubDefaults.store,
                                                resetWidth: Self.inspectorWidth) { inspector }
@@ -418,6 +424,14 @@ struct WorkMain: View {
                         screen.closeItem()
                     default: return .ignored
                     }
+                    return .handled
+                }
+                // A, ⇧F and M: the verbs of the open item, as their buttons show (`WorkVerbKey`).
+                .onKeyPress(characters: .letters, phases: .down) { press in
+                    guard screen.outlinePreferences.verbKeys, !(NSApp.keyWindow?.firstResponder is NSTextView),
+                          let verb = WorkVerbKey(characters: press.characters, shift: press.modifiers.contains(.shift),
+                                                 otherModifiers: !press.modifiers.isDisjoint(with: [.command, .control, .option])),
+                          screen.pressVerbKey(verb) else { return .ignored }
                     return .handled
                 }
                 // ⌘A (Edit → Select All) while the list has the focus: every shown row. A text field takes it first.

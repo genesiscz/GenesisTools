@@ -11,7 +11,17 @@ private struct WorkRowActionsKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+/// A row is one line with its severity and ref in front (`WorkOutlinePreferences.oneLineRows`).
+private struct WorkOneLineRowsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private extension EnvironmentValues {
+    var oneLineWorkRows: Bool {
+        get { self[WorkOneLineRowsKey.self] }
+        set { self[WorkOneLineRowsKey.self] = newValue }
+    }
+
     var compactWorkRows: Bool {
         get { self[CompactWorkRowsKey.self] }
         set { self[CompactWorkRowsKey.self] = newValue }
@@ -384,6 +394,7 @@ public struct WorkItemsView: View, Equatable {
         .environment(\.compactWorkRows, compact)
         // A list with an inspector beside it keeps the verbs there; a list without one (a preview) keeps them on rows.
         .environment(\.workRowActions, projection == nil || outlinePreferences.actionsOnRows)
+        .environment(\.oneLineWorkRows, projection != nil && outlinePreferences.oneLineRows)
         .onGeometryChange(for: Bool.self) { $0.size.width < 510 } action: { compact = $0 }
     }
 
@@ -593,8 +604,14 @@ public struct WorkItemsView: View, Equatable {
         return MenuButton(items: {
             var items: [MenuButtonItem] = []
             if projection != nil {
+                items.append(.action("Show each item on one line", checked: preferences.oneLineRows,
+                                     identifier: "work-one-line-rows") { preferences.oneLineRows.toggle() })
                 items.append(.action("Show Finish and Drop under every row", checked: preferences.actionsOnRows,
                                      identifier: "work-row-actions") { preferences.actionsOnRows.toggle() })
+                items.append(.action("A, ⇧F and M claim, finish and move the open item", checked: preferences.verbKeys,
+                                     identifier: "work-verb-keys") { preferences.verbKeys.toggle() })
+                items.append(.action("Show empty sections in item details", checked: preferences.showsEmptySections,
+                                     identifier: "work-empty-sections") { preferences.showsEmptySections.toggle() })
             }
             if hasOutline {
                 items.append(.submenu("Plan tree levels open at first", [1, 2, 3, 0].map { levels in
@@ -812,6 +829,7 @@ public struct WorkItemsView: View, Equatable {
 
     private struct ItemRow: View, Equatable {
         @Environment(\.compactWorkRows) private var compact
+        @Environment(\.oneLineWorkRows) private var oneLine
         @Environment(\.workRowActions) private var rowActions
         @Environment(\.workSelectionReveal) private var reveal
         let value: WorkRowValue
@@ -869,11 +887,13 @@ public struct WorkItemsView: View, Equatable {
                         }
                     }
                 }
-                if !archive, let pairings = value.pairings, !pairings.isEmpty {
+                // On one line, only a pairing that needs a look takes more: the inspector holds them all.
+                if !archive, let pairings = value.pairings, !pairings.isEmpty,
+                   !oneLine || pairings.contains(where: { $0.state != .synced || !$0.enabled }) {
                     WorkPairingActions(ref: value.ref, pairings: pairings, project: value.project,
                                        pending: pending ? [value.ref] : []) { _ = perform($0) }.padding(.leading, 24)
                 }
-                if let detail, !detail.isEmpty {
+                if let detail, !detail.isEmpty, !oneLine {
                     Text(detail).font(.system(size: 11)).foregroundStyle(KitPalette.dim).lineLimit(2)
                         .padding(.leading, 24)
                 }
@@ -884,7 +904,7 @@ public struct WorkItemsView: View, Equatable {
                         .padding(.leading, 24)
                 }
             }
-            .padding(.vertical, detail == nil ? 0 : 3)
+            .padding(.vertical, detail == nil || oneLine ? 0 : 3)
             .background(selected ? Color.accentColor.opacity(0.12) : Color.clear)
             // Only the selected row carries the marker, so a key step can ask whether the row is wholly on screen.
             .background { if selected, let reveal { WorkSelectedRowMarker(ref: value.ref, reveal: reveal) } }
@@ -901,7 +921,8 @@ public struct WorkItemsView: View, Equatable {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         stateGlyph(value.state).frameProbe("work.row.state.\(value.ref)")
                         typeMark
-                        Text(verbatim: value.title).font(.system(size: 12)).lineLimit(3)
+                        Text(verbatim: value.title).font(.system(size: 12)).lineLimit(oneLine ? 1 : 3)
+                            .help(value.title)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .frameProbe("work.row.title.\(value.ref)")
                     }
@@ -916,29 +937,57 @@ public struct WorkItemsView: View, Equatable {
                 .padding(.vertical, 4).contentShape(Rectangle())
             } else {
                 HStack(spacing: 8) {
-                    if summary != nil {
-                        Image(systemName: value.type == "epic" ? "square.stack.3d.up" : "tray.full")
-                            .foregroundStyle(KitPalette.dim)
+                    if oneLine {
+                        severityColumn
+                        Text(verbatim: value.slot ?? value.ref).font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(KitPalette.faint).lineLimit(1).truncationMode(.middle)
+                            .frame(width: Self.refWidth, alignment: .leading)
+                            .frameProbe("work.row.ref.\(value.ref)")
+                        stateGlyph(value.state)
+                        if summary != nil { containerMark } else if value.type != "task" { typeMark }
+                    } else if summary != nil {
+                        containerMark
                     } else {
                         stateGlyph(value.state)
                         typeMark
                     }
-                    // The title keeps the room: the facts at the end give way by their parts first, and it wraps.
+                    // The title keeps the room: the facts at the end give way by their parts first. On one line the
+                    // title then cuts its tail; else it wraps.
                     WorkRowLine(spacing: 8) {
                         HStack(spacing: 6) {
                             Text(value.title).font(.system(size: summary == nil ? 12 : 12.5,
                                                            weight: summary == nil ? .regular : .medium))
-                                .lineLimit(summary == nil ? 3 : 2)
+                                .lineLimit(oneLine ? 1 : summary == nil ? 3 : 2)
+                                .help(oneLine ? value.title : "")
                                 .foregroundStyle(value.isOpen ? KitPalette.text : KitPalette.dim)
                                 .layoutPriority(1)
+                                .frameProbe("work.row.title.\(value.ref)")
                             titleMarks
                         }
                         facts(worker)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: oneLine ? 28 : 26, alignment: .leading)
                 .contentShape(Rectangle())
             }
+        }
+
+        /// The ref's column on a one-line row: a whole "w_ucx2q532" in the mono face.
+        static let refWidth: CGFloat = 76
+
+        /// The leading column of a one-line row: the severity's mark, or its room.
+        private var severityColumn: some View {
+            ZStack {
+                if let severity = value.severity, !severity.isEmpty {
+                    WorkLabelChip(kind: .severity, value: severity, world: looks.world, compact: true)
+                }
+            }
+            .frame(width: 16)
+        }
+
+        private var containerMark: some View {
+            Image(systemName: value.type == "epic" ? "square.stack.3d.up" : "tray.full")
+                .foregroundStyle(KitPalette.dim)
         }
 
         /// A name keeps at least this much of a squeezed row, so it is never cut to a letter.
@@ -970,7 +1019,8 @@ public struct WorkItemsView: View, Equatable {
 
         /// The marks that belong to the title: its severity, Blocked, and the ID while the reader searches by words.
         @ViewBuilder private var titleMarks: some View {
-            if let severity = value.severity, !severity.isEmpty {
+            // On one line the severity and the ref have their own columns.
+            if !oneLine || compact, let severity = value.severity, !severity.isEmpty {
                 WorkLabelChip(kind: .severity, value: severity, world: looks.world, compact: true)
             }
             if let blocks = marks.blocks, blocks.total > 0 {
@@ -980,7 +1030,7 @@ public struct WorkItemsView: View, Equatable {
                     .accessibilityIdentifier("work-blocked-\(value.ref)")
                     .fixedSize()
             }
-            if showsRef {
+            if showsRef, !oneLine || compact {
                 Text(verbatim: value.slot ?? value.ref).font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(KitPalette.faint).lineLimit(1).truncationMode(.middle)
             }
@@ -1006,6 +1056,11 @@ public struct WorkItemsView: View, Equatable {
                         .accessibilityIdentifier("work-worker-\(value.ref)")
                 }
                 if let origin { maker(origin).layoutPriority(1) }
+                if oneLine, summary == nil, origin == nil, let updated = value.updated, !updated.isEmpty {
+                    WorkTimeCell(kind: "updated", at: updated, state: value.state, options: looks.time, room: .cell,
+                                 stateDays: looks.stateDays)
+                        .fixedSize()
+                }
             }
             .font(.system(size: 11))
             .foregroundStyle(KitPalette.dim)
@@ -1251,6 +1306,10 @@ struct WorkReasonButton: View {
     let busy: Bool
     /// The inspector's actions are plain labelled buttons; a row's are small ghost buttons.
     var plain = false
+    /// The key that opens this button's popover, shown on it.
+    var keyCap: String?
+    /// A new value is a press of that key.
+    var request: UUID?
     var identifier: String?
     /// The caller's draft. The row and the inspector of one item give the same one.
     @Binding var text: String
@@ -1272,7 +1331,12 @@ struct WorkReasonButton: View {
         let _ = RenderProbe.explaining ? Self._printChanges() : ()
         Group {
             if plain {
-                Button(action: toggle) { Label(kind.rawValue, systemImage: kind.label.symbol) }
+                Button(action: toggle) {
+                    HStack(spacing: 5) {
+                        Label(kind.rawValue, systemImage: kind.label.symbol)
+                        if let keyCap { WorkKeyCap(keyCap) }
+                    }
+                }
                     .buttonStyle(.genHoverPlain())
                     .instantTooltip(kind.label.accessibility)
             } else {
@@ -1284,6 +1348,7 @@ struct WorkReasonButton: View {
         .accessibilityHint(title)
         .accessibilityIdentifier(id)
         .disabled(busy || saving)
+        .onChange(of: request) { _, request in if request != nil { toggle() } }
         .popover(isPresented: $asking, arrowEdge: .bottom) {
             WorkReasonPrompt(kind: kind, title: title, id: id, busy: busy, saving: saving, refused: refused,
                              draft: $draft, text: $text, cancel: { asking = false }, confirm: confirm)
@@ -1316,6 +1381,21 @@ struct WorkReasonButton: View {
         guard !value.isEmpty, await action(value) else { return false }
         if text.wrappedValue == submitted { text.wrappedValue = "" }
         return true
+    }
+}
+
+/// A key's name beside the verb it runs.
+struct WorkKeyCap: View {
+    let key: String
+    init(_ key: String) { self.key = key }
+
+    var body: some View {
+        Text(verbatim: key)
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+            .accessibilityHidden(true)
     }
 }
 

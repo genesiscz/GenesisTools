@@ -802,11 +802,13 @@ extension HubWorkTests {
 }
 
 extension HubWorkTests {
-    /// The inspector beside the list may take all the room the list leaves (the list keeps 270 pt), past the old cap of
-    /// 640 pt, and never less than its minimum.
+    /// The inspector beside the list may take all the room the list leaves (the list keeps 560 pt for its one-line
+    /// rows), past the old cap of 640 pt, and never less than its minimum. Where both do not fit, neither is beside.
     func testTheInspectorMayTakeTheRoomTheListLeaves() {
-        XCTAssertEqual(WorkMain.inspectorRoom(1500), 1230)
-        XCTAssertGreaterThan(WorkMain.inspectorRoom(1200), 640)
+        XCTAssertEqual(WorkMain.inspectorRoom(1500), 940)
+        XCTAssertGreaterThan(WorkMain.inspectorRoom(1400), 640)
+        XCTAssertTrue(WorkMain.fitsBeside(880))
+        XCTAssertFalse(WorkMain.fitsBeside(879))
         XCTAssertEqual(WorkMain.inspectorRoom(500), 320)
         XCTAssertEqual(WorkMain.inspectorWidth, 420)
     }

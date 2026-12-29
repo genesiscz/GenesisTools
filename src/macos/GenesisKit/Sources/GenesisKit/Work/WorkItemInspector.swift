@@ -78,6 +78,7 @@ public final class WorkItemInspectorDrafts: ObservableObject {
 public struct WorkItemInspector: View {
     @ObservedObject private var model: WorkScreenModel
     @ObservedObject private var drafts: WorkItemInspectorDrafts
+    @ObservedObject private var preferences: WorkOutlinePreferences
     private let projectRoot: String?
     /// "Fold long lists" of the hub's Work settings: more than five children start folded behind their count.
     private let foldsLongLists: Bool
@@ -97,6 +98,7 @@ public struct WorkItemInspector: View {
                 externalLink: @escaping (String, URL) -> AnyView) {
         self.model = model
         self.drafts = drafts
+        preferences = model.outlinePreferences
         self.projectRoot = projectRoot
         self.foldsLongLists = foldsLongLists
         self.openCommit = openCommit
@@ -221,7 +223,7 @@ public struct WorkItemInspector: View {
             WorkItemWaits(item: detail.item, pending: model.pending.contains(ref),
                           write: { await model.write($0, undo: $1) },
                           readTriggers: { try await model.triggers(for: ref) },
-                          externalLink: externalLink)
+                          externalLink: externalLink, showsEmpty: preferences.showsEmptySections, drafts: drafts)
             // An epic's plan children show under Children; only a handoff holds tasks of its own.
             if detail.item.type == "handoff", let members = detail.members, !members.isEmpty {
                 section("Tasks", count: members.count) {
@@ -339,8 +341,9 @@ public struct WorkItemInspector: View {
                         await model.write(.accept(ref: ref))
                     }
                 }
-                if ["open", "reopened"].contains(state), !claimed {
-                    action("Claim", symbol: "person.crop.circle.badge.checkmark", id: "claim", pending: pending) {
+                if WorkVerbKey.claim.isOffered(state: state, claimed: claimed) {
+                    action("Claim", symbol: "person.crop.circle.badge.checkmark", id: "claim", pending: pending,
+                           key: .claim) {
                         await model.write(.claim(ref: ref))
                     }
                 }
@@ -349,7 +352,7 @@ public struct WorkItemInspector: View {
                         await model.write(.release(ref: ref))
                     }
                 }
-                if ["open", "active", "reopened"].contains(state) {
+                if WorkVerbKey.finish.isOffered(state: state, claimed: claimed) {
                     reason(.finish, ref: ref, title: detail.item.title, pending: pending)
                 }
                 if state == "fixed" {
@@ -362,7 +365,7 @@ public struct WorkItemInspector: View {
                 if ["done", "dropped"].contains(state) {
                     reason(.reopen, ref: ref, title: detail.item.title, pending: pending)
                 }
-                if ["spotted", "open", "active", "fixed", "reopened"].contains(state) {
+                if WorkVerbKey.move.isOffered(state: state, claimed: claimed) {
                     // The store adds no fixed item to a handoff.
                     if detail.item.type != "handoff", state != "fixed", model.snapshot?.project == detail.item.project,
                        !handoffs.isEmpty {
@@ -404,9 +407,17 @@ public struct WorkItemInspector: View {
         }
     }
 
-    private func action(_ title: String, symbol: String, id: String, pending: Bool,
+    /// The cap of a verb's key, while the keys are on.
+    private func cap(_ key: WorkVerbKey?) -> String? { preferences.verbKeys ? key?.cap : nil }
+
+    private func action(_ title: String, symbol: String, id: String, pending: Bool, key: WorkVerbKey? = nil,
                         write: @escaping @MainActor () async -> Bool) -> some View {
-        Button { Task { await write() } } label: { Label(title, systemImage: symbol) }
+        Button { Task { await write() } } label: {
+            HStack(spacing: 5) {
+                Label(title, systemImage: symbol)
+                if let cap = cap(key) { WorkKeyCap(cap) }
+            }
+        }
             .buttonStyle(.genHoverPlain())
             .disabled(pending)
             .accessibilityIdentifier("work.detail.action.\(id)")
@@ -415,7 +426,11 @@ public struct WorkItemInspector: View {
     /// The same button and the same draft as the item's row: a reason typed in one place is there in the other.
     private func reason(_ kind: WorkReasonButton.Kind, ref: String, title: String, pending: Bool) -> some View {
         let key = WorkItemInspectorDrafts.Key(ref: ref, purpose: kind.purpose)
+        let request = model.verbRequest
         return WorkReasonButton(kind: kind, title: title, busy: pending, plain: true,
+                                keyCap: kind == .finish ? cap(.finish) : nil,
+                                request: kind == .finish && request?.verb == .finish && request?.ref == ref
+                                    ? request?.id : nil,
                                 identifier: "work.detail.action.\(kind.purpose)", text: drafts.binding(key)) { value in
             await model.write(kind.action(ref: ref, text: value))
         }
@@ -514,8 +529,17 @@ public struct WorkItemInspector: View {
 
     /// "Move to": a chooser of the open items of every project. It never offers the item or an item below it.
     private func moveButton(_ detail: WorkItemDetail, ref: String, pending: Bool) -> some View {
-        Button { choosingParent = true } label: { Label("Move to…", systemImage: "arrow.turn.down.right") }
+        Button { choosingParent = true } label: {
+            HStack(spacing: 5) {
+                Label("Move to…", systemImage: "arrow.turn.down.right")
+                if let cap = cap(.move) { WorkKeyCap(cap) }
+            }
+        }
             .buttonStyle(.genHoverPlain())
+            .accessibilityLabel("Move to…")
+            .onChange(of: model.verbRequest) { _, request in
+                if request?.verb == .move, request?.ref == ref { choosingParent.toggle() }
+            }
             .disabled(pending)
             .instantTooltip("Put this item below another item")
             .accessibilityIdentifier("work.detail.action.move")
