@@ -65,9 +65,12 @@ export interface BuildOptions {
     now?: () => number;
 }
 
-/** The kernel stops scaling near 8 walker threads (benchmarks-du.md), so more only burns CPU. */
-export function defaultBuildThreads(): number {
-    return Math.max(1, Math.min(8, availableParallelism()));
+/**
+ * Private sizes wait for one lock in APFS: 8 walkers took 2.99 s and 19.7 CPU s where 2 took 3.07 s and 5.5
+ * (2026-12-29, benchmarks-du.md). A walk without them scales to about 4.
+ */
+export function defaultWalkThreads(withPrivate: boolean): number {
+    return Math.min(withPrivate ? 2 : 4, availableParallelism());
 }
 
 export function progressEvent(p: WalkProgress): ProgressEvent {
@@ -200,8 +203,8 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
     const emit = opts.emit ?? (() => {});
     const startedAt = now();
     const root = canonicalDir(opts.root);
-    const threads = opts.threads ?? defaultBuildThreads();
     const withPrivate = opts.private !== false;
+    const threads = opts.threads ?? defaultWalkThreads(withPrivate);
     const minDirBytes = opts.minDirBytes ?? INDEX_DEFAULTS.minDirBytes;
     const bigFileFloor = opts.bigFileFloor ?? INDEX_DEFAULTS.bigFileFloor;
     const bigFileLimit = opts.bigFileLimit ?? INDEX_DEFAULTS.bigFileLimit;

@@ -238,7 +238,11 @@ export function registerCloudCommands(program: Command): void {
         .addOption(new Option("--format <fmt>", "Output format").choices(["human", "json"]).default("human"))
         .option("--min-bytes <n>", "Only files with at least N allocated bytes", intOpt("--min-bytes", { min: 0 }))
         .option("--top <n>", "Rows to show (default 30)", intOpt("--top", { min: 1 }))
-        .option("--threads <n>", "Worker threads (default: number of CPUs)", intOpt("--threads", { min: 1, max: 1024 }))
+        .option(
+            "--threads <n>",
+            "Worker threads (default: follows the load)",
+            intOpt("--threads", { min: 1, max: 1024 })
+        )
         .option("--include-cloud", "Also walk ~/Library/CloudStorage and iCloud Drive under <dir> (listing only)")
         .addHelpText(
             "after",
@@ -292,7 +296,11 @@ export function registerCloudCommands(program: Command): void {
             intOpt("--min-bytes", { min: 0 })
         )
         .option("--top <n>", "Offer the N largest files (default 50)", intOpt("--top", { min: 1 }))
-        .option("--threads <n>", "Worker threads (default: number of CPUs)", intOpt("--threads", { min: 1, max: 1024 }))
+        .option(
+            "--threads <n>",
+            "Worker threads (default: follows the load)",
+            intOpt("--threads", { min: 1, max: 1024 })
+        )
         .addHelpText(
             "after",
             [

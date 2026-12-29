@@ -69,7 +69,8 @@ tools du clonesize ~ --depth 2 --diff mon.json           # per folder: grown, sh
 |------|-------------|
 | `--format <fmt>` | `human` or `json` (default: `human`) |
 | `--engine <engine>` | `c-ffi` (default), `c` or `bun` (see below) |
-| `--threads <n>` | Worker threads (default: the number of CPUs) |
+| `--performance <mode>` | `auto` (default), `low`, `balanced` or `fast`: how much of the Mac to use (see [How it works](#how-it-works)) |
+| `--threads <n>` | A fixed number of worker threads (default: what `--performance` decides) |
 | `--freeable` | Also sum the per-file `ATTR_CMNEXT_PRIVATESIZE` |
 | `--min-bytes <n>` | Skip files whose allocated size is below N bytes |
 | `--depth <n>` | Per-directory tree down to depth N |
@@ -146,7 +147,8 @@ tools du volume --depth 1       # also a per-directory tree
 | Flag | Description |
 |------|-------------|
 | `--format <fmt>` | `human` or `json` (default: `human`) |
-| `--threads <n>` | Worker threads (default: the number of CPUs) |
+| `--performance <mode>` | `auto` (default), `low`, `balanced` or `fast`: how much of the Mac to use (see [How it works](#how-it-works)) |
+| `--threads <n>` | A fixed number of worker threads (default: what `--performance` decides) |
 | `--depth <n>` | Also print a per-directory tree down to depth N |
 | `--include-cloud` | Also walk the cloud-provider roots and open cloud-backed files (may download them) |
 
@@ -172,7 +174,8 @@ tools du partners ~/Projects/app/.worktrees/feat-x --against ~/Projects/app
 |------|-------------|
 | `--against <root>` | Where to search for partners (default: the dir's parent) |
 | `--format <fmt>` | `human` or `json` (default: `human`) |
-| `--threads <n>` | Worker threads (default: the number of CPUs) |
+| `--performance <mode>` | `auto` (default), `low`, `balanced` or `fast`: how much of the Mac to use (see [How it works](#how-it-works)) |
+| `--threads <n>` | A fixed number of worker threads (default: what `--performance` decides) |
 | `--top <n>` | Rows to show (default: 30) |
 
 `--against` must contain `<dir>`, else the command exits 2.
@@ -222,7 +225,7 @@ tools du downloaded ~ --min-bytes 10000000
 | `--format <fmt>` | `human` or `json` (default: `human`) |
 | `--min-bytes <n>` | Only files with at least N allocated bytes |
 | `--top <n>` | Rows to show in the human table (default: 30). JSON lists every file. |
-| `--threads <n>` | Worker threads (default: the number of CPUs) |
+| `--threads <n>` | A fixed number of worker threads (default: follows the load) |
 | `--include-cloud` | Also walk the skipped provider roots under `<dir>` (listing only) |
 
 Every cloud-backed file under `<dir>` that is on this disk: inside a File Provider domain, not dataless, allocated. It
@@ -247,7 +250,7 @@ tools du evict ~/Documents --apply --path ~/Documents/big.mov
 | `--path <file...>` | Select these files only (each must be eligible) |
 | `--min-bytes <n>` | Only offer files with at least N allocated bytes |
 | `--top <n>` | Offer the N largest iCloud Drive files (default: 50) |
-| `--threads <n>` | Worker threads (default: the number of CPUs) |
+| `--threads <n>` | A fixed number of worker threads (default: follows the load) |
 
 List, select, evict. It lists like `downloaded`, asks iCloud for each file's state, offers the eligible files in a
 multiselect (or takes `--all` or `--path` without a TTY), and prints what it would free. Other providers' files are
@@ -321,7 +324,7 @@ Each build records a snapshot for `diff`.
 | Flag | Description |
 |------|-------------|
 | `--root <path>` | Directory to index (default: `$HOME`) |
-| `--threads <n>` | Walker threads (default: min(8, CPUs); the kernel stops scaling near 8) |
+| `--threads <n>` | Walker threads (default: 2, or 4 with `--no-private`) |
 | `--min-dir-bytes <n>` | Fold smaller subtrees into their parent (default: 1 MiB) |
 | `--big-file-floor <n>` | Record files of at least this size (default: 8 MiB) |
 | `--big-file-limit <n>` | Keep at most this many big files (default: 50000) |
@@ -356,7 +359,7 @@ Stored children whose name and inode still match are not entered. The byte delta
 | `--recursive` | Re-walk each path's whole subtree, stored folders included (FSEvents MustScanSubDirs) |
 | `--from-queue` | Also drain the paths queued while a build held the lock |
 | `--root <path>` | Fail unless the index root is this directory |
-| `--threads <n>` | Walker threads per region (default: 4) |
+| `--threads <n>` | Walker threads per region (default: 2) |
 | `--lock-wait <ms>` | Wait this long for a running build before queueing (default: 2000) |
 | `--stop-on-stdin` | Cancel when stdin reaches EOF |
 | `--stall-seconds <s>` | As for `build` (default: 10) |
@@ -484,7 +487,7 @@ tools du bench ~/Projects/app --threads 8
 
 | Flag | Description |
 |------|-------------|
-| `--threads <n>` | Worker threads for both engines (default: the number of CPUs) |
+| `--threads <n>` | Worker threads for both engines (default: each engine's own) |
 
 It times `du -sh`, the C engine through `bun:ffi`, the C engine as a subprocess, and the Bun engine (bun:ffi plus
 Workers) on one tree, then cross-checks the C (ffi) and Bun results byte for byte: naive, unique, unique allocated and
@@ -505,6 +508,21 @@ Command Line Tools; without them the command stops with an error that names `xco
 the install dialog. The Bun engine is an independent implementation (bun:ffi plus Workers, with the small
 `l2p_shim.c` dylib) for cross-checks. Linux reflinks (btrfs, XFS) would need a FIEMAP backend, which this build does
 not have; for a plain allocated-size total anywhere, use `du -sh`.
+
+**How much of the Mac a scan takes (`--performance`).** APFS answers private sizes and extent maps under one lock, so
+more threads mostly wait for each other: on one checkout 16 threads took 4.8 s and 35 CPU seconds, 2 threads 3.4 s and
+5.7 (2026-12-29). So no mode starts a thread per core.
+
+| Mode | Scan threads | Listing threads (`size`, `downloaded`) | Priority |
+|------|------|------|------|
+| `low` | 1 | 2 | utility: other work goes first |
+| `balanced` | 2 | 4 | the caller's |
+| `fast` | 4 | 8 | the caller's |
+| `auto` (default) | follows the load | follows the load | follows the load |
+
+`auto` starts from the load average. While the scan runs it reads the CPU ticks once a second, leaves out its own
+share, and moves to `low` when the rest of the Mac uses 70% or more, to `fast` below 40%, else to `balanced`. The
+result is the same in every mode. `--threads` fixes the number and turns this off.
 
 The scan is syscall-bound and the walk is multi-threaded. A 22.7M-file home scan took 618 s. The full performance
 log is [docs/benchmarks-du.md](../../docs/benchmarks-du.md).

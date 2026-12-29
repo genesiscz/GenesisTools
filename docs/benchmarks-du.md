@@ -1746,3 +1746,32 @@ bytes across two files and expects 3.0 MB saved before clone deduplication.
 
 The suggestion command also uses the writer's duration parser. Explicit zero and compound durations reach
 all three consumers, including the Disk Manager hint. Invalid durations fail before candidate discovery.
+
+## 2026-12-29 17:06 — fewer threads by default, and `--performance auto`
+
+The default was one thread per core. APFS answers `ATTR_CMNEXT_PRIVATESIZE` and `F_LOG2PHYS_EXT` under one lock, so the
+extra threads waited in the kernel: more CPU for a slower scan. Thread curve of the old binary on this checkout (about
+half a million entries, extent cache warm), medians of 3 interleaved rounds, load average 201 falling to 47:
+
+| Threads | `clonesize --freeable` wall / CPU | `--index` wall / CPU | `--index --no-private` wall / CPU | `--dusize` wall / CPU |
+|---|---|---|---|---|
+| 1 | 4.55 / 4.36 s | 4.10 / 3.94 s | 2.52 / 2.49 s | 2.67 / 2.54 s |
+| 2 | 3.38 / 5.68 s | 3.07 / 5.50 s | 1.53 / 3.02 s | 1.60 / 2.99 s |
+| 4 | 3.25 / 8.77 s | 2.54 / 8.54 s | 1.06 / 3.85 s | 1.10 / 3.87 s |
+| 8 | 3.87 / 19.77 s | 2.99 / 19.74 s | 0.95 / 4.98 s | 0.85 / 5.32 s |
+| 16 | 4.77 / 35.28 s | 3.93 / 36.62 s | 0.92 / 8.18 s | 0.92 / 7.52 s |
+
+Now a scan uses 1, 2 or 4 threads and a listing walk 2, 4 or 8, by level; `auto` follows the load (README, "How it
+works"). `index build` defaults to 2 threads (4 with `--no-private`, before: 8), `index update` to 2 (before: 4).
+Old and new binary, medians of 5 interleaved rounds, load average 46 to 49, so `auto` ran at `low` most of the time:
+
+| Command | Old wall / CPU | New `auto` wall / CPU |
+|---|---|---|
+| `clonesize --freeable` | 4.82 / 40.24 s | 4.63 / 4.38 s |
+| `--dusize` | 0.80 / 6.90 s | 1.91 / 2.63 s |
+
+`--performance fast` on the same tree: 3.04 / 8.10 s. A listing walk on a busy Mac is slower in wall time by design.
+
+Semantic control: totals must not move. `clonesize --json` (files, naive, unique, allocated, private, extents, shared)
+and `--dusize` gave the `balanced` totals in 300 of 300 runs each with `CLONESIZE_TEST_PACE_MS=1`, which changes the
+level every millisecond so that workers park and wake all the time. `performance.test.ts` keeps 40 such runs.

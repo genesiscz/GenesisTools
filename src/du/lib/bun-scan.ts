@@ -348,7 +348,7 @@ export async function scanWithBun(opts: ScanOptions): Promise<ClonesizeResult> {
     const shim = ensureShim();
     const excludes = new Set((opts.exclude ?? []).map((p) => resolve(p)));
 
-    let nthreads = opts.threads && opts.threads > 0 ? opts.threads : navigator.hardwareConcurrency || 8;
+    let nthreads = opts.threads && opts.threads > 0 ? opts.threads : Math.min(4, navigator.hardwareConcurrency || 4);
     if (nthreads < 1) {
         nthreads = 1;
     }
