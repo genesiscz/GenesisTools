@@ -49,8 +49,8 @@ const SEARCH_LIMIT = 12;
 /** The picked row takes the strong wash, not shadcn's accent: the dashboard keeps one accent, the primary. */
 const ITEM_CLASS = "data-[selected=true]:bg-[var(--work-wash-strong)] data-[selected=true]:text-foreground";
 
-/** The Item keys of the key table, which the menu offers for the item it acts on. */
-type ItemKeyId = Extract<(typeof WORK_KEYS)[number], { group: "Item" }>["id"];
+/** The Item keys of the key table, which the menu offers for the item it acts on. "set-type" types a new item only. */
+type ItemKeyId = Exclude<Extract<(typeof WORK_KEYS)[number], { group: "Item" }>["id"], "set-type">;
 
 /** Their order in the menu: what changes the item leads, so Enter on an empty menu changes the state. */
 const ITEM_ACTION_ORDER: readonly ItemKeyId[] = [
@@ -70,12 +70,22 @@ const ITEM_ACTION_ORDER: readonly ItemKeyId[] = [
     "order-down",
 ];
 
-/** More words that find an action: "done" finds the state menu, "me" finds the worker menu. */
-const ACTION_WORDS: Partial<Record<ItemKeyId, string>> = {
-    "set-state": `${ITEM_STATES.join(" ")} finish confirm drop reopen accept release status`,
-    assign: "choose assign worker me",
-    "set-severity": "priority",
-    "set-tags": "labels",
+/** More words that find an action: "done" finds the state menu, "choose the worker" the worker menu. */
+const ACTION_WORDS: Record<ItemKeyId, string> = {
+    "set-state": `set the state status ${ITEM_STATES.join(" ")} finish confirm drop reopen accept release close`,
+    "set-severity": "change the severity priority critical high medium low",
+    "set-tags": "set the tags labels add remove",
+    move: "change the parent reparent under epic",
+    assign: "choose the worker assign assignee owner session me",
+    claim: "claim the item take start me",
+    "set-due": "change the due date day deadline",
+    "copy-ref": "copy the id reference clipboard",
+    edit: "rename the item title",
+    create: "create a new item sibling add",
+    "create-child": "create a new child subitem sub add",
+    select: "select the row tick check",
+    "order-up": "move the item up reorder order",
+    "order-down": "move the item down reorder order",
 };
 
 const ACTIONS_GROUP = "Actions for this item";
