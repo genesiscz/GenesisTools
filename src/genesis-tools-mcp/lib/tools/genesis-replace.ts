@@ -382,11 +382,11 @@ function optionalList(tool: string, args: Record<string, unknown>, key: string):
 }
 
 /**
- * A call with a `file` of its own is one edit written flat: every key that is no option belongs to that edit. The
+ * A call with a `file` or a `move` of its own is one edit written flat: every key that is no option belongs to that edit. The
  * engine knows the edit keys and names the one that is meant, so this side keeps no second list of them.
  */
 function withFlatEdit(args: Record<string, unknown>): Record<string, unknown> {
-    if (args.file === undefined) {
+    if (args.file === undefined && args.move === undefined) {
         return args;
     }
 
@@ -888,14 +888,22 @@ export const GENESIS_REPLACE_DESCRIPTION =
     "- edits: an array of such edits, or of { file, ops: [<edits without file>], createWith, delete: true, renameTo, " +
     "expectAfter, absentAfter }. A whole file: ops: [{ kind: 'rewrite', content, expectSha256 }], with the sha256 a " +
     "dry run answers.\n" +
-    "- spec (FRSPEC text of the fable-replace skill: moves and copies of blocks), renameModule (a symbol, its file " +
+    "- a region between two texts, as an op: { kind: 'replaceBlock', from: 'function a(', to: '\\n}', replace } or " +
+    "{ kind: 'deleteBlock', from, to }. Both ends belong to it; keepFrom: true and keepTo: true leave them.\n" +
+    "- a block that goes to another file, as an item of edits: { move: { from: 'src/a.ts', symbol: 'notesDir' }, to: " +
+    "'src/b.ts' }. In place of symbol: lines: [12, 40] or between: { start, end }. Every import and importer follows " +
+    "(TS, Swift, PHP), a Swift member lands in an extension of its type; visibility: 'widen' exports what must cross. " +
+    "Never retype code to move it.\n" +
+    "- import lines, beside any edit of a file: imports: [{ from: './a', names: ['b'], types: ['C'] }] joins the names " +
+    "into that import or adds the line (Swift: [{ from: 'Foundation' }]). Never quote an import line to add a name.\n" +
+    "- spec (FRSPEC text of the fable-replace skill: copies of blocks), renameModule (a symbol, its file " +
     "and its imports), or editsFile / specFile / renameModuleFile (the saved input a failed run names in retry).\n" +
     "- conflicts: true lists the open merge conflicts (an array of ids: those, uncut); resolve: { <id>: 'ours' | " +
     "'theirs' | 'ours-then-theirs' | 'theirs-then-ours' | { text } } answers them and names the lines lost. edits " +
     "beside resolve change lines outside the blocks.\n" +
     "- prove: { test, without: [<files>] } shows that a test fails without a change that is on disk and passes with " +
     "it; it needs no edit. undo: <the undo id of an answer> takes a run back.\n" +
-    "The call writes your bytes and runs no check: write the import lines yourself. It refuses an edit that " +
+    "The call writes your bytes and runs no check. It refuses an edit that " +
     "leaves a script, JSON, YAML or TOML file unparseable. Checks are optional and yours to decide: run the project's " +
     "own checks once, at the end of a change. check 'fast' also adds and drops import lines and formats the files; " +
     "'full' also runs the type check and the linked tests.\n" +
@@ -914,11 +922,28 @@ export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
         replace: { type: "string" },
         count: { type: "number", description: "how often find must occur (default 1)" },
         all: { type: "boolean", description: "replace every occurrence" },
-        at: { type: "number", description: "replace only the occurrence that starts on this line" },
+        at: {
+            description:
+                "with find: replace only the occurrence that starts on this line; with move: { after }, { before } or { replace: symbol }",
+        },
         insertAfter: { type: "string", description: "text of the line that text goes under" },
         insertBefore: { type: "string", description: "text of the line that text goes above" },
         text: { type: "string", description: "whole lines to insert" },
         append: { type: "string", description: "text for the end of the file" },
+        move: {
+            type: "object",
+            description: "one block to cut out of from and paste into to",
+            properties: {
+                from: { type: "string" },
+                symbol: { type: "string", description: "the declaration, doc comment included" },
+                lines: { type: "array", items: { type: "number" }, description: "[first, last]" },
+                between: { type: "object", description: "{ start, end }: a text of the first and of the last line" },
+            },
+            required: ["from"],
+        },
+        to: { type: "string", description: "with move: the target file, made when it is not there" },
+        visibility: { type: "string", enum: ["widen"], description: "with move: export or widen what must cross" },
+        imports: { description: "beside file: [{ from, names, types, default, namespace }]; beside move: 'none'" },
         edits: { description: "an array of edits", type: "array", minItems: 1, items: { type: "object" } },
         spec: { type: "string", description: "FRSPEC text" },
         renameModule: {

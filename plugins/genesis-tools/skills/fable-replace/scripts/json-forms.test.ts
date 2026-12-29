@@ -1,0 +1,292 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { applyOps } from "./edit-one-file";
+import { FableReplaceError } from "./internal";
+import { editsOfRequest } from "./move-batch";
+import { editsFromJson, requestFromJson } from "./report-json";
+import { run } from "./sweep-many-files";
+import type { ImportRequest } from "./types";
+
+// The forms that exist only in JSON: the import key of a file, and the move of a block. One temp folder without git.
+
+let root = "";
+let count = 0;
+
+/** A new folder with these files. */
+const project = (files: Record<string, string>): string => {
+    const dir = path.join(root, String(count++));
+    for (const [file, content] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+        fs.writeFileSync(path.join(dir, file), content);
+    }
+
+    return dir;
+};
+
+const read = (dir: string, file: string): string => fs.readFileSync(path.join(dir, file), "utf8");
+
+/** Runs a JSON request as the CLI does, and answers its warnings. */
+const send = async (dir: string, request: unknown): Promise<string[]> => {
+    const warnings: string[] = [];
+    const edits = editsOfRequest(requestFromJson(request), { cwd: dir, onWarning: (text) => warnings.push(text) });
+    await run({ cwd: dir, edits, verbose: false, diff: "none" });
+    return warnings;
+};
+
+const refusal = async (dir: string, request: unknown): Promise<string> => {
+    try {
+        await send(dir, request);
+    } catch (error) {
+        if (error instanceof FableReplaceError) {
+            return error.message;
+        }
+
+        throw error;
+    }
+
+    throw new Error("the request was taken");
+};
+
+beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "json-forms-"));
+});
+
+afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("imports: what a file takes from which module", () => {
+    const USER =
+        'import { join } from "node:path";\nimport type { Note } from "./a";\n\nexport const u: Note = join("a", "b");\n';
+    const merged = (imports: ImportRequest[], content = USER, file = "/repo/src/user.ts") => {
+        const { content: after, results } = applyOps(content, [{ kind: "imports", imports }], file);
+        return { after, status: results[0].status, reason: results[0].reason };
+    };
+
+    test("a name joins the import of its module in order, and one that is there changes nothing", () => {
+        expect(merged([{ from: "node:path", names: ["basename", "resolve as abs", "join"] }]).after).toBe(
+            USER.replace("{ join }", "{ basename, join, resolve as abs }")
+        );
+        expect(
+            merged([
+                { from: "node:path", names: ["join"] },
+                { from: "./a", types: ["Note"] },
+            ])
+        ).toEqual({
+            after: USER,
+            status: "OK",
+            reason: undefined,
+        });
+    });
+
+    test("a type import becomes a value import when the name is asked for as a value, and takes a value beside it", () => {
+        expect(merged([{ from: "./a", names: ["Note"] }]).after).toContain('import { Note } from "./a";');
+        expect(merged([{ from: "./a", names: ["Note", "has"], types: ["Other"] }]).after).toContain(
+            'import { has, Note, type Other } from "./a";'
+        );
+    });
+
+    test("a module that is not imported gets its line at its place, also with a default, a namespace or no name", () => {
+        expect(
+            merged([{ from: "node:fs", namespace: "fs" }, { from: "react", default: "React" }, { from: "./side.css" }])
+                .after
+        ).toStartWith(
+            'import * as fs from "node:fs";\nimport { join } from "node:path";\nimport React from "react";\nimport type { Note } from "./a";\nimport "./side.css";\n\n'
+        );
+        expect(merged([{ from: "./a", types: ["Note"] }], "/** File. */\n\nexport const x = 1;\n").after).toBe(
+            '/** File. */\n\nimport type { Note } from "./a";\n\nexport const x = 1;\n'
+        );
+    });
+
+    test("a name that something else binds is a miss that says what binds it, and nothing changes", () => {
+        expect(merged([{ from: "./b", names: ["join"] }])).toEqual({
+            after: USER,
+            status: "MISS",
+            reason: 'join is imported from "node:path" already',
+        });
+        expect(merged([{ from: "./b", names: ["u"] }]).reason).toBe("u is declared in this file already");
+        expect(merged([{ from: "./b", names: ["a-b"] }]).reason).toContain("is no name to import");
+        expect(merged([{ from: "os" }], "x = 1\n", "/repo/a.py").reason).toContain("write the line yourself");
+    });
+
+    test("in Swift a module goes in by its name, and one under #if does not count", () => {
+        const swift = "import AppKit\nimport SwiftUI\n#if DEBUG\nimport Foundation\n#endif\n\nstruct M {}\n";
+        const { after } = merged(
+            [{ from: "Foundation" }, { from: "@testable Kit" }, { from: "AppKit" }],
+            swift,
+            "/repo/M.swift"
+        );
+        expect(after).toStartWith(
+            "import AppKit\nimport Foundation\n@testable import Kit\nimport SwiftUI\n#if DEBUG\n"
+        );
+        expect(merged([{ from: "Kit", names: ["A"] }], swift, "/repo/M.swift").reason).toContain("names a module only");
+    });
+
+    test("the key stands beside the edits of its file, also of a new one, and keeps CRLF", async () => {
+        const dir = project({ "a.ts": 'import { b } from "./b";\r\n\r\nexport const a = b;\r\n' });
+        await send(dir, [
+            { file: "a.ts", find: "a = b", replace: "a = b + c", imports: { from: "./b", names: ["c"] } },
+            { file: "new.ts", createWith: "export const n = b;\n", imports: [{ from: "./b", names: ["b"] }] },
+        ]);
+        expect(read(dir, "a.ts")).toBe('import { b, c } from "./b";\r\n\r\nexport const a = b + c;\r\n');
+        expect(read(dir, "new.ts")).toBe('import { b } from "./b";\n\nexport const n = b;\n');
+        expect(() => editsFromJson([{ file: "a.ts", imports: [{ from: "./b", name: ["c"] }] }])).toThrow(
+            "[0].imports[0].name is not a known key of an import"
+        );
+    });
+});
+
+describe("move: a block that goes to another file", () => {
+    const FILES = {
+        "a.ts": 'import { join } from "node:path";\n\n/** Where notes live. */\nexport function notesDir(): string {\n    return join("a", "notes");\n}\n\nexport const has = (): boolean => notesDir() !== "";\n',
+        "user.ts": 'import { has, notesDir } from "./a";\n\nexport const u = [has(), notesDir()];\n',
+    };
+
+    test("the imports and every importer follow, and an edit of the target sees the block", async () => {
+        const dir = project(FILES);
+        const warnings = await send(dir, [
+            { move: { from: "a.ts", symbol: "notesDir" }, to: "b.ts" },
+            { file: "b.ts", find: '"notes"', replace: '"n"' },
+        ]);
+        expect(warnings).toEqual([]);
+        expect(read(dir, "a.ts")).toBe(
+            'import { notesDir } from "./b";\n\nexport const has = (): boolean => notesDir() !== "";\n'
+        );
+        expect(read(dir, "b.ts")).toBe(
+            'import { join } from "node:path";\n\n/** Where notes live. */\nexport function notesDir(): string {\n    return join("a", "n");\n}\n'
+        );
+        expect(read(dir, "user.ts")).toStartWith('import { has } from "./a";\nimport { notesDir } from "./b";\n');
+    });
+
+    test("imports none moves the bytes alone and names the files that need a change", async () => {
+        const dir = project(FILES);
+        const warnings = await send(dir, [{ move: { from: "a.ts", lines: "3-6" }, to: "b.ts", imports: "none" }]);
+        expect(warnings.join("\n")).toContain("would also change a.ts, b.ts and each file that imports what moved");
+        expect(read(dir, "user.ts")).toBe(FILES["user.ts"]);
+    });
+
+    test("text that has no imports moves too, and between names a region", async () => {
+        const dir = project({ "a.md": "# A\n\n## One\n\ntext\n\n## Two\n", "b.md": "# B\n" });
+        await send(dir, [{ move: { from: "a.md", between: { start: "## One", end: "text" } }, to: "b.md" }]);
+        expect(read(dir, "b.md")).toBe("# B\n\n## One\n\ntext\n");
+    });
+
+    test("a request that names no block, two of them or a wrong key is refused with its place", () => {
+        const bad =
+            (item: object): (() => unknown) =>
+            () =>
+                requestFromJson([{ file: "x.ts", append: "x\n" }, item]);
+        expect(bad({ move: { from: "a.ts" }, to: "b.ts" })).toThrow(
+            "[1].move must name the block by one of symbol, lines or between (got none)"
+        );
+        expect(bad({ move: { from: "a.ts", symbol: "x", lines: [1, 2] }, to: "b.ts" })).toThrow("got symbol and lines");
+        expect(bad({ move: { from: "a.ts", symbol: "x" } })).toThrow("[1].to is required");
+        expect(bad({ move: { from: "a.ts", symbol: "x" }, to: "b.ts", at: { after: "a", before: "b" } })).toThrow(
+            "[1].at must name one place"
+        );
+        expect(() => editsFromJson({ move: { from: "a.ts", symbol: "x" }, to: "b.ts" })).toThrow("[0] is a move");
+    });
+
+    test("a private helper that would stay behind is refused, and the refusal shows the JSON form", async () => {
+        const dir = project({ "a.ts": "const base = 1;\n\nexport const top = (): number => base;\n" });
+        const text = await refusal(dir, [{ move: { from: "a.ts", symbol: "top" }, to: "b.ts" }]);
+        expect(text).toContain("edits JSON: [0]");
+        expect(text).toContain('visibility: "widen" }');
+        await send(dir, [{ move: { from: "a.ts", symbol: "top" }, to: "b.ts", visibility: "widen" }]);
+        expect(read(dir, "a.ts")).toBe("export const base = 1;\n");
+    });
+});
+
+describe("move: a member of a Swift type", () => {
+    const MODEL = [
+        "import SwiftUI",
+        "",
+        "final class Model {",
+        "    @Published private var count = 0",
+        "    public private(set) var total = 0",
+        "",
+        "    /// Puts it back.",
+        "    func reset() {",
+        "        count = 0",
+        "    }",
+        "",
+        "    private func bump() {",
+        "        total += 1",
+        "    }",
+        "",
+        '    var label: String { "\\(total) }" }',
+        "",
+        "    func run() {",
+        "        bump()",
+        "    }",
+        "}",
+        "",
+        "public extension Model where Self: Sendable {",
+        "    func same() {}",
+        "}",
+        "",
+    ].join("\n");
+    const EXTRA =
+        'import SwiftUI\n\nextension Model {\n    func extra() {\n        print("x")\n    }\n}\n\nstruct Other {\n}\n';
+    const member = (symbol: string, to = "Extra.swift", more: object = {}): object => ({
+        move: { from: "Model.swift", symbol },
+        to,
+        ...more,
+    });
+
+    test("it goes into a new extension with the module imports, or into the one that is there", async () => {
+        const dir = project({ "Model.swift": MODEL, "Extra.swift": EXTRA });
+        await send(dir, [member("label", "New.swift"), member("label2", "New.swift")].slice(0, 1));
+        expect(read(dir, "New.swift")).toBe(
+            'import SwiftUI\n\nextension Model {\n    var label: String { "\\(total) }" }\n}\n'
+        );
+        await send(dir, [
+            member("bump", undefined, { visibility: "widen" }),
+            member("run", undefined, { visibility: "widen" }),
+        ]);
+        expect(read(dir, "Extra.swift")).toBe(
+            EXTRA.replace(
+                "    }\n}\n\nstruct",
+                "    }\n\n    private func bump() {\n        total += 1\n    }\n\n    func run() {\n        bump()\n    }\n}\n\nstruct"
+            )
+        );
+        expect(read(dir, "Model.swift")).toContain("    public internal(set) var total = 0\n");
+    });
+
+    test("a private name across the cut is refused with its name, and visibility widen drops private on either side", async () => {
+        const dir = project({ "Model.swift": MODEL });
+        expect(await refusal(dir, [member("reset", "R.swift")])).toContain(
+            "the moved code uses count, private in Model.swift"
+        );
+        expect(await refusal(dir, [member("bump", "R.swift", {})])).toContain(
+            "still uses bump, private in the moved code"
+        );
+        await send(dir, [
+            member("reset", "R.swift", { visibility: "widen" }),
+            member("bump", "B.swift", { visibility: "widen" }),
+        ]);
+        expect(read(dir, "Model.swift")).toContain("    @Published var count = 0\n");
+        expect(read(dir, "B.swift")).toContain("extension Model {\n    func bump() {");
+    });
+
+    test("an extension keeps its access and its where clause in the other file", async () => {
+        const dir = project({ "Model.swift": MODEL, "Extra.swift": EXTRA });
+        await send(dir, [member("same")]);
+        expect(read(dir, "Extra.swift")).toEndWith(
+            "\npublic extension Model where Self: Sendable {\n    func same() {}\n}\n"
+        );
+    });
+
+    test("what an extension cannot hold is refused, and code inside of a function too", async () => {
+        const dir = project({ "Model.swift": MODEL });
+        expect(await refusal(dir, [member("count", "R.swift")])).toContain(
+            "the stored property count (line 4) cannot leave"
+        );
+        expect(await refusal(dir, [{ move: { from: "Model.swift", lines: [9, 9] }, to: "R.swift" }])).toContain(
+            "inside of a function"
+        );
+        expect(read(dir, "Model.swift")).toBe(MODEL);
+    });
+});

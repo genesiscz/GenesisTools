@@ -169,7 +169,8 @@ const expandOp = (value: unknown, path: string): unknown => {
 
 /** One item of `edits`: a FileEdit, or a file with the keys of one op beside it. */
 const expandItem = (value: unknown, path: string): unknown => {
-    if (!isObject(value)) {
+    // A move names two files and no op, so it has a reader of its own.
+    if (!isObject(value) || value.move !== undefined) {
         return value;
     }
 

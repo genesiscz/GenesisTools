@@ -136,12 +136,14 @@ export function replaceToolRuns(input: Record<string, unknown> | undefined): str
     return [input?.verify, temporarily, record(input?.prove)?.test].flatMap((command) => str(command) ?? []);
 }
 
-/** Every path a genesis_replace input names, as written: each file item and its `renameTo`, and a renamed module. */
+/** Every path a genesis_replace input names, as written: each file item and its `renameTo`, both ends of a move, and a renamed module. */
 function replaceToolPaths(input: Record<string, unknown> | undefined): string[] {
     const edits = Array.isArray(input?.edits) ? input.edits : [];
     const paths = [input, ...edits].flatMap((edit) => {
         const item = record(edit);
-        return [str(item?.file), str(item?.renameTo)];
+        // A move also changes importers it does not name; those come from the whole-repository snapshot it keeps.
+        const move = record(item?.move);
+        return [str(item?.file), str(item?.renameTo), str(move?.from), move ? str(item?.to) : undefined];
     });
     const moduleFile = str(record(input?.renameModule)?.file);
 
@@ -174,6 +176,7 @@ const NARROW_KEYS = new Set([
     // The keys of one flat file item.
     "file",
     "ops",
+    "imports",
     "find",
     "replace",
     "kind",

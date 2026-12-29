@@ -243,7 +243,7 @@ export interface SwiftDeclaration {
     withAccess: (access: Access | "") => string;
 }
 
-const MODIFIER =
+export const MODIFIER =
     /(?:(?:public|open|internal|package|fileprivate|private)(?:\(set\))?|final|static|indirect|nonisolated(?:\(unsafe\))?|override|convenience|mutating|nonmutating|lazy|required|dynamic|weak|unowned|class(?=\s+(?:func|var|let)\b))\s+/
         .source;
 const DECLARATION = new RegExp(

@@ -1101,7 +1101,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             continue;
         }
 
-        const { content: after, results } = applyOps(before, edit.ops ?? []);
+        const { content: after, results } = applyOps(before, edit.ops ?? [], resolve(edit.renameTo ?? edit.file));
         fileResult.ops = results;
         fileResult.changed = after !== before || fileResult.action === "created" || Boolean(edit.renameTo);
         if (fileResult.action !== "created") {

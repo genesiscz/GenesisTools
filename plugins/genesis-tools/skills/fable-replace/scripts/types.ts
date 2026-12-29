@@ -153,6 +153,29 @@ export interface RewriteOp {
     label?: string;
 }
 
+/** One module, and what the file takes from it. */
+export interface ImportRequest {
+    /** The module as the import line spells it: "./a", "node:path"; in Swift "Foundation" or "@testable Kit". */
+    from: string;
+    /** Names to import as values; "a as b" gives an alias. */
+    names?: string[];
+    /** Names to import as types only. A name that is a value import already stays one. */
+    types?: string[];
+    /** The local name of the default import. */
+    default?: string;
+    /** The local name of `import * as`. */
+    namespace?: string;
+}
+
+/**
+ * Makes sure that the file imports what `imports` lists: the names join the import of their module, or a new line goes
+ * into the import block. What is there already changes nothing. The caller says where a name comes from; nothing is searched.
+ */
+export interface ImportsOp {
+    kind: "imports";
+    imports: ImportRequest[];
+    label?: string;
+}
 export type Op =
     | LiteralOp
     | RegexOp
@@ -164,7 +187,8 @@ export type Op =
     | DropCommentsOp
     | DeleteLinesOp
     | FuzzyOp
-    | RewriteOp;
+    | RewriteOp
+    | ImportsOp;
 
 /**
  * How much of a file's change the report prints. "none": no diff, so the file's header line plus the op and failure lines. "stat": the header

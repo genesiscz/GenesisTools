@@ -38,9 +38,10 @@ import type { CheckLevel } from "./checks/run-checks";
 import { type ConflictChoice, listConflicts, resolveConflicts } from "./conflicts";
 import { claimControlRun, FableReplaceError } from "./internal";
 import { appendJournal, estimateTokens, type JournalEntry, printHistory, printStats, readJournal } from "./journal";
+import { editsOfRequest } from "./move-batch";
 import { recon, reconParamsFromJson } from "./recon";
 import { renameModuleParamsFromJson, renameModuleSymbol } from "./rename-module";
-import { editsFromJson, reportToJson } from "./report-json";
+import { editsFromJson, reportToJson, requestFromJson } from "./report-json";
 import { parseSpec } from "./spec";
 import { mergeFileEdits, run } from "./sweep-many-files";
 import { prove, restorePending, runTemporarily } from "./temporary";
@@ -868,12 +869,16 @@ const runDoor = async (): Promise<void> => {
 
     // A rename-module JSON may name its own cwd, read against --cwd; the run and its backups use it.
     let runCwd = cwd;
+    const warnEarly = (message: string): void => {
+        specWarnings.push(message);
+        console.error(`WARNING: ${message}`);
+    };
     let edits: FileEdit[];
     let conflicts: RunReportJson["conflicts"];
     try {
         if (door === "edits") {
-            // Two flat items of one file are two steps of one edit.
-            edits = mergeFileEdits(editsFromJson(parseJsonInput(text, door)), { cwd });
+            // Two flat items of one file are two steps of one edit. A move reads its files here.
+            edits = editsOfRequest(requestFromJson(parseJsonInput(text, door)), { cwd, onWarning: warnEarly });
         } else if (door === "resolve") {
             const answers = answersFrom(parseJsonInput(text, door));
             const { edits: resolved, ...rest } = resolveConflicts({ cwd, resolve: answers.resolve });
@@ -888,10 +893,7 @@ const runDoor = async (): Promise<void> => {
             edits = parseSpec({
                 text,
                 cwd,
-                onWarning: (message) => {
-                    specWarnings.push(message);
-                    console.error(`WARNING: ${message}`);
-                },
+                onWarning: warnEarly,
             });
         }
     } catch (err) {

@@ -761,8 +761,8 @@ const plannedChanges = (cwd: string, edits: FileEdit[]): Change[] => {
         }
 
         const before = readOrNull(abs)?.toString("utf8") ?? edit.createWith ?? "";
-        const content = Buffer.from(applyOps(before, edit.ops ?? []).content, "utf8");
         const target = edit.renameTo === undefined ? abs : path.resolve(cwd, edit.renameTo);
+        const content = Buffer.from(applyOps(before, edit.ops ?? [], target).content, "utf8");
         if (target === abs) {
             changes.push({ abs, content });
             continue;

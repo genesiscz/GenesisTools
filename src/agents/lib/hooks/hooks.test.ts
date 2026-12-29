@@ -3538,6 +3538,7 @@ describe("the genesis_replace MCP tool reaches the diff hooks as a fable-replace
                     edits: [
                         { file: "src/a.ts", ops: [] },
                         { file: "src/b.ts", renameTo: "src/c.ts" },
+                        { move: { from: "src/d.ts", symbol: "d" }, to: "src/e.ts" },
                     ],
                     renameModule: { file: "src/Foo.ts", symbol: "Foo", to: "Bar", roots: ["src"] },
                 },
@@ -3545,7 +3546,7 @@ describe("the genesis_replace MCP tool reaches the diff hooks as a fable-replace
         );
 
         expect(payload?.command).toBe(
-            "'fable-replace' '--cwd' '/work/repo' 'src/a.ts' 'src/b.ts' 'src/c.ts' 'src/Foo.ts'"
+            "'fable-replace' '--cwd' '/work/repo' 'src/a.ts' 'src/b.ts' 'src/c.ts' 'src/d.ts' 'src/e.ts' 'src/Foo.ts'"
         );
     });
 

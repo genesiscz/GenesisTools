@@ -363,6 +363,10 @@ describe("genesis_replace with a fake spawner", () => {
         expect(calls[0].argv).toContain("--dry");
         expect(calls[0].argv.slice(-2)).toEqual(["--check", "none"]);
 
+        const move = { move: { from: "a.ts", symbol: "x" }, to: "b.ts" };
+        await handleGenesisReplace({ cwd: CWD, ...move, dryRun: true }, { spawn });
+        expect(SafeJSON.parse(calls.pop()?.stdin ?? "", { strict: true })).toEqual(move);
+
         await handleGenesisReplace({ cwd: CWD, ...edit, check: "full" }, { spawn });
         expect(calls.pop()?.argv.slice(-4)).toEqual(["--check", "full", "--time-limit-ms", "90000"]);
 

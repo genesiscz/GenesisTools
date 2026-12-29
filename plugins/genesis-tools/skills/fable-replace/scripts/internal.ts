@@ -200,6 +200,8 @@ export const opDesc = (op: Op): string => {
             return op.expectSha256 === undefined
                 ? "rewrite (no expectSha256, dry run)"
                 : `rewrite sha256=${preview(op.expectSha256, 12)}`;
+        case "imports":
+            return `imports ${op.imports.map((request) => request.from).join(", ")}`;
         default:
             return `replace "${preview((op as LiteralOp).find, 48)}"`;
     }

@@ -12,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { applyDeleteLines, applyDropComments } from "./comments";
+import { applyImports } from "./imports-op";
 import {
     countOccurrences,
     dominantEol,
@@ -775,8 +776,11 @@ const declaredCount = (op: Op): number | "all" => {
     }
 };
 
-/** Apply a list of ops to a string. Pure — no filesystem access. */
-export const applyOps = (content: string, ops: Op[]): { content: string; results: OpResult[] } => {
+/**
+ * Apply a list of ops to a string. No filesystem access, except by an `imports` op, which needs `file` (absolute, where
+ * the text will stand) to tell modules apart and to read the formatter's line width.
+ */
+export const applyOps = (content: string, ops: Op[], file?: string): { content: string; results: OpResult[] } => {
     let current = content;
     const results: OpResult[] = [];
     let producedBy: BatchContext["producedBy"];
@@ -826,6 +830,9 @@ export const applyOps = (content: string, ops: Op[]): { content: string; results
                 break;
             case "rewrite":
                 outcome = applyRewrite({ content: current, op, opsAbove: results.length });
+                break;
+            case "imports":
+                outcome = applyImports(current, op, file);
                 break;
             default: {
                 // The script door: a misspelled kind is not a literal op.

@@ -6,6 +6,8 @@
  */
 
 import { FableReplaceError } from "./internal";
+import type { MoveAnchor, MoveSpec } from "./move-blocks";
+import { importLanguage } from "./move-imports-shared";
 import { expandEdits, keyHint } from "./request";
 import type { DiffLevel, FileEdit, FileResult, Op, OpResult, RunReport, RunReportJson, VerifyResult } from "./types";
 
@@ -41,8 +43,13 @@ const FILE_EDIT_KEYS = [
     "absentInChange",
     "gitMove",
     "diff",
+    "imports",
 ];
 
+const IMPORT_KEYS = ["from", "names", "types", "default", "namespace"];
+const MOVE_ITEM_KEYS = ["move", "to", "at", "visibility", "imports", "createWith", "label"];
+const MOVE_KEYS = ["from", "symbol", "lines", "between", "sha256", "expectStart"];
+const BETWEEN_KEYS = ["start", "end"];
 const refuse = (path: string, problem: string): never => {
     throw new FableReplaceError(`edits JSON: ${path} ${problem}`, 2);
 };
@@ -322,6 +329,24 @@ const opFromJson = (value: unknown, path: string): Op => {
     }
 };
 
+const importsFromJson = (value: unknown, path: string): Op[] => {
+    if (value === undefined) {
+        return [];
+    }
+
+    const items = Array.isArray(value) ? value : [value];
+    const imports = items.map((item, index) => {
+        const f = readFields(item, `${path}[${index}]`, IMPORT_KEYS, "an import");
+        return compact({
+            from: f.str("from"),
+            names: f.optStrings("names"),
+            types: f.optStrings("types"),
+            default: f.optStr("default"),
+            namespace: f.optStr("namespace"),
+        });
+    });
+    return imports.length === 0 ? [] : [{ kind: "imports", imports }];
+};
 const fileEditFromJson = (value: unknown, path: string): FileEdit => {
     const f = readFields(value, path, FILE_EDIT_KEYS, "a file edit");
     const ops = f.object.ops;
@@ -329,9 +354,14 @@ const fileEditFromJson = (value: unknown, path: string): FileEdit => {
         return refuse(`${path}.ops`, `must be an array of ops (got ${describeValue(ops)})`);
     }
 
+    const imports = importsFromJson(f.object.imports, `${path}.imports`);
     return compact({
         file: f.str("file"),
-        ops: ops?.map((op, index) => opFromJson(op, `${path}.ops[${index}]`)),
+        // Last, so a declaration that an op above removes is gone when its name comes in from a module.
+        ops:
+            ops === undefined && imports.length === 0
+                ? undefined
+                : [...(ops ?? []).map((op, index) => opFromJson(op, `${path}.ops[${index}]`)), ...imports],
         delete: f.optBool("delete"),
         renameTo: f.optStr("renameTo"),
         overwrite: f.optBool("overwrite"),
@@ -345,17 +375,117 @@ const fileEditFromJson = (value: unknown, path: string): FileEdit => {
     });
 };
 
+const betweenFromJson = (value: unknown, path: string): { start: string; end: string } => {
+    const f = readFields(value, path, BETWEEN_KEYS, "a pair of marks ({ start, end })");
+    return { start: f.str("start"), end: f.str("end") };
+};
+
+/** `[12, 40]` or `"12-40"`, 1-based and inclusive. */
+const linesFromJson = (value: unknown, path: string): [number, number] => {
+    const pair = typeof value === "string" ? value.split("-").map(Number) : value;
+    if (!Array.isArray(pair) || pair.length !== 2 || pair.some((line) => !Number.isInteger(line) || line < 1)) {
+        return refuse(path, `must be [first, last] or "first-last" (got ${JSON.stringify(value)})`);
+    }
+
+    return [pair[0], pair[1]];
+};
+
+const anchorFromJson = (value: unknown, path: string): MoveAnchor | undefined => {
+    if (value === undefined || value === "end") {
+        return undefined;
+    }
+
+    const f = readFields(
+        value,
+        path,
+        ["after", "before", "replace"],
+        'a place ("end", { after }, { before } or { replace })'
+    );
+    if (Object.keys(f.object).length !== 1) {
+        return refuse(path, 'must name one place: "end", { after }, { before } or { replace }');
+    }
+
+    if (f.object.replace !== undefined) {
+        return typeof f.object.replace === "string"
+            ? { replace: { symbol: f.object.replace } }
+            : { replace: { between: betweenFromJson(f.object.replace, `${path}.replace`) } };
+    }
+
+    return f.object.after === undefined ? { before: f.str("before") } : { after: f.str("after") };
+};
+
+/** A move whose files import nothing the planner knows (Markdown, CSS) is only a cut and a paste. */
+const moveFromJson = (value: JsonObject, path: string): MoveSpec => {
+    const item = readFields(value, path, MOVE_ITEM_KEYS, "a move");
+    const f = readFields(value.move, `${path}.move`, MOVE_KEYS, "what to move");
+    const named = ["symbol", "lines", "between"].filter((key) => f.object[key] !== undefined);
+    if (named.length !== 1) {
+        return refuse(
+            `${path}.move`,
+            `must name the block by one of symbol, lines or between (got ${named.join(" and ") || "none"})`
+        );
+    }
+
+    const from = f.str("from");
+    const to = item.str("to");
+    const imports = item.optOneOf("imports", ["fix", "none"] as const);
+    const language = importLanguage(from);
+    const follows =
+        imports === "fix" || (imports === undefined && language !== null && language === importLanguage(to));
+    return compact({
+        from,
+        to,
+        symbol: f.optStr("symbol"),
+        lines: f.object.lines === undefined ? undefined : linesFromJson(f.object.lines, `${path}.move.lines`),
+        between: f.object.between === undefined ? undefined : betweenFromJson(f.object.between, `${path}.move.between`),
+        at: anchorFromJson(item.object.at, `${path}.at`),
+        sha256: f.optStr("sha256"),
+        expectStart: f.optStr("expectStart"),
+        createWith: item.optStr("createWith"),
+        label: item.optStr("label"),
+        imports: follows ? ("fix" as const) : undefined,
+        visibility: item.optOneOf("visibility", ["widen"] as const),
+        members: "extension" as const,
+    });
+};
+
+/** What `edits` holds: the edits of files, and the moves of blocks between them. */
+export interface EditRequest {
+    edits: FileEdit[];
+    /** `at` names the item in a message: "[2]". */
+    moves: { at: string; move: MoveSpec }[];
+}
+
+export const requestFromJson = (value: unknown): EditRequest => {
+    const items = expandEdits(value);
+    if (!Array.isArray(items)) {
+        return refuse("the top level", `must be an array of file edits (got ${describeValue(value)})`);
+    }
+
+    const request: EditRequest = { edits: [], moves: [] };
+    for (const [index, item] of items.entries()) {
+        const at = `[${index}]`;
+        if (isObject(item) && item.move !== undefined) {
+            request.moves.push({ at, move: moveFromJson(item, at) });
+        } else {
+            request.edits.push(fileEditFromJson(item, at));
+        }
+    }
+
+    return request;
+};
 /**
  * Every RegExp field (regex `find`, dropComments and deleteLines `matching`) is { source, flags }; a replacer is a
  * string only; an unknown key is refused. The short form of an item (request.ts) is expanded first. A bad field throws FableReplaceError code 2 naming its path ("[2].ops[0].find").
  */
 export const editsFromJson = (value: unknown): FileEdit[] => {
-    const edits = expandEdits(value);
-    if (!Array.isArray(edits)) {
-        return refuse("the top level", `must be an array of file edits (got ${describeValue(value)})`);
-    }
-
-    return edits.map((edit, index) => fileEditFromJson(edit, `[${index}]`));
+    const { edits, moves } = requestFromJson(value);
+    return moves.length === 0
+        ? edits
+        : refuse(
+              moves[0].at,
+              "is a move, which this door does not take: send it in edits, or from a script in run({ moves })"
+          );
 };
 
 const opResultToJson = (op: OpResult): RunReportJson["files"][number]["ops"][number] => {
