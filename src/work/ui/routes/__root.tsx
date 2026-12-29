@@ -376,6 +376,8 @@ function ThemeMenu() {
 
 /** Below 1000 px the sidebar folds to its icon rail, and opens again above it; a hand toggle in between stays. */
 const NARROW = "(max-width: 999px)";
+/** "[" folds the sidebar here: Cmd+B switches between the list and the board (`toggle-board` in WORK_KEYS). */
+const SIDEBAR_SHORTCUT = { key: "[", mod: false };
 
 /**
  * The first stop of the keyboard, before the sidebar (W2-52): it moves the focus to the items of a view, or to the
@@ -640,9 +642,11 @@ function WorkShell({ children }: { children: ReactNode }) {
             compact
             mainClassName="min-w-0 p-0"
             themeClass={theme.className || undefined}
+            sidebarShortcut={settings.letterKeys ? SIDEBAR_SHORTCUT : null}
             titleTag="p"
             title={place}
-            status={<ConnectionMark status={live} />}
+            // The connection mark is in the status bar (D26); with the bar off it stays here.
+            status={settings.statusBar === "off" ? <ConnectionMark status={live} /> : <span hidden />}
             scanLinesEffect={theme.theme === "cyberpunk"}
             glowVariant={theme.theme === "gold-bento" ? "rich" : "subtle"}
             headerEnd={headerEnd}

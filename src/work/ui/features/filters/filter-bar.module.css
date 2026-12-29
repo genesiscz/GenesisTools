@@ -10,6 +10,10 @@
    The bar is a size container, so the rules below place the chips by the bar's width, not the window's. */
 :global(.work-bar):has(.filters) {
     container: work-filter-bar / inline-size;
+    /* One 40 px toolbar (D27): the controls bring their own height, so the bar adds no padding, and the gaps are
+       tight enough that the board's hidden line fits the row. */
+    padding-block: 0;
+    column-gap: 0.25rem;
 }
 
 .filters > [role="group"] > div:first-of-type {
@@ -23,10 +27,22 @@
     display: none;
 }
 
-/* The actions (add filter, due, views, clear all) sit at the end of the first row, closer than Arc's default. */
+/* The actions (add filter, due, count, views, clear all) are items of the bar itself, so each can be placed. */
 .filters > [role="group"] > div:nth-of-type(2) {
+    display: contents;
+}
+
+/* The view's count and its notes; the free room sits before it, so views and display stay at the end. */
+.count {
+    display: flex;
+    align-items: center;
     gap: 0.25rem;
     margin-left: auto;
+}
+
+.display {
+    display: flex;
+    align-items: center;
 }
 
 /* "Clear all" is a live button, not a dim note (W1-58). It is the only button the toolbar wraps in a slot span. */
@@ -71,6 +87,12 @@
     flex: none;
 }
 
+/* A 40 px toolbar: the field is as high as the buttons beside it. */
+.query input {
+    height: 2rem;
+    min-height: 0;
+}
+
 .query > div > label {
     position: absolute;
     width: 1px;
@@ -78,4 +100,18 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+}
+
+/* `filterLine: "line"` (D27 c): the chips have a line of their own under the toolbar, only while a filter is on (the
+   rule above hides the empty one), with "Clear all" at its end. */
+.ownLine > [role="group"] > div:first-of-type {
+    flex: 1 0 calc(100% - 7rem);
+    order: 99;
+    min-height: 2.125rem;
+    align-content: center;
+}
+
+.ownLine > [role="group"] > div:nth-of-type(2) > span {
+    order: 100;
+    margin-left: auto;
 }

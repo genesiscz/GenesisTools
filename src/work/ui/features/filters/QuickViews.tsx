@@ -1,10 +1,10 @@
-import { BUILTIN_VIEWS, nodeMatchesView, viewMatches, viewPatch } from "@app/work/ui/features/filters/filters";
+import { BUILTIN_VIEWS, nodeMatchesView, viewMatches } from "@app/work/ui/features/filters/filters";
 import { useGridOutline } from "@app/work/ui/features/grid/data";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import { Check } from "lucide-react";
 import { useMemo } from "react";
 
 /** How many rows a view shows, or undefined when only the store can say. */
@@ -29,8 +29,27 @@ function countIn(nodes: readonly OutlineNode[], search: Partial<WorkSearch>): nu
     return count;
 }
 
-/** One row of tabs: each applies its view, the shown one is marked and a second press clears it. */
-export function QuickViews({ project, search, onSearchChange }: WorkViewProps) {
+/**
+ * The quick views are in the Views menu of the one toolbar (D27), so this row of tabs draws nothing. The routes
+ * still mount it.
+ */
+export function QuickViews(_props: WorkViewProps) {
+    return null;
+}
+
+/**
+ * The built-in views as rows of the Views menu, with their counts: the ones the settings pick come first, in their
+ * order (M2-22), then the others.
+ */
+export function BuiltinViews({
+    project,
+    search,
+    onApply,
+}: {
+    project: string;
+    search: WorkSearch;
+    onApply: (view: Partial<WorkSearch>) => void;
+}) {
     const today = useMemo(() => new Date(), []);
     const all = useGridOutline(
         project,
@@ -38,17 +57,13 @@ export function QuickViews({ project, search, onSearchChange }: WorkViewProps) {
         project === ""
     );
     const nodes = all.data?.nodes;
-    // The tabs the settings pick, in their order (M2-22); the Settings page changes them.
     const { settings } = useWorkSettings(project);
-    const tabs = settings.quickViews.flatMap((id) => BUILTIN_VIEWS.filter((view) => view.id === id));
+    const picked = settings.quickViews.flatMap((id) => BUILTIN_VIEWS.filter((view) => view.id === id));
+    const views = [...picked, ...BUILTIN_VIEWS.filter((view) => !picked.includes(view))];
 
     return (
-        <nav
-            className="flex flex-wrap items-center gap-1 px-1 pb-1"
-            aria-label="Quick views"
-            data-e2e="work-quick-views"
-        >
-            {tabs.map((view) => {
+        <>
+            {views.map((view) => {
                 const viewSearch = view.search(today);
                 const shown = viewMatches(viewSearch, search);
                 const count = nodes === undefined ? undefined : countIn(nodes, viewSearch);
@@ -57,20 +72,16 @@ export function QuickViews({ project, search, onSearchChange }: WorkViewProps) {
                     <button
                         key={view.id}
                         type="button"
-                        aria-pressed={shown}
-                        className={cn(
-                            "rounded-md px-2 py-0.5 text-xs",
-                            shown
-                                ? "bg-[var(--work-wash-strong)] font-medium text-foreground"
-                                : "text-muted-foreground hover:text-foreground"
-                        )}
-                        onClick={() => onSearchChange(viewPatch(shown ? {} : viewSearch))}
+                        className="work-row border-0"
+                        aria-current={shown ? "true" : undefined}
+                        onClick={() => onApply(shown ? {} : viewSearch)}
                     >
-                        {view.name}
-                        {count !== undefined && <span className="work-count ms-1">{count}</span>}
+                        <span className="work-row-title">{view.name}</span>
+                        {count !== undefined && <span className="work-count">{count}</span>}
+                        {shown && <Check className="size-3.5 text-primary" aria-label="Shown now" />}
                     </button>
                 );
             })}
-        </nav>
+        </>
     );
 }

@@ -630,20 +630,6 @@ body[data-grip-resizing] .work-item-record {
     white-space: nowrap;
 }
 
-/* A board card's foot (X-07): the path and the tags keep a line of their own when the worker does not fit beside
-   them, and the worker wraps under them, whole. Only on that line of its own does a long session title shorten. */
-.work-board-card .kit-card-foot {
-    flex-wrap: wrap;
-    row-gap: 0.25rem;
-}
-.work-board-card .kit-card-tags {
-    flex: 1 1 auto;
-}
-.work-board-card .kit-card-foot > span:has(> [data-card-who]) {
-    flex-shrink: 1;
-    min-width: 0;
-}
-
 /* Project labels (Y-13): two calm hues mixed from each look's chart slots, beside the third slot, so three projects get
    three colours that no generated type or severity takes (info, the danger's calm fourth slot, the progress primary)
    and that are no alarm. Native and cyberpunk: magenta between the purple and the red, lime between the green and

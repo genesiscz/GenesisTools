@@ -4,6 +4,7 @@
  * the row count, and the columns menu (show, hide, order and widths; kept in the settings).
  */
 import { LabelIcon } from "@app/work/ui/components/LabelChip";
+import { GlanceSwitch } from "@app/work/ui/features/blocks/ProjectGlance";
 import { COLUMN_DETAIL, COLUMN_LABEL, LEAD_COLUMNS } from "@app/work/ui/features/grid/columns";
 import {
     type ColumnState,
@@ -33,7 +34,72 @@ import {
     SlidersHorizontal,
     X,
 } from "lucide-react";
-import { isValidElement, memo, type ReactNode } from "react";
+import { isValidElement, memo, type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+
+/**
+ * The one toolbar of a workspace (D27). The filter bar draws the places; the grid's and the board's own controls
+ * portal into them, so each view keeps its own state and the page has one row instead of two.
+ */
+export type ToolbarSlotName = "count" | "display";
+
+const slotNodes = new Map<ToolbarSlotName, HTMLElement>();
+const slotListeners = new Set<() => void>();
+
+function subscribeSlots(listener: () => void): () => void {
+    slotListeners.add(listener);
+    return () => slotListeners.delete(listener);
+}
+
+export function ToolbarSlot({ name, className }: { name: ToolbarSlotName; className?: string }) {
+    const attach = useCallback(
+        (node: HTMLDivElement | null) => {
+            if (node === null) {
+                slotNodes.delete(name);
+            } else {
+                slotNodes.set(name, node);
+            }
+
+            for (const listener of slotListeners) {
+                listener();
+            }
+        },
+        [name]
+    );
+
+    return <div ref={attach} className={className} data-toolbar-slot={name} />;
+}
+
+/** The place in the toolbar, or null on a page with no filter bar: the controls then draw their own row. */
+export function useToolbarSlot(name: ToolbarSlotName): HTMLElement | null {
+    return useSyncExternalStore(
+        subscribeSlots,
+        () => slotNodes.get(name) ?? null,
+        () => null
+    );
+}
+
+/** A view's controls, in the toolbar when there is one, else in a row of their own. */
+export function InToolbar({ count, display }: { count: ReactNode; display: ReactNode }) {
+    const countSlot = useToolbarSlot("count");
+    const displaySlot = useToolbarSlot("display");
+
+    if (countSlot === null || displaySlot === null) {
+        return (
+            <div className="flex min-h-9 flex-none flex-wrap items-center gap-1 px-[var(--work-pad-x)]">
+                {count}
+                <span className="ml-auto">{display}</span>
+            </div>
+        );
+    }
+
+    return (
+        <>
+            {createPortal(count, countSlot)}
+            {createPortal(display, displaySlot)}
+        </>
+    );
+}
 
 export const GROUP_LABEL: Record<WorkGroup, string> = {
     state: "State",
@@ -382,37 +448,16 @@ function GridToolbarView({
     share,
 }: GridToolbarProps) {
     const sortText = sorting.map((key) => `${COLUMN_LABEL[key.id]} ${sortWords(key.id, key.desc)}`).join(", then ");
+    const [open, setOpen] = useState(false);
+    /** "Add an item" opens a row that takes the focus, so the closing menu must not take it back. */
+    const [adding, setAdding] = useState(false);
 
     return (
-        <div className="flex min-h-9 flex-none flex-wrap items-center gap-1 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)]">
-            {projects !== undefined && <ProjectsMenu {...projects} />}
-            {mode === "tree" ? (
+        <InToolbar
+            count={
                 <>
-                    <Button variant="ghost" size="sm" onClick={onExpandAll}>
-                        <ChevronsUpDown className="size-3.5" />
-                        Expand all
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={onCollapseAll}>
-                        <ChevronsDownUp className="size-3.5" />
-                        Collapse all
-                    </Button>
-                </>
-            ) : (
-                <>
-                    <GroupSelect
-                        label="Group"
-                        value={group}
-                        onChange={(next) => onGroupChange(next, next === undefined || next === then ? undefined : then)}
-                    />
-                    {group !== undefined && (
-                        <GroupSelect
-                            label="Then"
-                            value={then}
-                            exclude={group}
-                            onChange={(next) => onGroupChange(group, next)}
-                        />
-                    )}
-                    {sorting.length > 0 ? (
+                    {projects !== undefined && <ProjectsMenu {...projects} />}
+                    {mode === "list" && sorting.length > 0 && (
                         <span className="work-count inline-flex items-center gap-1 rounded-sm px-2" aria-live="polite">
                             Sorted by {sortText}
                             <button
@@ -425,66 +470,130 @@ function GridToolbarView({
                                 <X className="size-3" />
                             </button>
                         </span>
-                    ) : (
-                        <span
-                            className="work-count px-2"
-                            title="Click a column head to sort; Shift-click adds a second key."
-                        >
-                            Manual order
-                        </span>
                     )}
-                    <Popover>
-                        <PopoverTrigger asChild>
-                            <Button variant="ghost" size="sm" aria-label="Display">
-                                <SlidersHorizontal className="size-3.5" />
-                                Display
-                            </Button>
-                        </PopoverTrigger>
-                        <PopoverContent align="start" className="w-72 p-3">
-                            <label className="flex items-start gap-3 text-sm">
-                                <span className="flex-1">
-                                    <span className="block font-medium">Work items only</span>
-                                    <span className="block text-xs text-muted-foreground">
-                                        Hide epics, features and handoffs, so the list holds what someone can pick up.
-                                    </span>
-                                </span>
-                                <Switch
-                                    aria-label="Work items only"
-                                    checked={hideContainers}
-                                    onCheckedChange={onHideContainersChange}
-                                />
-                            </label>
-                            <label className="mt-3 flex items-start gap-3 text-sm">
-                                <span className="flex-1">
-                                    <span className="block font-medium">Where each row hangs</span>
-                                    <span className="block text-xs text-muted-foreground">
-                                        The parents' titles after each title, so rows with the same title differ.
-                                    </span>
-                                </span>
-                                <Switch
-                                    aria-label="Where each row hangs"
-                                    checked={listPath}
-                                    onCheckedChange={onListPathChange}
-                                />
-                            </label>
-                        </PopoverContent>
-                    </Popover>
+                    <span className="work-count px-2" aria-live="polite">
+                        {count} {count === 1 ? "item" : "items"}
+                        {truncated ? ", cut at the read limit" : ""}
+                    </span>
                 </>
-            )}
-            <Button variant="ghost" size="sm" onClick={onAdd}>
-                Add an item
-            </Button>
-            <span className="work-count ml-auto px-2" aria-live="polite">
-                {count} {count === 1 ? "item" : "items"}
-                {truncated ? ", cut at the read limit" : ""}
-            </span>
-            {share}
-            <ColumnsMenu
-                states={states}
-                onChange={onColumnsChange}
-                timeText={timeText}
-                onTimeTextChange={onTimeTextChange}
-            />
-        </div>
+            }
+            display={
+                <Popover
+                    open={open}
+                    onOpenChange={(next) => {
+                        setOpen(next);
+
+                        if (next) {
+                            setAdding(false);
+                        }
+                    }}
+                >
+                    <PopoverTrigger asChild>
+                        <Button variant="ghost" size="sm" aria-label="Display">
+                            <SlidersHorizontal className="size-3.5" />
+                            Display
+                        </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                        align="end"
+                        className="flex w-80 flex-col gap-3 p-3"
+                        onCloseAutoFocus={(event) => {
+                            if (adding) {
+                                event.preventDefault();
+                            }
+                        }}
+                    >
+                        {mode === "tree" ? (
+                            <div className="flex flex-wrap gap-1">
+                                <Button variant="ghost" size="sm" onClick={onExpandAll}>
+                                    <ChevronsUpDown className="size-3.5" />
+                                    Expand all
+                                </Button>
+                                <Button variant="ghost" size="sm" onClick={onCollapseAll}>
+                                    <ChevronsDownUp className="size-3.5" />
+                                    Collapse all
+                                </Button>
+                            </div>
+                        ) : (
+                            <>
+                                <div className="flex flex-wrap items-center gap-1">
+                                    <GroupSelect
+                                        label="Group"
+                                        value={group}
+                                        onChange={(next) =>
+                                            onGroupChange(next, next === undefined || next === then ? undefined : then)
+                                        }
+                                    />
+                                    {group !== undefined && (
+                                        <GroupSelect
+                                            label="Then"
+                                            value={then}
+                                            exclude={group}
+                                            onChange={(next) => onGroupChange(group, next)}
+                                        />
+                                    )}
+                                    {sorting.length === 0 && (
+                                        <span
+                                            className="work-count px-2"
+                                            title="Click a column head to sort; Shift-click adds a second key."
+                                        >
+                                            Manual order
+                                        </span>
+                                    )}
+                                </div>
+                                <label className="flex items-start gap-3 text-sm">
+                                    <span className="flex-1">
+                                        <span className="block font-medium">Work items only</span>
+                                        <span className="block text-xs text-muted-foreground">
+                                            Hide epics, features and handoffs, so the list holds what someone can pick
+                                            up.
+                                        </span>
+                                    </span>
+                                    <Switch
+                                        aria-label="Work items only"
+                                        checked={hideContainers}
+                                        onCheckedChange={onHideContainersChange}
+                                    />
+                                </label>
+                                <label className="flex items-start gap-3 text-sm">
+                                    <span className="flex-1">
+                                        <span className="block font-medium">Where each row hangs</span>
+                                        <span className="block text-xs text-muted-foreground">
+                                            The parents' titles after each title, so rows with the same title differ.
+                                        </span>
+                                    </span>
+                                    <Switch
+                                        aria-label="Where each row hangs"
+                                        checked={listPath}
+                                        onCheckedChange={onListPathChange}
+                                    />
+                                </label>
+                            </>
+                        )}
+                        {projects === undefined && <GlanceSwitch />}
+                        <div className="flex flex-wrap items-center gap-1 border-t border-[var(--work-hairline)] pt-2">
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                    setAdding(true);
+                                    setOpen(false);
+                                    onAdd();
+                                }}
+                            >
+                                Add an item
+                            </Button>
+                            {share}
+                            <ColumnsMenu
+                                states={states}
+                                onChange={onColumnsChange}
+                                timeText={timeText}
+                                onTimeTextChange={onTimeTextChange}
+                            />
+                        </div>
+                    </PopoverContent>
+                </Popover>
+            }
+        />
     );
 }

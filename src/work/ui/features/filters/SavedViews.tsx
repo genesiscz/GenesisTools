@@ -14,6 +14,7 @@ import {
     type WebView,
     withParentScope,
 } from "@app/work/ui/features/filters/filters";
+import { BuiltinViews } from "@app/work/ui/features/filters/QuickViews";
 import { useWebViews } from "@app/work/ui/features/filters/views-store";
 import { formField, useKeptText } from "@app/work/ui/lib/drafts";
 import type { WorkSearch } from "@app/work/ui/lib/search";
@@ -171,23 +172,7 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
             <PopoverContent align="end" className="w-96">
                 <div className="-mx-4 -mt-4 flex max-h-[60vh] flex-col overflow-auto pb-2" data-e2e="work-views-list">
                     <p className="px-4 pt-3 pb-1 text-muted-foreground text-xs">Built in</p>
-                    {BUILTIN_VIEWS.map((view) => {
-                        const viewSearch = view.search(today);
-                        const shown = viewMatches(viewSearch, search);
-
-                        return (
-                            <button
-                                key={view.id}
-                                type="button"
-                                className="work-row border-0"
-                                aria-current={shown ? "true" : undefined}
-                                onClick={() => apply(viewSearch)}
-                            >
-                                <span className="work-row-title">{view.name}</span>
-                                {shown && <Check className="size-3.5 text-primary" aria-label="Shown now" />}
-                            </button>
-                        );
-                    })}
+                    <BuiltinViews project={project} search={search} onApply={(view) => apply(view)} />
                     {saved.length > 0 && (
                         <p className="px-4 pt-3 pb-1 text-muted-foreground text-xs">
                             {source === "server" ? "Saved on this store, in every browser" : "Saved in this browser"}
