@@ -14,6 +14,7 @@
 
 import { type ShellScan, scanShell } from "../scan";
 import { biomeRules } from "./biome";
+import { bunTestRules } from "./bun-test";
 import { destructiveRules } from "./destructive";
 import { devnullRules } from "./devnull";
 import { type CorrectedLimits, correctedPart } from "./excerpt";
@@ -39,6 +40,7 @@ export const SHELL_RULES: readonly ShellRule[] = [
     ...swiftpmRules,
     ...destructiveRules,
     ...biomeRules,
+    ...bunTestRules,
 ];
 
 export function ruleById(id: string): ShellRule | undefined {

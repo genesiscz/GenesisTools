@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { scanShell } from "../scan";
 import { biomeRules, biomeUnsafeDeletesComments } from "./biome";
+import { bunTestRules } from "./bun-test";
 import {
     detectShellViolations,
     firstSentence,
@@ -16,6 +17,49 @@ import { swiftpmRules, swiftpmStalePlan } from "./swiftpm";
 
 /** The repository root: a rule that reads the project resolves its `wrong` example against it. */
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
+
+describe("bun-test-no-preload", () => {
+    const base = mkdtempSync(join(tmpdir(), "bun-test-rule-"));
+    const project = join(base, "project");
+    const lib = join(project, "src", "lib");
+    const own = join(project, "apps", "own");
+    const plain = join(base, "plain", "src");
+
+    for (const folder of [lib, own, plain]) {
+        mkdirSync(folder, { recursive: true });
+    }
+
+    writeFileSync(
+        join(project, "bunfig.toml"),
+        '[install]\nexact = true\n\n[test]\n# isolates\npreload = ["./pre.ts"]\n'
+    );
+    writeFileSync(join(own, "bunfig.toml"), '[test]\npreload = ["../../pre.ts"]\n');
+    writeFileSync(join(base, "plain", "bunfig.toml"), '[test]\ncoverage = true\n\n[run]\npreload = ["./x.ts"]\n');
+    afterAll(() => rmSync(base, { recursive: true, force: true }));
+    const hits = (command: string, cwd: string) =>
+        detectShellViolations(command, bunTestRules, { cwd }).map(({ matched }) => matched);
+
+    it("flags a subfolder, also after cd, and names the root", () => {
+        expect(hits("bun test", lib)).toEqual(["bun test"]);
+        expect(hits("bun test; ls", lib)).toEqual(["bun test"]);
+        expect(hits("cd src/lib && bun test a.test.ts", project)).toEqual(["bun test a.test.ts"]);
+        expect(hits("cd src/lib; bun test", project)).toEqual(["bun test"]);
+        expect(detectShellViolations("bun test", bunTestRules, { cwd: lib })[0].detail).toContain(project);
+    });
+
+    it("stays quiet in the root, in a package with its own preload, and where no preload is", () => {
+        expect(hits("bun test src/lib", project)).toEqual([]);
+        expect(hits("bun test", own)).toEqual([]);
+        expect(hits("bun test", plain)).toEqual([]);
+        expect(hits("bun run test src/lib", lib)).toEqual([]);
+        expect(hits("bun test --help", lib)).toEqual([]);
+    });
+
+    it("flags the version question everywhere and offers the command that answers it", () => {
+        const [violation] = detectShellViolations("cd src && bun test --version; ls", bunTestRules, { cwd: plain });
+        expect(violation.suggestion).toBe("cd src && bun --version; ls");
+    });
+});
 
 describe("the registry", () => {
     it("has unique, kebab-case ids", () => {
@@ -61,11 +105,12 @@ describe("the registry", () => {
         }
     });
 
-    it("holds the seventeen general rules; personal ones load from guard.customRules", () => {
+    it("holds the eighteen general rules; personal ones load from guard.customRules", () => {
         expect(SHELL_RULES.map((r) => r.id).sort()).toEqual(
             [
                 "bare-log-command",
                 "biome-unsafe-deletes-comments",
+                "bun-test-no-preload",
                 "docker-volume-destroy",
                 "exit-code-after-pipeline",
                 "find-from-root",

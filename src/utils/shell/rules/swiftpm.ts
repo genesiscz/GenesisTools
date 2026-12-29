@@ -10,27 +10,15 @@
 // The flag re-plans every time; on GenesisTools' app package that costs 0.1 s.
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import { commandTokenIndex, commandWord, originalSlice, rawToken, splitPipeline, tokenize } from "../scan";
+import { folderAfterCd, resolveFolder } from "./folder";
 import type { ShellMatch, ShellRule } from "./types";
 
 const FLAG = "--disable-build-manifest-caching";
 const BUILDING = new Set(["build", "test", "run"]);
 // `.package(path: "../Kit")` or `.package(name: "Kit", path: "../Kit")`.
 const LOCAL_DEPENDENCY = /\.package\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:/;
-
-// A folder argument as the shell would read it, against `base`. Null when it
-// holds an expansion the guard cannot know (`$dir`, `$(…)`, `-`).
-function resolveFolder(argument: string, base: string): string | null {
-    const home = argument.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir());
-
-    if (home === "-" || home.includes("$") || home.includes("`")) {
-        return null;
-    }
-
-    return isAbsolute(home) ? home : resolve(base, home);
-}
 
 // Whether the package in `folder` declares a local path dependency. A folder with no
 // manifest has none; an unreadable one throws, and the registry skips the rule.
@@ -97,7 +85,7 @@ export const swiftpmStalePlan: ShellRule = {
                     const args = tokens.slice(cmd + 1).map((token) => rawToken(scan.command, token));
 
                     if (word === "cd") {
-                        folder = folder && args[0] ? resolveFolder(args[0], folder) : null;
+                        folder = folderAfterCd(scan.command, tokens[cmd + 1], folder);
                         continue;
                     }
 
