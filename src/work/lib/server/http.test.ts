@@ -409,7 +409,7 @@ describe("the people entry", () => {
             async deposit(slot, secret, options) {
                 const caller = options?.caller;
 
-                if (caller?.kind === "person" && caller.admitted.access === "admin") {
+                if (caller?.kind === "person" && caller.admitted.access === "admin" && caller.claims.kind === "owner") {
                     deposits.push({ slot, secret });
                     // As the real deposit does: an empty secret keeps the saved one and reports no new one.
                     return okReply("deposit", { slot: slot.kind, saved: secret !== "" });
@@ -443,6 +443,7 @@ describe("the people entry", () => {
         bearer?: string;
         body?: unknown;
         text?: string;
+        headers?: Record<string, string>;
     }
 
     async function send(path: string, ask: Send = {}): Promise<Response> {
@@ -456,6 +457,7 @@ describe("the people entry", () => {
                     ...(ask.surface === false ? {} : { "x-work-surface": "web" }),
                     ...(ask.cookie !== undefined ? { cookie: `work_device=${ask.cookie}` } : {}),
                     ...(ask.bearer !== undefined ? { authorization: `Bearer ${ask.bearer}` } : {}),
+                    ...ask.headers,
                 },
                 ...(body !== undefined ? { body } : {}),
             })
@@ -658,6 +660,34 @@ describe("the people entry", () => {
         expect((await send(path, { ...put, bearer: admin, text: "x".repeat(8_193) })).status).toBe(413);
         expect((await send(path, { ...put, bearer: admin, method: "POST" })).status).toBe(405);
         expect((await send("/api/work/secret/no-such-kind", { ...put, bearer: admin })).status).toBe(400);
+    });
+
+    test("an agent's deposit with an admin's token is refused; a caller header that does not read too", async () => {
+        const query = "connector=tracker&project=WebDoorTest&baseUrl=https%3A%2F%2Ftracker.example.test";
+        const path = `/api/work/secret/connector-api-token?${query}`;
+        const put = { method: "PUT", origin: null, surface: false, text: SECRET, bearer: await tokenOf(dana) };
+        const claims = {
+            kind: "agent",
+            harness: "claude",
+            sessionId: "s1",
+            sessionTitle: null,
+            model: null,
+            host: null,
+            subagentId: null,
+            branch: null,
+            commitSha: null,
+        };
+        const header = (value: string) => ({ ...put, headers: { "x-work-caller": value } });
+
+        const agent = await send(path, header(encodeURIComponent(SafeJSON.stringify(claims))));
+        const text = await agent.text();
+        expect(text).not.toContain(SECRET);
+        expect(SafeJSON.parse(text, { strict: true })).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "HUMAN_ONLY" }],
+        });
+        expect((await send(path, header("not-claims"))).status).toBe(400);
+        expect(deposits).toEqual([]);
     });
 
     test("a sign-in body and a secret stop at their limit while they stream", async () => {

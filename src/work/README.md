@@ -236,8 +236,28 @@ lacks. The loopback dashboard runs the same handler with the loopback entry. The
   (`PUT /api/work/secret/<kind>`) as the body, never as a method parameter, and lands in the vault of the machine
   that runs the store. An empty body keeps the saved token.
 
-Not built yet: a Mac that sends a project to a hosted store (`stores.json`, `tools work store join|use`). It waits
-for the owner's decision on where the store lives when the work web is hosted.
+## A project on a server: `tools work store`
+
+A Mac can send the work of a project to a hosted store. With no joined store every project is local, as before.
+
+- `tools work store join <url> --name <name>`: takes an invite code from standard input or a hidden prompt, never
+  from a flag. The device token goes into the vault; `work/stores.json` keeps the address, the person and a pointer
+  to the token. The address is https, or http to this machine only.
+- `tools work store use <name|local> --project <p>`: binds a project (default: the project here) to a store, or back
+  to this machine's store.
+- `tools work store list`: the joined stores and their projects. It reads the file only.
+- `tools work store leave <name>`: ends this device on the server and forgets the store. The bindings stay, so those
+  projects are refused until `store use`, and none turns local by itself.
+
+The CLI, the MCP tools, the REPL, the app and the triggers call one routed door (`src/work/doors/`). Each method command
+and `connector` command takes `--store <name|local>`, which wins over the project's binding. The trigger daemon and the
+dashboard of this Mac always use the local store, and so do `dump`, `doctor`, `migrate` and `config set`. A command that
+needs this machine (`triggersInstall`, `machineSet`) in a bound project needs `--store local`. `finish --run-check`
+runs no command for an item of a server.
+
+A name that `stores.json` does not hold is refused (`STORE_UNKNOWN`, `STORE_UNBOUND`), and so is every call while the
+file does not read (`STORES_BROKEN`), except `--store local`. An agent cannot save a secret on a server store
+(`HUMAN_ONLY`).
 
 ## Batch
 

@@ -3,11 +3,20 @@
  * machine that runs the store, through the door's `deposit`. Not a method: a method's params reach logs, the journal
  * and transcripts. The route never logs, echoes or keeps the secret; the reply names the slot kind only.
  */
-import type { WorkDoor } from "@genesiscz/utils/work/door";
-import { type SecretSlot, secretSlotSchema } from "@genesiscz/utils/work/remote/routes";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
+import type { ActorClaims, WorkDoor } from "@genesiscz/utils/work/door";
+import {
+    actorClaimsSchema,
+    type SecretSlot,
+    secretSlotSchema,
+    WORK_CALLER_HEADER,
+} from "@genesiscz/utils/work/remote/routes";
 import { z } from "zod";
 import type { Entry } from "./entry";
 import { authJson, authRefuse, boundedBody } from "./identity/types";
+
+const log = logger.child({ component: "work:secret-route" });
 
 /** A token or an API key fits; a body over this is refused before it is read in full. */
 export const SECRET_MAX_BYTES = 8_192;
@@ -37,6 +46,27 @@ function slotOf(kind: string, query: URLSearchParams): SecretSlot | Response {
     return slot.success ? slot.data : authRefuse(400, "slot", z.prettifyError(slot.error));
 }
 
+/** What the request says of its caller (`WORK_CALLER_HEADER`). A header that does not read is refused, not skipped. */
+function claimsOf(request: Request): ActorClaims | undefined | Response {
+    const header = request.headers.get(WORK_CALLER_HEADER);
+
+    if (header === null) {
+        return undefined;
+    }
+
+    try {
+        const claims = actorClaimsSchema.safeParse(SafeJSON.parse(decodeURIComponent(header), { strict: true }));
+
+        if (claims.success) {
+            return claims.data;
+        }
+    } catch (error) {
+        log.debug({ err: error }, "work secret route: the caller header does not read");
+    }
+
+    return authRefuse(400, "caller", "The caller header does not read.");
+}
+
 export async function secretRoute(input: {
     request: Request;
     url: URL;
@@ -63,6 +93,12 @@ export async function secretRoute(input: {
         return slot;
     }
 
+    const claims = claimsOf(request);
+
+    if (claims instanceof Response) {
+        return claims;
+    }
+
     const bytes = await boundedBody(request, SECRET_MAX_BYTES, "A secret over 8 KB is not taken.");
 
     if (bytes instanceof Response) {
@@ -84,6 +120,7 @@ export async function secretRoute(input: {
         return current;
     }
 
-    const caller = current.caller(undefined, slot.project);
+    // The slot's gate refuses an agent (HUMAN_ONLY). Like the claims of a call, this is what the machine says.
+    const caller = current.caller(claims, slot.project);
     return authJson(200, await door.deposit(slot, secret, { caller }));
 }
