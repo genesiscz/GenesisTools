@@ -1924,9 +1924,124 @@ extension WorkScreenTests {
         XCTAssertFalse(model.press(.state), "no item is selected")
         model.openItem("w_feat0001")
         XCTAssertTrue(model.press(.state))
-        XCTAssertEqual(model.menu, WorkMenuRequest(ref: "w_feat0001", key: .state))
+        let first = try XCTUnwrap(model.menu)
+        XCTAssertEqual([first.ref, first.key.rawValue], ["w_feat0001", WorkItemKey.state.rawValue])
+        XCTAssertTrue(model.press(.state))
+        XCTAssertEqual(model.menu, first, "the same key keeps the open menu")
+        XCTAssertTrue(model.press(.due))
+        model.closeMenu(first)
+        XCTAssertEqual(model.menu?.key, .due, "a late write of the first menu leaves the second one open")
+        model.closeMenu(model.menu)
+        XCTAssertNil(model.menu)
+        XCTAssertTrue(model.press(.state))
         model.openItem("w_feat0002")
         XCTAssertNil(model.menu, "the menu names one item")
+    }
+
+    /// Each edit writes the whole list, so the second one must hold the first before the item is read again.
+    func testASecondTagEditIsBuiltOnTheFirstAndWrittenAfterIt() async {
+        let writes = WorkTagWrites()
+        var written: [[String]] = []
+        var refuse = false
+        let write: @MainActor ([String]) async -> Bool = { next in
+            written.append(next)
+            return !refuse
+        }
+        writes.save(["perf"], write: write)
+        XCTAssertEqual(writes.shown, ["perf"])
+        writes.save((writes.shown ?? []) + ["ui"], write: write)
+        writes.itemRead()
+        XCTAssertEqual(writes.shown, ["perf", "ui"], "a read during a write keeps the edit on screen")
+        await writes.last?.value
+        XCTAssertEqual(written, [["perf"], ["perf", "ui"]])
+        XCTAssertEqual(writes.shown, ["perf", "ui"], "the taken list stays until the item is read")
+
+        refuse = true
+        writes.save(["perf", "ui", "docs"], write: write)
+        await writes.last?.value
+        XCTAssertEqual(writes.shown, ["perf", "ui"], "a refused edit goes back to what the store has")
+        writes.itemRead()
+        XCTAssertNil(writes.shown)
+    }
+
+    /// A tags menu opened again before the item is read again shows the last edit; a read that holds it ends that.
+    func testAReadOlderThanTheLastTagEditKeepsTheEdit() async {
+        let writes = WorkTagWrites()
+        writes.save(["perf"]) { _ in true }
+        await writes.last?.value
+        writes.itemRead([])
+        XCTAssertEqual(writes.shown, ["perf"], "a cached copy of the item without the edit is older than the write")
+        writes.itemRead(["perf"])
+        XCTAssertNil(writes.shown, "a read that holds the edit ends it")
+        writes.save(["ui"]) { _ in true }
+        await writes.last?.value
+        writes.itemRead(["docs"], now: Date().addingTimeInterval(WorkTagWrites.readLag + 1))
+        XCTAssertNil(writes.shown, "a later read wins, also when another surface changed the tags")
+    }
+
+    func testTheModelKeepsOneTagEditListPerItem() {
+        let model = WorkScreenModel(source: FakeWorkSource(planFixture().0))
+        XCTAssertTrue(model.tagWrites(for: "w_feat0001") === model.tagWrites(for: "w_feat0001"))
+        XCTAssertFalse(model.tagWrites(for: "w_feat0001") === model.tagWrites(for: "w_feat0002"))
+    }
+
+    func testAWriteClearsOnlyTheDraftsNobodyEditedSinceThePress() {
+        let drafts = WorkItemInspectorDrafts()
+        let proof = WorkItemInspectorDrafts.Key(ref: "w_menu0001", purpose: "finish")
+        let commits = WorkItemInspectorDrafts.Key(ref: "w_menu0001", purpose: "finish-commits")
+        drafts.binding(proof).wrappedValue = "ran the tests"
+        drafts.binding(commits).wrappedValue = "abc1234"
+        let clearSent = drafts.holding([proof, commits])
+        drafts.binding(commits).wrappedValue = "abc1234, def5678"
+        clearSent()
+        XCTAssertEqual(drafts.binding(proof).wrappedValue, "")
+        XCTAssertEqual(drafts.binding(commits).wrappedValue, "abc1234, def5678")
+    }
+
+    func testAMenuOfAnItemThatCannotBeReadSaysWhy() async throws {
+        let (snapshot, _) = planFixture()
+        let model = WorkScreenModel(source: FakeWorkSource(snapshot))
+        model.activate()
+        defer { model.deactivate() }
+        model.openItem("w_gone0001")
+        await settle { model.failure != nil }
+        XCTAssertTrue(model.press(.due))
+        let menu = try XCTUnwrap(model.menu)
+        let text = try render(WorkMenuCard(model: model, drafts: WorkItemInspectorDrafts(), menu: menu),
+                              name: "work-menu-failure")
+        XCTAssertTrue(text.contains("Could not read"), text)
+        XCTAssertFalse(text.contains("Reading the item"), text)
+    }
+
+    /// A narrow one-line row whose only fact is its updated time still draws it.
+    func testACompactRowWithOnlyAnUpdatedTimeDrawsIt() throws {
+        let suite = "genesiskit-tests-work-updated-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = WorkOutlinePreferences(store: defaults)
+        preferences.dragToMove = false
+        func drawn(_ updated: String?) throws -> String {
+            let snapshot = WorkSnapshotValue(project: "App", containers: [
+                WorkContainerValue(ref: "h_time0001", type: "handoff", state: "active", title: "Receipts", open: 1,
+                                   total: 1, members: [WorkRowValue(ref: "w_time0001", state: "open", type: "task",
+                                                                    title: "Repair the export", updated: updated)]),
+            ], triage: [])
+            let list = WorkItemsView(snapshot: snapshot,
+                                     projection: WorkItemsProjection(snapshot: snapshot, expanded: ["h_time0001"]),
+                                     filter: .default, selection: nil, pending: [], outlinePreferences: preferences,
+                                     select: { _ in },
+                                     toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {}, retryIndex: {},
+                                     looks: .plain, perform: { _ in true })
+            // Hosted in a window: the narrow layout follows the measured width, which one render pass never takes.
+            let (window, host) = HostedShot.host(list.background(Color.black).environment(\.colorScheme, .dark),
+                                                 size: CGSize(width: 440, height: 320))
+            defer { window.close() }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            let request = GenesisKitFixtureTextRequest()
+            try recognizeText(in: try XCTUnwrap(HostedShot.bitmap(host)?.cgImage), with: request)
+            return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        }
+        XCTAssertNotEqual(try drawn("2020-03-04T10:00:00Z"), try drawn(nil))
     }
 
     /// The menus as drawn, for a look (`WORK_SNAPSHOT_DIR`).

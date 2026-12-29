@@ -57,6 +57,16 @@ public final class WorkItemInspectorDrafts: ObservableObject {
         createDraft = draft
     }
 
+    /// Notes what the drafts hold now. The returned closure clears each one nobody has edited since.
+    func holding(_ keys: [Key]) -> () -> Void {
+        let sent = keys.map { (key: $0, revision: values[$0]?.revision) }
+        return {
+            for draft in sent where self.values[draft.key]?.revision == draft.revision {
+                self.values[draft.key] = nil
+            }
+        }
+    }
+
     /// Capture both text and revision at the press, before the task or a newer edit can run.
     @discardableResult
     func submit(_ key: Key, write: @escaping @MainActor (String) async -> Bool) -> Task<Bool, Never>? {

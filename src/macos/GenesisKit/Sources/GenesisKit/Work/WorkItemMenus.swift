@@ -120,6 +120,8 @@ public struct WorkMenuOverlay: View {
                     .onTapGesture { model.closeMenu() }
                     .accessibilityHidden(true)
                 WorkMenuCard(model: model, drafts: drafts, menu: menu)
+                    // A newer menu starts fresh, without the older one's words or failure.
+                    .id(menu.id)
                     .padding(.top, 90)
             }
         }
@@ -142,13 +144,18 @@ struct WorkMenuCard: View {
                     Image(systemName: WorkStateLook.symbol(item.state)).foregroundStyle(WorkStateLook.color(item.state))
                 }
                 Text(verbatim: menu.ref).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                Text(verbatim: item?.title ?? "Reading the item…").font(.system(size: 12)).lineLimit(1)
+                Text(verbatim: item?.title ?? (model.failure == nil ? "Reading the item…" : menu.ref))
+                    .font(.system(size: 12)).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(12)
             Divider()
             if let item {
                 content(item)
+            } else if let failure = model.failure {
+                FailureInline(.unexpected(failure, outcome: "Could not read \(menu.ref)", action: "Read the item"),
+                              form: .compact, identifier: "work.menu.failure") { model.reload() }
+                    .padding(12)
             } else {
                 Text(verbatim: "Reading the item…").font(.system(size: 12)).foregroundStyle(.secondary).padding(12)
             }
@@ -169,13 +176,34 @@ struct WorkMenuCard: View {
         case .assign: WorkWorkerMenu(model: model, item: item)
         case .due: WorkDueMenu(model: model, item: item)
         case .tags:
-            WorkTagPicker(tags: (item.tags ?? []).filter { !WorkTagField.stateTags.contains($0) },
-                          options: { [project = item.project] in try await model.tagOptions($0, project: project) },
-                          change: { tags in Task { await model.write(.setTags(ref: menu.ref, tags: tags)) } },
-                          close: { model.closeMenu() })
+            WorkTagMenu(model: model, item: item, writes: model.tagWrites(for: item.id))
                 .padding(4)
         case .claim, .move: EmptyView()
         }
+    }
+}
+
+/// The tags menu. Each edit writes the whole list, so it is built on the last edit until the item is read again.
+struct WorkTagMenu: View {
+    @ObservedObject var model: WorkScreenModel
+    let item: WorkItemDetail.Item
+    /// The model's list for this item, so a menu opened again before the item is read builds on the last edit.
+    @ObservedObject var writes: WorkTagWrites
+
+    var body: some View {
+        let tags = item.tags ?? []
+        let derived = tags.filter(WorkTagField.stateTags.contains)
+        let own = tags.filter { !derived.contains($0) }
+        WorkTagPicker(tags: writes.shown ?? own,
+                      options: { [project = item.project] in try await model.tagOptions($0, project: project) },
+                      change: { next in
+                          writes.save(next) { await model.write(.setTags(ref: item.id, tags: derived + $0)) }
+                      },
+                      close: { model.closeMenu() })
+            .onAppear { writes.itemRead(own) }
+            .onChange(of: item.tags) { _, read in
+                writes.itemRead((read ?? []).filter { !WorkTagField.stateTags.contains($0) })
+            }
     }
 }
 
@@ -369,7 +397,10 @@ struct WorkStateMenu: View {
                     // Cancel in the dialog throws the words away, as the web's does; Escape keeps them.
                     if inDialog {
                         text.wrappedValue = ""
-                        commits.wrappedValue = ""
+                        // The commits draft is Finish's own: cancelling Drop or Reopen keeps it.
+                        if row.verb == .finish {
+                            commits.wrappedValue = ""
+                        }
                         dialog = nil
                     } else { asked = nil }
                 }
@@ -386,13 +417,16 @@ struct WorkStateMenu: View {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard row.verb.asks == nil || !words.isEmpty else { return }
         let ref = item.id
+        // Taken at the press: the write can end after a newer edit or after another menu opened.
+        let request = model.menu
+        let commits = row.verb == .finish ? WorkStateRow.commits(drafts.binding(commitsKey).wrappedValue) : []
+        let used = (row.verb.asks == nil ? [] : [key(row)]) + (row.verb == .finish ? [commitsKey] : [])
+        let clearSent = drafts.holding(used)
         Task {
-            let commits = row.verb == .finish ? WorkStateRow.commits(drafts.binding(commitsKey).wrappedValue) : []
             if await model.write(row.verb.action(ref: ref, words: words, commits: commits)) {
-                if row.verb.asks != nil { drafts.binding(key(row)).wrappedValue = "" }
-                if row.verb == .finish { drafts.binding(commitsKey).wrappedValue = "" }
+                clearSent()
                 dialog = nil
-                model.closeMenu()
+                model.closeMenu(request)
             } else {
                 failure = model.lastOutcome?.message ?? "The change did not run."
             }
@@ -453,6 +487,7 @@ struct WorkWorkerMenu: View {
     }
 
     private func finish(_ actions: [WorkScreenAction]) {
+        let request = model.menu
         Task {
             for action in actions {
                 guard await model.write(action) else {
@@ -460,7 +495,7 @@ struct WorkWorkerMenu: View {
                     return
                 }
             }
-            model.closeMenu()
+            model.closeMenu(request)
         }
     }
 }
@@ -506,8 +541,9 @@ struct WorkDueMenu: View {
     }
 
     private func save(_ day: String?) {
+        let request = model.menu
         Task {
-            if await model.write(.setDue(ref: item.id, day: day)) { model.closeMenu() }
+            if await model.write(.setDue(ref: item.id, day: day)) { model.closeMenu(request) }
             else { failure = model.lastOutcome?.message ?? "The change did not run." }
         }
     }

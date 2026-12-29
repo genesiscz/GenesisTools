@@ -228,6 +228,55 @@ struct WorkTagChip: View {
     }
 }
 
+/// The tags a tag control shows while its edits are written. Every edit sends the whole list, so the writes run one
+/// after another and the next edit is built on `shown`, not on the item that was read before them.
+@MainActor
+final class WorkTagWrites: ObservableObject {
+    /// The list the control shows until the item is read again; nil shows the item's own tags.
+    @Published private(set) var shown: [String]?
+    /// The last list the store took since the item was read, and when.
+    private var stored: [String]?
+    private var storedAt: Date?
+    private var newest = 0
+    private var inFlight = 0
+    private(set) var last: Task<Void, Never>?
+
+    /// Shows `next` at once and writes it after the edit before it. A refused newest edit goes back to what the store has.
+    func save(_ next: [String], write: @escaping @MainActor ([String]) async -> Bool) {
+        newest += 1
+        inFlight += 1
+        shown = next
+        let turn = newest
+        let before = last
+        last = Task {
+            await before?.value
+            let ok = await write(next)
+            inFlight -= 1
+            if ok {
+                stored = next
+                storedAt = Date()
+            } else if turn == newest {
+                shown = stored
+            }
+        }
+    }
+
+    /// How long after a taken write a read without that list counts as an older copy of the item (a cached one).
+    static let readLag: TimeInterval = 10
+
+    /// The item's tags were read again (`own`, without the state's tags). While a write runs, the edit on screen stays,
+    /// and shortly after it a read that lacks the taken list is older than the write and is ignored.
+    func itemRead(_ own: [String]? = nil, now: Date = Date()) {
+        guard inFlight == 0 else { return }
+        if let own, let stored, let storedAt, Set(own) != Set(stored), now.timeIntervalSince(storedAt) < Self.readLag {
+            return
+        }
+        shown = nil
+        stored = nil
+        storedAt = nil
+    }
+}
+
 /// The tags of an item or a new item: the chips, and a button that opens the picker in a popover, as the web's
 /// `TagField` does. Each change is one `change` call; the chips show it until `tags` follows.
 public struct WorkTagField: View {
@@ -241,7 +290,7 @@ public struct WorkTagField: View {
     /// The key that opens the tags menu, shown on the button.
     var keyCap: String?
     @State private var picking = false
-    @State private var shown: [String]?
+    @StateObject private var writes = WorkTagWrites()
 
     public init(tags: [String], derived: [String] = [], disabled: Bool = false, keyCap: String? = nil,
                 options: @escaping @MainActor (String) async throws -> [WorkTagValue],
@@ -258,7 +307,7 @@ public struct WorkTagField: View {
     public static let stateTags: Set<String> = ["awaits-owner"]
 
     public var body: some View {
-        let own = shown ?? tags.filter { !derived.contains($0) }
+        let own = writes.shown ?? tags.filter { !derived.contains($0) }
         WrapLayout(spacing: 6, lineSpacing: 6) {
             ForEach(derived, id: \.self) { WorkTagChip(name: $0).instantTooltip("The store sets this tag from the state") }
             ForEach(own, id: \.self) { tag in
@@ -279,17 +328,13 @@ public struct WorkTagField: View {
                 WorkTagPicker(tags: own, options: options, change: save) { picking = false }
             }
         }
-        .onChange(of: tags) { shown = nil }
+        .onChange(of: tags) { _, read in writes.itemRead(read.filter { !derived.contains($0) }) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tags")
     }
 
     /// The chips show `next` while the write runs; a refused write gives the item's own tags back.
     private func save(_ next: [String]) {
-        shown = next
-        let all = derived + next
-        Task { @MainActor in
-            if await change(all) == false, shown == next { shown = nil }
-        }
+        writes.save(next) { await change(derived + $0) }
     }
 }

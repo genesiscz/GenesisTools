@@ -57,6 +57,8 @@ public enum WorkItemKey: String, CaseIterable, Sendable {
 public struct WorkMenuRequest: Equatable, Sendable {
     public let ref: String
     public let key: WorkItemKey
+    /// Each opening is its own request, so a write that ends late closes only the menu that started it.
+    public let id = UUID()
 }
 
 /// A press of the move key, for the inspector button that holds the picker.
@@ -1012,12 +1014,35 @@ public final class WorkScreenModel: ObservableObject {
         switch key {
         case .claim: Task { await write(.claim(ref: ref)) }
         case .move: verbRequest = WorkVerbRequest(ref: ref)
-        case .state, .assign, .due, .tags: menu = WorkMenuRequest(ref: ref, key: key)
+        case .state, .assign, .due, .tags:
+            // The same key on the open menu keeps it, with what is typed in it.
+            if menu?.ref != ref || menu?.key != key {
+                menu = WorkMenuRequest(ref: ref, key: key)
+            }
         }
         return true
     }
 
     public func closeMenu() { menu = nil }
+
+    /// The tag edits of each item while they are written, so a tags menu opened again before the item is read builds on
+    /// the last edit.
+    private var tagEdits: [String: WorkTagWrites] = [:]
+
+    func tagWrites(for ref: String) -> WorkTagWrites {
+        if let writes = tagEdits[ref] { return writes }
+        if tagEdits.count >= 50 { tagEdits = tagEdits.filter { $0.value.shown != nil } }
+        let writes = WorkTagWrites()
+        tagEdits[ref] = writes
+        return writes
+    }
+
+    /// Closes `request` only while it is still the open menu.
+    public func closeMenu(_ request: WorkMenuRequest?) {
+        if let request, menu == request {
+            menu = nil
+        }
+    }
 
     /// A key press on the selected item. With the web's `assignKey` "claim", A claims at once.
     @discardableResult

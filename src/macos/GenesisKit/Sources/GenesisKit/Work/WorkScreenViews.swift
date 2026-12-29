@@ -913,8 +913,11 @@ public struct WorkItemsView: View, Equatable {
             .liveRow(selected: selected)
         }
 
+        /// A narrow leaf row puts its marks and facts under the title; every other row has them in columns or beside it.
+        private var stacked: Bool { compact && selectable && summary == nil }
+
         @ViewBuilder private func label(_ worker: WorkSessionFace?) -> some View {
-            if compact, selectable, summary == nil {
+            if stacked {
                 VStack(alignment: .leading, spacing: 3) {
                     // The state and the type stay before the title on its first line; the title wraps only when it
                     // is long. The marks and the facts take the line under it, when the row has any.
@@ -997,6 +1000,7 @@ public struct WorkItemsView: View, Equatable {
         private func hasMarksOrFacts(_ worker: WorkSessionFace?) -> Bool {
             value.severity?.isEmpty == false || (marks.blocks?.total ?? 0) > 0 || showsRef || marks.snoozedUntil != nil
                 || value.due?.isEmpty == false || summary != nil || worker != nil || origin != nil
+                || (oneLine && value.updated?.isEmpty == false)
         }
 
         /// The row's worker as a session, the owner or a person, by the sessions the model read.
@@ -1020,7 +1024,7 @@ public struct WorkItemsView: View, Equatable {
         /// The marks that belong to the title: its severity, Blocked, and the ID while the reader searches by words.
         @ViewBuilder private var titleMarks: some View {
             // On one line the severity and the ref have their own columns.
-            if !oneLine || compact, let severity = value.severity, !severity.isEmpty {
+            if !oneLine || stacked, let severity = value.severity, !severity.isEmpty {
                 WorkLabelChip(kind: .severity, value: severity, world: looks.world, compact: true)
             }
             if let blocks = marks.blocks, blocks.total > 0 {
@@ -1030,7 +1034,7 @@ public struct WorkItemsView: View, Equatable {
                     .accessibilityIdentifier("work-blocked-\(value.ref)")
                     .fixedSize()
             }
-            if showsRef, !oneLine || compact {
+            if showsRef, !oneLine || stacked {
                 Text(verbatim: value.slot ?? value.ref).font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(KitPalette.faint).lineLimit(1).truncationMode(.middle)
             }
