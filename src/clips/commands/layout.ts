@@ -1,5 +1,6 @@
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { type FrameFormat, formatNamed } from "@genesiscz/utils/recording-editor/formats";
@@ -192,7 +193,7 @@ function shapeOf(movie: string, id: string): { clip: Clip; format: FrameFormat }
     const clip = clipOfMovie(movie);
 
     if (!clip) {
-        throw new Error("Only a clip has other shapes. Add the movie first: tools clips add <file>");
+        throw new Error(`Only a clip has other shapes. Add the movie first: ${toolCommand("clips add")} <file>`);
     }
 
     return { clip, format: formatNamed(id) };

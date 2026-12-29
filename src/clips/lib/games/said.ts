@@ -8,10 +8,18 @@ const ENDED =
     /(?:^|[^\p{L}])(?:DIED|DEAD|KILLED|FAILED|WASTED|BUSTED|DEFEATED|ELIMINATED|GAME OVER|ZEM[RŘ]EL|KONEC HRY|PROHRA|V[IÍ]T[EĚ]ZSTV[IÍ])(?:$|[^\p{L}])/u;
 const MOST_WORDS = 5;
 
-/** What the game itself said about an end, as its own signal: "gta6-died", "gta6-wasted". */
+/** What the game itself said happened, as its own signal: "gta6-died", "league-of-legends-pentakill". */
 export function gameSignalsIn(facts: FactsFile): FactOf<"signal">[] {
     const packs = gamePacks();
     return factsOf(facts, "signal").filter((fact) => packs.some((pack) => fact.id.startsWith(`${pack.id}-`)));
+}
+
+/** The ones of them that say how something ended. A spree or a turret goes on; it ends nothing. */
+function endSignalsIn(facts: FactsFile): FactOf<"signal">[] {
+    const ids = new Set(
+        gamePacks().flatMap(({ id, data }) => data.events.filter((event) => event.ends).map((e) => `${id}-${e.id}`))
+    );
+    return factsOf(facts, "signal").filter((fact) => ids.has(fact.id));
 }
 
 export interface GameEnd {
@@ -23,7 +31,7 @@ export interface GameEnd {
 export function gameEnds(facts: FactsFile): GameEnd[] {
     const isOver = gameWordReader();
     const said = [
-        ...gameSignalsIn(facts).map(({ fromSec, toSec }) => ({ fromSec, toSec })),
+        ...endSignalsIn(facts).map(({ fromSec, toSec }) => ({ fromSec, toSec })),
         ...factsOf(facts, "screen-text")
             .filter((line) => isOver(line.text))
             .map((line) => ({ fromSec: line.atSec, toSec: (line.toSec ?? line.atSec) + 1 })),
@@ -40,11 +48,13 @@ export function gameEnds(facts: FactsFile): GameEnd[] {
 /** Tells a line of the game that says how something ended from everything else that stands on a screen. */
 export function gameWordReader(): (line: string) => boolean {
     const known = gamePacks().flatMap(({ data }) =>
-        data.events.flatMap((event) =>
-            Object.values(event.texts)
-                .flat()
-                .map((word) => (typeof word === "string" ? word : new RegExp(word.pattern, "iu")))
-        )
+        data.events
+            .filter((event) => event.ends)
+            .flatMap((event) =>
+                Object.values(event.texts)
+                    .flat()
+                    .map((word) => (typeof word === "string" ? word : new RegExp(word.pattern, "iu")))
+            )
     );
     return (line) => {
         const text = line.trim();

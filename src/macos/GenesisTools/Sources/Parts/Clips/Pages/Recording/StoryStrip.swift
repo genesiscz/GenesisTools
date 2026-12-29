@@ -21,6 +21,7 @@ struct StoryStrip: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.storyStrip")
         Group {
             switch model.reading.state {
             case .reads(let job): reads(job)

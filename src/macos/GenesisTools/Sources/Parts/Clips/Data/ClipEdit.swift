@@ -29,6 +29,8 @@ final class ClipEdit {
     private(set) var marksSecond = -1.0
     /// The edit went on and the movie on screen is still the one before.
     private(set) var isAhead = false
+    /// The picture on the stage does not show the newest change yet.
+    private(set) var isBehind = false
     /// The thing on the picture has the arrow keys.
     var holdsMark = false
     /// The word that is being corrected on the timeline.
@@ -54,7 +56,10 @@ final class ClipEdit {
     @ObservationIgnored private var clip: String?
     @ObservationIgnored private var second = 0.0
     @ObservationIgnored private var shown: ClipsAPI.Still.Params?
-    @ObservationIgnored private var asking: Task<Void, Never>?
+    /// The questions that are not answered yet. A second one goes out beside the first, and a third waits for one of the two.
+    @ObservationIgnored private var asking: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var lastQuestion = 0
+    @ObservationIgnored private var newestAnswer = 0
     @ObservationIgnored private var isStale = false
     @ObservationIgnored private var counting: Task<Void, Never>?
     @ObservationIgnored private var tileWork: Task<Void, Never>?
@@ -72,13 +77,15 @@ final class ClipEdit {
     }
 
     func close() {
-        asking?.cancel()
-        asking = nil
+        asking.values.forEach { $0.cancel() }
+        asking = [:]
+        isStale = false
+        isBehind = false
         tileWork?.cancel()
         clip = nil
         draft = nil
         hook = nil
-        (item, captionsLook) = (nil, nil)
+        (item, captionsLook, idea) = (nil, nil, nil)
         trial = nil
         counting?.cancel()
         counting = nil
@@ -109,8 +116,7 @@ final class ClipEdit {
     func set(_ values: [String: ClipsValue], of proposal: String, at second: Double) {
         if draft?.proposal != proposal { draft = Draft(proposal: proposal, values: [:]) }
         draft?.values.merge(values) { _, new in new }
-        isAhead = true
-        isCaughtUp = false
+        moves()
         ask(second)
     }
 
@@ -128,7 +134,8 @@ final class ClipEdit {
     private(set) var captionsLook: LookValue?
 
     func hold(_ id: String, _ values: [String: ClipsJSON], at second: Double) {
-        (item, captionsLook, isAhead, isCaughtUp) = (.init(id: id, values: values), nil, true, false)
+        (item, captionsLook) = (.init(id: id, values: values), nil)
+        moves()
         ask(second)
     }
 
@@ -140,7 +147,17 @@ final class ClipEdit {
     }
 
     func hold(captions look: LookValue, at second: Double) {
-        (captionsLook, item, isAhead, isCaughtUp) = (look, nil, true, false)
+        (captionsLook, item) = (look, nil)
+        moves()
+        ask(second)
+    }
+
+    /// An idea that is not in the clip yet, shown on it. Nothing is saved.
+    private(set) var idea: String?
+
+    func look(at idea: String?, second: Double) {
+        guard idea != self.idea else { return }
+        self.idea = idea
         ask(second)
     }
 
@@ -178,7 +195,12 @@ final class ClipEdit {
     func began() {
         underway += 1
         isAhead = true
+        // The values that a hand has just let go stand on the picture already.
+        if draft == nil, hook == nil, item == nil, captionsLook == nil { isBehind = true }
     }
+
+    /// A hand has other values now than the picture shows.
+    private func moves() { (isAhead, isCaughtUp, isBehind) = (true, false, true) }
 
     /// The service answered: the detail holds the values now. A hand that moved on meanwhile keeps its own.
     func ended(_ sent: Draft?, failed: Bool = false) {
@@ -204,8 +226,7 @@ final class ClipEdit {
 
     func type(hook words: String, at second: Double) {
         hook = words
-        isAhead = true
-        isCaughtUp = false
+        moves()
         ask(second)
     }
 
@@ -223,46 +244,58 @@ final class ClipEdit {
     /// The first frame of a newer movie is on screen.
     func movieIsThere() {
         guard underway == 0, draft == nil, hook == nil, item == nil, captionsLook == nil else { return }
-        isAhead = false
+        (isAhead, isBehind) = (false, false)
     }
 
     // MARK: The still
 
-    /// The picture at this second, with the values that move now.
+    /// The picture at this second, with the values that move now. The service draws the one that was asked last, so nobody
+    /// waits for a picture that is old already.
     func ask(_ second: Double) {
         self.second = second
-        guard clip != nil, !isMissing else { return }
+        guard clip != nil, !isMissing else { return isBehind = false }
         isStale = true
-        guard asking == nil else { return }
-        asking = Task { [weak self] in
-            while let self, self.isStale, !Task.isCancelled { await self.askOnce() }
-            self?.asking = nil
+        guard asking.count < 2 else { return }
+        lastQuestion += 1
+        let number = lastQuestion
+        asking[number] = Task { [weak self] in
+            await self?.askOnce(number)
+            guard let self, !Task.isCancelled else { return }
+            self.asking[number] = nil
+            if self.isStale { self.ask(self.second) }
         }
     }
 
-    private func askOnce() async {
+    private func askOnce(_ number: Int) async {
         isStale = false
         guard let clip else { return }
         var question = ClipsAPI.Still.Params(clipId: clip, atSec: (second * 100).rounded() / 100)
-        if let hook { question.hook = hook } else if let item { question.item = item } else if let captionsLook { question.captions = captionsLook } else if let draft { (question.id, question.values) = (draft.proposal, draft.values) }
+        if let hook { question.hook = hook } else if let item { question.item = item } else if let captionsLook { question.captions = captionsLook } else if let draft { (question.id, question.values) = (draft.proposal, draft.values) } else if let idea { question.id = idea }
         let began = ContinuousClock.now, second = second
         do {
             let answer = try await backend.call(ClipsAPI.Still.self, question)
             let image = await Self.read(answer.path)
-            guard clip == self.clip, !Task.isCancelled else { return }
+            // The answer to a later question can come first.
+            guard clip == self.clip, !Task.isCancelled, number > newestAnswer else { return }
+            newestAnswer = number
             shown = question
             if let image { picture = image }
             marks = answer.marks ?? []
             marksSecond = second == self.second ? second : question.atSec ?? second
-            if !isStale { isCaughtUp = true }
+            if !isStale, number == lastQuestion {
+                isCaughtUp = true
+                // A change that the service has not answered is on no picture yet, unless a hand holds its values.
+                if underway == 0 || question.values != nil || question.item != nil || question.captions != nil || question.hook != nil { isBehind = false }
+            }
             let took = began.duration(to: .now)
             timings = (timings + [Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15]).suffix(50)
         } catch {
-            guard clip == self.clip else { return }
+            // A newer picture took its place, and that one is on its way.
+            guard clip == self.clip, !Task.isCancelled, number == lastQuestion, !isStale else { return }
             let failure = ClipsService.failure(error, of: "proposal.still")
             isMissing = failure.isUnknownMethod
             // Nothing newer comes, so what the window drew by itself stays the best picture only while the hand moves.
-            isCaughtUp = true
+            (isCaughtUp, isBehind) = (true, false)
             HubPerf.log("clips: no still: \(failure.sentence) \(failure.detail)")
         }
     }
@@ -289,7 +322,9 @@ final class ClipEdit {
 
     /// The service may write the next still over this file, so its picture is decoded at once and off the main thread.
     static func read(_ path: String) async -> CGImage? {
-        await Task.detached(priority: .userInitiated) {
+        let span = HubPerf.begin("clips.still.decode", URL(fileURLWithPath: path).lastPathComponent, awaits: true)
+        defer { span.end() }
+        return await Task.detached(priority: .userInitiated) {
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
             return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
         }.value

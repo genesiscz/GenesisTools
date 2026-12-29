@@ -37,10 +37,16 @@ export function sumOf(text: string): { inputs: number[]; result: number } | null
         const next = Number(rest[index + 1]);
         inputs.push(next);
         value = { "+": value + next, "-": value - next, "*": value * next, "/": value / next }[rest[index] as "+"];
+
+        // A division by zero is no sum, and an endless step can end in a finite result again.
+        if (!Number.isFinite(value)) {
+            return null;
+        }
     }
 
     const result = Number(match[2]);
-    return Math.abs(value - result) <= Math.abs(value) * 0.05 ? { inputs, result } : null;
+    const isSum = [...inputs, result].every(Number.isFinite) && Math.abs(value - result) <= Math.abs(value) * 0.05;
+    return isSum ? { inputs, result } : null;
 }
 
 export interface Fault {

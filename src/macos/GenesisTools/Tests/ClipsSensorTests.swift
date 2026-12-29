@@ -197,7 +197,20 @@ final class ClipsSensorTests: XCTestCase {
         XCTAssertNil(ScanRequest(["--sensors", "head"]))
         XCTAssertNil(ScanRequest(["--movie", "/tmp/a.mp4", "--sensors", "smell"]))
         XCTAssertEqual(Pace(maxLoad: 25).restSeconds(afterBusy: 0.1), 0.3, accuracy: 1e-9)
-        XCTAssertEqual(Pace(maxLoad: 25).restSeconds(afterBusy: 40), 2)
+        XCTAssertEqual(Pace(maxLoad: 25).restSeconds(afterBusy: 40, isFirst: true), 2)
+        // Only the first call of a stage, which loads its model, is let off; a steady one rests its whole share.
+        XCTAssertEqual(Pace(maxLoad: 25).restSeconds(afterBusy: 40), 120)
         XCTAssertEqual(Pace(maxLoad: 100).restSeconds(afterBusy: 0.1), 0)
+    }
+
+    /// A number that does not read must not move the others into its place, and a region that does not read is not dropped.
+    func testAMalformedRegionFailsTheWholeRequest() {
+        let movie = ["--movie", "/tmp/a.mp4"]
+        for broken in [["--webcam-box", "0.1,x,0.2,0.3,0.4"], ["--webcam-box", "0.1,,0.2,0.3,0.4"], ["--webcam-box", "nan,0,0.3,0.3"],
+                       ["--track-at", "0.5,0.5,oops,1"], ["--matte-spans", "0,2,0,0,0.3,,0.3"],
+                       ["--windows", "0,0,0.5,0.5;0,0,x,0.5"], ["--zones", "money:0.9,0,0.1,0.1;nobox"]] {
+            XCTAssertNil(ScanRequest(movie + broken), "\(broken)")
+        }
+        XCTAssertEqual(ScanRequest(movie + ["--windows", "0,0,0.5,0.5;0.5,0,0.5,0.5"])?.watch.windows.count, 2)
     }
 }

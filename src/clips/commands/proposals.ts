@@ -1,4 +1,5 @@
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { createBoxTable } from "@genesiscz/utils/table";
@@ -74,7 +75,7 @@ export function registerProposalCommands(program: Command): void {
     program
         .command("accept <movie> <proposal...>")
         .description(
-            "write proposals into the clip's edit, as one change that `tools recorder undo` takes back; <id>:<version> takes one version, and another one later replaces it"
+            `write proposals into the clip's edit, as one change that \`${toolCommand("recorder undo")}\` takes back; <id>:<version> takes one version, and another one later replaces it`
         )
         .option("--json", "print the answer as JSON")
         .action(async (value: string, ids: string[], flags: JsonFlag) => {

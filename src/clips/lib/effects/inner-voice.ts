@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { type Condition, defineFact, type FactCondition, type Moment, type Scene } from "../conditions";
 import { type Notes, readNotes } from "../notes";
@@ -14,7 +15,7 @@ export class InnerVoice extends ClipEffect<typeof TEXT> {
     readonly id = "inner-voice";
     readonly title = "Subtitle of the inner voice";
     readonly about =
-        "In a pause, one made-up thought, marked as such. Ask for it with `tools clips notes <movie> --voice`.";
+        `In a pause, one made-up thought, marked as such. Ask for it with \`${toolCommand("clips notes")} <movie> --voice\`.`;
     readonly group = "words";
     readonly size = "large";
     readonly worth = 0.4;
@@ -52,9 +53,14 @@ export class InnerVoice extends ClipEffect<typeof TEXT> {
             return refuse("no thought was written for this clip, so write one yourself");
         }
 
-        const from = moment.peakSec + 0.15;
+        const words = wordsOf(facts);
+        // A word that is on at the start is waited for: the thought stands in the pause after it.
+        const from = words.reduce(
+            (at, word) => (word.fromSec <= at && word.toSec > at ? word.toSec : at),
+            moment.peakSec + 0.15
+        );
         // It ends when the voice comes back, so that it never stands over the words that follow.
-        const next = wordsOf(facts).find((word) => word.fromSec > from)?.fromSec ?? facts.durationSec;
+        const next = words.find((word) => word.fromSec > from)?.fromSec ?? facts.durationSec;
         const found = { fromSec: from, toSec: Math.min(facts.durationSec, moment.peakSec + SHOWN_SEC, next) };
 
         if (!own.when && found.toSec - found.fromSec < LEAST_SEC) {

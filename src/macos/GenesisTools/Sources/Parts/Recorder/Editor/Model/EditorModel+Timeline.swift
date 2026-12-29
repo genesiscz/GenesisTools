@@ -50,6 +50,8 @@ extension EditorModel {
 
     /// Reads the markers the recorder wrote into the recording's manifest; a plain movie has none.
     nonisolated static func readMarkers(video: String) -> [(us: Int64, label: String)] {
+        let span = HubPerf.begin("recorder.manifest.markers")
+        defer { span.end() }
         let manifest = URL(fileURLWithPath: video).deletingLastPathComponent().appendingPathComponent("recording.json")
         guard let data = try? Data(contentsOf: manifest),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -135,25 +137,28 @@ extension EditorModel {
 
     /// A dragged edge at `us` (source), moved onto a target close enough on screen; the guide shows where.
     /// ⌘ held during the drag places the edge freely, as in Final Cut and Keynote.
-    func snapped(_ us: Int64, excluding id: String?) -> Int64 {
-        guard UserDefaults.standard.object(forKey: Self.snapKey) as? Bool ?? true,
+    func snapped(_ us: Int64, excluding id: String?) -> Int64 { snapTarget(us, excluding: id) ?? us }
+
+    /// What an edge at `us` holds on to, or nil: then the hand decides. The guide shows it.
+    private func snapTarget(_ us: Int64, excluding id: String?) -> Int64? {
+        guard UserDefaults.standard.flag(Self.snapKey, true),
               !NSEvent.modifierFlags.contains(.command) else {
             snapGuideUs = nil
-            return us
+            return nil
         }
         let pointsPerSecond = pointsPerSecond > 0 ? pointsPerSecond : fittedPointsPerSecond
         let tolerance = Int64(Self.snapPoints / max(1, pointsPerSecond) * 1_000_000)
         let target = TimelineMap.snap(us, to: snapTargets(excluding: id), toleranceUs: tolerance)
-        if let target, target != snapGuideUs, UserDefaults.standard.object(forKey: Self.snapHapticKey) as? Bool ?? true {
+        if let target, target != snapGuideUs, UserDefaults.standard.flag(Self.snapHapticKey, true) {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
         snapGuideUs = target
-        return target ?? us
+        return target
     }
 
     /// A dragged item from `start` to `end` (source), moved so the edge nearer a target lands on it.
     func snappedMove(start: Int64, end: Int64, excluding id: String?) -> Int64 {
-        TimelineSnap.shift(start: start, end: end) { snapped($0, excluding: id) }
+        TimelineSnap.shift(start: start, end: end) { snapTarget($0, excluding: id) }
     }
 
     func endSnap() {
@@ -188,7 +193,7 @@ extension EditorModel {
             case let .success(saved):
                 let verb = speed.map { "Sped up the still, silent parts \($0)×, saving" } ?? "Removed"
                 self.show(saved > 0 ? "\(verb) \(formatClock(saved, tenths: true)) of still, silent parts; ⌘Z brings them back."
-                                    : "No still, silent part of \(Int(minSeconds)) s or more was found.", error: false)
+                                    : "No still, silent part of \(NumberWords.plain(minSeconds, 1)) s or more was found.", error: false)
             case let .failure(failure): self.show("Nothing was cut: \(failure.reason)", error: true)
             }
         }

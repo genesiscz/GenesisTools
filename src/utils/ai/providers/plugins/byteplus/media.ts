@@ -10,6 +10,10 @@ import { dataUrl, framesOf, ownOptions, type RestVideo } from "../../rest-video-
  */
 
 export const BYTEPLUS = "byteplus";
+/** Only these end without a bill. */
+const FAILED: ReadonlySet<string> = new Set(["failed", "cancelled", "expired"]);
+/** A finished task, or a word that is not known: it may be billed. */
+const UNCLEAR = "the task ended as";
 const TASKS_URL = "https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks";
 const taskSchema = z.looseObject({
     status: z.string(),
@@ -17,7 +21,7 @@ const taskSchema = z.looseObject({
     error: z.looseObject({ code: z.string().optional(), message: z.string().optional() }).nullish(),
 });
 
-export const byteplusVideo = (apiKey: string, transport?: typeof fetch): RestVideo => ({
+export const byteplusVideo = ({ apiKey, transport }: { apiKey: string; transport?: typeof fetch }): RestVideo => ({
     provider: BYTEPLUS,
     startUrl: () => TASKS_URL,
     statusUrl: (id) => `${TASKS_URL}/${encodeURIComponent(id)}`,
@@ -54,9 +58,13 @@ export const byteplusVideo = (apiKey: string, transport?: typeof fetch): RestVid
             return { status: "completed", url: content.video_url };
         }
 
-        return status === "queued" || status === "running"
-            ? { status: "pending" }
-            : { status: "error", error: `${error?.code ?? status}: ${error?.message ?? "no reason given"}` };
+        if (status === "queued" || status === "running") {
+            return { status: "pending" };
+        }
+
+        return FAILED.has(status)
+            ? { status: "error", error: `${error?.code ?? status}: ${error?.message ?? "no reason given"}` }
+            : { status: "error", error: `${UNCLEAR} "${status}" without a video` };
     },
     ...(transport ? { fetch: transport } : {}),
 });
@@ -75,8 +83,11 @@ export const byteplusMedia: MediaFeatures = {
             return { code: "refused", text: "BytePlus refused the content.", chargedUsd: 0 };
         }
 
-        return typeof error === "string"
-            ? { code: "failed", text: `BytePlus could not make it (${error}).`, chargedUsd: 0 }
-            : null;
+        if (typeof error !== "string") {
+            return null;
+        }
+
+        const chargedUsd = error.startsWith(UNCLEAR) ? undefined : 0;
+        return { code: "failed", text: `BytePlus could not make it (${error}).`, chargedUsd };
     },
 };

@@ -112,7 +112,6 @@ export class MoodLine extends ClipEffect<typeof PARAMS> {
             scene,
             own,
             texts,
-            probe: { text: textAt(0), during },
             sizes: [0.032],
             wanted: { x: 0.5, y: 0.87 },
             wrap: 0.9,

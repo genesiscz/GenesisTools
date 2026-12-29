@@ -1,3 +1,4 @@
+import GenesisKitBase
 import SwiftUI
 
 /// The playhead over every lane: a line, a knob to drag, and what the window hangs beside it (the editor's split
@@ -9,6 +10,8 @@ public struct TimelinePlayhead<Beside: View>: View {
     /// The y of the ruler's bottom edge and of the last lane's.
     let top: CGFloat
     let bottom: CGFloat
+    /// The room that is seen after the end of the recording; the time plate stays inside it.
+    let trailing: CGFloat
     let identifier: String
     let seek: (Int64) -> Void
     let beside: (Int64, CGFloat) -> Beside
@@ -17,19 +20,29 @@ public struct TimelinePlayhead<Beside: View>: View {
     private static var plate: CGFloat { 66 }
 
     public init(clock: any TimelineClock, scale: TimelineScale, durationUs: Int64, top: CGFloat, bottom: CGFloat,
-                identifier: String, seek: @escaping (Int64) -> Void,
+                trailing: CGFloat, identifier: String, seek: @escaping (Int64) -> Void,
                 @ViewBuilder beside: @escaping (_ us: Int64, _ x: CGFloat) -> Beside = { _, _ in EmptyView() }) {
         self.clock = clock
         self.scale = scale
         self.durationUs = durationUs
         self.top = top
         self.bottom = bottom
+        self.trailing = trailing
         self.identifier = identifier
         self.seek = seek
         self.beside = beside
     }
 
+    /// The left edge of the time plate: centred on the line, and not past what is seen beside either end of the recording.
+    static func plateX(at x: CGFloat, scale: TimelineScale, durationUs: Int64, trailing: CGFloat) -> CGFloat {
+        min(max(0, x - plate / 2), max(0, scale.x(durationUs) + trailing - plate))
+    }
+
+    /// The time under the pointer, inside the recording.
+    static func pointed(at x: CGFloat, scale: TimelineScale, durationUs: Int64) -> Int64 { min(durationUs, scale.us(x)) }
+
     public var body: some View {
+        let _ = RenderProbe.hit("kit.timelinePlayhead")
         let us = clock.outUs
         let x = scale.x(us)
         ZStack(alignment: .topLeading) {
@@ -38,7 +51,7 @@ public struct TimelinePlayhead<Beside: View>: View {
                 // The time stands on the line itself, so nobody has to look for it beside the keys.
                 Text(verbatim: skin.short(TimelineTime.clock(us, tenths: true))).font(.system(size: 13, weight: .heavy, design: skin.letters).monospacedDigit()).foregroundStyle(skin.colors.window)
                     .frame(width: Self.plate, height: 21).background(skin.colors.playhead, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .offset(x: min(max(0, x - Self.plate / 2), max(0, scale.x(durationUs) + scale.inset - Self.plate)), y: top - 32)
+                    .offset(x: Self.plateX(at: x, scale: scale, durationUs: durationUs, trailing: trailing), y: top - 32)
                     .allowsHitTesting(false).accessibilityHidden(true)
             } else {
                 Rectangle()
@@ -55,8 +68,9 @@ public struct TimelinePlayhead<Beside: View>: View {
                 .contentShape(Rectangle())
                 .offset(x: x - PlayheadKnob.grip.width / 2, y: top - 10)
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("timeline")).onChanged { value in
-                    seek(scale.us(value.location.x))
-                })
+                    StepPace.step("kit.playhead.drag")
+                    seek(Self.pointed(at: value.location.x, scale: scale, durationUs: durationUs))
+                }.onEnded { _ in StepPace.end("kit.playhead.drag") })
                 // VoiceOver moves it too: a swipe up or down steps one second, as the arrow keys step the time.
                 .accessibilityElement()
                 .accessibilityLabel("Playhead")

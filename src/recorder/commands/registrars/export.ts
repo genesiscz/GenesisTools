@@ -1,5 +1,11 @@
 import { parseTime, resolveEnumFlag } from "@app/recorder/commands/registrars/parse";
-import { EXPORT_FORMATS, exportAs, exportProgressPrinter, parseExportSize } from "@app/recorder/lib/edit";
+import {
+    EXPORT_FORMATS,
+    exportAs,
+    exportProgressPrinter,
+    parseExportFps,
+    parseExportSize,
+} from "@app/recorder/lib/edit";
 import { ensureRecorderPart } from "@app/recorder/lib/library";
 import { out } from "@genesiscz/utils/logger";
 import { timeToUs } from "@genesiscz/utils/recording-editor/plan";
@@ -27,6 +33,7 @@ export function register(program: Command): void {
         // R5 3 export overwrite, size, progress
         .option("--overwrite", "replace the file at --out (or the usual name) instead of refusing it")
         .option("--size <WxH>", "the picture's exact pixels: 1920x1080, 1920x (width) or x1080 (height)")
+        .option("--fps <most>", "at most this many frames a second")
         .option("--json", "the result as JSON")
         .action(
             async (
@@ -40,6 +47,7 @@ export function register(program: Command): void {
                     json?: boolean;
                     overwrite?: boolean;
                     size?: string;
+                    fps?: string;
                 }
             ) => {
                 try {
@@ -81,6 +89,7 @@ export function register(program: Command): void {
                         subtitles,
                         overwrite: flags.overwrite,
                         size: flags.size === undefined ? undefined : parseExportSize(flags.size),
+                        fps: flags.fps === undefined ? undefined : parseExportFps(flags.fps),
                         // Progress on stderr every 10 %, so a long export shows it is alive (stdout stays the result).
                         onProgress: exportProgressPrinter((line) => out.printlnErr(line)),
                     });

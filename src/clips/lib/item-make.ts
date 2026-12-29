@@ -87,6 +87,8 @@ export function valuesOf(edit: EditProject, { id, kind }: Pick<EditItem, "id" | 
                 "animate",
                 "block",
                 "behind",
+                "opacity",
+                "turn",
             ]);
         case "zoom": {
             const zoom = byId(edit.zooms, id);
@@ -122,7 +124,11 @@ export function valuesOf(edit: EditProject, { id, kind }: Pick<EditItem, "id" | 
                 "y",
                 "width",
                 "opacity",
+                "turn",
                 "shape",
+                "corner",
+                "soft",
+                "shadow",
                 "crop",
                 "hidden",
                 "name",
@@ -141,34 +147,4 @@ export function valuesOf(edit: EditProject, { id, kind }: Pick<EditItem, "id" | 
         default:
             return {};
     }
-}
-
-/**
- * What goes along when a person copies the look of one element to others of its kind: how it is drawn and how it moves,
- * never its words, its place or its time. "none" takes a field away where the first one has none.
- */
-const LOOK_OF: Partial<Record<EditItem["kind"], (values: Values) => Values>> = {
-    text: ({ look = "none", color = "none", style, animate }) => ({
-        look,
-        color,
-        ...(look === "none" && style !== undefined ? { style } : {}),
-        ...(animate === undefined ? {} : { animate }),
-    }),
-    zoom: ({ scale, easeInMs, easeOutMs }) => ({
-        scale,
-        ...(easeInMs === undefined ? {} : { easeInMs }),
-        ...(easeOutMs === undefined ? {} : { easeOutMs }),
-    }),
-    redaction: ({ style }) => ({ style }),
-    shape: ({ color, width, appear }) => ({ color, width, ...(appear === undefined ? {} : { appear }) }),
-};
-
-export function lookValues(edit: EditProject, item: EditItem): Values {
-    const of = LOOK_OF[item.kind];
-
-    if (!of) {
-        throw new Error(`A ${item.kind} has no look that others could take`);
-    }
-
-    return of(valuesOf(edit, item));
 }

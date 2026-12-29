@@ -104,7 +104,7 @@ final class HubWorkSelectBench: XCTestCase {
         defer { rig.close() }
         rig.settle(2.0)
         if env["WORK_SELECT_AX"] == "1" {
-            print("WORKSELECT ax elements=\(HubBenchAccessibilityClient.start())")
+            print("WORKSELECT ax elements=\(BenchAccessibilityClient.start())")
             rig.settle(1.0)
         }
         let list = try XCTUnwrap(rig.list, "no list scroll view")

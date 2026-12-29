@@ -9,6 +9,7 @@ struct StudioKeys: View {
     private var model: StudioModel { shell.studio }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.studioKeys")
         GeometryReader { place in
             HStack(spacing: 10) {
                 if case .working(let words, let share) = model.next {

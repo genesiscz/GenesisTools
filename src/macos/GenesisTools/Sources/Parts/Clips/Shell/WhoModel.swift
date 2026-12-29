@@ -25,6 +25,8 @@ final class WhoModel {
     init(backend: ClipsBackend) { self.backend = backend }
 
     func read() async {
+        let span = HubPerf.begin("clips.who.read", awaits: true)
+        defer { span.end() }
         guard backend.methods.contains(ClipsAPI.WhoGet.name) else { return who = .failed(.newerService("This page")) }
         if who.value == nil { who = .loading }
         do { who = .loaded(try await backend.call(ClipsAPI.WhoGet.self, .init())) } catch {
@@ -49,9 +51,14 @@ final class WhoModel {
     }
 
     private func send(_ call: @escaping () async throws -> ClipsWho) {
+        HubMainBusy.measure("clips.who.set")
         problem = nil
         Task {
-            do { who = .loaded(try await call()) } catch { problem = ClipsService.failure(error, of: ClipsAPI.WhoSet.name) }
+            do {
+                let span = HubPerf.begin("clips.who.send", awaits: true)
+                defer { span.end() }
+                who = .loaded(try await call())
+            } catch { problem = ClipsService.failure(error, of: ClipsAPI.WhoSet.name) }
         }
     }
 

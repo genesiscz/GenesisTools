@@ -290,7 +290,7 @@ export function shownLayouts(
     const head = camera ? headIn(stage.facts, span, camera) : null;
     const { source, canvas, format = CLIP_FORMAT } = state.input.context;
     const shown = (canvas.width / canvas.height) * (source.height / source.width);
-    const isWide = isFull(camera) && camera ? isTooWide(stage.facts, span, camera, shown) : false;
+    const isWide = isFull(camera) && camera ? isTooWide({ facts: stage.facts, span, box: camera, shown }) : false;
     return {
         span: span.id,
         layouts: layoutsFor(format).map((row): ShownLayout => {

@@ -106,3 +106,23 @@ test.each([
     const [a, b] = [quantitiesIn(one, "en")[0], quantitiesIn(two, "en")[0]];
     expect(a && b && compareQuantities(a, b)).toBe(is);
 });
+
+test("a bound is a whole word", () => {
+    const boundOf = (text: string) => quantitiesIn(text, "en").map(({ bound }) => bound);
+    expect([boundOf("a cover 5 m wide"), boundOf("thunder 5 km away"), boundOf("over 5 km")]).toEqual([[0], [0], [1]]);
+});
+
+test("a currency sign at the end of a text is not one before the number at its start", () => {
+    expect(shown("500 kg for a $", "en")).toEqual(["500 mass"]);
+});
+
+test("temperatures below zero are converted with their sign", () => {
+    const of = (text: string) => quantitiesIn(text, "en")[0];
+    expect(compareQuantities(of("-40 °F"), of("-40 °C"))).toBe("same");
+    expect(compareQuantities(of("14 °F"), of("-10 °C"))).toBe("same");
+    expect(compareQuantities(of("-14 °F"), of("10 °C"))).toBe("other");
+});
+
+test("a sign right after a hyphen ends a number and not the reading of the text", () => {
+    expect(valuesIn("5 - (about 6)", "en")).toEqual([5, 6]);
+});

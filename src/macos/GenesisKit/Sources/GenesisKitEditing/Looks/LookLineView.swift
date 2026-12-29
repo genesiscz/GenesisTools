@@ -8,6 +8,7 @@ struct LookGroupView: View {
     let opened: LookOpened
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookGroupView")
         let rows = group.own.map(hand.shelf.rows) ?? [], why = whyAll
         if let why {
             ToolSection(group.title) { InspectorNote(why).padding(.bottom, 2) }
@@ -60,6 +61,7 @@ struct LookLineView: View, @preconcurrency Equatable {
     static func == (a: LookLineView, b: LookLineView) -> Bool { a.line == b.line && a.seen == b.seen && a.own.isEmpty && b.own.isEmpty }
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookLineView")
         let isOpen = !line.more.isEmpty && opened.lines.contains(line.id)
         VStack(alignment: .leading, spacing: LookMeasure.gap) {
             switch line.form {
@@ -138,6 +140,7 @@ private struct LookName: View {
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookName")
         let changed = hand.changed(line)
         HStack(spacing: 5) {
             if line.more.isEmpty { words } else {
@@ -148,7 +151,7 @@ private struct LookName: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.genHoverPlain())
                 .instantTooltip(isOpen ? "Fewer values" : "Every value of it")
                 .accessibilityLabel("\(line.title), every value")
                 .accessibilityAddTraits(isOpen ? .isSelected : [])
@@ -172,6 +175,7 @@ struct LookOff<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookOff")
         if let why {
             // lint-rules-ignore: a page has about twenty lines, and it is no list of rows
             content.disabled(true).allowsHitTesting(false).overlay { Color.clear.contentShape(Rectangle()) }.instantTooltip(why).accessibilityHint(why)
@@ -186,6 +190,7 @@ struct LookNumberField: View {
     var isTitled = false
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookNumberField")
         if let field = hand.number(path) {
             let says = LookField[path]?.says ?? path, why = hand.why(path)
             LookOff(why: why) { LookNumber(title: isTitled ? LookField[path]?.title ?? "" : "", says: says, number: field.number, sign: isTitled ? field.unit.sign : LookField.arrows[path] ?? field.unit.sign, step: field.step, id: "look.\(path)") }
@@ -198,15 +203,21 @@ extension LookHand {
     /// A second colour that is seen beside the first one.
     func second(of path: String) -> String { value("\(path).color")?.text?.uppercased() == "#FF4A36" ? "#FFE81A" : "#FF4A36" }
 
-    /// The values of a line that differ from the style that the look came from.
+    /// The values and the parts of a line that differ from the style that the look came from, as far as they can be changed.
     func changed(_ line: LookLine) -> [String] {
         guard let style = style?.look else { return [] }
-        return line.fields(look).filter { look[$0] != style[$0] }
+        let paths = line.fields(look).filter { look[$0] != style[$0] } + line.parts(of: look, unlike: style)
+        return paths.filter { refusal($0) == nil }
     }
 
     func putBack(_ paths: [String], name: String) {
         guard let style = style?.look else { return }
         let next = paths.reduce(shelf.look ?? look) { look, path in
+            // A list that got longer or shorter goes back to the number of the style; what stays in it keeps its values.
+            if look[path]?.list != nil || style[path]?.list != nil {
+                let mine = look[path]?.list ?? [], theirs = style[path]?.list ?? []
+                return look.setting(path, to: style[path] == nil ? nil : .list(Array(mine.prefix(theirs.count)) + theirs.dropFirst(mine.count)))
+            }
             // A part that only one of the two has comes or goes as a whole.
             let part = path.split(separator: ".").dropLast().joined(separator: ".")
             return !part.isEmpty && (style[part] == nil) != (look[part] == nil) ? look.setting(part, to: style[part]) : look.setting(path, to: style[path])
@@ -221,6 +232,7 @@ struct LookOwnRows: View {
     let rows: [InspectorRow]
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookOwnRows")
         ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
             if Self.isBox(piece[0]) {
                 HStack(spacing: 6) { ForEach(piece) { LookOwnBox(row: $0) } }
@@ -279,6 +291,7 @@ private struct LookWords: View {
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookWords")
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             if !row.title.isEmpty { LookWord(row.title).frame(minWidth: 74, alignment: .leading) }
             TextField(row.title, text: Binding(get: { words.text }, set: { words.typed($0) }), prompt: Text("Write here"), axis: .vertical)
@@ -313,6 +326,7 @@ struct LookOwnBox: View {
     let row: InspectorRow
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookOwnBox")
         if case .number(let number) = row.control {
             LookNumber(title: row.title, says: row.spoken ?? row.title, number: number, sign: LookOwnRows.sign(number), step: number.step, id: row.id).frame(maxWidth: .infinity).disabled(row.isOff).lookTip(row.help)
         }

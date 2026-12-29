@@ -89,7 +89,7 @@ export function readClip(id: string): Clip {
     return {
         ...clip,
         streamer: personOf(clip.streamer),
-        movie: movieOf(clip),
+        movie: movieOf(clip.movie, dirname(path)),
         why: clip.candidateId === null ? clip.why : clip.why.map(trueWhy),
     };
 }
@@ -102,8 +102,8 @@ export const movieGone = ({ movie }: Pick<Clip, "movie">): string | null =>
     existsSync(movie) ? null : "The movie of this clip was moved or deleted.";
 
 /** A clip whose folder was renamed or copied by hand still has its movie beside it. */
-function movieOf({ id, movie }: Clip): string {
-    const beside = join(clipDir(id), basename(movie));
+function movieOf(movie: string, folder: string): string {
+    const beside = join(folder, basename(movie));
     return !existsSync(movie) && existsSync(beside) ? beside : movie;
 }
 

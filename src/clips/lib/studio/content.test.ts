@@ -191,6 +191,10 @@ describe.skipIf(!here)("what a movie is", () => {
         expect((await look()).why).toEqual([expect.stringContaining("still needs your yes")]);
     }, 90_000);
 
+    test("a folder is no file to take in", async () => {
+        await expect(music(home)).rejects.toThrow("is no file that can be taken in");
+    });
+
     test("a changed copy of a movie is known by its voice, and it waits for the eyes of a person", async () => {
         await set({ voice: bought, scenes: [one()] });
         await yesTo(id, "s1");

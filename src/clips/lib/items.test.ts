@@ -12,7 +12,7 @@ import { switchEffect } from "./effect-settings";
 import { type Fact, saveFacts } from "./facts";
 import { hookIn } from "./hook";
 import { addOps } from "./item-make";
-import { itemsOf, setOps } from "./items";
+import { itemsOf, removeItemOps, setOps } from "./items";
 import { looseWords } from "./loose-words";
 import type { Proposal } from "./proposals";
 import { factsWith, HEAD, heads, of, SOURCE, speech, WEBCAM } from "./test-facts";
@@ -210,6 +210,43 @@ describe("the elements of a clip", () => {
             loop: false,
         };
         expect(zoomIn({ ...plain, layers: { media: [layer], order: ["l1"] } })).toMatchObject({ target: "canvas" });
+    });
+
+    test("a voice is as long as it plays, over a cut too, and music lies under the whole clip", () => {
+        const base = wholeProject({ video: movie, durationUs: 30_000_000, ...SOURCE });
+        const [clip] = base.clips;
+        const part = (id: string, fromSec: number, toSec: number, speed = 1) => ({
+            ...{ ...clip, id, fromUs: fromSec * 1_000_000, toUs: toSec * 1_000_000, speed },
+        });
+        const audio = {
+            ...base.audio,
+            voiceovers: [{ id: "v1", file: "/said.mp3", atUs: 8_000_000, durationUs: 5_000_000, volume: 1 }],
+            music: { file: "/night chase.mp3", volume: 0.25, duck: 0.6, fadeMs: 1500 },
+        };
+        const spans = (edit: typeof base) =>
+            itemsOf(edit)
+                .filter(({ kind }) => kind === "voiceover" || kind === "music")
+                .map(({ title, fromSec, toSec }) => [title, fromSec, toSec]);
+        const whole = { ...base, audio };
+        expect(spans(whole)).toEqual([
+            ["night chase", 0, 30],
+            ["said.mp3", 8, 13],
+        ]);
+        // Music that plays once ends with its file. The list gets that length, because the edit does not have it.
+        const once = { ...whole, audio: { ...audio, music: { ...audio.music, loop: false } } };
+        const [bar] = itemsOf(once, { musicUs: 2_000_000 }).filter(({ kind }) => kind === "music");
+        expect([bar.fromSec, bar.toSec]).toEqual([0, 2]);
+        const [long] = itemsOf(once, { musicUs: 90_000_000 }).filter(({ kind }) => kind === "music");
+        expect([long.fromSec, long.toSec]).toEqual([0, 30]);
+
+        // Two seconds play before the cut, one second of it at double speed after it, and the rest until the end.
+        const cut = { ...whole, clips: [part("a", 2, 10), part("b", 20, 22, 2), part("c", 25, 26)] };
+        expect(spans(cut)).toEqual([
+            ["night chase", 2, 26],
+            ["said.mp3", 8, 26],
+        ]);
+        const [music] = itemsOf(whole).filter(({ kind }) => kind === "music");
+        expect(removeItemOps(music)).toEqual([{ op: "music", enabled: false }]);
     });
 
     test("a text takes a whole look for itself, and the style that it came from makes it a note", async () => {

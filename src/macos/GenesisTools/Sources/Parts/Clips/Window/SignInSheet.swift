@@ -5,6 +5,7 @@ struct SignInSheet: View {
     let publish: PublishModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.signInSheet")
         VStack(alignment: .leading, spacing: 18) {
             SignInForm(publish: publish)
             HStack {
@@ -23,6 +24,7 @@ private struct SignInForm: View {
     @State private var showsSetup = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.signInForm")
         if let form = publish.signIn {
             VStack(alignment: .leading, spacing: 14) {
                 Text(verbatim: "Connect \(form.publisher.title)").font(.title3.weight(.semibold))

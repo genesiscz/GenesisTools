@@ -270,17 +270,19 @@ export async function hostExport({
     path,
     out,
     size,
+    fps,
     onProgress,
 }: {
     path: string;
     out?: string;
     size?: { width?: number; height?: number };
+    fps?: number;
     onProgress?: (fraction: number) => void;
 }): Promise<ExportAnswer> {
     try {
         return await recorderHost().call(
             "render.export",
-            { path, ...(out ? { out } : {}), ...(size ? { size } : {}) },
+            { path, ...(out ? { out } : {}), ...(size ? { size } : {}), ...(fps ? { fps } : {}) },
             onProgress ? { onProgress: (update) => onProgress(update.fraction ?? 0) } : {}
         );
     } catch (error) {

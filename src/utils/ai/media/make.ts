@@ -12,7 +12,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { withVaultPurpose } from "@genesiscz/utils/security/vault-purpose";
 import { type DriveDeps, driveOrder, type Made, type Maker } from "./drive";
 import { imageMaker, speechMaker, videoMaker } from "./makers";
-import { type CostClass, costClassOf, type MediaOrder, type Wish } from "./order";
+import { type CostClass, costClassOf, type MediaOrder, usdText, type Wish } from "./order";
 import { keepFile, placeOrder, readOrder, readRef } from "./store";
 import { rememberVoice } from "./voice-prints";
 
@@ -151,7 +151,7 @@ export function vaultReason({ ask, costs, quote, provider, model, state }: Media
     }
 
     const credits = quote.credits === null ? "the subscription" : `${quote.credits} credits`;
-    return `order ${what} for ${costs === "money" ? `at most $${(quote.maxUsd ?? 0).toFixed(2)}` : credits}: ${words}`;
+    return `order ${what} for ${costs === "money" ? `at most ${usdText(quote.maxUsd ?? 0)}` : credits}: ${words}`;
 }
 
 /** What drives an order for real. A test gives its own `fetch`. */

@@ -1,0 +1,111 @@
+import AppKit
+import GenesisKitBase
+import GenesisKitEditing
+import SwiftUI
+import XCTest
+@testable import GenesisToolsClips
+
+/// What a choice and an answer of the service draw again: only what differs. Each test counts bodies (`RenderProbe`).
+extension ClipsShellTests {
+    /// A window that is never seen, as in `LiveTimeTests`, with the counts of its first draw taken away.
+    private func hosted(_ view: some View, width: CGFloat = 900, height: CGFloat = 700) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view.environment(\.clipsSkin, .cutouts))
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.orderFrontRegardless()
+        draw()
+        _ = RenderProbe.take()
+        return window
+    }
+
+    private func draw() { RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
+
+    private func counting(_ body: () async throws -> Void) async rethrows {
+        let was = RenderProbe.enabled
+        RenderProbe.enabled = true
+        defer { RenderProbe.enabled = was }
+        try await body()
+    }
+
+    func testAChoiceDrawsTheTwoCardsItConcernsAndNotTheWall() async throws {
+        try await counting {
+            let (shell, _) = try await openShell()
+            let cards = try Self.clips.map { try XCTUnwrap(shell.card($0)) }
+            let window = hosted(HStack { ForEach(cards, id: \.id) { ClipCell(shell: shell, card: $0) } })
+            defer { window.close() }
+            XCTAssertEqual(shell.chosen, "laugh")
+            shell.choose("shout", plays: false)
+            draw()
+            XCTAssertEqual(RenderProbe.take()["clips.clipCell"], 2, "the card that is left and the card that is taken")
+            XCTAssertTrue(shell.mark("shout").isChosen)
+            XCTAssertFalse(shell.mark("laugh").isChosen)
+            XCTAssertTrue(shell.mark("shout") === shell.mark("shout"))
+        }
+    }
+
+    func testAnAnswerThatSaysTheSameIsNotToldToTheViews() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        try await until("the elements") { !model.items.isEmpty }
+        try await Task.sleep(for: .milliseconds(300))
+        await model.changing?.value
+        final class Told: @unchecked Sendable { var names: [String] = [] }
+        let told = Told()
+        withObservationTracking { _ = model.overview } onChange: { told.names.append("overview") }
+        await model.loadOverview()
+        await model.loadOverview()
+        withObservationTracking { _ = model.clip } onChange: { told.names.append("clip") }
+        await model.refreshClip("the-bridge")
+        XCTAssertEqual(told.names, [], "nothing differs, so nothing is drawn again")
+    }
+
+    func testTheRailDoesNotDrawSignsThatSayTheSame() async throws {
+        try await counting {
+            let model = try await openWindow(try fixture(), clip: "the-bridge")
+            try await until("the elements") { !model.items.isEmpty }
+            let again = Again()
+            let window = hosted(RailHolder(model: model, again: again), width: 120)
+            defer { window.close() }
+            again.count += 1
+            draw()
+            let ran = RenderProbe.take()
+            XCTAssertNotNil(ran["kit.toolRail"], "the rail itself is drawn again")
+            XCTAssertNil(ran["kit.toolSign"], "its signs say what they said")
+        }
+    }
+
+    func testAChosenLineDrawsItsRowAndNotEveryLine() async throws {
+        try await counting {
+            let model = try await openWindow(try fixture(), clip: "the-bridge")
+            try await until("the elements") { !model.items.isEmpty }
+            model.turnCaptions(on: true)
+            await model.changing?.value
+            try await until("the lines") { model.captionItems.count > 2 }
+            let lines = model.captionItems
+            model.element = lines[0].ref
+            try await Task.sleep(for: .milliseconds(300))
+            let window = hosted(ScrollView { CaptionLines(model: model) }, width: 420, height: 2000)
+            defer { window.close() }
+            model.element = lines[1].ref
+            draw()
+            XCTAssertLessThanOrEqual(RenderProbe.take()["clips.captionRow"] ?? 0, 2, "of \(lines.count) lines")
+        }
+    }
+
+    @Observable @MainActor final class Again { var count = 0 }
+
+    private struct RailHolder: View {
+        let model: ClipsWindowModel
+        let again: Again
+
+        var body: some View {
+            let count = again.count, context = model.context
+            // A context of its own each time: with the same one the rail is not drawn at all, and nothing is proven of its signs.
+            ToolRail(model.toolTable, open: model.tool, context: ToolContext(editPath: context.editPath, chosen: context.chosen, clock: context.clock,
+                                                                             choose: context.choose, open: { [count] in if count >= 0 { context.open($0) } }))
+                .frame(height: 700)
+        }
+    }
+}

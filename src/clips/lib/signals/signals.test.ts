@@ -1,13 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import { isWritten } from "../screen-words";
-import { BigWinSignal, GamblingSignal } from "./gambling";
+import { AlertSignal } from "./alert";
+import { ChatSpikeSignal } from "./chat-spike";
+import { clipAsks } from "./clip-words";
+import { CutsceneSignal } from "./cutscene";
+import { faceEvidence } from "./face-evidence";
+import { faceSpans } from "./face-spans";
+import { amountOf, BigWinSignal, GamblingSignal } from "./gambling";
 import { GameWordSignal } from "./game-word";
+import { HandFaceSignal } from "./hand-face";
 import { SIGNALS } from "./index";
-import { type FrameNumbers, PictureTrack } from "./picture-track";
+import { MeetingSignal } from "./meeting";
+import { MouthShockSignal } from "./mouth-shock";
+import { PictureChangeSignal } from "./picture-change";
+import { type FrameNumbers, findHomes, PictureTrack } from "./picture-track";
 import { measureSignals } from "./registry";
+import { ShoulderShakeSignal } from "./shoulder-shake";
 import { StillPictureSignal } from "./still-picture";
+import { SubGiftSignal } from "./sub-gift";
 import { Tracks } from "./tracks";
-import type { ClipSignal, SignalInput } from "./types";
+import type { ClipSignal, SignalInput, SignalSpan } from "./types";
+import { whoseVoice } from "./whose-voice";
 
 const LENGTH_SEC = 1200;
 
@@ -111,6 +124,9 @@ describe("a laugh after a silence", () => {
         expect(quiet).toHaveLength(1);
         expect(quiet[0].say).toBe("nobody says a word for 12 s, and then he laughs");
         expect(measure(talk(laughs))["laugh-after-silence"]).toEqual([]);
+        // The last silent sample counts: exactly the least length of a silence is one.
+        const short = measure(talk({ ...laughs, speech: [[596, 600, 0]] }))["laugh-after-silence"];
+        expect(short.map((row) => row.say)).toEqual(["nobody says a word for 4 s, and then he laughs"]);
     });
 });
 
@@ -137,10 +153,7 @@ describe("the signals of his face and his body", () => {
             ({ atSec }) => atSec !== 305
         );
         const close = Array.from({ length: 50 }, (_, i) => frame(300 + i * 0.2, i * 0.2));
-        return new PictureTrack(
-            [...sparse, ...close].sort((a, b) => a.atSec - b.atSec),
-            sparse
-        );
+        return new PictureTrack({ frames: [...sparse, ...close].sort((a, b) => a.atSec - b.atSec), sparse });
     }
 
     const look = (picture: PictureTrack, tracks: Tracks | null = null) =>
@@ -161,7 +174,7 @@ describe("the signals of his face and his body", () => {
         // Every key frame shows the tabs of a browser, as a contest of clips does.
         const tab = (i: number) => ({ text: `tab ${i}`, box: { x: i * 0.1, y: 0.01, width: 0.08, height: 0.02 } });
         const inBrowser = (picture: PictureTrack) =>
-            new PictureTrack(picture.frames.map((frame) => ({ ...frame, words: [1, 2, 3, 4].map(tab) })));
+            new PictureTrack({ frames: picture.frames.map((frame) => ({ ...frame, words: [1, 2, 3, 4].map(tab) })) });
         const calm = look(inBrowser(seen(() => ({}))), screams);
         const his = look(inBrowser(seen((sec) => (sec > 2 && sec < 6 ? { smile: 0.4 } : {}))), screams);
 
@@ -191,10 +204,12 @@ describe("the signals of his face and his body", () => {
                 const sec = i / 15;
                 return { atSec: 300.01 + sec, faces: [], movesOnly: true, stir: 0.5, ...shakes(sec) };
             });
-            return new PictureTrack(
-                [...picture.frames.map(({ stir, bob, ...rest }) => rest), ...moves].sort((a, b) => a.atSec - b.atSec),
-                picture.frames.filter(({ atSec }) => atSec % 10 === 5)
-            );
+            return new PictureTrack({
+                frames: [...picture.frames.map(({ stir, bob, ...rest }) => rest), ...moves].sort(
+                    (a, b) => a.atSec - b.atSec
+                ),
+                sparse: picture.frames.filter(({ atSec }) => atSec % 10 === 5),
+            });
         };
         expect(look(at15(() => ({ smile: 0.3 })))["shoulder-shake"].length).toBeGreaterThan(0);
         expect(look(at15(() => ({})))["shoulder-shake"]).toEqual([]);
@@ -214,10 +229,11 @@ const usualFrames: FrameNumbers[] = Array.from({ length: LENGTH_SEC / 10 }, (_, 
 function closeLook(where: (atSec: number) => typeof FACE | null): PictureTrack {
     const close = Array.from({ length: 100 }, (_, i): FrameNumbers => {
         const box = where(592 + i / 5);
-        return { atSec: 592.1 + i / 5, window: WINDOW, faces: box ? [faceAt(box)] : [] };
+        // Without a face the reader still looks for hands where it was, and writes that it found none.
+        return { atSec: 592.1 + i / 5, window: WINDOW, ...(box ? { faces: [faceAt(box)] } : { faces: [], hands: 0 }) };
     });
     const frames = [...usualFrames, ...close].sort((a, b) => a.atSec - b.atSec);
-    return new PictureTrack(frames, usualFrames);
+    return new PictureTrack({ frames, sparse: usualFrames });
 }
 
 describe("a fall out of the picture", () => {
@@ -274,7 +290,7 @@ describe("the words of a game", () => {
             ...frame,
             words: frame.atSec >= from && frame.atSec < to ? words : [],
         }));
-        return { ...input(talk({})), picture: new PictureTrack(frames, frames) };
+        return { ...input(talk({})), picture: new PictureTrack({ frames, sparse: frames }) };
     };
     const spansOf = (signal: ClipSignal, own: Omit<SignalInput, "of">, states: readonly ClipSignal[] = SIGNALS) =>
         measureSignals([...states.filter(({ id }) => id !== signal.id), signal], own).find(
@@ -320,4 +336,306 @@ describe("the words of a game", () => {
         // What the machine writes is no word of a game of his.
         expect(found("1 250.00", new GameWordSignal())).toEqual([]);
     });
+});
+
+describe("what was not read is not what was not there", () => {
+    const FACE = { x: 0.8, y: 0.2, width: 0.06, height: 0.1 };
+    const none: SignalInput = {
+        durationSec: 600,
+        tracks: null,
+        picture: null,
+        words: null,
+        chat: null,
+        viewers: null,
+        of: () => [],
+    };
+    /** A face in its place in every frame; `own` changes one frame. */
+    const faces = (count: number, stepSec: number, own: (i: number) => Partial<FrameNumbers> = () => ({})) =>
+        Array.from({ length: count }, (_, i): FrameNumbers => {
+            const face = { box: FACE, sure: 0.9, mouthGap: 0.05 + 0.01 * Math.sin(i * 1.3) };
+            return { atSec: i * stepSec, faces: [face], ...own(i) };
+        });
+
+    test("an empty chat has no moment", () => {
+        expect(new ChatSpikeSignal().measure({ ...none, chat: [] })).toEqual([]);
+    });
+
+    test("a face with too little to compare it with is no calm face", () => {
+        // Ten frames are too few for a usual, so nothing of the face can be compared.
+        const picture = new PictureTrack({ frames: faces(10, 0.2, () => ({})), sparse: faces(10, 0.2) });
+        const read = faceEvidence({ picture, fromSec: 0, toSec: 2 });
+        expect([read.count, read.mouth, read.smile]).toEqual([10, null, null]);
+        expect(whoseVoice({ picture, of: () => [] }, 0.5, 1.5)).toBe("unseen");
+    });
+
+    test("a hand is free only where somebody looked for one", () => {
+        const span = (own: (i: number) => Partial<FrameNumbers>) => {
+            const frames = faces(60, 0.2, (i) => (i >= 30 && i < 40 ? { hands: 1, handOnFace: 0.9 } : own(i)));
+            return new HandFaceSignal().measure({ ...none, picture: new PictureTrack({ frames }) })[0];
+        };
+        expect(span(() => ({ hands: 0 })).score).toBeGreaterThan(2 * span(() => ({})).score);
+    });
+
+    test("a mouth that closes in between does not stay open, and a lost reading changes nothing", () => {
+        const open = (second: (i: number) => number | undefined) => {
+            // Ten frames a second, so that one lost reading leaves less than a quarter of a second.
+            const sparse = faces(60, 10);
+            const close = faces(20, 0.1).map((frame, i) => ({
+                ...frame,
+                atSec: 300 + i * 0.1,
+                faces: [{ box: FACE, sure: 0.9, mouthGap: i % 2 === 0 ? 0.5 : second(i) }],
+            }));
+            const picture = new PictureTrack({
+                frames: [...sparse, ...close].sort((a, b) => a.atSec - b.atSec),
+                sparse,
+            });
+            return new MouthShockSignal().measure({ ...none, picture });
+        };
+        expect(open(() => 0.05)).toEqual([]);
+        expect(open(() => undefined)).toHaveLength(1);
+    });
+
+    test("the face that comes back is found beside one that was seen more often for a while", () => {
+        const there = (x: number, atSec: number): FrameNumbers => ({
+            atSec,
+            faces: [{ box: { ...FACE, x }, sure: 0.9 }],
+        });
+        const video = Array.from({ length: 30 }, (_, i) => there(0.1, i * 5));
+        const own = Array.from({ length: 24 }, (_, i) => there(0.8, 200 + i * 140));
+        expect(findHomes({ frames: [...video, ...own], seenSec: 3600 }).map((home) => home.face.x)).toEqual([0.8]);
+    });
+
+    test("a short recording with many cuts is a film to its end", () => {
+        const track = (name: string, value: (i: number) => number) => ({
+            name,
+            fromSec: 0,
+            stepSec: 0.5,
+            values: Array.from({ length: 60 }, (_, i) => value(i)),
+        });
+        const tracks = new Tracks(30, [
+            { fromSec: 0, toSec: 30, tracks: [track("cuts", (i) => (i % 6 === 0 ? 1 : 0)), track("light", () => 0.5)] },
+        ]);
+        expect(new CutsceneSignal().measure({ ...none, tracks })).toHaveLength(1);
+    });
+
+    test("the dark reading just before a flash is its usual", () => {
+        const track = (name: string, values: number[]) => ({ name, fromSec: 0, stepSec: 0.5, values });
+        const tracks = new Tracks(1.5, [
+            {
+                fromSec: 0,
+                toSec: 1.5,
+                tracks: [track("white", [0.05, 0.8, 0.05]), track("dark", [0, 0, 0]), track("light", [0.2, 0.9, 0.2])],
+            },
+        ]);
+        expect(new PictureChangeSignal().measure({ ...none, tracks })).toHaveLength(1);
+    });
+
+    test("a moment that is one frame long has one length in its score and in its words", () => {
+        const [span] = faceSpans([{ fromSec: 1, toSec: 1, peakSec: 1, top: 4, frames: 2, isClose: true }], {
+            fullZ: 4,
+            fullSec: 1,
+            say: (seconds) => seconds,
+        });
+        expect([span.toSec, span.say, span.score]).toEqual([1.5, " for 0.5 s", 0.83]);
+    });
+
+    const written = (atSec: number, ...texts: string[]): FrameNumbers => ({
+        atSec,
+        faces: [],
+        words: texts.map((text, i) => ({ text, box: { x: 0.3, y: 0.3 + 0.1 * i, width: 0.3, height: 0.08 } })),
+    });
+    const onScreen = (signal: ClipSignal, frames: FrameNumbers[]) =>
+        signal.measure({ ...none, picture: new PictureTrack({ frames }) });
+
+    test("a game word that was misread the first time counts when a later reading has it", () => {
+        const found = onScreen(new GameWordSignal(), [written(0, "WAXTED"), written(10, "WASTED")]);
+        expect(found).toMatchObject([{ fromSec: 0, say: 'the game writes "WASTED": he died' }]);
+    });
+
+    test("a name of a viewer is no goal, and a goal is one", () => {
+        const alerts = (line: string) => onScreen(new AlertSignal(), [written(0, line)]);
+        expect(alerts("Cecil gifted 5 subs")).toHaveLength(1);
+        expect(alerts("Goalie gifted 5 subs")).toHaveLength(1);
+        expect(alerts("SUBGOAL: 5 gifted")).toEqual([]);
+        expect(alerts("CÍL: gifted")).toEqual([]);
+    });
+
+    test("a new goal counts from its own numbers, and one misread goal does not", () => {
+        const gifts = (...lines: string[]) =>
+            onScreen(
+                new SubGiftSignal(),
+                lines.map((line, i) => written(i * 10, `Sub goal ${line}`))
+            ).map((span) => span.say);
+        expect(gifts("95/100", "95/100", "5/200", "5/200", "15/200", "15/200")).toEqual([
+            "the sub goal jumps by 10, from 5 to 15",
+        ]);
+        expect(gifts("95/100", "95/100", "9/10", "9/10", "96/100", "96/100")).toEqual([]);
+    });
+
+    test("the same payout after a cleared machine is another win", () => {
+        const slot = (atSec: number, win: number) => written(atSec, `SÁZKA 50`, `VÝHRA ${win}`, "ZŮSTATEK 900");
+        const row = (frame: FrameNumbers): FrameNumbers => ({
+            ...frame,
+            words: frame.words?.map((word, i) => ({ ...word, box: { ...word.box, x: 0.1 + 0.3 * i, y: 0.8 } })),
+        });
+        const wins = (...amounts: number[]) =>
+            onScreen(
+                new BigWinSignal(),
+                amounts.map((win, i) => row(slot(i * 10, win)))
+            ).length;
+        expect(wins(6000, 6000)).toBe(1);
+        expect(wins(6000, 600, 6000)).toBe(1);
+        expect(wins(6000, 0, 6000)).toBe(2);
+        expect(amountOf("CZK 4280.5")).toBe(4280.5);
+    });
+
+    test("a dropped wish for a clip does not take the next one with it", () => {
+        const asks = clipAsks("please clip this moment clip it".split(" "), [
+            "please clip this moment",
+            "this moment clip",
+        ]);
+        expect(asks.map((ask) => ask.text)).toEqual(["please clip this moment", "clip it"]);
+    });
+
+    test("the peak of a meeting lies inside it", () => {
+        const at = (fromSec: number, score: number, sure: number): SignalSpan => ({
+            fromSec,
+            toSec: fromSec + 1,
+            peakSec: fromSec,
+            score,
+            sure,
+            say: "x",
+        });
+        const found: Record<string, SignalSpan[]> = {
+            laugh: [at(100, 0.6, 0.9)],
+            shout: [at(102, 0.8, 0.6)],
+            smile: [at(104, 0.5, 0.5)],
+            "arms-up": [at(104, 0.5, 0.5)],
+        };
+        const [meeting] = new MeetingSignal().measure({ ...none, of: (id) => found[id] ?? [] });
+        expect(meeting).toMatchObject({ fromSec: 100, peakSec: 100 });
+    });
+});
+
+describe("readings that must not stand for more than they show", () => {
+    const FACE = { x: 0.8, y: 0.8, width: 0.08, height: 0.14 };
+    const written = (atSec: number, text: string): FrameNumbers => ({
+        atSec,
+        faces: [],
+        words: [{ text, box: { x: 0.3, y: 0.3, width: 0.3, height: 0.08 } }],
+    });
+    const onScreen = (signal: ClipSignal, frames: FrameNumbers[]) =>
+        signal.measure({ ...input(talk({})), picture: new PictureTrack({ frames }), chat: null, of: () => [] });
+
+    test("an alert that was misread the first time counts when a later reading has it", () => {
+        const found = onScreen(new AlertSignal(), [
+            written(0, "alice gift ed 5 subs"),
+            written(10, "alice gifted 5 subs"),
+        ]);
+        expect(found).toMatchObject([{ fromSec: 0, say: "an alert of a donation or a sub shows" }]);
+    });
+
+    test("a viewer whose name begins with goal is no sub goal, and every form of the goal is one", () => {
+        const gifts = (label: string) =>
+            onScreen(
+                new SubGiftSignal(),
+                ["10/100", "10/100", "20/100", "20/100"].map((value, i) => written(i * 10, `${label} ${value}`))
+            ).length;
+        expect(gifts("Goalie")).toBe(0);
+        expect(["SUBGOAL:", "Sub goal", "goals", "SUB GO"].map(gifts)).toEqual([1, 1, 1, 1]);
+    });
+
+    test("the words of a game count in a category whose name holds irl, and not in IRL", () => {
+        const over = (category: string) =>
+            onScreen(new GameWordSignal([{ category, fromSec: 0, toSec: 100 }]), [written(0, "GAME OVER")]).length;
+        expect([over("Skullgirls"), over("IRL")]).toEqual([1, 0]);
+    });
+
+    test("a mix of reactions is not told as one of them", () => {
+        const chat = Array.from({ length: 1200 }, (_, i) => ({
+            atSec: i,
+            who: `viewer${i % 7}`,
+            text: "",
+            kinds: [] as Array<"laugh" | "shock">,
+        }));
+        const burst = Array.from({ length: 5 }, (_, i) => ({
+            atSec: 600 + i,
+            who: `fan${i}`,
+            text: "",
+            kinds: [i < 3 ? ("laugh" as const) : ("shock" as const)],
+        }));
+        const [span] = new ChatSpikeSignal().measure({
+            ...input(talk({})),
+            chat: [...chat, ...burst].sort((a, b) => a.atSec - b.atSec),
+            of: () => [],
+        });
+        expect(span).toMatchObject({ count: 5, say: "5 people in chat reacted, 3 of them laughed" });
+    });
+
+    test("a phrase with an accent and a star takes every ending, and still wants the accent", () => {
+        const asked = (said: string) => clipAsks([said], ["vystřih*"]).map((ask) => ask.text);
+        expect(asked("vystřihněte")).toEqual(["vystřihněte"]);
+        expect(asked("vystrihnete")).toEqual([]);
+    });
+
+    test("one wide open mouth in a picture that stands alone is no mouth that stays open", () => {
+        const sparse = Array.from({ length: 60 }, (_, i): FrameNumbers => {
+            const mouthGap = i === 30 ? 0.5 : 0.05 + 0.01 * Math.sin(i);
+            return { atSec: i * 10, faces: [{ box: FACE, sure: 0.9, mouthGap }] };
+        });
+        expect(onScreen(new MouthShockSignal(), sparse)).toEqual([]);
+    });
+
+    test("a face that is gone while nobody looked for a hand is no fall, and it does not end one", () => {
+        const laughing = talk({ laughter: [[598, 603, 0.9]] });
+        const usual = Array.from(
+            { length: 120 },
+            (_, i): FrameNumbers => ({ atSec: i * 10, faces: [{ box: FACE, sure: 0.9 }] })
+        );
+        const falls = (gone: (i: number) => Partial<FrameNumbers>) => {
+            const close = Array.from({ length: 100 }, (_, i): FrameNumbers => {
+                const atSec = 592.1 + i / 5;
+                const isGone = atSec >= 600 && atSec < 603;
+                return { atSec, faces: isGone ? [] : [{ box: FACE, sure: 0.9 }], ...(isGone ? gone(i) : {}) };
+            });
+            const picture = new PictureTrack({
+                frames: [...usual, ...close].sort((a, b) => a.atSec - b.atSec),
+                sparse: usual,
+            });
+            return measureSignals(SIGNALS, { ...input(laughing), picture }).find(
+                ({ signal }) => signal.id === "fall-back"
+            )?.spans;
+        };
+        expect(falls(() => ({}))).toEqual([]);
+        // Two seconds of looking for hands, and then the reader gives up.
+        expect(falls((i) => (i < 50 ? { hands: 0 } : {}))).toMatchObject([
+            { say: "he falls out of the picture for 2.8 s" },
+        ]);
+    });
+
+    test("a slow sway that a slow look cannot tell from a shake is no shake", () => {
+        const picture = (perSec: number) => {
+            const moves = Array.from(
+                { length: 10 * perSec },
+                (_, i): FrameNumbers => ({
+                    atSec: 300 + i / perSec,
+                    faces: [],
+                    movesOnly: true,
+                    stir: 0.5,
+                    bob: 6 * Math.sin((2 * Math.PI * 1.2 * i) / perSec),
+                })
+            );
+            return new PictureTrack({ frames: moves, sparse: [] });
+        };
+        const laughing = talk({ laughter: [[300, 310, 0.9]] });
+        const shakes = (perSec: number) =>
+            new ShoulderShakeSignal().measure({ ...input(laughing), picture: picture(perSec), of: () => [] });
+        expect(shakes(5)).toEqual([]);
+    });
+});
+
+test("two faces at one place in one picture are one visit of it", () => {
+    const face = { box: { x: 0.4, y: 0.4, width: 0.1, height: 0.1 }, sure: 0.9 };
+    const frames = [0, 1].map((atSec) => ({ atSec, faces: [face, face] }));
+    expect(findHomes({ frames, seenSec: 0 })).toEqual([]);
 });

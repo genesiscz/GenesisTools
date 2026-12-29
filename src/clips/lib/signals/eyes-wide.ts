@@ -23,15 +23,17 @@ export class EyesWideSignal extends ClipSignal {
         }
 
         return faceSpans(
-            seenEvents(
+            seenEvents({
                 picture,
-                ({ seen }) => {
-                    const eyes = seen ? picture.z(seen, "eyesOpen", FACE_FLOOR.eyesOpen) : null;
-                    const brows = seen ? picture.z(seen, "brows", FACE_FLOOR.brows) : null;
+                value: ({ seen }) => {
+                    const eyes = seen ? picture.z({ seen, key: "eyesOpen", floor: FACE_FLOOR.eyesOpen }) : null;
+                    const brows = seen ? picture.z({ seen, key: "brows", floor: FACE_FLOOR.brows }) : null;
                     return eyes === null || brows === null ? null : Math.min(eyes, brows);
                 },
-                { open: 1.8, keep: 1, leastSec: 0.4 }
-            ),
+                open: 1.8,
+                keep: 1,
+                leastSec: 0.4,
+            }),
             { fullZ: 5, fullSec: 2, say: () => "his eyes go wide and his brows go up" }
         );
     }

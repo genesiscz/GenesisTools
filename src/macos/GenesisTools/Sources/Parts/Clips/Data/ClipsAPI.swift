@@ -154,7 +154,8 @@ enum ClipsAPI {
 
     enum Export: ClipsMethod {
         static let name = "clip.export"
-        typealias Params = ClipRef
+        /// `audience`: the level of a stricter account. Its version stands beside the clip's own movie, and the clip does not change.
+        struct Params: Encodable { let clipId: String; var audience: String? }
         typealias Result = JobAnswer
     }
 

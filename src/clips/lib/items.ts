@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, extname } from "node:path";
 import { readTranscriptSegments } from "@app/recorder/lib/edit";
 import { transitionJoins } from "@genesiscz/utils/recording-editor/fx";
 import { layerOrderOf, type MediaLayer } from "@genesiscz/utils/recording-editor/layers";
@@ -10,6 +10,7 @@ import {
     transcriptLines,
 } from "@genesiscz/utils/recording-editor/project";
 import type { Box } from "./facts";
+import { type ItemKey, movementOf } from "./item-keys";
 import { CAPTION_EFFECTS } from "./look";
 import type { ItemKind } from "./made-item";
 import { textBox } from "./place-text";
@@ -22,7 +23,7 @@ import type { ProposalsFile } from "./proposals";
 
 export interface EditItem {
     id: string;
-    kind: ItemKind | "caption" | "piece" | "transition";
+    kind: ItemKind | "caption" | "piece" | "transition" | "music";
     title: string;
     /** Seconds of the source movie. */
     fromSec: number;
@@ -31,6 +32,10 @@ export interface EditItem {
     box: Box | null;
     /** `from`: the effect that a person took apart, so its elements can be listed under it. */
     by: { who: "you"; from?: string } | { who: "effect"; proposal: string } | { who: "plan" };
+    /** Of an element of the person: how it moves. Its box is then the one at its first key. */
+    keys?: ItemKey[];
+    /** Degrees, clockwise, that it is turned without keys. */
+    turn?: number;
     /** Of a zoom that goes into the finished picture: its box counts there, and not on the source picture. */
     space?: "canvas";
     /** The one that lies on top has the largest number. */
@@ -43,6 +48,7 @@ export interface EditItem {
 const DEPTH = {
     piece: 0,
     voiceover: 0,
+    music: 0,
     mute: 0,
     transition: 1,
     zoom: 2,
@@ -58,6 +64,8 @@ export interface ItemContext {
     /** By item id: what the plan of a compilation wrote. */
     planned?: Readonly<Record<string, unknown>>;
     canvas?: { width: number; height: number };
+    /** How long music that plays once is heard. The edit names its file and not its length. */
+    musicUs?: number;
 }
 
 const sec = (us: number) => Math.round(us / 1000) / 1000;
@@ -107,17 +115,28 @@ function layerBox(layer: MediaLayer, edit: EditProject, canvas: ItemContext["can
 
 type Row = Omit<EditItem, "by">;
 
+const NO_MOVEMENT: Pick<Row, "keys" | "turn"> & { first?: ItemKey } = {};
+
+/** What a row says about the movement of its element, and where it stands first. */
+function movementRow(edit: EditProject, id: string): typeof NO_MOVEMENT {
+    const { own, keys = [] } = movementOf(edit, id) ?? {};
+    return { ...(keys.length > 0 ? { keys, first: keys[0] } : {}), ...(own?.turn ? { turn: own.turn } : {}) };
+}
+
 function textRows(edit: EditProject, canvas: ItemContext["canvas"], captions: ReadonlySet<string>): Row[] {
     const looks = new Map(Object.entries(edit.looks ?? {}));
     return (edit.texts ?? []).map((note, index) => {
         const kind = captions.has(note.id) ? "caption" : "text";
+        const { first, ...movement } = kind === "text" ? movementRow(edit, note.id) : NO_MOVEMENT;
+        const { x, y, size } = first ?? note;
         return {
             id: note.id,
             kind,
             title: short(note.text),
             fromSec: sec(note.startUs),
             toSec: sec(note.endUs),
-            box: textBox(note, { x: note.x, y: note.y }, canvas, looks),
+            box: textBox({ ...note, size }, { x, y }, canvas, looks),
+            ...movement,
             depth: DEPTH[kind] + index,
             ...(note.look ? { look: edit.looks?.[note.look]?.from?.style ?? note.look } : {}),
         };
@@ -151,31 +170,37 @@ function layerRows(edit: EditProject, canvas: ItemContext["canvas"]): Row[] {
     const media = new Map((edit.layers?.media ?? []).map((layer) => [layer.id, layer]));
     return layerOrderOf(edit).map(({ id }, index) => {
         const layer = media.get(id);
+        const { first, ...movement } = movementRow(edit, id);
+        const { x, y, size: width } = first ?? { x: layer?.x ?? 0.5, y: layer?.y ?? 0.5, size: layer?.width ?? 0 };
         return {
             id,
             kind: "layer",
             title: layer ? (layer.name ?? basename(layer.file)) : "Camera",
             fromSec: layer ? sec(layer.startUs) : 0,
             toSec: sec(layer ? layer.endUs : edit.source.durationUs),
-            box: layer ? layerBox(layer, edit, canvas) : null,
+            box: layer ? layerBox({ ...layer, x, y, width }, edit, canvas) : null,
+            ...movement,
             depth: DEPTH.layer + index,
         };
     });
 }
 
 function pictureRows(edit: EditProject): Row[] {
-    const zooms = edit.zooms.map(
-        (zoom): Row => ({
+    const zooms = edit.zooms.map((zoom): Row => {
+        const { first, ...movement } = movementRow(edit, zoom.id);
+        const { x, y, size: scale } = first ?? { x: zoom.focusX, y: zoom.focusY, size: zoom.scale };
+        return {
             id: zoom.id,
             kind: "zoom",
             title: `Zoom ${Math.round(zoom.scale * 100) / 100}x`,
             fromSec: sec(zoom.startUs),
             toSec: sec(zoom.endUs),
-            box: zoom.mode === "follow" ? null : centred(zoom.focusX, zoom.focusY, 1 / zoom.scale),
+            box: zoom.mode === "follow" ? null : centred(x, y, 1 / scale),
+            ...movement,
             ...(zoom.target === "canvas" ? { space: "canvas" as const } : {}),
             depth: DEPTH.zoom,
-        })
-    );
+        };
+    });
     const hidden = (edit.redactions ?? []).map(
         (part): Row => ({
             id: part.id,
@@ -206,14 +231,63 @@ function pictureRows(edit: EditProject): Row[] {
     return [...zooms, ...hidden, ...shapes];
 }
 
-function soundRows(edit: EditProject): Row[] {
+/** Where a sound ends that begins at `fromUs` and plays on over the cuts. */
+function soundEnd({ clips }: EditProject, fromUs: number, lengthUs: number): number {
+    let left = lengthUs;
+    let end = fromUs;
+
+    for (const clip of clips) {
+        if (clip.toUs <= fromUs) {
+            continue;
+        }
+
+        const start = Math.max(clip.fromUs, fromUs);
+        const plays = (clip.toUs - start) / clip.speed;
+
+        if (plays >= left) {
+            return start + left * clip.speed;
+        }
+
+        left -= plays;
+        end = clip.toUs;
+    }
+
+    return end;
+}
+
+/** The music under the clip: to its end, or for as long as one pass plays. An edit has one, so its name is its id. */
+const MUSIC_ID = "music";
+
+function musicRows(edit: EditProject, musicUs?: number): Row[] {
+    const { audio, clips } = edit;
+    const { music } = audio;
+    const [first, last] = [clips[0], clips.at(-1)];
+
+    if (!music || !first || !last) {
+        return [];
+    }
+
+    return [
+        {
+            id: MUSIC_ID,
+            kind: "music",
+            title: basename(music.file, extname(music.file)),
+            fromSec: sec(first.fromUs),
+            toSec: sec(musicUs === undefined ? last.toUs : soundEnd(edit, first.fromUs, musicUs)),
+            box: null,
+            depth: DEPTH.music,
+        },
+    ];
+}
+
+function soundRows(edit: EditProject, musicUs?: number): Row[] {
     const voiceovers = (edit.audio.voiceovers ?? []).map(
         (item): Row => ({
             id: item.id,
             kind: "voiceover",
             title: item.label ?? basename(item.file),
             fromSec: sec(item.atUs),
-            toSec: sec(item.atUs),
+            toSec: sec(soundEnd(edit, item.atUs, item.durationUs)),
             box: null,
             depth: DEPTH.voiceover,
         })
@@ -232,7 +306,7 @@ function soundRows(edit: EditProject): Row[] {
             })
         )
     );
-    return [...voiceovers, ...mutes];
+    return [...musicRows(edit, musicUs), ...voiceovers, ...mutes];
 }
 
 function cutRows(edit: EditProject): Row[] {
@@ -270,7 +344,7 @@ function cutRows(edit: EditProject): Row[] {
     return [...pieces, ...joins];
 }
 
-export function itemsOf(edit: EditProject, { file, planned = {}, canvas }: ItemContext = {}): EditItem[] {
+export function itemsOf(edit: EditProject, { file, planned = {}, canvas, musicUs }: ItemContext = {}): EditItem[] {
     const makers = makersOf(file ?? { proposals: [] });
     const captions = new Set([...makers].filter(([, { effect }]) => CAPTION_EFFECTS.has(effect)).map(([id]) => id));
     const rows = [
@@ -279,20 +353,21 @@ export function itemsOf(edit: EditProject, { file, planned = {}, canvas }: ItemC
         ...layerRows(edit, canvas),
         ...textRows(edit, canvas, captions),
         ...lineRows(edit),
-        ...soundRows(edit),
+        ...soundRows(edit, musicUs),
     ];
-    return rows.map((row): EditItem => {
+    return rows.map(({ keys, ...row }): EditItem => {
         const maker = makers.get(row.id);
+        const movement = keys ? { keys } : {};
 
         if (row.id in planned) {
-            return { ...row, by: { who: "plan" } };
+            return { ...row, ...movement, by: { who: "plan" } };
         }
 
         if (maker && !maker.apart) {
             return { ...row, by: { who: "effect", proposal: maker.proposal } };
         }
 
-        return { ...row, by: { who: "you", ...(maker ? { from: maker.proposal } : {}) } };
+        return { ...row, ...movement, by: { who: "you", ...(maker ? { from: maker.proposal } : {}) } };
     });
 }
 
@@ -300,6 +375,8 @@ export type Values = Readonly<Record<string, unknown>>;
 export type LayerTo = "top" | "bottom" | "up" | "down" | number;
 
 const TIMES = ["from", "to", "at", "by"];
+/** A key goes through the editor's own operation for it: `values.key` is what `key` takes beside the id. */
+const KEY_CHANGES = ["key", "unkey", "moveKey"];
 
 /** Refuses a value that the editor has no field for, in the operation's own words. */
 function opOf(op: Record<string, unknown>): EditOp {
@@ -317,10 +394,12 @@ function opOf(op: Record<string, unknown>): EditOp {
 function timed(item: EditItem, values: Values, set: (rest: Values) => Record<string, unknown>): EditOp[] {
     const entries = Object.entries(values);
     const times = Object.fromEntries(entries.filter(([key]) => TIMES.includes(key)));
-    const rest = Object.fromEntries(entries.filter(([key]) => !TIMES.includes(key)));
+    const rest = Object.fromEntries(entries.filter(([key]) => !TIMES.includes(key) && !KEY_CHANGES.includes(key)));
+    const keys = entries.filter(([key]) => KEY_CHANGES.includes(key));
     return [
         ...(Object.keys(times).length > 0 ? [opOf({ op: "retime", id: item.id, ...times })] : []),
         ...(Object.keys(rest).length > 0 ? [opOf(set(rest))] : []),
+        ...keys.map(([op, value]) => opOf({ ...(typeof value === "object" ? value : {}), op, id: item.id })),
     ];
 }
 
@@ -387,6 +466,10 @@ const KINDS: Record<EditItem["kind"], Kind> = {
     voiceover: {
         set: (item, values) => timed(item, values, (rest) => ({ op: "voiceover", id: item.id, ...rest })),
         remove: ({ id }) => [{ op: "unvoiceover", id }],
+    },
+    music: {
+        set: (item, values) => timed(item, values, (rest) => ({ op: "music", ...rest })),
+        remove: () => [{ op: "music", enabled: false }],
     },
     mute: {
         set: () => {

@@ -39,6 +39,8 @@ public enum LookValue: Equatable, Sendable {
 
     private func put(_ steps: ArraySlice<String>, _ value: LookValue?, at here: String) -> LookValue {
         guard let step = steps.first else { return value ?? .none }
+        // Nothing is inside a single value or a null, so taking something out of one leaves it as it is.
+        if value == nil, group == nil, list == nil { return self }
         let rest = steps.dropFirst(), there = here.isEmpty ? step : "\(here).\(step)"
         if case .list(var items) = self {
             guard let index = Int(step) else { return self }

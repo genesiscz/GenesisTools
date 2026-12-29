@@ -8,6 +8,8 @@ final class FixtureBackend: ClipsBackend {
     var data: [String: Any]
     /// The method names in the order they were called.
     private(set) var calls: [String] = []
+    /// What each method was asked last.
+    private(set) var asked: [String: [String: Any]] = [:]
     private var webcams: [String: Any] = [:]
     private var posts: [[String: Any]] = []
     /// The posts that were confirmed, by the name of what was shown.
@@ -44,6 +46,7 @@ final class FixtureBackend: ClipsBackend {
         calls.append(M.name)
         if let failure = failures[M.name] { throw failure }
         let asked = try JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any] ?? [:]
+        self.asked[M.name] = asked
         if M.name == "recording.stream", movie == nil {
             throw ClipsFailure(sentence: "This recording plays on its own page only", code: -32002)
         }

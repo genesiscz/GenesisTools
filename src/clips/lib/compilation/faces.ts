@@ -49,18 +49,59 @@ export const onCanvas = (edit: EditProject, captions: readonly string[]): Taken 
     texts: (edit.texts ?? []).filter(({ id }) => !captions.includes(id)),
 });
 
+const MARKS = { id: "marks", title: "the marks and hidden parts" };
 /** What a shape takes from the clip, in the words of a person. The captions are the one more section below. */
 const SECTIONS: ReadonlyArray<{ id: string; title: string; read(edit: EditProject): Taken }> = [
     { id: "cuts", title: "the cuts", read: (edit) => pick(edit, "clips", "transitions") },
     { id: "zooms", title: "the zooms", read: (edit) => ({ zooms: onPicture(edit) }) },
     {
-        id: "marks",
-        title: "the marks and hidden parts",
+        ...MARKS,
         read: (edit) => pick(edit, "shapes", "redactions", "redactionJoins", "lens", "privacy"),
     },
     { id: "sound", title: "the sound", read: (edit) => pick(edit, "audio") },
     { id: "colour", title: "the colour", read: (edit) => pick(edit, "grade") },
 ];
+type HiddenParts = NonNullable<EditProject["redactions"]>;
+/** In `wrote`, beside the sections: one hidden part of the clip, as it was taken over. */
+const hiddenKey = (id: string) => `hidden:${id}`;
+
+/**
+ * The hidden parts of a shape whose marks somebody changed. A name or an address that is hidden in the clip later has to be
+ * hidden here too, so each part follows by itself: a new one comes along, and one that nobody touched here is as the clip has
+ * it now. Only a part that somebody changed or took out in this shape stays as he left it.
+ */
+function hiddenHere(
+    home: HiddenParts,
+    here: HiddenParts,
+    before: Readonly<Record<string, string>>
+): { list: HiddenParts; wrote: Record<string, string> } {
+    const wrote: Record<string, string> = {};
+    const own = new Map(here.map((part) => [part.id, part]));
+
+    for (const part of home) {
+        const known = before[hiddenKey(part.id)];
+        const mine = own.get(part.id);
+        const isUntouched = mine ? shaOf(mine) === (known ?? shaOf(part)) : known === undefined;
+
+        if (isUntouched) {
+            own.set(part.id, part);
+        }
+
+        wrote[hiddenKey(part.id)] = isUntouched ? shaOf(part) : (known ?? shaOf(part));
+    }
+
+    // A part that left the clip leaves the shape too, unless he changed or added it here.
+    const atHome = new Set(home.map(({ id }) => id));
+
+    for (const [id, mine] of own) {
+        if (!atHome.has(id) && shaOf(mine) === before[hiddenKey(id)]) {
+            own.delete(id);
+        }
+    }
+
+    return { list: [...own.values()], wrote };
+}
+
 /** The one section that a shape gives back to the clip when somebody changed it there (face-steps.ts). */
 export const cutsOf = (edit: EditProject): Taken => pick(edit, "clips", "transitions");
 const CAPTIONS = { id: "captions", title: "the captions" };
@@ -103,7 +144,7 @@ export function lowCaptions({ edit, captions }: HomeEdit, { full, safe }: FrameF
 }
 
 /** The whole picture in the new shape. What it leaves free is filled with a soft copy of it. */
-function wholePicture(edit: EditProject, format: FrameFormat): Taken {
+export function wholePicture(edit: EditProject, format: FrameFormat): Taken {
     const { source } = edit;
     const frame = frameOf(format);
     const shape = format.full.width / format.full.height;
@@ -190,6 +231,13 @@ export function deriveFace(
         mine && onCanvas(mine, face.captions)
     );
     const merged: Taken = Object.assign({}, ...sections);
+    const hidden = hiddenHere(home.edit.redactions ?? [], merged.redactions ?? [], face?.wrote ?? {});
+    Object.assign(wrote, hidden.wrote);
+
+    if (byHand.includes(MARKS.title)) {
+        merged.redactions = hidden.list;
+    }
+
     const edit = editProjectSchema.parse(
         withoutUnusedLooks(
             editProjectSchema.parse({

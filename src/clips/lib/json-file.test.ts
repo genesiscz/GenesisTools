@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
+    chmodSync,
     cpSync,
     existsSync,
     mkdirSync,
@@ -8,25 +9,39 @@ import {
     readFileSync,
     renameSync,
     rmSync,
+    utimesSync,
     writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { openProject } from "@app/recorder/lib/edit";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
+import { textLookSchema } from "@genesiscz/utils/recording-editor/text-look";
+import { Storage } from "@genesiscz/utils/storage/storage";
+import { testChildEnv } from "@genesiscz/utils/test/child-env";
 import { z } from "zod";
+import { splitBleeps } from "./audience/split-old";
+import { pausedNow, readAuto, setPaused } from "./auto";
 import { clipRows, listClips, readClip, saveClip } from "./clip";
+import { onClip } from "./clip-line";
 import { acceptProposals, dropProposals, proposeForMovie } from "./clip-proposals";
 import { editMarks, readSteps, saveSteps, standingStep } from "./clip-state";
+import { coverPathFor, readCover } from "./cover";
 import { type Fact, readFacts, saveFacts } from "./facts";
+import { fileMemory } from "./file-memory";
 import { changeJsonFile, readJsonFile, writeJsonFile } from "./json-file";
+import { readOwnStyles, saveOwnStyle } from "./own-styles";
 import { clipDir, clipsDir, openPath, proposalsPathFor, savedPath, stepsPathFor, streamerPath } from "./paths";
 import { backOps, changePieces } from "./pieces";
 import { isTouched, editMarks as leftMarks } from "./prepare/draft-mark";
 import { readDraft, saveDraft } from "./prepare/state";
-import { readProposals, saveProposals } from "./proposals";
+import { type Proposal, readProposals, saveProposals, type TunedEntry } from "./proposals";
+import { profilesDir, profilesDirNow } from "./settings";
+import { providerOfUrl } from "./sites";
+import { markedPause, markPause, readyMark } from "./stop-mark";
 import { changeStreamerMemory, readStreamerMemory } from "./streamer-memory";
 import { factsWith, HEAD, heads, SOURCE, speech, WEBCAM } from "./test-facts";
 import { trimState } from "./trim";
@@ -46,6 +61,25 @@ afterEach(() => {
 
 const raw = (path: string) => SafeJSON.parse(readFileSync(path, "utf8"), { strict: true });
 
+test("the clips folder of a test is never the real one", () => {
+    env.testing.unset("GENESIS_TOOLS_HOME");
+
+    // Refused, or a throwaway home that the test process brings along. The account's own home is the one wrong answer.
+    for (const folder of [() => clipsDir(), () => clipDir("clip-a")]) {
+        let path = "";
+
+        try {
+            path = folder();
+        } catch (error) {
+            expect(String(error)).toContain("REAL ~/.genesis-tools");
+            continue;
+        }
+
+        expect(path).toContain("clips");
+        expect(path.startsWith(join(userInfo().homedir, ".genesis-tools"))).toBe(false);
+    }
+});
+
 describe("a saved file that several programs change", () => {
     test("two processes at once lose no answer", async () => {
         const EACH = 60;
@@ -60,7 +94,7 @@ describe("a saved file that several programs change", () => {
             // A child gets the environment of the start of this process, so the home of the test is named again.
             Bun.spawn([process.execPath, "-e", code], {
                 cwd: join(import.meta.dir, "../../.."),
-                env: { ...process.env, GENESIS_TOOLS_HOME: join(folder, "home") },
+                env: testChildEnv({ GENESIS_TOOLS_HOME: join(folder, "home") }),
                 stderr: "inherit",
             })
         );
@@ -179,6 +213,74 @@ describe("a home that was copied or moved", () => {
         expect(readClip(id).movie.startsWith(join(folder, "copy"))).toBe(true);
     });
 
+    test("a person's words stay as he wrote them, also when they read like a path", () => {
+        const id = clipIn("clip-b", { old: false });
+        const title = "~clips/intro";
+        const saved = saveClip({ ...readClip(id), title });
+        expect(saved.title).toBe(title);
+        expect(readClip(id).title).toBe(title);
+        expect(raw(join(clipDir(id), "clip.json"))).toMatchObject({ title, movie: `~clips/clips/${id}/movie.mp4` });
+    });
+
+    test("the picture of the game beside a cover opens in another home", () => {
+        const id = clipIn("clip-g", { old: false });
+        const movie = join(clipDir(id), "movie.mp4");
+        const cover = { of: "1:1", verdict: "show", reasons: [], png: null, atSec: null, head: null, quality: null };
+        writeFileSync(
+            coverPathFor(movie),
+            SafeJSON.stringify({
+                version: 1,
+                ...cover,
+                game: `~clips/clips/${id}/game.jpg`,
+                madeAt: "2026-01-01T00:00:00Z",
+            })
+        );
+        expect(readCover(movie)?.game).toBe(join(clipDir(id), "game.jpg"));
+        expect(saveClip({ ...readClip(id), game: "GTA VI" }).game).toBe("GTA VI");
+    });
+
+    test("a clip whose folder was renamed finds the movie that moved with it", () => {
+        const id = clipIn("clip-c", { old: false });
+        renameSync(clipDir(id), clipDir("clip-d"));
+        expect(readClip("clip-d").movie).toBe(join(clipDir("clip-d"), "movie.mp4"));
+    });
+
+    test("both readers of the profiles folder name the same folder", async () => {
+        await new Storage("clips").setConfigValue("profilesDir", "~clips/profiles");
+        expect(await profilesDir()).toBe(clipsDir("profiles"));
+        expect(profilesDirNow()).toBe(clipsDir("profiles"));
+    });
+
+    test("a file that replaces another with the same size and time is read again", () => {
+        const [path, other] = [join(folder, "same.json"), join(folder, "other.json")];
+        const at = new Date("2026-01-01T00:00:00Z");
+        const remember = fileMemory<string>(5);
+        const read = () => remember(path, () => readFileSync(path, "utf8"));
+        writeFileSync(path, "one");
+        utimesSync(path, at, at);
+        expect(read()).toBe("one");
+        writeFileSync(other, "two");
+        utimesSync(other, at, at);
+        renameSync(other, path);
+        expect(read()).toBe("two");
+    });
+
+    test("a caption style saved again under its title replaces the one of the old file", () => {
+        const look = textLookSchema.parse({});
+        mkdirSync(clipsDir(), { recursive: true });
+        writeFileSync(
+            clipsDir("caption-styles.json"),
+            SafeJSON.stringify({ version: 1, styles: [{ id: "calm", title: "Calm", look }] })
+        );
+        expect(saveOwnStyle("Calm", look).id).toBe("calm");
+        expect(readOwnStyles().filter((style) => style.title === "Calm")).toHaveLength(1);
+    });
+
+    test("only the site's own hosts name a Twitch recording", () => {
+        expect(providerOfUrl("https://m.twitch.tv/videos/1")).toBe("twitch");
+        expect(providerOfUrl("https://eviltwitch.tv/videos/1")).toBeNull();
+    });
+
     test("a path outside the clips stays as it is", () => {
         expect(savedPath("/Volumes/Work/stream.mp4")).toBe("/Volumes/Work/stream.mp4");
         expect(savedPath("clips")).toBe("clips");
@@ -236,7 +338,7 @@ describe("one clip that two change at once", () => {
             }`;
         const child = Bun.spawn([process.execPath, "-e", code], {
             cwd: join(import.meta.dir, "../../.."),
-            env: { ...process.env, GENESIS_TOOLS_HOME: join(folder, "home") },
+            env: testChildEnv({ GENESIS_TOOLS_HOME: join(folder, "home") }),
             stdout: "pipe",
             stderr: "inherit",
         });
@@ -299,4 +401,114 @@ test("a clip that this version cannot read is a row with its reason and takes no
     expect(listClips().map((clip) => clip.id)).toEqual(["clip-a"]);
     expect(clipRows().find((row) => !row.ok)).toMatchObject({ path, why: expect.stringContaining("version") });
     expect(() => readJsonFile(path, z.object({ version: z.literal(1) }))).toThrow("does not fit its schema");
+});
+
+describe("the limits and Stop all", () => {
+    const limits = () => new Storage("clips");
+
+    test("one value that does not fit leaves the others", async () => {
+        await limits().setConfigValue("auto", { paused: true, waiting: "bad", keepFreeGb: 100 });
+        expect(await readAuto()).toMatchObject({ paused: true, waiting: 16, keepFreeGb: 100 });
+    });
+
+    test("a mark that cannot be read is said once, and a missing one never", async () => {
+        const warned = spyOn(logger, "warn");
+
+        try {
+            expect(markedPause()).toBeNull();
+            expect(warned).not.toHaveBeenCalled();
+            mkdirSync(clipsDir("stopped.json"), { recursive: true });
+            expect(markedPause()).toBeNull();
+            expect(markedPause()).toBeNull();
+            expect(warned).toHaveBeenCalledTimes(1);
+        } finally {
+            warned.mockRestore();
+        }
+    });
+
+    test("counts now when a full disk keeps neither the settings nor a mark", async () => {
+        const full = spyOn(Storage.prototype, "atomicConfigUpdate").mockRejectedValue(
+            Object.assign(new Error("no space left"), { code: "ENOSPC" })
+        );
+
+        try {
+            expect(await setPaused(true)).toBe(false);
+            expect(pausedNow()).toBe(true);
+            expect((await readAuto()).paused).toBe(true);
+        } finally {
+            full.mockRestore();
+        }
+
+        expect(await setPaused(false)).toBe(true);
+        expect(pausedNow()).toBe(false);
+    });
+
+    test("is not said to be saved while an old mark that cannot be written says the opposite", async () => {
+        readyMark();
+        markPause("goesOn");
+        chmodSync(clipsDir("stopped.json"), 0o400);
+
+        try {
+            expect(await setPaused(true)).toBe(false);
+            expect(pausedNow()).toBe(true);
+        } finally {
+            chmodSync(clipsDir("stopped.json"), 0o600);
+            await setPaused(false);
+        }
+    });
+});
+
+describe("a saved list of before, split in memory", () => {
+    const op = { op: "audioMute" as const, id: "movie-0", from: "0:12", to: "12.4s" };
+    const old: Proposal = {
+        ...{ id: "bleep-121", effect: "bleep", atSec: 12, toSec: 12.4, momentSec: 12.1, size: "small", score: 0.7 },
+        ...{ reason: "Cover a word", ops: [op], variant: "bleep", state: "accepted" },
+        variants: [],
+    };
+    const tuned = [
+        { effect: "bleep", momentSec: 12.1, values: { wider: 0.1 } },
+        { effect: "bleep", momentSec: 40, values: { wider: 0.2 } },
+    ];
+    const split = (proposal: Proposal = old, saved: TunedEntry[] = tuned) =>
+        splitBleeps({ version: 1, movie: "movie.mp4", proposals: [proposal], tuned: saved });
+
+    test("reads a time written as text", () => {
+        expect(split().proposals.map(({ atSec, toSec, ops }) => [atSec, toSec, ops.length])).toEqual([[12, 12.4, 1]]);
+    });
+
+    test("keeps the choice for a word that it does not replace", () => {
+        expect(split().tuned?.map((entry) => entry.momentSec)).toEqual([40, 12.07]);
+    });
+
+    test("takes no choice of the word beside it", () => {
+        const beside = { effect: "bleep", momentSec: 12.6, values: { wider: 0.2 } };
+        expect(split(old, [beside]).tuned).toEqual([beside, expect.objectContaining({ momentSec: 12.07 })]);
+        expect(split(old, [beside]).proposals[0]?.values?.wider).toBeUndefined();
+        // One that he changed finds its own again, the nearest, also when its moment has moved.
+        const changed = split({ ...old, tuned: { wider: 0.1 } }, [
+            beside,
+            { ...beside, momentSec: 12.3, values: { wider: 0.1 } },
+        ]);
+        expect(changed.tuned?.map((entry) => [entry.momentSec, entry.values.wider])).toEqual([
+            [12.6, 0.2],
+            [12.07, 0.1],
+        ]);
+    });
+});
+
+test("a change that waited too long for the line of its clip gives up and never runs", async () => {
+    const movie = join(folder, "line.mp4");
+    const first = Promise.withResolvers<void>();
+    const ran: string[] = [];
+    const stuck = onClip(movie, () => first.promise);
+    const late = onClip(movie, async () => void ran.push("late"), { waitMs: 20 });
+    // Raced: a change that waits for ever must fail this test, not hang it.
+    await expect(Promise.race([late, Bun.sleep(2000)])).rejects.toThrow("Somebody else changes this clip");
+    const next = onClip(movie, async () => void ran.push("next"));
+    // The one that gave up does not open the line for the one behind it.
+    await Bun.sleep(20);
+    expect(ran).toEqual([]);
+    first.resolve();
+    await Promise.all([stuck, next]);
+    expect(ran).toEqual(["next"]);
 });

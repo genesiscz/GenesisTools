@@ -7,8 +7,8 @@ import type { ClipProvider, Clip as SiteClip } from "@app/video/clips/types";
 import { env } from "@genesiscz/utils/env";
 import type { Clip } from "../clip";
 import { readTyped } from "./input";
-import { BrowseSources } from "./sources";
-import { createTake, readTake, runTake, type TakeDeps } from "./takes";
+import { BrowseSources, KEPT_MS, Kept } from "./sources";
+import { changeTake, createTake, readTake, runTake, type TakeDeps } from "./takes";
 
 let home: string;
 const before = env.tools.getHome();
@@ -152,6 +152,40 @@ describe("a take", () => {
         changed: () => {},
     });
 
+    const videoTake = () => createTake({ want: "video", format: "16x9", items: [{ url: "https://x/1", title: "1" }] });
+    const runWith = (id: string, change: Partial<TakeDeps>, made: string[]) =>
+        runTake({
+            id,
+            by: { kind: "app", name: null, session: null },
+            signal: new AbortController().signal,
+            deps: { ...deps(made, new Set()), ...change },
+            progress: () => {},
+        });
+    const broken = () => Promise.reject(new Error("no room"));
+
+    test("a video that did not start is made by the next run, which loads nothing", async () => {
+        const made: string[] = [];
+        const take = videoTake();
+        await expect(runWith(take.id, { startVideo: broken }, made)).rejects.toThrow("no room");
+        await runWith(take.id, {}, made);
+        expect(made).toEqual(["prepare 1", "video 1"]);
+        expect(readTake(take.id)?.video).toBe("video-1");
+    });
+
+    test("a clip that did not get into the video goes in by the next run", async () => {
+        const made: string[] = [];
+        const take = videoTake();
+        await runWith(take.id, {}, made);
+        const two = { url: "https://x/2", title: "2" };
+        changeTake(take.id, (now) => ({
+            ...now,
+            items: [...now.items, { ...now.items[0], ...two, key: "i2", state: "waiting", clipId: null }],
+        }));
+        await expect(runWith(take.id, { addToVideo: broken }, made)).rejects.toThrow("no room");
+        await runWith(take.id, {}, made);
+        expect(made).toEqual(["prepare 1", "video 1", "prepare 2", "video-1 gets 2"]);
+    });
+
     test("one that fails does not stop the others, and again puts it into the video", async () => {
         const made: string[] = [];
         const take = createTake({
@@ -174,5 +208,21 @@ describe("a take", () => {
         await run(new Set(), ["i2"]);
         expect(made).toEqual(["prepare 1", "prepare 3", "video 1,3", "prepare 2", "video-1 gets 2"]);
         expect(readTake(take.id)?.video).toBe("video-1");
+    });
+});
+
+describe("the answers that are kept", () => {
+    test("an old one is forgotten when another is asked for", async () => {
+        let now = 0;
+        const kept = new Kept<string>(() => now);
+        const read = (value: string) => async () => value;
+        await kept.get("a", read("a"));
+        now = 1000;
+        await kept.get("b", read("b"));
+        now = KEPT_MS + 500;
+        await kept.get("c", read("c"));
+        // "a" is too old, "b" is not yet.
+        expect(kept.size).toBe(2);
+        expect(await kept.get("b", read("new"))).toBe("b");
     });
 });

@@ -9,9 +9,16 @@ extension EditProject.Zoom {
 struct ZoomInspector: View {
     @Bindable var model: EditorModel
 
+    /// The chosen zoom as it is at the playhead: with keys, its controls show the values of this moment.
+    static func selected(_ model: EditorModel) -> EditProject.Zoom? {
+        guard case let .zoom(id) = model.selection, let zoom = model.project.zooms.first(where: { $0.id == id }) else { return nil }
+        return model.shown(zoom)
+    }
+
     var body: some View {
-        if case let .zoom(id) = model.selection, let zoom = model.project.zooms.first(where: { $0.id == id }) {
-            let index = (model.project.zooms.firstIndex(where: { $0.id == id }) ?? 0) + 1
+        let _ = RenderProbe.hit("recorder.zoomInspector")
+        if let zoom = Self.selected(model) {
+            let index = (model.project.zooms.firstIndex(where: { $0.id == zoom.id }) ?? 0) + 1
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: "Zoom \(index) of \(model.project.zooms.count)").font(RecorderSkin.title)
                 let range = editRange(model.project, fromUs: zoom.startUs, toUs: zoom.endUs)
@@ -48,6 +55,7 @@ struct AutoZoomButton: View {
     let model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.autoZoomButton")
         WideButton(title: "Auto Zoom from Clicks", systemImage: "cursorarrow.click.2") { model.autoZoom() }
             .disabled(model.cursor == nil)
             .instantTooltip(model.cursor == nil ? "This recording has no cursor track" : "One zoom per group of clicks, following the cursor")
@@ -65,9 +73,10 @@ struct ZoomValues: View {
     let zoom: EditProject.Zoom
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.zoomValues")
         let id = zoom.id
         VStack(alignment: .leading, spacing: 8) {
-            InspectorSlider("Zoom level", shows: "\(Int((zoom.scale * 100).rounded()))%", value: zoom.scale, in: 1.1...4, step: 1.0 / 20,
+            InspectorSlider("Zoom level", words: NumberWords.percent, value: zoom.scale, in: 1.1...4, step: 1.0 / 20,
                             id: "recorder.zoom.level") { value in model.updateZoom(id) { $0.scale = value } }
             let alike = model.project.zooms.filter { EditorModel.sameTarget($0, zoom) }.count
             if alike > 1 {
@@ -95,11 +104,11 @@ struct ZoomValues: View {
             FocusPicker(model: model, zoom: zoom)
         }
         VStack(alignment: .leading, spacing: 8) {
-            InspectorSlider("Zoom in", shows: "\(zoom.easeInMs) ms", value: Double(zoom.easeInMs), in: 0...1500,
+            InspectorSlider("Zoom in", words: NumberWords.ms, value: Double(zoom.easeInMs), in: 0...1500,
                             spoken: "Zoom in time") { value in
                 model.updateZoom(id) { $0.easeInMs = Int((value / 50).rounded()) * 50 }
             }
-            InspectorSlider("Zoom out", shows: "\(zoom.easeOutMs) ms", value: Double(zoom.easeOutMs), in: 0...1500,
+            InspectorSlider("Zoom out", words: NumberWords.ms, value: Double(zoom.easeOutMs), in: 0...1500,
                             spoken: "Zoom out time") { value in
                 model.updateZoom(id) { $0.easeOutMs = Int((value / 50).rounded()) * 50 }
             }
@@ -113,11 +122,12 @@ struct MotionBlurSection: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.motionBlurSection")
         let blur = (model.project.motion ?? .init()).blur
         let label = blur == 0 ? "Off" : "\(Int((blur * 100).rounded()))%"
         VStack(alignment: .leading, spacing: 6) {
-            InspectorSlider("Motion blur, all zooms", shows: label, value: blur, in: 0...1, step: 1.0 / 20,
-                            id: "recorder.zoom.motionBlur", spoken: "Motion blur for all zooms", spokenValue: label,
+            InspectorSlider("Motion blur, all zooms", words: { $0 == 0 ? "Off" : "\(Int(($0 * 100).rounded()))%" }, value: blur, in: 0...1, step: 1.0 / 20,
+                            id: "recorder.zoom.motionBlur", spoken: "Motion blur for all zooms",
                             help: "Smears the picture while a zoom moves in, out or along with the cursor, as a camera would (50% by default). 0 keeps every frame sharp.",
                             isOff: model.project.zooms.isEmpty) { value in
                 model.setLooks { $0.motion = EditProject.Motion(blur: value) }
@@ -181,6 +191,7 @@ private struct FocusPicker: View {
     let zoom: EditProject.Zoom
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.focusPicker")
         let layout = FocusPickerLayout.make(project: model.project, zoom: zoom)
         GeometryReader { geometry in
             let size = geometry.size
@@ -193,7 +204,7 @@ private struct FocusPicker: View {
                     Color.black
                 }
                 Group {
-                    if let image = model.filmstrip.tile(atSource: zoom.startUs)?.image {
+                    if let image = model.filmstrip.tile(atSource: zoom.track == nil ? zoom.startUs : min(max(zoom.startUs, model.restUs), max(zoom.startUs, zoom.endUs - 1)))?.image {
                         let full = CGSize(width: tile.width / max(1e-6, layout.crop.width), height: tile.height / max(1e-6, layout.crop.height))
                         Image(decorative: image, scale: 1).resizable()
                             .frame(width: full.width, height: full.height)
@@ -229,7 +240,7 @@ private struct FocusPicker: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityElement()
         .accessibilityLabel("Zoom focus")
-        .accessibilityValue("x \(Int((zoom.focusX * 100).rounded()))%, y \(Int((zoom.focusY * 100).rounded()))%"
+        .accessibilityValue("x \(Int((zoom.heldFocus.x * 100).rounded()))%, y \(Int((zoom.heldFocus.y * 100).rounded()))%"
             + (layout.frame == nil ? "" : " of the canvas"))
         .accessibilityAdjustableAction { direction in nudgeFocus(dx: direction == .increment ? 0.02 : -0.02, dy: 0) }
         .accessibilityAction(named: "Move Up") { nudgeFocus(dx: 0, dy: -0.02) }
@@ -243,13 +254,9 @@ private struct FocusPicker: View {
     }
 
     /// The keyboard and VoiceOver path to aim the zoom: 2 % of the picker's space per step (the picture, or the canvas
-    /// for a canvas zoom), kept inside it.
+    /// for a canvas zoom), kept where the frame can go.
     private func nudgeFocus(dx: Double, dy: Double) {
-        model.updateZoom(zoom.id) {
-            $0.focusX = min(max(0, $0.focusX + dx), 1)
-            $0.focusY = min(max(0, $0.focusY + dy), 1)
-            if $0.mode == .follow { $0.mode = .manual }
-        }
+        model.nudgeZoom(zoom.id, dx: dx, dy: dy)
     }
 
     private static func scaled(_ rect: CGRect, to size: CGSize) -> CGRect {

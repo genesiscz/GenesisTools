@@ -365,7 +365,8 @@ enum ZoomCurve {
     }
 
     /// The view of one zoom, `amount` of the way from the whole frame to its full scale and focus.
-    private static func shown(_ zoom: EditProject.Zoom, amount: Double, atSource sourceUs: Int64, cursor: CursorTrack?) -> View {
+    private static func shown(_ asked: EditProject.Zoom, amount: Double, atSource sourceUs: Int64, cursor: CursorTrack?) -> View {
+        let zoom = MotionKeys.placed(asked, atSourceUs: sourceUs)
         let scale = 1 + (zoom.scale - 1) * amount
         var focus = (x: zoom.focusX, y: zoom.focusY)
         // ±600 ms: the view glides after a quick move (about a tenth of the frame per 100 ms at most) instead of

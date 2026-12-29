@@ -158,3 +158,18 @@ test("nothing is loaded while all work is stopped, from a recording that is gone
     );
     expect((await gone.look(vod(), part)).loading).toBe(false);
 });
+
+test("two looks at once load one part, and the second does not take the place of the first", async () => {
+    let loads = 0;
+    const looks = new NearLooks(
+        () => {
+            loads += 1;
+            return new Promise<never>(() => {});
+        },
+        () => undefined
+    );
+    const other = { ...vod(), id: "twitch-1000002" };
+    const part = { fromSec: 100, toSec: 130 };
+    const [first, second] = await Promise.all([looks.look(vod(), part), looks.look(other, part)]);
+    expect([first.loading, second.loading, loads]).toEqual([true, false, 1]);
+});

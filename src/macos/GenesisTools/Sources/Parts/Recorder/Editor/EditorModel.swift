@@ -91,7 +91,16 @@ final class EditorModel {
 
     /// What a hand chooses in the picture or on the timeline opens its tool. The classic look opens a tab only where a click asks for it.
     var selection: EditorSelection = .none {
-        didSet { if RecorderSkin.isCutout, selection != oldValue, let owner = tool(of: selection) { tool = owner } }
+        didSet {
+            guard selection != oldValue else { return }
+            // A selection that opens another tool is one act: the tool's line measures it.
+            if isCutout, let owner = tool(of: selection) {
+                let opens = owner != tool
+                tool = owner
+                if opens { return }
+            }
+            HubMainBusy.measure("recorder.selection.choose")
+        }
     }
     /// The banners of the last edits written from outside the window (EditorChangeFeed.swift).
     var changes: [EditChange] = []
@@ -104,7 +113,9 @@ final class EditorModel {
     /// Rises when an outside edit changed the whole picture, so the preview flashes.
     var previewFlash = 0
     /// The open tool; nil shows the list of all tools.
-    var tool: EditorToolID?
+    var tool: EditorToolID? {
+        didSet { if tool != oldValue { HubMainBusy.measure("recorder.tool.choose") } }
+    }
     /// The tab of the classic look, which shows the open tool.
     var tab: ClassicTab {
         get { ClassicTab.of(tool) }
@@ -132,8 +143,21 @@ final class EditorModel {
     /// Each transcript line's words as `tools recorder words` splits them, for the Captions tab's word pick; nil until
     /// read (EditorTranscriptCuts.swift).
     var lineWords: [TranscriptLineWords]?
+    /// Why the last read of the words failed; nil after a read that worked.
+    var lineWordsFailure: String?
+    /// The watch that stops a play of a part (EditorModel+WordCuts.swift).
+    @ObservationIgnored var playWatch: Task<Void, Never>?
     /// The words that are chosen in the text of the Words tool.
     var pickedWords: ClosedRange<WordPlace>?
+    /// Words that were chosen while the text is read, or read again: chosen as soon as it is there.
+    @ObservationIgnored var awaitedWords: ClosedRange<Double>?
+    /// How the window around writes the words of each line (EditorDesk.heard).
+    @ObservationIgnored var heard: [Int: [String]] = [:] { didSet { if heard != oldValue { lineWords = lineWords?.map { $0.written(as: heard) } } } }
+    /// Writes a correction of the words where it has to go further than this edit (EditorDesk.onWords).
+    @ObservationIgnored var writesWords: ((WordsFix) -> Void)?
+    @ObservationIgnored var typing: Task<Void, Never>?
+    /// The typed words that wait for the hands to rest (`typeCaption`).
+    @ObservationIgnored var typedLine: (line: CaptionTrack.Line, text: String)?
     /// What `lineWords` were read from; another source makes them stale.
     @ObservationIgnored var lineWordsSource: TranscriptWordsSource?
     /// `tools recorder words` runs.
@@ -166,6 +190,18 @@ final class EditorModel {
     @ObservationIgnored var refreshes = 0
     /// The window around it says itself what changed: no banner, no flash and no jump for an edit from outside.
     @ObservationIgnored var isQuiet = false
+    /// Which look's rules the model follows (which tool a choice opens). A test sets it, so it does not hang on a saved preference.
+    @ObservationIgnored var isCutout = RecorderSkin.isCutout
+    /// The window around a desk takes the click on the picture (EditorDesk).
+    @ObservationIgnored var onClick: ((CGPoint, CGSize) -> Bool)?
+    /// The window around a desk knows who else can take a look.
+    @ObservationIgnored var copyPanel: ((ItemRef, @escaping () -> Void) -> CopyLookPanel?)?
+    /// The second of the source that the playhead stood on last (restUs).
+    @ObservationIgnored var lastRestUs: Int64 = 0
+    /// What lay under the last click on the picture, so that a second one takes the thing below.
+    @ObservationIgnored var clicks = HandleStack<ItemRef>()
+    /// The width over the height of the files that layers show, by their names.
+    var fileShapes: [String: Double] = [:]
     /// Pixels of the timeline per second; the transport's slider sets it.
     var pointsPerSecond: Double = 0
 
@@ -230,6 +266,8 @@ final class EditorModel {
     }
 
     static func readTitle(video: String) -> String {
+        let span = HubPerf.begin("recorder.manifest.title")
+        defer { span.end() }
         let url = URL(fileURLWithPath: video)
         let folder = url.deletingLastPathComponent()
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("recording.json")) else { return url.lastPathComponent }
@@ -281,6 +319,8 @@ final class EditorModel {
     /// What the Export tab lists before an export, for the edit as saved at `checkedRevision`.
     var issues: [EditIssue] = []
     var checkedRevision: Int?
+    /// Why the last check gave no answer; nil while it did.
+    var checkFailure: String?
     /// The revision the shown issues belong to, once the check answered (a snapshot waits for it).
     var issuesRevision: Int?
 
@@ -290,6 +330,7 @@ final class EditorModel {
     }
 
     func close() {
+        flushTyping()
         renderTask?.cancel()
         renderID = nil
         renderedPreview = nil
@@ -312,6 +353,8 @@ final class EditorModel {
 
 extension EditorModel {
     private func updateLayerRows() {
+        let span = HubPerf.begin("recorder.layers.rows", "\(project.clips.count) clips")
+        defer { span.end() }
         rowClips = TimelineMap.placed(project)
         layerRows = EditorLayerRow.rows(in: project, clips: rowClips)
         layerRowIDs = layerRows.map(\.id)
@@ -323,7 +366,7 @@ extension EditorModel {
         guard shows(.picture) else { return nil }
         if case let .layer(id) = selection { return layersByID[id] }
         // The page of the new look shows the values of a layer only when one is chosen.
-        return !RecorderSkin.isCutout && project.layers?.media.isEmpty == false ? layerRows.first : nil
+        return !isCutout && project.layers?.media.isEmpty == false ? layerRows.first : nil
     }
 
     func selectLayer(_ id: String) {
@@ -333,7 +376,7 @@ extension EditorModel {
     }
 
     /// Whether the controls of this tool are on the screen: its page, or the classic tab that has them.
-    func shows(_ tool: EditorToolID) -> Bool { RecorderSkin.isCutout ? self.tool == tool : tab.tools.contains(tool) }
+    func shows(_ tool: EditorToolID) -> Bool { isCutout ? self.tool == tool : tab.tools.contains(tool) }
 
     /// Refreshing discovery can remove a replacement as well as introduce one.
     func adoptSourceAudioFacts(_ facts: EditProject.AudioFacts, for video: String) {
@@ -377,6 +420,8 @@ extension EditorModel {
     }
 
     private func updateSoundRows() {
+        let span = HubPerf.begin("recorder.sound.rows")
+        defer { span.end() }
         let video = URL(fileURLWithPath: project.source.video)
         let folder = video.deletingLastPathComponent()
         let facts = sourceAudioFacts ?? .init(movieTracks: audioTrackCount, mixedFrom: [])
@@ -412,6 +457,8 @@ extension EditorModel {
 
     /// Fold the recorded inputs once per load or edit. Scrolling reads the same 1,200 buckets at any zoom.
     private func updateOverview() {
+        let span = HubPerf.begin("recorder.sound.overview", "\(overviewRows.count) rows")
+        defer { span.end() }
         let duration = project.source.durationUs
         guard !overviewRows.isEmpty, duration > 0 else { overviewPeaks = []; return }
         let buckets = 1200

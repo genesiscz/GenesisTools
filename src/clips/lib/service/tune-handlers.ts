@@ -1,4 +1,5 @@
 import { formatNamed } from "@genesiscz/utils/recording-editor/formats";
+import { sourceTimeOf } from "@genesiscz/utils/recording-editor/project";
 import type { TextLook } from "@genesiscz/utils/recording-editor/text-look";
 import { RpcError } from "@genesiscz/utils/rpc/errors";
 import { inEveryShape } from "../audience/in-shapes";
@@ -256,6 +257,7 @@ export function tuneHandlers({ clipOf, detail, changed, renderStill }: DoorParts
                 captions?: TextLook;
                 bare?: true;
                 atSec?: number;
+                playsAtSec?: number;
                 width?: number;
             },
             { signal }: { signal: AbortSignal }
@@ -267,13 +269,18 @@ export function tuneHandlers({ clipOf, detail, changed, renderStill }: DoorParts
                 const { format } = params;
                 const state = await doors.state(params);
                 const { effect } = params;
-                const wanted = params.atSec ?? faceSecOf(clip.movie, state.input.facts) ?? clip.durationSec / 3;
+                const played =
+                    params.playsAtSec === undefined
+                        ? undefined
+                        : sourceTimeOf(state.edit, params.playsAtSec * 1e6) / 1e6;
+                const wanted =
+                    params.atSec ?? played ?? faceSecOf(clip.movie, state.input.facts) ?? clip.durationSec / 3;
                 const seen = effect ? planSeen(state, { effect, atSec: wanted, values: params.values }) : null;
                 const atSec = seen ? seenAt(seen.proposal) : wanted;
                 const plan = seen
                     ? seen.plan
                     : params.look
-                      ? planLook(state, params.look)
+                      ? planLook(state, params.look, { replace: true })
                       : params.hook !== undefined
                         ? planHook(state, params.hook)
                         : params.item
@@ -374,13 +381,13 @@ export function tuneHandlers({ clipOf, detail, changed, renderStill }: DoorParts
         }: Shape & { effect: string; atSec: number; values?: ParamValues }) =>
             answered(() => doors.add(shape, effect, atSec, values)),
         "clip.hook.set": (params: Shape & { text: string }) => make(params, (state) => planHook(state, params.text)),
-        "clip.look": (params: Shape & { look: Partial<ClipLook> }) => {
-            const { look, ...shape } = params;
+        "clip.look": (params: Shape & { look: Partial<ClipLook>; replace?: true }) => {
+            const { look, replace, ...shape } = params;
             const { audience, ...ofShape } = look;
             const { captions, ...others } = ofShape;
 
             if (!shape.format) {
-                return make(shape, (state) => planLook(state, look));
+                return make(shape, (state) => planLook(state, look, { replace }));
             }
 
             // Who may watch it says what is heard, and that is one thing in every shape.
@@ -388,18 +395,18 @@ export function tuneHandlers({ clipOf, detail, changed, renderStill }: DoorParts
                 return answered(async () => {
                     const { warnings } = await inEveryShape(
                         { clip: clipOf(shape.clipId), format: shape.format },
-                        (state) => planLook(state, { audience })
+                        (state) => planLook(state, { audience }, { replace })
                     );
                     return Object.keys(ofShape).length === 0
                         ? doors.answer(shape, warnings)
-                        : make(shape, (state) => withoutCuts(state, planLook(state, ofShape)));
+                        : make(shape, (state) => withoutCuts(state, planLook(state, ofShape, { replace })));
                 });
             }
 
             // In another shape the captions are the ones of the clip or of the video, so the switch only hides them there.
             return captions !== undefined && Object.keys(others).length === 0
                 ? answered(() => doors.captionsBack(shape, captions))
-                : make(shape, (state) => withoutCuts(state, planLook(state, look)));
+                : make(shape, (state) => withoutCuts(state, planLook(state, look, { replace })));
         },
         "look.defaults": ({
             look,

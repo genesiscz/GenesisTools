@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { readLiveServiceEntry } from "@genesiscz/utils/rpc/service-entry";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
 
@@ -7,7 +8,7 @@ export async function takeInService(params: Record<string, unknown>): Promise<un
     const launch = await launchClipsService();
 
     if (launch.status === "failed") {
-        throw new Error("The clips service did not start. Look at it with `tools clips serve`.");
+        throw new Error(`The clips service did not start. Look at it with \`${toolCommand("clips serve")}\`.`);
     }
 
     const entry = readLiveServiceEntry(clipsServiceDir());

@@ -1,6 +1,7 @@
+import AppKit
 import CoreImage
-@testable import GenesisToolsRecorder
 import XCTest
+@testable import GenesisToolsRecorder
 
 /// grade.cases.json (grade.ts) holds the Swift colour to the TypeScript one.
 final class RecorderGradeTests: XCTestCase {
@@ -51,4 +52,36 @@ final class RecorderGradeTests: XCTestCase {
         XCTAssertGreaterThan(bright[1], before[1])
         XCTAssertEqual(pixel(GradeValues.neutral.draw(on: orange)), before)
     }
+
+    @MainActor
+    func testTheKeyOfTheComparisonIsOfItsWindowAndItsReleaseAlwaysEndsIt() {
+        let key = CompareKey(), own = NSObject(), other = NSObject()
+        key.window = own
+        var shown: [Bool] = []
+        let press = { (isDown: Bool, window: AnyObject, modifiers: NSEvent.ModifierFlags, isTyping: Bool) in
+            key.take(.init(isDown: isDown, characters: "\\", keyCode: 42, modifiers: modifiers, window: window, isTyping: isTyping), show: { shown.append($0) })
+        }
+        XCTAssertFalse(press(true, other, [], false), "another window keeps its key")
+        XCTAssertFalse(press(true, own, .command, false))
+        XCTAssertFalse(press(true, own, [], true))
+        XCTAssertEqual(shown, [])
+        XCTAssertTrue(press(true, own, [], false))
+        XCTAssertTrue(press(false, own, .command, true), "the release with a key held and in a field")
+        XCTAssertEqual(shown, [true, false])
+        XCTAssertFalse(press(false, own, [], false), "a release without its press goes on")
+        XCTAssertTrue(press(true, own, [], false))
+        key.release { shown.append($0) }
+        XCTAssertEqual(shown, [true, false, true, false])
+    }
+
+    @MainActor
+    func testGradePicturesThatDidNotComeSaySo() async {
+        let project = EditProject.whole(video: "/none.mp4", durationUs: 20_000_000, width: 1920, height: 1080, cursor: nil, recording: nil)
+        let model = EditorModel.on(FakeServiceLink(project: project), store: ProjectStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("grade-\(UUID().uuidString).json")))
+        let pictures = GradePictures()
+        await pictures.show(model)
+        XCTAssertNotNil(pictures.failure)
+        XCTAssertTrue(pictures.graded.isEmpty)
+    }
+
 }

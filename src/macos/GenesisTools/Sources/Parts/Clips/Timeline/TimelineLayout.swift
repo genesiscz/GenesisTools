@@ -25,7 +25,7 @@ enum TimelineLane: Int, CaseIterable {
         case "text", ClipsKind.note: .text
         case "zoom": .zoom
         case "layer", "shape", "redaction": .onTop
-        case "voiceover", "mute": .music
+        case "voiceover", "music", "mute": .music
         default: nil
         }
     }
@@ -69,7 +69,12 @@ struct TimelineLayout: Equatable {
     var scenesFrame: CGRect { frames[.layout] ?? .zero }
     var pictureFrame: CGRect { frames[.picture] ?? .zero }
     var soundFrame: CGRect { frames[.sound] ?? .zero }
-    var musicFrame: CGRect { frames[.music] ?? .zero }
+    /// The last row of its lane: the songs of the stream.
+    var musicFrame: CGRect {
+        guard let lane = frames[.music] else { return .zero }
+        let height = blockHeight(.music)
+        return CGRect(x: lane.minX, y: lane.minY + CGFloat(max(1, rows[.music] ?? 1) - 1) * (height + Self.rowGap), width: lane.width, height: height)
+    }
 
     /// A lane while the layout is worked out: what it likes to have, and what it needs to be read.
     private struct Wish { let lane: TimelineLane; var height: CGFloat; let least: CGFloat; let most: CGFloat }
@@ -79,14 +84,16 @@ struct TimelineLayout: Equatable {
         let width = max(1, size.width - Self.labels - Self.trailing)
         var rows: [TimelineLane: Int] = [:]
         for bar in content.bars { rows[bar.lane] = max(rows[bar.lane] ?? 0, bar.row + 1) }
-        if !content.music.isEmpty { rows[.music] = max(1, rows[.music] ?? 0) }
+        // What is heard in the stream itself has a row under the sounds that somebody added.
+        if !content.music.isEmpty { rows[.music] = (rows[.music] ?? 0) + 1 }
         self.rows = rows
         var wishes = TimelineLane.allCases.compactMap { Self.wish($0, rows: rows[$0] ?? 0, content: content) }
         let moments: CGFloat = content.moments.isEmpty ? 0 : 12
         // A clip with something in every lane has no room for all of them. The sound goes first, then what belongs to
         // another tool. The words, the pictures and the open lane stay: a person finds a moment by them.
         let least = { Self.ruler + 8 + moments + wishes.reduce(0) { $0 + $1.least + Self.gap + Self.edge } }
-        for lane in [TimelineLane.sound, .music, .layout, .effects, .onTop, .zoom, .text] where lane != content.focus && least() > size.height { wishes.removeAll { $0.lane == lane } }
+        let open = Self.open(content.focus)
+        for lane in [TimelineLane.sound, .music, .layout, .effects, .onTop, .zoom, .text] where !open.contains(lane) && least() > size.height { wishes.removeAll { $0.lane == lane } }
         let room = size.height - Self.ruler - 8 - CGFloat(wishes.count) * (Self.gap + Self.edge) - moments
         let free = room - wishes.reduce(0) { $0 + $1.height }
         if free < 0 {
@@ -113,6 +120,9 @@ struct TimelineLayout: Equatable {
         (self.frames, momentsFrame) = (frames, marks)
     }
 
+    /// The rows that stay for the open tool. The page of the sound has two: what is heard in the stream, and what was added to it.
+    private static func open(_ focus: TimelineLane?) -> Set<TimelineLane> { focus == .sound ? [.sound, .music] : focus.map { [$0] } ?? [] }
+
     private static func wish(_ lane: TimelineLane, rows: Int, content: TimelineContent) -> Wish? {
         let isOpen = content.focus == lane
         func wish(_ height: CGFloat, _ least: CGFloat, _ most: CGFloat? = nil) -> Wish { Wish(lane: lane, height: height, least: least, most: max(height, most ?? height)) }
@@ -128,7 +138,7 @@ struct TimelineLayout: Equatable {
         case .rude: return content.rude.isEmpty ? nil : content.focus == .words ? wish(27, 20) : wish(22, 17)
         case .layout: return content.scenes.isEmpty ? nil : isOpen ? wish(44, 32) : wish(18, 14)
         case .picture: return isOpen ? wish(58, 36, 150) : wish(40, 24, 130)
-        case .sound: return isOpen ? wish(48, 32, 110) : wish(28, 16, 90)
+        case .sound: return isOpen ? wish(48, 24, 110) : wish(28, 16, 90)
         }
     }
 

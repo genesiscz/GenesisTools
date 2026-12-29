@@ -1,6 +1,6 @@
 import { middleOf } from "./crop";
 import { type FactOf, type FactsFile, factsOf } from "./facts";
-import { reactionOf } from "./scenes/side-by-side";
+import { NOTHING, reactionOf } from "./scenes/side-by-side";
 
 export type HeadFact = FactOf<"head">;
 
@@ -51,7 +51,8 @@ export function meantAt(
             return { head, much: reactionOf(facts, near.filter(isHis), during) };
         })
         .sort((a, b) => b.much - a.much);
-    const isClear = first.much >= CLEARLY * second.much;
+    // Two who do nothing at all are a tie too.
+    const isClear = first.much > NOTHING && first.much >= CLEARLY * second.much;
     return { head: isClear ? first.head : nearest, isClear };
 }
 

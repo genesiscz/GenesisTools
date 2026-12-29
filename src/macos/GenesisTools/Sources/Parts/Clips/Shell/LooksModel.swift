@@ -14,7 +14,7 @@ final class LooksModel {
     /// The chosen effect on the clip of the stage.
     let seen: EffectSeen
     let bare: BareStills
-    var tab = Tab.captions
+    var tab = Tab.captions { didSet { if tab != oldValue { HubMainBusy.measure("clips.looks.tab") } } }
     var group: String?
     /// How many tiles stand in a row; the page says it.
     @ObservationIgnored var columns = 4
@@ -56,6 +56,8 @@ final class LooksModel {
 
     /// The page shows its looks on this clip. What came into it by itself is shown best, then what can stand in it.
     func explain(_ clip: String?) async {
+        let span = HubPerf.begin("clips.looks.explain", clip ?? "", awaits: true)
+        defer { span.end() }
         guard let clip, backend.methods.contains(ClipsAPI.ExplainClip.name), let read = try? await backend.call(ClipsAPI.ExplainClip.self, .init(clipId: clip)) else { return }
         came = Set(read.effects.filter(\.came).map(\.effect))
         canStand = Set(read.effects.filter { $0.notByHand == nil }.map(\.effect))
@@ -65,6 +67,8 @@ final class LooksModel {
     }
 
     func read() async {
+        let span = HubPerf.begin("clips.looks.read", awaits: true)
+        defer { span.end() }
         await effects.reload()
         chooseFirst()
     }
@@ -73,7 +77,7 @@ final class LooksModel {
     func chooseFirst() {
         guard !shown.contains(where: { $0.id == chosen }),
               let first = shown.first(where: { came.contains($0.id) && EffectSeen.isSeen($0) }) ?? shown.first(where: { $0.on && canStand.contains($0.id) }) ?? shown.first(where: \.on) ?? shown.first else { return }
-        choose(first.id)
+        choose(first.id, byHand: false)
         byItself = [first.id]
         walked += 1
     }
@@ -82,21 +86,24 @@ final class LooksModel {
     private func chooseAnother() -> Bool {
         guard let last = byItself.last, last == chosen, byItself.count < 12, let next = shown.first(where: { $0.on && !byItself.contains($0.id) && (canStand.isEmpty || canStand.contains($0.id)) }) else { return false }
         let tried = byItself + [next.id]
-        choose(next.id)
+        choose(next.id, byHand: false)
         byItself = tried
         walked += 1
         return true
     }
 
-    func choose(_ id: String) {
+    func choose(_ id: String, byHand: Bool = true) {
         byItself = []
         guard chosen != id else { return }
+        if byHand { HubMainBusy.measure("clips.looks.choose") }
         chosen = id
         defaults = .loading
         Task { await readDefaults(id) }
     }
 
     func readDefaults(_ id: String) async {
+        let span = HubPerf.begin("clips.looks.defaults", id, awaits: true)
+        defer { span.end() }
         do {
             let read = try await backend.call(ClipsAPI.EffectStart.self, .init(effect: id, scope: streamer == nil ? "all" : "streamer", streamer: streamer))
             if chosen == id { defaults = .loaded(read) }
@@ -121,6 +128,8 @@ final class LooksModel {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             do {
+                let span = HubPerf.begin("clips.looks.save", id, awaits: true)
+                defer { span.end() }
                 _ = try await backend.call(ClipsAPI.EffectStart.self, .init(effect: id, scope: own == nil ? "all" : "streamer", streamer: own, values: values))
                 if chosen == id { seen.again() }
             } catch {

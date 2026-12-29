@@ -6,6 +6,7 @@ import { median } from "../motion";
 import type { ParamValues } from "../params";
 import { bandsOf, type StackWishes, steadyStack } from "../stack";
 import { backdrops, coversOn } from "./backdrop";
+import { closerCamera } from "./camera-closer";
 import { columnsOf } from "./columns";
 import { cornerFor } from "./corner";
 import { faceAlone } from "./face-alone";
@@ -223,10 +224,20 @@ export function arrange(given: ArrangeInput): LayoutSpan {
 function streamed({ boxes, values, facts, span, source, canvas }: ArrangeInput): LayoutSpan {
     const layout = "as-streamed";
     const view = { facts, span, source, windows: smallCameras(boxes), aspect: canvas.width / canvas.height };
-    const crop = values.clean === false ? WHOLE : cleanStream(view);
-    return crop.width >= 1
-        ? { kind: "source", ...span, layout }
-        : { kind: "parts", ...span, layout, parts: [{ part: "picture", source: crop, canvas: WHOLE, shape: "rect" }] };
+    // A camera that fills the picture has no small window beside it, so cleaning finds nothing: it comes closer instead.
+    const closer =
+        values.clean !== false && isFull(boxes.camera)
+            ? closerCamera({ facts, span, source, aspect: view.aspect })
+            : null;
+    const crop = closer && "crop" in closer ? closer.crop : values.clean === false ? WHOLE : cleanStream(view);
+
+    // A narrower shape than the canvas can cut height only, at the whole width.
+    if (crop.width >= 1 && crop.height >= 1) {
+        const why = closer && "why" in closer ? closer.why : undefined;
+        return { kind: "source", ...span, layout, ...(why ? { why } : {}) };
+    }
+
+    return { kind: "parts", ...span, layout, parts: [{ part: "picture", source: crop, canvas: WHOLE, shape: "rect" }] };
 }
 /** The camera shows as much beside the head as it needs. A box that a person drew shows as he drew it. */
 function withRoom(input: ArrangeInput): ArrangeInput {

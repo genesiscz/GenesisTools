@@ -72,6 +72,21 @@ const spans = (items: ReadonlyArray<{ startUs: number; endUs: number }> | undefi
     (items ?? []).map((item) => [sec(item.startUs), sec(item.endUs)]);
 
 describe("an edit on a movie that was built again", () => {
+    test("a camera path with every point in a deleted stretch goes, and the edit stays valid", () => {
+        const walked = editProjectSchema.parse({
+            ...edit,
+            frame: { layout: { focusTrack: [{ atUs: 5 * s, x: 0.5, y: 0.5 }] } },
+        });
+        const deleted: Stretch[] = [
+            { was: [0, 4 * s], now: [0, 4 * s] },
+            { was: [4 * s, 8 * s], now: null },
+            { was: [8 * s, 12 * s], now: [4 * s, 8 * s] },
+        ];
+        const { edit: next, lost } = retimeSource(walked, deleted, { ...walked.source, durationUs: 8 * s });
+        expect(next.frame?.layout?.focusTrack).toBeUndefined();
+        expect(lost).toContain("a point of the camera path");
+    });
+
     test("everything moves with its sentence, and a corrected caption of changed words is named as lost", () => {
         const { edit: next, lost } = retimeSource(edit, LONGER, { ...edit.source, durationUs: 15.5 * s });
         expect(next.clips.map((clip) => [sec(clip.fromUs), sec(clip.toUs)])).toEqual([[0, 15.5]]);
@@ -182,7 +197,9 @@ describe("an edit on a movie that was built again", () => {
             "camera.hidden",
             "audio.lanes[].mutedRanges",
         ].flatMap((list) => [`${list}[].startUs`, `${list}[].endUs`]);
-        const tracks = ["texts", "shapes", "redactions", "layers.media"].map((list) => `${list}[].track[].atUs`);
+        const tracks = ["zooms", "texts", "shapes", "redactions", "layers.media"].map(
+            (list) => `${list}[].track[].atUs`
+        );
         // How long a sound is, where it begins in its own file, and what a part export knows about the whole.
         const lengths = [
             "source.durationUs",
@@ -192,5 +209,89 @@ describe("an edit on a movie that was built again", () => {
             "audio.music.inWhole.lengthUs",
         ];
         expect([...found].sort()).toEqual([...moved, ...pairs, ...tracks, ...lengths].sort());
+    });
+});
+
+describe("the order in which an edit plays, on a movie that was built again", () => {
+    const same: Stretch[] = [0, 4, 8].map((from) => ({
+        was: [from * s, (from + 4) * s],
+        now: [from * s, (from + 4) * s],
+    }));
+    const clips = (parts: Array<[number, number]>) =>
+        parts.map(([from, to], index) => ({ id: `c${index}`, fromUs: from * s, toUs: to * s, speed: 1 }));
+    const played = (parts: Array<[number, number]>, stretches: readonly Stretch[] = same, seconds = 12) =>
+        retimeSource({ ...edit, clips: clips(parts) }, stretches, {
+            ...edit.source,
+            durationUs: seconds * s,
+        }).edit.clips.map((clip) => [sec(clip.fromUs), sec(clip.toUs)]);
+
+    test("an order that a person made stays, and a new stretch comes after what stands before it", () => {
+        const own: Array<[number, number]> = [
+            [8, 12],
+            [0, 4],
+            [4, 8],
+        ];
+        expect(played(own)).toEqual(own);
+
+        const grown: Stretch[] = [
+            { was: [0, 4 * s], now: [0, 4 * s] },
+            { was: null, now: [4 * s, 6 * s] },
+            { was: [4 * s, 8 * s], now: [6 * s, 10 * s] },
+            { was: [8 * s, 12 * s], now: [10 * s, 14 * s] },
+        ];
+        expect(played(own, grown, 14)).toEqual([
+            [10, 14],
+            [0, 4],
+            [4, 6],
+            [6, 10],
+        ]);
+    });
+
+    test("an edit that played the movie in its own order plays the new movie in the new one's", () => {
+        const swapped: Stretch[] = [
+            { was: [0, 4 * s], now: [4 * s, 8 * s] },
+            { was: [4 * s, 8 * s], now: [0, 4 * s] },
+        ];
+        expect(
+            played(
+                [
+                    [0, 4],
+                    [4, 8],
+                ],
+                swapped,
+                8
+            )
+        ).toEqual([
+            [0, 4],
+            [4, 8],
+        ]);
+    });
+
+    test("a saved copy keeps what the edit keeps of a span that began in a stretch that is gone", () => {
+        const without: Stretch[] = [
+            { was: [0, 4 * s], now: [0, 4 * s] },
+            { was: [4 * s, 8 * s], now: null },
+            { was: [8 * s, 12 * s], now: [4 * s, 8 * s] },
+        ];
+
+        expect(retimeRecord({ id: "z2", startUs: 7 * s, endUs: 9 * s }, without)).toEqual({
+            id: "z2",
+            startUs: 4 * s,
+            endUs: 5 * s,
+        });
+        expect(retimeRecord<unknown>({ op: "cut", from: 3, to: "0:05" }, without)).toEqual({
+            op: "cut",
+            from: 3,
+            to: 4,
+        });
+        expect(retimeRecord([{ startUs: 5 * s, endUs: 7 * s }], without)).toEqual([]);
+        const words = [
+            { fromUs: 5 * s, toUs: 6 * s },
+            { fromUs: 9 * s, toUs: 10 * s },
+        ];
+        expect(retimeRecord<unknown>({ startUs: 5 * s, endUs: 10 * s, words }, without)).toEqual({
+            startUs: 4 * s,
+            endUs: 6 * s,
+        });
     });
 });

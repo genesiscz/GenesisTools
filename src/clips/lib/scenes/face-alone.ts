@@ -160,6 +160,11 @@ export function faceAlone({
         }
     }
 
+    // Too few readings in every beat: nobody to show, so the caller lays the stretch out another way.
+    if (shots.length === 0) {
+        return null;
+    }
+
     return shots.map(({ seat, beats }, index) => {
         const webcam = cropAt({ ...seat, person: partOf(seat, beats) }, aspect, source);
         return {

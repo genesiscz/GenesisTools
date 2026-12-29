@@ -7,6 +7,7 @@ struct WordTools: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.wordTools")
         HStack(spacing: 8) {
             if let correction = model.edit.correction, model.edit.word == nil {
                 said("“\(correction.find)” stands in \(Plural.count(correction.more, "more place"))")

@@ -3,8 +3,11 @@ import { planCamera } from "../camera-path";
 import type { Box, Fact, FactOf } from "../facts";
 import { type LayoutSpan, onCanvas, personsCutBy, planLayout } from "../layout";
 import { openZones, textBox, textRoom } from "../place-text";
-import { contextWith, factsWith, HEAD, heads, SOURCE, WEBCAM } from "../test-facts";
-import { type PlacedPart, partsOf } from "./arrange";
+import { contextWith, factsWith, HEAD, heads, SOURCE, speech, WEBCAM } from "../test-facts";
+import { arrange, type PlacedPart, partsOf, placedOn } from "./arrange";
+import { closerCamera } from "./camera-closer";
+import { cutTexts, roomFor } from "./head-room";
+import { layoutRow } from "./layouts";
 import { partsWithPauses, pauseEnd, pauseFlags, pauseStart } from "./pauses";
 import { acrossOf, personsIn } from "./persons";
 import { SIZE } from "./pictures";
@@ -38,6 +41,50 @@ const layoutOf = (facts: Fact[], alone = false, asked = false) =>
         wishes: { faceHeight: null, swap: false, facePart: null, gamePart: null, alone, asked },
         may: { stack: () => true, head: () => true },
     });
+
+describe("a camera that fills a wide picture", () => {
+    const line = (x: number, y: number, width: number): Extract<Fact, { kind: "screen-text" }> => ({
+        kind: "screen-text",
+        atSec: 0,
+        toSec: 29,
+        readings: 30,
+        box: { x, y, width, height: 0.02 },
+        text: "alice 500",
+    });
+    // A list of names at the top left and a bar along the bottom, as a stream writes them.
+    // The bar rotates its names, so no one line of it stands for long.
+    const bar = [0, 10, 20].map((atSec): Fact => ({ ...line(0.02, 0.94, 0.4), atSec, toSec: atSec + 9, readings: 9 }));
+    const chrome = [line(0.01, 0.03, 0.16), line(0.01, 0.12, 0.17), ...bar];
+    const personAt = (x: number) => heads(0, 30, () => ({ x, y: 0.3, width: 0.13, height: 0.26 }));
+    const planned = (facts: Fact[]) =>
+        arrange({
+            row: layoutRow("as-streamed"),
+            boxes: { camera: FULL },
+            byHand: new Set(),
+            values: {},
+            facts: factsWith(facts),
+            span: { fromSec: 0, toSec: 30 },
+            source: SOURCE,
+            canvas: { width: 1920, height: 1080 },
+            cutOut: false,
+        });
+
+    test("comes closer between the list and the bar, with both heads whole", () => {
+        const span = planned([...chrome, ...personAt(0.2), ...personAt(0.6)]);
+        const crop = partsOf(span)[0]?.source ?? FULL;
+        expect(crop.y).toBeGreaterThan(0.14);
+        expect(crop.y + crop.height).toBeLessThan(0.93);
+        expect(crop.width).toBeCloseTo(crop.height, 2);
+        expect(crop.x).toBeLessThanOrEqual(0.2);
+        expect(crop.x + crop.width).toBeGreaterThanOrEqual(0.73);
+    });
+
+    test("stays as it was streamed and says why where a closer window would cut a head", () => {
+        const span = planned([...chrome, ...personAt(0.03), ...personAt(0.84)]);
+        expect(span).toMatchObject({ kind: "source", layout: "as-streamed" });
+        expect(span.kind === "source" && span.why).toContain("would cut a head");
+    });
+});
 
 describe("the room for a head", () => {
     test("a head that is as wide as the picture gets a wider one that stands still and cuts nothing", () => {
@@ -322,5 +369,120 @@ describe("the background beside a face with room", () => {
         const tops: Fact = { kind: "matte", fromSec: 0, toSec: 30, box: FULL, score: 1, tops: [{ atSec: 1, y: 0.03 }] };
         expect(coversOf([...low, tops])).toHaveLength(1);
         expect(coversOf(high)).toEqual([]);
+    });
+});
+
+describe("the window of a camera", () => {
+    const whole = { x: 0, y: 0, width: 1, height: 1 };
+    const span = { fromSec: 0, toSec: 30 };
+    const roomOf = (facts: Fact[], box: Box) =>
+        roomFor({ facts: factsWith(facts), span, box, source: SOURCE, canvas: CANVAS });
+    const still = (box: Box): Fact => ({ kind: "still", ...span, box });
+
+    test("a head that leans out of the camera does not make the window the whole camera", () => {
+        const camera = { x: 0.2, y: 0, width: 0.8, height: 1 };
+        const atEdge = heads(0, 30, () => ({ x: 0.9, y: 0.3, width: 0.1, height: 0.2 }));
+        expect(roomOf(atEdge, camera).width).toBeLessThan(camera.width);
+    });
+
+    test("a face on the wall behind him does not widen it", () => {
+        const facts = [
+            ...heads(0, 30, () => ({ x: 0.5, y: 0.3, width: 0.1, height: 0.2 })),
+            ...heads(0, 30, () => ({ x: 0.05, y: 0.3, width: 0.03, height: 0.05 })),
+        ];
+        expect(roomOf(facts, whole).width).toBeLessThan(0.7);
+    });
+
+    test("the head in another camera does not keep the texts above the head of this one", () => {
+        const lower = { x: 0, y: 0.5, width: 1, height: 0.5 };
+        const facts = [
+            ...heads(0, 30, () => ({ x: 0.45, y: 0.75, width: 0.08, height: 0.15 })),
+            ...heads(0, 30, () => ({ x: 0.45, y: 0.05, width: 0.08, height: 0.15 })),
+            still({ x: 0, y: 0.5, width: 0.36, height: 0.05 }),
+        ];
+        expect(roomOf(facts, lower).y).toBeGreaterThan(0.5);
+    });
+
+    test("one cover for two texts reaches as far down as the taller one", () => {
+        const facts = factsWith([
+            still({ x: 0.2, y: 0.02, width: 0.15, height: 0.1 }),
+            still({ x: 0.36, y: 0.05, width: 0.29, height: 0.02 }),
+        ]);
+        const window = { x: 0.3, y: 0, width: 0.3, height: 1 };
+        const [cover, ...more] = cutTexts({ facts, span, box: whole, window });
+        expect(more).toEqual([]);
+        expect(cover.y + cover.height).toBeCloseTo(0.132, 3);
+    });
+
+    const line = (y: number, atSec: number, toSec: number): Fact => ({
+        kind: "screen-text",
+        atSec,
+        toSec,
+        readings: toSec - atSec + 1,
+        box: { x: 0.02, y, width: 0.3, height: 0.02 },
+        text: "alice 500",
+    });
+    const middle = heads(0, 30, () => ({ x: 0.45, y: 0.3, width: 0.1, height: 0.2 }));
+
+    test("comes closer past the bar of this stretch, not past one that stood higher before it", () => {
+        const facts = factsWith([line(0.9, 0, 2), line(0.97, 10, 29), ...middle]);
+        const closer = closerCamera({ facts, span: { fromSec: 10, toSec: 30 }, source: SOURCE, aspect: 9 / 16 });
+        const crop = closer && "crop" in closer ? closer.crop : null;
+        expect((crop?.y ?? 0) + (crop?.height ?? 0)).toBeCloseTo(0.945, 3);
+    });
+
+    test("a crop of the whole width that cuts height is shown, not thrown away", () => {
+        const stack = arrange({
+            row: layoutRow("as-streamed"),
+            boxes: { camera: whole },
+            byHand: new Set(),
+            values: {},
+            facts: factsWith([line(0.048, 0, 29), line(0.875, 0, 29), ...middle]),
+            span,
+            source: { width: 1440, height: 1080 },
+            canvas: { width: 1920, height: 1080 },
+        });
+        expect(partsOf(stack)[0]?.source).toMatchObject({ width: 1, height: 0.75 });
+    });
+});
+
+describe("what stays free of a text", () => {
+    const stack = {
+        kind: "stack" as const,
+        fromSec: 0,
+        toSec: 30,
+        seam: 0.41,
+        webcam: { x: 0.67, y: 0.75, width: 0.19, height: 0.25 },
+        game: { x: 0.137, y: 0, width: 0.536, height: 1 },
+    };
+    const during = { fromSec: 2, toSec: 6 };
+
+    test("a caption of the source that stands in the game is kept off", () => {
+        const caption = { x: 0.3, y: 0.56, width: 0.2, height: 0.04 };
+        const said = speech(2, "dneska konečně vyhrajeme celou tuhle partii kluci moji");
+        const lines = [2, 3, 4].map((atSec, i): Fact => {
+            const text = ["dneska konečně", "vyhrajeme celou", "tuhle partii"][i] ?? "";
+            return { kind: "screen-text", atSec, text, box: caption };
+        });
+        const context = contextWith({ layout: [stack] });
+        const at = placedOn(partsOf(stack), caption) ?? FULL;
+
+        expect(textRoom({ facts: factsWith(said), context }).placeBox([at], during)).toEqual(at);
+        expect(textRoom({ facts: factsWith([...said, ...lines]), context }).placeBox([at], during)).toBeUndefined();
+    });
+
+    test("his window is kept off while his face is not found, also by a caller that may cover other faces", () => {
+        const camera: PlacedPart = {
+            part: "camera",
+            source: WEBCAM,
+            canvas: { x: 0, y: 0, width: 1, height: 0.3 },
+            shape: "rect",
+        };
+        const context = contextWith({
+            layout: [{ kind: "parts", fromSec: 0, toSec: 30, parts: [camera] } as LayoutSpan],
+        });
+        const at = { x: 0.3, y: 0.15, width: 0.4, height: 0.05 };
+
+        expect(textRoom({ facts: factsWith([]), context }).placeBox([at], during)).toBeUndefined();
     });
 });

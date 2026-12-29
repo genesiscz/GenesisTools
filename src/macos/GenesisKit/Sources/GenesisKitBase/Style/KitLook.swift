@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// How the kit's controls draw their surfaces. A control never chooses a fill, a stroke or a radius by itself: it
@@ -184,6 +185,14 @@ public struct KitSurface {
         self.glyph = glyph ?? label
         self.brightness = brightness
         self.indicator = indicator
+    }
+
+    /// Black or white letters, whichever reads better on a fill that the caller chose.
+    public static func letters(on fill: Color) -> Color {
+        guard let rgb = NSColor(fill).usingColorSpace(.sRGB) else { return .white }
+        let linear = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        // Above this luminance black has the stronger contrast.
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] > 0.179 ? .black : .white
     }
 
     /// A stroke in one colour.

@@ -72,4 +72,13 @@ final class EditingToolTests: XCTestCase {
         XCTAssertEqual(ToolGroups.pitch(room: 400, tools: 14, groups: 5, between: 41...66), 41, "closer is not readable, so it scrolls")
         XCTAssertEqual(ToolGroups.pitch(room: 2000, tools: 3, groups: 1, between: 41...66), 66)
     }
+
+    func testEveryToolOfTheClipEditorIsOnTheRailOfALowWindow() {
+        // The rail of a window that is 720 high has about 610 for its 15 tools.
+        let low = ToolGroups.row(room: 610, tools: 15, groups: 6), usual = ToolGroups.row(room: 800, tools: 15, groups: 6)
+        XCTAssertLessThanOrEqual(low.pitch * 15 + low.gap * 5, 610)
+        XCTAssertLessThan(low.gap, usual.gap)
+        XCTAssertGreaterThanOrEqual(usual.pitch, 41, "nothing moves closer while there is room")
+        XCTAssertGreaterThanOrEqual(ToolGroups.row(room: 300, tools: 15, groups: 6).pitch, 34, "closer is not readable, so it scrolls")
+    }
 }

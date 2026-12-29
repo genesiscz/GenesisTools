@@ -11,6 +11,7 @@ struct EffectOnStage: View {
     @State private var image: CGImage?
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectOnStage")
         ZStack {
             if !shell.player.isPlaying {
                 switch seen.picture {
@@ -43,6 +44,8 @@ struct EffectOnStage: View {
 
     private func read() async {
         guard case .shown(let path, _) = seen.picture else { return }
+        let span = HubPerf.begin("clips.effect.picture", URL(fileURLWithPath: path).lastPathComponent, awaits: true)
+        defer { span.end() }
         // The service writes the next picture into the same file, so no cache by the path may answer here.
         image = await Task.detached {
             guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }

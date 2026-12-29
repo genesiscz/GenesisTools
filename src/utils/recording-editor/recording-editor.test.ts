@@ -8,6 +8,7 @@ import {
     readFileSync,
     statSync,
     unlinkSync,
+    utimesSync,
     writeFileSync,
 } from "node:fs";
 import * as fsPromises from "node:fs/promises";
@@ -16,6 +17,12 @@ import { basename, dirname, join } from "node:path";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { OverwriteInputError } from "@genesiscz/utils/jobs";
 import { SafeJSON } from "@genesiscz/utils/json";
+import {
+    matteNameFor,
+    TEXT_SIZE_MAX,
+    TEXT_SIZE_MAX_BEHIND,
+    textSizeMax,
+} from "@genesiscz/utils/recording-editor/behind";
 import {
     alignCameraMovie,
     bubbleFromSidecar,
@@ -94,6 +101,7 @@ import { RECORDING_MANIFEST, readRecordingManifest } from "@genesiscz/utils/scre
 import { skip } from "@genesiscz/utils/test/skip";
 import { prepareVideoEvidence } from "@genesiscz/utils/video/evidence";
 import { probeVideo } from "@genesiscz/utils/video/probe";
+import * as videoProcess from "@genesiscz/utils/video/process";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { createCanvas } from "@napi-rs/canvas";
 import { ZodError, z } from "zod";
@@ -107,6 +115,7 @@ import partAudio from "./__fixtures__/part-audio.json";
 import transcriptCuts from "./__fixtures__/transcript-cuts.json";
 import type { AudioFacts, AudioLane } from "./audio-lanes";
 import {
+    audioTrackCount,
     denoisedSourceArgv,
     denoisedSourcePath,
     denoisePreviewArgv,
@@ -126,10 +135,19 @@ import { parseEditPlan, timeToUs } from "./plan";
 import { redactionBoxAt } from "./private-data";
 import * as projectOps from "./project";
 import { locateSource } from "./source";
+import { splitAround, splitAtGaps } from "./split-text";
 import { formatSubtitles, subtitleCues } from "./subtitles";
 import { layoutText } from "./text-metrics";
 import textCases from "./text-metrics.cases.json";
-import { cutRanges, fillerCuts, fillerList, transcriptSegmentSchema, wordCuts, wordSpans } from "./transcript-cuts";
+import {
+    cutRanges,
+    fillerCuts,
+    fillerList,
+    transcriptSegmentSchema,
+    wordCuts,
+    wordSpans,
+    wordsNow,
+} from "./transcript-cuts";
 import { voiceoverSchema } from "./voiceovers";
 import { pointerBusyRanges } from "./waits";
 
@@ -4395,6 +4413,22 @@ describe("cutting by the transcript", () => {
         },
     ];
 
+    test("a word is found whether its accents are letters of their own or not", () => {
+        const line = { text: "jdu na víc", start: 0, end: 3 };
+        const cut = wordCuts({ segments: [line], atSec: 1, words: "víc".normalize("NFD"), padMs: 0 });
+        expect(cut.map(({ text }) => text)).toEqual(["víc"]);
+    });
+
+    test("a corrected line says for each heard word what stands there now", () => {
+        const now = (text: string) => wordsNow(["jdu", "na", "víc", "teď"], text);
+        expect(now("Jdu na víc teď.")).toEqual(["Jdu", "na", "víc", "teď."]);
+        expect(now("jdu navíc teď")).toEqual(["jdu", "navíc", "", "teď"]);
+        expect(now("jdu na to víc teď")).toEqual(["jdu", "na to", "víc", "teď"]);
+        expect(now("no jdu na víc")).toEqual(["no jdu", "na", "víc", null]);
+        expect(now("")).toEqual([null, null, null, null]);
+        expect(wordsNow([], "nobody spoke")).toEqual([]);
+    });
+
     test("a word's time is estimated from its letters, and the provider's word times win when present", () => {
         expect(wordSpans(segments[0])[1]).toEqual({
             word: "ehm,",
@@ -4766,6 +4800,17 @@ describe("recording layer contract", () => {
         expect(word.matte).toBe(matte);
         expect(word.texts?.[0]).toMatchObject({ behind: "person", size: 0.3 });
         expect(() => op({ op: "text", from: 1, to: 2, text: "HORN", size: 0.3 })).toThrow("up to 0.15");
+        // An emoji is a sticker: it has to cover a mouth that is near.
+        const sticker = op({ op: "text", from: 1, to: 2, text: "🤐", size: 0.3 });
+        expect(sticker.texts?.[0].size).toBe(0.3);
+        expect(textSizeMax({ text: " \n" })).toBe(TEXT_SIZE_MAX);
+        expect(textSizeMax({ text: "🤐 🔥" })).toBe(TEXT_SIZE_MAX_BEHIND);
+        // A flag of a part of a country is one emoji, written as a black flag and tag characters.
+        const england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+        expect(textSizeMax({ text: england })).toBe(TEXT_SIZE_MAX_BEHIND);
+        expect(matteNameFor("C:\\clips\\demo.mp4")).toBe("demo.mp4.matte.json");
+        const worded = op({ op: "setText", id: sticker.texts?.[0].id, text: "Shh 🤐" }, sticker);
+        expect(worded.texts?.[0].size).toBe(0.15);
         const id = word.texts?.[0].id;
         const front = op({ op: "setText", id, behind: "none" }, word);
         expect(front.texts?.[0].behind).toBeUndefined();
@@ -5804,6 +5849,12 @@ describe("an instant replay", () => {
         ]);
     });
 
+    test("an excerpt that stands before its footage does not take the rest of the footage with it", () => {
+        const hook = applyOp(movie, { op: "speed", from: 5, to: 6, factor: 1, replayAt: 0 });
+        const next = applyOp(hook, { op: "speed", from: 2, to: 8, factor: 0.5, replayAt: 11 });
+        expect(played(next).filter(([, , speed]) => speed === 0.5)).toEqual([[2, 8, 0.5]]);
+    });
+
     test("can stand at the end of the movie, skips a cut, and refuses to stand inside its range", () => {
         const atTheEnd = applyOp(movie, { op: "speed", from: 8, to: 10, factor: 0.5, replayAt: 10 });
         expect(played(atTheEnd).at(-1)).toEqual([8, 10, 0.5]);
@@ -5815,6 +5866,19 @@ describe("an instant replay", () => {
         expect(() => applyOp(movie, { op: "speed", from: 2, to: 4, factor: 0.5, replayAt: 3 })).toThrow(
             "inside itself"
         );
+    });
+
+    test("stands where the movie reaches replayAt, in the order that the clips play", () => {
+        const split = applyOp(movie, { op: "split", at: 6 });
+        const moved = applyOp(split, { op: "moveClip", clip: split.clips[1]?.id ?? "", to: 0 });
+        // Source second 7 plays before the whole first part, which comes after it in the movie.
+        const next = applyOp(moved, { op: "speed", from: 2, to: 3, factor: 0.5, replayAt: 7 });
+        expect(played(next)).toEqual([
+            [6, 7, 1],
+            [2, 3, 0.5],
+            [7, 10, 1],
+            [0, 6, 1],
+        ]);
     });
 
     test("can come before its range, as a hook at the start", () => {
@@ -5829,5 +5893,45 @@ describe("an instant replay", () => {
         const layer = { op: "layerAdd", kind: "video", startUs: 0, endUs: 1_000_000, videoStartMs: 1500 } as const;
         expect(applyOp(movie, { ...layer, file: "other.mp4" }).layers?.media[0].videoStartMs).toBe(1500);
         expect(() => applyOp(movie, { ...layer, source: "movie" })).toThrow("video file");
+    });
+});
+
+describe("a text block that a cut leaves nothing of", () => {
+    const block = { from: 0, to: 1, text: "ahoj", words: [{ from: 0.4, to: 0.6 }] };
+
+    test("goes, instead of staying over the time that was cut", () => {
+        expect(splitAround(block, { from: 0.3, to: 0.7 })).toEqual([]);
+        expect(splitAtGaps([block], [{ from: 0.3, to: 0.7 }])).toEqual([]);
+    });
+
+    test("goes also when both pieces are only a flash", () => {
+        expect(splitAtGaps([{ from: 0, to: 0.5, text: "ahoj" }], [{ from: 0.1, to: 0.4 }])).toEqual([]);
+    });
+
+    test("stays when the cut only reaches into it", () => {
+        expect(splitAtGaps([block], [{ from: 0.9, to: 2 }])).toEqual([block]);
+    });
+});
+
+describe("the number of sound tracks of a file that was asked before", () => {
+    test("is asked again when the file was written over with the same size and its old time", async () => {
+        const path = join(workspace(), "source.mov");
+        const asked = spyOn(videoProcess, "runVideoCommand").mockResolvedValueOnce("1\n").mockResolvedValue("1\n2\n");
+
+        try {
+            writeFileSync(path, "one track");
+            const { atime, mtime } = statSync(path);
+            utimesSync(path, atime, mtime);
+            expect(await audioTrackCount(path)).toBe(1);
+            expect(await audioTrackCount(path)).toBe(1);
+
+            await Bun.sleep(10);
+            writeFileSync(path, "two tracks".slice(0, 9));
+            utimesSync(path, atime, mtime);
+            expect(await audioTrackCount(path)).toBe(2);
+            expect(asked).toHaveBeenCalledTimes(2);
+        } finally {
+            asked.mockRestore();
+        }
     });
 });

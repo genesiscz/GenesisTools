@@ -163,6 +163,8 @@ if (import.meta.main) {
     const start = await startClipsService({
         mac: quietMac,
         ownsProcess: true,
+        // A test is no person, on a machine without an agent too.
+        callerReads: { behind: (pid) => ({ harness: "claude-code", sessionId: null, pid, by: "environment" }) },
         deps: {
             prepare: fakePrepare(Number(process.argv[2] ?? 50)),
             posting: fakePosting().deps,

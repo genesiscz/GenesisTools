@@ -4,11 +4,13 @@ import { mediaOffers } from "@genesiscz/utils/ai/catalog/media";
 import type { MediaAsk } from "@genesiscz/utils/ai/catalog/media/types";
 import { admitNow } from "@genesiscz/utils/ai/media/gate";
 import { finishOrder, wishFor } from "@genesiscz/utils/ai/media/make";
-import { fingerprintOf, type MediaOrder } from "@genesiscz/utils/ai/media/order";
+import { fingerprintOf, type MediaOrder, usdText } from "@genesiscz/utils/ai/media/order";
 import { giveYes, stopOrder } from "@genesiscz/utils/ai/media/person";
 import { fileRefOf, placeOrder } from "@genesiscz/utils/ai/media/store";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
+import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
+import { createQuietSpinner } from "@genesiscz/utils/cli/quiet-spinner";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -66,7 +68,7 @@ function priceOf({ costs, quote }: MediaOrder): string {
         return quote.credits === null ? "uses up the subscription" : `${quote.credits} credits of the subscription`;
     }
 
-    return `at most $${(quote.maxUsd ?? 0).toFixed(2)}`;
+    return `at most ${usdText(quote.maxUsd ?? 0)}`;
 }
 
 /** Whether the order may go on: it runs already, or its yes and the limit are there, or a person says yes now. */
@@ -123,22 +125,23 @@ async function makeVideo(prompt: string, flags: VideoFlags): Promise<void> {
         return;
     }
 
-    const quiet = flags.json || order.state === "ready";
-    const spinner = quiet ? null : p.spinner();
-    spinner?.start(`Order ${order.id} at ${provider}`);
+    // Animation frames on a redirected stream are only noise.
+    const quiet = flags.json || order.state === "ready" || isQuietOutput();
+    const spinner = quiet ? createQuietSpinner() : p.spinner();
+    spinner.start(`Order ${order.id} at ${provider}`);
     const done = await withInterrupt(
         async (signal) => {
             const left = await finishOrder(order.id, {
                 app: "ai-video",
                 signal,
-                changed: ({ state, why }) => spinner?.message(why ? `${state}: ${why.text}` : state),
+                changed: ({ state, why }) => spinner.message(why ? `${state}: ${why.text}` : state),
             });
             // Ctrl-C is a person's stop: what was not sent yet is not sent later by another process.
             return signal.aborted ? stopOrder(left.id) : left;
         },
         { handleTermination: true }
     );
-    spinner?.stop(`Order ${done.id} is ${done.state}`);
+    spinner.stop(`Order ${done.id} is ${done.state}`);
     const file = done.file?.path;
     const target = flags.to && file ? resolve(flags.to) : undefined;
 
@@ -164,7 +167,7 @@ export function registerVideoCommand(program: Command): void {
     program
         .command("video <prompt>")
         .description("Order one video from a model that costs; it is paid once, and an order that is there is taken")
-        .option("--model <provider/model>", "The model, see: tools ai media offers --kind video")
+        .option("--model <provider/model>", `The model, see: ${toolCommand("ai media offers")} --kind video`)
         .option("--account <id>", "The account that pays, by id or name")
         .option("--seconds <n>", "How long it is")
         .option("--size <size>", "480p, 720p, 1080p: what the model has")

@@ -1,5 +1,8 @@
+import { SafeJSON } from "@genesiscz/utils/json";
+import { isObject, ownValue } from "@genesiscz/utils/object";
 import { z } from "zod";
 import { hexColor } from "./hex-color";
+import { keyLookFields, keysWithout, laterKeys, turnSchema } from "./keys";
 import { ALL_LOOKS, libraryLook } from "./looks";
 import type { EditProject, EditTextNote } from "./project";
 import {
@@ -10,6 +13,7 @@ import {
     textAccentSchema,
     textLookFields,
     textLookSchema,
+    textSizeSchema,
 } from "./text-look";
 
 const sec = z.number().nonnegative();
@@ -29,9 +33,13 @@ export const lookOpFields = {
         .optional(),
     voice: z.enum(TEXT_VOICES).optional(),
     speaker: z.number().int().min(0).max(5).optional(),
-    /** Its centre over time. */
+    /** How strongly it is seen; 1 is fully. */
+    opacity: share.optional(),
+    /** Degrees, clockwise; 0 is straight. */
+    turn: turnSchema.optional(),
+    /** Its centre over time, and its size, opacity and turn where a key says them. */
     track: z
-        .array(z.object({ at: sec, x: share, y: share }).strict())
+        .array(z.object({ at: sec, x: share, y: share, size: textSizeSchema.optional(), ...keyLookFields }).strict())
         .min(1)
         .max(TEXT_TRACK_MAX)
         .optional(),
@@ -46,6 +54,8 @@ export const setLookOpFields = {
     words: z.union([none, lookOpFields.words.unwrap()]).optional(),
     voice: z.enum([...TEXT_VOICES, "none"]).optional(),
     speaker: z.union([none, lookOpFields.speaker.unwrap()]).optional(),
+    opacity: lookOpFields.opacity,
+    turn: lookOpFields.turn,
     track: z.union([none, lookOpFields.track.unwrap()]).optional(),
 };
 type LookChange = z.infer<z.ZodObject<typeof setLookOpFields>>;
@@ -54,7 +64,7 @@ const LOOK_KEYS = Object.keys(textLookFields) as LookKey[];
 
 /** The project with this look in it. A look of the library is copied, so an edit never changes with the library. */
 export function withLook(project: EditProject, id: string): EditProject {
-    if (project.looks?.[id]) {
+    if (ownValue(project.looks, id)) {
         return project;
     }
 
@@ -75,10 +85,17 @@ export function defineLook(project: EditProject, id: string, look: z.input<typeo
 
 const wordCount = (text: string) => text.split(/\s+/u).filter(Boolean).length;
 
+/** Where a new value of the whole text takes the place of the ones in its keys. */
+const KEYED_LOOK = ["size", "opacity", "turn"] as const;
+
 /** A text after its look fields changed. The caller has set the other fields already. */
 export function relook(
     project: EditProject,
-    { before, note, change }: { before?: EditTextNote; note: EditTextNote; change: LookChange & { style?: string } }
+    {
+        before,
+        note,
+        change,
+    }: { before?: EditTextNote; note: EditTextNote; change: LookChange & { style?: string; size?: number } }
 ): { project: EditProject; note: EditTextNote } {
     const { words, track, ...plain } = change;
     const asked: Record<LookKey, unknown> = {
@@ -87,6 +104,8 @@ export function relook(
         accent: plain.accent,
         voice: plain.voice,
         speaker: plain.speaker,
+        opacity: plain.opacity === 1 ? "none" : plain.opacity,
+        turn: plain.turn === 0 ? "none" : plain.turn,
         words: Array.isArray(words) ? words.map(({ from, to }) => ({ fromUs: us(from), toUs: us(to) })) : words,
         track: Array.isArray(track)
             ? track.map(({ at, ...place }) => ({ ...place, atUs: us(at) })).sort((a, b) => a.atUs - b.atUs)
@@ -102,6 +121,12 @@ export function relook(
         } else if (value !== undefined) {
             Object.assign(next, { [key]: value });
         }
+    }
+
+    const said = KEYED_LOOK.filter((key) => change[key] !== undefined);
+
+    if (track === undefined && next.track && said.length > 0) {
+        next.track = keysWithout(next.track, said);
     }
 
     // A style that is asked for by its old name is the look that the text shall have.
@@ -141,19 +166,37 @@ export function movedText<T extends Pick<EditTextNote, "words" | "track">>(note:
         ...(note.words
             ? { words: note.words.map(({ fromUs, toUs }) => ({ fromUs: at(fromUs), toUs: at(toUs) })) }
             : {}),
-        ...(note.track ? { track: note.track.map((key) => ({ ...key, atUs: at(key.atUs) })) } : {}),
+        ...(note.track ? { track: laterKeys(note.track, byUs) } : {}),
     };
 }
 
-/** The looks that nothing uses any more go when the edit is saved. */
+/** The looks that nothing uses any more. A rebuilt edit keeps only what it names. */
 export function withoutUnusedLooks(project: EditProject): EditProject {
+    return keptLooksOf(project, () => false);
+}
+
+/** A look that says nothing the library does not say: the next use makes it again. */
+function isLibraryCopy(id: string, { from: _from, ...look }: TextLook): boolean {
+    const library = libraryLook(id);
+    return library !== undefined && SafeJSON.stringify(textLookSchema.parse(look)) === SafeJSON.stringify(library);
+}
+
+/**
+ * What a save drops: copies of library looks that nothing uses. A look that somebody made or changed stays, because a
+ * later call may name it.
+ */
+export function withoutSpareCopies(project: EditProject): EditProject {
+    return keptLooksOf(project, (id, look) => !isLibraryCopy(id, look));
+}
+
+function keptLooksOf(project: EditProject, stays: (id: string, look: TextLook) => boolean): EditProject {
     if (!project.looks) {
         return project;
     }
 
     const used = new Set([project.captionsLook, ...(project.texts ?? []).map((note) => note.look)]);
     const { looks, ...rest } = project;
-    const kept = Object.entries(looks).filter(([id]) => used.has(id));
+    const kept = Object.entries(looks).filter(([id, look]) => used.has(id) || stays(id, look));
     return kept.length > 0 ? { ...rest, looks: Object.fromEntries(kept) } : rest;
 }
 
@@ -171,7 +214,7 @@ export function applyCaptionsStyle(
 
     const id = look ?? (kind === "karaoke" ? KARAOKE : (project.captionsLook ?? KARAOKE));
     const known = withLook(project, id);
-    const row = known.looks?.[id];
+    const row = ownValue(known.looks, id);
     const looks =
         color && row
             ? { ...known.looks, [id]: { ...row, said: { ...SAID, ...row.said, fill: { angle: 90, color } } } }
@@ -198,8 +241,14 @@ export function migrateCaptionsStyle(raw: unknown): unknown {
         return rest;
     }
 
+    const looks = isObject(rest.looks) ? rest.looks : {};
+
+    // A "karaoke" that the file already has is somebody's own, with its own colour.
+    if (Object.hasOwn(looks, KARAOKE)) {
+        return { ...rest, captionsLook: KARAOKE };
+    }
+
     const own = captionsStyle.color ? { angle: 90, color: captionsStyle.color } : look.said?.fill;
-    const looks = typeof rest.looks === "object" ? rest.looks : {};
     return {
         ...rest,
         captionsLook: KARAOKE,

@@ -13,6 +13,7 @@ struct StagePane<Keys: View, Over: View>: View {
     @ClipsMoves private var moves
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.stagePane")
         GeometryReader { place in
             let edge = (place.size.width - clip.width) / 2
             ZStack(alignment: .topLeading) {
@@ -66,6 +67,7 @@ struct ClipKeys: View {
     let width: CGFloat
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.clipKeys")
         let stage = shell.stage(of: card), part = (width - 20) / 3.25
         HStack(spacing: 10) {
             if stage == .planned {
@@ -96,6 +98,7 @@ struct TryKeys: View {
     let card: ClipCard
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.tryKeys")
         HStack(spacing: 10) {
             Button("Another clip") { shell.step(1, around: true) }.buttonStyle(.clipsKey(.room, .large, fills: true))
             if shell.looks.tab == .captions {
@@ -126,6 +129,7 @@ struct PostKeys: View {
     let width: CGFloat
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.postKeys")
         // The likely key has the longest word, so it gets more than its third.
         let acts = PostingModel.acts(of: post), likely = acts.first, part = (width - 20) / 3.4
         HStack(spacing: 10) {
@@ -154,6 +158,7 @@ private struct StagePicture: View {
     @State private var hasStarted = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.stagePicture")
         ZStack {
             StageStart(player: player) { hasStarted = true }
             if card.isShown { Color.black } else { skin(.field) }
@@ -207,6 +212,7 @@ private struct StageStart: View {
     let started: () -> Void
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.stageStart")
         Color.clear.onChange(of: player.isPlaying || player.second > 0.05, initial: true) { _, now in if now { started() } }
     }
 }
@@ -222,6 +228,7 @@ struct StageHill: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.stageHill")
         // Without a curve the ground is flat and still says how far the clip is.
         let curve = sound.count > 1 ? sound : [0, 0]
         ZStack(alignment: .leading) {
@@ -229,7 +236,12 @@ struct StageHill: View {
             PlayedPart(player: player, duration: seconds, width: width) { Hill(values: curve, floor: 0.4).fill(skin(reason)) }
         }
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { player.seek($0.location.x / max(1, width) * seconds) })
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged {
+                StepPace.step("clips.stage.scrub.drag")
+                player.seek($0.location.x / max(1, width) * seconds)
+            }
+            .onEnded { _ in StepPace.end("clips.stage.scrub.drag") })
         .accessibilityHidden(true)
     }
 }
@@ -242,6 +254,7 @@ private struct PlayedPart<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.playedPart")
         content.mask(alignment: .leading) { Rectangle().frame(width: max(0, min(1, player.second / max(0.1, duration))) * width) }
     }
 }
@@ -256,6 +269,7 @@ struct StageMarks: View {
     let width: CGFloat
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.stageMarks")
         ZStack(alignment: .topLeading) {
             Color.clear
             ForEach(Array(Self.places(marks, seconds: seconds, width: width).enumerated()), id: \.offset) { index, place in
@@ -302,6 +316,7 @@ struct StageClock: View {
     let width: CGFloat
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.stageClock")
         let at = max(0, min(1, player.second / max(0.1, seconds))) * width, own = ClockPin.width(60, player)
         ClockPin(player: player, seconds: seconds).frame(width: own).offset(x: min(width - own + (player.speed == 1 ? 6 : 0), max(-6, at - own / 2)))
     }

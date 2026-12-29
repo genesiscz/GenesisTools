@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { randomBase64Url } from "@genesiscz/utils/ai/oauth/pkce";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import { checkFile, type FileLimits } from "../caption-parts";
@@ -160,7 +161,7 @@ export function createX(endpoints: XEndpoints = X_LIVE, port?: number): Publishe
             // A clear refusal means that nothing was posted; a cut or a fault of X does not.
             if (error.code === "network" || /^5\d\d$/.test(error.code ?? "") || error.code === "shape") {
                 throw new PublisherError(
-                    "X may have posted it: its answer was lost. Nothing is sent again. Look on the profile, or ask with: tools clips posts --refresh",
+                    `X may have posted it: its answer was lost. Nothing is sent again. Look on the profile, or ask with: ${toolCommand("clips posts")} --refresh`,
                     "unknown",
                     error.code
                 );

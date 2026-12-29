@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { ClipEffect } from "./clip-effect";
 import { EFFECTS, goesFirst, habit } from "./director";
 import { EFFECT_GROUPS, whyOff } from "./effect-groups";
@@ -62,35 +63,38 @@ export function changeEffects(id: string | undefined, flags: EffectChange): void
         throw new Error(`No effect ${id}. Effects: ${EFFECTS.map((item) => item.id).join(", ")}`);
     }
 
+    // Every flag is checked before the first write, so a refused command changes nothing.
     if (flags.comes) {
         if (!effect) {
-            throw new Error("Name the effect: tools clips effects <effect> --on|--off|--always");
+            throw new Error(`Name the effect: ${toolCommand("clips effects")} <effect> --on|--off|--always`);
         }
 
         if (flags.comes === "always" && !mayAlways(effect)) {
             throw new Error(`"${effect.title}" cannot be in every clip. It comes only where it fits.`);
         }
-
-        setComes(effect.id, flags.comes);
     }
 
     if (flags.on && flags.off) {
         throw new Error("Give --on or --off, not both");
     }
 
-    if (flags.on || flags.off) {
-        if (!id) {
-            throw new Error("Name the effect: tools clips effects <effect> --on|--off");
-        }
+    if ((flags.on || flags.off) && !id) {
+        throw new Error(`Name the effect: ${toolCommand("clips effects")} <effect> --on|--off`);
+    }
 
+    if (flags.reset && !flags.streamer) {
+        throw new Error("What was learned belongs to a streamer: add --streamer <slug>");
+    }
+
+    if (flags.comes && effect) {
+        setComes(effect.id, flags.comes);
+    }
+
+    if ((flags.on || flags.off) && id) {
         switchEffect(id, Boolean(flags.on));
     }
 
-    if (flags.reset) {
-        if (!flags.streamer) {
-            throw new Error("What was learned belongs to a streamer: add --streamer <slug>");
-        }
-
+    if (flags.reset && flags.streamer) {
         changeStreamerMemory(flags.streamer, (memory) => {
             const { [id ?? ""]: _forgotten, ...others } = memory.effects;
             return { effects: id ? others : {} };

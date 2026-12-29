@@ -13,6 +13,7 @@ struct CaptionsStyleSection: View {
                                                          ("Blue", "#0A84FF"), ("Pink", "#FF375F")]
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.captionsStyleSection")
         let style = model.project.captionsStyle
         VStack(alignment: .leading, spacing: 8) {
             GenSegmentedTabs("Captions animation", items: [.init(EditProject.CaptionKind.line, "Whole line"), .init(.karaoke, "Word by word")],
@@ -64,6 +65,7 @@ struct ProgressBarSection: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.progressBarSection")
         let bar = model.project.progress
         VStack(alignment: .leading, spacing: 8) {
             SwitchRow("Progress bar", isOn: Binding(get: { bar?.show == true }, set: { on in set { $0.show = on } }))
@@ -85,7 +87,7 @@ struct ProgressBarSection: View {
                         .accessibilityLabel("\(name)\(picked ? ", chosen" : "")")
                     }
                 }
-                InspectorSlider("Height", shows: String(format: "%.1f %%", bar.height * 100), value: bar.height, in: 0.002...0.03, step: 1.0 / 1000,
+                InspectorSlider("Height", words: { String(format: "%.1f %%", $0 * 100) }, value: bar.height, in: 0.002...0.03, step: 1.0 / 1000,
                                 id: "recorder.style.progressHeight", spoken: "Progress bar height") { value in
                     set { $0.height = value }
                 }
@@ -104,7 +106,7 @@ struct ProgressBarSection: View {
                     .font(.system(size: 12.5))
                     .instantTooltip("Free area puts the name beside the movie (the frame's padding or a phone preset's free side), never over it; without a frame it sits at the bottom left above the bar")
                     .accessibilityIdentifier("recorder.style.progressChapterPlace")
-                    InspectorSlider("Name shows for", shows: String(format: "%.1f s", Double(bar.chapterMs) / 1000), value: Double(bar.chapterMs), in: EditLimits.progressChapterMs,
+                    InspectorSlider("Name shows for", words: { String(format: "%.1f s", $0 / 1000) }, value: Double(bar.chapterMs), in: EditLimits.progressChapterMs,
                                     spoken: "How long a chapter's name shows") { value in
                         set { $0.chapterMs = Int((value / 250).rounded() * 250) }
                     }
@@ -153,6 +155,7 @@ struct CardsSection: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.cardsSection")
         let intro = model.project.cards?.intro
         let end = model.project.cards?.end
         VStack(alignment: .leading, spacing: 8) {
@@ -218,7 +221,7 @@ struct CardsSection: View {
 
     private func seconds(_ title: String, _ value: Double, set: @escaping (Double) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            InspectorSlider(title, shows: String(format: "%.1f s", value), value: value, in: EditLimits.cardSeconds, step: 1.0 / 2) { value in
+            InspectorSlider(title, words: { String(format: "%.1f s", $0) }, value: value, in: EditLimits.cardSeconds, step: 1.0 / 2) { value in
                 set(value)
             }
         }
@@ -232,6 +235,7 @@ private struct CardStill: View {
     @State private var image: CGImage?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.cardStill")
         // The export's canvas shape (9:16, 1:1, a portrait source), so the still is the card the export plays.
         let size = Looks.cardStillSize(project)
         Group {
@@ -248,6 +252,8 @@ private struct CardStill: View {
         .task(id: "\(kind)|\(String(describing: project.frame?.background))|\(size.width)x\(size.height)") {
             let project = project
             let kind = kind
+            let span = HubPerf.begin("recorder.cards.still", awaits: true)
+            defer { span.end() }
             image = await Task.detached(priority: .utility) {
                 let frame = CardSpans.Frame(kind: kind, sinceUs: Looks.cardFadeUs, lengthUs: Looks.cardFadeUs * 3)
                 let drawn = Looks.drawCard(frame, project: project, plates: TextPlates(), size: size)
@@ -263,6 +269,7 @@ struct TextAnimateControls: View {
     let note: EditProject.TextNote
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.textAnimateControls")
         let id = note.id
         let kind = note.animate?.kind ?? .fade
         VStack(alignment: .leading, spacing: 8) {
@@ -275,7 +282,7 @@ struct TextAnimateControls: View {
                              }),
                              minSegmentWidth: 70, identifier: "recorder.text.animate", fillsWidth: true)
             if let animate = note.animate {
-                InspectorSlider("Takes", shows: String(format: "%.1f s", Double(animate.ms) / 1000), value: Double(animate.ms), in: EditLimits.textAnimateMs,
+                InspectorSlider("Takes", words: { String(format: "%.1f s", $0 / 1000) }, value: Double(animate.ms), in: EditLimits.textAnimateMs,
                                 id: "recorder.text.animateMs", spoken: "How long the text takes to come in") { value in
                     model.updateText(id) { $0.animate?.ms = Int((value / 100).rounded() * 100) }
                 }

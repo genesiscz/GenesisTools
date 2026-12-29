@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { type Condition, defineFact, type FactCondition, type Moment, type Scene } from "../conditions";
 import { type Notes, readNotes } from "../notes";
@@ -12,7 +13,8 @@ type Checked = Notes["checks"][number];
 export class FactCheck extends ClipEffect<typeof TEXT> {
     readonly id = "fact-check";
     readonly title = "Fact check";
-    readonly about = "A stamp on a claim that you checked and gave a source for, with `tools clips factcheck`.";
+    readonly about =
+        `A stamp on a claim that you checked and gave a source for, with \`${toolCommand("clips factcheck")}\`.`;
     readonly group = "words";
     readonly needsItsMoment = true;
     readonly size = "large";

@@ -42,6 +42,7 @@ public struct ToolShell<Head: View, Stage: View, Start: View, Keys: View, Timeli
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.toolShell")
         GeometryReader { window in
             let place = ToolLayout(size: window.size, shape: shape, timeline: timelineHeight(window.size.height))
             ZStack(alignment: .topLeading) {
@@ -92,6 +93,7 @@ struct ToolDesk: View {
     let context: ToolContext
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.toolDesk")
         if let list = tool.list {
             ScrollView(.vertical) { list(context).frame(maxWidth: .infinity, alignment: .leading).scrollOverflowContent() }
                 .scrollIndicators(.never)

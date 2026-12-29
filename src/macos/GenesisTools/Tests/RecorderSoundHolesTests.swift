@@ -119,6 +119,26 @@ final class RecorderSoundHolesTests: XCTestCase {
         print("holes: slowed, late in ms: \(late)")
     }
 
+    /// The last packet stands alone behind a hole, and it is silent with the hole: the track has to stay as long.
+    func testAHoleUpToTheEndKeepsTheLengthOfTheSound() async throws {
+        let dir = try folder()
+        var reached = 0
+        // Where the last packet begins depends on the encoder, so the hole ends at a few places around it.
+        for last in [8.99, 9.0, 9.01, 9.02] {
+            let source = AVURLAsset(url: try await made(Case(name: "up to the last packet", sound: [7..<last]), in: dir))
+            let tracks = try await source.loadTracks(withMediaType: .audio), track = try XCTUnwrap(tracks.first)
+            let holes = try await SoundHoles.ranges(of: track), before = try await track.load(.timeRange)
+            print("holes: up to \(last), the track ends at \(before.end.seconds), the holes end at \(holes.map(\.end.seconds))")
+            guard let end = holes.last?.end, end >= before.end else { continue }
+            reached += 1
+            let filled = try await SoundHoles.filled(source)
+            let sounds = try await filled.loadTracks(withMediaType: .audio)
+            let after = try await XCTUnwrap(sounds.first).load(.timeRange)
+            XCTAssertEqual(after.end.seconds, before.end.seconds, accuracy: 0.001, "up to \(last)")
+        }
+        XCTAssertGreaterThan(reached, 0, "no hole reaches the end, so this says nothing")
+    }
+
     /// The repair of an open-GOP movie writes the file anew, and a hole that it forgets is lost for good.
     func testARewrittenMovieKeepsItsHoles() async throws {
         let dir = try folder(), source = AVURLAsset(url: try await made(Self.cases[0], in: dir)), copy = dir.appendingPathComponent("rewritten.mov")

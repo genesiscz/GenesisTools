@@ -101,9 +101,24 @@ export async function readSource<T>({
     }
 }
 
+/** A URL up to the first `)` that it did not open itself: `Guide_(part_1)` keeps its own, a Markdown `(url)` does not. */
+function balancedUrl(url: string): string {
+    let open = 0;
+
+    for (let i = 0; i < url.length; i++) {
+        if (url[i] === "(") {
+            open++;
+        } else if (url[i] === ")" && open-- === 0) {
+            return url.slice(0, i);
+        }
+    }
+
+    return url;
+}
+
 /** The link behind a panel and the ones in its text. */
 export function panelLinks(panel: { title: string; text: string; link: string | null }): ChannelLink[] {
-    const urls = [panel.link, ...[...panel.text.matchAll(/https?:\/\/[^\s)\]]+/g)].map(([url]) => url)];
+    const urls = [panel.link, ...[...panel.text.matchAll(/https?:\/\/[^\s\]]+/g)].map(([url]) => balancedUrl(url))];
     return urls.flatMap((url) => (url ? [{ from: "panel" as const, label: panel.title || "panel", url }] : []));
 }
 

@@ -1,7 +1,7 @@
 import { type FactOf, type FactsFile, factsOf } from "../facts";
 import { findPauses } from "../moments";
 import { median, motionOver } from "../motion";
-import { robustZ } from "../signal";
+import { scaleOf } from "../signal";
 import { type SignalId as MeasuredId, SIGNALS } from "../signals";
 
 /** One stretch in which a signal shows. `score` is how strong it is and `sure` how much the measuring can be trusted. */
@@ -85,7 +85,10 @@ function mouths(facts: FactsFile): SignalSpan[] {
         return [];
     }
 
-    const usual = seen.map((item) => item.mouthOpen);
+    const scale = scaleOf(
+        seen.map((item) => item.mouthOpen),
+        MOUTH.floor
+    );
     // One frame of speech reaches the same number as a shout. Only a mouth that stays open counts.
     return joinSpans(
         seen
@@ -93,7 +96,7 @@ function mouths(facts: FactsFile): SignalSpan[] {
                 fromSec: atSec,
                 toSec: atSec,
                 peakSec: atSec,
-                score: share(robustZ(mouthOpen, usual, MOUTH.floor).z / MOUTH.topZ),
+                score: share(scale(mouthOpen).z / MOUTH.topZ),
                 sure: 0.7,
                 say: "his mouth opens wide",
             }))
@@ -128,14 +131,17 @@ function leaning(facts: FactsFile): SignalSpan[] {
 
 function moving(facts: FactsFile): SignalSpan[] {
     const all = motionOver(facts, { x: 0, y: 0, width: 1, height: 1 });
-    const usual = all.map((item) => item.amount);
+    const scale = scaleOf(
+        all.map((item) => item.amount),
+        1
+    );
     return joinSpans(
         all
             .map(({ atSec, amount }) => ({
                 fromSec: atSec,
                 toSec: atSec + 0.5,
                 peakSec: atSec,
-                score: share(robustZ(amount, usual, 1).z / 8),
+                score: share(scale(amount).z / 8),
                 sure: 0.6,
                 say: "the whole picture changes at once",
             }))

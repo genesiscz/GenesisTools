@@ -23,6 +23,7 @@ struct WeekBoard: View {
     private var invites: Bool { shell.invitesPosts }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.weekBoard")
         GeometryReader { place in
             let day = (width - 8 * 6) / 7, height = invites ? Self.low : max(240, place.size.height - Self.shelf - 22)
             ZStack(alignment: .topLeading) {
@@ -245,8 +246,9 @@ struct WeekBoard: View {
         .instantTooltip("\(card.title). Drag it to a day, or click to write its text.")
         .accessibilityLabel("\(card.title), kept, no time yet")
         .highPriorityGesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("week"))
-            .onChanged { carried = Carried(clip: card.id, at: $0.location, speed: $0.velocity.width) }
+            .onChanged { StepPace.step("clips.week.drag"); carried = Carried(clip: card.id, at: $0.location, speed: $0.velocity.width) }
             .onEnded { end in
+                StepPace.end("clips.week.drag")
                 carried = nil
                 if let time = time(at: end.location, width: day, height: height) { shell.open(text: card.id, at: time) }
             })
@@ -261,6 +263,7 @@ private struct OfferedPlace: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.offeredPlace")
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous), isOn = isPointed || isLit
         VStack(spacing: 7) {
             Image(systemName: "plus").font(.system(size: 15, weight: .bold)).opacity(isOn ? 1 : 0.7)
@@ -289,6 +292,7 @@ struct PlannedCard: View {
     @ClipsMoves private var moves
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.plannedCard")
         let clip = shell.card(card.clipId), isChosen = shell.posting.chosen == card.id && shell.pickedClip == nil, views = card.rows.compactMap(\.views).max()
         // lint-rules-ignore: short list (the posts of one week)
         Button { shell.choose(post: card) } label: {

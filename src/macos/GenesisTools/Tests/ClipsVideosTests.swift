@@ -31,6 +31,18 @@ final class ClipsVideosTests: ClipsWindowCase {
         return (model, backend)
     }
 
+    /// A dial that cannot be read says why; before, it turned for ever.
+    func testADialThatCannotBeReadSaysSo() async throws {
+        let (model, backend) = try await openVideo()
+        backend.failures["audience.video"] = ClipsFailure(sentence: "The disk is full.")
+        do {
+            _ = try await model.readAudience()
+            XCTFail("the failure has to reach the dial")
+        } catch {
+            XCTAssertEqual(ClipsService.failure(error, of: "audience.video").sentence, "The disk is full.")
+        }
+    }
+
     // MARK: What the board says
 
     func testSixClipsAreSixWagonsWithFiveJoinsAndSixNotes() async throws {
@@ -49,6 +61,12 @@ final class ClipsVideosTests: ClipsWindowCase {
         for index in all.entries.indices { all.entries[index].part.draft = .toMake }
         XCTAssertEqual(VideoWork.words(all, job: nil, isAsking: false).first, "All six clips are still to draw.")
         XCTAssertEqual(video.toRender.full.parts, 6)
+
+        // "Finish it" makes no draft, so a finished video has nothing left to draw.
+        var finished = all
+        finished.state = .ready
+        for index in finished.entries.indices { finished.entries[index].part.full = .have }
+        XCTAssertEqual(VideoWork.words(finished, job: nil, isAsking: false).first, "Everything is drawn.")
 
         var twice = video
         for index in twice.entries.indices { twice.entries[index].part.draft = .have }
@@ -283,6 +301,15 @@ final class ClipsVideosTests: ClipsWindowCase {
         XCTAssertEqual(TokenField.pieces("by {clipper}!"), [.words("by "), .field("clipper"), .words("!")])
     }
 
+    func testAChosenClipPlaysInTheShapeOfTheVideoOnceItIsDrawn() async throws {
+        let (model, backend) = try await openVideo()
+        let entry = try XCTUnwrap(model.open?.entries.first { $0.face != "own" })
+        model.choose(entry.id)
+        try await until("the movie in its shape") { model.shot?.isShaped == true }
+        XCTAssertEqual(model.shot?.from, 0, "its seconds are those of the clip as it plays")
+        XCTAssertEqual(backend.named("compilation.movie").first?["entry"] as? String, entry.id)
+    }
+
     // MARK: The cards
 
     func testACardIsChosenAsAClipIsAndAChangeOfItWaitsForTheNextBuild() async throws {
@@ -373,6 +400,14 @@ final class ClipsVideosTests: ClipsWindowCase {
         XCTAssertFalse(model.isWorking)
         model.move("e-win", to: 0)
         XCTAssertNil(model.finished, "that file shows the order of before, so it is not offered for a post")
+
+        // Made again: the message about the old file goes at once and not when the new one is there.
+        var takenBack: [String] = []
+        model.untell = { takenBack.append($0) }
+        await model.settled()
+        model.order(.finished)
+        XCTAssertEqual(takenBack, ["/tmp/video.mp4"])
+        XCTAssertFalse(model.isFinished, "the file is there some seconds before its job ends")
     }
 
     func testTheKeysWalkMoveAndLeave() async throws {
@@ -397,6 +432,61 @@ final class ClipsVideosTests: ClipsWindowCase {
         XCTAssertNil(model.openId)
         XCTAssertFalse(press(53), "in the list Esc belongs to the window")
         XCTAssertNil(CompilationKey.of(keyCode: 124, characters: nil, modifiers: .shift), "with ⇧ the arrows are the player's")
+    }
+
+    func testAPreviewOfBrowseHasTheSoundOfTheWindow() throws {
+        XCTAssertTrue(BrowseModel(backend: try VideosFake(file: Self.file)).isMuted(), "without a window nothing is heard")
+        // Not silent and never played: only the switch of the window counts here.
+        let backend = try VideosFake(file: Self.file), player = ClipsPlayer(defaults: defaults)
+        let shell = ShellModel(work: ClipsWindowModel(backend: backend, player: player, defaults: defaults))
+        for model in [shell.browse, shell.viewers] {
+            player.muted = true
+            XCTAssertTrue(model.isMuted(), "\"Clips play with sound\" is off")
+            player.muted = false
+            XCTAssertFalse(model.isMuted())
+        }
+    }
+
+    func testTheWholeVideoIsChangedInTheRecordingEditorAndNeverInTheEditorOfAClip() async throws {
+        let (model, _) = try await openVideo()
+        var editor: [String] = [], clipEditor: [String] = []
+        model.editMovie = { editor.append($0) }
+        model.showClip = { clipEditor.append($0) }
+        model.cards = { [ClipCard(draftless: "compilation-best-of-the-week")] }
+        model.movieOf = { _ in "/invented/video/draft.mp4" }
+        XCTAssertTrue(CompilationKey.edit.run(on: model), "E on the board with no clip chosen")
+        XCTAssertEqual(editor, ["/invented/video/draft.mp4"], "the movie with the edit of the whole video")
+        XCTAssertEqual(clipEditor, [], "the editor of a clip shows an upright picture with Keep and Drop")
+
+        let shell = ShellModel(work: ClipsWindowModel(backend: try VideosFake(file: Self.file), player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults))
+        shell.open(clip: "compilation-best-of-the-week")
+        XCTAssertNil(shell.inner, "the movie of a video in a list of clips opens its video")
+        XCTAssertEqual(shell.place, .compilations)
+        XCTAssertEqual(shell.compilations.openId, "best-of-the-week")
+    }
+
+    func testAFinishedVideoIsNotCalledADraftAndAChangedClipShowsWhatWasDrawn() async throws {
+        let (model, _) = try await openVideo()
+        var video = try XCTUnwrap(model.open)
+        XCTAssertNotEqual(VideoRoom.fact(of: video, hasMovie: true, isWide: true), "Finished")
+        video.made = .init(kind: .finished, changed: 0)
+        XCTAssertEqual(VideoRoom.fact(of: video, hasMovie: true, isWide: true), "Finished")
+        let state = video.state
+        video.state = .working
+        XCTAssertNotEqual(VideoRoom.fact(of: video, hasMovie: true, isWide: true), "Finished", "its job still reads the loudness")
+        video.state = state
+
+        model.cards = { [] }
+        var entry = try XCTUnwrap(video.entries.first)
+        model.movieOf = { _ in nil }
+        var card = ClipCard(draftless: entry.clipId)
+        card.movie = "/invented/clips/as-streamed.mp4"
+        model.cards = { [card] }
+        entry.part = .init(draft: .toMake, full: .toMake)
+        XCTAssertEqual(model.face(of: entry).wide, "/invented/clips/as-streamed.mp4", "not drawn yet: the movie of the clip")
+        entry.part = .init(draft: .toMake, full: .have)
+        XCTAssertEqual(model.face(of: entry).wide, entry.clip.poster, "drawn: what the video shows, also after a change in the clip")
+        XCTAssertNil(model.face(of: entry).cover)
     }
 
     // MARK: The window
@@ -474,6 +564,61 @@ final class ClipsVideosTests: ClipsWindowCase {
         await window.settle(0.1)
         XCTAssertEqual(model.open?.entries.map(\.id), before)
         XCTAssertFalse(model.hand.isLetGo)
+    }
+
+    /// What a video of sixty clips costs the main thread: `CLIPS_SIXTY=1` writes the numbers into the log.
+    func testWhatSixtyClipsCost() async throws {
+        guard let asked = ProcessInfo.processInfo.environment["CLIPS_SIXTY"] else { throw XCTSkip("a measurement, for CLIPS_SIXTY=60 (or 6, to compare)") }
+        let count = Int(asked) ?? 60
+        let backend = try VideosFake(file: Self.file, name: "best-of-the-week")
+        let six = backend.entries
+        backend.entries = (0..<count).map { index in six[index % six.count].merging(["id": "w\(index)"]) { _, new in new } }
+        let shell = ShellModel(work: ClipsWindowModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults)), model = shell.compilations
+        shell.start()
+        shell.go(.compilations)
+        let began = CACurrentMediaTime()
+        model.open("best-of-the-week")
+        try await until("the board") { model.open?.entries.count == count }
+        let window = QuietWindow(AnyView(ShellView(shell: shell)), size: NSSize(width: 1500, height: 940))
+        defer { window.close() }
+        window.window.setContentSize(NSSize(width: 1500, height: 940))
+        func frame(_ act: () -> Void) -> Double {
+            let start = CACurrentMediaTime()
+            act()
+            window.window.layoutIfNeeded()
+            window.window.displayIfNeeded()
+            return (CACurrentMediaTime() - start) * 1000
+        }
+        let first = frame {}
+        print("sixty: open \(Int((CACurrentMediaTime() - began) * 1000)) ms, first frame \(Int(first)) ms")
+        await window.settle(2)
+        let view = try XCTUnwrap(window.window.contentView)
+        func board(_ under: NSView) -> NSScrollView? {
+            if let scroll = under as? NSScrollView, (scroll.documentView?.frame.height ?? 0) > scroll.frame.height + 50, scroll.frame.width > 400 { return scroll }
+            return under.subviews.lazy.compactMap(board).first
+        }
+        let scroll = board(view), end = (scroll?.documentView?.frame.height ?? 0) - (scroll?.frame.height ?? 0)
+        func report(_ what: String, _ costs: [Double]) {
+            let sorted = costs.sorted()
+            print("sixty: \(what) median \(String(format: "%.1f", sorted[sorted.count / 2])) ms, p95 \(String(format: "%.1f", sorted[sorted.count * 95 / 100])) ms, worst \(String(format: "%.1f", sorted[sorted.count - 1])) ms")
+        }
+        var costs: [Double] = []
+        if let scroll {
+            for step in 1...120 {
+                costs.append(frame {
+                    scroll.contentView.scroll(to: NSPoint(x: 0, y: end * CGFloat(step) / 120))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                })
+                try await Task.sleep(for: .milliseconds(8))
+            }
+            report("scroll over \(Int(end)) pt", costs)
+            costs = []
+        }
+        for turn in 0..<20 {
+            costs.append(frame { model.choose("w\((turn * 3) % count)") })
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        report("choose a clip", costs)
     }
 
     /// What a drag costs, and what it looks like: `CLIPS_DRAG_FRAMES=<folder>` writes the numbers and pictures of the board.

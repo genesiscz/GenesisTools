@@ -27,6 +27,7 @@ struct WhoSettings: View {
     static let adds = "tools claude login"
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.whoSettings")
         VStack(alignment: .leading, spacing: 0) {
             PageTitle("Who does the work?", size: 27)
             Text("This Mac does most of it for free. Your AI accounts are the ones of GenesisTools.").font(ClipsFont.read(14)).foregroundStyle(skin(.second)).padding(.top, 10)
@@ -156,6 +157,7 @@ struct DiskSettings: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.diskSettings")
         VStack(alignment: .leading, spacing: 0) {
             PageTitle(disk.value.map { "Your clips take \(ClipsDisk.size($0.bytes))" } ?? "Disk", size: 27)
             Text(verbatim: lead).font(ClipsFont.read(14)).monospacedDigit().foregroundStyle(skin(.second)).padding(.top, 10)

@@ -4,10 +4,12 @@ import SwiftUI
 struct FramePage: View {
     @Bindable var model: EditorModel
     let context: ToolContext
+    @GenReduceMotion private var reduceMotion
 
     private struct Shape: Identifiable { let id: EditProject.CanvasAspect }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.framePage")
         let frame = model.project.frame
         ToolPage(.frame, says: Self.says(model)) {
             ToolTiles(EditProject.CanvasAspect.allCases.map(Shape.init), chosen: frame?.aspect ?? .source, columns: 5, height: 48, title: { Self.name($0.id) }, pick: { model.setCanvas($0.id) }) {
@@ -16,13 +18,16 @@ struct FramePage: View {
         } chosen: {
             if let frame {
                 ToolSection("Around the recording") { FrameValues(model: model, frame: frame) }
+                    .transition(.genReveal)
             } else {
                 ToolSection { InspectorNote("The switch puts the recording on a background, with room, round corners and a shadow around it.") }
+                    .transition(.genReveal)
             }
         }
         .keys {
-            Toggle(isOn: Binding(get: { frame != nil }, set: { model.setFrame($0) })) { EmptyView() }.toggleStyle(EditorSwitchStyle()).fixedSize()
+            Toggle(isOn: Binding(get: { frame != nil }, set: { model.setFrame($0) }).disclosing(reduceMotion: reduceMotion)) { EmptyView() }.toggleStyle(EditorSwitchStyle()).fixedSize()
                 .accessibilityLabel("Frame").accessibilityIdentifier("recorder.style.frame")
+                .instantTooltip(frame == nil ? "Put the movie on a background" : "Take the background away")
         }
     }
 
@@ -47,6 +52,7 @@ private struct CanvasPicture: View {
     let project: EditProject
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.canvasPicture")
         let source = CGSize(width: project.source.width, height: project.source.height), frame = project.frame
         let canvas = EditRenderer.outputSizes(source: source, maxHeight: 0, aspect: aspect == .source ? nil : aspect).canvas
         let isFull = frame?.fit == .cover || frame == nil && aspect == .source

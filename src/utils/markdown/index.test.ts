@@ -342,6 +342,22 @@ it.each([
     ],
     ["<a href='#top'>10<sup>9</sup> drops</a> of 5 metres<sup>2</sup>", "10⁹ drops of 5 metres²"],
     ["<span hidden>no</span><div style='display:none'><div>no</div></div>yes", "yes"],
+    ["<span hidden=''>no</span><span hidden=\"until-found\">no</span><span data-x='hidden'>yes</span>", "yes"],
+    ["yes<script>var secret = 1;", "yes"],
+    ["yes<style>p { color: red }", "yes"],
+    ["<math><mfenced><mi>x</mi><mi>y</mi></mfenced></math> m", "(x, y) m"],
+    ["<math><mfenced open='[' close=']' separators=';'><mn>1</mn><mn>2</mn></mfenced></math> m", "[1; 2] m"],
+    ["<math><mfenced separators=''><mi>a</mi><mo>+</mo><mi>b</mi></mfenced></math> m", "(a + b) m"],
 ])("what a reader sees of %p", (html, text) => {
     expect(htmlToText(html)).toBe(text);
+});
+
+it("the words of a page: named references keep their case, and a drawing or template inside its own kind is skipped whole", () => {
+    expect(htmlToText("<p>&alpha; &Alpha; &copy; &constructor; &nope;</p>")).toBe("α Α © &constructor; &nope;");
+    expect(
+        htmlToText("<p>P&rcaron;&iacute;li&scaron; &Zcaron;lu&tcaron;; &aring; &lstrok; &bacute; a&nbsp;b</p>")
+    ).toBe("Příliš Žluť; å ł &bacute; a b");
+    const nested = "<p>a</p><svg><svg/><svg><text>x</text></svg><text>y</text></svg><p>b</p>";
+    expect(htmlToText(nested)).toBe("a b");
+    expect(htmlToText("<p>a</p><template><template>x</template>y</template><p>b</p>")).toBe("a b");
 });

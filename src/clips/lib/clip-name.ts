@@ -111,9 +111,8 @@ export function streamerName(slug: string): string {
     }
 }
 
-function find(clip: Clip): ClipName {
+function find(clip: Clip, typed = readPostChoice(clip.movie).title): ClipName {
     const { movie, source, streamer } = clip;
-    const typed = readPostChoice(movie).title;
 
     if (typed) {
         return { text: typed, from: "post" };
@@ -176,6 +175,9 @@ export function clipName(clip: Clip): ClipName {
     ]);
     return saved ?? findOr(clip);
 }
+
+/** The name that the clip will have once this title is saved for its post. Empty gives the model's title back. */
+export const nameIfTitled = (clip: Clip, title: string): string => find(clip, title.trim() || null).text;
 
 /** The name as a person reads it. What he says stands between quotes, so that nobody takes it for a title. */
 export function nameOf(clip: Clip): string {

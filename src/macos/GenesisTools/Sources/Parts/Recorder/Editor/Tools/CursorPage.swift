@@ -6,6 +6,7 @@ struct CursorPage: View {
     let context: ToolContext
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.cursorPage")
         ToolPage(.cursor, says: Self.says(model)) { EmptyView() } chosen: {
             ToolSection("Clicks") { ClicksSection(model: model) }
             ToolSection("The cursor") { CursorSection(model: model) }

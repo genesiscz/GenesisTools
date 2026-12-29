@@ -3,6 +3,8 @@ import { computeEdit, openProject } from "@app/recorder/lib/edit";
 import { logger } from "@genesiscz/utils/logger";
 import type { FrameFormat } from "@genesiscz/utils/recording-editor/formats";
 import { type EditProject, type EditTextNote, projectPathFor } from "@genesiscz/utils/recording-editor/project";
+import { atLevel, type LevelWish } from "../audience/at-level";
+import type { Audience } from "../audience/levels";
 import { CAPTIONS as CAPTION_EFFECT } from "../caption-choice";
 import type { Clip } from "../clip";
 import { CLIP_FORMAT, clipFormat } from "../clip-format";
@@ -33,25 +35,57 @@ import type { Entry, Plan } from "./types";
 
 const { log } = logger.scoped("clips-shape");
 
+/** The clip's own edit and list, or the ones that it would have on another level. */
+export interface Home extends HomeEdit {
+    list: ProposalsFile | undefined;
+    /** The clip on that level. Absent: it is as it is saved. */
+    at?: ClipState;
+}
+
+function captionIds({ proposals, made = {} }: Pick<ProposalsFile, "proposals" | "made">): Set<string> {
+    const written = proposals.filter(({ effect, state }) => state === "accepted" && CAPTION_EFFECTS.has(effect));
+    return new Set(
+        written.flatMap(({ id }) => (made[id] ?? []).flatMap((item) => (item.kind === "text" ? [item.id] : [])))
+    );
+}
+
 /** The clip's own edit. A clip that nobody edited yet is upright, as every place shows it. */
-export async function homeOf(clip: Clip): Promise<HomeEdit & { list: ProposalsFile | undefined }> {
+export async function homeOf(clip: Clip): Promise<Home> {
     const { project, fresh } = await openProject(clip.movie);
     const edit = fresh ? (await computeEdit({ project, ops: [portraitFrame()], fresh: true })).project : project;
     // After an undo in the editor the saved list is the one of the step before.
     const list = readProposals(clip.movie) && reconciled(clip.movie, project);
-    const { proposals = [], made = {} } = list ?? {};
-    const captions = proposals
-        .filter(({ effect, state }) => state === "accepted" && CAPTION_EFFECTS.has(effect))
-        .flatMap(({ id }) => (made[id] ?? []).flatMap((item) => (item.kind === "text" ? [item.id] : [])));
-    return { edit, captions: new Set(captions), list };
+    return { edit, captions: list ? captionIds(list) : new Set(), list };
 }
 
-type Home = Awaited<ReturnType<typeof homeOf>>;
-
-/** What a video wants of a clip in it: the style of its words. */
+/** What a video wants of a clip in it: the style of its words, and who may watch it. */
 export interface Dress {
     plan: Plan;
     entry: Entry;
+    /** The level of the account that the video goes to. */
+    atLeast?: Audience;
+}
+
+const levels = new Map<string, ReturnType<typeof fileMemory<Promise<Home>>>>();
+const keyOfLevel = ({ audience, atLeast }: LevelWish) => `${audience ?? ""} ${atLeast ?? ""}`.trim();
+
+/** The clip on another level, or as it is when nothing would change. */
+export function homeAt(clip: Clip, home: Home, wish: LevelWish): Promise<Home> {
+    const key = keyOfLevel(wish);
+
+    if (key === "") {
+        return Promise.resolve(home);
+    }
+
+    const made = async (): Promise<Home> => {
+        const at = await atLevel(clip, home, wish);
+        return at ? { edit: at.edit, captions: captionIds(at.file), list: at.file, at } : home;
+    };
+    const memory = levels.get(key) ?? fileMemory<Promise<Home>>(MOST_CLIPS);
+    levels.set(key, memory);
+    const path = factsPathFor(clip.movie);
+    // A clip that nobody scanned has no words that anybody knows.
+    return memory(path, made, faceFilesOf(clip)) ?? Promise.resolve(home);
 }
 
 /** The video that a person came from: what he changes in this shape he sees as that video shows it. */
@@ -61,7 +95,8 @@ function dressOf({ id }: Clip, format: string): Dress | undefined {
     try {
         const plan = video && readCompilation(video.id);
         const entry = plan?.entries.find((item) => item.id === video?.entry && item.clipId === id);
-        return plan && entry && plan.format === format ? { plan, entry } : undefined;
+        // What is hidden follows the clip here, because on this page he turns the clip's own words over.
+        return plan && entry && plan.format === format ? { plan: { ...plan, audience: null }, entry } : undefined;
     } catch (error) {
         // The video is gone, so the clip shows its own captions again.
         log.debug({ error, clip: id, video: video?.id }, "the video of a shape cannot be read");
@@ -85,10 +120,10 @@ export interface FaceNow {
 const MOST_CLIPS = 200;
 const memories = new Map<string, ReturnType<typeof fileMemory<Promise<Directed | null>>>>();
 
-/** Everything that decides how a clip looks in a shape. A change of one of these files makes a new answer. */
-function filesOf({ id, movie, source, streamer }: Clip, format: string): string[] {
-    const path = faceEditPath(id, format);
-    const own = [path, proposalsPathFor(path), faceRecordPath(id, format)];
+/** What decides how a clip looks in a shape, or in its own one. A change of one of these files makes a new answer. */
+export function faceFilesOf({ id, movie, source, streamer }: Clip, format?: string): string[] {
+    const path = format && faceEditPath(id, format);
+    const own = path ? [path, proposalsPathFor(path), faceRecordPath(id, format)] : [];
     const his = streamer ? [streamerPath(streamer)] : [];
     const settings = ["config.json", "taste.json"].map((name) => clipsDir(name));
     return [
@@ -108,10 +143,11 @@ function filesOf({ id, movie, source, streamer }: Clip, format: string): string[
 function directedNow(
     clip: Clip,
     format: FrameFormat,
-    { home, own, decided }: { home: Home; own: ProposalsFile | undefined; decided: Decided }
+    { home, own, decided, level }: { home: Home; own: ProposalsFile | undefined; decided: Decided; level: string }
 ): Promise<Directed | null> {
-    const memory = memories.get(format.id) ?? fileMemory<Promise<Directed | null>>(MOST_CLIPS);
-    memories.set(format.id, memory);
+    const key = `${format.id} ${level}`;
+    const memory = memories.get(key) ?? fileMemory<Promise<Directed | null>>(MOST_CLIPS);
+    memories.set(key, memory);
     const made = () => {
         const path = faceEditPath(clip.id, format.id);
         const directed = directFace({
@@ -119,11 +155,11 @@ function directedNow(
             home,
         });
         // What failed once is tried again the next time.
-        directed.catch(() => memories.delete(format.id));
+        directed.catch(() => memories.delete(key));
         return directed;
     };
     const isScanned = existsSync(factsPathFor(clip.movie));
-    return isScanned ? (memory(clip.movie, made, filesOf(clip, format.id)) ?? made()) : Promise.resolve(null);
+    return isScanned ? (memory(clip.movie, made, faceFilesOf(clip, format.id)) ?? made()) : Promise.resolve(null);
 }
 
 const NOTHING: Pick<FaceRecord, "follows" | "out"> = { follows: {}, out: [] };
@@ -145,10 +181,12 @@ function captionEffect({ home, proposal }: Captioned, list: ProposalsFile | unde
 
 /** The edit of a clip in a shape as it is now, and where it comes from. Nothing is written. */
 export async function faceNow(clip: Clip, format: FrameFormat, asked?: Dress): Promise<FaceNow> {
-    const plain = await homeOf(clip);
     const dress = asked ?? dressOf(clip, format.id);
+    const wish: LevelWish = { audience: dress?.plan.audience ?? null, atLeast: dress?.atLeast };
+    const plain = await homeAt(clip, await homeOf(clip), wish);
+    const level = plain.at ? keyOfLevel(wish) : "";
     const dressed: Captioned = dress
-        ? await captioned(clip, plain, dress.plan, dress.entry)
+        ? await captioned(clip, plain, { ...dress, level })
         : { home: plain, state: plain.captions.size > 0 ? "own" : "none" };
     const { home, state } = dressed;
 
@@ -160,13 +198,24 @@ export async function faceNow(clip: Clip, format: FrameFormat, asked?: Dress): P
         return { kind: "own", edit, captions: state, derived: null, directed: null, list: null };
     }
 
-    return inShape(clip, format, { plain, dressed, saved: await savedFace(clip.id, format.id) });
+    return inShape(clip, format, { plain, dressed, level, saved: await savedFace(clip.id, format.id) });
 }
 
 async function inShape(
     clip: Clip,
     format: FrameFormat,
-    { plain, dressed, saved }: { plain: Home; dressed: Captioned; saved: SavedFace | null }
+    {
+        plain,
+        dressed,
+        saved,
+        level,
+    }: {
+        plain: Home;
+        dressed: Captioned;
+        saved: SavedFace | null;
+        /** Empty: the clip as it is. */
+        level: string;
+    }
 ): Promise<FaceNow> {
     const movie = faceEditPath(clip.id, format.id);
     const { list } = plain;
@@ -176,7 +225,7 @@ async function inShape(
     const home = isBare ? withoutCaptions(dressed.home) : dressed.home;
     const directed = await directedNow(clip, format, {
         home: isBare ? { ...plain, ...withoutCaptions(plain) } : plain,
-        ...{ own, decided },
+        ...{ own, decided, level },
     });
     const { captions: _captions, ...wrote } = saved?.wrote ?? {};
     // The clip's captions go out of this shape, and that is no change of them.

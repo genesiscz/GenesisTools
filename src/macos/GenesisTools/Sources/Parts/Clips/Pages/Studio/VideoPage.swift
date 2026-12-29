@@ -9,6 +9,7 @@ struct VideoPage: View {
     @ClipsMoves private var moves
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.videoPage")
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text(verbatim: studio.video.question).font(ClipsFont.page(letters)).lineSpacing(-1).foregroundStyle(skin(.text)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
@@ -100,6 +101,7 @@ private struct NoSentence: View {
     let model: StudioModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.noSentence")
         PageEmpty(title: "No sentence yet", fact: "Start with what sounds wrong and is true. One idea in each sentence. Every number needs a page that says it.", key: "Write the first one") { model.edit(nil) }
     }
 }
@@ -109,6 +111,7 @@ private struct NewSentence: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.newSentence")
         HStack(alignment: .top, spacing: 15) {
             EmptyCard()
             SentenceEditor(model: model).padding(.vertical, 6)
@@ -125,6 +128,7 @@ private struct TakenOut: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.takenOut")
         HStack(spacing: 12) {
             Text(verbatim: "Taken out: \(words)").font(ClipsFont.read(13)).foregroundStyle(skin(.second)).lineLimit(1)
             Button("Bring it back", action: back).buttonStyle(.clipsKey()).fixedSize()
@@ -141,6 +145,7 @@ private struct VoiceMenu: View {
     let voice: ClipsStudio.Voice
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.voiceMenu")
         MenuButton(style: .clipsKey(), items: items) {
             HStack(spacing: 8) {
                 Image(systemName: "mic.fill").font(.system(size: 11.5, weight: .bold))
@@ -169,6 +174,7 @@ private struct BillPart: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.billPart")
         let price = StudioRow.dollars(bill.maxUsd)
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
@@ -189,6 +195,7 @@ private struct FailedPart: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.failedPart")
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(skin(.warning)).accessibilityHidden(true)
             Text(verbatim: "\(failure.sentence) \(failure.detail)").font(ClipsFont.read(13)).foregroundStyle(skin(.text)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
@@ -203,6 +210,7 @@ private struct ExtrasPart: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.extrasPart")
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: "Also in the movie: \(extras.parts.joined(separator: ", "))").font(ClipsFont.name(14)).foregroundStyle(skin(.text)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
@@ -222,6 +230,7 @@ private struct MovesPart: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.movesPart")
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: words).font(ClipsFont.name(14)).foregroundStyle(skin(.text)).fixedSize(horizontal: false, vertical: true)

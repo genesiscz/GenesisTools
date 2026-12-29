@@ -127,7 +127,8 @@ export function copyToMp4Command({
         "-protocol_whitelist",
         local ? FFMPEG_LOCAL_PROTOCOLS : FFMPEG_INPUT_PROTOCOLS,
         ...hlsInputArgs(input),
-        ...(cut ? ["-ss", String(cut.fromSec - leadSec)] : []),
+        // A seek to the very start is not nothing: in an HLS input it drops the first seconds.
+        ...(cut && cut.fromSec > leadSec ? ["-ss", String(cut.fromSec - leadSec)] : []),
         "-i",
         input,
         ...(cut ? ["-t", String(cut.lengthSec + leadSec)] : []),

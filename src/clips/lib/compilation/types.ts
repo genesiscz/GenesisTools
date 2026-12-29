@@ -1,6 +1,8 @@
 import { formatNamed } from "@genesiscz/utils/recording-editor/formats";
 import { hexColor } from "@genesiscz/utils/recording-editor/hex-color";
 import { z } from "zod";
+import { AUDIENCES } from "../audience/levels";
+import { THUMBNAIL_LOOK_IDS } from "./thumbnail-looks/ids";
 
 /**
  * A full video from many clips, as a person wants it. `compilations/<id>/compilation.json` holds this plan and what was
@@ -97,7 +99,19 @@ export const endSchema = z.object({
     look: cardLookSchema.optional(),
 });
 export const musicSchema = z.object({ file: z.string().min(1), volume: z.number().min(0).max(1) });
-export const thumbnailSchema = z.object({ entry: id, atSec: sec, text: z.string().max(200), look: z.string().min(1) });
+/** The picture that stands for the video. Without `color` and `heads` the look decides them. */
+export const thumbnailSchema = z.object({
+    entry: id,
+    /** A second of the clip's own movie. */
+    atSec: sec,
+    text: z.string().max(200),
+    /** A way of thumbnail-looks. */
+    look: z.enum(THUMBNAIL_LOOK_IDS),
+    color: hexColor.optional(),
+    /** Clips whose cut-out heads stand on it. Empty: nobody. */
+    heads: z.array(id).max(MOST_HEADS).optional(),
+});
+export type Thumbnail = z.infer<typeof thumbnailSchema>;
 export const postSchema = z.object({ title: z.string().max(200), text: z.string().max(10_000) });
 
 /** A stretch of the clip's movie that a part plays, in the order of the part. */
@@ -157,6 +171,8 @@ export const planSchema = z.object({
     loudness: z.object({ lufs: z.number().min(-30).max(-8) }),
     thumbnail: thumbnailSchema.nullable().default(null),
     post: postSchema.nullable().default(null),
+    /** Who may watch it: one level for all of its clips. Null: each clip keeps its own. */
+    audience: z.enum(AUDIENCES).nullable().default(null),
 });
 export type Plan = z.infer<typeof planSchema>;
 

@@ -38,6 +38,7 @@ public struct ToolItems: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.toolItems")
         if !items.isEmpty {
             ToolSection(title) {
                 LazyVStack(spacing: 0) {
@@ -62,6 +63,7 @@ private struct ToolItemRow: View {
     @Environment(\.toolListPlace) private var place
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.toolItemRow")
         let isDesk = place == .desk, isFull = isDesk && isOn, quiet = isFull ? ToolInk.ink.opacity(0.7) : skin.colors.dim
         HStack(spacing: 4) {
             LiveButton(tooltip: nil, action: choose) {

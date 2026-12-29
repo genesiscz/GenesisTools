@@ -9,6 +9,7 @@ struct PostingPage: View {
     private var model: PostingModel { shell.posting }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.postingPage")
         let width = size.width - ClipsMeasure.edge * 2
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
@@ -76,6 +77,7 @@ private struct LateBand: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.lateBand")
         // With its clip on the stage the keys stand there, and only the ones that the stage does not have stay here.
         let isOnStage = shell.posting.face == .week && shell.posting.card?.id == card.id && shell.pickedClip == nil && shell.onStage?.clipId == card.clipId
         let acts = PostingModel.acts(of: card).prefix(isNarrow ? 2 : 3).filter { !isOnStage || [.time, .move].contains($0) }
@@ -115,6 +117,7 @@ private struct AccountsList: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.accountsList")
         let accounts = shell.work.overview.value?.channels ?? [], doors = shell.posting.publishers.value ?? []
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 26) {
@@ -144,12 +147,13 @@ private struct AccountsList: View {
                                     Text(verbatim: connection.map { "Signed in as \($0.handle ?? $0.name)" } ?? "Not signed in. You finish each post on the site.").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second))
                                 }
                                 Spacer(minLength: 0)
+                                if !page.url.isEmpty, shell.can(ClipsAPI.WatchedBy.name) { WatchedBy(shell: shell, account: account, page: page) }
                                 if connection == nil, doors.contains(where: { !$0.isByHand && $0.platforms.contains(page.platform) }) {
                                     Button("Connect") { shell.posting.connect(page.platform, of: account) }.buttonStyle(.clipsKey(.main))
                                 } else if connection != nil {
                                     Button("Sign out") { shell.posting.disconnect(page.platform, of: account) }.buttonStyle(.clipsKey()).instantTooltip("Forgets the login on this Mac. The account on the site stays.")
                                 }
-                                if let address = URL(string: page.url) { Button("Look") { NSWorkspace.shared.open(address) }.buttonStyle(.clipsKey()) }
+                                if let address = URL(string: page.url) { Button("Look") { ExternalOpener.open(address) }.buttonStyle(.clipsKey()) }
                             }
                             .padding(.vertical, 10)
                             .overlay(alignment: .bottom) { skin(.hairline).frame(height: 1).padding(.leading, 40) }
@@ -180,6 +184,38 @@ private struct AccountsList: View {
     }
 }
 
+/// Who watches an account. A clip that is made for others goes there in a stricter version of its own.
+private struct WatchedBy: View {
+    let shell: ShellModel
+    let account: ClipsChannel
+    let page: ClipsChannel.Account
+    @Environment(\.clipsSkin) private var skin
+
+    /// The same four as on the dial of a clip.
+    private static let levels = [("grown-ups", "Grown-ups"), ("every-app", "Every app"), ("with-children", "With children")]
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.watchedBy")
+        let now = Self.levels.first { $0.0 == page.audience }?.1 ?? "Everybody who may see the clip"
+        MenuButton(style: PopStyle(), items: {
+            [.action("Everybody Who May See the Clip", checked: page.audience == nil) { set(nil) }, .divider]
+                + Self.levels.map { id, title in .action(title, checked: page.audience == id) { set(id) } }
+                + [.divider, .note("A clip that is more open goes there in a version of its own")]
+        }) {
+            HStack(spacing: 6) {
+                Image(systemName: "person.2.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(skin(.second))
+                Text(verbatim: page.audience == nil ? "As the clip" : now).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(skin(.second))
+            }
+        }
+        .fixedSize()
+        .instantTooltip("Who watches there: \(now)")
+        .accessibilityLabel("Who watches there: \(now)")
+    }
+
+    private func set(_ level: String?) { shell.posting.setWatched(page.platform, of: account, by: level) }
+}
+
 /// A new account, under the ones that are there. An older service has no way to add one, so there the words are ready to paste.
 private struct AddAccount: View {
     let shell: ShellModel
@@ -191,6 +227,7 @@ private struct AddAccount: View {
     @State private var isCopied = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.addAccount")
         let canAdd = shell.can(ClipsAPI.AddChannel.name)
         Group {
             if canAdd, isOpen || isFirst {

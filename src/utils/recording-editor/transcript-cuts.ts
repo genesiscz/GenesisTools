@@ -47,9 +47,82 @@ export interface WordSpan {
     estimated: boolean;
 }
 
-/** A word as the lists compare it: lowercase, without the punctuation around it. */
+/**
+ * A word as the lists compare it: lowercase, without the punctuation around it. An accent can be a letter of its own: macOS
+ * takes the arguments of a command apart like that.
+ */
 export function foldWord(word: string): string {
-    return word.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+    return word
+        .normalize("NFC")
+        .toLowerCase()
+        .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+}
+
+/** Pairs of positions that hold the same word, the longest such run. */
+export function sameWords(before: readonly string[], after: readonly string[]): Array<[number, number]> {
+    const at = Array.from({ length: before.length + 1 }, () => new Array<number>(after.length + 1).fill(0));
+
+    for (let i = before.length - 1; i >= 0; i--) {
+        for (let j = after.length - 1; j >= 0; j--) {
+            at[i][j] = before[i] === after[j] ? at[i + 1][j + 1] + 1 : Math.max(at[i + 1][j], at[i][j + 1]);
+        }
+    }
+
+    const pairs: Array<[number, number]> = [];
+
+    for (let i = 0, j = 0; i < before.length && j < after.length; ) {
+        if (before[i] === after[j]) {
+            pairs.push([i++, j++]);
+        } else if (at[i + 1][j] >= at[i][j + 1]) {
+            i++;
+        } else {
+            j++;
+        }
+    }
+
+    return pairs;
+}
+
+/**
+ * What a corrected line says in the place of each heard word: several words where more came, "" where the word before says
+ * it all now ("na víc" became "navíc"), and null where the line leaves the word out, so that nobody reads it. The heard words
+ * stay the ones that a cut is made with, because only they have a time.
+ */
+export function wordsNow(heard: readonly string[], text: string): Array<string | null> {
+    const tokens = text.split(/\s+/u).filter(Boolean);
+    const now = heard.map((): string | null => null);
+    let [i, j] = [0, 0];
+
+    for (const [oldAt, newAt] of [
+        ...sameWords(heard.map(foldWord), tokens.map(foldWord)),
+        [heard.length, tokens.length] as [number, number],
+    ]) {
+        const came = tokens.slice(j, newAt);
+        const places = Math.max(1, oldAt - i);
+
+        if (came.length > 0) {
+            now.fill("", i, oldAt);
+        }
+
+        // New words between two that stayed go to the one before, or to the first word of the line.
+        const first = oldAt > i ? i : Math.max(0, i - 1);
+
+        for (const [index, token] of came.entries()) {
+            const at = first + Math.min(index, places - 1);
+
+            if (at < now.length) {
+                now[at] = [now[at], token].filter(Boolean).join(" ");
+            }
+        }
+
+        if (oldAt < heard.length) {
+            now[oldAt] = [now[oldAt], tokens[newAt]].filter(Boolean).join(" ");
+        }
+
+        [i, j] = [oldAt + 1, newAt + 1];
+    }
+
+    return now;
 }
 
 /** The words of one line with their times. */

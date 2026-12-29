@@ -18,13 +18,18 @@ export class MouthShockSignal extends ClipSignal {
             return [];
         }
 
+        const events = seenEvents({
+            picture,
+            value: ({ seen }) => (seen ? picture.z({ seen, key: "mouthGap", floor: FACE_FLOOR.mouthGap }) : null),
+            open: 4,
+            keep: 2.5,
+            leastSec: 0.6,
+            gapSec: 0.25,
+            endsUnderKeep: true,
+        });
         return faceSpans(
-            seenEvents(picture, ({ seen }) => (seen ? picture.z(seen, "mouthGap", FACE_FLOOR.mouthGap) : null), {
-                open: 4,
-                keep: 2.5,
-                leastSec: 0.6,
-                gapSec: 0.25,
-            }),
+            // One picture alone cannot show that the mouth stayed open.
+            events.filter(({ isClose }) => isClose),
             { fullZ: 9, fullSec: 2, say: (seconds) => `his mouth stays wide open${seconds}` }
         );
     }

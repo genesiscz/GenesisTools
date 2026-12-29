@@ -56,7 +56,8 @@ struct ClipsOverview: Decodable, Equatable {
 
 struct ClipsChannel: Decodable, Equatable, Identifiable {
     struct Scope: Decodable, Equatable { let kind: String; let slug: String?; let agreement: String? }
-    struct Account: Decodable, Equatable { let platform: String; let url: String }
+    /// `audience`: who watches there, when somebody said it. A more open clip goes there in a stricter version.
+    struct Account: Decodable, Equatable { let platform: String; let url: String; var audience: String? }
     let id: String
     let name: String
     let scope: Scope
@@ -234,6 +235,14 @@ struct ClipsDetail: Decodable, Equatable {
         let candidateId: String?
         /// What he speaks: "cs".
         var language: String?
+        /// What the site says he plays.
+        var game: String?
+
+        /// The words that a new note of this clip begins with: who plays and what, else the title. Never a word to
+        /// replace, because it goes into the video when nobody changes it, and an empty line draws nothing.
+        static func noteStart(player: String?, game: String?, title: String) -> String {
+            [player ?? title, game].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n")
+        }
     }
 
     struct Facts: Decodable, Equatable {
@@ -269,9 +278,21 @@ struct ClipsDetail: Decodable, Equatable {
     /// What the service could take back or do again, in words.
     let undo: String?
     let redo: String?
+    /// The other shape in which the service answered. Nil: the clip itself.
+    var shape: Shape?
+
+    struct Shape: Decodable, Equatable {
+        let format: String
+        /// The edit file of this shape.
+        let edit: String
+        /// What somebody changed by himself, so it follows the clip no more: "the zooms".
+        let byHand: [String]
+        /// Effects of the clip that have no place here, with the reason.
+        let left: [String]
+    }
 
     /// `words` is the window's own reading of the caption lines and never on the wire.
-    private enum CodingKeys: String, CodingKey { case clip, facts, proposals, transcript, exports, titles, hook, post, webcam, notes, look, trim, told, spans, audience, effects, undo, redo }
+    private enum CodingKeys: String, CodingKey { case clip, facts, proposals, transcript, exports, titles, hook, post, webcam, notes, look, trim, told, spans, audience, effects, undo, redo, shape }
 
     /// The words over the first seconds, whoever wrote them.
     struct Hook: Decodable, Equatable { let text: String; let fromSec: Double; let toSec: Double }

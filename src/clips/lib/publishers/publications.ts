@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { changeChannels, type Publication, readChannels } from "../channels";
 import { readClip } from "../clip";
 import { clipDir } from "../paths";
@@ -80,7 +81,9 @@ export function addViews(
     const row = listPublications().find((item) => item.clipId === clipId && item.platform === platform);
 
     if (!row) {
-        throw new Error(`No publication of ${clipId} on ${platform}; record it with \`tools clips publish\``);
+        throw new Error(
+            `No publication of ${clipId} on ${platform}; record it with \`${toolCommand("clips publish")}\``
+        );
     }
 
     const view = { at, count };

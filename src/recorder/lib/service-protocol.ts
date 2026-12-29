@@ -300,6 +300,8 @@ export const hostApi = defineApi({
                         height: z.number().int().min(16).max(8192).optional(),
                     })
                     .optional(),
+                /** At most this many frames a second. */
+                fps: z.number().min(1).max(240).optional(),
             }),
             result: z.object({
                 ok: z.literal(true),

@@ -11,6 +11,7 @@ struct ClipsSheet<Content: View, Keys: View>: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.clipsSheet")
         VStack(alignment: .leading, spacing: 0) {
             PageTitle(title, size: 26)
             if let about { Text(verbatim: about).font(ClipsFont.read(14)).lineSpacing(3).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true).padding(.top, 10) }

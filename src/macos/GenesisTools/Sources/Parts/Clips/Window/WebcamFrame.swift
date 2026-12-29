@@ -10,6 +10,7 @@ struct WebcamFrame: View {
     private static let space = "clips.webcam"
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.webcamFrame")
         GeometryReader { proxy in
             if let box = model.webcam?.box {
                 let picture = Self.picture(model.player.pictureSize, in: proxy.size)
@@ -61,9 +62,14 @@ struct WebcamFrame: View {
             .onChanged { value in
                 guard let start = grabbed ?? model.webcam?.box else { return }
                 grabbed = start
+                StepPace.step("clips.webcam.drag")
                 model.webcam?.box = change(start, value.translation.width / picture.width, value.translation.height / picture.height)
             }
-            .onEnded { _ in grabbed = nil }
+            .onEnded { _ in
+                grabbed = nil
+                StepPace.end("clips.webcam.drag")
+                HubMainBusy.measure("clips.webcam.drop")
+            }
     }
 
     private func nudge(_ change: (ClipsBox) -> ClipsBox) {
@@ -89,6 +95,7 @@ struct PointLayer: View {
     let model: ClipsWindowModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pointLayer")
         GeometryReader { proxy in
             let picture = WebcamFrame.picture(model.player.pictureSize, in: proxy.size)
             Color.clear
@@ -107,6 +114,7 @@ struct PointStrip: View {
     let model: ClipsWindowModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pointStrip")
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Click the thing to follow").fontWeight(.medium)
@@ -126,6 +134,7 @@ struct WebcamStrip: View {
     let question: WebcamQuestion
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.webcamStrip")
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 16) {
                 words
@@ -174,6 +183,7 @@ struct WebcamRow: View {
     @State private var isRead = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.webcamRow")
         HStack(spacing: 8) {
             Label { Text(verbatim: words) } icon: { Image(systemName: "web.camera").foregroundStyle(Color(nsColor: .secondaryLabelColor)) }
             if box != nil {
@@ -192,6 +202,8 @@ struct WebcamRow: View {
     }
 
     private func read() async {
+        let span = HubPerf.begin("clips.webcam.read", slug, awaits: true)
+        defer { span.end() }
         isRead = false
         do {
             box = try await model.backend.call(ClipsAPI.GetWebcam.self, .init(streamer: slug)).box
@@ -202,8 +214,11 @@ struct WebcamRow: View {
     }
 
     private func forget() {
+        HubMainBusy.measure("clips.webcam.forget")
         Task {
             do {
+                let span = HubPerf.begin("clips.webcam.forget", slug, awaits: true)
+                defer { span.end() }
                 box = try await model.backend.call(ClipsAPI.SetWebcam.self, .init(streamer: slug, box: nil)).box
             } catch {
                 model.fail(error, "streamer.webcam.set")

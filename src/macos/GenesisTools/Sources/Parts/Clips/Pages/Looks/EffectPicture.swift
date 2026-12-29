@@ -39,6 +39,7 @@ struct EffectPicture: View {
     private var tint: ClipsReason { ClipsReason.of(effectGroup: effect.group) }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectPicture")
         let drawing = Self.table[effect.id] ?? (.plain, .symbol("sparkles"))
         ZStack {
             if case .behind = drawing.1 {

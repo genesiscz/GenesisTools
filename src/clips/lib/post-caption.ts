@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
+import { stricter } from "./audience/levels";
+import { audienceOf, cleanTitle } from "./audience/title";
 import type { ClipChannel } from "./channels";
 import type { Clip } from "./clip";
 import { readPostChoice } from "./post-choice";
@@ -48,13 +50,20 @@ export async function postCaption(input: {
     clip: Clip;
     channel: ClipChannel;
     platform: Platform | null;
+    /** A title that he gives and that is not saved yet. */
+    title?: string;
 }): Promise<PostCaption> {
     const { clip, channel, platform } = input;
     const notes: string[] = [];
     const slug = channel.scope.kind === "streamer" ? channel.scope.slug : clip.streamer;
     const dir = await profilesDir();
     const profile = dir && slug ? readProfile(dir, slug) : null;
-    const title = readPostChoice(clip.movie).title ?? readTitles(clip.movie)?.title?.text ?? null;
+    const made = readTitles(clip.movie)?.title?.text;
+    const { audience } = channel.accounts.find((account) => account.platform === platform) ?? {};
+    const level = audience ? stricter(audienceOf(clip), audience) : audienceOf(clip);
+    // What he wrote himself is his; what a model wrote follows the level of the clip, or of the account.
+    const typed = input.title === undefined ? readPostChoice(clip.movie).title : input.title.trim() || null;
+    const title = typed ?? (made === undefined ? null : cleanTitle(clip, made, level));
 
     if (!title) {
         notes.push("No title is saved. Write one, or ask Claude for titles first.");

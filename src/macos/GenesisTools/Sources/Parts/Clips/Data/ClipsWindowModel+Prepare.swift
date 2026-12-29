@@ -26,6 +26,7 @@ extension ClipsWindowModel {
 
     /// A streamer's slug or the address of a recording. A stopped preparation goes on where it was.
     func prepare(_ source: String, count: Int? = nil) {
+        HubMainBusy.measure("clips.prepare.start")
         asksToPrepare = false
         Task {
             do { heard(try await backend.call(ClipsAPI.Prepare.self, .init(source: source, count: count)).run) } catch { fail(error, "prepare.start") }
@@ -52,6 +53,7 @@ extension ClipsWindowModel {
 
     /// The page of the text belongs to the window around it.
     func publish() {
+        guard !isPartOfVideo() else { return }
         guard let id = clipID, clip.value != nil else { return }
         player.pause()
         goToPost?(id)

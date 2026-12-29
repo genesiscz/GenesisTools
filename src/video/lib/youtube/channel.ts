@@ -10,7 +10,33 @@ const CONSENT_COOKIE =
     "SOCS=CAISNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjMwODI5LjA3X3AxGgJlbiACGgYIgLC_pwY; CONSENT=YES+1";
 const CHANNEL_ID = /^UC[\w-]{22}$/;
 /** A handle: letters of any script, digits, `_`, `-`, `.` and `·`. */
-const HANDLE = /^[\p{L}\p{N}_.·-]{3,30}$/u;
+const HANDLE = /^[\p{L}\p{N}_.·-]+$/u;
+/** YouTube allows shorter handles in some scripts, because a letter says more there. */
+const HANDLE_LENGTHS = [
+    { letters: /[\p{scx=Han}\p{scx=Hangul}]/u, min: 1, max: 10 },
+    { letters: /[\p{scx=Ethiopic}\p{scx=Hiragana}\p{scx=Katakana}]/u, min: 2, max: 20 },
+];
+const OTHER_LENGTHS = { min: 3, max: 30 };
+
+/**
+ * A handle of mixed scripts gets the widest range of its scripts: this check only refuses what no script allows, and
+ * YouTube answers the rest itself.
+ */
+function isHandle(handle: string): boolean {
+    if (!HANDLE.test(handle)) {
+        return false;
+    }
+
+    // Digits and punctuation belong to no script.
+    const ranges = new Set(
+        [...handle.replace(/[\p{N}_.·-]/gu, "")].map(
+            (letter) => HANDLE_LENGTHS.find(({ letters }) => letters.test(letter)) ?? OTHER_LENGTHS
+        )
+    );
+    const allowed = ranges.size > 0 ? [...ranges] : [OTHER_LENGTHS];
+    const length = [...handle].length;
+    return length >= Math.min(...allowed.map(({ min }) => min)) && length <= Math.max(...allowed.map(({ max }) => max));
+}
 
 const aboutSchema = z.object({
     description: z.string().nullish(),
@@ -54,7 +80,7 @@ export function youtubeChannelUrl(input: string): string {
 
     const handle = name.replace(/^@/, "");
 
-    if (!HANDLE.test(handle)) {
+    if (!isHandle(handle)) {
         throw new Error(`"${input}" is not a YouTube channel: pass its @handle, its UC… id or its URL`);
     }
 

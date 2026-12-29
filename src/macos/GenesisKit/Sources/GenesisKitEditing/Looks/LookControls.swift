@@ -38,6 +38,7 @@ struct LookMenu: View {
     let pick: (String) -> Void
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookMenu")
         MenuButton(style: LookPillStyle(), items: {
             options.map { option in .action(option.title, checked: option.id == chosen, identifier: "look.option.\(option.id)") { pick(option.id) } }
         }, label: {
@@ -66,13 +67,13 @@ struct LookNumber: View {
     @State private var typed = ""
     @State private var pause = LookPause()
     @State private var from: Double?
-    @State private var isPointed = false
     @FocusState private var types: Bool
     @Environment(\.editorSkin) private var skin
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.lookIsNarrow) private var isNarrow
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookNumber")
         HStack(spacing: isNarrow ? 2 : 3) {
             if !title.isEmpty {
                 Text(verbatim: title).font(.system(size: 12)).foregroundStyle(skin.colors.dim).lineLimit(1).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
@@ -86,18 +87,11 @@ struct LookNumber: View {
         .background { if !isBare { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(skin.colors.well) } }
         .overlay { if types, !isBare { RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(skin.colors.accent, lineWidth: 1.5) } }
         .contentShape(Rectangle())
-        .onHover { inside in
-            guard isEnabled, inside != isPointed else { return }
-            isPointed = inside
-            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-        }
+        .editorResizeCursor()
         .onTapGesture { types = true }
         .gesture(drag, including: isEnabled ? .all : .subviews)
         .opacity(isEnabled ? 1 : 0.45)
-        .onDisappear {
-            if isPointed { NSCursor.pop() }
-            pause.now()
-        }
+        .onDisappear { pause.now() }
     }
 
     private var field: some View {
@@ -135,9 +129,14 @@ struct LookNumber: View {
             let start = from ?? number.value
             from = start
             let next = number.fitted(start + (hand.translation.width / 3).rounded() * step * (NSEvent.modifierFlags.contains(.shift) ? 10 : 1))
-            if next != number.value { number.move(next) }
+            if next != number.value {
+                StepPace.step("kit.number.drag")
+                number.move(next)
+            }
         }.onEnded { _ in
             from = nil
+            StepPace.end("kit.number.drag")
+            PerfMainBusy.measure("kit.number.release")
             number.settle?(number.value)
         }
     }
@@ -176,11 +175,13 @@ struct LookSlider: View {
     @State private var pause = LookPause()
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookSlider")
         HStack(spacing: 10) {
             EditorSlider(value: Binding(get: { number.value }, set: move), in: number.range) { held in
                 isHeld = held
                 if !held { number.settle?(number.fitted(number.value)) }
             }
+            .environment(\.sliderNumber, .typed)
             .accessibilityLabel(says)
             .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
                 let way: Double = press.key == .rightArrow || press.key == .upArrow ? 1 : -1
@@ -224,12 +225,13 @@ struct LookToggleKey<Label: View>: View {
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookToggleKey")
         Button { set(!isOn) } label: {
             label.foregroundStyle(isOn ? ToolInk.ink : skin.colors.text).frame(width: 28, height: 28)
                 .background(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(skin.colors.well), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.genHoverPlain())
         .instantTooltip(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isOn ? .isSelected : [])

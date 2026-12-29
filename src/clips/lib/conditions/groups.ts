@@ -35,11 +35,13 @@ function joined(lead: Moment, others: ReadonlyArray<Extract<Check, { ok: true }>
     // Two conditions can rest on the same laugh, and nobody wants to read of it twice.
     const told = others.filter((other) => other.say !== null && !lead.say.includes(other.say));
     const scores = [lead.score, ...told.map((other) => other.score)];
+    // What is not told again still holds data that an effect asks for.
+    const untold = others.filter((other) => !told.includes(other));
     return {
         ...lead,
         score: scores.reduce((sum, score) => sum + score, 0) / scores.length,
         say: sayOf([lead, ...told.map((other): Moment => ({ ...lead, say: other.say ?? "", parts: other.parts }))]),
-        parts: [lead, ...lead.parts, ...told.flatMap((other) => other.parts)],
+        parts: [lead, ...lead.parts, ...[...told, ...untold].flatMap((other) => other.parts)],
     };
 }
 
@@ -140,11 +142,38 @@ export class AnyCondition extends GroupCondition {
         const all = found.flatMap((part) => part.moments).sort((a, b) => a.fromSec - b.fromSec);
         const least = inMode(this.agree, scene.context.look.mode);
         // Three laughs in a row are one witness, and the strongest of them speaks for it.
-        const witnesses = (group: readonly Moment[]) =>
-            found.flatMap(({ moments }) => {
-                const own = moments.filter((moment) => group.includes(moment)).sort((a, b) => b.score - a.score);
-                return own.slice(0, 1);
-            });
+        // Each moment knows its condition and its place there, so a group looks at nothing but itself.
+        const origins = new Map<Moment, Array<{ part: number; at: number }>>();
+
+        for (const [part, { moments }] of found.entries()) {
+            for (const [at, moment] of moments.entries()) {
+                const own = origins.get(moment);
+
+                if (own) {
+                    own.push({ part, at });
+                } else {
+                    origins.set(moment, [{ part, at }]);
+                }
+            }
+        }
+
+        const witnesses = (group: readonly Moment[]) => {
+            const best = new Map<number, { moment: Moment; at: number }>();
+
+            for (const moment of new Set(group)) {
+                for (const { part, at } of origins.get(moment) ?? []) {
+                    const now = best.get(part);
+                    const isBetter =
+                        !now || moment.score > now.moment.score || (moment.score === now.moment.score && at < now.at);
+
+                    if (isBetter) {
+                        best.set(part, { moment, at });
+                    }
+                }
+            }
+
+            return [...best].sort(([a], [b]) => a - b).map(([, { moment }]) => moment);
+        };
         const agree = (group: readonly Moment[]) => witnesses(group).length >= least;
         const groups: Moment[][] = [];
 
@@ -184,8 +213,19 @@ export class AnyCondition extends GroupCondition {
 
     check(moment: Moment, scene: Scene, read: ReadNumber): Check {
         const answers = this.conditions.map((part) => part.check(moment, scene, read));
-        const best = answers.filter((answer) => answer.ok).sort((a, b) => b.score - a.score)[0];
-        return best ?? no(listed(answers.flatMap((answer) => (answer.ok ? [] : [answer.why]))));
+        const held = answers.filter((answer) => answer.ok).sort((a, b) => b.score - a.score);
+        const least = inMode(this.agree, scene.context.look.mode);
+        const [best] = held;
+
+        if (best && held.length >= least) {
+            return best;
+        }
+
+        return no(
+            best
+                ? `only ${held.length === 1 ? "one signal shows" : `${held.length} signals show`} it, and the ${scene.context.look.mode} mode wants ${least}`
+                : listed(answers.flatMap((answer) => (answer.ok ? [] : [answer.why])))
+        );
     }
 
     say(read: ReadNumber): string {
@@ -322,7 +362,8 @@ export class NearCondition extends GroupCondition {
         }
 
         const both = this.pair({ ...moment, score: lead.score, say: lead.say ?? moment.say }, other);
-        return yes(both.say, both.score, both.parts);
+        // The data of the lead goes last, so that what is told stays as it was.
+        return yes(both.say, both.score, [...both.parts, ...lead.parts]);
     }
 
     say(read: ReadNumber): string {

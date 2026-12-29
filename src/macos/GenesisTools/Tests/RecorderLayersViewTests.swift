@@ -1,5 +1,6 @@
 import AppKit
 import GenesisKit
+import GenesisKitBase
 import QuartzCore
 import SwiftUI
 import XCTest
@@ -79,6 +80,43 @@ final class RecorderLayersViewTests: XCTestCase {
         model.adoptSourceAudioFacts(.init(movieTracks: 1, mixedFrom: []), for: video)
         XCTAssertEqual(model.soundRows.map(\.id), ["movie-0"])
         _ = try await waitFor("removing sidecars must also rebuild") { model.previewProblem }
+    }
+
+    /// A step of a drag moves one block. The frame of the window takes nothing from that, so neither it nor the tool
+    /// column is drawn again; the timeline is (the positive control).
+    func testAMovedZoomDoesNotDrawTheFrameOfTheEditorAgain() async throws {
+        var project = model.project
+        project.zooms = [.init(id: "z1", startUs: 1_000_000, endUs: 3_000_000)]
+        model.adopt(project, rebuild: false)
+        let size = CGSize(width: 1440, height: 900)
+        window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.level = .init(rawValue: -1000)
+        window.contentView = NSHostingView(rootView: CutoutEditor(model: model) { Color.clear }
+            .defaultAppStorage(UserDefaults(suiteName: UUID().uuidString)!)
+            .frame(width: size.width, height: size.height))
+        window.orderFrontRegardless()
+        let wasCounting = RenderProbe.enabled
+        RenderProbe.enabled = true
+        defer { RenderProbe.enabled = wasCounting }
+        func settle() async throws {
+            for _ in 0..<5 {
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        try await settle()
+        _ = RenderProbe.take()
+        project.zooms[0].startUs = 1_200_000
+        project.zooms[0].endUs = 3_200_000
+        model.adopt(project, rebuild: false)
+        try await settle()
+        let drawn = RenderProbe.take()
+        XCTAssertGreaterThan(drawn["recorder.timelineView"] ?? 0, 0, "the timeline shows the moved block")
+        XCTAssertEqual(drawn["recorder.cutoutEditor"] ?? 0, 0, "bodies: \(drawn)")
+        XCTAssertEqual(drawn["kit.toolShell"] ?? 0, 0, "bodies: \(drawn)")
     }
 
     private func hostTimeline(height: CGFloat = 650) {

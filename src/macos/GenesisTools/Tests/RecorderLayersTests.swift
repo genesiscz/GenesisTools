@@ -196,7 +196,15 @@ final class RecorderLayersTests: XCTestCase {
     func testSwiftOpsApplyAndUndoInTheRecorder() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("recorder-layers-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer {
+            // The first command in a new home starts its metrics service, which ran on for days after each run of this test.
+            let end = Process()
+            end.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            end.arguments = ["-f", folder.lastPathComponent]
+            try? end.run()
+            end.waitUntilExit()
+            try? FileManager.default.removeItem(at: folder)
+        }
         var initial = try withLayers()
         var source = try XCTUnwrap(initial["source"] as? [String: Any])
         source["video"] = folder.appendingPathComponent("screen.mp4").path
@@ -219,6 +227,8 @@ final class RecorderLayersTests: XCTestCase {
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         proc.environment = ProcessInfo.processInfo.environment.merging([
             "GENESIS_TOOLS_HOME": folder.appendingPathComponent("home").path, "RECORDER_TEST_DIR": folder.path,
+            // In a new home the daily pass starts new programs, and this test deletes the home while macOS checks them.
+            "GENESIS_TOOLS_NO_DAILY_COMPRESS": "1",
         ]) { _, local in local }
         proc.arguments = ["bun", "-e", """
         import { EditSession } from "./src/recorder/lib/edit-session.ts";

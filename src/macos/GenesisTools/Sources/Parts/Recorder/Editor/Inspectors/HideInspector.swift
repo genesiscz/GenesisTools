@@ -5,6 +5,7 @@ struct HideInspector: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.hideInspector")
         let list = model.project.redactions ?? []
         VStack(alignment: .leading, spacing: 10) {
             Text("Hide and Spotlight").font(RecorderSkin.title)
@@ -13,45 +14,23 @@ struct HideInspector: View {
                 .fixedSize(horizontal: false, vertical: true)
             HideMakers(model: model)
             ForEach(list) { redaction in
-                let selected = model.selectedRedaction == redaction.id
+                let selected = model.selectedRedaction == redaction.id, id = redaction.id
                 let range = editRange(model.project, fromUs: redaction.startUs, toUs: redaction.endUs)
-                HStack(spacing: 4) {
-                    Button {
-                        model.selectedRedaction = selected ? nil : redaction.id
-                        if !selected, let at = TimelineMap.outputTime(ofSource: redaction.startUs, in: model.project) { model.seek(at) }
-                    } label: {
-                        HStack(spacing: 8) {
-                            RedactionThumb(model: model, redaction: redaction)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(verbatim: redaction.label ?? redaction.style.rawValue.capitalized)
-                                        .font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
-                                    if redaction.label != nil { Badge(redaction.style.rawValue.capitalized, color: RecorderPalette.badge) }
-                                }
-                                Text(verbatim: range.edit)
-                                    .font(.system(size: 11.5).monospacedDigit()).foregroundStyle(RecorderPalette.dim)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 4)
-                            Image(systemName: selected ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(RecorderPalette.dim)
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.genHoverRow())
-                    .instantTooltip(range.recording.map { "\(range.edit) in the edit; \($0)" } ?? "\(range.edit) in the edit")
-                    .accessibilityLabel("\(redaction.style == .spotlight ? "Spotlight" : "Hidden part"), \(editRange(model.project, fromUs: redaction.startUs, toUs: redaction.endUs).edit), \(redaction.style.rawValue)")
-                    IconButton(systemName: "trash", tooltip: redaction.style == .spotlight ? "Delete this spotlight" : "Delete this hidden part", size: 12) {
-                        model.deleteRedaction(redaction.id)
+                VStack(spacing: 6) {
+                    RedactionLine(label: redaction.label, style: redaction.style, range: range.edit, recording: range.recording,
+                                  tile: model.filmstrip.tile(atSource: redaction.startUs)?.image,
+                                  part: RedactionTrack.shownRect(redaction, atSourceUs: redaction.startUs), selected: selected,
+                                  choose: { [model] in model.toggleRedaction(id) }, delete: { [model] in model.deleteRedaction(id) })
+                        .equatable()
+                    if selected {
+                        RedactionEditor(model: model, redaction: redaction)
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
+                            .transition(.genReveal)
                     }
                 }
-                if selected {
-                    RedactionEditor(model: model, redaction: redaction)
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
-                        .liveRow(selected: true)
-                }
+                .clipped()
+                .liveRow(selected: selected)
             }
         }
         PrivateDataSection(model: model) // fx B (round 4)
@@ -62,6 +41,7 @@ struct HideMakers: View {
     let model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.hideMakers")
         HStack(spacing: 8) {
             WideButton(title: "Hide a Part", systemImage: "eye.slash") { model.addRedaction() }
                 .instantTooltip("A 3 s blur in the middle of the picture; or drag on the preview to draw one")
@@ -80,6 +60,7 @@ struct RedactionEditor: View {
     let redaction: EditProject.Redaction
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.redactionEditor")
         let id = redaction.id
         // A part with keyframes follows its text: the controls show and move its box at its start, and every key with it.
         let tracked = redaction.track?.isEmpty == false
@@ -122,18 +103,18 @@ struct RedactionEditor: View {
                                  }),
                                  minSegmentWidth: 70, identifier: "recorder.hide.cutout", fillsWidth: true)
                 let dim = redaction.dim ?? Looks.spotlightDim
-                InspectorSlider("Dim the rest", shows: "\(Int((dim * 100).rounded()))%", value: dim, in: 0.2...0.95,
+                InspectorSlider("Dim the rest", words: NumberWords.percent, value: dim, in: 0.2...0.95,
                                 spoken: "How dark the rest of the picture gets") { value in
                     model.updateRedaction(id) { $0.dim = abs(value - Looks.spotlightDim) < 0.005 ? nil : (value * 100).rounded() / 100 }
                 }
                 // R8 11: a soft edge keeps the frame around the lit shape readable.
                 let around = redaction.dimAround ?? 0
-                InspectorSlider("Soft edge", shows: around == 0 ? "Sharp" : "\(Int((around * 100).rounded()))%", value: around, in: 0...0.3,
+                InspectorSlider("Soft edge", words: { $0 == 0 ? "Sharp" : "\(Int(($0 * 100).rounded()))%" }, value: around, in: 0...0.3,
                                 spoken: "How far the dim fades in from the lit shape") { value in
                     model.updateRedaction(id) { $0.dimAround = value < 0.005 ? nil : (value * 100).rounded() / 100 }
                 }
             }
-            InspectorSlider("Width", shows: "\(Int((shown.width * 100).rounded()))%", value: Double(shown.width), in: 0.02...1, step: 1.0 / 200,
+            InspectorSlider("Width", words: NumberWords.percent, value: Double(shown.width), in: 0.02...1, step: 1.0 / 200,
                             spoken: "Hidden part width") { value in
                 model.updateRedaction(id) { part in
                     var box = RedactionTrack.shownRect(part, atSourceUs: part.startUs)
@@ -141,7 +122,7 @@ struct RedactionEditor: View {
                     part = RedactionTrack.moved(part, to: box, atSourceUs: part.startUs)
                 }
             }
-            InspectorSlider("Height", shows: "\(Int((shown.height * 100).rounded()))%", value: Double(shown.height), in: 0.02...1, step: 1.0 / 200,
+            InspectorSlider("Height", words: NumberWords.percent, value: Double(shown.height), in: 0.02...1, step: 1.0 / 200,
                             spoken: "Hidden part height") { value in
                 model.updateRedaction(id) { part in
                     var box = RedactionTrack.shownRect(part, atSourceUs: part.startUs)
@@ -149,28 +130,81 @@ struct RedactionEditor: View {
                     part = RedactionTrack.moved(part, to: box, atSourceUs: part.startUs)
                 }
             }
-            SectionLabel(text: "Lasts", value: editLength(model.project, fromUs: redaction.startUs, toUs: redaction.endUs))
             let longest: Double = max(0.3, Double(model.project.source.durationUs - redaction.startUs) / 1_000_000)
-            EditorSlider(value: Binding(get: { Double(redaction.endUs - redaction.startUs) / 1_000_000 }, set: { value in
+            InspectorSlider("Lasts", words: NumberWords.seconds, value: Double(redaction.endUs - redaction.startUs) / 1_000_000, in: 0.2...longest, step: 0.1,
+                            aside: editLengthAside(model.project, fromUs: redaction.startUs, toUs: redaction.endUs), spoken: "Hidden part length") { value in
                 model.updateRedaction(id) { $0.endUs = $0.startUs + Int64((value * 10).rounded() * 100_000) }
-            }), in: 0.2...longest)
-            .accessibilityLabel("Hidden part length")
+            }
         }
     }
 }
 
-/// The hidden area of the frame at the redaction's start, as the row's leading picture: which part this row hides.
-private struct RedactionThumb: View {
-    let model: EditorModel
-    let redaction: EditProject.Redaction
+extension EditorModel {
+    /// Chooses the hidden part and takes the playhead to it, or lets go of the chosen one. It reads the part as it is now:
+    /// a row that compares equal keeps the closure it was first given.
+    func toggleRedaction(_ id: String) {
+        let selected = selectedRedaction == id
+        selectedRedaction = selected ? nil : id
+        if !selected, let part = project.redactions?.first(where: { $0.id == id }),
+           let at = TimelineMap.outputTime(ofSource: part.startUs, in: project) { seek(at) }
+    }
+}
+
+/// One hidden part or spotlight in the list: it takes only what it shows.
+struct RedactionLine: View, Equatable {
+    let label: String?
+    let style: EditProject.RedactionStyle
+    let range: String
+    let recording: String?
+    /// The frame of the recording at the part's start, and where the part stands on it (0...1).
+    let tile: CGImage?
+    let part: CGRect
+    let selected: Bool
+    let choose: () -> Void
+    let delete: () -> Void
+    @GenReduceMotion private var reduceMotion
+
+    static func == (left: RedactionLine, right: RedactionLine) -> Bool {
+        left.label == right.label && left.style == right.style && left.range == right.range && left.recording == right.recording
+            && left.tile === right.tile && left.part == right.part && left.selected == right.selected
+    }
 
     var body: some View {
-        let shown = RedactionTrack.shownRect(redaction, atSourceUs: redaction.startUs)
+        let _ = RenderProbe.hit("recorder.redactionLine")
+        let what = style == .spotlight ? "spotlight" : "hidden part"
+        HStack(spacing: 4) {
+            HStack(spacing: 8) {
+                thumbnail
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(verbatim: label ?? style.rawValue.capitalized)
+                            .font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                        if label != nil { Badge(style.rawValue.capitalized, color: RecorderPalette.badge) }
+                    }
+                    Text(verbatim: range)
+                        .font(.system(size: 11.5).monospacedDigit()).foregroundStyle(RecorderPalette.dim)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: selected ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(RecorderPalette.dim)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .contentShape(Rectangle())
+            // lint-rules-ignore: the list's `ForEach` sets `.liveRow` on the row's outer view, around this line and its editor
+            .rowButton { GenMotion.perform(expanding: !selected, reduceMotion: reduceMotion, choose) }
+            .instantTooltip(recording.map { "\(range) in the edit; \($0)" } ?? "\(range) in the edit")
+            .accessibilityLabel("\(style == .spotlight ? "Spotlight" : "Hidden part"), \(range), \(style.rawValue)")
+            IconButton(systemName: "trash", tooltip: "Delete this \(what)", size: 12, action: delete)
+        }
+    }
+
+    /// Which part this row hides, as the row's leading picture.
+    private var thumbnail: some View {
         Group {
-            if let tile = model.filmstrip.tile(atSource: redaction.startUs),
-               let crop = tile.image.cropping(to: CGRect(x: shown.minX * Double(tile.image.width), y: shown.minY * Double(tile.image.height),
-                                                         width: max(1, shown.width * Double(tile.image.width)),
-                                                         height: max(1, shown.height * Double(tile.image.height))).integral) {
+            if let tile, let crop = tile.cropping(to: CGRect(x: part.minX * Double(tile.width), y: part.minY * Double(tile.height),
+                                                             width: max(1, part.width * Double(tile.width)),
+                                                             height: max(1, part.height * Double(tile.height))).integral) {
                 Image(decorative: crop, scale: 1).resizable().aspectRatio(contentMode: .fill)
             } else {
                 Image(systemName: "eye.slash").font(.system(size: 11)).foregroundStyle(RecorderPalette.dim)
@@ -190,6 +224,7 @@ struct RedactionPicker: View {
     @State private var grab: CGSize?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.redactionPicker")
         let aspect = CGFloat(model.project.source.width) / CGFloat(max(1, model.project.source.height))
         GeometryReader { geometry in
             let size = geometry.size

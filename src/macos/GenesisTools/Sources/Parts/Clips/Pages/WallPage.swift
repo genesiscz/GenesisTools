@@ -8,6 +8,7 @@ struct WallPage: View {
     @ClipsMoves private var moves
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.wallPage")
         switch shell.clips {
         case .idle, .loading: PageWaits(title: "Reading the clips")
         case .failed(let failure): PageFailed(failure: failure) { Task { await shell.readPage() } }
@@ -66,6 +67,7 @@ struct UnreadableClips: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.unreadableClips")
         VStack(alignment: .leading, spacing: 12) {
             PartTitle(files.count == 1 ? "This clip cannot be read" : "These clips cannot be read", size: 16)
             ForEach(files, id: \.path) { file in
@@ -73,7 +75,7 @@ struct UnreadableClips: View {
                 HStack(spacing: 14) {
                     Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 18, weight: .semibold)).foregroundStyle(skin(.warning)).frame(width: 46, height: 46).background(skin(.window), in: RoundedRectangle(cornerRadius: 14, style: .continuous)).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: URL(fileURLWithPath: file.path).deletingLastPathComponent().lastPathComponent).font(ClipsFont.name(14)).foregroundStyle(skin(.text)).lineLimit(1).truncationMode(.middle)
+                        PathLabel(path: file.path, font: ClipsFont.name(14), showIcons: false, title: URL(fileURLWithPath: file.path).deletingLastPathComponent().lastPathComponent, color: skin(.text))
                         Text(verbatim: told.sentence).font(ClipsFont.read(13)).foregroundStyle(skin(.second)).lineLimit(2)
                     }
                     Spacer(minLength: 8)
@@ -94,6 +96,7 @@ private struct ReasonFilter: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.reasonFilter")
         let counts = Dictionary(grouping: clips.compactMap(\.reason), by: { $0 }).mapValues(\.count), byHand = clips.count(where: \.isByHand)
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
@@ -137,6 +140,7 @@ private struct FindField: View {
     @GenReduceMotion private var reduceMotion
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.findField")
         let isOpen = isTyping || !shell.query.isEmpty
         HStack(spacing: 9) {
             Image(systemName: "magnifyingglass").font(.system(size: 11.5, weight: .bold)).foregroundStyle(skin(.keyText)).accessibilityHidden(true)

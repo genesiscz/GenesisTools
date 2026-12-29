@@ -1,6 +1,6 @@
 import { faceEvidence } from "./face-evidence";
 import type { PictureTrack, Seen } from "./picture-track";
-import { looksOf, type SeenFrame } from "./seen-events";
+import { handOnFaceOf, looksOf, type SeenFrame } from "./seen-events";
 import { clamp, highestIn, round } from "./series";
 import { ClipSignal, type SignalInput, type SignalSpan } from "./types";
 
@@ -24,7 +24,8 @@ const REACH = { far: 1.2, gone: 2 };
 /** He falls out of a laugh, one that is heard or seen when it begins. */
 const LAUGHS = { heard: 0.4, smile: 1.5, beforeSec: 2.5, afterSec: 1 };
 
-type Where = "place" | "far" | "gone" | "unsure";
+/** "unread": no face, and nobody looked for a hand that could cover it. */
+type Where = "place" | "far" | "gone" | "unread" | "unsure";
 
 interface Spot {
     atSec: number;
@@ -35,7 +36,12 @@ interface Spot {
 function whereIsHe(picture: PictureTrack, { frame, seen }: SeenFrame): Where {
     if (!seen) {
         // A face that is not where his ever sits belongs to the next scene, so nobody is gone.
-        return frame.faces.length === 0 && (frame.handOnFace ?? 0) < COVERED ? "gone" : "unsure";
+        if (frame.faces.length > 0) {
+            return "unsure";
+        }
+
+        const covered = handOnFaceOf(frame);
+        return covered === null ? "unread" : covered < COVERED ? "gone" : "unsure";
     }
 
     const size = seen.face.box.height / Math.max(0.001, picture.usual("size", seen.home).usual);
@@ -56,7 +62,7 @@ function isNear(a: Seen, b: Seen, reach: number): boolean {
 function laughsAt({ tracks, picture }: Pick<SignalInput, "tracks" | "picture">, atSec: number): boolean {
     const [fromSec, toSec] = [atSec - LAUGHS.beforeSec, atSec + LAUGHS.afterSec];
     const heard = tracks ? highestIn(tracks.column("laughter"), tracks.step(fromSec), tracks.step(toSec)) : null;
-    return (heard ?? 0) >= LAUGHS.heard || faceEvidence(picture, fromSec, toSec).smile >= LAUGHS.smile;
+    return (heard ?? 0) >= LAUGHS.heard || (faceEvidence({ picture, fromSec, toSec }).smile ?? 0) >= LAUGHS.smile;
 }
 
 /** He throws himself back with a laugh, or falls out of the picture for a moment: under the table, on the floor. */
@@ -97,7 +103,10 @@ export class FallBackSignal extends ClipSignal {
 
             let to = from;
 
-            while (to + 1 < spots.length && spots[to + 1].where === where) {
+            // The reader stops to look for hands some seconds after the face: that neither begins an absence nor ends one.
+            const goesOn = (next: Where) => next === where || (where === "gone" && next === "unread");
+
+            while (to + 1 < spots.length && goesOn(spots[to + 1].where)) {
                 to++;
             }
 

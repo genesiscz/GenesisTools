@@ -79,7 +79,6 @@ public final class Waveform {
                 return
             }
             let total = max(1, Int(duration.seconds * 8000))
-            let perBucket = max(1, total / buckets)
             var peaks = [[Float]](repeating: [Float](repeating: 0, count: buckets), count: outputs.count)
             var positions = [Int](repeating: 0, count: outputs.count)
             var open = [Bool](repeating: true, count: outputs.count)
@@ -102,7 +101,7 @@ public final class Waveform {
                           CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &pointer) == noErr,
                           let pointer else { continue }
                     pointer.withMemoryRebound(to: Int16.self, capacity: length / 2) { samples in
-                        Self.fold(UnsafeBufferPointer(start: samples, count: length / 2), perBucket: perBucket,
+                        Self.fold(UnsafeBufferPointer(start: samples, count: length / 2), total: total,
                                   into: &peaks[index], position: &positions[index])
                     }
                 }
@@ -117,13 +116,16 @@ public final class Waveform {
         }
     }
 
-    /// Each sample's level into its bucket's peak.
-    private nonisolated static func fold(_ samples: UnsafeBufferPointer<Int16>, perBucket: Int, into peaks: inout [Float],
+    /// Each sample's level into the buckets of its time, by the same proportion that `peak` reads with. A track of
+    /// fewer samples than buckets gives each sample more than one, so that no bucket stays silent between two.
+    private nonisolated static func fold(_ samples: UnsafeBufferPointer<Int16>, total: Int, into peaks: inout [Float],
                                          position: inout Int) {
+        let count = peaks.count
         for sample in samples {
-            let bucket = min(peaks.count - 1, position / perBucket)
+            let first = min(count - 1, position * count / total)
+            let last = min(count - 1, max(first, (position + 1) * count / total - 1))
             let value = Float(abs(Int32(sample))) / 32768
-            if value > peaks[bucket] { peaks[bucket] = value }
+            for bucket in first...last where value > peaks[bucket] { peaks[bucket] = value }
             position += 1
         }
     }

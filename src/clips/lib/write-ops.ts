@@ -1,6 +1,7 @@
 import { openProject } from "@app/recorder/lib/edit";
 import { applyEdit } from "@app/recorder/lib/movie-client";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
+import { captionsAfterCut, lastStepCuts } from "./captions-after-cut";
 import { onClip } from "./clip-line";
 import { proposeForMovie } from "./clip-proposals";
 import { commitOps, openClip } from "./clip-state";
@@ -25,6 +26,11 @@ async function writeNow(movie: string, ops: readonly EditOp[], say: string): Pro
     }
 
     const warnings = await commitOps(await openClip(movie), ops, say);
+
+    if (lastStepCuts(movie)) {
+        await captionsAfterCut(movie);
+    }
+
     await proposeForMovie(movie);
     return warnings;
 }

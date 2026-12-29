@@ -14,6 +14,7 @@ public struct TimelineRangeBand: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.timelineRangeBand")
         let shape = RoundedRectangle(cornerRadius: skin.shapes.band, style: .continuous)
         shape.fill(skin.mark.opacity(0.22))
             .overlay(shape.strokeBorder(skin.mark, lineWidth: 2))
@@ -48,6 +49,7 @@ public struct TimelinePartBand: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.timelinePartBand")
         let fromX = scale.x(range.lowerBound), toX = scale.x(range.upperBound)
         ZStack(alignment: .topLeading) {
             Rectangle()
@@ -62,6 +64,22 @@ public struct TimelinePartBand: View {
         .accessibilityElement(children: .contain)
     }
 
+    /// The part after one edge went to `us`: both ends inside the recording and `leastUs` apart. A part that came in
+    /// shorter than that, at an end of the recording, grows away from the end.
+    static func moved(_ range: Range<Int64>, leading: Bool, to us: Int64, leastUs: Int64, durationUs: Int64) -> Range<Int64> {
+        let whole = max(0, durationUs), least = min(max(0, leastUs), whole)
+        let inside = { (at: Int64) in min(max(0, at), whole) }
+        var (from, to) = (inside(range.lowerBound), inside(range.upperBound))
+        if leading {
+            from = inside(min(us, to - least))
+            to = max(to, from + least)
+        } else {
+            to = inside(max(us, from + least))
+            from = min(from, to - least)
+        }
+        return from..<to
+    }
+
     private func edge(at x: CGFloat, leading: Bool) -> some View {
         Rectangle()
             .fill(skin.mark)
@@ -69,13 +87,14 @@ public struct TimelinePartBand: View {
             .frame(width: 10, height: height)
             .contentShape(Rectangle())
             .offset(x: x - 5, y: top)
-            .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
+            .editorResizeCursor()
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("partBand")).onChanged { value in
                 let us = min(max(0, scale.us(value.location.x)), durationUs)
-                move(leading ? min(us, range.upperBound - leastUs)..<range.upperBound
-                             : range.lowerBound..<max(us, range.lowerBound + leastUs))
+                StepPace.step("kit.rangeBand.drag")
+                move(Self.moved(range, leading: leading, to: us, leastUs: leastUs, durationUs: durationUs))
+            }.onEnded { _ in
+                StepPace.end("kit.rangeBand.drag")
+                PerfMainBusy.measure("kit.rangeBand.drop")
             })
             .instantTooltip(leading ? tips.start : tips.end)
     }

@@ -14,6 +14,10 @@ public struct HandleDot: View {
         case hint
         /// A corner that sizes a frame, as a circle or as a square.
         case corner, square
+        /// The middle of a side that a hand pulls to cut a picture: a short bar along the side.
+        case side(isUpright: Bool)
+        /// Turns a thing about its middle.
+        case turn
     }
 
     let kind: Kind
@@ -27,13 +31,15 @@ public struct HandleDot: View {
         case .middle: 20
         case .end: 16
         case .hint, .square: 10
-        case .corner: 26
+        case .corner, .side: 26
+        case .turn: 20
         }
     }
 
     public func at(_ point: CGPoint) -> some View { offset(x: point.x - size / 2, y: point.y - size / 2) }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.handleDot")
         switch kind {
         case .move(let isSelected):
             hand(circle(isSelected ? skin.colors.accent : .white.opacity(0.85), edge: 0.45)
@@ -52,6 +58,11 @@ public struct HandleDot: View {
                 .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.black.opacity(0.4), lineWidth: 1))
                 .frame(width: size, height: size)
                 .contentShape(Rectangle().inset(by: -5))
+        case .side(let isUpright):
+            Capsule().fill(Color.white).overlay(Capsule().strokeBorder(Color.black.opacity(0.5), lineWidth: 1))
+                .frame(width: isUpright ? 6 : 22, height: isUpright ? 22 : 6).frame(width: size, height: size).contentShape(Rectangle())
+        case .turn:
+            hand(circle(.white, edge: 0.45).overlay(Image(systemName: "arrow.clockwise").font(.system(size: 9.5, weight: .heavy)).foregroundStyle(.black.opacity(0.75))))
         }
     }
 

@@ -1233,6 +1233,35 @@ describe("a part export's chapters on every route", () => {
         expect(written[1]).toBe(written[0] ?? "");
     });
 
+    // A change saved while the movie renders must not move its chapters: they are the rendered edit's, on every route.
+    test("exportAs makes the chapters from the edit it rendered, not from one saved while it rendered", async () => {
+        const { path, root } = markedEdit("rs-finish-snapshot-");
+        const written = spyExport();
+        spyOn(serviceClient, "hostExport").mockImplementation(async ({ out }) => {
+            writeFileSync(out ?? "", "movie");
+            writeProject(path, { ...readProject(path), markers: [] });
+            return { ok: true, path: out ?? "" };
+        });
+
+        const whole = await edits.exportAs(path, { out: join(root, "whole.mp4") });
+        expect(whole.chapters).toBeGreaterThan(0);
+        expect(written[0]).toContain("title=Step 2");
+    });
+
+    test("exportAs hands a frames a second cap to the renderer", async () => {
+        const { path, root } = markedEdit("rs-export-fps-");
+        spyExport();
+        const asked: Array<number | undefined> = [];
+        spyOn(serviceClient, "hostExport").mockImplementation(async ({ out, fps }) => {
+            asked.push(fps);
+            writeFileSync(out ?? "", "movie");
+            return { ok: true, path: out ?? "" };
+        });
+
+        await edits.exportAs(path, { out: join(root, "capped.mp4"), fps: 12 });
+        expect(asked).toEqual([12]);
+    });
+
     test("chaptersOfPart folds a chapter under 1 s after the part start into the 0:00 chapter", () => {
         const chapters = [
             { at: 0, label: "Intro" },
@@ -2316,11 +2345,9 @@ describe("the movie method of every edit op", () => {
         setZoom: `Changes a zoom by its id: ${window}, and check() offers it as a fix in its action ops.`,
         setRedaction: `Changes a hidden part by its id: ${window}, and check() offers it as a fix in its action ops.`,
         setText: `Changes a text by its id: ${window}, and check() offers it as a fix in its action ops.`,
-        splitText: "Splits a caption where a cut goes through it: the clips do it by themselves with a cut.",
         setShape: `Changes a shape by its id: ${window}.`,
         trim: `Moves one clip's edge on the timeline: ${window}; cut and keep work on source time.`,
         deleteClip: `Deletes one clip of the timeline: ${window}; cut works on source time.`,
-        moveClip: `Puts one clip at another place in the playing order: ${window}.`,
         clipSpeed: `Plays one clip of the timeline faster: ${window}; speed works on source time.`,
         removeClickCircles: `Takes back annotateClicks' circles: ${window}.`,
         renameLane: `Names a lane: ${window}.`,

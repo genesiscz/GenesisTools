@@ -1,14 +1,15 @@
 import { z } from "zod";
+import { keyEaseSchema, keysAround } from "./keys";
 
-/** How the view reaches a point: "smooth" (absent) starts and lands softly, "linear" moves evenly, "cut" jumps at `atUs`. */
-export const FOCUS_EASES = ["smooth", "linear", "cut"] as const;
-
-/** One point of the source picture (0..1 from its top left) that is in view at `atUs` of the source movie. */
+/**
+ * One point of the source picture (0..1 from its top left) that is in view at `atUs` of the source movie. Without an
+ * `ease` the view starts and lands softly: a camera that stops hard makes a viewer sick.
+ */
 export const focusKeySchema = z.object({
     atUs: z.number().int().nonnegative(),
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
-    ease: z.enum(FOCUS_EASES).optional(),
+    ease: keyEaseSchema.optional(),
 });
 export type FocusKey = z.infer<typeof focusKeySchema>;
 
@@ -25,20 +26,12 @@ export function sortedFocusTrack(track: readonly FocusKey[]): FocusKey[] {
  * reads the same track (FocusTrack.swift); focus-track.cases.json pins both.
  */
 export function focusAt(track: readonly FocusKey[], us: number): { x: number; y: number } | undefined {
-    const nextIndex = track.findIndex((key) => key.atUs > us);
-    const from = nextIndex < 0 ? track.at(-1) : track[Math.max(0, nextIndex - 1)];
+    const around = keysAround(track, us, "smooth");
 
-    if (!from) {
+    if (!around) {
         return undefined;
     }
 
-    const to = nextIndex > 0 ? track[nextIndex] : from;
-
-    if (to === from || to.ease === "cut") {
-        return { x: from.x, y: from.y };
-    }
-
-    const t = (us - from.atUs) / (to.atUs - from.atUs);
-    const amount = to.ease === "linear" ? t : t * t * (3 - 2 * t);
-    return { x: from.x + (to.x - from.x) * amount, y: from.y + (to.y - from.y) * amount };
+    const { from, to, share } = around;
+    return { x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share };
 }

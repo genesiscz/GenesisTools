@@ -1,3 +1,4 @@
+import GenesisKitBase
 import SwiftUI
 
 public extension Filmstrip {
@@ -10,12 +11,15 @@ public extension Filmstrip {
     /// The pictures of a source span, side by side over `size`, each the frame nearest the middle of its place. Only
     /// the ones inside `window` (nil: all of them). `FilmstripCanvas` draws them, and so can an `NSView`.
     func places(of span: Range<Int64>, size: CGSize, window: ClosedRange<CGFloat>? = nil) -> [Place] {
+        guard size.width > 0, size.height > 0 else { return [] }
         let frame = tiles.first.map { CGSize(width: $0.image.width, height: $0.image.height) }
         let width = FilmstripCanvas.tileWidth(height: size.height, frame: frame)
         let count = max(1, Int((size.width / width).rounded(.up)))
-        let shown = window.map { max(0, Int($0.lowerBound / width))..<min(count, max(0, Int($0.upperBound / width) + 1)) } ?? 0..<count
-        guard shown.lowerBound < shown.upperBound else { return [] }
-        return shown.compactMap { index in
+        // A window beside the strip has its ends the wrong way round, which a range does not take.
+        let first = window.map { max(0, Int($0.lowerBound / width)) } ?? 0
+        let end = window.map { min(count, max(0, Int($0.upperBound / width) + 1)) } ?? count
+        guard first < end else { return [] }
+        return (first..<end).compactMap { index in
             let x = CGFloat(index) * width
             let share = Double(min(size.width, x + width / 2)) / Double(max(1, size.width))
             let sourceUs = span.lowerBound + Int64(Double(span.upperBound - span.lowerBound) * share)
@@ -36,6 +40,7 @@ public struct FilmstripCanvas: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.filmstripCanvas")
         Canvas { context, size in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(skin.colors.lane))
             for place in filmstrip.places(of: span, size: size) {

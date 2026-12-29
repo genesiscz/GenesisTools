@@ -1,6 +1,6 @@
 import { middleOf } from "../crop";
 import { factsOf } from "../facts";
-import { gameEnds } from "../games/said";
+import { gameEnds, gameSignalsIn } from "../games/said";
 import type { Heard } from "../heard";
 import { gameStops, movesBetween } from "../motion";
 import { HeardWarning, type HeardWarningWords, mentions, noted } from "./heard-warning";
@@ -13,7 +13,8 @@ const READ_SEC = 1;
 /** A large picture that comes over the game and goes away again is mostly an advertisement, and nobody has to name it. */
 const banners: HeardWarningWords["seen"] = (facts) => {
     const stops = gameStops(facts);
-    const ends = gameEnds(facts);
+    // Whatever the game announces is the game's own picture, whether something ends with it or not.
+    const ends = [...gameEnds(facts), ...gameSignalsIn(facts)];
     return factsOf(facts, "banner").flatMap(({ fromSec, toSec, box }): Heard[] => {
         const read = factsOf(facts, "screen-text").filter((line) => {
             const { x, y } = middleOf(line.box);

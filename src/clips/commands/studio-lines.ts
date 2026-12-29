@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { SceneCheck, VideoCheck } from "../lib/studio/check";
 import type { See, StudioVideo } from "../lib/studio/types";
 
@@ -63,7 +64,9 @@ export function checkLines({ scenes, notes, seconds }: VideoCheck): string[] {
         ]),
         ...notes.map((note) => `! ${note}`),
         ...(open > 0
-            ? [`${open} sentences have no yes. A person gives it at a terminal: tools clips studio check <video> --ask`]
+            ? [
+                  `${open} sentences have no yes. A person gives it at a terminal: ${toolCommand("clips studio check")} <video> --ask`,
+              ]
             : []),
     ];
 }

@@ -21,6 +21,7 @@ struct DisplayRowsView: View {
     static func height(rows: Int) -> CGFloat { rows > 0 ? CGFloat(rows) * rowHeight + 4 : 0 }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.displayRowsView")
         let rows = plan.rows
         ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
@@ -81,6 +82,7 @@ private struct DisplayRowView: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.displayRowView")
         let slots = slots
         let hoveredSlot = slots.first { $0.index == hovered }
         Canvas { context, _ in
@@ -264,6 +266,7 @@ private struct SwitchLineHandle: View {
     @State private var pending: CGFloat?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.switchLineHandle")
         let baseX = scale.x(outputUs)
         let shift = dragging ? dx : pending ?? 0
         let target = TimelineMap.sourceTime(atOutput: scale.us(baseX + dx), in: model.project)
@@ -288,20 +291,21 @@ private struct SwitchLineHandle: View {
         }
         .frame(width: 14, height: height)
         .contentShape(Rectangle())
-        .onHover { inside in
-            hovering = inside
-            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-        }
+        .onHover { hovering = $0 }
+        .editorResizeCursor()
         .gesture(DragGesture(minimumDistance: 1)
             .onChanged { value in
                 dragging = true
+                StepPace.step("recorder.display.switch.drag")
                 dx = value.translation.width
             }
             .onEnded { value in
                 dragging = false
+                StepPace.end("recorder.display.switch.drag")
                 // From the release itself: `target` is from the last drawing, which can be a drag step behind.
                 let moved = value.translation.width
                 if abs(moved) >= 2 {
+                    HubMainBusy.measure("recorder.display.switchDrop")
                     model.moveDisplaySwitch(atUs: atUs, toUs: TimelineMap.sourceTime(atOutput: scale.us(baseX + moved),
                                                                                       in: model.project))
                     if model.isSwitchingDisplay { pending = moved }

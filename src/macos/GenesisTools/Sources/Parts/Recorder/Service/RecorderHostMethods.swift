@@ -79,7 +79,8 @@ enum RecorderHostMethods {
                     EditProject.OutputSize(width: ($0["width"] as? NSNumber)?.intValue, height: ($0["height"] as? NSNumber)?.intValue)
                 }
                 let result = try await RecorderRenders.export(source: try params.path("path"), out: try params.optionalPath("out"),
-                                                              size: size, isCancelled: { request.isCancelled }) { fraction in
+                                                              size: size, fps: params.number("fps").flatMap { $0 >= 1 ? $0 : nil },
+                                                              isCancelled: { request.isCancelled }) { fraction in
                     let now = Int(fraction * 100)
                     guard now != percent else { return }
                     percent = now

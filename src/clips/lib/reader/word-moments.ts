@@ -34,7 +34,8 @@ export interface WordWindow {
     parts: Array<{ signal: WordSignal; share: number; hits: Hit[] }>;
 }
 
-const inside = (hits: readonly Hit[], fromSec: number) => {
+/** The hits of one window: half a minute from its start, and never past the end of the asked range. */
+const inside = (hits: readonly Hit[], { fromSec, toSec }: { fromSec: number; toSec: number }) => {
     let low = 0;
     let high = hits.length;
 
@@ -50,7 +51,7 @@ const inside = (hits: readonly Hit[], fromSec: number) => {
 
     let end = low;
 
-    while (end < hits.length && hits[end].atSec < fromSec + WINDOW_SEC) {
+    while (end < hits.length && hits[end].atSec < fromSec + WINDOW_SEC && hits[end].atSec <= toSec) {
         end++;
     }
 
@@ -77,7 +78,7 @@ export function wordWindows(
 
     for (let at = fromSec; at < toSec - STEP_SEC; at += STEP_SEC) {
         const parts = found.flatMap((row) => {
-            const hits = inside(row.hits, at);
+            const hits = inside(row.hits, { fromSec: at, toSec });
             const share = shareOf(
                 hits.reduce((sum, hit) => sum + hit.worth, 0),
                 row

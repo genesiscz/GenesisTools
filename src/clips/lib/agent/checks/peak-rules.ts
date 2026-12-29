@@ -1,5 +1,5 @@
 import { signalIds, signalSource } from "../../conditions/signal-adapters";
-import { lengthOf, playsAt } from "../clock";
+import { clipSecondAt, lengthOf, playingsOf, playsAt } from "../clock";
 import type { Evidence } from "./evidence";
 import type { Finding } from "./finding";
 
@@ -28,9 +28,16 @@ export function peak(evidence: Evidence): Finding[] {
         .filter((id) => REACTIONS.has(id))
         .flatMap((id) => signalSource(id).spans(facts))
         .filter((span) => span.score >= LEAST)
-        .flatMap(({ toSec, say }) => {
+        .flatMap(({ fromSec, toSec, say }) => {
             const plays = playsAt(project, toSec) ?? playsAt(project, toSec - 0.5);
-            return plays === null ? [] : [{ plays, toSec, say }];
+
+            if (plays !== null) {
+                return [{ plays, toSec, say }];
+            }
+
+            // A trim took its end: what still plays of it is the last that a viewer gets of it.
+            const [last] = playingsOf(project, fromSec, toSec).sort((a, b) => b.toSec - a.toSec);
+            return last ? [{ plays: last.toSec, toSec: clipSecondAt(project, last.toSec - 0.001), say }] : [];
         })
         .sort((a, b) => b.plays - a.plays);
     const length = lengthOf(project);

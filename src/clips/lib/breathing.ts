@@ -120,9 +120,13 @@ export function breathingBeats(
         const large = talks || reads ? "face" : plays ? "game" : last?.large;
 
         if (last && (large === undefined || large === last.large)) {
-            last.toSec = atSec + STEP_SEC;
+            last.toSec = Math.min(scene.toSec, atSec + STEP_SEC);
         } else if (large) {
-            beats.push({ large, fromSec: last ? atSec : scene.fromSec, toSec: atSec + STEP_SEC });
+            beats.push({
+                large,
+                fromSec: last ? atSec : scene.fromSec,
+                toSec: Math.min(scene.toSec, atSec + STEP_SEC),
+            });
         }
     }
 
@@ -133,7 +137,17 @@ export function breathingBeats(
     }
 
     // The window of the lips sees the first word half a second early, so the face is there when he starts.
-    const cuts = settled.slice(1).map((beat) => Math.round(sentenceEdge(facts, beat.fromSec) * 1000) / 1000);
+    const cuts: number[] = [];
+
+    for (const [index, beat] of settled.slice(1).entries()) {
+        const edge = Math.round(sentenceEdge(facts, beat.fromSec) * 1000) / 1000;
+        const before = cuts.at(-1) ?? scene.fromSec;
+        const after = settled[index + 2]?.fromSec ?? scene.toSec;
+        // A sentence edge that would leave one side shorter than a size may stay is not taken.
+        const isLongEnough = edge - before >= values.leastSec && after - edge >= values.leastSec;
+        cuts.push(isLongEnough ? edge : beat.fromSec);
+    }
+
     return settled.map((beat, index) => ({
         large: beat.large,
         fromSec: index === 0 ? scene.fromSec : cuts[index - 1],

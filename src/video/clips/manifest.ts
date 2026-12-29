@@ -26,6 +26,11 @@ const clipSourceSchema = z.object({
     offsetFrom: z.enum(OFFSET_SOURCES).nullable(),
 });
 
+/** A name inside the folder and nothing else: what reads a record joins it to the folder, and a repair replaces it. */
+const plainFileName = z
+    .string()
+    .refine((name) => ![".", "..", ""].includes(name) && basename(name) === name, "a file name leaves the folder");
+
 /** One saved file of a clip; a clip may have several, one per quality. */
 const manifestFileSchema = z.object({
     bytes: z.number(),
@@ -52,12 +57,12 @@ const manifestClipSchema = z.object({
     views: z.number(),
     likes: z.number(),
     /** The MP4's name inside the folder; null while no download has succeeded. */
-    file: z.string().nullable(),
+    file: plainFileName.nullable(),
     bytes: z.number(),
     /** The quality of `file` (`1080p60`, `source`); absent in records written before qualities were recorded. */
     quality: z.string().nullish(),
     /** Every saved file of the clip by file name, each with its own quality; absent in records written before. */
-    files: z.record(z.string(), manifestFileSchema).default({}),
+    files: z.record(plainFileName, manifestFileSchema).default({}),
     status: z.enum(["saved", "exists", "failed"]),
     error: z.string().optional(),
     recordedAt: z.string(),
@@ -81,7 +86,7 @@ const manifestVodSchema = z.object({
 });
 
 const manifestVodPartSchema = z.object({
-    file: z.string(),
+    file: plainFileName,
     vodId: z.string(),
     streamId: z.string(),
     vodPageUrl: z.string().nullable(),
@@ -100,7 +105,7 @@ const providerSectionSchema = z.object({
     /** By stream id, which is what a clip names. */
     vods: z.record(z.string(), manifestVodSchema),
     /** By file name. */
-    vodParts: z.record(z.string(), manifestVodPartSchema),
+    vodParts: z.record(plainFileName, manifestVodPartSchema),
 });
 
 const manifestSchema = z.object({

@@ -87,7 +87,7 @@ function windowAround(face: Box): Box {
  * Where the streamer sits. A face of a game or of a video he watches is somewhere else a minute later; his own comes back
  * to the same place for hours. The most visited place comes first.
  */
-export function findHomes(frames: readonly FrameNumbers[], seenSec?: number): Home[] {
+export function findHomes({ frames, seenSec }: { frames: readonly FrameNumbers[]; seenSec?: number }): Home[] {
     const lengthSec = seenSec ?? (frames.at(-1)?.atSec ?? 0) - (frames[0]?.atSec ?? 0);
     const leastBlocks = Math.min(LEAST_BLOCKS, Math.max(1, Math.floor(lengthSec / BLOCK_SEC / 2)));
     const homes: Home[] = [];
@@ -96,9 +96,13 @@ export function findHomes(frames: readonly FrameNumbers[], seenSec?: number): Ho
     // The next home is looked for only where he sits in none of the ones before: he is not in two places at once, so
     // everybody beside him is somebody else.
     while (homes.length < MOST_HOMES) {
-        const best = groupsOf(open).sort((a, b) => b.boxes.length - a.boxes.length)[0];
+        // A face of one video can be the most seen one; it must not hide the next group, which comes back.
+        const best = groupsOf(open)
+            .filter(({ blocks }) => blocks.size >= leastBlocks)
+            .sort((a, b) => b.frames.size - a.frames.size)[0];
 
-        if (!best || best.boxes.length < Math.max(3, LEAST_SHARE * frames.length) || best.blocks.size < leastBlocks) {
+        // Frames and not faces: two faces at one place in one picture are one visit.
+        if (!best || best.frames.size < Math.max(3, LEAST_SHARE * frames.length)) {
             break;
         }
 
@@ -115,8 +119,14 @@ export function findHomes(frames: readonly FrameNumbers[], seenSec?: number): Ho
     return homes;
 }
 
-function groupsOf(frames: readonly FrameNumbers[]): Array<{ boxes: Box[]; blocks: Set<number> }> {
-    const groups: Array<{ boxes: Box[]; blocks: Set<number> }> = [];
+interface Group {
+    boxes: Box[];
+    blocks: Set<number>;
+    frames: Set<FrameNumbers>;
+}
+
+function groupsOf(frames: readonly FrameNumbers[]): Group[] {
+    const groups: Group[] = [];
 
     for (const frame of frames) {
         for (const { box } of frame.faces) {
@@ -125,8 +135,13 @@ function groupsOf(frames: readonly FrameNumbers[]): Array<{ boxes: Box[]; blocks
             if (group) {
                 group.boxes.push(box);
                 group.blocks.add(Math.floor(frame.atSec / BLOCK_SEC));
+                group.frames.add(frame);
             } else {
-                groups.push({ boxes: [box], blocks: new Set([Math.floor(frame.atSec / BLOCK_SEC)]) });
+                groups.push({
+                    boxes: [box],
+                    blocks: new Set([Math.floor(frame.atSec / BLOCK_SEC)]),
+                    frames: new Set([frame]),
+                });
             }
         }
     }
@@ -150,16 +165,29 @@ export class PictureTrack {
     readonly seen: ReadonlyArray<Seen | null>;
     private readonly usuals = new Map<string, { usual: number; spread: number; count: number }>();
 
-    constructor(
+    /** In the order of their time. */
+    readonly frames: readonly FrameNumbers[];
+    private readonly sparse: readonly FrameNumbers[];
+    private readonly texts: readonly FrameNumbers[];
+
+    constructor({
+        frames,
+        sparse = frames,
+        homes,
+        texts = [],
+    }: {
         /** In the order of their time. */
-        readonly frames: readonly FrameNumbers[],
+        frames: readonly FrameNumbers[];
         /** The frames that stand for the whole recording, for what is usual. */
-        private readonly sparse: readonly FrameNumbers[] = frames,
-        homes?: readonly Home[],
+        sparse?: readonly FrameNumbers[];
+        homes?: readonly Home[];
         /** Moments of which only the zones of a game were read. */
-        private readonly texts: readonly FrameNumbers[] = []
-    ) {
-        this.homes = homes ?? findHomes(sparse);
+        texts?: readonly FrameNumbers[];
+    }) {
+        this.frames = frames;
+        this.sparse = sparse;
+        this.texts = texts;
+        this.homes = homes ?? findHomes({ frames: sparse });
         this.seen = frames.map((frame) => this.find(frame));
     }
 
@@ -208,7 +236,7 @@ export class PictureTrack {
     }
 
     /** How far a number of his face stands above his usual, in robust units; null when it was not read. */
-    z(seen: Seen, key: FaceKey, floor: number): number | null {
+    z({ seen, key, floor }: { seen: Seen; key: FaceKey; floor: number }): number | null {
         const value = PictureTrack.read(seen.face, key);
         const { usual, spread, count } = this.usual(key, seen.home);
         return value === null || count < 20 ? null : (value - usual) / Math.max(floor, spread);
@@ -244,23 +272,6 @@ export class PictureTrack {
         }
 
         return low;
-    }
-
-    /** Neighbouring frames without a gap: the stretches in which a movement can be read. */
-    stretches(longestGapSec = 0.6): Array<{ from: number; to: number }> {
-        const found: Array<{ from: number; to: number }> = [];
-
-        for (let i = 0; i < this.frames.length; i++) {
-            const last = found.at(-1);
-
-            if (last && this.frames[i].atSec - this.frames[i - 1].atSec <= longestGapSec) {
-                last.to = i + 1;
-            } else {
-                found.push({ from: i, to: i + 1 });
-            }
-        }
-
-        return found;
     }
 }
 

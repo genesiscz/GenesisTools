@@ -7,6 +7,7 @@ struct LearnedKey: View {
     @State private var isOpen = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.learnedKey")
         let count = model.rows.value?.count ?? 0
         Button { isOpen = true } label: {
             ViewThatFits(in: .horizontal) {
@@ -37,6 +38,7 @@ struct LearnedList: View {
     private static let signs = ["effect": "wand.and.stars", "word": "textformat", "camera": "web.camera.fill"]
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.learnedList")
         VStack(alignment: .leading, spacing: 0) {
             PartTitle("What the app learned from \(name)", size: 17).padding(.bottom, 4)
             switch model.rows {

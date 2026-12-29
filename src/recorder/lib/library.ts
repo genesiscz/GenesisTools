@@ -683,12 +683,14 @@ async function runRecorderFace<T extends { ok: boolean; error?: string }>({
     argv,
     schema,
     what,
+    signal,
 }: {
     argv: string[];
     schema: z.ZodType<T>;
     what: string;
+    signal?: AbortSignal;
 }): Promise<T | { ok: false; error: string }> {
-    return faceAnswer(await runFaceProcess(argv), schema, what);
+    return faceAnswer(await runFaceProcess(argv, signal), schema, what);
 }
 
 function parseOrUndefined(line: string): unknown {
@@ -729,8 +731,8 @@ export const looksAnswerSchema = z.object({
 });
 
 /** One frame of the edit as it exports (zoom, clicks, frame style), from a headless run of the recorder face. */
-export function stillOfEdit(request: StillRequest) {
-    return runRecorderFace({ argv: stillArgv(request), schema: stillAnswerSchema, what: "still" });
+export function stillOfEdit(request: StillRequest, signal?: AbortSignal) {
+    return runRecorderFace({ argv: stillArgv(request), schema: stillAnswerSchema, what: "still", signal });
 }
 
 export const sheetAnswerSchema = z.object({

@@ -8,6 +8,7 @@ struct SheetFace<Content: View>: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sheetFace")
         VStack(alignment: .leading, spacing: 14) {
             Text(verbatim: title).font(ClipsFont.part(17)).foregroundStyle(skin(.text)).lineLimit(2).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             content
@@ -23,6 +24,7 @@ struct JoinSheet: View {
     let entry: ClipsCompilation.Entry
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.joinSheet")
         SheetFace(title: "Before \u{201C}\(entry.clip.title)\u{201D}", width: 384) { JoinChoices(model: model, entry: model.open?.entries.first { $0.id == entry.id } ?? entry, columns: 4) }
     }
 }
@@ -34,6 +36,7 @@ struct JoinChoices: View {
     let columns: Int
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.joinChoices")
         VStack(alignment: .leading, spacing: 12) {
             if model.joinStyles.isEmpty { MissingStyles() } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 10) {
@@ -59,6 +62,7 @@ struct JoinRow: View {
     @State private var showsAll = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.joinRow")
         let styles = model.joinStyles, now = entry.shows.transition?.look, first = Array(styles.filter { $0.id == now } + styles.filter { $0.id != now }.prefix(4)).prefix(5), order = styles.filter { style in first.contains { $0.id == style.id } }
         if styles.isEmpty { MissingStyles() } else {
             HStack(alignment: .top, spacing: 4) {
@@ -80,6 +84,7 @@ struct JoinTile: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.joinTile")
         let isOn = entry.shows.transition?.look == style.id
         Button { model.change(.join(entry.id, .init(look: style.id, ms: nil))) } label: {
             VStack(spacing: 6) {
@@ -104,6 +109,7 @@ struct JoinLength: View {
     let entry: ClipsCompilation.Entry
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.joinLength")
         if let shown = entry.shows.transition {
             if shown.byHand { ResetKey(model: model, entry: entry.id, what: .join) } else if shown.look != "cut" {
                 NumberBoxes([NumberBoxes.row("Length", Double(shown.ms), "ms", in: 50...2000, step: 10) { model.change(.join(entry.id, .init(look: shown.look, ms: Int($0)))) }]).frame(width: 128)
@@ -128,6 +134,7 @@ struct ResetKey: View {
     let what: What
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.resetKey")
         let items = (model.open?.byHand ?? []).filter { $0.entry == entry && $0.item.hasPrefix(what.rawValue) }.map(\.item)
         Button("Reset") { model.reset(items) }.buttonStyle(.clipsKey()).disabled(items.isEmpty || !model.can(ClipsAPI.CompilationReset.name)).instantTooltip("You changed it in the editor. This gives it back to the plan")
     }
@@ -143,6 +150,7 @@ struct LineField: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.lineField")
         HStack(spacing: 10) {
             Text(verbatim: name).font(ClipsFont.label(12.5)).foregroundStyle(skin(.second)).frame(width: 64, alignment: .leading)
             TextField(name, text: $text, prompt: Text(verbatim: hint).foregroundColor(skin(.third))).textFieldStyle(.plain).font(ClipsFont.read(14)).foregroundStyle(skin(.text)).focused($isTyping).onSubmit(done)
@@ -165,6 +173,7 @@ struct AddSheet: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.addSheet")
         let used = Set(model.open?.entries.map(\.clipId) ?? []), cards = model.offered { $0.stage }.filter { !used.contains($0.id) }
         SheetFace(title: added == 0 ? "Which clip?" : "One more?", width: 424) {
             if cards.isEmpty {
@@ -203,6 +212,7 @@ struct PickCard: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pickCard")
         let size = CGSize(width: width, height: (width * 1.22).rounded())
         // lint-rules-ignore: short list (a lazy grid has the two or three rows of cards that are on screen)
         Button(action: act) {

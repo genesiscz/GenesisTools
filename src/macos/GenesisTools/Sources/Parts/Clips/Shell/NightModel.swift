@@ -91,6 +91,8 @@ final class NightModel {
     init(backend: ClipsBackend) { self.backend = backend }
 
     func read() async {
+        let span = HubPerf.begin("clips.night.read", awaits: true)
+        defer { span.end() }
         guard backend.methods.contains(ClipsAPI.NightGet.name) else { return night = .failed(.newerService("This page")) }
         if night.value == nil { night = .loading }
         do { night = .loaded(try await backend.call(ClipsAPI.NightGet.self, .init())) } catch {
@@ -100,10 +102,13 @@ final class NightModel {
 
     /// The answer has the whole set with its sentence, so the page never puts a sentence of its own together.
     func set(_ change: ClipsAPI.NightSet.Params) {
+        HubMainBusy.measure("clips.night.set")
         turn += 1
         let own = turn
         Task {
             do {
+                let span = HubPerf.begin("clips.night.set", awaits: true)
+                defer { span.end() }
                 let read = try await backend.call(ClipsAPI.NightSet.self, change)
                 guard own == turn else { return }
                 (night, problem) = (.loaded(read), nil)

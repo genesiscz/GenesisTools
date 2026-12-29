@@ -8,6 +8,7 @@
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
+import { watchToolRun } from "@genesiscz/utils/cli/failures/watch";
 
 const HOME = "src/utils/recording-editor";
 
@@ -40,6 +41,19 @@ export function tableText(folder: string, ids: readonly string[]): string {
     const table = tableModule(folder);
     const local = (id: string) => `row_${id.replace(/[^A-Za-z0-9]/g, "_")}`;
 
+    const names = new Map<string, string>();
+
+    for (const id of ids) {
+        const other = names.get(local(id));
+
+        // Two rows with one import name would be a module that does not load.
+        if (other !== undefined) {
+            throw new Error(`${folder}: the rows "${other}" and "${id}" get the same name. Rename one of them.`);
+        }
+
+        names.set(local(id), id);
+    }
+
     return [
         "// Written by scripts/recorder/write-tables.ts from the files of this folder. Do not edit it by hand.",
         "// biome-ignore-all format: generated, one row to a line",
@@ -68,11 +82,13 @@ export function writeTables({ root, check }: { root: string; check: boolean }): 
 
         const ids = rowFiles(dir);
 
-        if (!ids.length) {
+        const path = join(dir, GENERATED);
+
+        // A table that lost its last row is written empty, or its index would go on importing the deleted files.
+        if (!ids.length && !existsSync(path)) {
             continue;
         }
 
-        const path = join(dir, GENERATED);
         const text = tableText(folder, ids);
 
         if (existsSync(path) && readFileSync(path, "utf8") === text) {
@@ -90,6 +106,8 @@ export function writeTables({ root, check }: { root: string; check: boolean }): 
 }
 
 if (import.meta.main) {
+    watchToolRun({ tool: "recorder-write-tables" });
+
     const check = process.argv.includes("--check");
     const stale = writeTables({ root: resolve(import.meta.dir, "../.."), check });
 

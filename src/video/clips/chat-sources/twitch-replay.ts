@@ -1,6 +1,6 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { abortableSleep } from "@genesiscz/utils/async";
+import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { createSharedWindowLimiter } from "@genesiscz/utils/storage/shared-window-limiter";
@@ -16,7 +16,7 @@ import { perRecording } from "./per-recording";
  * The file stands in the real home also when GENESIS_TOOLS_HOME names another one, because the limit is per address.
  */
 const paceComments = createSharedWindowLimiter({
-    path: join(genesisToolsDirIn(homedir(), "rate-limits"), "twitch-comments.json"),
+    path: join(genesisToolsDirIn(env.paths.getHome(), "rate-limits"), "twitch-comments.json"),
     limit: 90,
     windowMs: 10_000,
 });

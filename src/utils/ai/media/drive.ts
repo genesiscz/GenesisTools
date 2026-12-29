@@ -6,7 +6,7 @@ import type { SpokenWord } from "@genesiscz/utils/ai/types";
 import { recordUsage } from "@genesiscz/utils/ai/usage";
 import { dayFilePath, utcDayOf } from "@genesiscz/utils/ai/usage/paths";
 import { logger } from "@genesiscz/utils/logger";
-import { admitNow, isPermit, nextStep, type Permit, type Repeat, refusedStart, reserve } from "./gate";
+import { admitNow, isPermit, nextStep, type Permit, quoteOf, type Repeat, refusedStart, reserve } from "./gate";
 import type { MediaOrder } from "./order";
 import { keepFile, listOrders, readOrder, saveOrder, withOrder } from "./store";
 
@@ -217,7 +217,7 @@ class Drive {
     private async start(step: "start" | "start-again"): Promise<boolean> {
         const { made } = this;
         // The price of today goes with it, so the bill that is shown again is the new one.
-        const quote = made.quote ?? this.order.quote;
+        const quote = quoteOf(this.order, made.quote);
         const refused = (code: string, text: string) => {
             this.put({ quote, state: refusedStart(this.order.state), why: { code, text } });
             return false;

@@ -36,6 +36,7 @@ export const JOB_RULES: Readonly<Record<JobKind, JobRule>> = {
     "recording.read": { lane: "wait", afterStop: "resume" },
     "clip.ahead": { ...cut, idle: true },
     "captions.preview": step,
+    "audience.preview": step,
     "captions.pictures": { ...step, idle: true },
     "clip.cut": cut,
     // A file is copied on this disk, which needs no network.

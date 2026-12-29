@@ -204,16 +204,23 @@ export async function loadChat({
     mkdirSync(dirname(output), { recursive: true });
     await openRecording(vod, { provider, id, url, signal });
 
-    const recording = { vod, file: chatFile };
-    const { source: chat } = await pickChatSource(recording, { prefer, signal });
     const from = Math.max(0, fromSec - CHAT_HISTORY_SEC);
+    // A running stream is written down whole; a finished one is read only where it is asked for.
+    const recording = { vod, file: chatFile, span: vod.live ? undefined : { fromSec: from, toSec: to } };
+    const { source: chat } = await pickChatSource(recording, { prefer, signal });
     const note = (file: string, last = to) =>
         noteChatFile(id, { file, reader: chat.id, version: chat.version, fromSec: from, toSec: last });
 
     if (vod.live) {
         const whole = join(dir, "chat.jsonl");
-        const isLive = async () => (await provider.fetchVod(source.id, signal)).live;
-        const recorded = await recordLiveChat({ recording, source: chat, output: whole, isLive, signal });
+        const lookUp = () => provider.fetchVod(source.id, signal);
+
+        // The recording keeps a file that has the name, so one of an older reader is moved away first.
+        if (isStaleChat(known, whole)) {
+            setAside(whole);
+        }
+
+        const recorded = await recordLiveChat({ recording, source: chat, output: whole, lookUp, signal });
         note(basename(recorded.output), Math.floor((await provider.fetchVod(source.id, signal)).durationSec));
         return recorded.output;
     }

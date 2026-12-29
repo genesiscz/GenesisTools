@@ -138,14 +138,21 @@ extension ClipsWindowModel {
     }
 
     func export() {
+        guard !isPartOfVideo() else { return }
         guard let id = clipID else { return }
+        HubMainBusy.measure("clips.clip.export")
         Task { await startJob(ClipsAPI.Export.self, .init(clipId: id)) }
     }
 
     func openInEditor() {
         guard let movie = clip.value?.clip.movie else { return }
-        player.pause()
         wentToEditor = true
+        openInEditor(movie: movie)
+    }
+
+    func openInEditor(movie: String) {
+        HubMainBusy.measure("clips.clip.openEditor")
+        player.pause()
         openEditor(movie) { [weak self] error in
             self?.fail(ClipsFailure(sentence: "The editor did not open.", detail: error.localizedDescription), "recorder --edit")
         }
@@ -153,6 +160,7 @@ extension ClipsWindowModel {
 
     /// The window has the keyboard again. What was changed in the editor shows in the clip.
     func returned() {
+        onReturn()
         guard wentToEditor, let id = clipID else { return }
         wentToEditor = false
         Task { await refreshClip(id) }

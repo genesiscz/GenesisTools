@@ -31,6 +31,7 @@ struct CaptionBox: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.captionBox")
         if let shown = entry.shows.captions {
             let menu = CaptionMenu(library: model.captionStyles)
             HStack(spacing: 8) {

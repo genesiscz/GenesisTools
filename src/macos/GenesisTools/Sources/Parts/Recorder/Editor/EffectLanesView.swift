@@ -60,6 +60,7 @@ struct EffectLanesArea: View {
     let height: CGFloat
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.effectLanesArea")
         // A scroll view only when the lanes overflow; lanes that fit are a plain stack with nothing to scroll.
         if EffectLaneMetrics.contentHeight(lanes) <= height + 0.5 {
             stack.frame(width: width, height: height, alignment: .topLeading)
@@ -95,12 +96,15 @@ struct EffectLaneView: View {
     @State private var dragStart: CGFloat?
     @State private var dragNow: CGFloat?
     @State private var listingOverflow = false
+    /// Only so that a change in Settings draws the lane again; `CaptionBlocks` reads the value.
+    @AppStorage(CaptionBlocks.joinKey) private var joinsCaptions = true
 
     private var kinds: [EffectKind] { lane.lane.kinds ?? EffectKind.allCases }
     /// What a click adds: every kind the lane holds that can be added at a time (a speed is added over a range only).
     private var addable: [EffectKind] { kinds }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.effectLaneView")
         let rows = lane.rows
         let rowCount = lane.rowCount
         let height = EffectLaneMetrics.height(rows: rowCount)
@@ -159,8 +163,10 @@ struct EffectLaneView: View {
 
     /// The captions that are too short to read alone, as blocks of neighbours; every other item stands by itself.
     private func captionBlocks(_ rows: [String: Int]) -> [[CaptionBlocks.Placed]] {
+        let span = HubPerf.begin("recorder.captions.lane", "\(lane.items.count) items")
+        defer { span.end() }
         let spoken = CaptionBlocks.spoken(model.project.texts ?? [])
-        guard RecorderSkin.isCutout, !spoken.isEmpty else { return [] }
+        guard joinsCaptions, RecorderSkin.isCutout, !spoken.isEmpty else { return [] }
         let chosen = model.selection.ref?.id, placed = TimelineMap.placed(model.project)
         let captions = lane.items.filter { $0.kind == .text && spoken.contains($0.id) && (rows[$0.id] ?? 0) < EffectLaneMetrics.rowsShown }.compactMap { item -> CaptionBlocks.Placed? in
             let spans = TimelineMap.outputSpans(fromUs: item.startUs, toUs: item.endUs, placed: placed)
@@ -199,8 +205,10 @@ struct EffectLaneView: View {
                 // Local points are the lane's own: its left edge is the movie's start, `inset` in from the strip.
                 dragStart = value.startLocation.x + scale.inset
                 dragNow = value.location.x + scale.inset
+                StepPace.step("recorder.lane.add.drag")
             }
             .onEnded { value in
+                StepPace.end("recorder.lane.add.drag")
                 defer { dragStart = nil; dragNow = nil }
                 let start = value.startLocation.x + scale.inset
                 let end = value.location.x + scale.inset
@@ -290,6 +298,7 @@ struct EffectLaneView: View {
         let done: () -> Void
 
         var body: some View {
+            let _ = RenderProbe.hit("recorder.overflowList")
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: Plural.count(items.count, "more item"))
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
@@ -351,8 +360,22 @@ struct EffectSegment: View {
     @State private var moveFrom: (Int64, Int64)?
 
     private var movable: Bool { item.kind != .speed }
+    private var zoom: EditProject.Zoom? { item.kind == .zoom ? model.project.zooms.first { $0.id == item.id } : nil }
+
+    /// The keys of a text or a zoom, where the block has room for them.
+    @ViewBuilder private func dots(_ look: LaneBlock.Look, from: CGFloat) -> some View {
+        let size = CGSize(width: look.width, height: look.height), id = item.id
+        if size.width > 24 {
+            if let zoom {
+                KeyedDots(model: model, thing: zoom, id: id, scale: scale, from: from, size: size, choose: { model.selectEffect(item, seek: false) }) { change in model.updateZoom(id, change) }
+            } else if item.kind == .text, let note = model.project.texts?.first(where: { $0.id == id }) {
+                KeyedDots(model: model, thing: note, id: id, scale: scale, from: from, size: size, choose: { model.selectEffect(item, seek: false) }) { change in model.updateText(id, change) }
+            }
+        }
+    }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.effectSegment")
         let spans = TimelineMap.outputSpans(fromUs: item.startUs, toUs: item.endUs, in: model.project)
         if let first = spans.first, let last = spans.last {
             let selected = model.isSelected(item)
@@ -367,7 +390,7 @@ struct EffectSegment: View {
                           moveFrom = nil
                           model.endSnap()
                       }))
-                .overlay { if RecorderSkin.isCutout, item.kind == .zoom { ZoomLaneCurve(item: item) } }
+                .overlay { if RecorderSkin.isCutout, let zoom { ZoomLaneCurve(zoom: zoom) } }
                 .contextMenu { menu() }
                 .instantTooltip(movable ? "\(item.label): click to edit, drag to move, drag an edge to trim, right-click for more"
                                         : "\(item.label): this clip plays at another speed; click to edit it")
@@ -378,6 +401,8 @@ struct EffectSegment: View {
                 // A tap gesture alone gives the element no AXPress, so VoiceOver and agents could not select it.
                 .accessibilityAction { model.selectEffect(item) }
                 .accessibilityAction(named: "Delete") { model.deleteEffect(item) }
+                // Outside the element above, which hides its children: each key stays a button of its own.
+                .overlay(alignment: .topLeading) { dots(look, from: scale.x(first.fromUs)).contextMenu { menu() } }
                 .liveRow(selected: selected)
                 // Last: the segment and its hit area move together (see EffectLaneView).
                 .offset(x: scale.x(first.fromUs))
@@ -409,6 +434,7 @@ struct EffectSegment: View {
                                   isSelected: selected, rampIn: isCutout ? 0 : scale.width(Int64(item.easeInMs) * 1000),
                                   rampOut: isCutout ? 0 : scale.width(Int64(item.easeOutMs) * 1000))
         look.symbol = isNote ? ToolNames[.notes].symbol : item.kind.symbol
+        look.hasKeys = zoom?.track != nil || item.kind == .text && model.project.texts?.first { $0.id == item.id }?.track != nil
         return look
     }
 

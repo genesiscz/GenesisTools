@@ -2,6 +2,9 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { Command } from "commander";
+import { registerMeasureCommand } from "../../commands/measure";
 import { KnownSoundSignal } from "../signals/blocks/known-sound";
 import { ZoneLookSignal } from "../signals/blocks/zone-look";
 import { firstNumber, ZoneNumberSignal } from "../signals/blocks/zone-number";
@@ -15,7 +18,7 @@ import type { NativeMeasureInput, printOfSound } from "./native-measure";
 import { reactionSegments } from "./reactions";
 import type { Recording, Rendition } from "./recording";
 import { loadParts, type Parts, type Segment } from "./segments";
-import { measureDir } from "./store";
+import { measureDir, readPieces } from "./store";
 import { atTheirPlace, SheetLayout } from "./text-sheets";
 
 const words = { noun: "end", phrase: "he dies", none: "he never dies" };
@@ -435,5 +438,26 @@ describe.skipIf(!Bun.which("ffmpeg"))("the sound of parts as the sites serve the
         } finally {
             site.mockRestore();
         }
+    });
+});
+
+describe("saved pieces of an older version", () => {
+    test("count as unread, whatever they lack", () => {
+        const dir = mkdtempSync(join(tmpdir(), "pieces-"));
+        writeFileSync(join(dir, "listen-0-10.json"), SafeJSON.stringify({ version: 0, fromSec: 0, toSec: 10 }));
+
+        expect(readPieces(dir, "listen")).toEqual([]);
+    });
+});
+
+describe("measure --learn-sound", () => {
+    test("has no dry run", async () => {
+        const program = new Command();
+        registerMeasureCommand(program);
+        const run = program.parseAsync(
+            ["measure", "https://example.com/v", "--learn-sound", "x", "--from", "1", "--to", "2", "--dry-run"],
+            { from: "user" }
+        );
+        await expect(run).rejects.toThrow("no --dry-run");
     });
 });

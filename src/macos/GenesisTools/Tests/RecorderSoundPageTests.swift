@@ -92,4 +92,30 @@ final class RecorderSoundPageTests: XCTestCase {
         XCTAssertEqual(try row("music", model).title, "night-chase")
         XCTAssertEqual(try row("v1", model).title, "alice")
     }
+
+    func testTheMusicAloneIsAsLoudAsTheEditSetsIt() {
+        XCTAssertEqual(AudioPreviewPlayer.volume(of: .init(file: "/m.mp3", volume: 0.05)), 0.05, accuracy: 0.0001)
+        XCTAssertEqual(AudioPreviewPlayer.volume(of: .init(file: "/m.mp3", volume: 0)), 0)
+    }
+
+    func testTheSpokenPartsAreWalkedAgainOnlyWhenWhatMakesThemChanged() {
+        let (model, _) = link(), spoken = SpokenParts()
+        let first = spoken.parts(lines: [], project: model.project)
+        XCTAssertEqual(first.map(\.fromUs), [2_000_000], "the voiceover")
+        var project = model.project
+        project.audio.volume = 0.5
+        _ = spoken.parts(lines: [], project: project)
+        XCTAssertEqual(spoken.walks, 1, "another tick, and a loudness that moves no part")
+        project.audio.voiceovers?[0].atUs = 6_000_000
+        XCTAssertEqual(spoken.parts(lines: [], project: project).map(\.fromUs), [6_000_000])
+        XCTAssertEqual(spoken.walks, 2)
+    }
+
+    func testTheLoudnessOfTheMovieStandsInItsFieldWithItsUnitAndReadsBack() {
+        XCTAssertEqual(Loudness.lufsWords(-16), "\u{2212}16 LUFS")
+        let number = InspectorRow.Number(-16, in: -30 ... -8, step: 0.5, words: Loudness.lufsWords) { _ in }
+        XCTAssertEqual(number.shownTimes, 1, "the number in the words is the number")
+        XCTAssertEqual(InspectorNumberField.read("\u{2212}14 LUFS"), -14)
+    }
+
 }

@@ -1,5 +1,6 @@
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { CLIP_PLATFORMS, readChannels } from "../lib/channels";
@@ -25,7 +26,7 @@ function durationOf(movie: string, clipDurationSec: number | undefined): number 
     const duration = clipDurationSec ?? readFacts(movie)?.durationSec;
 
     if (!duration) {
-        throw new Error(`The length of ${movie} is not known. Scan it first: tools clips scan ${movie}`);
+        throw new Error(`The length of ${movie} is not known. Scan it first: ${toolCommand("clips scan")} ${movie}`);
     }
 
     return duration;
@@ -75,7 +76,7 @@ export function registerTitleCommands(program: Command): void {
             }
 
             if (!value) {
-                throw new Error("Name the clip: tools clips titles <clip id | movie>");
+                throw new Error(`Name the clip: ${toolCommand("clips titles")} <clip id | movie>`);
             }
 
             const movie = movieOf(value);

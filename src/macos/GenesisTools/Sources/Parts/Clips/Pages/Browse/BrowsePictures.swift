@@ -24,6 +24,8 @@ final class BrowsePictures {
         guard let url else { return nil }
         pending += 1
         defer { pending -= 1 }
+        let span = HubPerf.begin("clips.browse.picture", url.lastPathComponent, awaits: true)
+        defer { span.end() }
         guard let answer = try? await session.data(from: url), let image = NSImage(data: answer.0) else { return nil }
         ready.setObject(image, forKey: address as NSString)
         return image
@@ -38,6 +40,7 @@ struct BrowsePicture: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browsePicture")
         let image = loaded?.address == address ? loaded?.image : address.flatMap { BrowsePictures.shared.now($0) }
         skin(.field)
             .overlay {

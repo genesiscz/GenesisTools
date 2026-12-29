@@ -1,7 +1,6 @@
 import { computeEdit } from "@app/recorder/lib/edit";
-import { mapStrings } from "@genesiscz/utils/object";
 import type { FrameFormat } from "@genesiscz/utils/recording-editor/formats";
-import { type EditProject, editProjectSchema } from "@genesiscz/utils/recording-editor/project";
+import type { EditProject } from "@genesiscz/utils/recording-editor/project";
 import { fights } from "../claims";
 import { worksIn } from "../clip-format";
 import { type ClipState, stateOf } from "../clip-state";
@@ -12,6 +11,7 @@ import { CAPTION_EFFECTS } from "../look";
 import type { ParamValues } from "../params";
 import type { Proposal, ProposalsFile } from "../proposals";
 import { momentOf, type Stage, sameMoment, setStage } from "../stage";
+import { withSteadyIds } from "../steady-ids";
 import { type Decided, movieItems, movieOps, standsOnCanvas } from "./face-list";
 import { type HomeEdit, type Laid, onCanvas } from "./faces";
 
@@ -78,22 +78,6 @@ function madeHere(
     return { ...own, id: item.id, ops: own.ops.filter(standsOnCanvas), variants: undefined, state: "accepted" };
 }
 
-/**
- * The editor gives each new thing a random id. The same clip laid out twice has to be the same edit, or every build would
- * render it again, so what is new is counted instead.
- */
-function withSteadyIds(before: EditProject, after: EditProject): EditProject {
-    const listsOf = ({ layers, texts, zooms }: EditProject) => ({ layer: layers?.media, text: texts, zoom: zooms });
-    const known = new Set(Object.values(listsOf(before)).flatMap((list) => list?.map(({ id }) => id) ?? []));
-    const names = new Map(
-        Object.entries(listsOf(after)).flatMap(([kind, list]) =>
-            (list ?? [])
-                .filter(({ id }) => !known.has(id))
-                .map(({ id }, index): [string, string] => [id, `here-${kind}-${index}`])
-        )
-    );
-    return editProjectSchema.parse(mapStrings(after, (text) => names.get(text) ?? text));
-}
 /**
  * Lays out a clip for a shape. `base`: its edit in this shape before anything stands on the canvas. `own`: what somebody
  * chose in this shape before. Nothing is written. Null when no layout is made for the shape.
@@ -170,7 +154,8 @@ export async function directFace({
 
         if (typeof made === "string") {
             left.push(made);
-        } else if (kept.some((other) => !isLayout(other.effect) && fights(made, other))) {
+        } else if (!isHere && kept.some((other) => !isLayout(other.effect) && fights(made, other))) {
+            // What he put here himself stays, also where two texts meet. Only what comes along gives way.
             left.push(`${effect?.title ?? item.effect}: something else stands there in this shape`);
         } else if (made.ops.length > 0) {
             kept.push(made);
@@ -182,7 +167,7 @@ export async function directFace({
 
     const ops = kept.flatMap((proposal) => proposal.ops);
     const { project: laidOut } = await computeEdit({ project: base, ops, fresh: true });
-    const project = withSteadyIds(base, laidOut);
+    const { edit: project } = withSteadyIds(base, laidOut, "here");
     const items = madeItems(kept, base, project);
     const onlyMovie = chosenHere.filter(({ ops: own }) => !own.some(standsOnCanvas));
     const isFromHere = (id: string) => chosenHere.some((item) => item.id === id);

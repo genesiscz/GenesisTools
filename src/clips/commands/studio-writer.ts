@@ -1,5 +1,6 @@
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { actorHere } from "../lib/clip-decision";
@@ -28,7 +29,7 @@ function writeLines(answer: WriteAnswer): string[] {
             : []),
         ...answer.faults.map((line) => `Form: ${line}`),
         usedLine(answer.used),
-        `Next: tools clips studio judge ${answer.video}`,
+        `Next: ${toolCommand("clips studio judge")} ${answer.video}`,
     ];
 }
 
@@ -39,7 +40,7 @@ function judgeLines({ sentences, used, video }: JudgeAnswer): string[] {
             ...(grade === "says-it" ? [] : [`      ${why}${words ? ` The page: "${words}"` : ""}`]),
         ]),
         usedLine(used),
-        `A yes of a person is still needed for each sentence: tools clips studio check ${video} --ask`,
+        `A yes of a person is still needed for each sentence: ${toolCommand("clips studio check")} ${video} --ask`,
     ];
 }
 

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { z } from "zod";
+import { AUDIENCES } from "./audience/levels";
 import { changeJsonFile, readJsonFile } from "./json-file";
 import { clipsDir } from "./paths";
 
@@ -28,6 +29,8 @@ export const clipChannelSchema = z.object({
             url: z.string(),
             /** The login of a publisher (`publishers/`). It holds no secret: tokens are in the vault only. */
             connection: accountConnectionSchema.optional(),
+            /** Who watches there. A clip on a more open level goes out in a stricter version (audience/versions.ts). */
+            audience: z.enum(AUDIENCES).optional(),
         })
     ),
 });

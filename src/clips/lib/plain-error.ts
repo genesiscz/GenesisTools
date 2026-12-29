@@ -14,6 +14,10 @@ export interface PlainError {
 const KNOWN: ReadonlyArray<readonly [RegExp, string]> = [
     [DISK_FULL, "The disk is full."],
     [/database or disk is full/iu, "The disk is full."],
+    [
+        /\bff(mpeg|probe) could not start\b/iu,
+        "The program ffmpeg is missing on this Mac, and no video can be read without it. Install it with: brew install ffmpeg",
+    ],
     [/EPERM|EACCES|operation not permitted|permission denied/iu, "macOS does not let the app open this file."],
     // yt-dlp, ffmpeg, curl and Bun each have their own words for a site that is not reached.
     [

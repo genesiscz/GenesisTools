@@ -80,6 +80,7 @@ struct ReasonSign: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.reasonSign")
         let margin = size * 0.12
         let drawing = Canvas { context, _ in
             context.translateBy(x: margin, y: margin)

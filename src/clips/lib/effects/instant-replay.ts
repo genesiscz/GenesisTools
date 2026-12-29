@@ -246,10 +246,8 @@ export class InstantReplay extends ClipEffect<typeof PARAMS> {
                 : "the picture stands still there, on a menu or a page";
         }),
         rule(`no more than ${MAX_WORDS} words are said while it happens`, (moment, scene) => {
-            const { fromSec } = rangeOf(moment, scene);
-            const said = wordsIn(scene.facts).filter(
-                (word) => word.toSec > fromSec && word.fromSec < moment.peakSec
-            ).length;
+            const { fromSec, toSec } = rangeOf(moment, scene);
+            const said = wordsIn(scene.facts).filter((word) => word.toSec > fromSec && word.fromSec < toSec).length;
             return said <= MAX_WORDS ? null : `${said} words are said there, and slow speech is no replay`;
         })
     );

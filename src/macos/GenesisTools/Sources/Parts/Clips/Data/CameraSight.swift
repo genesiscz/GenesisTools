@@ -77,6 +77,8 @@ final class CameraSight {
     private nonisolated static let small = 0.06
 
     private nonisolated static func faces(in picture: sending CVPixelBuffer) async -> [CGRect] {
+        let span = HubPerf.begin("clips.camera.faces", awaits: true)
+        defer { span.end() }
         let request = VNDetectFaceRectanglesRequest()
         do {
             try VNImageRequestHandler(cvPixelBuffer: picture).perform([request])

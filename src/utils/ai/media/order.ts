@@ -118,6 +118,15 @@ export function heldUsd({
     return cost?.usd ?? quote.maxUsd ?? 0;
 }
 
+/**
+ * Dollars as a person reads them before a yes. A ceiling is never shown lower than it is stored, so fractions of a cent
+ * stay, up to the fourth place, and what is past that goes up.
+ */
+export function usdText(usd: number): string {
+    const places = (Math.ceil(usd * 10_000 - 1e-6) / 10_000).toFixed(4);
+    return `$${places.replace(/(\.\d\d\d*?)0+$/, "$1")}`;
+}
+
 export type Wish = Pick<MediaOrder, "scope" | "accountId" | "provider" | "model" | "ask" | "costs" | "quote"> & {
     /** Absent: any take that is there. */ take?: number;
 };

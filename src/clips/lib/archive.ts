@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage/storage";
@@ -62,11 +62,14 @@ export function transcriptsDir(): string | null {
 }
 
 export async function setTranscriptsDir(dir: string): Promise<void> {
-    if (!existsSync(dir)) {
+    // Kept absolute: a later run can start in another folder.
+    const folder = resolve(dir);
+
+    if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
         throw new Error(`${dir} is not a folder`);
     }
 
-    await storage().setConfigValue("transcriptsDir", dir);
+    await storage().setConfigValue("transcriptsDir", folder);
 }
 
 export function saveEntry(entry: ArchiveEntry): ArchiveEntry {
@@ -209,16 +212,34 @@ export function sentencesOf(entry: ArchiveEntry): Said[] {
         }
 
         lastEnd = timed ? segment.end : null;
-        const parts = segment.text.split(/\s+/).filter((part) => /[\p{L}\p{N}]/u.test(part));
+        const parts: Array<{ word: string; ends: boolean }> = [];
 
-        for (const [index, part] of parts.entries()) {
+        for (const token of segment.text.split(/\s+/)) {
+            const ends = /[.!?…]["“”'»)]*$/u.test(token);
+
+            if (/[\p{L}\p{N}]/u.test(token)) {
+                parts.push({ word: token, ends });
+                continue;
+            }
+
+            // A full stop that stands alone ends the sentence before it all the same.
+            const before = parts.at(-1);
+
+            if (ends && before) {
+                before.ends = true;
+            } else if (ends) {
+                close();
+            }
+        }
+
+        for (const [index, { word, ends }] of parts.entries()) {
             if (words.length === 0) {
                 startSec = timed ? segment.start + ((segment.end - segment.start) * index) / parts.length : null;
             }
 
-            words.push(part);
+            words.push(word);
 
-            if (words.length >= MAX_WORDS || /[.!?…]["“”'»)]*$/u.test(part)) {
+            if (words.length >= MAX_WORDS || ends) {
                 close();
             }
         }

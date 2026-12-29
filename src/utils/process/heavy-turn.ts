@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { classifyPidRecord, parsePidRecord } from "@genesiscz/utils/process/pidfile";
@@ -33,10 +33,19 @@ export function heavyHolder(): HeavyHolder | null {
     return null;
 }
 
+/** The holder that the lock names. It can be released at any moment, so the file is read without a look before. */
+function lockOwner(): ReturnType<typeof parsePidRecord> {
+    try {
+        return parsePidRecord(readFileSync(heavyLock(), "utf8"));
+    } catch (error) {
+        logger.debug({ error }, "heavy turn: no lock to read");
+        return null;
+    }
+}
+
 /** What another program does with the whole Mac now: the lock is held by a living process that is not this one. */
 export function heavyElsewhere(): HeavyHolder | null {
-    const path = heavyLock();
-    const owner = existsSync(path) ? parsePidRecord(readFileSync(path, "utf8")) : null;
+    const owner = lockOwner();
 
     if (!owner || owner.pid === process.pid || !["live", "unverified"].includes(classifyPidRecord(owner).status)) {
         return null;

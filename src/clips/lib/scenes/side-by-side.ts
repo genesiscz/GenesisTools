@@ -110,6 +110,8 @@ const SWAYS = 0.25;
 const HIDES = 2;
 /** So much more than the other one, or nobody can say whose moment it is. */
 const CLEARLY = 1.5;
+/** No more than this is nothing at all: the sums of a still head leave a hair above 0. */
+export const NOTHING = 1e-9;
 /** A reaction starts a little before the sound of it, and goes on after it. */
 const AROUND = { before: 0.5, after: 1.5 };
 
@@ -133,16 +135,25 @@ export function reactionOf(facts: FactsFile, heads: readonly FactOf<"head">[], {
 }
 
 /** Of all people in a camera the two who do the most. Null: a third one does as much, so nobody may be left out. */
-function twoOf(facts: FactsFile, people: readonly Person[], span: Span, best: Span | null): [Person, Person] | null {
+function twoOf(
+    facts: FactsFile,
+    people: readonly Person[],
+    spans: readonly Span[],
+    best: Span | null
+): [Person, Person] | null {
     if (people.length <= 2) {
         return people.length === 2 ? [people[0], people[1]] : null;
     }
 
-    const during = best && best.fromSec < span.toSec && span.fromSec < best.toSec ? [best] : [];
-    const seconds = Array.from({ length: Math.floor(span.toSec - span.fromSec) }, (_, index) => ({
-        fromSec: span.fromSec + index + AROUND.before,
-        toSec: span.fromSec + index + AROUND.before,
-    }));
+    const isShown = best && spans.some((span) => best.fromSec < span.toSec && span.fromSec < best.toSec);
+    const during = best && isShown ? [best] : [];
+    // Only the time in which the camera shows: between two stretches nobody has a head, which looks like hiding.
+    const seconds = spans.flatMap((span) =>
+        Array.from({ length: Math.floor(span.toSec - span.fromSec) }, (_, index) => ({
+            fromSec: span.fromSec + index + AROUND.before,
+            toSec: span.fromSec + index + AROUND.before,
+        }))
+    );
     const doing = people.map((person) => {
         const heads = person.map(({ head }) => head);
         const usual = seconds.reduce((sum, second) => sum + reactionOf(facts, heads, second), 0) / seconds.length;
@@ -150,12 +161,13 @@ function twoOf(facts: FactsFile, people: readonly Person[], span: Span, best: Sp
     });
     const [first, second, third] = [...doing].sort((a, b) => b.much - a.much);
     const chosen = people.filter((person) => person === first.person || person === second.person);
-    return second.much >= CLEARLY * third.much ? [chosen[0], chosen[1]] : null;
+    // When the second does nothing, the third does as much.
+    return second.much > NOTHING && second.much >= CLEARLY * third.much ? [chosen[0], chosen[1]] : null;
 }
 
 /** Who stands above for the whole clip: the one whose reaction is what the clip is about, else the left one. */
 export function sideAbove(facts: FactsFile, span: Span, camera: Box, best: Span | null): Side {
-    const pair = best && twoOf(facts, peopleIn(facts, span, camera, SEEN), span, best);
+    const pair = best && twoOf(facts, peopleIn(facts, span, camera, SEEN), [span], best);
 
     if (!pair) {
         return "left";
@@ -168,12 +180,12 @@ export function sideAbove(facts: FactsFile, span: Span, camera: Box, best: Span 
             best
         )
     );
-    return right >= CLEARLY * left ? "right" : "left";
+    return right > NOTHING && right >= CLEARLY * left ? "right" : "left";
 }
 
 /** The heads of the two people in a camera, null when it does not hold two. */
 export function pairIn(facts: FactsFile, span: Span, camera: Box): Record<Side, Array<FactOf<"head">>> | null {
-    const pair = twoOf(facts, peopleIn(facts, span, camera, SEEN), span, null);
+    const pair = twoOf(facts, peopleIn(facts, span, camera, SEEN), [span], null);
     return pair && { left: pair[0].map(({ head }) => head), right: pair[1].map(({ head }) => head) };
 }
 
@@ -249,7 +261,7 @@ export function peopleFound({
     const span = { fromSec: spans[0].fromSec, toSec: spans[spans.length - 1].toSec };
     const facts = spans.length === 1 ? all : withHeadsIn(all, spans);
     const people = peopleIn(facts, span, camera, SEEN);
-    const pair = twoOf(facts, people, span, best);
+    const pair = twoOf(facts, people, spans, best);
 
     if (!pair) {
         return null;

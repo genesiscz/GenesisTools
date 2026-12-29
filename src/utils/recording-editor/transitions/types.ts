@@ -12,7 +12,26 @@ import { hexColor } from "../hex-color";
  */
 export type Range = [from: number, to: number] | [from: number, mid: number, to: number];
 
-const rangeSchema = (min: number, max: number) => {
+/**
+ * What each number of a side can be, at both ends and at every moment between them. RenderTransitions.swift has the
+ * same table.
+ */
+export const SIDE_LIMITS = {
+    opacity: [0, 1],
+    scale: [0.05, 4],
+    blur: [0, 0.3],
+    shiftX: [-2, 2],
+    shiftY: [-2, 2],
+    turn: [-180, 180],
+} as const satisfies Record<string, readonly [min: number, max: number]>;
+
+/**
+ * The most of a transition that its colour stays, as a share of the look's own `ms`: each side keeps at least a tenth
+ * to go into the colour or to come out of it. A longer `through.holdMs` draws as this much.
+ */
+export const MAX_HOLD_SHARE = 0.8;
+
+const rangeSchema = ([min, max]: readonly [number, number]) => {
     const value = z.number().min(min).max(max);
     return z.union([z.tuple([value, value]), z.tuple([value, value, value])]);
 };
@@ -22,16 +41,16 @@ export const WIPE_EDGES = ["left", "right", "top", "bottom"] as const;
 export const transitionSideSchema = z
     .object({
         /** 0 to 1. */
-        opacity: rangeSchema(0, 1).optional(),
+        opacity: rangeSchema(SIDE_LIMITS.opacity).optional(),
         /** 1 is the whole picture, about its centre. */
-        scale: rangeSchema(0.05, 4).optional(),
+        scale: rangeSchema(SIDE_LIMITS.scale).optional(),
         /** A share of the picture's height, as a blur sigma. On a side that moves it smears along the move. */
-        blur: rangeSchema(0, 0.3).optional(),
+        blur: rangeSchema(SIDE_LIMITS.blur).optional(),
         /** Shares of the picture's width and height; right and down are positive. */
-        shiftX: rangeSchema(-2, 2).optional(),
-        shiftY: rangeSchema(-2, 2).optional(),
+        shiftX: rangeSchema(SIDE_LIMITS.shiftX).optional(),
+        shiftY: rangeSchema(SIDE_LIMITS.shiftY).optional(),
         /** Degrees, clockwise. The side is scaled up so no corner shows a gap. */
-        turn: rangeSchema(-180, 180).optional(),
+        turn: rangeSchema(SIDE_LIMITS.turn).optional(),
         /** A soft edge that runs across from `edge`: the coming side appears behind it, the leaving side goes. */
         wipe: z
             .object({ edge: z.enum(WIPE_EDGES), soft: z.number().min(0).max(1) })
@@ -52,7 +71,10 @@ export const transitionLookSchema = z
         ease: z.enum(TRANSITION_EASES).default("smooth"),
         out: transitionSideSchema.default({}),
         in: transitionSideSchema.default({}),
-        /** A colour between the sides: the leaving one goes into it, holds, and the coming one comes out of it. */
+        /**
+         * A colour between the sides: the leaving one goes into it, holds, and the coming one comes out of it. The hold
+         * counts against `ms` above and takes at most MAX_HOLD_SHARE of it.
+         */
         through: z
             .object({ color: hexColor, holdMs: z.number().int().min(0).max(1000) })
             .strict()

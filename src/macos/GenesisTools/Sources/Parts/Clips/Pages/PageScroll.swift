@@ -8,6 +8,7 @@ struct PageScroll<Content: View>: View {
     @State private var goesOn = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pageScroll")
         ScrollView(.vertical) {
             content.onGeometryChange(for: Bool.self) { page in
                 page.bounds(of: .named("page")).map { page.frame(in: .named("page")).maxY > $0.height + 12 } ?? false

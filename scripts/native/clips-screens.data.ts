@@ -46,6 +46,14 @@ function folders(path: string): string[] {
         .sort();
 }
 
+/** The faults of this run alone: the results of steps that it did not take stay in the journey as they were. */
+export function failedNow<T extends { id: string; ok: boolean; skipped?: boolean }>(
+    entries: readonly T[],
+    ran: ReadonlySet<string>
+): T[] {
+    return entries.filter((entry) => ran.has(entry.id) && !entry.ok && !entry.skipped);
+}
+
 /** What the home holds, chosen the same way at each run. `--pick` wins. */
 export function picksOf(given: Given): Map<string, string> {
     const home = given.home;
@@ -90,7 +98,12 @@ export function picksOf(given: Given): Map<string, string> {
         }
     }
 
-    const video = root ? folders(join(root, "compilations"))[0] : undefined;
+    // A video that is still being made has a folder and no list yet.
+    const video = root
+        ? folders(join(root, "compilations")).find((id) =>
+              existsSync(join(root, "compilations", id, "compilation.json"))
+          )
+        : undefined;
 
     if (root && video) {
         const entries = readJson(join(root, "compilations", video, "compilation.json")).entries;

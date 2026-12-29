@@ -23,7 +23,7 @@ final class ClipsService: ClipsBackend {
 
     func call<M: ClipsMethod>(_ method: M.Type, _ params: M.Params) async throws -> M.Result {
         let client = try await connection()
-        let span = HubPerf.begin("clips.service", M.name)
+        let span = HubPerf.begin("clips.service", M.name, awaits: true)
         do {
             let result = try await send(method, params, on: client, timeout: M.patience)
             span.end()
@@ -36,6 +36,8 @@ final class ClipsService: ClipsBackend {
 
     func run(_ method: String, _ params: [String: ClipsJSON]) async throws {
         let client = try await connection()
+        let span = HubPerf.begin("clips.service", method, awaits: true)
+        defer { span.end() }
         do {
             let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any]
             try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
@@ -78,6 +80,8 @@ final class ClipsService: ClipsBackend {
     }
 
     private func connect() async throws -> JSONRPCSocketClient {
+        let span = HubPerf.begin("clips.service.connect", awaits: true)
+        defer { span.end() }
         if let socket = liveSocket(), let ready = try? await open(socket) { return ready }
         startService()
         // The service listens within a second or two; a cold start of the tools takes longer.

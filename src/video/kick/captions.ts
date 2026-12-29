@@ -1,3 +1,4 @@
+import { nextGreater } from "@genesiscz/utils/array";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
@@ -63,29 +64,30 @@ export function rollingWords(cues: readonly Cue[], videoStartSec: number): SiteW
     const starts: Array<{ word: string; start: number }> = [];
     let before: string[] = [];
 
-    for (const cue of [...cues].sort((a, b) => a.at - b.at)) {
+    // The time stamps wrap, so their own order is not the order of the video.
+    const inVideo = cues.map(({ at, words }) => {
+        const fromStart = at - videoStartSec;
+        return { at: fromStart < -PTS_WRAP_SEC / 2 ? fromStart + PTS_WRAP_SEC : fromStart, words };
+    });
+
+    for (const cue of inVideo.sort((a, b) => a.at - b.at)) {
         let kept = Math.min(before.length, cue.words.length);
 
         while (kept > 0 && before.slice(-kept).join(" ") !== cue.words.slice(0, kept).join(" ")) {
             kept--;
         }
 
-        let at = cue.at - videoStartSec;
-
-        if (at < -PTS_WRAP_SEC / 2) {
-            at += PTS_WRAP_SEC;
-        }
-
         // Subtitles come in ten second parts, which can begin before the video does.
-        for (const word of at < -0.5 ? [] : cue.words.slice(kept)) {
-            starts.push({ word, start: Math.max(0, at) });
+        for (const word of cue.at < -0.5 ? [] : cue.words.slice(kept)) {
+            starts.push({ word, start: Math.max(0, cue.at) });
         }
 
         before = cue.words;
     }
 
+    const nexts = nextGreater(starts.map(({ start }) => start));
     return starts.map(({ word, start }, index) => {
-        const next = starts.slice(index + 1).find((other) => other.start > start)?.start;
+        const next = nexts[index];
         return { word, start, end: Math.min(next ?? start + LONGEST_WORD_SEC, start + LONGEST_WORD_SEC) };
     });
 }

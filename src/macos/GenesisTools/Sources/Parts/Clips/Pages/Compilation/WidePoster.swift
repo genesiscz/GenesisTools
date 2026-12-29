@@ -10,12 +10,15 @@ struct ClipFace: Equatable {
     let upright: String?
     let isGone: Bool
 
-    init(_ card: ClipCard?, entry: ClipsCompilation.Entry.Clip? = nil, id: String) {
+    /// `drawn`: the video has drawn this clip as it is now, so its picture is the picture of the clip. The movie and the
+    /// cut-out of the clip are from before whatever was changed in it.
+    init(_ card: ClipCard?, entry: ClipsCompilation.Entry.Clip? = nil, id: String, drawn: Bool = false) {
+        let picture = drawn ? entry?.poster : nil
         self.id = id
         reason = card?.reason
-        cover = card?.cover.flatMap { $0.poster == true ? nil : $0 }
+        cover = picture == nil ? card?.cover.flatMap { $0.poster == true ? nil : $0 } : nil
         upright = card?.still ?? entry?.poster
-        wide = card?.gone == nil ? card?.movie ?? upright : upright
+        wide = picture ?? (card?.gone == nil ? card?.movie ?? upright : upright)
         isGone = card?.gone != nil || entry?.gone != nil
     }
 }
@@ -34,6 +37,7 @@ struct WidePoster: View, Equatable {
     static func == (a: WidePoster, b: WidePoster) -> Bool { a.face == b.face && a.size == b.size && a.corner == b.corner }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.widePoster")
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: corner, style: .continuous).fill(face.isGone ? skin(.field) : skin(face.reason)).frame(width: size.width, height: size.height)
             if face.isGone {

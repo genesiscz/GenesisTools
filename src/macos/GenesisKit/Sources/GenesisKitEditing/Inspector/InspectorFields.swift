@@ -7,34 +7,52 @@ import SwiftUI
 public struct InspectorNumberField: View {
     let title: String
     let number: InspectorRow.Number
+    let width: CGFloat
     @State private var typed = ""
+    /// The words that the field was given. Only other words than these were typed.
+    @State private var given = ""
     @FocusState private var types: Bool
 
-    public init(_ title: String, _ number: InspectorRow.Number) {
+    /// `width`: room for the words of the control; a unit of a word needs more than the default.
+    public init(_ title: String, _ number: InspectorRow.Number, width: CGFloat = 50) {
         self.title = title
         self.number = number
+        self.width = width
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.inspectorNumberField")
         TextField(title, text: $typed)
             .labelsHidden()
             .textFieldStyle(.plain)
             .font(.callout.monospacedDigit())
             .multilineTextAlignment(.trailing)
             .focused($types)
-            .frame(width: 50)
+            .frame(width: width)
             .onSubmit(write)
-            .onExitCommand { (typed, types) = (number.words(number.value), false) }
+            .onExitCommand {
+                give(number.value)
+                types = false
+            }
             .onChange(of: types) { _, types in if !types { write() } }
-            .onChange(of: number.value, initial: true) { if !types { typed = number.words(number.value) } }
+            .onChange(of: number.value, initial: true) { if !types { give(number.value) } }
     }
 
+    private func give(_ value: Double) { (typed, given) = (number.words(value), number.words(value)) }
+
     private func write() {
-        guard let read = Self.read(typed) else { return typed = number.words(number.value) }
+        guard let next = Self.kept(typed, given: given, of: number) else { return give(number.value) }
+        give(next)
+        (number.settle ?? number.move)(next)
+    }
+
+    /// The number to keep, or nil: nothing was typed, it is no number, or it is the one that the field has. Words round,
+    /// so words that nobody changed are never read back: "1.4 s" would turn 1.44 into 1.4.
+    nonisolated static func kept(_ typed: String, given: String, of number: InspectorRow.Number) -> Double? {
+        guard typed != given, let read = read(typed) else { return nil }
         // "60 %" means 0.6 where the words of the control are per cent.
         let next = number.fitted(read / number.shownTimes)
-        typed = number.words(next)
-        if next != number.value { (number.settle ?? number.move)(next) }
+        return next == number.value ? nil : next
     }
 
     /// The number in what was typed, or nil when there is none.
@@ -88,6 +106,7 @@ public struct InspectorTextField: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.inspectorTextField")
         TextField(title, text: Binding(get: { words.text }, set: { words.typed($0) }), prompt: Text("Write here"), axis: .vertical)
             .labelsHidden()
             .textFieldStyle(.plain)
@@ -119,7 +138,7 @@ public struct InspectorColors: View {
     let move: (String) -> Void
     let settle: (String) -> Void
     @State private var own = Color.white
-    @State private var rest: Task<Void, Never>?
+    @State private var hand = ColorHand()
 
     /// Each option's id is its colour, "#FFD60A".
     public init(value: String?, colors: [InspectorRow.Choice.Option], move: @escaping (String) -> Void = { _ in },
@@ -131,10 +150,11 @@ public struct InspectorColors: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.inspectorColors")
         HStack(spacing: 6) {
             ForEach(colors) { color in
                 let isPicked = value?.uppercased() == color.id.uppercased()
-                Button { settle(color.id) } label: {
+                Button { hand.clicked(color.id, settle: settle) } label: {
                     Circle().fill(HexColor.color(color.id))
                         .overlay(Circle().strokeBorder(.separator))
                         .frame(width: 16, height: 16)
@@ -142,7 +162,7 @@ public struct InspectorColors: View {
                         .overlay(Circle().strokeBorder(isPicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 2))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.genHoverPlain())
                 .accessibilityLabel(color.title)
                 .accessibilityAddTraits(isPicked ? .isSelected : [])
                 .instantTooltip(color.title)
@@ -152,6 +172,7 @@ public struct InspectorColors: View {
                 .labelsHidden()
                 .instantTooltip("Another colour")
         }
+        .onDisappear { hand.pause.now() }
     }
 
     /// The colour panel sends every step of the hand; the last one counts.
@@ -159,19 +180,38 @@ public struct InspectorColors: View {
         own = color
         guard let hex = HexColor.hex(color) else { return }
         move(hex)
-        rest?.cancel()
-        rest = Task {
-            try? await Task.sleep(for: .milliseconds(500))
-            if !Task.isCancelled { settle(hex) }
-        }
+        hand.stepped(hex, settle: settle)
+    }
+}
+
+/// The two ways to a colour: the steps of a hand in the panel end with a pause, and a click ends at once.
+@MainActor
+final class ColorHand {
+    let pause = LookPause(.milliseconds(500))
+
+    func stepped(_ hex: String, settle: @escaping (String) -> Void) {
+        pause.after { settle(hex) }
+    }
+
+    /// The step that still waits is older than the click, so it must not come after it.
+    func clicked(_ hex: String, settle: (String) -> Void) {
+        pause.drop()
+        settle(hex)
     }
 }
 
 /// A colour as "#FFD60A", both ways. A text that is no colour is white.
 public enum HexColor {
     public static func color(_ hex: String) -> Color {
-        let value = UInt32(hex.dropFirst(), radix: 16) ?? 0xFFFFFF
+        let value = number(hex) ?? 0xFFFFFF
         return Color(.sRGB, red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
+    }
+
+    /// The number of "#RRGGBB", or nil. `UInt32(_:radix:)` alone takes a leading "+" too.
+    static func number(_ hex: String) -> UInt32? {
+        let digits = hex.dropFirst()
+        guard hex.hasPrefix("#"), digits.utf8.count == 6, digits.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        return UInt32(digits, radix: 16)
     }
 
     public static func hex(_ color: Color) -> String? {

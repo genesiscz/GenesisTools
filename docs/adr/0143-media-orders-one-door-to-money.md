@@ -44,5 +44,6 @@ reads every order: 36 ms for 1,000 of them.
 
 ## Not covered
 
-`ai.image`, chat, transcription and `tools say` still pay outside the orders, as before. No paid provider was tried with
+`ai.image`, chat, transcription and `tools say` still pay outside the orders, as before. The OpenAI and xAI accounts declare no `image`
+capability, so `ai.image` cannot reach them: their pictures are made by orders only. No paid provider was tried with
 a real account; the shapes are read from their documents of 2026-12-28.

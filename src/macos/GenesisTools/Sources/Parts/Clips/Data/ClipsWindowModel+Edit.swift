@@ -11,7 +11,7 @@ extension ClipsWindowModel {
         var detail = detail
         // The reasons of before stay until the new ones are read.
         if detail.effects == nil, clip.value?.clip.id == detail.clip.id { detail.effects = clip.value?.effects }
-        if let said, said.clip == detail.clip.id { detail.words = ClipsSpoken.words(of: said.lines) }
+        if let said, said.clip == detail.clip.id { detail.words = HubPerf.measure("clips.clip.words", "\(said.lines.count) lines") { ClipsSpoken.words(of: said.lines) } }
         guard let captions = detail.proposals.first(where: { $0.effect == CaptionStyle.effect }) else { return detail }
         // Until the words are read, the lines of the captions stand for them.
         if detail.words == nil { detail.words = ClipsSpoken.words(of: captions.lines) }
@@ -61,12 +61,15 @@ extension ClipsWindowModel {
 
     /// Runs after the changes before it. `call` answers the clip as it is then, so the window needs no second question.
     /// `then` runs when the clip on screen is the changed one, or the old one again. `over` is the same change for a person
-    /// who says yes to writing over what he changed by hand.
+    /// who says yes to writing over what he changed by hand; without it the same calls go out again with that yes in them, so
+    /// no change of this window is refused without a key.
     func change(_ name: String, sent: ClipEdit.Draft? = nil, then: (@MainActor () async -> Void)? = nil,
                 over: (@MainActor (String) async throws -> ClipsAPI.EditAnswer)? = nil,
                 _ call: @escaping @MainActor (String) async throws -> ClipsAPI.EditAnswer) {
         guard let id = clip.value?.clip.id else { return }
+        HubMainBusy.measure("clips.edit.change")
         edit.began()
+        if notice?.link == .writeOver { (notice, writeOver) = (nil, nil) }
         let before = changing
         changing = Task { [weak self] in
             await before?.value
@@ -96,8 +99,9 @@ extension ClipsWindowModel {
                 if let warning = answer.warnings.first { self.notice = Notice(text: warning) }
             } catch {
                 self.edit.ended(sent, failed: true)
-                if let over, ClipsService.failure(error, of: name).code == Self.changedByHand {
-                    self.writeOver = { [weak self] in self?.change(name, then: then, over) }
+                if ClipsService.failure(error, of: name).code == Self.changedByHand {
+                    let again = over ?? { id in try await ShapedBackend.$writesOver.withValue(true) { try await call(id) } }
+                    self.writeOver = { [weak self] in self?.change(name, then: then, again) }
                     self.notice = Notice(text: "You changed this by hand. \(name) writes over it.", link: .writeOver, stays: true)
                 } else {
                     self.fail(error, name)
@@ -189,14 +193,18 @@ extension ClipsWindowModel {
         var wire = [ClipsLook.Part.layout, .zooms, .chat, .mode].reduce(into: [String: ClipsValue]()) { $0[$1.rawValue] = look[$1].value.map(ClipsLook.wire) }
         wire["captions"] = .flag(look.captions.value != "off")
         if let audience = detail.audience { wire["audience"] = .text(audience.level) }
-        let captions = gallery.answer?.chosen
         Task {
+            // The style of a moment ago may still be on its way.
+            await changing?.value
+            await gallery.reading?.value
+            // Of a clip that is not open any more the gallery holds nothing, and its style alone is known.
+            let chosen = clipID == detail.clip.id ? gallery.answer?.chosen : nil
             do {
                 let name = scope == .streamer ? streamer : nil
                 _ = try await backend.call(ClipsAPI.LookDefaults.self, .init(scope: scope, streamer: name, look: wire))
-                if let captions {
-                    _ = try await backend.call(ClipsAPI.SetCaptions.self, .init(clipId: detail.clip.id, styleId: captions.styleId, follow: captions.follow,
-                                                                               changes: captions.changes.compactMapValues { $0 }, remember: scope == .streamer ? .creator : .all))
+                if let style = chosen?.styleId ?? look.captions.value.flatMap({ gallery.style($0)?.id }) {
+                    _ = try await backend.call(ClipsAPI.SetCaptions.self, .init(clipId: detail.clip.id, styleId: style, follow: chosen?.follow,
+                                                                               changes: chosen?.changes.compactMapValues { $0 }, remember: scope == .streamer ? .creator : .all))
                 }
                 notice = Notice(text: "Every new clip\(name.map { " of \(streamerName($0))" } ?? "") starts like this one.")
             } catch {

@@ -6,6 +6,7 @@ struct PeriodKeys: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.periodKeys")
         let isNow = model.face == .month ? model.month == PostingModel.first(ofMonth: .now) : model.isThisWeek
         HStack(spacing: 8) {
             if !isNow { Button("Today") { model.goToday() }.buttonStyle(.clipsKey()) }
@@ -32,8 +33,9 @@ struct MonthBoard: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.monthBoard")
         let days = PostingModel.days(ofMonth: month), weeks = days.count / 7, cell = ((width - 8 * 6) / 7).rounded(.down)
-        let byDay = Dictionary(grouping: plan.cards) { $0.date.map { Calendar.current.startOfDay(for: $0) } }
+        let byDay = HubPerf.measure("clips.month.group", "\(plan.cards.count) posts") { Dictionary(grouping: plan.cards) { $0.date.map { Calendar.current.startOfDay(for: $0) } } }
         GeometryReader { place in
             // Weeks that are over say what was, in a thin row each. This week and the next ones get the room.
             let over = (0..<weeks).filter { days[$0 * 7 + 6] < Calendar.current.startOfDay(for: .now) }, thin = over.count < weeks ? over : []
@@ -70,6 +72,7 @@ private struct MonthDay: View {
     private var isThin: Bool { size.height <= MonthBoard.thin }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.monthDay")
         // The first day of a month carries its name, so that "1" after "31" is no riddle.
         let isFirst = Calendar.current.component(.day, from: day) == 1 && !isThin
         let isToday = Calendar.current.isDateInToday(day), isOver = !isToday && day < .now && cards.isEmpty, needsYou = cards.contains { $0.group == .you }

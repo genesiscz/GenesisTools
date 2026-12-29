@@ -31,6 +31,13 @@ final class RecorderCutPageTests: XCTestCase {
         XCTAssertEqual(cuts(both, whole).count(.pauses), 0)
     }
 
+    /// The cut already took the middle of a pause, and the air at both ends covers what is left of it.
+    func testAPauseWhoseMiddleIsCutAlreadyHasNothingToCut() {
+        let lines = [words([("One", 0.5, 1)]), words([("two", 2, 2.5)])]
+        let kept = [EditProject.Clip(id: "a", fromUs: 0, toUs: 1_300_000), EditProject.Clip(id: "b", fromUs: 1_700_000, toUs: 20_000_000)]
+        XCTAssertEqual(cuts(lines, kept, airMs: 300).count(.pauses), 0)
+    }
+
     func testAPauseThatIsCutAlreadyIsNotCountedAgain() {
         let lines = [words([("One", 1, 2)]), words([("two", 4, 5)])]
         let kept = [EditProject.Clip(id: "a", fromUs: 0, toUs: 2_100_000), EditProject.Clip(id: "b", fromUs: 3_900_000, toUs: 20_000_000)]
@@ -40,10 +47,12 @@ final class RecorderCutPageTests: XCTestCase {
         XCTAssertEqual(half.seconds(.pauses), 0.9, accuracy: 0.0001, "and only that is counted")
     }
 
-    func testFillersCountByTheirLevelAndARunIsOne() {
+    func testFillersThatStandTogetherAreOneCutAndEachWordCounts() {
         let lines = [words([("Ehm", 0, 0.3), ("hm", 0.3, 0.5), ("so", 0.5, 1), ("like", 1, 1.3), ("this", 1.3, 2)], fillers: ["ehm": .sounds, "hm": .sounds, "like": .all])]
         XCTAssertEqual(cuts(lines, whole).spans[.fillers], [0..<500_000])
-        XCTAssertEqual(cuts(lines, whole, level: .all).count(.fillers), 2)
+        XCTAssertEqual(cuts(lines, whole).count(.fillers), 2)
+        XCTAssertEqual(cuts(lines, whole, level: .all).count(.fillers), 3)
+        XCTAssertEqual(cuts(lines, whole, level: .all).spans[.fillers]?.count, 2)
         XCTAssertEqual(cuts(lines, [EditProject.Clip(id: "a", fromUs: 900_000, toUs: 20_000_000)], level: .all).count(.fillers), 1, "the first ones are cut out")
     }
 
@@ -75,6 +84,21 @@ final class RecorderCutPageTests: XCTestCase {
         XCTAssertEqual(TranscriptPaper.paragraphs([]), [])
     }
 
+    func testTheTextShowsWhatACorrectedLineSaysNow() throws {
+        let line = try JSONDecoder().decode(TranscriptLineWords.self, from: Data(#"{"start":0,"end":4,"text":"so na vic ehm teta","plays":0,"words":[{"word":"so","fold":"so","start":0,"end":0.4,"estimated":true},{"word":"na","fold":"na","start":0.5,"end":1,"estimated":true,"now":"navic"},{"word":"vic","fold":"vic","start":1,"end":2,"estimated":true,"now":""},{"word":"ehm","fold":"ehm","start":2,"end":3,"estimated":true,"hidden":true},{"word":"teta","fold":"teta","start":3,"end":4,"estimated":true}]}"#.utf8))
+        XCTAssertEqual(line.words.map(\.reads), ["so", "navic", "", "ehm", "teta"])
+        XCTAssertEqual(line.words.map(\.isHidden), [false, false, false, true, false])
+        XCTAssertEqual(line.written(as: [0: ["so", "na", "vic", "ehm", "Greta"]]).words.map(\.reads), ["so", "navic", "", "ehm", "Greta"], "the name from the list, and the correction before it")
+        XCTAssertEqual(line.written(as: [0: ["so", "Greta"]]), line, "another number of words says nothing about each one")
+
+        let model = model()
+        model.lineWords = [line]
+        model.pick(WordPlace(line: 0, word: 1), extending: false)
+        XCTAssertEqual(model.pickedSpan, 500_000..<2_000_000, "a word that stands for two takes the time of both")
+        model.heard = [0: ["so", "na", "vic", "ehm", "Greta"]]
+        XCTAssertEqual(model.lineWords?[0].words.last?.reads, "Greta")
+    }
+
     func testAShiftClickChoosesEveryWordUpToIt() {
         let model = model()
         model.lineWords = [words([("One", 0, 1), ("two", 1, 2)]), words([("three", 6, 7), ("four", 7, 8)])]
@@ -95,6 +119,52 @@ final class RecorderCutPageTests: XCTestCase {
     func testCorrectedWordsTakeThePlaceOfTheChosenOnes() {
         XCTAssertEqual(EditorModel.corrected(["to", "the", "sea", "side"], 2...3, " seaside "), "to the seaside")
         XCTAssertEqual(EditorModel.corrected(["um", "yes"], 0...0, ""), "yes")
+    }
+
+    // MARK: Playing a part
+
+    func testPartsApartPlayOneAfterAnotherAndNothingBetweenThem() {
+        // Pieces in another order put a choice of words at two places of the movie.
+        let parts = EditorModel.playParts([1_000_000..<2_000_000, 4_000_000..<5_000_000], durationUs: 6_000_000)
+        XCTAssertEqual(parts, [1_000_000..<2_000_000, 4_000_000..<5_000_000])
+        XCTAssertEqual(EditorModel.playStep(1_500_000, parts, at: 0), .wait)
+        XCTAssertEqual(EditorModel.playStep(2_000_000, parts, at: 0), .next)
+        XCTAssertEqual(EditorModel.playStep(5_000_000, parts, at: 1), .stop)
+        XCTAssertEqual(EditorModel.playStep(100_000, parts, at: 1), .gone, "a hand seeked away")
+        XCTAssertEqual(EditorModel.playParts([0..<2_000_000, 2_000_000..<3_000_000, 5_000_000..<9_000_000], durationUs: 6_000_000),
+                       [0..<3_000_000, 5_000_000..<6_000_000], "parts that touch are one, and the movie ends them")
+    }
+
+    func testANewPlayEndsTheWatchOfTheOneBefore() throws {
+        let model = model()
+        model.player.isMuted = true
+        model.play(fromUs: 0, untilUs: 2_000_000)
+        let first = try XCTUnwrap(model.playWatch)
+        model.play(fromUs: 10_000_000, untilUs: 12_000_000)
+        XCTAssertTrue(first.isCancelled, "the end of the old part must not stop the new one")
+        model.playWatch?.cancel()
+        model.player.pause()
+    }
+
+    // MARK: The picture behind a crop
+
+    func testTheReadOfAnEarlierPullDoesNotLandInALaterOne() async throws {
+        let picture = { (width: Int) -> CGImage in
+            CGContext(data: nil, width: width, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+        }
+        let preview = CropPreview()
+        let slow = preview.read {
+            try? await Task.sleep(for: .milliseconds(120))
+            return picture(1)
+        }
+        let fast = preview.read { picture(2) }
+        XCTAssertNil(preview.picture, "a new pull shows nothing of the old one")
+        await fast.value
+        await slow.value
+        XCTAssertEqual(preview.picture?.width, 2)
+        preview.forget()
+        XCTAssertNil(preview.picture)
     }
 
     // MARK: Pieces
@@ -128,12 +198,25 @@ final class RecorderCutPageTests: XCTestCase {
         XCTAssertNil(turned.pieceToJoin("b", next: true), "one piece plays forwards")
     }
 
+    func testAWordThatTakesAPauseWithItSaysSo() {
+        XCTAssertTrue(EditorModel.takesMore(31_020_000..<35_560_000, than: "netráp."), "4.5 s for one word")
+        XCTAssertFalse(EditorModel.takesMore(0..<1_400_000, than: "ne"), "somebody may draw a word out")
+        XCTAssertFalse(EditorModel.takesMore(0..<4_000_000, than: "a sentence of several words"))
+    }
+
     func testAPartComesBackWithAsLittleElseAsPossible() {
         let clips = model().project.clips
         XCTAssertNil(EditorModel.bringBackOps(fromUs: 1_000_000, toUs: 2_000_000, clips: clips), "it plays")
         XCTAssertEqual(EditorModel.bringBackOps(fromUs: 4_100_000, toUs: 4_300_000, clips: clips), [.trim(.init(clip: "a", to: 4.3))])
         XCTAssertEqual(EditorModel.bringBackOps(fromUs: 4_700_000, toUs: 4_900_000, clips: clips), [.trim(.init(clip: "b", from: 4.7))])
+        // A cut takes some air beside the word. The word alone brought back left a hole of 40 ms and two pieces.
+        XCTAssertEqual(EditorModel.bringBackOps(fromUs: 4_000_000, toUs: 4_960_000, clips: clips), EditorModel.joinOps(clips[0], clips[1]), "the air comes back with the word")
+        XCTAssertEqual(EditorModel.bringBackOps(fromUs: 4_050_000, toUs: 5_000_000, clips: clips), EditorModel.joinOps(clips[0], clips[1]))
         XCTAssertEqual(EditorModel.bringBackOps(fromUs: 4_000_000, toUs: 5_000_000, clips: clips), EditorModel.joinOps(clips[0], clips[1]), "nothing is left between them")
         XCTAssertEqual(EditorModel.bringBackOps(fromUs: 1_000_000, toUs: 2_000_000, clips: [.init(id: "b", fromUs: 5_000_000, toUs: 9_000_000)]), [.trim(.init(clip: "b", from: 1))])
+        // Pieces of two speeds stay two: one of them grows over the hole and the air, and each keeps its speed.
+        let paced: [EditProject.Clip] = [.init(id: "a", fromUs: 0, toUs: 4_000_000), .init(id: "b", fromUs: 5_000_000, toUs: 9_000_000, speed: 2)]
+        XCTAssertEqual(EditorModel.bringBackOps(fromUs: 4_000_000, toUs: 4_960_000, clips: paced), [.trim(.init(clip: "a", to: 5))])
+        XCTAssertEqual(EditorModel.bringBackOps(fromUs: 4_050_000, toUs: 5_000_000, clips: paced), [.trim(.init(clip: "b", from: 4))])
     }
 }

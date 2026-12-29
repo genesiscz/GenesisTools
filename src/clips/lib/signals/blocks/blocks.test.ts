@@ -40,6 +40,14 @@ class Wasted extends ZoneTextSignal {
     ];
 }
 
+class GlobalRule extends ZoneTextSignal {
+    readonly id = "game-global";
+    readonly title = "Deaths";
+    readonly words = words;
+    readonly zone = zone("middle", "text");
+    readonly texts = [{ text: /WASTED/g, score: 0.7, say: "he died" }];
+}
+
 class Money extends ZoneNumberSignal {
     readonly id = "game-money";
     readonly title = "Money";
@@ -56,11 +64,18 @@ class Money extends ZoneNumberSignal {
 }
 
 describe("a text in a zone of the game", () => {
+    test("is found again by a rule that remembers where its last match ended", () => {
+        const picture = new PictureTrack({ frames: frames("middle", [["WASTED"]]) });
+        const signal = new GlobalRule();
+        expect(signal.measure(input({ picture }))).toHaveLength(1);
+        expect(signal.measure(input({ picture }))).toHaveLength(1);
+    });
+
     test("is one moment while it stands there, also when a letter is misread", () => {
-        const picture = new PictureTrack(
-            frames("middle", [[], ["WASTEO"], ["W A S T E D"], [], [], ["Mission passed!"]]),
-            []
-        );
+        const picture = new PictureTrack({
+            frames: frames("middle", [[], ["WASTEO"], ["W A S T E D"], [], [], ["Mission passed!"]]),
+            sparse: [],
+        });
         expect(new Wasted().measure(input({ picture }))).toEqual([
             { fromSec: 10, toSec: 20, peakSec: 10, score: 0.7, sure: 0.9, say: "WASTED: he died" },
             { fromSec: 50, toSec: 51, peakSec: 50, score: 0.6, sure: 0.9, say: "mission passed!" },
@@ -68,13 +83,14 @@ describe("a text in a zone of the game", () => {
     });
 
     test("a longer line that only holds similar letters is no hit", () => {
-        const picture = new PictureTrack(frames("middle", [["wanted for the state"], ["was"]]), []);
+        const picture = new PictureTrack({ frames: frames("middle", [["wanted for the state"], ["was"]]), sparse: [] });
         expect(new Wasted().measure(input({ picture }))).toEqual([]);
     });
 });
 
 describe("a number that jumps", () => {
     test("reads money, thousands and scores", () => {
+        expect(["$46,809.50", "1.234,5 Kč"].map(firstNumber)).toEqual([46809.5, 1234.5]);
         expect(["$46,809", "1.2k", "5/2/7", "12 500 Kč", "77 / 100", "no"].map(firstNumber)).toEqual([
             46809,
             1200,
@@ -92,7 +108,7 @@ describe("a number that jumps", () => {
 
     test("a large change is a moment between the two readings, and the speed of the car is no money", () => {
         const lines = [["$46,809"], ["6 88"], ["$46,810"], ["$1,209"], ["$1,209"]];
-        const picture = new PictureTrack(frames("money", lines), []);
+        const picture = new PictureTrack({ frames: frames("money", lines), sparse: [] });
         expect(new Money().measure(input({ picture }))).toEqual([
             { fromSec: 20, toSec: 30, peakSec: 30, score: 0.8, sure: 0.8, say: "46810 to 1209" },
         ]);

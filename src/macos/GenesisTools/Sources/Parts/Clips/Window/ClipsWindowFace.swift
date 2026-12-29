@@ -16,6 +16,8 @@ struct ClipsRequest {
     enum Place: Hashable { case recording(String), clip(String), streamer(String), channel(String), effects, ready }
 
     var place: Place?
+    /// The full video whose shape the clip opens in, and the place of the clip in it: "best-of-the-week:e4c8f4ec2".
+    var inVideo: String?
     /// A place of the side list: today, clips, studio, posting, looks.
     var goes: ShellModel.Place?
     var activates = true
@@ -32,6 +34,9 @@ struct ClipsRequest {
     var snapshot: String?
     /// What stands in the field of Browse when it opens: a name or addresses.
     var browse: String?
+    /// `--bench <out.json>`: a scripted run that measures the window (ClipsBench.swift), and `--only` its scenarios.
+    var bench: String?
+    var only: String?
     var fixture: String?
     var isEmpty = false
     var movie: String?
@@ -83,6 +88,7 @@ struct ClipsRequest {
             switch args[index] {
             case "--recording": place = value().map { .recording($0) }
             case "--clip": place = value().map { .clip($0) }
+            case "--in": inVideo = value()
             case "--streamer": place = value().map { .streamer($0) }
             case "--channel": place = value().map { .channel($0) }
             case "--effects": place = .effects
@@ -107,6 +113,8 @@ struct ClipsRequest {
             case "--corrected": correction = value()
             case "--no-activate": activates = false
             case "--snapshot": snapshot = value()
+            case "--bench": bench = value()
+            case "--only": only = value()
             case "--fixture": fixture = value()
             case "--empty": isEmpty = true
             case "--movie": movie = value()
@@ -142,6 +150,7 @@ private let clipsInstance = SingleInstance(
 package func runClipsWindow(_ args: [String]) -> Never {
     let request = ClipsRequest(args)
     if let path = request.snapshot { runClipsSnapshot(request, to: path) }
+    if let path = request.bench { runClipsBench(request, to: path) }
     if !clipsInstance.claim() { exit(clipsInstance.forward(args) ? 0 : 1) }
     MainActor.assumeIsolated {
         let app = NSApplication.shared
@@ -152,6 +161,7 @@ package func runClipsWindow(_ args: [String]) -> Never {
         app.delegate = ClipsQuit.shared
         ClipsMenu.install()
         HangWatch.start()
+        FrameWatch.start()
         clipsInstance.serve { forwarded in MainActor.assumeIsolated { face.show(ClipsRequest(forwarded)) } }
         face.shell.start()
         face.show(request)
@@ -364,7 +374,7 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
                 model.tool = .effects
                 model.selectedAbsent = effect
             }
-            if model.isClip, model.clip.value?.look != nil { await wait(20) { model.edit.tilesSecond.map { abs($0 - model.tileSecond) < 0.3 } ?? model.edit.isWithoutStills } }
+            if model.isClip, model.shape == nil, model.clip.value?.look != nil { await wait(20) { model.edit.tilesSecond.map { abs($0 - model.tileSecond) < 0.3 } ?? model.edit.isWithoutStills } }
             if let zoom = request.zoom { model.timeline.scale.setLevel(zoom, around: model.player.second) }
             model.timeline.range = request.range
             if request.hook { model.openHook() }
@@ -373,7 +383,7 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
                 let first = model.items.filter { $0.kind == parts[0] }.map(\.id), id = parts[1] == "first" ? first.first : parts[1] == "now" ? model.items.first { $0.kind == parts[0] && $0.holds(model.player.second) }?.id : parts[1]
                 if let id { model.choose(ItemRef(kind: parts[0], id: id)) }
             }
-            if model.tool == .layout { await wait(20) { model.layout.frame != nil && !model.layout.layouts.isEmpty && model.layout.moments.allSatisfy { $0.image != nil } } }
+            if model.tool == .layout || model.shape != nil && model.tool == .clip { await wait(20) { model.layout.frame != nil && !model.layout.layouts.isEmpty && model.layout.moments.allSatisfy { $0.image != nil } } }
             if [.captions, .text, .notes].contains(model.tool) {
                 let library = model.tool == .captions ? model.captionShelf.library : model.tool == .text ? model.textShelf.library : model.noteShelf.library
                 await wait(20) { library.styles.map { styles in styles.prefix(8).allSatisfy { library.picture(of: $0) != nil } } ?? false }

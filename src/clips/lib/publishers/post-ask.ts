@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { LockTimeoutError, withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { readChannels } from "../channels";
@@ -218,7 +219,7 @@ export async function assertNotOut(
     const { clipId, platform } = earlier;
     const isOpen = mayBeThere(reachOf(earlier));
     const title = deps.publishers.find(({ id }) => id === earlier.publisher)?.title ?? earlier.publisher;
-    const toForget = `When it is not there: tools clips posts ${clipId} --platform ${platform} --forget`;
+    const toForget = `When it is not there: ${toolCommand("clips posts")} ${clipId} --platform ${platform} --forget`;
     let asked: Asked | null;
 
     try {

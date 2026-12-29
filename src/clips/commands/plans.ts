@@ -1,6 +1,7 @@
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
@@ -85,7 +86,7 @@ export function registerPlanCommands(program: Command): void {
 
     program
         .command("post-due", { hidden: true })
-        .description("post what a person approved and whose time came (tools daemon runs it)")
+        .description(`post what a person approved and whose time came (${toolCommand("daemon")} runs it)`)
         .action(async () => {
             const service = {
                 dir: clipsServiceDir(),

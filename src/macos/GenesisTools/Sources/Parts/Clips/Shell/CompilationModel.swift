@@ -30,8 +30,12 @@ final class CompilationModel {
     let strip = FilmstripOfClip()
     let cardPictures = CardPictures()
     @ObservationIgnored var tell: (ClipsWindowModel.Notice) -> Void = { _ in }
+    /// Takes a message back that names this file: it is made again now.
+    @ObservationIgnored var untell: (String) -> Void = { _ in }
     /// Opens a clip in the editor. The way back leads to the board.
     @ObservationIgnored var showClip: (String) -> Void = { _ in }
+    /// A clip in the shape of this video.
+    @ObservationIgnored var showInVideo: (String, ClipShape) -> Void = { _, _ in }
     @ObservationIgnored var postClip: (String) -> Void = { _ in }
     /// The name of a streamer, by his short one.
     @ObservationIgnored var nameOf: (String) -> String = { $0 }
@@ -58,12 +62,16 @@ final class CompilationModel {
     private(set) var captionStyles: ClipsCaptions?
 
     var question: Question?
+    /// The page "Title, text and thumbnail", while it is open.
+    var post: VideoPostModel?
     /// The builds that this window started or that the service named, by their id.
     private(set) var jobs: [String: ClipsJob] = [:]
     @ObservationIgnored private var orders: [String: Order] = [:]
     private(set) var isAsking = false
     /// The finished file of the open video, while the window knows it.
     private(set) var finished: String?
+    /// The file that the message on the screen offers. A change of the board takes it from the room and not from there.
+    @ObservationIgnored private var told: String?
 
     // The first step of a new one (CompilationModel+New).
     var shape = "16x9"
@@ -79,6 +87,11 @@ final class CompilationModel {
     @ObservationIgnored private var mustRead = false
     /// What the player has now, so that nothing loads twice.
     @ObservationIgnored var onStage: String?
+    /// The movie of a clip in the shape of its video, by entry. It is drawn when the clip is chosen the first time.
+    var shapes: [String: String] = [:]
+    /// The entry and the reading of the video for which the shape movie was asked last.
+    @ObservationIgnored var askedShape: String?
+    @ObservationIgnored private(set) var reading = 0
     /// How many wagons stand in the rows, for ↑ and ↓. The board says it.
     @ObservationIgnored var beside: (Int, Bool) -> Int? = { _, _ in nil }
 
@@ -94,6 +107,17 @@ final class CompilationModel {
     func can(_ method: String) -> Bool { backend.methods.contains(method) }
 
     var open: ClipsCompilation? { video.value }
+    /// The file that goes out is the open video as it is. An older service says nothing, so the window's own word counts.
+    /// The file is there some seconds before its job ends, and until then the room says what the job does.
+    var isFinished: Bool { !isWorking && (open?.made.map { $0.kind == .finished } ?? (finished != nil)) }
+    /// The finished file of a video of the list is that video.
+    func isFinished(_ row: ClipsCompilations.Row) -> Bool { looks[row.id]?.made.map { $0.kind == .finished } ?? (row.state == .ready) }
+
+    /// The next step of a video of the list that has no finished file.
+    func finish(_ id: String) {
+        open(id)
+        order(.finished)
+    }
     var entry: ClipsCompilation.Entry? { open?.entries.first { $0.id == chosen } }
     /// The intro or the end, while its page stands at the right.
     var chosenCard: VideoCard? { chosen.flatMap(VideoCard.Kind.init(entry:)).flatMap { open?.card($0) } }
@@ -102,8 +126,36 @@ final class CompilationModel {
     var fields: [ClipsCompilations.Field] { list.value?.fields ?? [] }
     func format(_ id: String) -> ClipsCompilations.Format? { formats.first { $0.id == id } }
 
+    /// Opens the movie in the recording editor, which is a window of its own.
+    @ObservationIgnored var editMovie: (String) -> Void = { _ in }
+    /// The editor of the whole video was opened from here, so the board is read again on the way back.
+    @ObservationIgnored private var wentToWhole = false
+
+    /// Every note, join and sound of the whole video is an element of the edit over the joined movie, and the recording
+    /// editor changes it in the shape of the video. The editor of a clip shows an upright picture and offers Keep and Drop.
+    func editWhole() {
+        guard let movie = card(open?.clipId)?.movie else { return tell(.init(text: "Draw the video first, then it can be changed there.")) }
+        player.pause()
+        wentToWhole = true
+        editMovie(movie)
+    }
+
+    /// The window has the keyboard again. What was changed in the editor shows on the board.
+    func returned() {
+        guard wentToWhole else { return }
+        wentToWhole = false
+        Task { await readVideo() }
+    }
+
+    /// The video that a clip is the joined movie of (the service calls it "compilation-<video>"), else nil.
+    nonisolated static func video(of clipId: String) -> String? { clipId.hasPrefix("compilation-") ? String(clipId.dropFirst("compilation-".count)) : nil }
+
     /// The wide movie of a clip, as the overview knows it. The list of the clips leaves it out where it has a poster.
     @ObservationIgnored var movieOf: (String) -> String? = { _ in nil }
+
+    func face(of entry: ClipsCompilation.Entry) -> ClipFace {
+        ClipFace(card(entry.clipId), entry: entry.clip, id: entry.id, drawn: entry.part.draft == .have || entry.part.full == .have)
+    }
 
     func card(_ id: String?) -> ClipCard? {
         guard let id, var card = cards().first(where: { $0.id == id }) else { return nil }
@@ -115,7 +167,7 @@ final class CompilationModel {
     var hasRoom: Bool {
         switch face {
         case .new: false
-        case .board: open != nil
+        case .board: open != nil && post == nil
         case .list: shownVideo != nil
         }
     }
@@ -123,6 +175,8 @@ final class CompilationModel {
     // MARK: Reading
 
     func read() async {
+        let span = HubPerf.begin("clips.videos.read", awaits: true)
+        defer { span.end() }
         async let all: Void = readList()
         async let one: Void = readVideo()
         async let styles: Void = readStyles()
@@ -130,6 +184,8 @@ final class CompilationModel {
     }
 
     func readList() async {
+        let span = HubPerf.begin("clips.videos.list", awaits: true)
+        defer { span.end() }
         // Before the service is there it has named no method at all, and that says nothing about this one.
         isMissing = !backend.methods.isEmpty && !can(ClipsAPI.CompilationList.name)
         guard can(ClipsAPI.CompilationList.name) else { return }
@@ -145,11 +201,15 @@ final class CompilationModel {
 
     /// The plan of a video that only the list shows.
     func look(at id: String) async {
+        let span = HubPerf.begin("clips.videos.look", id, awaits: true)
+        defer { span.end() }
         guard can(ClipsAPI.CompilationGet.name), let read = try? await backend.call(ClipsAPI.CompilationGet.self, .init(id: id)) else { return }
         looks[id] = read
     }
 
     func readVideo() async {
+        let span = HubPerf.begin("clips.videos.video", openId ?? "", awaits: true)
+        defer { span.end() }
         guard let id = openId else { return }
         turn += 1
         let own = turn
@@ -163,6 +223,8 @@ final class CompilationModel {
     }
 
     private func readStyles() async {
+        let span = HubPerf.begin("clips.videos.styles", awaits: true)
+        defer { span.end() }
         guard noteStyles.isEmpty, can(ClipsAPI.StylesList.name) else { return }
         async let notes = try? backend.call(ClipsAPI.StylesList.self, .init(use: "note")).styles
         async let joins = try? backend.call(ClipsAPI.StylesList.self, .init(kind: "transition")).styles
@@ -171,7 +233,10 @@ final class CompilationModel {
     }
 
     func take(_ next: ClipsCompilation) {
-        if next != video.value { video = .loaded(next) }
+        if next != video.value {
+            video = .loaded(next)
+            reading += 1
+        }
         looks[next.id] = next
         if let chosen, !next.has(chosen) { self.chosen = nil }
         cardPictures.follow(next, by: backend)
@@ -182,6 +247,7 @@ final class CompilationModel {
     // MARK: Going
 
     func open(_ id: String, entry: String? = nil) {
+        HubMainBusy.measure("clips.videos.open")
         close()
         openId = id
         chosenVideo = id
@@ -207,7 +273,7 @@ final class CompilationModel {
         turn += 1
         openId = nil
         video = .idle
-        (chosen, question, finished, onStage) = (nil, nil, nil, nil)
+        (chosen, question, finished, onStage, post) = (nil, nil, nil, nil, nil)
         jobs = [:]
         orders = [:]
         strip.forget()
@@ -234,7 +300,7 @@ final class CompilationModel {
             hand.cancel()
             return true
         }
-        if question != nil { question = nil } else if chosen != nil { choose(nil) } else if openId != nil { leave() } else if isNew { isNew = false } else { return false }
+        if post != nil { closePost() } else if question != nil { question = nil } else if chosen != nil { choose(nil) } else if openId != nil { leave() } else if isNew { isNew = false } else { return false }
         return true
     }
 
@@ -248,8 +314,9 @@ final class CompilationModel {
         }
     }
 
-    func choose(_ id: String?) {
+    func choose(_ id: String?, byHand: Bool = true) {
         guard chosen != id else { return }
+        if byHand, id != nil { HubMainBusy.measure("clips.videos.choose") }
         player.pause()
         chosen = id
         followStage()
@@ -257,6 +324,7 @@ final class CompilationModel {
 
     func choose(video id: String) {
         guard chosenVideo != id else { return }
+        HubMainBusy.measure("clips.videos.chooseVideo")
         player.pause()
         chosenVideo = id
         Task {
@@ -278,6 +346,13 @@ final class CompilationModel {
         // The file on the disk shows the plan of before.
         finished = nil
         if let chosen, !next.has(chosen) { choose(nil) }
+        HubMainBusy.measure("clips.videos.change")
+        order(id, ClipsAPI.CompilationSet.name) { [backend] in try await backend.call(ClipsAPI.CompilationSet.self, .init(id: id, change: change.fields)) }
+    }
+
+    /// The title, the text and the picture lie beside the movie: the board and the finished file stay as they are.
+    func keepPost(_ change: CompilationChange) {
+        guard let id = openId, can(ClipsAPI.CompilationSet.name) else { return }
         order(id, ClipsAPI.CompilationSet.name) { [backend] in try await backend.call(ClipsAPI.CompilationSet.self, .init(id: id, change: change.fields)) }
     }
 
@@ -289,7 +364,11 @@ final class CompilationModel {
         line = Task {
             await last?.value
             var answer: ClipsCompilation?
-            do { answer = try await call() } catch {
+            do {
+                let span = HubPerf.begin("clips.videos.order", method, awaits: true)
+                defer { span.end() }
+                answer = try await call()
+            } catch {
                 tell(.init(ClipsService.failure(error, of: method)))
                 mustRead = true
             }
@@ -317,7 +396,7 @@ final class CompilationModel {
         guard let open, let index = open.entries.firstIndex(where: { $0.id == id }) else { return }
         let next = chosen == id ? open.entries.indices.contains(index + 1) ? open.entries[index + 1].id : open.entries.dropLast().last?.id : chosen
         change(.remove(id))
-        choose(next)
+        choose(next, byHand: false)
         say("\(open.entries[index].clip.title) is out")
     }
 
@@ -332,7 +411,7 @@ final class CompilationModel {
     func add(_ kind: VideoCard.Kind) {
         guard let open else { return }
         change(.card(kind, .first(kind, title: open.compilation.title)))
-        choose(kind.entry)
+        choose(kind.entry, byHand: false)
     }
 
     func reset(_ items: [String]) {
@@ -345,11 +424,13 @@ final class CompilationModel {
 
     func undo() {
         guard let id = openId, open?.undo != nil || waiting > 0 else { return }
+        HubMainBusy.measure("clips.videos.undo")
         order(id, ClipsAPI.CompilationUndo.name) { [backend] in try await backend.call(ClipsAPI.CompilationUndo.self, .init(id: id)) }
     }
 
     func redo() {
         guard let id = openId, open?.redo != nil else { return }
+        HubMainBusy.measure("clips.videos.redo")
         order(id, ClipsAPI.CompilationRedo.name) { [backend] in try await backend.call(ClipsAPI.CompilationRedo.self, .init(id: id)) }
     }
 
@@ -365,11 +446,16 @@ extension CompilationModel {
 
     func order(_ order: Order, confirmed: Bool = false) {
         guard let id = openId, !isWorking else { return }
+        HubMainBusy.measure("clips.videos.order")
         (question, isAsking) = (nil, true)
+        if let told { untell(told) }
+        told = nil
         Task {
             await settled()
             let method = order == .draft ? ClipsAPI.CompilationBuild.name : ClipsAPI.CompilationExport.name
             do {
+                let span = HubPerf.begin("clips.videos.build", id, awaits: true)
+                defer { span.end() }
                 let answer = order == .draft ? try await backend.call(ClipsAPI.CompilationBuild.self, .init(id: id, quality: "draft", confirmed: confirmed ? true : nil))
                     : try await backend.call(ClipsAPI.CompilationExport.self, .init(id: id, confirmed: confirmed ? true : nil))
                 if let job = answer.jobId { orders[job] = order } else {
@@ -387,7 +473,7 @@ extension CompilationModel {
         jobs[job.id] = job
         guard wasOpen, !job.isOpen else { return }
         if job.state == .done, job.kind == ClipsAPI.CompilationExport.name, let path = job.result?.path {
-            finished = path
+            (finished, told) = (path, path)
             tell(.init(text: "The video is finished.", link: .reveal(path), stays: true))
         }
         onStage = nil
@@ -396,6 +482,11 @@ extension CompilationModel {
 
     func stop() {
         guard let job else { return }
-        Task { _ = try? await backend.call(ClipsAPI.CancelJob.self, .init(jobId: job.id)) }
+        HubMainBusy.measure("clips.videos.stop")
+        Task {
+            let span = HubPerf.begin("clips.videos.stop", job.id, awaits: true)
+            defer { span.end() }
+            _ = try? await backend.call(ClipsAPI.CancelJob.self, .init(jobId: job.id))
+        }
     }
 }

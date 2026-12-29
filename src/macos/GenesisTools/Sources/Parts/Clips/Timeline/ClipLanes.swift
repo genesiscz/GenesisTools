@@ -109,13 +109,15 @@ extension TimelinePainter {
         }
         if bar.id == selected { ring(frame, context) }
 
+        let keys = keyPlaces(bar, in: frame), middle = frame.midY - (keys.isEmpty ? 0 : KeyRow(height: frame.height).lift)
+        defer { if !keys.isEmpty { drawKeys(keys, of: bar, in: frame, context) } }
         let ink = TimelineSkin.color(isIn ? .ink : .text), sign: CGFloat = 20
         let inside = NSAttributedString(string: bar.title, attributes: [.font: font, .foregroundColor: ink]), size = inside.size()
         let left = max(playedLeft(frame), frame.minX), room = min(scale.width, frame.maxX) - left - 18
         if bar.id == selected, bar.stretches, frame.width > 34 { drawEdges(of: frame, ink, context) }
         // One rule for all: the whole name in its block, else right of it, else only on hover. Some letters say nothing.
         guard size.width <= room else {
-            if frame.width >= 18, frame.height >= 15 { drawSign(bar, at: CGPoint(x: frame.midX, y: frame.midY), isInk: isIn, context) }
+            if frame.width >= 18, frame.height >= 15 { drawSign(bar, at: CGPoint(x: frame.midX, y: middle), isInk: isIn, context) }
             guard let beside = besidePlace(of: bar, frame, needs: size.width, names: names) else { return }
             names.append(CGRect(x: beside, y: frame.minY, width: size.width, height: frame.height))
             NSAttributedString(string: bar.title, attributes: [.font: font, .foregroundColor: TimelineSkin.color(.text)]).draw(at: CGPoint(x: beside, y: frame.midY - size.height / 2))
@@ -123,10 +125,10 @@ extension TimelinePainter {
         }
         var x = left + 11
         if size.width + sign <= room, frame.height >= 15 {
-            drawSign(bar, at: CGPoint(x: x + 6, y: frame.midY), isInk: isIn, context)
+            drawSign(bar, at: CGPoint(x: x + 6, y: middle), isInk: isIn, context)
             x += sign
         }
-        inside.draw(at: CGPoint(x: x, y: frame.midY - size.height / 2))
+        inside.draw(at: CGPoint(x: x, y: middle - size.height / 2))
     }
 
     /// A name begins where the clip plays: what is before it lies under the shade of the trim, and half a word would too.

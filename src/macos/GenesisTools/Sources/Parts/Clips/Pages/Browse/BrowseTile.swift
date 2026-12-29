@@ -10,6 +10,7 @@ struct BrowseTile: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseTile")
         let isOn = model.choice.chosen.contains(clip.id), here = model.clipHere(clip)
         VStack(alignment: .leading, spacing: 6) {
             ZStack {
@@ -68,17 +69,17 @@ struct BrowseTile: View {
 struct BrowseLook: View {
     let model: BrowseModel
     let clip: BrowseClip
-    var isMuted = false
     @State private var movie: URL?
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseLook")
         ZStack {
             Color.black.opacity(0.6).onTapGesture { model.looks = nil }
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
                     BrowsePicture(address: clip.thumbnail, symbol: "film")
-                    if let movie { BrowseMovie(url: movie, isMuted: isMuted) }
+                    if let movie { BrowseMovie(url: movie, isMuted: model.isMuted()) }
                 }
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

@@ -35,9 +35,25 @@ export const signedOut = (site: string) => `${site} signed you out. ${SIGN_IN_AG
 
 /** What a site answers when a login is renewed. "invalid_grant": it ended the login itself, after a new password or a click of the person there. */
 export function loginFault(site: string, error: string, why: string | undefined): PublisherError {
-    const words = `${site} did not renew your login: ${error}${why ? ` (${withoutSecrets(why)})` : ""}. ${SIGN_IN_AGAIN}.`;
-    return new PublisherError(error === "invalid_grant" ? signedOut(site) : words, "reconnect", error);
+    // The site's sentence can hold an address or a code, so it goes to the log only, and the words here are the app's.
+    log.warn({ site, error: withoutSecrets(error), why: why && withoutSecrets(why) }, "a login was not renewed");
+    const known = LOGIN_FAULTS.get(error);
+    const words = `${site} did not renew your login${known ? `: ${known}` : ""}. ${SIGN_IN_AGAIN}.`;
+    return new PublisherError(
+        error === "invalid_grant" ? signedOut(site) : words,
+        "reconnect",
+        /^[\w.-]{1,40}$/.test(error) ? error : null
+    );
 }
+
+/** The faults that OAuth names (RFC 6749, 5.2). */
+const LOGIN_FAULTS: ReadonlyMap<string, string> = new Map([
+    ["invalid_client", "it does not know the app of this login"],
+    ["unauthorized_client", "the app of this login may not do this"],
+    ["invalid_scope", "it does not give the rights that the app asks for"],
+    ["invalid_request", "it did not take the request"],
+    ["unsupported_grant_type", "it did not take the request"],
+]);
 
 /** The site refused the access token; it is renewed once before anybody is asked to log in. */
 export class TokenRefusedError extends PublisherError {
@@ -47,9 +63,13 @@ export class TokenRefusedError extends PublisherError {
     }
 }
 
-/** A site's own sentence, without anything as long as a token: Meta repeats a wrong token in its answer. */
+/** A site's own sentence without its addresses, codes and anything as long as a token: Meta repeats a wrong token. */
 export function withoutSecrets(text: string): string {
-    return text.replace(/[\w.~+/=-]{40,}/g, "...").slice(0, 300);
+    return text
+        .replace(/\bhttps?:\/\/\S+/gi, "...")
+        .replace(/\b(code|token|access_token|refresh_token|client_secret|key)=[^\s&)]+/gi, "$1=...")
+        .replace(/[\w.~+/=-]{40,}/g, "...")
+        .slice(0, 300);
 }
 
 export interface PublisherRequest {

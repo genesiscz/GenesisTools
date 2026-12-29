@@ -71,13 +71,17 @@ const whyOf = ({ id, reason, weight, worth, count, counts, fromSec, toSec, say, 
 });
 
 /** The strongest moment of each signal around a second, the most worth first. */
-function around(all: readonly Weighed[], peakSec: number): Weighed[] {
+function around(all: readonly Weighed[], lead: Weighed): Weighed[] {
+    const { peakSec } = lead;
     const best = new Map<string, Weighed>();
 
     for (const span of all) {
         const isNear = span.fromSec <= peakSec + TOGETHER_SEC && span.toSec >= peakSec - TOGETHER_SEC;
 
-        if (isNear && span.worth > (best.get(span.id)?.worth ?? 0)) {
+        const top = best.get(span.id)?.worth ?? 0;
+
+        // Of two equal ones the lead itself speaks.
+        if (isNear && (span.worth > top || (span === lead && span.worth === top))) {
             best.set(span.id, span);
         }
     }
@@ -161,12 +165,16 @@ export function momentsOfSignals(
     const moments = all
         .filter((span) => span.peakSec >= fromSec && span.peakSec < toSec)
         .map((lead) => {
-            const near = around(all, lead.peakSec);
+            const near = around(all, lead);
             return { lead, near, score: near.reduce((sum, span, i) => sum + span.worth * FADES ** i, 0) };
         })
         .filter(
             ({ lead, near, score }) =>
-                near[0]?.id === lead.id && score >= LEAST_SCORE && near.some(({ id }) => !HELPS_ONLY.has(id))
+                // A weaker one of the same kind would lend its second to the words of the stronger one.
+                near[0]?.id === lead.id &&
+                near.includes(lead) &&
+                score >= LEAST_SCORE &&
+                near.some(({ id }) => !HELPS_ONLY.has(id))
         )
         .sort((a, b) => b.score - a.score);
     const chosen: Moment[] = [];
@@ -178,7 +186,7 @@ export function momentsOfSignals(
         const last = Math.max(lead.peakSec, ...near.map((span) => Math.min(span.toSec, lead.peakSec + tailSec)));
         const moment: Moment = {
             fromSec: Math.max(0, Math.round(first - leadSec)),
-            toSec: Math.min(Math.round(file.vod.durationSec), Math.round(last + tailSec)),
+            toSec: Math.min(file.vod.durationSec, Math.round(last + tailSec)),
             peakSec: Math.round(lead.peakSec),
             kind: lead.id,
             score: round(score),

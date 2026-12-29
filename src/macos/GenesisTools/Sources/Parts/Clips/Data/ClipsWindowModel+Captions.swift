@@ -4,6 +4,12 @@ import Foundation
 extension ClipsWindowModel {
     var canChooseStyles: Bool { clip.value?.captions?.params?.contains { $0.id == "style" } == true && gallery.answer?.styles.isEmpty == false }
 
+    /// The name of the style that the look has. The gallery knows the own styles by name, and its choice comes one answer later.
+    var captionStyleTitle: String? {
+        guard let captions = look?.captions else { return nil }
+        return captions.value.flatMap { gallery.style($0)?.title } ?? (captions.value == "off" ? gallery.chosen?.title : nil) ?? captions.title
+    }
+
     /// The four captions of the short row, for a service that has styles.
     func captionChoice(_ choice: ClipsLook.Choice, of captions: ClipsProposal) -> ClipsLook.Choice? {
         guard gallery.answer != nil, captions.params?.contains(where: { $0.id == "style" }) == true else { return nil }

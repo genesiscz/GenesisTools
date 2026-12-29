@@ -55,6 +55,8 @@ final class StartModel {
     private var scope: String { streamer == nil ? "all" : "streamer" }
 
     func read(_ clip: String?) async {
+        let span = HubPerf.begin("clips.looks.start", clip ?? "", awaits: true)
+        defer { span.end() }
         self.clip = clip
         if backend.methods.contains(ClipsAPI.CaptionStyles.name) { styles.read(clip) }
         do {
@@ -75,6 +77,8 @@ final class StartModel {
         guard stillsOf != clip else { return }
         stillsOf = clip
         (stills, refused) = ([:], [:])
+        let span = HubPerf.begin("clips.looks.stills", clip, awaits: true)
+        defer { span.end() }
         for layout in Self.layouts {
             do {
                 let answer = try await backend.call(ClipsAPI.Still.self, .init(clipId: clip, look: ["layout": .text(layout.id)], atSec: second, width: 360))
@@ -99,6 +103,7 @@ final class StartModel {
     private func own(_ id: String) -> ClipsValue? { (streamer == nil ? nil : captions?.streamer[id] ?? nil) ?? captions?.all[id] ?? nil }
 
     func choose(_ next: ClipsCaptions.Style) {
+        HubMainBusy.measure("clips.looks.style")
         // Another style begins as it is, without the changes that were made to the one before.
         var values: [String: ClipsValue?] = [:]
         for id in (streamer == nil ? captions?.all : captions?.streamer)?.keys.map({ $0 }) ?? [] where id != "follow" { values.updateValue(nil, forKey: id) }
@@ -133,6 +138,8 @@ final class StartModel {
             if waits { try? await Task.sleep(for: .milliseconds(400)) }
             guard !Task.isCancelled else { return }
             do {
+                let span = HubPerf.begin("clips.looks.saveStyle", awaits: true)
+                defer { span.end() }
                 _ = try await backend.call(ClipsAPI.EffectStart.self, .init(effect: CaptionStyle.effect, scope: scope, streamer: streamer, values: whole))
                 styles.forgetMovies()
             } catch {
@@ -155,9 +162,12 @@ final class StartModel {
         default: next.captions = value.flag ?? next.captions
         }
         guard next != before else { return }
+        HubMainBusy.measure("clips.looks.start")
         look = .loaded(next)
         Task {
             do {
+                let span = HubPerf.begin("clips.looks.saveStart", part, awaits: true)
+                defer { span.end() }
                 look = .loaded(try await backend.call(ClipsAPI.LookStart.self, .init(scope: scope, streamer: streamer, look: [part: value])).look)
             } catch {
                 look = .loaded(before)

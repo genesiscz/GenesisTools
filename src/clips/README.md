@@ -484,14 +484,42 @@ tools clips pair <clip> <other clip>            # one moment from two streamers:
   Apple's sound isolation, about 1 s for a minute of sound) and measures what is left. The edit then plays that file in
   the place of the movie's sound, with every cut. `tools recorder apply <movie> '[{"op":"audioLane","id":"movie-0","file":"","name":""}]'`
   or the sound's volume menu in the editor goes back. Music with singing can stay: then nothing is proposed.
-- `bleep`: the words are in `lib/swears.json` (strong and mild, Czech, Slovak and English); a streamer's memory adds
-  words under `words.swear`. Versions: `bleep`, `duck`, `horn`, `bar`. A place where YouTube wrote `[ __ ]` counts as
-  a strong word. Clips that were cut before this have to be cut again to know those places.
+- `bleep`: hides one word each; see "Who may watch a clip" below.
 - `rewind`, `dramatic-stop`, `perfect-loop`, `beat-cut`, `remix`: `tools clips effects` says which are on.
   `beat-cut` needs music in the edit (`tools recorder apply <movie> '[{"op":"music","file":"/abs/song.mp3"}]'`) and then
   `tools clips scan`, which reads its beats. `remix` needs a programme for clips in the streamer's profile.
 - The sounds are made by code (`lib/sounds.ts`), so nobody else has a right to them. They are written to
   `~/.genesis-tools/clips/sounds/` when a proposal that plays them is accepted.
+
+### Who may watch a clip
+
+```bash
+tools clips audience <clip>                            # every rude word, its place, and what each level would change
+tools clips audience <clip> --level every-app          # raw, grown-ups, every-app, with-children
+tools clips audience <clip> --hear 12.4 --hide zoinks  # by a second, an id of the list, or the word itself
+tools clips audience <clip> --back                     # everything that you turned over follows the level again
+tools clips audience <clip> --mix duck --only 12.4     # how it is hidden, for one word or for all
+tools clips audience <clip> --set sound=silence --set letters=bar --save "My quiet one"
+tools clips mixes                                      # the ready mixes and your own
+tools clips rude zoinks --is yes --streamer <slug>     # always hide it, for one streamer or for all
+tools clips watched-by <channel> youtube --level every-app         # who watches an account
+tools clips export-for <clip> --channel <channel> --platform youtube   # the version of the clip for it
+```
+
+- The words are in `lib/swears.json` (strong and mild, Czech, Slovak and English), and `rude` changes them. A place
+  where YouTube wrote `[ __ ]` counts as a strong word that nobody wrote down.
+- **Raw** hides nothing. **Grown-ups** hides the strong words. **Every app** also hides every rude word in the first 7
+  seconds, in the hook, in a title that the tool made and in the chat on the picture. **With children** hides the mild
+  words too and makes a scream softer. What the apps say themselves stands in `lib/audience/app-rules.ts`, with its source
+  and the day on which it was read.
+- A word that you turned over stays as you said when the level changes. A change of the list or of the level never
+  changes a clip that is made: the clip says what would change.
+- A mix has three parts: a sound (`lib/audience/sound-ways.ts`), letters in the captions (`letter-ways.ts`) and the mouth
+  (`picture-ways.ts`). A ready mix is a file in `lib/audience/sets/` and a line in its table.
+- An account can be watched by other people than the clip is made for: `watched-by` says so, and `export-for` makes the
+  stricter version in `exports/<level>/`. The clip and its own movie stay as they are, and the preview of a post names the
+  version. A full video has the same dial for all of its clips: `tools clips compilation audience <video> every-app`.
+- Text that is part of the stream's own picture is not read. Hide it with the editor's tool for that.
 
 ### Captions
 

@@ -8,6 +8,7 @@ struct SourcePart: View {
     @State private var addsPage = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sourcePart")
         VStack(alignment: .leading, spacing: 12) {
             if let heard = row.heard { voices(heard) }
             ForEach(row.proofs, id: \.self.quote) { quote($0) }
@@ -104,6 +105,7 @@ private struct CostPart: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.costPart")
         Text(verbatim: ["\(row.picture): \(row.price.words).", model.blocked.map { "\($0) Nothing is ordered. You raise it in a terminal: tools ai media limit <dollars>." }, "A drawing or a photo does it too."].compactMap { $0 }.joined(separator: " "))
             .font(ClipsFont.read(13)).monospacedDigit().foregroundStyle(skin(.text)).fixedSize(horizontal: false, vertical: true)
     }
@@ -120,6 +122,7 @@ private struct PageForm: View {
     @FocusState private var isFirst: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pageForm")
         VStack(alignment: .leading, spacing: 8) {
             TextField("Link of the page", text: $address).focused($isFirst).modifier(TypedField(isTyping: isFirst))
             TextField("The words on the page that say it", text: $quote, axis: .vertical).lineLimit(2...5).modifier(TypedField(isTyping: false))

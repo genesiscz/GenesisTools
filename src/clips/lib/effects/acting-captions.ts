@@ -6,8 +6,8 @@ import { casedText, layoutCard } from "@genesiscz/utils/recording-editor/text-la
 import type { TextLook } from "@genesiscz/utils/recording-editor/text-look";
 import { accentOf } from "../accent-word";
 import { burnedCaptions } from "../burned-captions";
-import { type CaptionCard, cardsOf, LOUD_Z } from "../caption-cards";
-import { type Help, helped, helpFor } from "../caption-contrast";
+import { type CaptionCard, cardsAround, LOUD_Z } from "../caption-cards";
+import { type Help, helped, helpFor, isLight } from "../caption-contrast";
 import {
     FOLLOWS,
     type FollowId,
@@ -266,12 +266,14 @@ function timesOf(card: CaptionCard<SpokenWord>): Array<{ from: number; to: numbe
         : undefined;
 }
 
-/** A card that a cut goes through ends where the cut begins, and its rest comes after it. */
+const cutsIn = (kept: ClipContext["kept"]) =>
+    gapsBetween(kept.map(({ fromSec, toSec }) => ({ from: fromSec, to: toSec })));
+
+/** A line that a cut goes through ends where the cut begins, and its rest comes after it. */
 function aroundCuts(cards: readonly TextOp[], kept: ClipContext["kept"]): TextOp[] {
-    const gaps = gapsBetween(kept.map(({ fromSec, toSec }) => ({ from: fromSec, to: toSec })));
     return splitAtGaps(
         cards.map((op) => ({ from: Number(op.from), to: Number(op.to), text: op.text, words: op.words, op })),
-        gaps
+        cutsIn(kept)
     ).map(({ from, to, text, words, op }) => ({ ...op, from, to, text, ...(words ? { words } : {}) }));
 }
 
@@ -301,14 +303,16 @@ export class ActingCaptions extends ClipEffect<typeof PARAMS> {
         const styled = own.look ? namedLook(style.id, writeStyle(own.look, own)) : styledLook(style, own);
         const { card } = styled.look;
         const most = own.words ?? card.words;
-        const { cards, dropped, fast } = cardsOf(
+        const { cards, dropped, fast } = cardsAround(
             words,
             // More words at a time need more letters, or the limit of the style would cut them off again.
             {
                 words: most,
                 letters: own.words && card.words ? Math.round((card.letters / card.words) * most) : card.letters,
             },
-            facts.durationSec
+            // Rounded up it would end after the movie, and the editor would say so at every change.
+            Math.floor(facts.durationSec * 100) / 100,
+            cutsIn(context.kept)
         );
         const looks = new Map([[styled.id, styled.look]]);
         const room = textRoom({ facts, context, zooms: reactionZooms(facts, context), looks });
@@ -440,16 +444,19 @@ function versionsFor(
     const needed = helps.filter((help) => help !== null);
     const common: Help = needed.includes("box") ? "box" : "edge";
     const all = needed.length / cards.length >= OFTEN ? common : null;
-    const versions = new Map<Help, StyledLook>();
-    return helps.map((own) => {
+    // A card with a colour of its own can need the dark edge where the others need the light one.
+    const versions = new Map<string, StyledLook>();
+    return helps.map((own, index) => {
         const help = all ?? own;
 
         if (!help) {
             return styled;
         }
 
-        const version = versions.get(help) ?? namedLook(styled.id, helped(styled.look, help));
-        versions.set(help, version);
+        const { color } = cards[index].op;
+        const key = `${help}:${isLight(styled.look, color)}`;
+        const version = versions.get(key) ?? namedLook(styled.id, helped(styled.look, help, color));
+        versions.set(key, version);
         return version;
     });
 }
@@ -501,7 +508,8 @@ function captionOf({
     const { words } = card;
     const z = Math.max(...words.map((word) => word.z));
     const { typed, speaker } = words[0];
-    const large = (own.capitals ?? "loud") === "loud" && look.type.case === "typed" && z >= LOUD_Z && !typed;
+    const loud = (own.capitals ?? "loud") === "loud" && look.type.loud !== false;
+    const large = loud && look.type.case === "typed" && z >= LOUD_Z && !typed;
     const said = words.map((word) => word.text).join(" ");
     const shown = typed ? said : said.replace(/[.,:;]+$/u, "");
     const usual = clamp(SIZE.usual + (own["loud-larger"] ? SIZE.perZ * z : 0), SIZE.min, SIZE.max);

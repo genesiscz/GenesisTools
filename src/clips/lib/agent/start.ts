@@ -84,7 +84,11 @@ export function clipIdOf(name: string | number, n?: number): string {
     const list = (some: readonly ClipRow[]) =>
         some
             .slice(0, 12)
-            .map((row) => `${row.n}. ${row.title} (${row.streamer ?? "no streamer"}, ${row.seconds} s): ${row.id}`)
+            // The number is the one that picks it from this very list.
+            .map(
+                (row, index) =>
+                    `${index + 1}. ${row.title} (${row.streamer ?? "no streamer"}, ${row.seconds} s): ${row.id}`
+            )
             .join("\n");
 
     if (typeof name === "number") {

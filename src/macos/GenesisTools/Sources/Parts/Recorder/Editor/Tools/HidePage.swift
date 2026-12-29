@@ -6,6 +6,7 @@ struct HidePage: View {
     let context: ToolContext
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.hidePage")
         let parts = model.project.redactions ?? [], part = context.chosen("redaction").flatMap { id in parts.first { $0.id == id } }
         ToolPage(.hide, says: part.map(Self.name) ?? (parts.isEmpty ? nil : Plural.count(parts.count, "part"))) {
             ToolTiles(HideStyle.all, chosen: part.flatMap { part in HideStyle.all.first { $0.style == part.style }?.id }, title: \.title, pick: { take($0.style, part) }) { HidePicture(style: $0.style) }
@@ -23,6 +24,7 @@ struct HidePage: View {
                             .accessibilityIdentifier("recorder.hide.delete")
                     }
                     .padding(.bottom, 4)
+                    ElementCopyLook(model: model, ref: ItemRef(kind: "redaction", id: part.id), word: "hidden part")
                 }
             } else {
                 ToolSection { InspectorNote("One of these covers the middle of the picture for 3 s from the playhead. Or drag over the part on the picture itself.") }
@@ -66,6 +68,7 @@ private struct HidePicture: View {
     let style: EditProject.RedactionStyle
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.hidePicture")
         ZStack {
             VStack(alignment: .leading, spacing: 6) { ForEach([44.0, 56, 36], id: \.self) { Capsule().fill(.white.opacity(0.85)).frame(width: $0, height: 5) } }
                 .blur(radius: style == .blur ? 3.5 : 0)
@@ -89,6 +92,7 @@ private struct HiddenPlace: View {
     let part: EditProject.Redaction
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.hiddenPlace")
         let shown = RedactionTrack.shownRect(part, atSourceUs: part.startUs)
         ToolSection("Place") {
             ToolNumbers([
@@ -104,7 +108,7 @@ private struct HiddenPlace: View {
     }
 
     private func number(_ id: String, _ title: String, _ value: CGFloat, _ help: String, _ set: @escaping (inout CGRect, CGFloat) -> Void) -> InspectorRow {
-        var number = InspectorRow.Number(Double(value), in: id == "x" || id == "y" ? 0...1 : 0.02...1, step: 0.005, words: { "\(NumberWords.plain($0 * 100, 1)) %" }) { value in
+        var number = InspectorRow.Number(Double(value), in: id == "x" || id == "y" ? 0...1 : 0.02...1, step: 0.005, words: NumberWords.share) { value in
             model.updateRedaction(part.id) { part in
                 var box = RedactionTrack.shownRect(part, atSourceUs: part.startUs)
                 set(&box, CGFloat(value))
@@ -126,6 +130,7 @@ private struct HiddenLook: View {
     let part: EditProject.Redaction
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.hiddenLook")
         let id = part.id
         ToolSection("Look") {
             DraftTextField(title: "Name (what it hides)", stored: part.label ?? "", refuse: { model.show($0, error: true) }) { value in
@@ -157,15 +162,15 @@ private struct HiddenTimes: View {
     let part: EditProject.Redaction
 
     var body: some View {
-        let whole = model.project.source.durationUs, end = Double(whole) / 1_000_000, start = Double(part.startUs) / 1_000_000, length = part.endUs - part.startUs
+        let _ = RenderProbe.hit("recorder.hiddenTimes")
+        let times = PlayedTimes(model.project, startUs: part.startUs, endUs: part.endUs)
         ToolSection("When", value: model.plays(fromUs: part.startUs, toUs: part.endUs)) {
             ToolNumbers([
-                InspectorRow("recorder.hide.from", "From", .number(.init(start, in: 0...max(0.01, end - 0.1), step: 0.05, words: NumberWords.seconds) { value in
-                    let from = Int64(value * 1_000_000)
-                    model.updateRedaction(part.id) { ($0.startUs, $0.endUs) = (from, min(whole, from + length)) }
+                InspectorRow("recorder.hide.from", "From", .number(.init(times.from, in: 0...max(0.01, times.whole - 0.1), step: 0.05, words: NumberWords.seconds) { value in
+                    model.updateRedaction(part.id) { ($0.startUs, $0.endUs) = times.moved(toUs: PlayedTimes.us(value)) }
                 }), help: "The second of the movie where it starts"),
-                InspectorRow("recorder.hide.lasts", "Lasts", .number(.init(Double(length) / 1_000_000, in: 0.1...max(0.2, end - start), step: 0.05, words: NumberWords.seconds) { value in
-                    model.updateRedaction(part.id) { $0.endUs = min(whole, $0.startUs + Int64(value * 1_000_000)) }
+                InspectorRow("recorder.hide.lasts", "Lasts", .number(.init(times.lasts, in: 0.1...max(0.2, times.whole - times.from), step: 0.05, words: NumberWords.seconds) { value in
+                    model.updateRedaction(part.id) { $0.endUs = times.end(afterUs: PlayedTimes.us(value)) }
                 }), help: "How long it is hidden"),
             ], columns: 2)
         }

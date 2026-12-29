@@ -8,7 +8,8 @@ export function fileMemory<T>(most: number): (path: string, make: () => T, also?
     const known = new Map<string, { stamp: string; value: T }>();
     const stampOf = (path: string) => {
         const file = statSync(path, { throwIfNoEntry: false });
-        return file ? `${file.size}:${file.mtimeMs}` : null;
+        // A copy can keep the size and the time of the file that it replaces, so the file itself is named too.
+        return file ? `${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}` : null;
     };
     return (path, make, also = []) => {
         const own = stampOf(path);

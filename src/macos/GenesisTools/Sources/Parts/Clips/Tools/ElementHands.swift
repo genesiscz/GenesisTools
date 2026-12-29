@@ -2,8 +2,8 @@ import GenesisKit
 import GenesisKitEditing
 import SwiftUI
 
-/// The texts and notes of a person on the clip. The pointer shows the frame of one, a click chooses it, a drag moves it, and a
-/// corner makes it larger. Nothing stands on the letters.
+/// The texts and notes of a person on the clip. The pointer shows the frame of one, a click chooses it, a drag moves it, a
+/// corner makes it larger and the dot over it turns it. Nothing stands on the letters.
 struct ElementHands: View {
     let model: ClipsWindowModel
     let picture: CGRect
@@ -12,20 +12,29 @@ struct ElementHands: View {
     @State private var pointed: String?
 
     private struct Held {
-        let id: String
+        let item: ClipsItem
+        let second: Double
         let start: ClipsBox
         var box: ClipsBox
         var factor = 1.0
+        var turn: Double?
+        var id: String { item.id }
         /// The values as the edit has them. They come a moment after the hand took it.
         var values: [String: ClipsJSON]?
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.elementHands")
         ZStack(alignment: .topLeading) {
             if held != nil { SafeZone(picture: picture, guides: guides) }
             if !model.player.isPlaying {
                 // lint-rules-ignore: short list (the texts that stand on the picture at one second)
-                ForEach(shown) { item in if let box = item.box { hand(item, box) } }
+                ForEach(shown) { item in
+                    if let box = item.box(at: model.player.second) {
+                        // The chosen one is on top, so that its corners can be taken.
+                        hand(item, box).zIndex(model.chosenText?.id == item.id ? 1 : 0).allowsHitTesting(!model.lets(through: item))
+                    }
+                }
             }
         }
         // A drag that another app or another choice breaks off never says that it ended, and its shade would stay on the clip.
@@ -47,15 +56,15 @@ struct ElementHands: View {
     }
 
     private func hand(_ item: ClipsItem, _ box: ClipsBox) -> some View {
-        let isChosen = model.chosenText?.id == item.id, frame = WebcamFrame.rect(held?.id == item.id ? held?.box ?? box : box, in: picture)
+        let isChosen = model.chosenText?.id == item.id, degrees = (held?.id == item.id ? held?.turn : nil) ?? item.turn(at: model.player.second), frame = WebcamFrame.rect(held?.id == item.id ? held?.box ?? box : box, in: picture)
         return HandleBox(rect: frame.insetBy(dx: min(-5, (frame.width - 24) / 2), dy: min(-4, (frame.height - 22) / 2)),
                          look: HandleLook(line: .white.opacity(isChosen ? 1 : pointed == item.id ? 0.7 : 0), radius: 4),
                          corners: isChosen ? HandleCorner.allCases : [], sizeTip: "Drag to change the size",
                          move: { _, by in drag(by, item, box) }, resize: { corner, _, by in pull(corner, by, item, box) }, drop: { release(item) }) { hand in
             hand.shadow(color: .black.opacity(0.6), radius: 1)
-                .simultaneousGesture(TapGesture().onEnded {
-                    model.choose(text: item)
-                    model.edit.holdsMark = true
+                .simultaneousGesture(SpatialTapGesture().onEnded { tap in
+                    model.click(at: CGPoint(x: (tap.location.x - picture.minX) / picture.width, y: (tap.location.y - picture.minY) / picture.height), in: picture.size, on: model.ref(of: item))
+                    if model.chosenText != nil { model.edit.holdsMark = true }
                 })
                 .onContinuousHover { phase in
                     if case .active = phase {
@@ -72,13 +81,14 @@ struct ElementHands: View {
                 .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { model.choose(text: item) }
         }
+        .turning(degrees, under: QuickBar.isOver(HandleArea(frame, turn: degrees).bounds.offsetBy(dx: 0, dy: -picture.minY)) ? picture.maxY : nil, set: isChosen ? { turned(to: $0, item, box) } : nil)
     }
 
     private func take(_ item: ClipsItem, _ box: ClipsBox) {
         guard held == nil else { return }
         if !model.isChosen(item) { model.choose(text: item) }
         model.player.pause()
-        held = Held(id: item.id, start: box, box: box)
+        held = Held(item: item, second: model.player.second, start: box, box: box)
         Task {
             let read = await model.values(of: item)
             if held?.id == item.id { held?.values = read }
@@ -110,10 +120,16 @@ struct ElementHands: View {
         show(item)
     }
 
+    private func turned(to turn: Double, _ item: ClipsItem, _ box: ClipsBox) {
+        take(item, box)
+        held?.turn = turn
+        show(item)
+    }
+
     /// The still follows the hand; nothing is saved yet.
     private func show(_ item: ClipsItem) {
         guard let held, let values = Self.changed(held) else { return }
-        model.edit.hold(item.id, values, at: model.player.second)
+        model.edit.hold(item.id, values, at: held.second)
     }
 
     private func release(_ item: ClipsItem) {
@@ -124,19 +140,28 @@ struct ElementHands: View {
             var last = last
             if last.values == nil { last.values = await model.values(of: item) }
             guard let values = Self.changed(last) else { return }
-            model.set(item, values, named: last.factor == 1 ? "Move \(item.title)" : "\(last.factor > 1 ? "Larger" : "Smaller") \(item.title)")
+            model.set(item, values, named: "\(last.turn != nil ? "Turn" : last.factor == 1 ? "Move" : last.factor > 1 ? "Larger" : "Smaller") \(item.title)")
         }
     }
 
-    /// The place and the size that the hand gave it: as far from the old ones as the frame went.
+    /// The place, the size or the turn that the hand gave it: as far from the old ones as the frame went. One with keys was where
+    /// they had it at that second.
     private static func changed(_ held: Held) -> [String: ClipsJSON]? {
         guard let values = held.values else { return nil }
-        if held.factor != 1 {
-            guard let size = values["size"]?.amount else { return nil }
-            return ["size": .number(min(0.4, max(0.01, (size * held.factor * 10_000).rounded() / 10_000)))]
+        let place = held.item.motion?.place(at: Int64(sec: held.second)), rounded = { (value: Double) in ClipsJSON.number((value * 10_000).rounded() / 10_000) }
+        let next: [String: ClipsJSON]
+        if let turn = held.turn {
+            next = ["turn": .number(turn)]
+        } else if held.factor != 1 {
+            guard let size = place?.size ?? values["size"]?.amount else { return nil }
+            // A picture has no words, and its size is its own (0.01 to 0.4).
+            let most = values["text"]?.string.map { TextSize.most($0, behindPerson: values["behind"]?.string == "person") } ?? 0.4
+            next = ["size": rounded(min(most, max(0.01, size * held.factor)))]
+        } else {
+            next = ["x": rounded((place?.x ?? values["x"]?.amount ?? held.start.middle.x) + held.box.middle.x - held.start.middle.x),
+                    "y": rounded((place?.y ?? values["y"]?.amount ?? held.start.middle.y) + held.box.middle.y - held.start.middle.y)]
         }
-        func moved(_ key: String, _ by: Double, _ start: Double) -> ClipsJSON { .number((((values[key]?.amount ?? start) + by) * 10_000).rounded() / 10_000) }
-        return ["x": moved("x", held.box.middle.x - held.start.middle.x, held.start.middle.x), "y": moved("y", held.box.middle.y - held.start.middle.y, held.start.middle.y)]
+        return held.item.placed(next, at: held.second)
     }
 }
 
@@ -152,11 +177,16 @@ extension ClipsWindowModel {
         let before = nudged?.id == item.id ? nudged : nil
         nudged = (item.id, (before?.x ?? 0) + right, (before?.y ?? 0) + down)
         nudging?.cancel()
+        // The keys were meant for this clip: another one can have an element with the same id by the time they rest.
+        let clip = clipID
         nudging = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
-            guard let self, !Task.isCancelled, let by = self.nudged, let values = await self.values(of: item), let x = values["x"]?.amount, let y = values["y"]?.amount else { return }
+            guard let self, !Task.isCancelled, self.clipID == clip else { self?.nudged = nil; return }
+            guard let by = self.nudged, let values = await self.values(of: item), self.clipID == clip else { return }
+            let second = self.player.second, place = item.motion?.place(at: Int64(sec: second))
+            guard let x = place?.x ?? values["x"]?.amount, let y = place?.y ?? values["y"]?.amount else { return }
             self.nudged = nil
-            self.set(item, ["x": .number(min(1, max(0, x + by.x))), "y": .number(min(1, max(0, y + by.y)))], named: "Move \(item.title)")
+            self.set(item, item.placed(["x": .number(min(1, max(0, x + by.x))), "y": .number(min(1, max(0, y + by.y)))], at: second), named: "Move \(item.title)")
         }
     }
 }

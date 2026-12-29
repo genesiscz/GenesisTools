@@ -6,6 +6,7 @@ struct MarkPage: View {
     let context: ToolContext
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.markPage")
         let shapes = model.project.shapes ?? [], numbers = ShapeValues.numbers(of: shapes), shape = context.chosen("shape").flatMap { id in shapes.first { $0.id == id } }
         ToolPage(.mark, says: shape.map { ShapeValues.name($0, number: numbers[$0.id]) }) {
             VStack(alignment: .leading, spacing: 9) {
@@ -16,6 +17,7 @@ struct MarkPage: View {
             if let shape {
                 ToolSection { 
                     ShapeValues(model: model, shape: shape, name: ShapeValues.name(shape, number: numbers[shape.id]))
+                    ElementCopyLook(model: model, ref: ItemRef(kind: "shape", id: shape.id), word: "mark")
                     WideButton(title: "Delete", systemImage: "trash", role: .destructive) { model.deleteShape(shape.id) }
                 }
             } else if shapes.isEmpty {

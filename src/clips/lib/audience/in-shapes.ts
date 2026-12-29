@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { FRAME_FORMATS, formatNamed } from "@genesiscz/utils/recording-editor/formats";
 import type { Clip } from "../clip";
 import type { ClipState, Plan } from "../clip-state";
-import { throughFace } from "../compilation/face-steps";
+import { inFace, throughFace } from "../compilation/face-steps";
 import { renewWords } from "../compilation/face-words";
 import { faceEditPath } from "../paths";
 import { type Changed, change } from "../tune";
@@ -18,8 +18,9 @@ export async function inEveryShape(
     const work = (movie: string) => change(movie, plan);
     const answer = await (format ? throughFace(clip, formatNamed(format), work) : work(clip.movie));
 
-    for (const shape of FRAME_FORMATS.filter(({ id }) => existsSync(faceEditPath(clip.id, id)))) {
-        await renewWords(clip, shape);
+    // The shape that it was asked in has them already, in the same step.
+    for (const shape of FRAME_FORMATS.filter(({ id }) => id !== format && existsSync(faceEditPath(clip.id, id)))) {
+        await inFace(clip, shape, renewWords);
     }
 
     return answer;

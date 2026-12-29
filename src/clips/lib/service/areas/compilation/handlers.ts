@@ -4,6 +4,7 @@ import type { RenderStill } from "../../../clip-still";
 import { showClippers, showsClippers } from "../../../clipper";
 import { buildCompilation, clipIdOf, layPlan, planBuild } from "../../../compilation/build";
 import { cardStill } from "../../../compilation/card-still";
+import { clipMovie } from "../../../compilation/clip-movie";
 import { changeCompilation, redoCompilation, startCompilation, undoCompilation } from "../../../compilation/edit-plan";
 import { exportCompilation } from "../../../compilation/export";
 import { clearOldParts, forgetCompilation } from "../../../compilation/keep";
@@ -27,7 +28,8 @@ import type { compilationMethods } from "./protocol";
 
 type CompilationMethod = (typeof compilationMethods)[number]["name"];
 
-const jobParams = z.object({ id: z.string(), confirmed: z.boolean() }).strict();
+const approved = z.object({ lost: z.array(z.string()), touched: z.array(z.string()) }).optional();
+const jobParams = z.object({ id: z.string(), confirmed: z.boolean(), approved }).strict();
 const buildParams = jobParams.extend({ quality: z.enum(QUALITIES) }).strict();
 
 /** Full videos from many clips: the plan, its build and its file. */
@@ -59,18 +61,24 @@ export function compilationHandlers({
         told(id);
         return detail(id);
     };
-    const list = () => ({ compilations: compilationList(workOf), ...formatsAndFields() });
+    const list = async () => ({ compilations: await compilationList(workOf), ...formatsAndFields() });
 
-    jobs.handle("compilation.build", buildParams, async ({ id, quality, confirmed }, { signal, progress }) => {
+    jobs.handle(
+        "compilation.build",
+        buildParams,
+        async ({ id, quality, confirmed, approved }, { signal, progress }) => {
+            const deps = { renderExport: renderMovie };
+            const request = { id, quality, confirmed, approved, deps, signal, progress };
+            const { clipId, movie } = await buildCompilation(request);
+            clearOldParts();
+            told(id);
+            return { clipId, path: movie };
+        }
+    );
+    jobs.handle("compilation.export", jobParams, async ({ id, confirmed, approved }, { signal, progress }) => {
         const deps = { renderExport: renderMovie };
-        const { clipId, movie } = await buildCompilation({ id, quality, confirmed, deps, signal, progress });
-        clearOldParts();
-        told(id);
-        return { clipId, path: movie };
-    });
-    jobs.handle("compilation.export", jobParams, async ({ id, confirmed }, { signal, progress }) => {
-        const deps = { renderExport: renderMovie };
-        const { path, clipId, loudness } = await exportCompilation({ id, confirmed, deps, signal, progress });
+        const request = { id, confirmed, approved, deps, signal, progress };
+        const { path, clipId, loudness } = await exportCompilation(request);
         told(id);
         return { clipId, path, loudness };
     });
@@ -110,7 +118,7 @@ export function compilationHandlers({
 
                 forgetCompilation(id);
                 told(id);
-                return { compilations: list().compilations };
+                return { compilations: (await list()).compilations };
             }),
         "compilation.build": ({ id, quality, confirmed }, { by }) =>
             answered(async () => {
@@ -125,7 +133,13 @@ export function compilationHandlers({
                     kind: "compilation.build",
                     label: `Building "${title}"`,
                     target: { clipId, url: id },
-                    params: { id, quality, confirmed: confirmed ?? false } satisfies z.infer<typeof buildParams>,
+                    params: {
+                        id,
+                        quality,
+                        confirmed: confirmed ?? false,
+                        // The job asks again when more would go than what was on the screen with the yes.
+                        ...(confirmed ? { approved: { lost: ask?.lost ?? [], touched: ask?.touched ?? [] } } : {}),
+                    } satisfies z.infer<typeof buildParams>,
                     by: by(),
                 });
                 return { status: "started" as const, jobId: job.id };
@@ -143,7 +157,11 @@ export function compilationHandlers({
                     kind: "compilation.export",
                     label: `Making the file of "${title}"`,
                     target: { clipId, url: id },
-                    params: { id, confirmed: confirmed ?? false } satisfies z.infer<typeof jobParams>,
+                    params: {
+                        id,
+                        confirmed: confirmed ?? false,
+                        ...(confirmed ? { approved: { lost: ask?.lost ?? [], touched: ask?.touched ?? [] } } : {}),
+                    } satisfies z.infer<typeof jobParams>,
                     by: by(),
                 });
                 return { status: "started" as const, jobId: job.id };
@@ -152,6 +170,8 @@ export function compilationHandlers({
         "compilation.still": ({ id, atSec, width }, { signal }) =>
             answered(() => stillOfWhole({ id, atSec, width, render: renderStill, signal })),
         "compilation.card": (wanted) => answered(() => cardStill(wanted)),
+        "compilation.movie": ({ id, entry }, { signal }) =>
+            answered(() => clipMovie({ id, entry, render: renderMovie, signal })),
         "compilation.face": ({ id, entry }) => answered(() => openFace(id, entry)),
         "compilation.clippers": ({ streamer, shown }) => {
             if (shown !== undefined) {

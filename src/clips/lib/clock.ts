@@ -172,17 +172,25 @@ export function clockAfterTrim(steps: readonly ClockStep[], before: EditProject,
     const [oldStart, start, oldEnd, end] = [starts(before), starts(after), ends(before), ends(after)];
     const startMoved = Math.abs(start - oldStart) >= NEAR_US;
     const endMoved = Math.abs(end - oldEnd) >= NEAR_US;
-    const moved = (parts: readonly Part[]) =>
-        parts.flatMap((part) => {
+    const moved = (parts: readonly Part[]) => {
+        // Only the outermost part goes on to a new end: a short one can have a neighbour as near to the old end.
+        const head = Math.min(...parts.map((part) => part.fromUs));
+        const tail = Math.max(...parts.map((part) => part.toUs));
+        return parts.flatMap((part) => {
             // The part that reached an old end goes on to the new one; every part stops at the new ends.
             const fromUs = startMoved
-                ? part.fromUs - oldStart < NEAR_US
+                ? part.fromUs === head && part.fromUs - oldStart < NEAR_US
                     ? start
                     : Math.max(part.fromUs, start)
                 : part.fromUs;
-            const toUs = endMoved ? (oldEnd - part.toUs < NEAR_US ? end : Math.min(part.toUs, end)) : part.toUs;
+            const toUs = endMoved
+                ? part.toUs === tail && oldEnd - part.toUs < NEAR_US
+                    ? end
+                    : Math.min(part.toUs, end)
+                : part.toUs;
             return toUs - fromUs < NEAR_US ? [] : [{ ...part, fromUs, toUs }];
         });
+    };
 
     return steps.map((step) => ({ ...step, before: moved(step.before), after: moved(step.after) }));
 }

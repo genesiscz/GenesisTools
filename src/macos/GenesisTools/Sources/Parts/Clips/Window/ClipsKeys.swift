@@ -115,7 +115,9 @@ enum ClipsKey: CaseIterable {
         guard model.isClip else { return false }
         if let tool { return open(tool, on: model, shift: shift) }
         switch self {
-        case .playPause: player.toggle()
+        case .playPause:
+            HubMainBusy.measure("clips.editor.play")
+            player.toggle()
         case .slower: player.slower()
         case .pause: player.pause()
         case .faster: player.faster()
@@ -128,13 +130,17 @@ enum ClipsKey: CaseIterable {
         case .put:
             guard model.tool == .text, model.isHookInHand else { return model.putIn() }
             if model.edit.hook != nil { model.saveHook() } else { model.typesHook = true }
-        case .split: model.split()
+        case .split:
+            HubMainBusy.measure("clips.editor.split")
+            model.split()
         case .rangeStart: timeline.setStart(player.second)
         case .rangeEnd: timeline.setEnd(player.second)
         case .zoomIn: timeline.zoom(by: 1.6, around: player.second)
         case .zoomOut: timeline.zoom(by: 1 / 1.6, around: player.second)
         case .fit: timeline.fit()
-        case .remove: return model.removeSelected()
+        case .remove:
+            HubMainBusy.measure("clips.editor.remove")
+            return model.removeSelected()
         case .clear: return Self.goBack(model)
         case .keys: model.goToKeys?()
         default: return false
@@ -147,6 +153,7 @@ enum ClipsKey: CaseIterable {
     private func open(_ tool: EditorToolID, on model: ClipsWindowModel, shift: Bool) -> Bool {
         guard let there = model.toolTable[tool], there.isShown(model.context) else { return false }
         guard model.tool == tool else {
+            HubMainBusy.measure("clips.editor.tool")
             model.tool = tool
             return true
         }

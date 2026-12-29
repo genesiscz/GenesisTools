@@ -7,7 +7,7 @@ enum ClipTools {
     static let own: [EditorToolID] = [.clip, .layout, .words, .captions, .text, .notes, .effects, .check]
 
     static func table(_ model: ClipsWindowModel, shared: [EditorTool]) -> ToolTable {
-        ToolTable([tools(model), shared.filter { !own.contains($0.id) && $0.id != .export }.map { here($0, model) }])
+        ToolTable([tools(model, words: shared.first { $0.id == .words }), shared.filter { !own.contains($0.id) && $0.id != .export }.map { here($0, model) }])
     }
 
     /// The keys of this window for the shared tools.
@@ -16,28 +16,30 @@ enum ClipTools {
     /// A shared tool as it stands in this window: with its key, and beside its page the stream that it works on.
     private static func here(_ tool: EditorTool, _ model: ClipsWindowModel) -> EditorTool {
         EditorTool(tool.id, owns: tool.owns, key: keys[tool.id], isShown: tool.isShown, badge: tool.badge, says: tool.says, glance: tool.glance,
-                   list: { context in AnyView(SharedDesk(model: model, list: tool.list?(context))) }, page: tool.page)
+                   list: { context in AnyView(SharedDesk(model: model, list: tool.list?(context))) },
+                   page: { context in AnyView(tool.page(context).environment(\.toolExtras, [.cut, .transitions].contains(tool.id) ? InEveryShape.head(model, "A cut here changes the clip in every shape.") : [:])) })
     }
 
-    private static func tools(_ model: ClipsWindowModel) -> [EditorTool] {
+    /// `words`: the page of the words of the recording editor, which a clip only adds to.
+    private static func tools(_ model: ClipsWindowModel, words: EditorTool?) -> [EditorTool] {
         [
             EditorTool(.clip, key: "1", says: { _ in model.playsWords }, glance: { _ in AnyView(ClipGlance(model: model)) },
-                       list: { _ in AnyView(StreamDesk(model: model)) }, page: { _ in AnyView(WholeClipPage(model: model)) }),
+                       list: { _ in AnyView(ListOfClip { StreamDesk(model: model) }) }, page: { _ in AnyView(WholeClipPage(model: model)) }),
             EditorTool(.layout, owns: [ClipsKind.part, ClipsKind.scene], key: "F", says: { _ in model.layoutWords },
-                       list: { _ in AnyView(LayoutDesk(model: model)) }, page: { _ in AnyView(LayoutToolPage(model: model)) }),
+                       list: { _ in AnyView(ListOfClip { LayoutDesk(model: model) }) }, page: { _ in AnyView(LayoutToolPage(model: model)) }),
             EditorTool(.words, owns: [ClipsKind.word, ClipsKind.rude], key: "W", says: { _ in model.wordsWords },
-                       list: { _ in AnyView(WordsDesk(model: model)) }, page: { _ in AnyView(WordsPage(model: model)) }),
+                       list: { AnyView(WordsDesk(model: model, shared: words, context: $0)) }, page: { AnyView(WordsPage(model: model, shared: words, context: $0)) }),
             EditorTool(.captions, owns: ["caption"], key: "C", says: { _ in model.captionWords }, glance: { _ in AnyView(CaptionGlance(model: model)) },
-                       list: { _ in AnyView(CaptionLines(model: model)) }, page: { _ in AnyView(CaptionsPage(model: model)) }),
+                       list: { _ in AnyView(ListOfClip { CaptionLines(model: model) }) }, page: { _ in AnyView(CaptionsPage(model: model)) }),
             EditorTool(.text, owns: ["text"], key: "T", says: { _ in model.textWords },
-                       list: { _ in AnyView(TextDesk(model: model, isNotes: false)) }, page: { _ in AnyView(TextPageOfClip(model: model)) }),
+                       list: { _ in AnyView(ListOfClip { TextDesk(model: model, isNotes: false) }) }, page: { _ in AnyView(TextPageOfClip(model: model)) }),
             EditorTool(.notes, owns: [ClipsKind.note], key: "N", says: { _ in model.noteWords },
-                       list: { _ in AnyView(TextDesk(model: model, isNotes: true)) }, page: { _ in AnyView(NotesPage(model: model)) }),
+                       list: { _ in AnyView(ListOfClip { TextDesk(model: model, isNotes: true) }) }, page: { _ in AnyView(NotesPage(model: model)) }),
             EditorTool(.effects, owns: [ClipsKind.effect], key: "E", says: { _ in model.effectWords },
-                       list: { _ in AnyView(EffectsDesk(model: model)) }, page: { _ in AnyView(EffectsPage(model: model)) }),
+                       list: { _ in AnyView(ListOfClip { EffectsDesk(model: model) }) }, page: { _ in AnyView(EffectsPage(model: model)) }),
             EditorTool(.check, key: "Q", badge: { _ in model.warned.isEmpty ? nil : String(model.warned.count) },
                        says: { _ in model.warned.isEmpty ? "Nothing to look at" : "\(Plural.count(model.warned.count, "thing")) to look at" },
-                       list: { _ in AnyView(PublishedDesk(model: model)) }, page: { _ in AnyView(CheckPage(model: model)) }),
+                       list: { _ in AnyView(ListOfClip { PublishedDesk(model: model) }) }, page: { _ in AnyView(CheckPage(model: model)) }),
         ]
     }
 }
@@ -45,7 +47,7 @@ enum ClipTools {
 // What each tool has in this clip, in a few words, for the list of all tools.
 extension ClipsWindowModel {
     var context: ToolContext {
-        ToolContext(editPath: clip.value?.clip.movie ?? "", chosen: chosen, clock: player, choose: { [weak self] in self?.choose($0) }, open: { [weak self] in self?.tool = $0 })
+        ToolContext(editPath: clip.value?.shape?.edit ?? clip.value?.clip.movie ?? "", chosen: chosen, clock: player, choose: { [weak self] in self?.choose($0) }, open: { [weak self] in self?.tool = $0 })
     }
 
     var playsWords: String {
@@ -72,7 +74,7 @@ extension ClipsWindowModel {
     var captionWords: String {
         guard let look, look.captions.value != "off" else { return "Off" }
         let lines = captionItems.count
-        return [gallery.answer?.chosen.flatMap { gallery.style($0.styleId)?.title } ?? look.captions.title, lines > 0 ? Plural.count(lines, "line") : nil].compactMap { $0 }.joined(separator: ", ")
+        return [captionStyleTitle, lines > 0 ? Plural.count(lines, "line") : nil].compactMap { $0 }.joined(separator: ", ")
     }
 
     var textWords: String {

@@ -35,6 +35,8 @@ export interface BuildRequest {
     progress?(fraction: number, message: string): void;
     /** A person read what moves and what is lost in the edit that he changed. */
     confirmed?: boolean;
+    /** The `reviewed` of the plan that he read: the yes counts only while a build would still do exactly that. */
+    reviewed?: string;
 }
 
 export interface BuildAnswer {
@@ -145,12 +147,16 @@ function askOf(hand: HandEdit | null): BuildQuestion | null {
     return hand && question ? { movedSec: hand.movedSec, lost: hand.lost, touched: hand.touched, question } : null;
 }
 
+/** Names one question with the script and the sounds that it was asked about. */
+const reviewedKey = ({ key, ask }: Pick<Prepared, "key" | "ask">): string => hashOf([key, ask]);
+
 /** What a build would do to the edit of a person. Nothing is made and nothing changes. */
 export async function planBuild(
     request: BuildRequest
-): Promise<{ video: StudioVideo; clipId: string; ask: BuildQuestion | null }> {
-    const { video, clip, ask } = await prepare(request);
-    return { video, clipId: clip.id, ask };
+): Promise<{ video: StudioVideo; clipId: string; ask: BuildQuestion | null; reviewed: string }> {
+    const prepared = await prepare(request);
+    const { video, clip, ask } = prepared;
+    return { video, clipId: clip.id, ask, reviewed: reviewedKey(prepared) };
 }
 
 async function writeMovie(
@@ -188,7 +194,7 @@ async function writeMovie(
 
 /** Joins the voices and the pictures to the movie of a clip. Only what changed is made again. */
 export function buildVideo(request: BuildRequest): Promise<BuildAnswer> {
-    const { videoId, confirmed = false } = request;
+    const { videoId, confirmed = false, reviewed } = request;
     return withFileLock(`${studioDir(videoId, "build")}.lock`, async () => {
         const prepared = await prepare(request);
         const { video, clip, scenes, plans, key, isBuilt, voices, hand, ask } = prepared;
@@ -211,7 +217,7 @@ export function buildVideo(request: BuildRequest): Promise<BuildAnswer> {
             };
         }
 
-        if (ask && !confirmed) {
+        if (ask && (!confirmed || (reviewed !== undefined && reviewed !== reviewedKey(prepared)))) {
             throw new HandEditAsks(ask);
         }
 

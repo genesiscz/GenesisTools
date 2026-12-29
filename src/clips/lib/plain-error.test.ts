@@ -87,6 +87,11 @@ describe("an error in the window", () => {
         expect(plainError(transcriptionFailed(printed)).say).toBe("The transcription failed.");
     });
 
+    test("a missing ffmpeg is named, and how to get it", () => {
+        const error = new Error("ffprobe could not start (not installed or not executable)");
+        expect(plainError(error).say).toContain("brew install ffmpeg");
+    });
+
     test("words of a program alone say what did not work, and the cause stands in the details", () => {
         const error = new Error("ExportError 3", { cause: new Error("AVFoundation -11800") });
         expect(jobFailed("clip.export", error)).toEqual({

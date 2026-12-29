@@ -3,9 +3,12 @@ import { applyEdit } from "@app/recorder/lib/movie-client";
 import type { EditOp, EditProject } from "@genesiscz/utils/recording-editor/project";
 import { withOps } from "./agent/change";
 import { spokenLines } from "./agent/spoken";
+import { planDueAt } from "./audience/plan";
+import { rudeness } from "./audience/said-rudely";
 import { onClip } from "./clip-line";
+import { planBetween } from "./clip-plan";
 import { proposeForMovie } from "./clip-proposals";
-import { type ClipState, commit, openClip, type Plan } from "./clip-state";
+import { type ClipState, commit, openClip, type Plan, withFile } from "./clip-state";
 import { decidedNow } from "./director";
 import { readSavedFacts } from "./facts";
 import type { MadeItem } from "./made-item";
@@ -126,6 +129,24 @@ function patches(
     return { ops, made: next };
 }
 
+/** A word that is rude now is hidden as the level wants it, and one that is not any more is heard again, in the same step. */
+function hiddenAnew(
+    state: ClipState,
+    plan: Plan,
+    { facts, pairs }: { facts: ClipState["input"]["facts"]; pairs: readonly WordPair[] }
+): Plan {
+    const { context } = state.input;
+    const isRude = ({ was, now }: WordPair) => [was, now].some((text) => rudeness(text, context) !== undefined);
+    const at = pairs.filter(isRude).map(({ fromSec }) => fromSec);
+
+    if (at.length === 0) {
+        return plan;
+    }
+
+    const now = withFile({ ...state, input: { ...state.input, facts } }, plan.file);
+    return { ...planBetween(state, planDueAt(now, at, plan.say).file, plan.say), before: plan.before };
+}
+
 async function linesNow(movie: string) {
     return spokenLines(movie, (await openProject(movie)).project) ?? [];
 }
@@ -180,7 +201,7 @@ export async function planCorrection(movie: string, ops: readonly EditOp[], say:
     const own = Object.fromEntries(Object.entries(state.file.made ?? {}).filter(([id]) => !replaced.has(id)));
     const patch = patches(state.edit, own, pairs, vanished(pairs, now));
     const next = new Map(renewed.map((item) => [item.next.id, item.next]));
-    const plan: Plan = {
+    const corrected: Plan = {
         remove: renewed.map((item) => item.old),
         add: renewed.map((item) => item.next),
         file: {
@@ -191,6 +212,7 @@ export async function planCorrection(movie: string, ops: readonly EditOp[], say:
         say,
         before: [...ops, ...patch.ops],
     };
+    const plan = hiddenAnew(state, corrected, { facts: currentFacts(saved, movie, fixes), pairs });
     return { state, plan, learned, renewed: [...replaced], typed };
 }
 

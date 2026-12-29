@@ -344,8 +344,8 @@ export async function twitchClipPage({ channel, sort, range, cursor, signal }: C
     if (sort === "views") {
         const page = await twitchClipEdges({ channel, sort: "view", range, cursor, size: WALL_PAGE_SIZE, signal });
 
-        if (page.hasNextPage && !page.cursor) {
-            throw new TwitchApiError(`Twitch says more clips of ${channel} follow, but names no cursor`, null);
+        if (page.hasNextPage && (!page.cursor || page.cursor === cursor)) {
+            throw new TwitchApiError(`Twitch says more clips of ${channel} follow, but names no new cursor`, null);
         }
 
         return { clips: page.clips, next: page.hasNextPage ? page.cursor : null, partial: null };
@@ -353,6 +353,7 @@ export async function twitchClipPage({ channel, sort, range, cursor, signal }: C
 
     const clips = new Map<string, Clip>();
     let at: string | null = null;
+    const seen = new Set<string>();
     let more = true;
 
     for (let read = 0; read < NEWEST_PAGES && more; read++) {
@@ -369,7 +370,14 @@ export async function twitchClipPage({ channel, sort, range, cursor, signal }: C
             clips.set(clip.id, clip);
         }
 
-        more = page.hasNextPage && page.cursor !== null && page.cursor !== at;
+        more = page.hasNextPage;
+
+        // A cursor that leads nowhere new ends the reading, and `more` stays: the list is cut.
+        if (!page.cursor || seen.has(page.cursor)) {
+            break;
+        }
+
+        seen.add(page.cursor);
         at = page.cursor;
     }
 
@@ -585,7 +593,7 @@ export async function listTwitchVods(channel: string, signal?: AbortSignal): Pro
 
         const { edges, pageInfo } = page.user.videos;
         vods.push(...edges.map((edge) => toVod(edge.node, channel)));
-        if (!pageInfo.hasNextPage || edges.length === 0) {
+        if (!pageInfo.hasNextPage) {
             return vods;
         }
 

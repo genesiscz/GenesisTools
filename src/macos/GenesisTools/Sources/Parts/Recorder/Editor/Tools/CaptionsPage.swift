@@ -12,6 +12,7 @@ struct CaptionsPage: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.captionsPage")
         if model.hasTranscript {
             LookPage(shelf) { CaptionsSwitch(model: model, title: "").fixedSize() } more: { besides }.task { await shelf.load() }
         } else {

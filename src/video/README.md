@@ -20,7 +20,7 @@ tools video twitch download-chat 1234567890 --from 1:00:00 --to 2:00:00  # chat 
 
 `probe`, `frames`, `shrink` and `encode` need `ffmpeg` and `ffprobe` on the PATH (`brew install ffmpeg` installs both).
 `stream download` needs `ffmpeg` only for an `--out` that does not end in `.ts`; a platform recording download and
-`--list` need neither. Of the clip commands, only `download`, `download-vod` and `clips check` need `ffmpeg`; `list-clips`, `channel`, `vods`,
+`--list` need neither. Of the clip commands, only `download`, `download-vod`, `clips check` and `clips repair` need `ffmpeg`; `list-clips`, `channel`, `vods`,
 `download-chat` and `manifest` (also `--backfill`) use only HTTP and the folder. `youtube list` and `youtube heatmap` need `yt-dlp`. Silent videos (no audio track) work: `probe` reads the first video stream only.
 
 ## Commands
@@ -42,7 +42,8 @@ tools video twitch download-chat 1234567890 --from 1:00:00 --to 2:00:00  # chat 
 | `kick vods <channel>`        | List a Kick channel's VODs and their access              |
 | `kick download-vod [vod]`    | Cut a Kick VOD, a time range of it, or a clip's moment   |
 | `kick download-chat <vod>`   | Save the chat replay of a finished stream as JSON lines  |
-| `kick clips check <dir>`     | Find saved clips with missing parts; `--repair` loads them again |
+| `kick clips check <dir>`     | Find saved clips with missing parts; changes nothing     |
+| `kick clips repair <dir>`    | Load those clips again                                   |
 | `kick manifest <dir>`        | Show a folder's clips by VOD; `--backfill` records files |
 | `twitch …`                   | The same commands for Twitch                             |
 
@@ -493,7 +494,8 @@ tools video twitch download-vod \
     --quality 720p \
     --out-dir ./vods
 tools video kick manifest ./clips --backfill
-tools video kick clips check ./clips --repair
+tools video kick clips check ./clips
+tools video kick clips repair ./clips
 ```
 
 - `list-clips <channel>` takes a name, a channel page, or a clips page URL copied from the browser. The page's own
@@ -556,7 +558,7 @@ Twitch's API gives none either. `offsetFrom` says how the place was found:
   clip whose playlist carries no stream time keeps this offset with no `startAt`.
 - `vod-playlist`: Kick clip and VOD playlists both carry the stream time of every segment (also for a clip cut from a
   VOD later), so the offset is their difference. For a clip with subtitles Kick wraps that playlist in a master
-  playlist, and the best variant is read. Measured 2026-11-20 on one fattypillow clip: the clip's audio matched
+  playlist, and the best variant is read. Measured 2026-11-20 on one viewer's clip: the clip's audio matched
   the cut at that offset within 0.07 s.
 - A VOD playlist read once keeps its start in the manifest's `vods`. When the site closes it later (Kick turned a public
   VOD subscriber-only within a day), Kick clips of that VOD are still placed from that start (`vod-playlist`). A Twitch
@@ -577,7 +579,8 @@ records it: use it for files saved before the manifest existed.
 **Missing parts.** `clips check <dir>` reads the packets of every clip that the manifest names and lists the files that
 miss a part of their picture or sound (exit code 1 when there are any). Kick clips saved before 2026-12-28 miss two of
 every ten seconds: ffmpeg asks for the next part ahead of time, and with byte ranges of several files it left one out at
-each new file, with exit 0 and the right length in the header. `--repair` loads each of those clips again beside the old
+each new file, with exit 0 and the right length in the header. It changes nothing.
+`clips repair <dir>` loads each of those clips again beside the old
 file and puts the new one in its place only when it is whole and not shorter; a clip that the site no longer has keeps its
 old file and is named.
 

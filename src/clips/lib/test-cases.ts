@@ -201,6 +201,10 @@ export const CASES: Readonly<Record<string, EffectCase>> = {
         ],
         context: { canvas: { width: 1920, height: 1080 }, format: "16x9" },
     },
+    "square-layout": {
+        facts: [webcam, ...small, ...speech(16, "Tak to je konec.")],
+        context: { canvas: { width: 1080, height: 1080 }, format: "1x1" },
+    },
     "whole-picture": { facts: [line(3, "Nahrát hru")] },
     "breathing-layout": {
         facts: [webcam, ...lips, ...moving(() => 5), sound("laugh", 4.5, 9)],
@@ -374,8 +378,18 @@ export const CASES: Readonly<Record<string, EffectCase>> = {
     bleep: {
         facts: [...alone, ...speech(3, "co to je za kurva věc ty kokote jeden")],
         values: { sound: ["own"], file: ["quack.wav"] },
-        elsewhere: ["letters", "instead"],
+        elsewhere: ["letters", "instead", "sticker"],
     },
+    "softer-scream": {
+        facts: [
+            ...alone,
+            {
+                ...{ kind: "signal", id: "scream", fromSec: 8, toSec: 9.4, peakSec: 8.5 },
+                ...{ score: 0.8, sure: 0.9, say: "somebody screams" },
+            },
+        ],
+    },
+    "mouth-sticker": { facts: alone, atSec: 5 },
     "beat-cut": { facts: alone, context: { music: song }, look: { zooms: "many" } },
     "perfect-loop": {
         facts: [

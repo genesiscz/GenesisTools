@@ -18,6 +18,7 @@ extension ShellModel {
 
     /// The white key of Today when every clip has its answer.
     func planWeek() {
+        HubMainBusy.measure("clips.posting.planWeek")
         let first = kept.first?.id
         go(.posting)
         posting.face = .week

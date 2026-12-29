@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import GenesisKit
 import Observation
 import SwiftUI
 
@@ -8,19 +9,74 @@ struct ColourPage: View {
     @Bindable var model: EditorModel
     let context: ToolContext
 
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.colourPage")
+        let stretch = context.chosen("colour").flatMap { id in model.project.grade?.stretches?.first { $0.id == id } }
+        ToolPage(.colour, says: stretch.map { model.plays(fromUs: $0.startUs, toUs: $0.endUs) } ?? Self.name(model.colour(of: nil))) {
+            ColourGrades(model: model, stretch: stretch)
+        } chosen: {
+            ColourNumbers(model: model, stretch: stretch)
+        }
+    }
+
+    /// "Warm", "Your numbers", or nothing while the movie is as recorded.
+    static func name(_ values: GradeValues) -> String? {
+        values == .neutral ? nil : GradePreset.all.first { $0.values == values }?.title ?? "Your numbers"
+    }
+
+    static func tool(_ model: EditorModel) -> EditorTool {
+        EditorTool(.colour, owns: ["colour"], key: RecorderTools.key(.colour), says: { _ in
+            let grade = model.project.grade, stretches = grade?.stretches?.count ?? 0
+            let whole = name(grade?.all ?? .neutral).map { "\($0) for all" }
+            let has = [whole, stretches == 0 ? nil : Plural.count(stretches, "stretch")].compactMap { $0 }
+            return has.isEmpty ? "As it was recorded" : has.joined(separator: ", ")
+        }, list: { context in
+            let stretches = (model.project.grade?.stretches ?? []).sorted { ($0.startUs, $0.id) < ($1.startUs, $1.id) }
+            return AnyView(ToolItems(.colour, title: EditorModel.all(stretches.count, "stretch"), items: stretches.map { stretch in
+                model.item(.colour(stretch.id), name(stretch.values) ?? "As recorded", fromUs: stretch.startUs, toUs: stretch.endUs) {
+                    model.edit([.ungrade(EditOp.Ungrade(id: stretch.id))])
+                }
+            }, context: context))
+        }) { AnyView(ColourPage(model: model, context: $0)) }
+    }
+}
+
+/// The ready grades, each drawn on the frame under the playhead. The classic look shows the same in its Style tab.
+struct ColourGrades: View {
+    let model: EditorModel
+    let stretch: EditProject.Grade.Stretch?
+
     @State private var pictures = GradePictures()
+    @State private var attempt = 0
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.colourGrades")
+        let values = model.colour(of: stretch)
+        VStack(alignment: .leading, spacing: 6) {
+            ToolTiles(GradePreset.all, chosen: GradePreset.all.first { $0.values == values }?.id, height: 54, title: \.title,
+                      pick: { model.writeColour($0.values, stretch: stretch?.id) }) { preset in
+                if let picture = pictures.graded[preset.id] { TransitionPicture.fill(picture) } else { Image(systemName: "camera.filters").foregroundStyle(.white.opacity(0.4)) }
+            }
+            .task(id: GradePictures.Order(subject: GradePictures.Subject(model), attempt: attempt)) { await pictures.show(model) }
+            if let failure = pictures.failure {
+                FailureInline(message: failure, outcome: "The pictures of the grades did not load", action: "Draw the ready grades on the frame", area: "recorder",
+                              identifier: "recorder.colour.failure") { attempt += 1 }
+            }
+        }
+    }
+}
+
+/// For all of the movie or for a stretch, the comparison, and the five numbers.
+struct ColourNumbers: View {
+    let model: EditorModel
+    let stretch: EditProject.Grade.Stretch?
+
     @State private var keys = CompareKey()
 
     var body: some View {
-        let stretches = model.project.grade?.stretches ?? []
-        let stretch = context.chosen("colour").flatMap { id in stretches.first { $0.id == id } }
-        let values = stretch?.values ?? model.project.grade?.all ?? .neutral
-        ToolPage(.colour, says: stretch.map(Self.when) ?? Self.name(values)) {
-            ToolTiles(GradePreset.all, chosen: GradePreset.all.first { $0.values == values }?.id, height: 54, title: \.title,
-                      pick: { write($0.values, stretch?.id) }) { preset in
-                if let picture = pictures.graded[preset.id] { TransitionPicture.fill(picture) } else { Image(systemName: "camera.filters").foregroundStyle(.white.opacity(0.4)) }
-            }
-        } chosen: {
+        let _ = RenderProbe.hit("recorder.colourNumbers")
+        let values = model.colour(of: stretch)
+        VStack(alignment: .leading, spacing: 0) {
             ToolSection {
                 FittedLine("Colour for") {
                     GenSegmentedTabs("Colour for", items: [.init(false, "All of it"), .init(true, "A stretch")], selection: Binding(get: { stretch != nil }, set: { scope($0) }),
@@ -35,12 +91,12 @@ struct ColourPage: View {
                                shownTimes: isShare ? 100 : 1, words: isShare ? NumberWords.percent : { "\(NumberWords.plain($0, 2)) EV" }) { next in
                         var changed = values
                         changed[keyPath: field.path] = next
-                        write(changed, stretch?.id)
+                        model.writeColour(changed, stretch: stretch?.id)
                     }
                 }
             } trailing: {
                 if values != .neutral {
-                    Button("As recorded") { write(.neutral, stretch?.id) }.buttonStyle(.genHoverPlain()).instantTooltip("Every number back to nothing")
+                    Button("As recorded") { model.writeColour(.neutral, stretch: stretch?.id) }.buttonStyle(.genHoverPlain()).instantTooltip("Every number back to nothing")
                         .accessibilityIdentifier("recorder.colour.reset")
                 }
             }
@@ -54,7 +110,7 @@ struct ColourPage: View {
                 }
             }
         }
-        .task(id: GradePictures.Subject(model)) { await pictures.show(model) }
+        .background(WindowOfPage { keys.window = $0 })
         .onAppear { keys.install(model) }
         .onDisappear {
             keys.remove()
@@ -81,8 +137,19 @@ struct ColourPage: View {
         }
     }
 
-    private func write(_ values: GradeValues, _ stretch: String?) {
-        model.setLooks { project in
+}
+
+extension EditorModel {
+    /// What the page shows: the numbers of the stretch, else the ones of the whole movie.
+    func colour(of stretch: EditProject.Grade.Stretch?) -> GradeValues { stretch?.values ?? project.grade?.all ?? .neutral }
+
+    var colourStretch: EditProject.Grade.Stretch? {
+        guard case let .colour(id) = selection else { return nil }
+        return project.grade?.stretches?.first { $0.id == id }
+    }
+
+    func writeColour(_ values: GradeValues, stretch: String?) {
+        setLooks { project in
             var grade = project.grade ?? EditProject.Grade()
             if let stretch {
                 guard let index = grade.stretches?.firstIndex(where: { $0.id == stretch }) else { return }
@@ -93,29 +160,6 @@ struct ColourPage: View {
             project.grade = grade.isEmpty ? nil : grade
         }
     }
-
-    /// "Warm", "Your numbers", or nothing while the movie is as recorded.
-    static func name(_ values: GradeValues) -> String? {
-        values == .neutral ? nil : GradePreset.all.first { $0.values == values }?.title ?? "Your numbers"
-    }
-
-    static func when(_ stretch: EditProject.Grade.Stretch) -> String { "\(shownClock(stretch.startUs)) to \(shownClock(stretch.endUs))" }
-
-    static func tool(_ model: EditorModel) -> EditorTool {
-        EditorTool(.colour, owns: ["colour"], key: RecorderTools.key(.colour), says: { _ in
-            let grade = model.project.grade, stretches = grade?.stretches?.count ?? 0
-            let whole = name(grade?.all ?? .neutral).map { "\($0) for all" }
-            let has = [whole, stretches == 0 ? nil : Plural.count(stretches, "stretch")].compactMap { $0 }
-            return has.isEmpty ? "As it was recorded" : has.joined(separator: ", ")
-        }, list: { context in
-            let stretches = (model.project.grade?.stretches ?? []).sorted { ($0.startUs, $0.id) < ($1.startUs, $1.id) }
-            return AnyView(ToolItems(.colour, title: EditorModel.all(stretches.count, "stretch"), items: stretches.map { stretch in
-                model.item(.colour(stretch.id), name(stretch.values) ?? "As recorded", fromUs: stretch.startUs, toUs: stretch.endUs) {
-                    model.edit([.ungrade(EditOp.Ungrade(id: stretch.id))])
-                }
-            }, context: context))
-        }) { AnyView(ColourPage(model: model, context: $0)) }
-    }
 }
 
 private struct StretchTimes: View {
@@ -123,15 +167,15 @@ private struct StretchTimes: View {
     let stretch: EditProject.Grade.Stretch
 
     var body: some View {
-        let whole = model.project.source.durationUs, start = Double(stretch.startUs) / 1_000_000, length = stretch.endUs - stretch.startUs
+        let _ = RenderProbe.hit("recorder.stretchTimes")
+        let times = PlayedTimes(model.project, startUs: stretch.startUs, endUs: stretch.endUs)
         ToolSection("When", value: model.plays(fromUs: stretch.startUs, toUs: stretch.endUs)) {
             ToolNumbers([
-                InspectorRow("recorder.colour.from", "From", .number(.init(start, in: 0...max(0.01, Double(whole) / 1_000_000 - 0.1), step: 0.05, words: NumberWords.seconds) { value in
-                    let from = Int64(value * 1_000_000)
-                    change { ($0.startUs, $0.endUs) = (from, min(whole, from + length)) }
+                InspectorRow("recorder.colour.from", "From", .number(.init(times.from, in: 0...max(0.01, times.whole - 0.1), step: 0.05, words: NumberWords.seconds) { value in
+                    change { ($0.startUs, $0.endUs) = times.moved(toUs: PlayedTimes.us(value)) }
                 }), help: "The second of the movie where it starts"),
-                InspectorRow("recorder.colour.lasts", "Lasts", .number(.init(Double(length) / 1_000_000, in: 0.1...max(0.2, Double(whole) / 1_000_000 - start), step: 0.05, words: NumberWords.seconds) { value in
-                    change { $0.endUs = min(whole, $0.startUs + Int64(value * 1_000_000)) }
+                InspectorRow("recorder.colour.lasts", "Lasts", .number(.init(times.lasts, in: 0.1...max(0.2, times.whole - times.from), step: 0.05, words: NumberWords.seconds) { value in
+                    change { $0.endUs = times.end(afterUs: PlayedTimes.us(value)) }
                 }), help: "How long it has this colour"),
             ], columns: 2)
         }
@@ -151,6 +195,7 @@ private struct CompareButton: View {
     @GestureState private var isHeld = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.compareButton")
         Text(verbatim: "Hold to see it as recorded (\\)")
             .font(.system(size: 12.5, weight: .semibold, design: .rounded)).foregroundStyle(RecorderPalette.text)
             .frame(maxWidth: .infinity, minHeight: 34)
@@ -160,27 +205,95 @@ private struct CompareButton: View {
             .onChange(of: isHeld) { _, held in model.showAsRecorded(held) }
             .accessibilityLabel("See it as recorded").accessibilityAddTraits(.isButton).accessibilityIdentifier("recorder.colour.before")
             .accessibilityAction { model.showAsRecorded(!model.zoom.showsAsRecorded) }
+            .genHoverEffect(cornerRadius: 11)
     }
 }
 
-/// The key that is held for the comparison, while the page is open.
+/// Gives the window that the page stands in.
+private struct WindowOfPage: NSViewRepresentable {
+    let found: (NSWindow?) -> Void
+
+    final class Reader: NSView {
+        var found: ((NSWindow?) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            found?(window)
+        }
+    }
+
+    func makeNSView(context: Context) -> Reader {
+        let view = Reader()
+        view.found = found
+        return view
+    }
+
+    func updateNSView(_ view: Reader, context: Context) { view.found = found }
+}
+
+/// The key that is held for the comparison, while the page is open. Only a press in its own window starts it, and the
+/// release of that press always ends it, whatever is held or typed into by then.
 @MainActor
-private final class CompareKey {
+final class CompareKey {
+    struct Press {
+        let isDown: Bool
+        let characters: String?
+        let keyCode: UInt16
+        var modifiers: NSEvent.ModifierFlags = []
+        var isRepeat = false
+        let window: AnyObject?
+        var isTyping = false
+    }
+
+    weak var window: AnyObject?
+    private(set) var held: UInt16?
     private var monitor: Any?
+    private var lost: NSObjectProtocol?
+
+    /// True when the press was for the comparison, and goes no further.
+    func take(_ press: Press, show: (Bool) -> Void) -> Bool {
+        guard press.isDown else {
+            guard held == press.keyCode else { return false }
+            release(show)
+            return true
+        }
+        guard press.characters == "\\", press.modifiers.intersection([.command, .option, .control]).isEmpty, !press.isTyping,
+              window == nil || press.window === window else { return false }
+        if !press.isRepeat {
+            held = press.keyCode
+            show(true)
+        }
+        return true
+    }
+
+    func release(_ show: (Bool) -> Void) {
+        guard held != nil else { return }
+        held = nil
+        show(false)
+    }
 
     func install(_ model: EditorModel) {
         remove()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak model] event in
-            guard event.charactersIgnoringModifiers == "\\", event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-                  !(event.window?.firstResponder is NSText), let model else { return event }
-            if !event.isARepeat { model.showAsRecorded(event.type == .keyDown) }
-            return nil
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self, weak model] event in
+            guard let self, let model else { return event }
+            let press = Press(isDown: event.type == .keyDown, characters: event.charactersIgnoringModifiers, keyCode: event.keyCode, modifiers: event.modifierFlags,
+                              isRepeat: event.type == .keyDown && event.isARepeat, window: event.window, isTyping: event.window?.firstResponder is NSText)
+            return take(press, show: { model.showAsRecorded($0) }) ? nil : event
+        }
+        // A window that loses the keys may never see the release.
+        lost = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self, weak model] note in
+            MainActor.assumeIsolated {
+                guard let self, let model, (note.object as AnyObject?) === self.window else { return }
+                self.release { model.showAsRecorded($0) }
+            }
         }
     }
 
     func remove() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let lost { NotificationCenter.default.removeObserver(lost) }
+        lost = nil
+        held = nil
     }
 }
 
@@ -195,7 +308,12 @@ extension EditorModel {
 /// The frame under the playhead, without words, once as each ready grade draws it.
 @MainActor
 @Observable
-private final class GradePictures {
+final class GradePictures {
+    struct Order: Equatable {
+        let subject: Subject
+        let attempt: Int
+    }
+
     /// What the pictures depend on: the frame, and the edit without its colour.
     struct Subject: Equatable {
         let atUs: Int64
@@ -214,27 +332,30 @@ private final class GradePictures {
     }
 
     private(set) var graded: [String: CGImage] = [:]
+    private(set) var failure: String?
 
     func show(_ model: EditorModel) async {
         // A hand that drags or a playhead that runs asks for pictures only when it rests.
         if !graded.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
         guard !Task.isCancelled else { return }
         let subject = Subject(model), cursor = model.cursor
-        let drawn = await Self.draw(subject, cursor: cursor)
-        guard !Task.isCancelled, !drawn.isEmpty else { return }
-        graded = drawn
+        do {
+            let drawn = try await Self.draw(subject, cursor: cursor)
+            guard !Task.isCancelled, !drawn.isEmpty else { return }
+            (graded, failure) = (drawn, nil)
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            HubPerf.log("recorder.colour.pictures failed at \(subject.atUs) µs: \(error.localizedDescription)")
+            // The pictures of an older frame would look like the ones of this one.
+            (graded, failure) = ([:], error.localizedDescription)
+        }
     }
 
-    nonisolated private static func draw(_ subject: Subject, cursor: CursorTrack?) async -> [String: CGImage] {
-        do {
-            guard let frame = try await stillFrames(project: subject.project, atOutput: [subject.atUs], zoom: ZoomState(project: subject.project, cursor: cursor), maxHeight: 200).first else { return [:] }
-            let context = CIContext(options: [.cacheIntermediates: false]), picture = CIImage(cgImage: frame)
-            return Dictionary(uniqueKeysWithValues: GradePreset.all.compactMap { preset in
-                context.createCGImage(preset.values.draw(on: picture), from: picture.extent).map { (preset.id, $0) }
-            })
-        } catch {
-            HubPerf.log("recorder.colour.pictures failed at \(subject.atUs) µs: \(error.localizedDescription)")
-            return [:]
-        }
+    nonisolated private static func draw(_ subject: Subject, cursor: CursorTrack?) async throws -> [String: CGImage] {
+        guard let frame = try await stillFrames(project: subject.project, atOutput: [subject.atUs], zoom: ZoomState(project: subject.project, cursor: cursor), maxHeight: 200).first else { return [:] }
+        let context = CIContext(options: [.cacheIntermediates: false]), picture = CIImage(cgImage: frame)
+        return Dictionary(uniqueKeysWithValues: GradePreset.all.compactMap { preset in
+            context.createCGImage(preset.values.draw(on: picture), from: picture.extent).map { (preset.id, $0) }
+        })
     }
 }

@@ -1,15 +1,22 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import blocklist from "./chat-blocklist.json";
 import { withSafeChat } from "./chat-messages";
 import { mayShow } from "./chat-safety";
 import type { ChatEvent } from "./chat-signal";
-import { scanReader } from "./native-scan";
+import * as loudness from "./loudness";
+import { makeMatte, matteMovieOf, mattePathFor } from "./matte";
+import { holesPathFor, knownHoles } from "./movie-holes";
+import { movieMark } from "./movie-mark";
+import * as nativeScan from "./native-scan";
+import { assertRan, readScan, scanReader } from "./native-scan";
 import { transcriptPathFor } from "./paths";
 import { canRun, chatSpikes, loudnessFacts, SENSORS } from "./sensors";
+import { factsWith, WEBCAM } from "./test-facts";
+import { levelsOf, levelsPathFor } from "./trim-levels";
 
 const event = (atSec: number, who: string, text = "KEKW"): ChatEvent => ({ atSec, who, text, kinds: [] });
 
@@ -99,6 +106,14 @@ describe("the sensors on this side", () => {
         expect(() => failed.result()).toThrow("ended before");
     });
 
+    test("a line that makes the result unusable ends the command and is the reason", async () => {
+        const after = join(mkdtempSync(join(tmpdir(), "clips-scan-")), "went-on");
+        const script = `echo '{"type":"error","error":"no movie"}'; sleep 3; touch "$1"`;
+
+        await expect(readScan({ command: ["sh", "-c", script, "sh", after] })).rejects.toThrow("no movie");
+        expect(existsSync(after)).toBe(false);
+    });
+
     test("one sensor that gives up is named, and the facts of the others stay", () => {
         const reader = scanReader();
         const lines = [
@@ -112,6 +127,14 @@ describe("the sensors on this side", () => {
             facts: [{ kind: "beat" }],
             failed: [{ sensor: "text", error: "no reader" }],
         });
+    });
+});
+
+describe("a pass of its own", () => {
+    test("is not kept as done when its sensor gave up, and does not mind another one", () => {
+        const failed = [{ sensor: "voice", error: "no model" }];
+        expect(() => assertRan({ failed }, "voice", "The voice")).toThrow("The voice could not be made: no model");
+        expect(() => assertRan({ failed }, "matte", "The mask")).not.toThrow();
     });
 });
 
@@ -131,9 +154,12 @@ describe("chat that may stand in a picture", () => {
 
     test("a listed word broken apart by spaces or dots is refused too", () => {
         const shown = listed.flatMap((word) =>
-            [[...word].join(" "), [...word].join("."), `${word.slice(0, 2)} ${word.slice(2)}`].filter((text) =>
-                mayShow(text)
-            )
+            [
+                [...word].join(" "),
+                [...word].join("."),
+                `${word.slice(0, 2)} ${word.slice(2)}`,
+                [...lookalike(word)].join(" "),
+            ].filter((text) => mayShow(text))
         );
         expect(shown).toEqual([]);
     });
@@ -181,5 +207,71 @@ describe("a new transcript", () => {
         const first = words?.stamp?.({ movie, clip: null });
         writeFileSync(transcriptPathFor(movie), '{"segments":[{"text":"ahoj","start":0,"end":1}]}');
         expect(words?.stamp?.({ movie, clip: null })).not.toBe(first);
+    });
+});
+
+describe("what a scan wrote about a movie", () => {
+    const folder = () => mkdtempSync(join(tmpdir(), "clips-beside-"));
+
+    test("the holes are read again when another movie of the same size stands there", () => {
+        const movie = join(folder(), "movie.mp4");
+        writeFileSync(movie, "aaaa");
+        const mark = movieMark(movie);
+        writeFileSync(holesPathFor(movie), SafeJSON.stringify({ version: 2, mark, holes: [] }));
+        expect(knownHoles(movie)).toEqual([]);
+        writeFileSync(movie, "bbbb");
+        utimesSync(movie, new Date(0), new Date(0));
+
+        expect(knownHoles(movie)).toBeUndefined();
+    });
+
+    test("the levels are heard again when another movie of the same size stands there", async () => {
+        const movie = join(folder(), "movie.mp4");
+        writeFileSync(movie, "aaaa");
+        const mark = movieMark(movie);
+        writeFileSync(levelsPathFor(movie), SafeJSON.stringify({ version: 1, mark, stepSec: 0.1, db: [-20] }));
+        const heard = spyOn(loudness, "soundLevels").mockResolvedValue([-30]);
+
+        try {
+            expect((await levelsOf(movie)).db).toEqual([-20]);
+            writeFileSync(movie, "bbbb");
+            utimesSync(movie, new Date(0), new Date(0));
+            expect((await levelsOf(movie)).db).toEqual([-30]);
+        } finally {
+            heard.mockRestore();
+        }
+    });
+
+    test("a matte without anybody to cut out takes the old one away, and only when it is placed", async () => {
+        const movie = join(folder(), "movie.mp4");
+        const grey = mattePathFor(movie).replace(/\.json$/u, ".mov");
+        writeFileSync(grey, "old");
+        writeFileSync(mattePathFor(movie), SafeJSON.stringify({ movie: basename(grey) }));
+        const made = await makeMatte({ ...factsWith([]), movie }, { maxLoad: 100 });
+        expect(matteMovieOf(movie)).toBe(grey);
+        made.place();
+
+        expect(matteMovieOf(movie)).toBeNull();
+        expect(existsSync(grey)).toBe(false);
+    });
+
+    test("a matte scan that fails leaves nothing behind", async () => {
+        const dir = folder();
+        const movie = join(dir, "movie.mp4");
+        const facts = factsWith([{ kind: "webcam-box", fromSec: 0, toSec: 30, box: WEBCAM, score: 1 }]);
+        const scan = spyOn(nativeScan, "runNativeScan").mockImplementation(async (input) => {
+            const fresh = input.matte?.path ?? "";
+            writeFileSync(fresh, "{}");
+            writeFileSync(fresh.replace(/\.json$/u, ".mov"), "half");
+            writeFileSync(fresh.replace(/\.json$/u, ".part.mov"), "half");
+            throw new Error("stopped");
+        });
+
+        try {
+            await expect(makeMatte({ ...facts, movie }, { maxLoad: 100 })).rejects.toThrow("stopped");
+            expect(readdirSync(dir)).toEqual([]);
+        } finally {
+            scan.mockRestore();
+        }
     });
 });

@@ -146,20 +146,20 @@ export function mayStand(
     }
 }
 
+/** `replace`: another version goes over what a person changed in the editor. */
+type Accepting = Trust & { by?: "person" | "prepare"; replace?: boolean };
+
 /**
  * Writes the operations of the proposals into the clip's edit as one change, so one undo of the recorder takes them
  * back. Only a person's answer teaches the streamer's memory; `prepare` accepts what is on by default.
  */
-export const acceptProposals = (
-    movie: string,
-    ids: readonly string[],
-    how: Trust & { by?: "person" | "prepare" } = {}
-): Promise<Answered> => onClip(movie, () => acceptNow(movie, ids, how));
+export const acceptProposals = (movie: string, ids: readonly string[], how: Accepting = {}): Promise<Answered> =>
+    onClip(movie, () => acceptNow(movie, ids, how));
 
 async function acceptNow(
     movie: string,
     ids: readonly string[],
-    { by = "person", words }: Trust & { by?: "person" | "prepare" }
+    { by = "person", words, replace = false }: Accepting
 ): Promise<Answered> {
     const state = await answeredState(movie, ids, { words });
     const before = state.file.proposals;
@@ -179,7 +179,7 @@ async function acceptNow(
             throw new TakenApart(was);
         }
 
-        if (was?.changedInEditor) {
+        if (was?.changedInEditor && !replace) {
             throw new ChangedInEditor(was);
         }
     }

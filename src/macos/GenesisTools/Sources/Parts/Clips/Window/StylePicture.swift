@@ -11,6 +11,7 @@ struct StylePicture: View {
     var words: String?
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.stylePicture")
         ZStack {
             tint
             if let ground {

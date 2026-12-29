@@ -42,9 +42,10 @@ struct TrainBoard: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.trainBoard")
         let order = Self.order(video.entries, carried: hand.carried?.id, to: hand.to), measure = measure(video.entries.map(\.playsSec))
-        let layout = TrainLayout(order.map(\.playsSec), measure), aside = moves == .none ? nil : Self.aside
-        let faces = Dictionary(order.map { ($0.id, ClipFace(model.card($0.clipId), entry: $0.clip, id: $0.id)) }, uniquingKeysWith: { own, _ in own })
+        let layout = HubPerf.measure("clips.train.layout", "\(order.count) clips") { TrainLayout(order.map(\.playsSec), measure) }, aside = moves == .none ? nil : Self.aside
+        let faces = Dictionary(order.map { ($0.id, model.face(of: $0)) }, uniquingKeysWith: { own, _ in own })
         ScrollViewReader { reader in
             ScrollView(.vertical) {
                 ZStack(alignment: .topLeading) {
@@ -143,6 +144,7 @@ private struct TrainLines: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.trainLines")
         Path { path in
             for line in layout.lines {
                 path.move(to: CGPoint(x: line.from, y: line.y))
@@ -168,6 +170,7 @@ private struct LiftedWagon: View {
     @State private var isUp = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.liftedWagon")
         let up = isUp && !hand.isLanding, corner = carried.size.height * 0.13 + Self.edge
         WagonFace(entry: entry, face: face, number: hand.to + 1, size: carried.size, saysNote: saysNote)
             .equatable()
@@ -188,6 +191,7 @@ struct PageFade: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pageFade")
         LinearGradient(colors: [skin(.window).opacity(0), skin(.window)], startPoint: .top, endPoint: .bottom).frame(height: 40).opacity(isShown ? 1 : 0)
             .animation(ClipsMotion.fade, value: isShown).allowsHitTesting(false).accessibilityHidden(true)
     }

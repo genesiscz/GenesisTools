@@ -46,21 +46,30 @@ export function createSharedWindowLimiter({
         );
     };
 
-    return async (signal) => {
-        let at: number;
-
+    const reserve = async (signal?: AbortSignal): Promise<number> => {
         try {
-            at = await shared(signal);
+            return await shared(signal);
         } catch (error) {
             signal?.throwIfAborted();
             logger.warn({ error, path }, "The shared limit cannot be used; this process keeps it alone");
-            at = takeWindowPlace(alone, { now: clock.now(), limit, windowMs });
+            return takeWindowPlace(alone, { now: clock.now(), limit, windowMs });
         }
+    };
 
-        const wait = at - clock.now();
+    return async (signal) => {
+        while (true) {
+            const at = await reserve(signal);
+            const wait = at - clock.now();
 
-        if (wait > 0) {
-            await clock.sleep(wait, signal);
+            if (wait > 0) {
+                await clock.sleep(wait, signal);
+            }
+
+            // A caller that comes back after its place left the window (a busy process, a Mac that slept) no longer
+            // holds it: somebody else may have it by now, so it takes a new one.
+            if (clock.now() < at + windowMs) {
+                return;
+            }
         }
     };
 }

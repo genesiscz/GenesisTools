@@ -1,4 +1,4 @@
-import { robustZ } from "./signal";
+import { usualAndSpread } from "./signal";
 
 /** Loudness windows this short place a cut within a frame or two. */
 export const ALIGN_WINDOW_SEC = 0.05;
@@ -122,6 +122,8 @@ const COARSE_APART_SEC = 5;
 const CLOSE_SEC = 3;
 /** A clip is the same sound as its recording and not another recording of the moment, so it has to fit almost wholly. */
 const SAME_SOUND = 0.8;
+/** The share of the clip that the recording must hold at a place; a fit of its last seconds says nothing of the rest. */
+const LEAST_OF_CLIP = 0.9;
 
 export interface FoundClip {
     /** The second of the recording at which the clip starts. */
@@ -196,13 +198,26 @@ export async function findInRecording({
         const fit = alignLevels({ levels: clip, other, windowSec });
 
         if (fit) {
-            found.push({ atSec: Math.round((fromSec + fit.offsetSec) * 100) / 100, score: fit.score, sure: fit.sure });
+            const shift = Math.round(fit.offsetSec / windowSec);
+            const covered = Math.min(clip.length, other.length - shift) - Math.max(0, -shift);
+            found.push({
+                atSec: Math.round((fromSec + fit.offsetSec) * 100) / 100,
+                score: fit.score,
+                sure: fit.sure && covered >= clip.length * LEAST_OF_CLIP,
+            });
         }
     }
 
-    const [best, second] = found.sort((a, b) => b.score - a.score);
+    const [best] = found.sort((a, b) => b.score - a.score);
+
+    if (!best) {
+        return null;
+    }
+
+    // Two coarse places can be refined to the same one, and that one is no rival of itself.
+    const second = found.find((place) => Math.abs(place.atSec - best.atSec) > BESIDE_SEC);
     const hasRival = second !== undefined && best.score - second.score < MIN_LEAD;
-    return best ? { ...best, sure: best.sure && best.score >= SAME_SOUND && !hasRival } : null;
+    return { ...best, sure: best.sure && best.score >= SAME_SOUND && !hasRival };
 }
 
 const SMOOTH_SEC = 0.6;
@@ -242,6 +257,10 @@ export function turnsOfOther({
     const theirs = smooth(other);
     const shift = Math.round(offsetSec / windowSec);
     const turns: Turn[] = [];
+    // Once for the whole track: each needs the median of every level of it.
+    const usual = usualAndSpread(own);
+    const theirUsual = usualAndSpread(theirs);
+    const above = (db: number, { usual: middle, spread }: typeof usual) => (db - middle) / Math.max(spread, FLOOR_DB);
 
     for (const [index, db] of own.entries()) {
         const their = theirs[index + shift];
@@ -250,7 +269,7 @@ export function turnsOfOther({
             continue;
         }
 
-        const lead = robustZ(their, theirs, FLOOR_DB).z - robustZ(db, own, FLOOR_DB).z;
+        const lead = above(their, theirUsual) - above(db, usual);
 
         if (lead < LEAD_Z || their <= QUIET_DB + 10) {
             continue;

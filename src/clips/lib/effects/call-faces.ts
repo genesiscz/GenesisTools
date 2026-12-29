@@ -18,20 +18,37 @@ export function closeUp(face: Box | null, closer = 1): Box {
     return { x: 0, y: clamp(middleOf(face).y - height / 2, 0, 1 - height), width: 1, height };
 }
 
+/** A face to cut a band around, and whether the box is his whole webcam window. */
+export interface OwnFace {
+    box: Box | null;
+    isWindow: boolean;
+}
+
 /** Where the face of this clip's streamer stands, in this clip's own picture. */
-export function ownFace(facts: FactsFile, context: ClipContext, fromSec: number, toSec: number): Box | null {
+export function ownFace(facts: FactsFile, context: ClipContext, fromSec: number, toSec: number): OwnFace {
     const camera = context.layout
         .filter((span) => span.fromSec < toSec && fromSec < span.toSec)
         .flatMap((span) => cameraIn(span) ?? [])[0];
 
     if (camera) {
-        return camera;
+        return { box: camera, isWindow: true };
     }
 
     const heads = headsIn(facts, fromSec, toSec);
-    return heads.length > 0
-        ? heads.sort((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)[heads.length >> 1].box
-        : null;
+    const box =
+        heads.length > 0
+            ? heads.sort((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)[heads.length >> 1].box
+            : null;
+    return { box, isWindow: false };
+}
+
+/** The face of the other one at this time: of the turn that is on, else of the nearest one that saw a face. */
+export function theirFace(turns: Paired["turns"], fromSec: number, toSec: number): Box | null {
+    const middle = (fromSec + toSec) / 2;
+    const gap = (turn: Paired["turns"][number]) => Math.max(0, turn.fromSec - toSec, fromSec - turn.toSec);
+    const off = (turn: Paired["turns"][number]) => Math.abs((turn.fromSec + turn.toSec) / 2 - middle);
+    const [near] = turns.filter((turn) => turn.face).sort((a, b) => gap(a) - gap(b) || off(a) - off(b));
+    return near?.face ?? null;
 }
 
 /** A head is small in its webcam window, so the close-up is taken around it; a whole window is used as it is. */
@@ -127,9 +144,10 @@ export function bandsOps({
 }
 
 /** The stretch of this clip that the other recording shows too. */
-export function coveredBy(pair: Paired, durationSec: number): { fromSec: number; toSec: number } {
+export function coveredBy(pair: Paired, durationSec: number, lips = 0): { fromSec: number; toSec: number } {
+    const offsetSec = pair.offsetSec + lips;
     return {
-        fromSec: Math.max(0, -pair.offsetSec),
-        toSec: Math.min(durationSec, pair.other.durationSec - pair.offsetSec),
+        fromSec: Math.max(0, -offsetSec),
+        toSec: Math.min(durationSec, pair.other.durationSec - offsetSec),
     };
 }

@@ -9,6 +9,7 @@ struct StageTitle: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.stageTitle")
         // The words of a single warning are said when the whole name still fits beside them.
         ViewThatFits(in: .horizontal) {
             if warnings.count == 1 { row(says: true) }
@@ -84,7 +85,11 @@ struct StageMark: View {
     @State private var isPointed = false
 
     var body: some View {
-        Button { isOpen.toggle() } label: {
+        let _ = RenderProbe.hit("clips.stageMark")
+        Button {
+            if !isOpen { HubMainBusy.measure("clips.stage.warnings") }
+            isOpen.toggle()
+        } label: {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
                 if let words { Text(verbatim: words).font(ClipsFont.name(12)).foregroundStyle(skin(.text)).fixedSize() }
@@ -111,6 +116,7 @@ struct StageMarkSheet: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.stageMarkSheet")
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: title).font(ClipsFont.part(16)).foregroundStyle(skin(.text))
             ForEach(rows) { row in

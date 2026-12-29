@@ -4,7 +4,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync, preserveUnreadableFile } from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { underLock } from "@genesiscz/utils/storage/under-lock";
-import { lookIdSchema, type TextLook, textLookSchema } from "../text-look";
+import { lookIdSchema, newLookIdSchema, type TextLook, textLookSchema } from "../text-look";
 import { builtInStyles } from "./built-in";
 import {
     historyFileSchema,
@@ -118,9 +118,9 @@ export const slugOf = (title: string): string =>
         .replace(/^-+|-+$/g, "")
         .slice(0, 36) || "style";
 
-/** An own id that no style has yet. */
-function freeId(title: string): string {
-    const taken = new Set(listStyles().map((style) => style.id));
+/** An own id that no style has yet. Ask inside the lock, or another process can take the same one. */
+function freeId(title: string, file: LibraryFile): string {
+    const taken = new Set([...builtInStyles(), ...file.styles].map((style) => style.id));
     const base = `my-${slugOf(title)}`;
     let id = base;
 
@@ -132,10 +132,16 @@ function freeId(title: string): string {
 }
 
 /** The content of a style, without the record of the library. */
-const bodyOf = (style: Style): StyleBody =>
-    style.kind === "text"
-        ? { kind: "text", uses: [...style.uses], look: style.look }
-        : { kind: "transition", transition: style.transition };
+function bodyOf(style: Style): StyleBody {
+    switch (style.kind) {
+        case "text":
+            return { kind: "text", uses: [...style.uses], look: style.look };
+        case "transition":
+            return { kind: "transition", transition: style.transition };
+        case "values":
+            return { kind: "values", of: style.of, values: style.values };
+    }
+}
 
 type LookInput = Extract<StyleBody, { kind: "text" }>["look"] & { from?: unknown };
 
@@ -145,18 +151,41 @@ function ownLook(look: LookInput, title: string): TextLook {
     return textLookSchema.parse({ ...rest, title });
 }
 
+/** The own style that a save with no id replaces: the same title, kind and, for values, the same tool. */
+function sameTitle(input: StyleSave, title: string, file: LibraryFile): Style | undefined {
+    const same = file.styles.filter(
+        (style) =>
+            style.title === title &&
+            style.kind === input.kind &&
+            (style.kind !== "values" || input.kind !== "values" || style.of === input.of)
+    );
+    return same.find((style) => style.id === `my-${slugOf(title)}`) ?? same[0];
+}
+
 /** Saves an own style. The same id (by default: the same title) replaces the one before, with the next revision. */
 export function saveStyle(input: StyleSave): Style {
-    const title = styleTitleSchema.parse(input.title);
-    const id = lookIdSchema.parse(input.id ?? `my-${slugOf(title)}`);
+    if (input.id === undefined) {
+        const title = styleTitleSchema.parse(input.title);
+        // Two titles can make the same id (capitals, signs, a long tail), so the title is what decides.
+        return storeStyle(input, (file) => sameTitle(input, title, file)?.id ?? freeId(title, file));
+    }
+
+    const id = newLookIdSchema.parse(input.id);
 
     if (builtIn(id)) {
         throw new Error(`"${id}" is built in. Copy it first, and change the copy.`);
     }
 
+    return storeStyle(input, () => id);
+}
+
+/** Writes one own style; `idOf` names it while the library is locked. */
+function storeStyle(input: StyleSave, idOf: (file: LibraryFile) => string): Style {
+    const title = styleTitleSchema.parse(input.title);
     const source = input.basedOn ? styleOrThrow(input.basedOn) : null;
 
     return changeLibrary((file) => {
+        const id = idOf(file);
         const existing = file.styles.find((style) => style.id === id);
 
         if (existing && existing.kind !== input.kind) {
@@ -183,7 +212,9 @@ export function saveStyle(input: StyleSave): Style {
                           (source?.kind === "text" ? source.uses : null) ?? ["caption", "text"],
                       look: ownLook(input.look, title),
                   }
-                : { ...record, kind: "transition", transition: { ...input.transition, title } }
+                : input.kind === "transition"
+                  ? { ...record, kind: "transition", transition: { ...input.transition, title } }
+                  : { ...record, kind: "values", of: input.of, values: input.values }
         );
 
         if (existing) {
@@ -197,7 +228,7 @@ export function saveStyle(input: StyleSave): Style {
 
 export function copyStyle(id: string, title: string): Style {
     const source = styleOrThrow(id);
-    return saveStyle({ id: freeId(title), title, basedOn: source.id, ...bodyOf(source) });
+    return storeStyle({ title, basedOn: source.id, ...bodyOf(source) }, (file) => freeId(title, file));
 }
 
 /** Whether it was there. An edit that uses it keeps its own copy. Its revisions stay, so it can be restored. */
@@ -245,12 +276,14 @@ export function lookForEdit(style: TextStyle): TextLook {
 export function importStyle(path: string): Style {
     const { style } = styleFileSchema.parse(jsonOf(resolve(path)));
 
-    return saveStyle({
-        id: freeId(style.title),
-        title: style.title,
-        basedOn: style.basedOn && getStyle(style.basedOn.id) ? style.basedOn.id : undefined,
-        ...bodyOf(style),
-    });
+    return storeStyle(
+        {
+            title: style.title,
+            basedOn: style.basedOn && getStyle(style.basedOn.id) ? style.basedOn.id : undefined,
+            ...bodyOf(style),
+        },
+        (file) => freeId(style.title, file)
+    );
 }
 
 /** One row of the library that was before this one. */

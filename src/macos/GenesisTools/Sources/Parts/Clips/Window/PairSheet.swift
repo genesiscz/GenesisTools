@@ -10,6 +10,7 @@ struct PairSheet: View {
     private static let most = 4
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pairSheet")
         ClipsSheet(title: "Which clip belongs to it?",
                    about: kind == .moment ? "The app lines them up by their sound. Then it can cut between them, or show who says what."
                        : "The earlier try plays above this one for six seconds, with Before and After.") {
@@ -28,7 +29,10 @@ struct PairSheet: View {
             }
         } keys: {
             Button("Cancel", action: close).keyboardShortcut(.cancelAction)
-            Button(chosen.count > 1 ? "Put \(chosen.count) beside it" : "Put it beside") { model.pair(with: chosen, as: kind) }.buttonStyle(.clipsKey(.main, .panel)).keyboardShortcut(.defaultAction).disabled(chosen.isEmpty)
+            Button(chosen.count > 1 ? "Put \(chosen.count) beside it" : "Put it beside") {
+                HubMainBusy.measure("clips.pair.put")
+                model.pair(with: chosen, as: kind)
+            }.buttonStyle(.clipsKey(.main, .panel)).keyboardShortcut(.defaultAction).disabled(chosen.isEmpty)
         }
     }
 

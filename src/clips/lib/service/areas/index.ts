@@ -11,6 +11,7 @@ import { recordingMethods } from "./recording/protocol";
 import { settingsMethods } from "./settings/protocol";
 import { shapeMethods } from "./shape/protocol";
 import { todayMethods } from "./today/protocol";
+import { videoPostMethods } from "./video-post/protocol";
 import { watchMethods } from "./watch/protocol";
 import { wordsMethods } from "./words/protocol";
 
@@ -23,10 +24,11 @@ export const AREAS = {
     browse: browseMethods(jobSchema),
     clips: clipsMethods(jobSchema),
     compilation: compilationMethods,
+    "video-post": videoPostMethods,
     job: jobMethods(jobSchema),
     watch: watchMethods,
     words: wordsMethods,
-    audience: audienceMethods(clipDetailSchema),
+    audience: audienceMethods(clipDetailSchema, jobSchema),
     shape: shapeMethods(clipDetailSchema),
     moments: momentsMethods,
     recording: recordingMethods(jobSchema),

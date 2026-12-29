@@ -205,7 +205,7 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
     }
 
     async listVoices(options?: { model?: string }): Promise<TTSVoice[]> {
-        const model = options?.model ?? "tts-1";
+        const model = resolveModel(options?.model ?? this.modelId);
         return LEGACY_TTS_MODELS.has(model) ? DEFAULT_VOICES_TTS_1 : GPT_4O_VOICES;
     }
 }

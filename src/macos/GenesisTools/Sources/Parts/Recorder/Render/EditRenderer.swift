@@ -152,7 +152,7 @@ final class ZoomState: @unchecked Sendable {
         /// The redactions active at the frame's source time.
         var redactions: [EditProject.Redaction] = []
         /// The texts showing at the frame's source time, each with its fade and how long it has played (its `animate`).
-        var texts: [(note: EditProject.TextNote, opacity: Double, sinceUs: Int64, card: TextCardScene?)] = []
+        var texts: [ShownText] = []
         /// How far each spotlight's dim has faded in (0...1), by its id: each comes and goes over its own `fadeMs`, where a
         /// hiding style never fades.
         var spotlightFades: [String: Double] = [:]
@@ -347,8 +347,7 @@ final class ZoomState: @unchecked Sendable {
     /// The texts showing at a source time, each fading in over `textFadeInUs` and out over `textFadeUs` of the time it
     /// plays, with how long it has played since its first shown frame (`sinceUs`, which drives its `animate`). All of it
     /// runs in the movie as it plays (TimelineMap.Shown): a 600 ms typewriter types for 600 ms in a part sped up 4x too.
-    static func texts(atSourceUs us: Int64, project: EditProject)
-        -> [(note: EditProject.TextNote, opacity: Double, sinceUs: Int64, card: TextCardScene?)] {
+    static func texts(atSourceUs us: Int64, project: EditProject) -> [ShownText] {
         let placed = TimelineMap.placed(project)
         guard let outUs = TimelineMap.outputTime(ofSource: us, placed: placed) else { return [] }
         return (project.texts ?? []).compactMap { note in
@@ -358,7 +357,8 @@ final class ZoomState: @unchecked Sendable {
             let fadeOut = Double(textFadeUs(lengthUs: shown.playedUs))
             let opacity = min(1, Double(outUs - shown.startOut) / fadeIn, Double(shown.endOut - outUs) / fadeOut)
             let card = TextCardScene(note, looks: project.looks, atSourceUs: us, speed: speed(atSourceUs: us, placed: placed))
-            return (note, max(0, opacity), outUs - shown.startOut, card)
+            let (drawn, pose) = card == nil ? ShownText.plate(note, atSourceUs: us) : (note, TextCardPose())
+            return ShownText(note: drawn, opacity: max(0, opacity), sinceUs: outUs - shown.startOut, card: card, pose: pose)
         }
     }
 
@@ -1126,8 +1126,8 @@ struct EditRenderer {
             }
             var overlaysDrawn = false
             // A layer that shows a part of the movie: under the captions, inside the canvas zoom, with the hidden parts
-            // hidden. The picture zoom, the click rings and the shapes stay the main picture's, but a shape that follows
-            // something in the movie shows wherever that part of the movie shows.
+            // hidden. The picture zoom and the click rings stay the main picture's. A mark is a mark of the movie: it shows
+            // wherever its part of the movie shows, also in a layout whose layers cover the main picture (a clip).
             let movieParts = look.layers.compactMap { layer -> EditProject.MediaLayer? in
                 guard case let .media(layer) = layer, layer.source == .movie, layer.behind == nil else { return nil }
                 return layer
@@ -1136,6 +1136,13 @@ struct EditRenderer {
                 movieParts.reduce(canvas) { media.draw($1, at: us, on: $0, canvas: size, movie: movie) }
             }
             var movieForParts: CIImage?
+            let around = Looks.frameAroundLayout(look.frame, hasMovieParts: !movieParts.isEmpty)
+            let pictureFrame = around.map(Looks.plain) ?? look.frame
+            let room = around.map { Looks.layoutRoom($0, canvas: size) }
+            let framed = { (layout: CIImage) -> CIImage in
+                guard let around, let room else { return layout }
+                return Looks.applyFrame(around, to: layout, canvas: size, placement: room)
+            }
             if let mark = look.transition,
                mark.needsOwnCanvas(liveCanvasView: look.canvasView, liveCoverFocus: look.coverFocus, cover: look.frame?.fit == .cover,
                                     liveKept: look.kept),
@@ -1199,7 +1206,7 @@ struct EditRenderer {
             cursor = cursor.map(toPicture)
             // R6 8 chapter label place: where the movie sits on the canvas, so the chapter's name goes beside it.
             var movieRect: CGRect?
-            if let frame = look.frame {
+            if let frame = pictureFrame {
                 let placement = Looks.framePlacement(frame, picture: picture, canvas: size, focus: look.coverFocus, kept: look.kept)
                 movieRect = placement.inner
                 if let pose = look.tilt {
@@ -1224,10 +1231,10 @@ struct EditRenderer {
             }
             if !movieParts.isEmpty {
                 let plain = movieForParts ?? TransitionLook.hidden(look.redactions, on: image, extent: extent)
-                let movie = look.shapes.filter { $0.shape.track != nil }.reduce(plain) {
+                let movie = look.shapes.reduce(plain) {
                     Looks.drawShape($1.shape, drawn: $1.drawn, opacity: $1.opacity, on: $0).cropped(to: extent)
                 }
-                result = drawMovieParts(result, movie, look.sourceUs)
+                result = framed(drawMovieParts(result, movie, look.sourceUs))
             }
             // R5 4 canvas zoom: the framed canvas (picture, frame, background) and the cursor on it, before the
             // captions, keys and texts, which stay where they are on the export.
@@ -1245,7 +1252,7 @@ struct EditRenderer {
             if let (mark, still) = ownCanvasStill {
                 let bounds = CGRect(origin: .zero, size: size)
                 var other = toPictureBy(TransitionLook.hidden(mark.otherRedactions, on: still, extent: extent), mark.otherView)
-                if let frame = look.frame {
+                if let frame = pictureFrame {
                     let placement = Looks.framePlacement(frame, picture: picture, canvas: size, focus: mark.otherCoverFocus, kept: mark.otherKept)
                     if let pose = look.tilt {
                         let layers = Looks.frameLayers(frame, to: other, canvas: size, placement: placement)
@@ -1259,7 +1266,7 @@ struct EditRenderer {
                         .composited(over: CIImage(color: .black).cropped(to: bounds)).cropped(to: bounds)
                 }
                 if !movieParts.isEmpty {
-                    other = drawMovieParts(other, TransitionLook.hidden(mark.otherRedactions, on: still, extent: extent), mark.otherSourceUs)
+                    other = framed(drawMovieParts(other, TransitionLook.hidden(mark.otherRedactions, on: still, extent: extent), mark.otherSourceUs))
                 }
                 if mark.otherCanvasView.scale > 1.0005 {
                     other = Looks.zoomCanvas(other, view: mark.otherCanvasView, size: size)
@@ -1287,7 +1294,7 @@ struct EditRenderer {
                 let person = matte.map { matte -> CIImage in
                     let mask = matte.mask(atSourceUs: look.sourceUs, extent: extent)
                     var placed = toPicture(mask)
-                    if let frame = look.frame {
+                    if let frame = pictureFrame {
                         let placement = Looks.framePlacement(frame, picture: picture, canvas: size, focus: look.coverFocus, kept: look.kept)
                         placed = placement.place(placed).cropped(to: placement.inner)
                         if let pose = look.tilt {
@@ -1298,6 +1305,7 @@ struct EditRenderer {
                         placed = TiltLook.apply(TiltLook.pin(placed, to: bounds), rect: bounds, pose: pose, canvas: size)
                     }
                     placed = drawMovieParts(placed.composited(over: CIImage(color: .black).cropped(to: bounds)), mask, look.sourceUs)
+                    if let room { placed = room.place(placed).cropped(to: room.inner).composited(over: CIImage(color: .black).cropped(to: bounds)) }
                     if look.canvasView.scale > 1.0005 { placed = Looks.zoomCanvas(placed, view: look.canvasView, size: size) }
                     return placed.cropped(to: bounds)
                 }
@@ -1320,7 +1328,7 @@ struct EditRenderer {
                 for text in behindTexts {
                     drawn = (text.card.map { Looks.drawCard(text.note, scene: $0, ink: zoom.cardInk, on: drawn, size: size) }
                         ?? Looks.drawText(text.note, opacity: text.opacity, plates: zoom.keyPlates, on: drawn, size: size,
-                                          sinceUs: text.sinceUs)).cropped(to: bounds)
+                                          sinceUs: text.sinceUs, pose: text.pose)).cropped(to: bounds)
                 }
                 result = person.map { MatteLook.inFront(of: drawn, picture: front, person: $0) } ?? drawn
             }
@@ -1352,7 +1360,7 @@ struct EditRenderer {
             for text in look.texts where text.note.behind == nil {
                 result = (text.card.map { Looks.drawCard(text.note, scene: $0, ink: zoom.cardInk, on: result, size: size) }
                     ?? Looks.drawText(text.note, opacity: text.opacity, plates: zoom.keyPlates, on: result, size: size,
-                                      sinceUs: text.sinceUs))
+                                      sinceUs: text.sinceUs, pose: text.pose))
                     .cropped(to: CGRect(origin: .zero, size: size))
             }
             // fx B (round 4)
@@ -1551,6 +1559,17 @@ final class EditExporter {
     nonisolated static func export(project: EditProject, to url: URL, audioFacts: EditProject.AudioFacts? = nil, maxFps: Double? = nil,
                                    isCancelled: @escaping @MainActor () -> Bool = { false },
                                    onProgress: @escaping @MainActor (Double) -> Void) async throws -> Result {
+        do {
+            return try await exportOnce(project: project, to: url, audioFacts: audioFacts, maxFps: maxFps, isCancelled: isCancelled, onProgress: onProgress)
+        } catch ExportError.stoodStill(at: 0) {
+            // Not one picture came, so the encoder never started. A new session gets a new one.
+            return try await exportOnce(project: project, to: url, audioFacts: audioFacts, maxFps: maxFps, isCancelled: isCancelled, onProgress: onProgress)
+        }
+    }
+
+    private nonisolated static func exportOnce(project: EditProject, to url: URL, audioFacts: EditProject.AudioFacts?, maxFps: Double?,
+                                               isCancelled: @escaping @MainActor () -> Bool,
+                                               onProgress: @escaping @MainActor (Double) -> Void) async throws -> Result {
         let started = Date()
         // Symlinks resolved on both sides (as the CLI's renderInto does), so a link to the movie or /private/tmp is refused.
         guard url.resolvingSymlinksInPath().path != URL(fileURLWithPath: project.source.video).resolvingSymlinksInPath().path else {
@@ -1574,22 +1593,12 @@ final class EditExporter {
         session.videoComposition = rendered.videoComposition
         session.audioMix = rendered.audioMix
         session.shouldOptimizeForNetworkUse = true
-        var watch: Task<Void, Never>?
-        defer { watch?.cancel() }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            session.exportAsynchronously { continuation.resume() }
-            // Started after the export: a cancel before it starts makes AVFoundation refuse the start.
-            watch = Task { @MainActor in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(250))
-                    guard !Task.isCancelled else { return }
-                    if isCancelled() { session.cancelExport() }
-                    onProgress(Double(session.progress))
-                }
-            }
-        }
-        watch?.cancel()
+        let end = await ExportWatch().run(session, file: partial, isCancelled: isCancelled, onProgress: onProgress)
         let cancelled = await MainActor.run { isCancelled() }
+        if case .silent(let at) = end {
+            try? FileManager.default.removeItem(at: partial)
+            throw cancelled ? CancellationError() : ExportError.stoodStill(at: at)
+        }
         if session.status == .cancelled || cancelled {
             try? FileManager.default.removeItem(at: partial)
             throw CancellationError()
@@ -1615,9 +1624,12 @@ final class EditExporter {
         case noSession(String)
         case failed(String)
         case exists(String)
+        /// At this progress, from 0 to 1.
+        case stoodStill(at: Double)
 
         var errorDescription: String? {
             switch self {
+            case let .stoodStill(at): "the export stood still at \(Int(at * 100)) % for \(Int(ExportWatch.patience / 60)) minutes, so it was stopped; try it again"
             case let .overwritesInput(path): "the export would overwrite its input \(path); pick another file"
             case let .noSession(preset): "AVFoundation has no export session for preset \(preset)"
             case let .failed(message): "the export failed: \(message)"

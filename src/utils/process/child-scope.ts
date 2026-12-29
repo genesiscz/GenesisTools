@@ -54,11 +54,31 @@ export function mayStartChild(): void {
     scope?.signal?.throwIfAborted();
 }
 
-/** A spawner says which program it started. Without a listener this does nothing. */
+/**
+ * A spawner says which program it started, before anything else. Without a listener this does nothing. A listener that
+ * throws (it writes the number down, and the disk is full) ends the program: nobody would know of it later.
+ */
 export function noteChild(pid: number | undefined): void {
-    if (pid !== undefined) {
-        scopeHere()?.onStart(pid);
+    if (pid === undefined) {
+        return;
     }
+
+    try {
+        scopeHere()?.onStart(pid);
+    } catch (error) {
+        signalProcessTree(pid, { signal: "SIGKILL", includeSelf: true });
+        throw error;
+    }
+}
+
+/**
+ * The caller's own signal together with the one of the scope around it. A loop that tries again asks this one, or it
+ * goes on against a scope that already ended. It starts nothing and refuses nothing.
+ */
+export function stopSignal(own?: AbortSignal | null): AbortSignal | undefined {
+    const scoped = scopeHere()?.signal;
+    const signals = [...(own ? [own] : []), ...(scoped ? [scoped] : [])];
+    return signals.length > 1 ? AbortSignal.any(signals) : signals[0];
 }
 
 /** The signal for a load: it ends with the caller's own signal, with the scope around it, and after a time. */

@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 extension EditorModel {
     func loadAudioTrackCount(_ video: URL) {
         Task { [weak self] in
+            let span = HubPerf.begin("recorder.audioTracks", video.lastPathComponent, awaits: true)
+            defer { span.end() }
             let count = (try? await AVURLAsset(url: video).loadTracks(withMediaType: .audio).count) ?? 0
             guard let self, self.project.source.video == video.path else { return }
             self.audioTrackCount = count
@@ -16,6 +18,8 @@ extension EditorModel {
 
     func loadNominalFps(_ asset: AVURLAsset) {
         Task { [weak self] in
+            let span = HubPerf.begin("recorder.nominalFps", (asset as? AVURLAsset)?.url.lastPathComponent ?? "", awaits: true)
+            defer { span.end() }
             guard let track = try? await asset.loadTracks(withMediaType: .video).first,
                   let rate = try? await track.load(.nominalFrameRate) else { return }
             self?.sourceNominalFps = Double(rate)

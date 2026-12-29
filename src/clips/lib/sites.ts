@@ -32,7 +32,8 @@ export function providerOfUrl(input: string): ClipProviderId | null {
     }
 
     const host = new URL(input).hostname.replace(/^www\./, "");
-    return host.endsWith("twitch.tv") ? "twitch" : host === "kick.com" ? "kick" : null;
+    const isTwitch = host === "twitch.tv" || host.endsWith(".twitch.tv");
+    return isTwitch ? "twitch" : host === "kick.com" ? "kick" : null;
 }
 
 /** What an address names. Null: it is of no site that the app knows, or of a page that holds no video. */

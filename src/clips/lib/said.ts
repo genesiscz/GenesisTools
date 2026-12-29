@@ -1,6 +1,11 @@
 import { dirname, join } from "node:path";
 import { lineFixOf, projectPathFor, transcriptFixKey } from "@genesiscz/utils/recording-editor/project";
-import { foldWord, transcriptFileSchema, wordSpans } from "@genesiscz/utils/recording-editor/transcript-cuts";
+import {
+    foldWord,
+    sameWords,
+    transcriptFileSchema,
+    wordSpans,
+} from "@genesiscz/utils/recording-editor/transcript-cuts";
 import { z } from "zod";
 import type { Fact, FactsFile } from "./facts";
 import { heardListFor, listedForm } from "./heard-list";
@@ -52,31 +57,6 @@ export const streamerOfMovie = (movie: string): string | null =>
 
 const tokensOf = (text: string) => text.split(/\s+/u).filter(Boolean);
 const round = (sec: number) => Math.round(sec * 1000) / 1000;
-
-/** Pairs of positions that hold the same word, the longest such run (letters and accents count, case does not). */
-function sameWords(before: readonly string[], after: readonly string[]): Array<[number, number]> {
-    const at = Array.from({ length: before.length + 1 }, () => new Array<number>(after.length + 1).fill(0));
-
-    for (let i = before.length - 1; i >= 0; i--) {
-        for (let j = after.length - 1; j >= 0; j--) {
-            at[i][j] = before[i] === after[j] ? at[i + 1][j + 1] + 1 : Math.max(at[i + 1][j], at[i][j + 1]);
-        }
-    }
-
-    const pairs: Array<[number, number]> = [];
-
-    for (let i = 0, j = 0; i < before.length && j < after.length; ) {
-        if (before[i] === after[j]) {
-            pairs.push([i++, j++]);
-        } else if (at[i + 1][j] >= at[i][j + 1]) {
-            i++;
-        } else {
-            j++;
-        }
-    }
-
-    return pairs;
-}
 
 /** Words that share a stretch, each by its letters. */
 function spread(tokens: readonly string[], from: number, to: number): SaidWord[] {
@@ -167,7 +147,10 @@ export function saidLines(
     const timed = (facts?.facts ?? [])
         .flatMap((fact) => (fact.kind === "word" ? [fact] : []))
         .sort((a, b) => a.fromSec - b.fromSec);
-    const isSameList = timed.length === own.reduce((sum, words) => sum + words.length, 0);
+    const heard = own.flat();
+    // The transcript can have been written again since the scan: the saved times belong to these words only.
+    const isSameList =
+        timed.length === heard.length && heard.every((word, i) => foldWord(word.text) === foldWord(timed[i].text));
     const listed = heardListFor(streamerOfMovie(movie), transcriptPathFor(movie));
     const owned = new Set(segments.map((segment) => transcriptFixKey(segment.start)));
     let at = 0;

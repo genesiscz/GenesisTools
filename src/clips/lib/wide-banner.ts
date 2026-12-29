@@ -92,9 +92,17 @@ export function wideBanners({
     const picture = pictureIn(facts, span);
     const gameHeight = band.height * canvas.height;
     const gameTop = band.top * canvas.height;
-    return [...joined(cut, span), ...joined(lines, span)].map(({ fromSec, toSec, box }) => {
-        const left = Math.max(picture.x, box.x - SIDE_PAD);
-        const width = Math.min(picture.x + picture.width, box.x + box.width + SIDE_PAD) - left;
+    return [...joined(cut, span), ...joined(lines, span)].flatMap(({ fromSec, toSec, box }) => {
+        const padded = Math.max(picture.x, box.x - SIDE_PAD);
+        const narrow = Math.min(picture.x + picture.width, box.x + box.width + SIDE_PAD) - padded;
+        // A strip fills the width of the canvas, so a tall and narrow text would grow out of the game half. It takes
+        // more of the picture beside it until it fits.
+        const fitting = (box.height * TALL_PAD * source.height * canvas.width) / (gameHeight * source.width);
+        const width = Math.min(picture.width, Math.max(narrow, fitting));
+        const left =
+            width === narrow
+                ? padded
+                : clamp(box.x + box.width / 2 - width / 2, picture.x, picture.x + picture.width - width);
         // The strip has to be at least as tall as the cut banner under it, or that one peeks out above and below.
         const under = (box.height / game.height) * gameHeight;
         const covering = (under / canvas.width) * width * (source.width / source.height);
@@ -103,7 +111,9 @@ export function wideBanners({
         const tall = ((height * source.height) / (width * source.width)) * canvas.width;
         const middle = gameTop + ((box.y + box.height / 2 - game.y) / game.height) * gameHeight;
         const y = clamp(middle, gameTop + tall / 2, gameTop + gameHeight - tall / 2) / canvas.height;
-        return { fromSec, toSec: Math.min(span.toSec, toSec), crop: { x: left, y: top, width, height }, y };
+        const strip = { fromSec, toSec: Math.min(span.toSec, toSec), crop: { x: left, y: top, width, height }, y };
+        // Still taller than the half: it would lie over the webcam, so this text stays cut.
+        return tall <= gameHeight + 0.5 ? [strip] : [];
     });
 }
 

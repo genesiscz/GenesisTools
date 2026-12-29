@@ -18,6 +18,7 @@ public struct ToolColumn: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.toolColumn")
         if let open, let tool = table[open] {
             HStack(spacing: 0) {
                 ToolRail(table, open: open, context: context)
@@ -48,8 +49,15 @@ enum ToolGroups {
         }
     }
 
+    /// From one tool to the next on the rail, and between two groups. Only where the usual rows would go under the edge do
+    /// they stand closer.
+    static func row(room: CGFloat, tools: Int, groups: Int) -> (pitch: CGFloat, gap: CGFloat) {
+        let isLow = CGFloat(tools) * 41 + CGFloat(max(0, groups - 1)) * gap > room, gap = isLow ? 5 : gap
+        return (pitch(room: room, tools: tools, groups: groups, gap: gap, between: isLow ? 34...41 : 41...66), gap)
+    }
+
     /// From one tool to the next, in a column of this height.
-    static func pitch(room: CGFloat, tools: Int, groups: Int, between range: ClosedRange<CGFloat>) -> CGFloat {
+    static func pitch(room: CGFloat, tools: Int, groups: Int, gap: CGFloat = gap, between range: ClosedRange<CGFloat>) -> CGFloat {
         let free = room - CGFloat(max(0, groups - 1)) * gap
         return min(range.upperBound, max(range.lowerBound, (free / CGFloat(max(1, tools))).rounded(.down)))
     }

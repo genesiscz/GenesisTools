@@ -44,6 +44,7 @@ extension ShellModel {
         case .clip(let card): if card.isShown { choose(card.id, plays: plays) }
         case .moment(let moment):
             guard let recording else { return }
+            if plays == nil { HubMainBusy.measure("clips.recording.moment") }
             if recording.moment == moment.id { return player.toggle() }
             leaveClip()
             recording.choose(moment, plays: plays ?? playsChosen)
@@ -51,8 +52,7 @@ extension ShellModel {
     }
 
     /// A story that a reader found: the clip that holds it, else its moment.
-    func open(story: ClipsCandidate) {
-        guard let recording else { return }
+    func open(story: ClipsCandidate) {        guard let recording else { return }
         if let card = clip(in: story.fromSec...max(story.fromSec + 1, story.toSec)), card.isShown { return choose(card.id) }
         guard recording.bring(story.id), let moment = recording.activity.value?.spikes.first(where: { $0.id == story.id }) else { return }
         choose(item: RecordingItem(thing: .moment(moment), atSec: moment.fromSec, weight: moment.score))
@@ -93,6 +93,7 @@ extension ShellModel {
     }
 
     func skip(_ moment: ClipsActivity.Spike) {
+        HubMainBusy.measure("clips.recording.skip")
         guard let recording else { return }
         let rows = items, now = rows.firstIndex { $0.id == moment.id }
         steps.append(Step(id: moment.id, isMoment: true, before: .new, after: .dropped))
@@ -104,6 +105,7 @@ extension ShellModel {
     }
 
     func bringBack(_ moment: ClipsActivity.Spike) {
+        HubMainBusy.measure("clips.recording.bringBack")
         guard let recording else { return }
         steps.append(Step(id: moment.id, isMoment: true, before: .dropped, after: .new))
         undone = []

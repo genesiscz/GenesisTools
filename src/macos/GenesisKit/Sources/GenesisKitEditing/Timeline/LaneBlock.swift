@@ -29,6 +29,8 @@ public struct LaneBlock: View {
         /// How long it comes and goes, in points: a light ramp at each end.
         public var rampIn: CGFloat = 0
         public var rampOut: CGFloat = 0
+        /// Keys stand on its lower part (KeyDots), so its name makes room for them.
+        public var hasKeys = false
 
         public init(width: CGFloat, height: CGFloat, kind: EditorSkin.BlockKind, label: String, shortLabel: String? = nil,
                     isSelected: Bool, rampIn: CGFloat = 0, rampOut: CGFloat = 0) {
@@ -94,6 +96,7 @@ public struct LaneBlock: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.laneBlock")
         let shape = RoundedRectangle(cornerRadius: look.radius(skin), style: .continuous)
         let colors = skin.block(look.kind)
         shape
@@ -146,7 +149,7 @@ public struct LaneBlock: View {
         .foregroundStyle(ink)
         .padding(.leading, look.width > 70 ? 12 : 5)
         .padding(.trailing, 5)
-        .padding(.bottom, skin.shapes.edge)
+        .padding(.bottom, skin.shapes.edge + (look.hasKeys ? KeyDotRow.lift(look.height) : 0))
         .frame(width: look.width, alignment: .leading)
         .allowsHitTesting(false)
     }
@@ -170,9 +173,7 @@ public struct LaneBlock: View {
             .fill(Color.white.opacity(0.001))
             .frame(width: min(8, look.width / 3))
             .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
+            .editorResizeCursor()
             .gesture(hand(part, after: 1))
     }
 
@@ -185,10 +186,13 @@ public struct LaneBlock: View {
                 actions.grab(part)
             }
             guard let held else { return }
+            StepPace.step("kit.laneBlock.drag")
             actions.drag(LaneDrag(part: held.part, points: value.translation.width, isCopy: held.isCopy))
         }.onEnded { _ in
             guard held != nil else { return }
             held = nil
+            StepPace.end("kit.laneBlock.drag")
+            PerfMainBusy.measure("kit.laneBlock.drop")
             actions.drop()
         }
     }

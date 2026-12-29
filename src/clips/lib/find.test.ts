@@ -1,7 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { CLIP_PROVIDERS } from "@app/video/clips/providers";
+import type { Vod } from "@app/video/clips/types";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
     type Candidate,
@@ -10,12 +13,13 @@ import {
     movedToClipStart,
     saveCandidates,
 } from "./candidates";
+import { momentsOfCaptions } from "./caption-moments";
 import { cutCaptions, parseJson3 } from "./captions";
 import { chatPathOf, chatStamp, isCandidatesOutdated, ratedWith } from "./chat-load";
 import { messagesOf } from "./chat-messages";
 import { CHAT_DELAY_SEC, type ChatEvent, readChatEvents } from "./chat-signal";
 import { locateCandidate } from "./cut";
-import { mergeCandidates } from "./find";
+import { findCandidates, mergeCandidates } from "./find";
 import { findMoments } from "./find-score";
 import { momentsOfHeatmap } from "./heatmap";
 import { cutPointsOf } from "./measure/cut-points";
@@ -23,6 +27,7 @@ import { type SignalsFile, saveSignals } from "./measure/results";
 import { byStep, stepOf } from "./moment-order";
 import { clipsDir } from "./paths";
 import { addRangeCandidate } from "./range-candidate";
+import * as recordingTrack from "./reader/recording-track";
 import { mainReason, type Reason, type Why, whyFromWords } from "./reasons";
 import { goodChat, isStaleChat, noteChatFile, noteRecording, readRecording } from "./recording";
 import {
@@ -39,6 +44,8 @@ import { SIGNALS, type SignalId } from "./signals";
 import { Tracks } from "./signals/tracks";
 import type { SignalSpan } from "./signals/types";
 import { streamTitle } from "./stream-title";
+import * as viewerClips from "./viewer-clips";
+import { withoutStream } from "./viewer-moments";
 import { wordMatcher } from "./words";
 
 /** One calm message every 10 s from a small crowd, so there is a usual level to stand out from. */
@@ -77,6 +84,37 @@ describe("find moments", () => {
         const parts = best.why.reduce((sum, part) => sum + part.score * part.weight, 0);
         expect(Math.abs(parts - best.score)).toBeLessThan(0.2);
         expect(best.reasons.at(-1)).toBe("no sound was measured, so chat alone decides");
+    });
+
+    test("a chat that reacts in several ways at once is a moment of the chat", () => {
+        const mixed = [
+            ...burst(1800, 2, ["laugh"]),
+            ...burst(1802, 2, ["shock"]).map((event) => ({ ...event, who: `${event.who}-b` })),
+            ...burst(1804, 1, ["hype"]).map((event) => ({ ...event, who: "bob" })),
+        ];
+        const [best] = run([...calmChat(3600), ...mixed]);
+        expect(best.kind).toBe("chat");
+        expect(best.why[0]).toMatchObject({ signal: "chat-reaction", count: 5 });
+    });
+
+    test("the parts of a moment that requests for a clip opened add up to its score", () => {
+        const [steady] = run([...calmChat(3600), ...burst(1800, 2, ["clip"])]);
+        expect(steady.why).toContainEqual(
+            expect.objectContaining({ signal: "chat-clip", count: 2, score: 0.5, weight: 6 })
+        );
+
+        // Many of them at once are a reaction as well, which is a part of its own.
+        const [many] = run([...calmChat(3600), ...burst(1800, 20, ["clip"])]);
+        expect(many.why.map((part) => part.signal).slice(0, 2)).toEqual(["chat-clip", "chat-reaction"]);
+        const parts = many.why.reduce((sum, part) => sum + part.score * part.weight, 0);
+        expect(Math.abs(parts - many.score)).toBeLessThan(0.2);
+    });
+
+    test("a word said three times is not the whole title of the stream", () => {
+        const called = 'they called it "wow wow wow"';
+        expect(withoutStream(called, "wow great game")).toBe(called);
+        expect(withoutStream('they called it "wow great game"', "wow great game")).toBeNull();
+        expect(withoutStream(called, "")).toBe(called);
     });
 
     test("volume alone never opens a candidate", () => {
@@ -125,6 +163,9 @@ describe("find moments", () => {
     test("a streamer's own words count and Czech spelling is folded", () => {
         expect(wordMatcher({ laugh: ["prdel"] }).kindsOf("PRDEL!", [])).toEqual(["laugh"]);
         expect(wordMatcher().kindsOf("Ježiši", [])).toEqual(["shock"]);
+        expect(wordMatcher().kindsOf("ty vole!", [])).toEqual(["shock"]);
+        expect(wordMatcher().kindsOf("tyvole", [])).toEqual(["shock"]);
+        expect(wordMatcher({}, ["ty vole"]).kindsOf("ty vole", [])).toEqual([]);
         expect(wordMatcher().kindsOf("can somebody clip it", [])).toEqual(["clip"]);
     });
 
@@ -573,4 +614,140 @@ test("the title of a stream loses the commands that hang behind it, and nothing 
     for (const [raw, shown] of Object.entries(titles)) {
         expect(streamTitle(raw)).toBe(shown);
     }
+});
+
+describe("captions whose lines overlap", () => {
+    test("no word ends before it starts, and none runs into the next line", () => {
+        const line = (tStartMs: number, offsets: number[]) => ({
+            tStartMs,
+            dDurationMs: 5000,
+            segs: offsets.map((tOffsetMs, place) => ({ utf8: `w${place} `, tOffsetMs })),
+        });
+        const events = [line(1000, [0, 2000, 3000]), line(2500, [0, 500])];
+        const [first] = parseJson3(SafeJSON.stringify({ events }, { strict: true }));
+        expect(first.endSec).toBe(2.5);
+
+        for (const { start, end } of first.words ?? []) {
+            expect(end).toBeGreaterThanOrEqual(start);
+            expect(end).toBeLessThanOrEqual(Math.max(start, 2.5));
+        }
+    });
+});
+
+describe("the edges of a proposed moment", () => {
+    test("a video whose length is no whole second gives no moment past its end", () => {
+        const spans = [0.1, 1, 0.1].map((value, index) => ({ startSec: 2 + index * 2, endSec: 4 + index * 2, value }));
+        const range = { durationSec: 10.6, fromSec: 0, toSec: 10.6, limit: 5 };
+        expect(momentsOfHeatmap({ spans, ...range }).map(({ toSec }) => toSec)).toEqual([10.6]);
+        const captions = { marks: [5], lines: [], language: "cs" };
+        expect(momentsOfCaptions({ captions, loudness: null, ...range }).map(({ toSec }) => toSec)).toEqual([10.6]);
+    });
+
+    test("of two laughs close together the stronger one gives the second and the words", () => {
+        const span = (peakSec: number, score: number, say: string): SignalSpan => ({
+            ...{ fromSec: peakSec - 1, toSec: peakSec + 1, peakSec, score, sure: 0.8, say },
+        });
+        const spans: Partial<Record<SignalId, SignalSpan[]>> = {
+            laugh: [span(100, 0.8, "a short laugh"), span(105, 1, "a long laugh")],
+            loud: [span(105, 1, "loud")],
+        };
+        const found = momentsOfSignals(
+            {
+                vod: { id: "v", url: "", title: "", channel: "streamer-a", durationSec: 3000 },
+                signals: SIGNALS.map((signal) => ({
+                    ...{ id: signal.id, title: signal.title, group: signal.group, reason: signal.reason },
+                    ...{ version: 1, weight: signal.weight, missing: null, offBecause: signal.offBecause },
+                    spans: spans[signal.id] ?? [],
+                })),
+            },
+            { fromSec: 0, toSec: 3000, limit: 10 }
+        );
+        expect(found.map(({ peakSec }) => peakSec)).toEqual([105]);
+    });
+
+    test("a list that comes back without its numbers keeps the ones that were given", () => {
+        const moment = (id: string, fromSec: number): Candidate => ({
+            ...{ id, vodUrl: "https://kick.com/streamer-a/videos/x", fromSec, toSec: fromSec + 30 },
+            ...{ score: 1, reasons: [], why: [], state: "new" },
+        });
+        const file = {
+            version: 1 as const,
+            vod: {
+                ...{ id: "kick-renumber", url: "https://kick.com/streamer-a/videos/x", site: "kick" as const },
+                ...{ title: "t", streamer: "streamer-a", durationSec: 600, chat: null },
+            },
+            foundAt: "2026-01-01",
+            candidates: [moment("a", 10), moment("b", 100)],
+        };
+        saveCandidates(file);
+        const again = saveCandidates({ ...file, candidates: [moment("b", 100), moment("a", 10)] });
+        expect(again.candidates.map(({ id, number }) => [id, number])).toEqual([
+            ["b", 2],
+            ["a", 1],
+        ]);
+    });
+});
+
+describe("a marker between two timed words", () => {
+    test("ends the word before it", () => {
+        const segs = [
+            { utf8: "one ", tOffsetMs: 0 },
+            { utf8: "[ __ ] ", tOffsetMs: 1000 },
+            { utf8: "two", tOffsetMs: 3000 },
+        ];
+        const events = [{ tStartMs: 1000, dDurationMs: 5000, segs }];
+        const [first] = parseJson3(SafeJSON.stringify({ events }, { strict: true }));
+        expect(first.words?.map(({ end }) => end)).toEqual([2, 6]);
+    });
+});
+
+test("a mark after the asked range gives no moment", () => {
+    const captions = { marks: [15], lines: [], language: "cs" };
+    const asked = { durationSec: 100, fromSec: 0, toSec: 10, limit: 5 };
+    expect(momentsOfCaptions({ captions, loudness: null, ...asked })).toEqual([]);
+});
+
+describe("a second that may not be a moment", () => {
+    test("takes no place under the limit", () => {
+        const events = [...calmChat(3600), ...burst(900, 16, ["laugh"]), ...burst(2400, 12, ["laugh"])].sort(
+            (a, b) => a.atSec - b.atSec
+        );
+        const input = { events, loudness: null, fromSec: 0, toSec: 3600, baselineFromSec: 0, limit: 1 };
+        const [best] = findMoments(input);
+        const next = findMoments({ ...input, isLeftOut: (atSec) => atSec === best.peakSec });
+        expect(next).toHaveLength(1);
+        expect(next[0].peakSec).not.toBe(best.peakSec);
+    });
+});
+
+describe("a search by words", () => {
+    test("asks for no clips of viewers", async () => {
+        const folder = mkdtempSync(join(tmpdir(), "clips-by-words-"));
+        const before = env.tools.getHome();
+        env.testing.set("GENESIS_TOOLS_HOME", folder);
+        const vod = {
+            ...{ id: "2700000001", title: "Night", channel: "streamer-a", durationSec: 600, live: false },
+            ...{ provider: "twitch", site: "twitch", pageUrl: "https://www.twitch.tv/videos/2700000001" },
+            startedAt: null,
+        };
+        const spies = [
+            spyOn(CLIP_PROVIDERS.twitch, "fetchVod").mockResolvedValue(vod as unknown as Vod),
+            spyOn(CLIP_PROVIDERS.twitch, "refusal").mockResolvedValue(null),
+            spyOn(recordingTrack, "trackOf").mockResolvedValue(null as never),
+        ];
+        const viewers = spyOn(viewerClips, "readViewerClips").mockRejectedValue(new Error("not asked"));
+
+        try {
+            const url = "https://www.twitch.tv/videos/2700000001";
+            await findCandidates({ url, by: "words", sound: false, limit: 5 });
+            expect(viewers).not.toHaveBeenCalled();
+        } finally {
+            for (const spy of [...spies, viewers]) {
+                spy.mockRestore();
+            }
+
+            env.testing.set("GENESIS_TOOLS_HOME", before);
+            rmSync(folder, { recursive: true, force: true });
+        }
+    });
 });

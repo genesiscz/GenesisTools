@@ -3483,6 +3483,7 @@
                     "publisherTitle": "TikTok",
                     "posts": true,
                     "movie": "/clips/streamer-a-moment-1/exports/final.mp4",
+                    "version": null,
                     "durationSec": 30,
                     "bytes": 12000000,
                     "picture": "/clips/streamer-a-moment-1/exports/final.mp4.jpg",
@@ -3565,6 +3566,12 @@
                         "publisherTitle": "TikTok",
                         "posts": true,
                         "movie": "/clips/streamer-a-moment-1/exports/final.mp4",
+                        "version": {
+                            "level": "every-app",
+                            "title": "Every app",
+                            "say": "Hides 1 word. 1 stays, because you said so.",
+                            "isMade": false
+                        },
                         "durationSec": 30,
                         "bytes": 12000000,
                         "picture": "/clips/streamer-a-moment-1/exports/final.mp4.jpg",
@@ -3727,6 +3734,7 @@
                         "publisherTitle": "By hand",
                         "posts": false,
                         "movie": "/clips/streamer-a-moment-1/exports/final.mp4",
+                        "version": null,
                         "durationSec": 30,
                         "bytes": 12000000,
                         "picture": "/clips/streamer-a-moment-1/exports/final.mp4.jpg",
@@ -11142,6 +11150,16 @@
                 "made": "zoom-2"
             }
         },
+        "item.takers": {
+            "params": { "clipId": "streamer-a-moment-1", "from": "text-1" },
+            "result": {
+                "word": "hook",
+                "clips": [
+                    { "clipId": "streamer-a-moment-2", "count": 1 },
+                    { "clipId": "streamer-a-moment-3", "count": 0 }
+                ]
+            }
+        },
         "item.copyLook": {
             "params": {
                 "clipId": "streamer-a-moment-1",
@@ -13184,7 +13202,7 @@
                         "params": [
                             {
                                 "id": "swap",
-                                "label": "The other one on top",
+                                "label": "Swap the two people",
                                 "kind": "switch",
                                 "default": false,
                                 "main": true
@@ -13637,7 +13655,7 @@
                         "params": [
                             {
                                 "id": "swap",
-                                "label": "The other one on top",
+                                "label": "Swap the two people",
                                 "kind": "switch",
                                 "default": false,
                                 "main": true
@@ -13674,7 +13692,7 @@
                             },
                             {
                                 "id": "swap",
-                                "label": "The other one on top",
+                                "label": "Swap the two people",
                                 "kind": "switch",
                                 "default": false,
                                 "main": true
@@ -13699,7 +13717,7 @@
                         "params": [
                             {
                                 "id": "swap",
-                                "label": "The other one on top",
+                                "label": "Swap the two people",
                                 "kind": "switch",
                                 "default": false,
                                 "main": true
@@ -13723,7 +13741,7 @@
                         "params": [
                             {
                                 "id": "swap",
-                                "label": "The other one on top",
+                                "label": "Swap the two people",
                                 "kind": "switch",
                                 "default": false,
                                 "main": true

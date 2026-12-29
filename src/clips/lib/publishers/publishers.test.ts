@@ -3,20 +3,26 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { testChildEnv } from "@genesiscz/utils/test/child-env";
+import { Command } from "commander";
+import { pickMethod } from "../../commands/publishers";
+import { registerPublishingCommands } from "../../commands/publishing";
 import { readChannels, saveChannels } from "../channels";
 import { readClip, saveClip } from "../clip";
-import { setProfilesDir } from "../settings";
+import { newCompilation } from "../compilation/store";
+import { profilesDir, setProfilesDir } from "../settings";
 import { connectAccount, disconnectAccount, listPublishers } from "./accounts";
 import { hashtagsOf, mentionsOf } from "./caption-parts";
 import { indexFirst } from "./clip-file";
-import { withoutSecrets } from "./http";
+import { loginFault, withoutSecrets } from "./http";
 import { type PostRequest, previewPost } from "./post-preview";
-import { readPost } from "./post-record";
+import { changePost, postHeld, postLockPath, readPost } from "./post-record";
+import { parseTime } from "./post-request";
 import { finishByHand, forgetPost, type PostRun, refreshPosts, startPost } from "./posting";
 import { addViews, listPublications, recordPublished } from "./publications";
 import { CHANNEL_ID, CLIP_ID, fakePosting, saveTestClip, type TestPosting, testHome } from "./test-posting";
 import { quoteLongIds } from "./tiktok/api";
-import { nextPart, partRange, planParts } from "./tiktok/upload";
+import { nextPart, partRange, planParts, sendParts } from "./tiktok/upload";
 import type { Platform } from "./types";
 
 const signal = new AbortController().signal;
@@ -132,6 +138,30 @@ test("a movie with its index at the end is seen", async () => {
     expect(await indexFirst(path)).toBeNull();
 });
 
+test("a site's sentence loses the addresses and codes it repeats", () => {
+    expect(withoutSecrets("See https://example.com/cb?code=abc123 or code=abc123.")).toBe("See ... or code=...");
+});
+
+test("a login that was not renewed says it in the app's own words", () => {
+    const fault = loginFault("X", "invalid_client", "Go to https://example.com/cb?code=abc123");
+    expect(fault.message).toBe("X did not renew your login: it does not know the app of this login. Sign in again.");
+    expect(loginFault("X", "see https://example.com", undefined).message).toBe(
+        "X did not renew your login. Sign in again."
+    );
+});
+
+test("a day or an hour that the calendar does not have is no time", () => {
+    expect(() => parseTime("2026-02-30 10:00")).toThrow("is no time");
+    expect(() => parseTime("2026-12-29 24:00")).toThrow("is no time");
+    expect(() => parseTime("2026-04-31T10:00:00+02:00")).toThrow("is no time");
+    expect(parseTime("2028-02-29T10:00:00+01:00")).toBe("2028-02-29T09:00:00.000Z");
+});
+
+test("a lock of a post that cannot be read any more holds nothing", () => {
+    mkdirSync(postLockPath(CLIP_ID, "tiktok"), { recursive: true });
+    expect(postHeld(CLIP_ID, "tiktok")).toBe(false);
+});
+
 test("a site's sentence loses a token it repeats", () => {
     expect(withoutSecrets(`Malformed access token ${"E".repeat(60)}`)).toBe("Malformed access token ...");
 });
@@ -207,6 +237,28 @@ describe("a TikTok draft", () => {
         expect(listPublications()).toMatchObject([{ clipId: CLIP_ID, channelId: CHANNEL_ID, url }]);
         await expect(post(request("tiktok"))).rejects.toThrow("already on tiktok");
         expect(savedText()).not.toContain("fake-upload-token");
+    });
+
+    test("that he linked in the file of before is published for the next writer too", async () => {
+        saveTestClip(10);
+        await connect("tiktok");
+        await post(request("tiktok"));
+        const url = "https://www.tiktok.com/@mixed.one/video/1";
+        const channels = readChannels();
+        saveChannels({
+            ...channels,
+            publications: [
+                { clipId: CLIP_ID, channelId: CHANNEL_ID, platform: "tiktok", url, submittedAt: null, views: [] },
+            ],
+        });
+        let seen: string | undefined;
+        const saved = changePost({ clipId: CLIP_ID, platform: "tiktok" }, (now) => {
+            seen = now?.state;
+            return { ...(now as NonNullable<typeof now>), state: "processing" };
+        });
+        expect(seen).toBe("published");
+        expect(saved).toMatchObject({ state: "published", url, afterwards: [] });
+        expect(readPost(CLIP_ID, "tiktok")?.state).toBe("published");
     });
 
     test("asks what arrived when the answer to a part is lost, and sends no part twice", async () => {
@@ -493,10 +545,117 @@ describe("publications", () => {
         const write = (half: number) => {
             const list = SafeJSON.stringify(ids.filter((_, at) => at % 2 === half));
             const code = `const { recordPublished } = await import(${SafeJSON.stringify(script)}); for (const clipId of ${list}) { recordPublished({ ...${SafeJSON.stringify(where)}, clipId, url: null }); await Bun.sleep(2); }`;
-            return Bun.spawn([process.execPath, "-e", code], { env: { ...process.env, GENESIS_TOOLS_HOME: home } })
+            return Bun.spawn([process.execPath, "-e", code], { env: testChildEnv({ GENESIS_TOOLS_HOME: home }) })
                 .exited;
         };
         expect(await Promise.all([write(0), write(1)])).toEqual([0, 0]);
         expect(listPublications()).toHaveLength(ids.length);
     });
+});
+
+test("the preview of a video of many clips has no note about the title, the credit or the profile of one clip", async () => {
+    saveTestClip(10);
+    const notes = async () =>
+        (await look(request("youtube", { caption: undefined }))).findings
+            .filter(({ rule }) => rule === "caption")
+            .map(({ message }) => message);
+    expect(await notes()).toContain("No title is saved. Write one, or ask Claude for titles first.");
+
+    const { id } = newCompilation({ title: "A week", format: "16x9" });
+    saveClip({ ...readClip(CLIP_ID), streamer: null, origin: { kind: "compilation", compilation: id } });
+    // Nothing is in this video yet, so its text is empty, and that is all there is to say.
+    expect(await notes()).toEqual(["the caption is empty"]);
+});
+
+describe("clips config", () => {
+    test("saves nothing when one of the values is wrong", async () => {
+        const program = new Command();
+        registerPublishingCommands(program);
+        const before = await profilesDir();
+        const run = program.parseAsync(["config", "--profiles-dir", "/tmp/elsewhere", "--clean-chat", "maybe"], {
+            from: "user",
+        });
+        await expect(run).rejects.toThrow("--clean-chat takes on or off");
+        expect(await profilesDir()).toBe(before);
+    });
+});
+
+test("a time without an offset is checked against the clock of this Mac, with a T too", () => {
+    const zone = env.get("TZ");
+    env.testing.set("TZ", "Europe/Prague");
+
+    try {
+        // That hour is skipped in the night of the change to summer time.
+        expect(() => parseTime("2027-03-28T02:30")).toThrow("is no time");
+        expect(() => parseTime("2027-03-28 02:30")).toThrow("is no time");
+        expect(parseTime("2027-03-28T02:30:00+01:00")).toBe("2027-03-28T01:30:00.000Z");
+        expect(parseTime("2027-03-28T04:00")).toBe("2027-03-28T02:00:00.000Z");
+    } finally {
+        if (zone === undefined) {
+            env.testing.unset("TZ");
+        } else {
+            env.testing.set("TZ", zone);
+        }
+    }
+});
+
+test("a login method that nobody has is refused, also when there is only one", async () => {
+    const methods = [{ id: "token", title: "Token", about: "", redirectUrl: null, fields: [] }];
+    await expect(pickMethod(methods, "oauth")).rejects.toThrow("Use one of: token");
+    await expect(pickMethod(methods, "token")).resolves.toBe(methods[0]);
+});
+
+test("a reconnect without a handle keeps the account that was connected", async () => {
+    saveTestClip(10);
+    await connect("tiktok");
+    posting.sites.tiktok.handle = undefined as unknown as string;
+    posting.sites.tiktok.openId = "open-2";
+    await expect(connect("tiktok")).rejects.toThrow("not the account that is connected");
+    expect(readChannels().channels[0]?.accounts.find((a) => a.platform === "tiktok")?.connection).toMatchObject({
+        accountId: "open-1",
+    });
+});
+
+test("one refused part opens one new upload, also when the question after it opened it already", async () => {
+    const path = join(home, "part.mp4");
+    writeFileSync(path, "0123456789");
+    let puts = 0;
+    let opened = 0;
+    const done = { status: "PROCESSING_UPLOAD", uploaded_bytes: 5 };
+    const http = async ({ method }: { method?: string }) => ({
+        status: method === "PUT" ? (++puts === 1 ? 403 : 201) : 200,
+        headers: new Headers(),
+        text: SafeJSON.stringify({ data: done, error: { code: "ok" } }),
+    });
+    const context = {
+        http,
+        signal,
+        host: { sleep: async () => {} },
+        withToken: <T>(call: (token: string) => Promise<T>) => call("token"),
+    };
+    const remote = { id: "p1", data: {}, secret: "https://upload.example/1" };
+
+    await sendParts({
+        context: context as unknown as Parameters<typeof sendParts>[0]["context"],
+        endpoints: { api: "https://api.example", isUploadUrl: () => true } as unknown as Parameters<
+            typeof sendParts
+        >[0]["endpoints"],
+        clip: { path, bytes: 10 } as Parameters<typeof sendParts>[0]["clip"],
+        remote,
+        io: {
+            resumed: false,
+            mayBeWhole: false,
+            progress: () => {},
+            moved: async () => {},
+            sending: async () => {},
+            refused: async () => {},
+            has: async () => {},
+        },
+        again: async () => {
+            opened++;
+            return { ...remote, id: "p2" };
+        },
+    });
+
+    expect([opened, puts]).toEqual([1, 2]);
 });

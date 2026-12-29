@@ -4,7 +4,18 @@ import type { StreamerProfile } from "./profiles";
 export type Platform = (typeof CLIP_PLATFORMS)[number];
 
 export interface Finding {
-    rule: "movie" | "profile" | "platform" | "screen" | "hashtag" | "mention" | "bio" | "submit" | "channel" | "once";
+    rule:
+        | "words"
+        | "movie"
+        | "profile"
+        | "platform"
+        | "screen"
+        | "hashtag"
+        | "mention"
+        | "bio"
+        | "submit"
+        | "channel"
+        | "once";
     /** `missing` refuses the clip; `check` is for the person, because the tool cannot see it. */
     status: "ok" | "missing" | "check";
     message: string;
@@ -26,6 +37,8 @@ export interface CheckInput {
     publications: readonly Publication[];
     /** The sentence about the parts that the clip's movie lost, or null. */
     lost?: string | null;
+    /** What the app says about the rude words of the text, and what is still heard: one sentence each. */
+    rude?: readonly string[];
 }
 
 const HOSTS: Record<Platform, RegExp> = {
@@ -80,6 +93,10 @@ export function checkClip(input: CheckInput): CheckResult {
 
     if (input.lost) {
         add("movie", "check", input.lost);
+    }
+
+    for (const say of input.rude ?? []) {
+        add("words", "check", say);
     }
 
     const elsewhere = publications.find((entry) => entry.clipId === clipId && entry.channelId !== channel.id);

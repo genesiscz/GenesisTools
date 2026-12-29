@@ -16,7 +16,7 @@ const HOOK_WITHIN_US = 1_500_000;
 export const HOOK_EFFECT = "hook-text";
 
 /** A plate that says who somebody is. It can stand over the first seconds beside the hook. */
-function isNote(edit: EditProject, look: string | undefined): boolean {
+export function isNoteLook(edit: EditProject, look: string | undefined): boolean {
     const style = look && getStyle(edit.looks?.[look]?.from?.style ?? look);
     return !!style && style.kind === "text" && style.uses.includes("note");
 }
@@ -36,7 +36,7 @@ export function hookNote(edit: EditProject, proposals: readonly Proposal[]) {
             .flatMap((op) => (op.op === "text" ? [op.text] : []))
     );
     const [note] = (edit.texts ?? [])
-        .filter(({ text, words, look }) => !words && !ofEffects.has(text) && !isNote(edit, look))
+        .filter(({ text, words, look }) => !words && !ofEffects.has(text) && !isNoteLook(edit, look))
         .filter(({ startUs, endUs }) => endUs > start && startUs - start <= HOOK_WITHIN_US)
         .sort((a, b) => b.endUs - b.startUs - (a.endUs - a.startUs));
     return note ?? null;

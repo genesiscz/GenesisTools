@@ -106,86 +106,68 @@ public struct InspectorButton: View {
     }
 }
 
-/// A number with its name and its value above it. `step` rounds what the hand sets (0: not at all).
+/// A number with its name, its slider and the number itself, which can be typed over. `step` rounds what the hand sets (0: not at
+/// all).
 public struct InspectorSlider: View {
     let title: String
-    let shows: String
-    let value: Double
-    let range: ClosedRange<Double>
-    let step: Double
+    let aside: String?
+    let number: InspectorRow.Number
     let id: String?
     let spoken: String?
-    let spokenValue: String?
     let help: String?
     let isOff: Bool
-    let move: (Double) -> Void
-    private var settle: ((Double) -> Void)?
-    @State private var isHeld = false
     @Environment(\.editorSkin) private var skin
 
-    /// `spoken` names it for VoiceOver when the title alone is too short.
-    public init(_ title: String, shows: String, value: Double, in range: ClosedRange<Double>, step: Double = 0, id: String? = nil,
-                spoken: String? = nil, spokenValue: String? = nil, help: String? = nil, isOff: Bool = false,
-                move: @escaping (Double) -> Void) {
+    /// `words` writes the number, "50 %" or "off". `aside` says the same in another unit: "24 px" beside "2.2 %". `spoken` names it
+    /// for VoiceOver when the title alone is too short.
+    public init(_ title: String, words: @escaping (Double) -> String, value: Double, in range: ClosedRange<Double>, step: Double = 0, aside: String? = nil,
+                id: String? = nil, spoken: String? = nil, help: String? = nil, isOff: Bool = false, move: @escaping (Double) -> Void) {
         self.title = title
-        self.shows = shows
-        self.value = value
-        self.range = range
-        self.step = step
+        self.aside = aside
+        number = InspectorRow.Number(value, in: range, step: step, words: words, move: move)
         self.id = id
         self.spoken = spoken
-        self.spokenValue = spokenValue
         self.help = help
         self.isOff = isOff
-        self.move = move
-    }
-
-    /// The hand let go, or an arrow key changed it: for a window that keeps a change only then.
-    public func settles(_ settle: @escaping (Double) -> Void) -> InspectorSlider {
-        var copy = self
-        copy.settle = settle
-        return copy
     }
 
     public var body: some View {
-        if skin.look == .cutout {
-            // A long name keeps its own line: beside it the slider would have no way left.
-            if title.count > 17 || shows.count > 16 {
-                VStack(spacing: 0) {
-                    HStack { name; Spacer(minLength: 8); number }
-                    helped
-                }
-            } else {
-                HStack(spacing: 10) { name.frame(minWidth: 86, alignment: .leading); helped; number.frame(minWidth: 52, alignment: .trailing) }.frame(minHeight: 29)
+        let _ = RenderProbe.hit("kit.inspectorSlider")
+        if skin.look == .cutout, title.count <= 17, aside == nil {
+            HStack(spacing: 10) {
+                name.frame(minWidth: 86, alignment: .leading)
+                helped
+                field
             }
+            .frame(minHeight: 29)
         } else {
-            InspectorLabel(text: title, value: shows)
-            helped
+            // A long name keeps its own line: beside it the slider would have no way left.
+            VStack(spacing: skin.look == .cutout ? 0 : 6) {
+                HStack(spacing: 8) {
+                    if skin.look == .cutout { name } else { InspectorLabel(text: title) }
+                    Spacer(minLength: 0)
+                    if let aside { Text(verbatim: aside).font(.system(size: 12, design: skin.letters).monospacedDigit()).foregroundStyle(skin.colors.dim).lineLimit(1) }
+                    field
+                }
+                helped
+            }
         }
     }
 
     private var name: some View { Text(verbatim: title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(skin.colors.dim).lineLimit(1) }
-    private var number: some View {
-        Text(verbatim: shows).font(.system(size: 12.5, weight: .bold, design: skin.letters).monospacedDigit()).foregroundStyle(skin.colors.text).lineLimit(1).fixedSize()
+
+    private var field: some View {
+        InspectorNumberField(spoken ?? title, number).fontWeight(.bold).fontDesign(skin.letters).foregroundStyle(skin.colors.text).disabled(isOff)
+            .accessibilityIdentifier(id.map { "\($0).number" } ?? "")
     }
 
     @ViewBuilder private var helped: some View { if let help { slider.instantTooltip(help) } else { slider } }
 
-    @ViewBuilder private var slider: some View {
-        let slider = EditorSlider(value: Binding(get: { value }, set: change), in: range) { held in
-            isHeld = held
-            if !held { settle?(Self.fitted(value, step: step, in: range)) }
-        }
-        .disabled(isOff)
-        .accessibilityLabel(spoken ?? title)
-        if let spokenValue { slider.accessibilityValue(spokenValue).accessibilityIdentifier(id ?? "") } else { slider.accessibilityIdentifier(id ?? "") }
-    }
-
-    /// The arrow keys of a focused slider have no end of a drag, so each press is a change of its own.
-    private func change(_ next: Double) {
-        let next = Self.fitted(next, step: step, in: range)
-        guard next != value else { return }
-        if !isHeld, let settle { settle(next) } else { move(next) }
+    private var slider: some View {
+        NumberSlider(number: number).disabled(isOff)
+            .accessibilityLabel(spoken ?? title)
+            .accessibilityValue([number.words(number.value), aside].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityIdentifier(id ?? "")
     }
 
     /// The nearest step inside the range.
@@ -208,9 +190,13 @@ public struct InspectorRow: Identifiable {
         /// Where the steps count from: 0, or the lower end for a range like 0.1 to 3 in steps of 0.25.
         public var stepsFrom: Double = 0
         public var words: (Double) -> String
-        /// How the words show the value: 100 for a share that reads as per cent.
-        public var shownTimes: Double = 1
-        /// The number can be typed too.
+        /// How the words show the value: 100 for a share that reads as per cent. Nobody says it: read from the words.
+        public var shownTimes: Double {
+            get { saidTimes ?? Self.times(words, in: range) }
+            set { saidTimes = newValue }
+        }
+        private var saidTimes: Double?
+        /// It stands in a box of its own, beside others, and has no slider.
         public var isTyped = false
         /// The value moves under the hand; one call for each step.
         public var move: (Double) -> Void
@@ -225,6 +211,15 @@ public struct InspectorRow: Identifiable {
             self.words = words
             self.move = move
             self.settle = settle
+        }
+
+        /// Words that write "60 %" for 0.6 write the upper end a hundred times larger, and "1.5 s" for 1500 a thousand times
+        /// smaller. Only a power of ten counts, because words round. A time as "1:05" is no number to compare.
+        static func times(_ words: (Double) -> String, in range: ClosedRange<Double>) -> Double {
+            let end = abs(range.upperBound) >= abs(range.lowerBound) ? range.upperBound : range.lowerBound, said = words(end)
+            guard end != 0, !said.contains(":"), let read = InspectorNumberField.read(said), read != 0 else { return 1 }
+            let ratio = abs(read / end), power = pow(10, log10(ratio).rounded())
+            return abs(ratio / power - 1) < 0.12 ? power : 1
         }
 
         public func fitted(_ value: Double) -> Double {
@@ -306,6 +301,7 @@ public struct InspectorRows: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.inspectorRows")
         ForEach(rows) { row in
             // Always live: a row that wakes under the pointer makes its content anew, and a field in it lost the keyboard
             // while somebody typed. An inspector has a few rows and is no dense list.
@@ -320,6 +316,7 @@ private struct InspectorRowView: View {
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.inspectorRowView")
         if let help = row.help { laidOut.instantTooltip(help) } else { laidOut }
     }
 
@@ -335,9 +332,9 @@ private struct InspectorRowView: View {
         } else {
             if hasLabel, !isTitled {
                 HStack(spacing: 8) {
-                    InspectorLabel(text: row.title, value: shown)
-                    // The typed number takes the place of the value, so that the slider keeps the whole width.
-                    if case .number(let number) = row.control, number.isTyped { InspectorNumberField(row.title, number) }
+                    InspectorLabel(text: row.title)
+                    // Beside the name, so that the slider keeps the whole width.
+                    if case .number(let number) = row.control { InspectorNumberField(row.title, number) }
                 }
             }
             control
@@ -354,22 +351,18 @@ private struct InspectorRowView: View {
 
     /// The switch has its title inside when the labels stand above.
     private var isTitled: Bool { if case .toggle = row.control { true } else { false } }
-    private var shown: String? { if case .number(let number) = row.control, !number.isTyped { number.words(number.value) } else { nil } }
 
     @ViewBuilder private var control: some View {
         switch row.control {
         case .number(let number):
             HStack(spacing: 8) {
-                NumberSlider(number: number)
-                    .accessibilityLabel(row.spoken ?? row.title)
-                    .accessibilityValue(number.words(number.value))
-                    .accessibilityIdentifier(row.id)
-                if labels != .above, number.isTyped {
-                    InspectorNumberField(row.title, number)
-                } else if labels != .above {
-                    Text(verbatim: number.words(number.value)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                        .frame(minWidth: 50, alignment: .trailing)
+                if !number.isTyped {
+                    NumberSlider(number: number)
+                        .accessibilityLabel(row.spoken ?? row.title)
+                        .accessibilityValue(number.words(number.value))
+                        .accessibilityIdentifier(row.id)
                 }
+                if labels != .above { InspectorNumberField(row.title, number).accessibilityIdentifier(number.isTyped ? row.id : "") }
             }
         case .toggle(let isOn, let set):
             let binding = Binding(get: { isOn }, set: set)
@@ -398,6 +391,7 @@ private struct ChoiceControl: View {
     let choice: InspectorRow.Choice
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.choiceControl")
         let picked = Binding(get: { choice.value ?? "" }, set: choice.pick)
         if choice.options.count <= 4, choice.options.reduce(0, { $0 + $1.title.count }) <= 28 {
             GenSegmentedTabs(row.spoken ?? row.title, items: choice.options.map { .init($0.id, $0.title) }, selection: picked,
@@ -419,11 +413,13 @@ private struct NumberSlider: View {
     @State private var isHeld = false
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.numberSlider")
         EditorSlider(value: Binding(get: { number.value }, set: change), in: number.range) { held in
             isHeld = held
             if !held { number.settle?(number.fitted(number.value)) }
         }
         .labelsHidden()
+        .environment(\.sliderNumber, .typed)
     }
 
     private func change(_ next: Double) {

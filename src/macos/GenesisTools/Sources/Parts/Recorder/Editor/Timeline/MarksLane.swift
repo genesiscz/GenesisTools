@@ -9,6 +9,7 @@ struct MarksLaneView: View {
     let scale: TimelineScale
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.marksLaneView")
         let project = model.project
         let captions = project.captions?.show == true ? model.zoom.captionLines : []
         let keys = project.keys?.show == true ? (model.cursor?.keys ?? []) : []
@@ -38,7 +39,7 @@ struct MarksLaneView: View {
                 context.fill(flag, with: .color(marked))
                 context.fill(Path(CGRect(x: x - 0.75, y: 0, width: 1.5, height: size.height)), with: .color(marked))
                 // Its name ends where the next flag stands, or the names of short chapters lie over each other.
-                if let label = TimelineView.markLabel(marker.label, room: (starts.first { $0 > x } ?? .infinity) - x - 12) {
+                if let label = TimelineView.markLabel(marker.label, room: TimelineView.markRoom(x, starts)) {
                     context.draw(Text(label).font(.system(size: 9, weight: .semibold)).foregroundStyle(marked), at: CGPoint(x: x + 9, y: 4), anchor: .leading)
                 }
             }
@@ -65,8 +66,9 @@ struct MarksLaneView: View {
                 ForEach(model.reviewComments) { comment in
                     CommentMarker(model: model, comment: comment, scale: scale)
                 }
+                let starts = markers.compactMap { TimelineMap.outputTime(ofSource: $0.us, in: project).map { scale.x($0) } }.sorted()
                 ForEach(model.project.markers ?? []) { marker in
-                    EditMarkerFlag(model: model, marker: marker, scale: scale)
+                    EditMarkerFlag(model: model, marker: marker, scale: scale, starts: starts)
                 }
             }
         }
@@ -94,15 +96,19 @@ private struct EditMarkerFlag: View {
     let model: EditorModel
     let marker: EditProject.Marker
     let scale: TimelineScale
+    /// Where every flag of the lane stands, in order: a name ends at the next one, drawn and clicked alike.
+    let starts: [CGFloat]
     @State private var hovered = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.editMarkerFlag")
         if let out = TimelineMap.outputTime(ofSource: marker.atUs, in: model.project) {
             // The flag (7 pt) and its label as the lane draws them (the label 9 pt right of the line), the label laid
             // out unseen here: a click on either selects the marker.
+            let label = TimelineView.markLabel(marker.label, room: TimelineView.markRoom(scale.x(out), starts))
             HStack(spacing: 2) {
                 Color.clear.frame(width: 7)
-                Text(verbatim: marker.label).font(.system(size: 9, weight: .semibold)).hidden()
+                if let label { Text(verbatim: label).font(.system(size: 9, weight: .semibold)).hidden() }
             }
             .padding(.horizontal, 4)
             .frame(height: TimelineView.marksLaneHeight)
@@ -136,6 +142,7 @@ private struct CommentMarker: View {
     static let color = Color(red: 1, green: 0.8, blue: 0.2)
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.commentMarker")
         let out = TimelineMap.outputTime(ofSource: comment.atUs, in: model.project)
         let end = comment.toUs.flatMap { TimelineMap.outputSpans(fromUs: comment.atUs, toUs: $0, in: model.project).last?.toUs }
         let tint = Self.color.opacity(comment.isResolved ? 0.4 : 1)
@@ -174,6 +181,7 @@ private struct CommentPopover: View {
     let comment: ReviewComment
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.commentPopover")
         VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: comment.text.isEmpty ? "(no words)" : comment.text)
                 .font(.system(size: 13))
@@ -189,9 +197,18 @@ private struct CommentPopover: View {
             .font(.system(size: 11)).foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 if let link = comment.link, let url = URL(string: link) {
-                    Button(comment.linkTitle) { NSWorkspace.shared.open(url) }
-                        .buttonStyle(.genHoverPlain())
-                        .instantTooltip(link)
+                    // `ExternalLink` is a view of the hub part; its opener and glyph are the same.
+                    Button { ExternalOpener.open(url) } label: {
+                        HStack(spacing: 3) {
+                            Text(verbatim: comment.linkTitle)
+                            Image(systemName: "arrow.up.right.square").font(.system(size: 9)).accessibilityHidden(true)
+                        }
+                    }
+                    .buttonStyle(.genHoverPlain())
+                    .onHover { inside in (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
+                    .instantTooltip(link)
+                    .accessibilityRemoveTraits(.isButton)
+                    .accessibilityAddTraits(.isLink)
                 }
                 Spacer(minLength: 12)
                 Button(comment.isResolved ? "Reopen" : "Resolve") { model.resolveComment(comment.id, !comment.isResolved) }
@@ -208,6 +225,9 @@ private struct CommentPopover: View {
 }
 
 extension TimelineView {
+    /// The room for the name of the flag at `x`, before the next one of `starts` (in order).
+    nonisolated static func markRoom(_ x: CGFloat, _ starts: [CGFloat]) -> CGFloat { (starts.first { $0 > x } ?? .infinity) - x - 12 }
+
     /// As much of a marker's name as has room before the next one, with "…" where it is cut; nil where not even a word fits.
     nonisolated static func markLabel(_ name: String, room: CGFloat) -> String? {
         let font = NSFont.systemFont(ofSize: 9, weight: .semibold), width = { (text: String) in (text as NSString).size(withAttributes: [.font: font]).width }

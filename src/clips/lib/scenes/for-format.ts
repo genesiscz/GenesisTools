@@ -61,10 +61,37 @@ export function withOwn({ choices, changes }: ClipScenes, own: ClipScenes | unde
                 const under = choices.find((other) => isNear(other, choice));
                 return { ...choice, boxes: { ...under?.boxes, ...choice.boxes } };
             }),
-            ...choices.filter((choice) => !mine.some((other) => isNear(choice, other))),
+            // An inherited choice gives way only for the time that an own one covers, and goes on around it.
+            ...choices.flatMap((choice) =>
+                outside(
+                    choice,
+                    mine.filter((other) => isNear(choice, other))
+                )
+            ),
         ],
         changes: [...changes, ...(own?.changes ?? [])],
     };
+}
+
+/** A rest of a choice that is shorter than this is no stretch of its own. */
+const LEAST_REST_SEC = 0.4;
+
+/** A choice in the pieces that these others leave free. */
+function outside(choice: SceneChoice, taken: readonly SceneChoice[]): SceneChoice[] {
+    if (taken.length === 0) {
+        return [choice];
+    }
+
+    let at = choice.fromSec;
+    const rest: SceneChoice[] = [];
+
+    for (const { fromSec, toSec } of [...taken].sort((a, b) => a.fromSec - b.fromSec)) {
+        rest.push({ ...choice, fromSec: at, toSec: Math.min(fromSec, choice.toSec) });
+        at = Math.max(at, toSec);
+    }
+
+    rest.push({ ...choice, fromSec: at, toSec: choice.toSec });
+    return rest.filter(({ fromSec, toSec }) => toSec - fromSec >= LEAST_REST_SEC);
 }
 
 /** The remembered scenes of a streamer were laid out in the clip's own shape. */

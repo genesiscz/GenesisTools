@@ -5,6 +5,8 @@ struct SoundMixer: View {
     let model: EditorModel
     let context: ToolContext
     @Environment(\.editorSkin) private var skin
+    /// Not observed: it only spares the walk over the transcript while the movie plays.
+    @State private var spoken = SpokenParts()
 
     var body: some View {
         // Beside the picture the sliders have the colour of the tool too, as on its page.
@@ -23,7 +25,7 @@ struct SoundMixer: View {
                 VStack(spacing: 9) {
                     ForEach(model.soundRows) { row in
                         let ref = ItemRef(kind: "sound", id: row.id), isOn = context.chosen == ref
-                        MixerRow(row: row, says: model.says(row), isOn: isOn, clock: model.clock, level: { model.levelNow(row) }, choose: { context.choose(isOn ? nil : ref) },
+                        MixerRow(row: row, says: model.says(row), isOn: isOn, clock: model.clock, level: { model.levelNow(row, spoken: spoken) }, choose: { context.choose(isOn ? nil : ref) },
                                  mute: { model.toggleMute(row) }, set: { model.setLoudness(row, db: $0) })
                     }
                 }
@@ -35,13 +37,37 @@ struct SoundMixer: View {
 
 extension EditorModel {
     /// How loud a sound is at the playhead, with everything that turns it down.
-    func levelNow(_ row: EditorSoundRow) -> Double {
+    func levelNow(_ row: EditorSoundRow, spoken: SpokenParts) -> Double {
         guard project.audio.include, !row.lane.muted else { return 0 }
         let out = clock.outUs, source = TimelineMap.sourceTime(atOutput: out, in: project)
         guard !row.silent(source: source..<(source + 1)) else { return 0 }
         let peak = Double(row.peak(source: source..<(source + 60_000), output: out..<(out + 60_000)))
         guard let music = row.music else { return peak * row.volume * project.audio.volume }
-        return peak * row.lane.volume * MusicMix.gain(atUs: out, music: music, speech: MusicMix.speech(lines: zoom.captionLines, project: project), lengthUs: durationUs, duck: .of(project))
+        return peak * row.lane.volume * MusicMix.gain(atUs: out, music: music, speech: spoken.parts(lines: zoom.captionLines, project: project), lengthUs: durationUs, duck: .of(project))
+    }
+}
+
+/// `MusicMix.speech` walks every transcript line and every clip, and the level under the playhead asks about 30 times
+/// a second. The parts are walked again only when something that they are made of changed.
+@MainActor
+final class SpokenParts {
+    private struct Inputs: Equatable {
+        let lines: [CaptionTrack.Line]
+        let clips: [EditProject.Clip]
+        let ducking: EditProject.Ducking?
+        let voiceovers: [EditProject.Voiceover]?
+    }
+
+    private var made: (inputs: Inputs, parts: [(fromUs: Int64, toUs: Int64)])?
+    private(set) var walks = 0
+
+    func parts(lines: [CaptionTrack.Line], project: EditProject) -> [(fromUs: Int64, toUs: Int64)] {
+        let inputs = Inputs(lines: lines, clips: project.clips, ducking: project.audio.ducking, voiceovers: project.audio.voiceovers)
+        if let made, made.inputs == inputs { return made.parts }
+        let parts = MusicMix.speech(lines: lines, project: project)
+        made = (inputs, parts)
+        walks += 1
+        return parts
     }
 }
 
@@ -60,6 +86,7 @@ private struct MixerRow: View {
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.mixerRow")
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         Group {
             if place == .desk {
@@ -110,6 +137,7 @@ private struct MixerRow: View {
         VStack(spacing: 5) {
             LevelBar(clock: clock, level: level)
             EditorSlider(value: Binding(get: { held ?? Loudness.db(row.volume) }, set: { move($0) }), in: Loudness.off...row.loudest)
+                .environment(\.sliderNumber, .typed)
                 .accessibilityLabel("\(row.title), loudness").accessibilityValue(Loudness.words(Loudness.db(row.volume))).accessibilityIdentifier("recorder.audio.sound.\(row.id).level")
         }
         .opacity(row.lane.muted ? 0.4 : 1)
@@ -136,6 +164,7 @@ private struct LevelBar: View {
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.levelBar")
         let _ = clock.outUs
         let height = Loudness.height(level()), green = ToolNames[.sound].color
         GeometryReader { place in
@@ -159,6 +188,7 @@ struct MusicCurve: View {
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.musicCurve")
         let speech = MusicMix.speech(lines: model.zoom.captionLines, project: model.project), under = model.project.audio.underVoiceDb
         ToolSection(speech.isEmpty || under == 0 ? "The music keeps its level" : "The music goes down while somebody talks") {
             Canvas { context, size in draw(&context, size, speech) }

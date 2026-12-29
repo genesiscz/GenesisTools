@@ -1,11 +1,10 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { logger, out } from "@genesiscz/utils/logger";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { writeJsonFile } from "./json-file";
 import { loudnessSchema, savedLevels, soundLevels } from "./loudness";
 import { clipsDir } from "./paths";
-import { youtubeVideoId } from "./sites";
 
 /** Longer than this the sound is no cheap download: YouTube gives four hours in two to five minutes, and the words come in five seconds. */
 const CHEAP_SEC = 90 * 60;
@@ -24,9 +23,11 @@ export async function youtubeSoundLevels({
     windowSec?: number;
     signal?: AbortSignal;
 }): Promise<number[]> {
-    const dir = clipsDir("sound", `youtube-${youtubeVideoId(url) ?? "video"}-${fromSec ?? 0}`);
+    const base = clipsDir("sound");
     const part = fromSec !== undefined && toSec !== undefined ? ["--download-sections", `*${fromSec}-${toSec}`] : [];
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(base, { recursive: true });
+    // A directory of its own: a second call, or a file that a killed one left, is never read for this one.
+    const dir = mkdtempSync(join(base, "youtube-"));
 
     try {
         const path = join(dir, "sound.m4a");

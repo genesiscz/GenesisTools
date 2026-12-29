@@ -11,6 +11,10 @@ enum ClipsLoad<Value> {
     var failure: ClipsFailure? { if case .failed(let failure) = self { failure } else { nil } }
 }
 
+/// Without this an @Observable model tells every reader of a value that an answer of the service assigned it again, although
+/// nothing differs. It compares first, so only a change draws.
+extension ClipsLoad: Equatable where Value: Equatable {}
+
 /// The open clip and what a person does with it. The service owns the data; this holds the clip, the selection and the steps
 /// ⌘Z takes back. The views read it; only this class changes what the service said (this file and its extensions: +Lists,
 /// +Decisions, +Edit, +Pieces, +Layout, +Captions, +Work, +Prepare and the webcam question). A recording has a model of its
@@ -35,6 +39,9 @@ final class ClipsWindowModel {
             (self.text, self.isError, self.link, self.stays, self.kind, self.detail) = (text, isError, link, stays, kind, detail)
         }
 
+        /// An error stays until a click, and so does a question with its key: after six seconds nobody could answer it.
+        var leavesByItself: Bool { !isError && !(stays && link != nil) }
+
         init(_ failure: ClipsFailure, kind: String? = nil) {
             self.init(text: failure.sentence, isError: true, kind: kind, detail: failure.detail.isEmpty ? nil : failure.detail)
         }
@@ -50,7 +57,7 @@ final class ClipsWindowModel {
     /// The service's question before it transcribes: only a person says yes.
     struct WordsQuestion: Equatable { let clip: String; let seconds: Double; let reason: String }
 
-    let backend: ClipsBackend
+    let backend: ShapedBackend
     let player: ClipsPlayer
     let timeline = TimelineState()
     let media = TimelineMedia()
@@ -58,12 +65,17 @@ final class ClipsWindowModel {
     let edit: ClipEdit
     let layout: LayoutEdit
     let gallery: StyleGallery
+    let mixes: HideMixes
     let effects: EffectsModel
     let defaults: UserDefaults
 
     var overview: ClipsLoad<ClipsOverview> = .idle
     /// The clip that is open.
     private(set) var clipID: String?
+    /// The shape in which it is worked on, when that is not its own one: the clip was opened from a full video.
+    private(set) var shape: ClipShape?
+    /// In which shape each clip was open last. ⌘Z goes over one shape at a time.
+    @ObservationIgnored private var shapeOfSteps: [String: String] = [:]
     /// The tool whose page is open; nil shows the list of all tools. "The clip" is the page of a clip with nothing chosen.
     var tool: EditorToolID? = .clip { didSet { if tool != oldValue { toolChanged() } } }
     /// Every element of the edit, whoever made it.
@@ -80,6 +92,10 @@ final class ClipsWindowModel {
     var keptScenes: [ClipsScene]?
     /// How far the arrow keys moved a text that is not saved yet.
     @ObservationIgnored var nudged: (id: String, x: Double, y: Double)?
+    /// The last click on the picture: a second one at the same place takes the thing below.
+    @ObservationIgnored var clicks = HandleStack<ItemRef>()
+    /// The texts over a thing that such a click took. Their hands let the pointer through to it.
+    var passed: (over: Set<String>, to: String)?
     @ObservationIgnored lazy var clock = PlayedClock(self)
     /// The field of the chosen word takes the keys.
     var typesWord = false
@@ -136,10 +152,10 @@ final class ClipsWindowModel {
     @ObservationIgnored var changing: Task<Void, Never>?
     @ObservationIgnored var nudging: Task<Void, Never>?
     @ObservationIgnored private var rereading: Task<Void, Never>?
-    var asksForAddress = false { didSet { if asksForAddress { finding = nil } } }
+    var asksForAddress = false { didSet { if asksForAddress { HubMainBusy.measure("clips.sheet.address"); finding = nil } } }
     var finding: Finding?
-    var asksToPrepare = false
-    var asksForPair = false
+    var asksToPrepare = false { didSet { if asksToPrepare { HubMainBusy.measure("clips.sheet.prepare") } } }
+    var asksForPair = false { didSet { if asksForPair { HubMainBusy.measure("clips.sheet.pair") } } }
     /// The ideas that were there before two clips were paired, and what the other clip is.
     /// The clip that a person let look at again, and the ideas that it had then.
     @ObservationIgnored var lookedAgain: (clip: String, ideas: Set<String>)?
@@ -157,6 +173,8 @@ final class ClipsWindowModel {
     @ObservationIgnored var proposedAfter: [String: Int] = [:]
     /// The clip went to the editor, so its edit can differ when the reader comes back.
     @ObservationIgnored var wentToEditor = false
+    /// Other pages that wait for the window to have the keyboard again.
+    @ObservationIgnored var onReturn: () -> Void = {}
     /// Starts the recorder's editor on a movie. A test puts its own in.
     @ObservationIgnored var openEditor: (String, @escaping @MainActor (Error) -> Void) -> Void = { RecorderLaunch.edit($0, failed: $1) }
     /// Return on the page of the hook goes into its field.
@@ -167,6 +185,8 @@ final class ClipsWindowModel {
     @ObservationIgnored var writeOver: (() -> Void)?
     /// False while the service is older than this window and knows no elements.
     @ObservationIgnored var reachesItems = true
+    /// What the other clips have of the kind of an element, by "clip/element". Read when the panel of its look opens.
+    var lookTakers: [String: [String: Int]] = [:]
     /// The newest open wins: an answer for a clip that the reader left is dropped.
     @ObservationIgnored private var opened = 0
     /// The pages of the window around it: a recording at a second of it, the text to post, the keys, and an effect with when
@@ -182,7 +202,8 @@ final class ClipsWindowModel {
     /// A page that waits for a job of its own says its end itself, so nothing is said twice.
     @ObservationIgnored var isHeardByPage: (ClipsJob) -> Bool = { _ in false }
 
-    init(backend: ClipsBackend, player: ClipsPlayer, defaults: UserDefaults = .standard) {
+    init(backend service: ClipsBackend, player: ClipsPlayer, defaults: UserDefaults = .standard) {
+        let backend = ShapedBackend(service)
         self.backend = backend
         self.player = player
         self.defaults = defaults
@@ -190,6 +211,7 @@ final class ClipsWindowModel {
         edit = ClipEdit(backend: backend)
         layout = LayoutEdit(backend: backend)
         gallery = StyleGallery(backend: backend)
+        mixes = HideMixes(backend: backend)
         effects = EffectsModel(backend: backend)
         effects.tell = { [weak self] in self?.notice = $0 }
         backend.onSignal = { [weak self] in self?.hear($0) }
@@ -246,6 +268,8 @@ final class ClipsWindowModel {
     }
 
     func reload() async {
+        let span = HubPerf.begin("clips.window.reload", awaits: true)
+        defer { span.end() }
         await loadOverview()
         await readPrepareRuns()
         readNoteLooks()
@@ -270,7 +294,7 @@ final class ClipsWindowModel {
             if job.state == .done, let id = job.target.clipId, clipID == id, edit.draft == nil { Task { await refreshClip(id) } }
             return
         }
-        if isFinding(job) || gallery.hears(job) { return }
+        if isFinding(job) || gallery.hears(job) || mixes.hears(job) { return }
         if job.isOpen ? ended.contains(job.id) : !ended.insert(job.id).inserted { return }
         if let index = jobs.firstIndex(where: { $0.id == job.id }) {
             jobs[index] = job
@@ -325,7 +349,9 @@ final class ClipsWindowModel {
 
     // MARK: Opening
 
-    func open(clip id: String) {
+    /// `shape`: the shape of the video that it is opened from. Else the clip as it is by itself.
+    func open(clip id: String, in shape: ClipShape? = nil) {
+        HubMainBusy.measure("clips.clip.open")
         opened += 1
         let turn = opened
         Task { await saveTitles() }
@@ -334,6 +360,13 @@ final class ClipsWindowModel {
         webcamIsPostponed = false
         isPointing = false
         clipID = id
+        self.shape = shape
+        if shapeOfSteps[id] ?? "" != shape?.format ?? "" {
+            // The steps of another shape are not on this picture. The service knows the ones that are.
+            steps.removeAll { $0.clip == id }
+            undone.removeAll { $0.clip == id }
+            shapeOfSteps[id] = shape?.format
+        }
         notice = nil
         check = .idle
         wordsQuestion = nil
@@ -341,6 +374,7 @@ final class ClipsWindowModel {
         edit.close()
         layout.close()
         gallery.leaveClip()
+        mixes.leave()
         clip = .loading
         items = []
         element = nil
@@ -363,13 +397,28 @@ final class ClipsWindowModel {
         edit.close()
         layout.close()
         gallery.leaveClip()
+        mixes.leave()
         clipID = nil
+        shape = nil
         clip = .idle
         player.clear()
+        let turn = opened
+        Task {
+            // A change that is still on its way belongs to the shape in which it was made.
+            await changing?.value
+            if isStill(turn) { backend.put(nil, in: nil) }
+        }
     }
 
     private func openClip(_ id: String, turn: Int) async {
+        let span = HubPerf.begin("clips.clip.load", id, awaits: true)
+        defer { span.end() }
         do {
+            await changing?.value
+            guard turn == opened else { return }
+            backend.put(id, in: shape)
+            // The service lays the clip out for this shape first, as the video shows it now.
+            if let shape { _ = try await backend.call(ClipsAPI.CompilationFace.self, .init(id: shape.video, entry: shape.entry)) }
             let detail = try await backend.call(ClipsAPI.GetClip.self, .init(clipId: id))
             guard turn == opened else { return }
             clip = .loaded(filled(detail))
@@ -385,13 +434,13 @@ final class ClipsWindowModel {
             openDesk(detail, turn: turn)
             Task { await readWords(id) }
             gallery.read(id, then: { [weak self] in self?.showStyles() })
-            preview.open(clip: id, movie: detail.clip.movie, page: detail.clip.source.url.flatMap(URL.init), shows: overview.value?.drafts?.first { $0.id == id }?.preview)
+            preview.open(clip: id, movie: detail.clip.movie, page: detail.clip.source.url.flatMap(URL.init), shows: shape == nil ? overview.value?.drafts?.first { $0.id == id }?.preview : nil)
             askForWebcam(detail)
             askPreview()
             // Some seconds more of the recording, so that a longer clip is there at once. The service does it when it rests.
             if detail.trim != nil { Task { _ = try? await backend.call(ClipsAPI.LoadAhead.self, .init(clipId: id)) } }
             if !detail.transcript { await askForWords(id) }
-            guard turn == opened, detail.facts.scanned, effects.switches > proposedAfter[id] ?? 0 else { return }
+            guard turn == opened, shape == nil, detail.facts.scanned, effects.switches > proposedAfter[id] ?? 0 else { return }
             proposedAfter[id] = effects.switches
             await startJob(ClipsAPI.Propose.self, .init(clipId: id))
         } catch {
@@ -407,9 +456,12 @@ final class ClipsWindowModel {
 
     func refreshClip(_ id: String) async {
         let turn = opened
-        guard let detail = try? await backend.call(ClipsAPI.GetClip.self, .init(clipId: id)), turn == opened else { return }
+        // Another shape takes over what is new in the clip before it is shown, and then the desk has to read it, too.
+        let read = shape == nil ? try? await backend.call(ClipsAPI.GetClip.self, .init(clipId: id)) : try? await backend.call(ClipsAPI.Settle.self, .init(clipId: id)).detail
+        guard let detail = read, turn == opened else { return }
         took(detail)
         await readWords(id)
+        if shape != nil, !edit.isBusy { deskReads() }
     }
 
     /// The styles came after the clip: its captions show as one of them from now on.
@@ -426,8 +478,9 @@ final class ClipsWindowModel {
         timeline.played = playedRange
         if detail.effects == nil { readChances(after: .milliseconds(700)) }
         if detail.transcript { wordsQuestion = nil }
-        // An undo changes the look, too, and the page of all looks has its panel from another answer.
-        if gallery.isOpen, let look = clip.value?.look?.captions.value, look != "off", look != gallery.chosen?.id { gallery.read(detail.clip.id) }
+        // An undo and the page of the whole clip change the look, too, and the styles come with another answer. With that page
+        // closed the choice of before still counts: "Start like this one" keeps it for the next clips.
+        if gallery.isOpen || gallery.answer?.chosen != nil, let look = clip.value?.look?.captions.value, look != "off", look != gallery.chosen?.id { gallery.read(detail.clip.id) }
         askForWebcam(detail)
         openStream()
         readItems()
@@ -438,13 +491,14 @@ final class ClipsWindowModel {
     }
 
     func retry() {
-        if let clipID { open(clip: clipID) } else { start() }
+        if let clipID { open(clip: clipID, in: shape) } else { start() }
     }
 
     /// The address in the sheet: asked for, or refused with its reason. The sheet closes when the recording is found.
     struct Finding: Equatable { var job: String?; var failure: String? }
 
     func find(address: String) {
+        HubMainBusy.measure("clips.recording.find")
         finding = Finding()
         Task {
             do {

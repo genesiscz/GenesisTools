@@ -29,7 +29,14 @@ const PARAMS = defineParams([
         default: null,
         main: true,
     },
-    { id: "stay", label: "The music stays away during the words", kind: "switch", default: true, main: true },
+    {
+        id: "stay",
+        label: "Added music stays away during the words",
+        help: "Only for music that you put under the clip. Music in the picture's own sound comes back with the words",
+        kind: "switch",
+        default: true,
+        main: true,
+    },
 ]);
 
 interface Punchline {

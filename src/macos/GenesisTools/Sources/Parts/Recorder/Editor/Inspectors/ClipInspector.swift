@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// How long a still part must be, typed in seconds. The field counts tenths, so half a second can be asked for.
+struct IdleSecondsField: View {
+    @Binding var seconds: Double
+    let identifier: String
+    /// What the removeIdle op takes: 0.5 to 600 s.
+    static let range = 5...6000
+
+    static func tenths(_ seconds: Binding<Double>) -> Binding<Int> {
+        Binding(get: { Int((seconds.wrappedValue * 10).rounded()) }, set: { seconds.wrappedValue = Double($0) / 10 })
+    }
+
+    var body: some View {
+        KitNumberField("Still parts longer than, in seconds", value: Self.tenths($seconds), in: Self.range, step: 5,
+                       suffix: .text("s"), identifier: identifier, fractionDigits: 1)
+    }
+}
+
 /// Still parts (nothing moves, nothing is heard): how long they must be and what happens to them, then one button.
 struct StillPartsSection: View {
     @Bindable var model: EditorModel
@@ -8,11 +25,11 @@ struct StillPartsSection: View {
     @AppStorage(EditorModel.idleSpeedKey) private var speed = 0
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.stillPartsSection")
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Still parts", value: "nothing moves, nothing is heard")
             Text("Longer than").font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
-            GenSegmentedTabs("Longer than", items: [.init(1.0, "1 s"), .init(2.0, "2 s"), .init(5.0, "5 s")], selection: $minSeconds,
-                             minSegmentWidth: 44, identifier: "recorder.clip.idleMin", fillsWidth: true)
+            IdleSecondsField(seconds: $minSeconds, identifier: "recorder.clip.idleMin")
             Text("Then").font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
             GenSegmentedTabs("Then", items: [.init(0, "Cut"), .init(4, "4×"), .init(8, "8×"), .init(16, "16×")], selection: $speed,
                              minSegmentWidth: 44, identifier: "recorder.clip.idleSpeed", fillsWidth: true)
@@ -23,7 +40,7 @@ struct StillPartsSection: View {
             }
             .disabled(model.isRemovingIdle)
             .instantTooltip(speed == 0
-                            ? "Cuts every stretch of \(Int(minSeconds)) s or more where the picture does not change and nothing is heard (⌘Z brings them back)"
+                            ? "Cuts every stretch of \(NumberWords.plain(minSeconds, 1)) s or more where the picture does not change and nothing is heard (⌘Z brings them back)"
                             : "Plays those stretches \(speed)× faster instead of cutting them, so the viewer sees time pass (⌘Z undoes it)")
             .accessibilityIdentifier("recorder.clip.speedIdle")
         }
@@ -34,6 +51,7 @@ struct ClipInspector: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.clipInspector")
         let placed = TimelineMap.placed(model.project)
         if case let .clip(id) = model.selection, let current = placed.first(where: { $0.clip.id == id }) {
             VStack(alignment: .leading, spacing: 8) {
@@ -61,6 +79,7 @@ struct ClipTimes: View {
     let placed: TimelineMap.Placed
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.clipTimes")
         SectionLabel(text: "In the edit", value: shownRange(placed.outStartUs, placed.outEndUs))
         SectionLabel(text: "In the recording", value: shownRange(placed.clip.fromUs, placed.clip.toUs))
         SectionLabel(text: "Plays for", value: shownClock(placed.clip.outputDurationUs, tenths: true))
@@ -78,6 +97,7 @@ struct ClipValues: View {
     private let speeds: [Double] = [0.5, 1, 1.5, 2, 4, 8]
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.clipValues")
         let id = clip.id
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Speed", value: speedLabel(clip.speed))

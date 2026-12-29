@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import type { MethodDescriptor } from "@genesiscz/utils/api-descriptor";
+import { companionChanges } from "../commands/compilation";
+import { settingsFor } from "../commands/post";
+import { changesOf } from "../commands/typed-values";
+import { withOptions } from "../mcp/genesis-tools";
 import { fights } from "./claims";
 import { propose } from "./director";
-import { bandsOps } from "./effects/call-faces";
+import { bandsOps, coveredBy, ownFace, theirFace } from "./effects/call-faces";
 import { callSplit } from "./effects/call-split";
 import { casinoWarning } from "./effects/casino-warning";
 import { everyoneReacts } from "./effects/everyone-reacts";
@@ -11,8 +16,9 @@ import { otherFaces } from "./effects/other-faces";
 import { clipPrivateMatcher, privateBlur } from "./effects/private-blur";
 import { sponsorWarning } from "./effects/sponsor-warning";
 import type { Box, Fact } from "./facts";
+import { gameEnds } from "./games/said";
 import type { Paired } from "./pair";
-import { valueReader } from "./params";
+import { type EffectParam, valueReader } from "./params";
 import { textBox } from "./place-text";
 import { SAFE_ZONE } from "./safe-zone";
 import { contextWith, factsWith, HEAD, heads, speech } from "./test-facts";
@@ -54,6 +60,43 @@ describe("safe zones", () => {
     });
 });
 
+describe("what is typed", () => {
+    test("a setting of a card or of the music without its card or file is refused, not dropped", () => {
+        for (const [flags, missing] of [
+            [{ introLine: "two" }, "--intro"],
+            [{ endLink: "https://example.com", end: "none" }, "--end"],
+            [{ musicVolume: "0.5" }, "--music"],
+        ] as const) {
+            expect(() => companionChanges(flags)).toThrow(`needs ${missing} `);
+        }
+
+        expect(companionChanges({ intro: "Hello" })).toEqual([{ op: "intro", intro: { title: "Hello", seconds: 3 } }]);
+    });
+
+    test("a publisher setting with a misspelled platform is refused", () => {
+        expect(settingsFor("tiktok", ["way=direct", "youtube.way=manual"])).toEqual({ way: "direct" });
+        expect(() => settingsFor("tiktok", ["tikok.way=direct"])).toThrow("platform");
+        expect(() => settingsFor("tiktok", ["a.tiktok.way=direct"])).toThrow("platform");
+    });
+
+    test("options of the wrong kind reach the schema as they are", () => {
+        const method = { positional: ["from", "options"] } as unknown as MethodDescriptor;
+        expect(withOptions(method, { from: 1, dry: true, options: "yes" }).options).toBe("yes");
+        expect(withOptions(method, { from: 1, dry: true }).options).toEqual({ dry: true });
+    });
+
+    test("a number without its digits is refused, never read as zero", () => {
+        const params = [
+            { id: "turn", label: "Turn", kind: "number", min: -5, max: 5, step: 1, default: 1 },
+        ] as unknown as EffectParam[];
+        expect(changesOf(["turn=0"], params)).toEqual({ turn: 0 });
+
+        for (const typed of ["turn", "turn=", "turn= "]) {
+            expect(() => changesOf([typed], params)).toThrow("cannot take");
+        }
+    });
+});
+
 describe("private data", () => {
     test("finds keys, plates and addresses, and leaves scores and versions alone", () => {
         const labels = (text: string) => clipPrivateMatcher(text).map((match) => match.label);
@@ -62,6 +105,9 @@ describe("private data", () => {
         expect(labels("SPZ 1AB 2345")).toEqual(["Licence plate"]);
         expect(labels("BA 123 CD")).toEqual(["Licence plate"]);
         expect(labels("bydlím na Dlouhá 12/3")).toEqual(["Address"]);
+        // A JavaScript word boundary knows no accented first letter.
+        expect(labels("bydlím na Šafaříkova 123/4")).toEqual(["Address"]);
+        expect(labels("Čechova 12/3")).toEqual(["Address"]);
         expect(labels("110 00 Praha")).toEqual(["Address"]);
         expect(labels("120 kills 12/4/6 v1.2.3 · 14 500 Kč")).toEqual([]);
     });
@@ -249,5 +295,101 @@ describe("two or more streams", () => {
         });
 
         expect(ops.map((op) => (op.op === "layerAdd" ? op.y : null))).toEqual([0.25, 0.75]);
+    });
+});
+
+describe("private data that stands on a line more than once", () => {
+    test("every place of a typed word gets its own blur", () => {
+        const line = at(1, "redwood / redwood", { x: 0.1, y: 0.3, width: 0.6, height: 0.04 });
+        const words = valueReader(() => [{ words: "redwood" }]);
+        const facts = factsWith([line, at(1, "alice@example.com", { x: 0.1, y: 0.7, width: 0.3, height: 0.04 })]);
+        const [built] = privateBlur.propose(facts, contextWith({ values: words }));
+
+        expect(built.ops).toHaveLength(3);
+    });
+
+    test("a value that was read a little beside its place stays covered at both", () => {
+        const facts = factsWith([
+            at(1, "alice@example.com", { x: 0.1, y: 0.3, width: 0.3, height: 0.04 }),
+            at(2, "alice@example.com", { x: 0.18, y: 0.3, width: 0.3, height: 0.04 }),
+        ]);
+        const [proposal] = privateBlur.propose(facts, contextWith());
+        const [op] = proposal.ops;
+
+        expect(proposal.ops).toHaveLength(1);
+        expect(op.op === "redact" ? op.rect.x + op.rect.width : 0).toBeGreaterThanOrEqual(0.47);
+    });
+});
+
+describe("a hit that a warning refuses", () => {
+    test("hides no hit beside it", () => {
+        const facts = factsWith([...speech(0, "compose"), at(2, "Inbox")]);
+
+        expect(mailWarning.propose(facts, contextWith())[0]?.atSec).toBe(2);
+    });
+});
+
+describe("a picture of the game", () => {
+    test("is no advertisement, whatever the game announces with it", () => {
+        const facts = factsWith([
+            { kind: "banner", fromSec: 12, toSec: 20, box: { x: 0.3, y: 0.3, width: 0.25, height: 0.3 } },
+            {
+                kind: "signal",
+                id: "league-of-legends-spree",
+                fromSec: 13,
+                toSec: 14,
+                peakSec: 13,
+                score: 0.6,
+                sure: 1,
+                say: "a killing spree",
+            },
+        ]);
+
+        expect(sponsorWarning.propose(facts, contextWith())).toEqual([]);
+        expect(gameEnds(facts)).toEqual([]);
+    });
+});
+
+describe("warnings that say and cut what is there", () => {
+    test("a cut takes every mention of a row, not only the first", () => {
+        const facts = factsWith([...speech(10, "kasino"), ...speech(13, "kasino"), ...speech(16, "kasino")]);
+        const values = valueReader((id) => (id === "casino-warning" ? [{ action: "cut", room: 0 }] : []));
+        const [proposal] = casinoWarning.propose(facts, contextWith({ values }));
+        const cuts = proposal.ops.flatMap((op) => (op.op === "cut" ? [op.from] : []));
+
+        expect(cuts).toEqual([10, 13, 16]);
+        expect(proposal.reason).toContain("1 mention,");
+    });
+
+    test("the mail warning does not say that anything is blurred", () => {
+        const [proposal] = mailWarning.propose(factsWith([at(3, "Doručená pošta")]), contextWith());
+
+        expect(proposal.reason).not.toContain("Addresses are blurred");
+    });
+});
+
+describe("faces from a second recording", () => {
+    const left: Box = { x: 0.05, y: 0.1, width: 0.07, height: 0.13 };
+
+    test("the lips shift is part of what the other recording covers", () => {
+        expect(coveredBy(other("bob"), 60, 1)).toEqual({ fromSec: 0, toSec: 59 });
+        expect(coveredBy(other("bob"), 60, -1)).toEqual({ fromSec: 1, toSec: 60 });
+    });
+
+    test("a head in a part without the webcam window is no window", () => {
+        const layout = [{ kind: "stack" as const, fromSec: 20, toSec: 30, seam: 0.4, webcam: HEAD, game: HEAD }];
+        const facts = factsWith(heads(0, 10, () => left));
+
+        expect(ownFace(facts, contextWith({ layout }), 0, 10)).toEqual({ box: left, isWindow: false });
+    });
+
+    test("the face of the other one is the one of the turn that is shown", () => {
+        const turns = [
+            { fromSec: 1, toSec: 2, face: left },
+            { fromSec: 8, toSec: 9, face: HEAD },
+        ];
+
+        expect(theirFace(turns, 7, 11)).toBe(HEAD);
+        expect(theirFace(turns, 0, 3)).toBe(left);
     });
 });

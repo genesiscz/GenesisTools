@@ -1,6 +1,7 @@
 import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { buildActivity } from "../activity";
+import { AUDIENCES } from "../audience/levels";
 import type { Clip } from "../clip";
 import { lastChangeOf } from "../clip-exports";
 import { proposeAndGuard, proposeForMovie, viewersOf } from "../clip-proposals";
@@ -196,10 +197,13 @@ export function registerClipRunners({
             return told(id);
         }
     );
-    const exportSchema = z.object({ clipId, variant: z.string().optional() });
-    jobs.handle("clip.export", exportSchema, async ({ clipId: id, variant }, { signal }) => {
+    const exportSchema = z.object({
+        ...{ clipId, variant: z.string().optional() },
+        audience: z.enum(AUDIENCES).optional(),
+    });
+    jobs.handle("clip.export", exportSchema, async ({ clipId: id, variant, audience }, { signal }) => {
         await deps.loadFullQuality(id, signal);
-        const made = await exportClip({ clip: clipOf(id), variant, deps, signal });
+        const made = await exportClip({ clip: clipOf(id), variant, atLeast: audience, deps, signal });
         const answer = { ...told(id), ...made };
         await checkPlans(id, signal);
         return answer;

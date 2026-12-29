@@ -82,7 +82,8 @@ export function groupWords<W extends CardWord>(words: readonly W[], size: CardSi
 
     return joinLonely(
         groups.filter((group) => group.length > 0),
-        most
+        most,
+        letters
     );
 }
 
@@ -91,6 +92,7 @@ const isHanging = (last: CardWord, next: CardWord) =>
     (/^\p{L}$/u.test(last.text) || (/^\p{Lu}[\p{L}\p{N}]*$/u.test(last.text) && /^\p{N}+\P{L}*$/u.test(next.text))) &&
     !last.typed &&
     !next.typed &&
+    next.speaker === last.speaker &&
     next.fromSec - last.toSec < PAUSE_SEC;
 
 /** The words with whatever hangs on them at the end of the group before: "v", "z GTA". */
@@ -112,8 +114,9 @@ const GIVES_FROM = 3;
  * One quiet word alone blinks. It joins the group before or after it when no pause stands between them, or it gets the
  * last word of a full one.
  */
-function joinLonely<W extends CardWord>(groups: W[][], most: number): W[][] {
+function joinLonely<W extends CardWord>(groups: W[][], most: number, letters: number): W[][] {
     const joinedGroups: W[][] = [];
+    const fits = (words: readonly W[]) => [...joined(words)].length <= letters;
 
     for (const group of groups) {
         const before = joinedGroups.at(-1);
@@ -128,21 +131,38 @@ function joinLonely<W extends CardWord>(groups: W[][], most: number): W[][] {
         const lonely = (group.length === 1 && group[0].z < LOUD_Z) || (before?.length === 1 && before[0].z < LOUD_Z);
         const sameVoice = last && last.z >= LOUD_Z === group[0].z >= LOUD_Z;
 
-        if (near && lonely && sameVoice && (before?.length ?? 0) + group.length <= most && !endsSentence(last.text)) {
+        if (
+            near &&
+            lonely &&
+            sameVoice &&
+            before.length + group.length <= most &&
+            fits([...before, ...group]) &&
+            !endsSentence(last.text)
+        ) {
             before.push(...group);
-        } else if (
+            continue;
+        }
+
+        const gives =
             near &&
             sameVoice &&
             group.length === 1 &&
             group[0].z < LOUD_Z &&
             before.length >= GIVES_FROM &&
-            !endsSentence(last.text)
-        ) {
-            before.pop();
-            joinedGroups.push(takenOff(before, [last, ...group]));
-        } else {
-            joinedGroups.push([...group]);
+            !endsSentence(last.text);
+
+        if (gives) {
+            const rest = before.slice(0, -1);
+            const moved = takenOff(rest, [last, ...group]);
+
+            if (fits(moved)) {
+                before.length = rest.length;
+                joinedGroups.push(moved);
+                continue;
+            }
         }
+
+        joinedGroups.push([...group]);
     }
 
     return joinedGroups;
@@ -187,17 +207,26 @@ export interface Cards<W extends CardWord = CardWord> {
  * The cards with their times. A card holds until the next one when the pause between them is short, so the picture does
  * not blink. One that is too fast to read takes the free time around it first, and then it loses its filler words.
  */
-export function cardsOf<W extends CardWord>(words: readonly W[], size: CardSize, durationSec: number): Cards<W> {
+export function cardsOf<W extends CardWord>(
+    words: readonly W[],
+    size: CardSize,
+    durationSec: number,
+    /** Nothing stands before this second. */
+    fromSec = 0
+): Cards<W> {
     const all = groupWords(words, size);
     const groups = all.filter((group) => !saysNothing(group));
     let dropped = all.flat().length - groups.flat().length;
-    let free = 0;
+    let free = fromSec;
     const cards = groups.map((group, index): CaptionCard<W> => {
         const next = groups[index + 1]?.[0].fromSec ?? durationSec;
         const start = group[0].fromSec;
         const end = Math.max(group.at(-1)?.toSec ?? start, start + LEAST_SEC);
         const usual = Math.min(next, next - end < SHORT_PAUSE_SEC ? next : end + AFTER_SEC, durationSec);
-        const card = { fromSec: start, toSec: Math.max(usual, start + LEAST_SEC), words: group };
+        // The shortest card never stands into the next one or past the clip. Words said at the same second keep it.
+        const bound = Math.min(next, durationSec);
+        const least = bound > start ? Math.min(start + LEAST_SEC, bound) : start + LEAST_SEC;
+        const card = { fromSec: start, toSec: Math.max(usual, least), words: group };
         const need = (now: readonly CardWord[]) => lettersOf(now) / READ_CHARS_PER_SEC;
 
         if (card.toSec - card.fromSec < need(group)) {
@@ -215,4 +244,45 @@ export function cardsOf<W extends CardWord>(words: readonly W[], size: CardSize,
         return card;
     });
     return { cards, dropped, fast: cards.filter((card) => rateOf(card) > READ_CHARS_PER_SEC + 0.5).length };
+}
+
+/**
+ * The same for a clip that is cut inside. No card stands on both sides of the edge of a cut, so a word that was cut out is
+ * never read beside one that is heard. The words of a cut keep cards of their own: they never play, and they are there
+ * when the cut is taken back.
+ */
+export function cardsAround<W extends CardWord>(
+    words: readonly W[],
+    size: CardSize,
+    durationSec: number,
+    cuts: ReadonlyArray<{ from: number; to: number }>
+): Cards<W> {
+    const edges = [0, ...cuts.flatMap(({ from, to }) => [from, to]), durationSec];
+    const parts = edges.slice(1).map((toSec, index) => {
+        const fromSec = edges[index];
+        const isLast = index === edges.length - 2;
+        const own = words.filter((word) => {
+            const middle = (word.fromSec + word.toSec) / 2;
+            return (index === 0 || middle >= fromSec) && (isLast || middle < toSec);
+        });
+        const made = cardsOf(own, size, toSec, fromSec);
+        // A cut begins a little after its word, for the air. A card that began with the word was seen in that air.
+        const inside = (second: number) => Math.min(Math.max(second, fromSec), toSec);
+        const cards = made.cards.map((card) => ({
+            ...card,
+            fromSec: inside(card.fromSec),
+            toSec: inside(card.toSec),
+            words: card.words.map((word) => ({
+                ...word,
+                fromSec: inside(word.fromSec),
+                toSec: inside(word.toSec),
+            })),
+        }));
+        return { ...made, cards: cards.filter((card) => card.toSec > card.fromSec) };
+    });
+    return {
+        cards: parts.flatMap(({ cards }) => cards),
+        dropped: parts.reduce((sum, { dropped }) => sum + dropped, 0),
+        fast: parts.reduce((sum, { fast }) => sum + fast, 0),
+    };
 }

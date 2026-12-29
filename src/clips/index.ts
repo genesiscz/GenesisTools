@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { runTool } from "@genesiscz/utils/cli";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { Command } from "commander";
 import { CLIPS_REGISTRARS } from "./registrars";
@@ -40,5 +41,5 @@ if (OWN_WAY.has(name)) {
     await run();
 } else {
     const { workHere } = await import("./lib/work-here");
-    await workHere(`tools clips ${name}`, run, endNow);
+    await workHere(`${toolCommand("clips")} ${name}`, run, endNow);
 }

@@ -604,7 +604,13 @@ export async function kickClipPage({ channel, sort, range, cursor, signal }: Cli
         const after = page.cursor && page.cursor !== next ? `${channelId}:${page.cursor}` : null;
 
         if (page.clips.length > 0 || !after) {
-            return { clips: page.clips.map((raw) => toClip(raw, null)), next: after, partial: null };
+            // A cursor that repeats leads nowhere, although Kick says more follow: the list is cut.
+            const stuck = Boolean(page.cursor) && !after;
+            return {
+                clips: page.clips.map((raw) => toClip(raw, null)),
+                next: after,
+                partial: stuck ? page.clips.length : null,
+            };
         }
 
         next = page.cursor ?? "";

@@ -8,6 +8,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { hasYes, proofOf, videoNeeds } from "./check";
 import { sourceNames } from "./cited";
 import { DRAWINGS, drawingNamed } from "./drawings";
+import { countedTo } from "./drawings/cube";
 import { checkSentence, faultsOf, numbersIn, sumOf } from "./evidence";
 import { placeScenes, stretchesOf } from "./layout";
 import { makeAgain, makeParts } from "./make";
@@ -18,6 +19,7 @@ import { maySay, proofKey } from "./proof";
 import { SCIENCE } from "./science";
 import { giveVerdict, OtherWords, setScript } from "./script";
 import { scriptKey } from "./script-key";
+import { panSideOf } from "./shots";
 import { voicedStretch } from "./sound";
 import { addFact, addSource, siteOf } from "./sources";
 import { captionWords, unspoken, voiceNeed, wordStarts, wordsKey } from "./spoken";
@@ -777,4 +779,22 @@ describe("a drawing", () => {
         }
         // Every drawing is painted three times: a loaded Mac needed more than the usual 5 s for it.
     }, 20_000);
+});
+
+test("a division by zero is no sum", () => {
+    expect([sumOf("1 / 0 = 5"), sumOf("1 / 0 / 1 = 0"), sumOf("10 / 2 = 5")?.result]).toEqual([null, null, 5]);
+});
+
+test("the cube ends at its target, also one with places behind the point", () => {
+    expect([countedTo(1.5, 1), countedTo(2.25, 1), countedTo(100, 0.555), countedTo(100, 1)]).toEqual([
+        1.5, 2.25, 56, 100,
+    ]);
+});
+
+test("a picture that pans never shows an empty edge", () => {
+    for (const scaled of [1200, 1300, 2000]) {
+        expect(panSideOf(scaled, 1080)).toBeLessThanOrEqual(Math.max(0, (scaled * 0.95 - 1080) / 2));
+    }
+
+    expect(panSideOf(2000, 1080)).toBe(324);
 });

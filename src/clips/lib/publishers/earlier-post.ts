@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { PostingDeps } from "./deps";
 import type { PostRecord } from "./post-record";
 import { mayBeThere, reachOf } from "./reach";
@@ -109,7 +110,7 @@ export function earlierPost(deps: Pick<PostingDeps, "publishers">, parts: Earlie
     }
 
     if (earlier.state === "scheduled") {
-        const message = `${earlier.platform} already holds this clip until its time; change it with: tools clips plans`;
+        const message = `${earlier.platform} already holds this clip until its time; change it with: ${toolCommand("clips plans")}`;
         return { findings: [missing("once", message)], resumes: false };
     }
 

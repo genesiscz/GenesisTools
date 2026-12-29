@@ -49,8 +49,9 @@ class Track {
     holes(startSec: number, endSec: number): MediaHole[] {
         const step = this.steps.toSorted((a, b) => a - b)[Math.floor(this.steps.length / 2)] ?? 0;
         const inside = this.gaps
-            .map(({ fromSec, toSec }) => ({ fromSec: fromSec + step, toSec }))
-            .filter(({ fromSec, toSec }) => toSec - Math.max(fromSec, startSec) > HOLE_SEC);
+            // Nothing before the start of the movie is seen, so a hole begins there at the earliest.
+            .map(({ fromSec, toSec }) => ({ fromSec: Math.max(fromSec + step, startSec), toSec }))
+            .filter(({ fromSec, toSec }) => toSec - fromSec > HOLE_SEC);
         const before = this.first - startSec > END_SEC ? [{ fromSec: startSec, toSec: this.first }] : [];
         const after = endSec - this.end - step > END_SEC ? [{ fromSec: this.end + step, toSec: endSec }] : [];
         return [...before, ...inside, ...after].map(({ fromSec, toSec }) => ({

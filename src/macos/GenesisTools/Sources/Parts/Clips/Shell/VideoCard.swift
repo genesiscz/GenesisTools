@@ -90,6 +90,8 @@ final class CardPictures {
             guard asked[kind] != seen else { continue }
             asked[kind] = seen
             Task {
+                let span = HubPerf.begin("clips.videos.cardPicture", video.id, awaits: true)
+                defer { span.end() }
                 let path = try? await backend.call(ClipsAPI.CompilationCard.self, .init(id: video.id, card: kind.rawValue, width: 960)).path
                 guard asked[kind] == seen else { return }
                 if let path { paths[kind] = path } else { asked[kind] = nil }

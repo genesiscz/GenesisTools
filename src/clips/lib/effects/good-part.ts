@@ -106,6 +106,14 @@ function holesIn(facts: FactsFile, { fromSec, toSec }: Part, leastSec: number): 
         .filter((run) => run.toSec - run.fromSec >= leastSec - 2 * HOLE_ROOM_SEC);
 }
 
+/** What is left of a stretch when the best moment must stay whole. */
+function outside(hole: Part, keep: Part): Part[] {
+    return [
+        { fromSec: hole.fromSec, toSec: Math.min(hole.toSec, keep.fromSec) },
+        { fromSec: Math.max(hole.fromSec, keep.toSec), toSec: hole.toSec },
+    ].filter((part) => part.toSec > part.fromSec);
+}
+
 const reactions = (facts: FactsFile): Part[] =>
     REACTS.flatMap(({ id, over }) =>
         signalSource(id)
@@ -134,7 +142,9 @@ function partOf(scene: Scene, lead: number, tail: number): Kept | null {
         return null;
     }
 
-    const all = reactions(facts);
+    // What is cut away already happens to nobody.
+    const isKept = (part: Part) => part.fromSec < whole.toSec && part.toSec > whole.fromSec;
+    const all = reactions(facts).filter(isKept);
     let end = best.toSec;
 
     for (const part of all.filter((item) => item.toSec > best.peakSec)) {
@@ -147,7 +157,7 @@ function partOf(scene: Scene, lead: number, tail: number): Kept | null {
     end = Math.max(end, ...later.filter((part) => part.fromSec - end <= AGAIN_SEC).map((part) => part.toSec));
     const meetings = signalSource("meeting")
         .spans(facts)
-        .filter((span) => span.score >= SECOND_OVER);
+        .filter((span) => span.score >= SECOND_OVER && isKept(span));
     const isMoreToCome = [...later, ...meetings].some((part) => part.fromSec > end);
 
     for (const word of factsOf(facts, "word")) {
@@ -181,9 +191,10 @@ function partOf(scene: Scene, lead: number, tail: number): Kept | null {
     const least = inMode(GOOD_PART.holeSec, context.look.mode);
     const isCut = wait !== null && cutsEnd && wait.toSec - wait.fromSec >= 1;
     const holes = [
-        ...holesIn(facts, part, least).filter(
-            (hole) => !isCut || hole.toSec < wait.fromSec || hole.fromSec > wait.toSec
-        ),
+        ...holesIn(facts, part, least)
+            .flatMap((hole) => outside(hole, best))
+            .filter((hole) => hole.toSec - hole.fromSec >= least - 2 * HOLE_ROOM_SEC)
+            .filter((hole) => !isCut || hole.toSec < wait.fromSec || hole.fromSec > wait.toSec),
         ...(isCut ? [wait] : []),
     ].sort((a, b) => a.fromSec - b.fromSec);
     const gone = holes.reduce((sum, hole) => sum + hole.toSec - hole.fromSec, 0);

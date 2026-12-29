@@ -8,7 +8,7 @@ import { discardParts } from "@app/video/stream/download";
 import { twitchVodPlaylistUrl } from "@app/video/twitch/api";
 import { CONTAINER_CLOCK_FILTER } from "@genesiscz/utils/audio/converter";
 import { out } from "@genesiscz/utils/logger";
-import { runVideoCommand } from "@genesiscz/utils/video/process";
+import { runVideoCommand, VideoCommandExitError } from "@genesiscz/utils/video/process";
 import { z } from "zod";
 import { readJsonFile, writeJsonFile } from "./json-file";
 
@@ -48,7 +48,7 @@ export async function soundPlayback(vod: Vod, signal?: AbortSignal): Promise<Vod
 /** The saved levels of a range, cut from any saved file that covers it. */
 export function savedLevels(cacheDir: string, fromSec: number, toSec: number): Loudness | null {
     for (const name of existsSync(cacheDir) ? readdirSync(cacheDir) : []) {
-        const range = /^loudness-(\d+)-(\d+)\.json$/.exec(name);
+        const range = /^loudness-(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\.json$/.exec(name);
 
         if (!range || Number(range[1]) > fromSec || Number(range[2]) < toSec) {
             continue;
@@ -56,8 +56,17 @@ export function savedLevels(cacheDir: string, fromSec: number, toSec: number): L
 
         const saved = readJsonFile(join(cacheDir, name), loudnessSchema);
 
-        if (saved) {
-            const start = fromSec - saved.fromSec;
+        if (!saved) {
+            continue;
+        }
+
+        const start = fromSec - saved.fromSec;
+        const isSameRange = Number(range[1]) === fromSec && Number(range[2]) === toSec;
+        // The file of this very range is all that the source had. Another one has to hold the asked seconds, on whole
+        // seconds; the sound can end a second before the length that the video names.
+        const holds = Number.isInteger(start) && saved.db.length >= start + (toSec - fromSec) - 1;
+
+        if (isSameRange || holds) {
             return { version: 1, fromSec, db: saved.db.slice(start, start + toSec - fromSec) };
         }
     }
@@ -138,7 +147,7 @@ export async function soundLevels({
         count = 0;
     };
 
-    await runVideoCommand({
+    const decoding = runVideoCommand({
         command: [
             "ffmpeg",
             "-v",
@@ -186,6 +195,17 @@ export async function soundLevels({
             }
         },
     });
+
+    try {
+        await decoding;
+    } catch (error) {
+        // With the picture left out, a movie without sound has nothing that ffmpeg could write.
+        if (error instanceof VideoCommandExitError && error.message.includes("does not contain any stream")) {
+            return [];
+        }
+
+        throw error;
+    }
 
     if (count > window / 2) {
         close();

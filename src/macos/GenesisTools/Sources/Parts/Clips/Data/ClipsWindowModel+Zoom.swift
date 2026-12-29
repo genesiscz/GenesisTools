@@ -25,27 +25,33 @@ extension ClipsWindowModel {
         guard let cut = stripCuts.last(where: { $0.from <= second }) ?? stripCuts.first else { return [] }
         let stream = CGSize(width: sourceShape * 10_000, height: 10_000)
         return cut.parts.map { part in
-            let shown = StripCut.filled(part.source, aspect: part.place.width * 9 / max(0.001, part.place.height * 16), of: stream)
+            let shown = StripCut.filled(part.source, aspect: part.place.width * stageShape / max(0.001, part.place.height), of: stream)
             return Laid(source: CGRect(x: shown.minX / stream.width, y: shown.minY / stream.height, width: shown.width / stream.width, height: shown.height / stream.height), canvas: part.place)
         }
     }
 
     /// Where an element stands on the stream. A zoom of the finished picture shows as the piece of the stream that it fills it with.
     func streamBox(of item: ClipsItem) -> ClipsBox? {
-        guard let box = item.box, item.space == .canvas else { return item.box }
-        let middle = CGPoint(x: box.middle.x, y: box.middle.y), all = laid(at: item.fromSec)
+        let second = zoomSecond(item)
+        guard let box = item.box(at: second), item.space == .canvas else { return item.box }
+        let middle = CGPoint(x: box.middle.x, y: box.middle.y), all = laid(at: second)
         guard let part = all.first(where: { $0.canvas.contains(middle) }) ?? all.last else { return nil }
         let at = part.onStream(middle), width = box.width / part.canvas.width * part.source.width, height = box.height / part.canvas.height * part.source.height
         return ClipsBox(x: at.x - width / 2, y: at.y - height / 2, width: width, height: height)
     }
 
-    /// The zoom of the finished picture that a frame on the stream means. Its middle stays on what the clip shows there.
+    /// A zoom with keys shows its frame at the playhead, and any other one at its start.
+    private func zoomSecond(_ item: ClipsItem) -> Double { item.motion == nil ? item.fromSec : item.keySecond(player.second) }
+
+    /// The zoom of the finished picture that a frame on the stream means, or a key of it at the playhead. Its middle stays on what the clip shows there.
     func canvasZoom(_ item: ClipsItem, at box: ClipsBox) -> [String: ClipsJSON] {
-        let middle = CGPoint(x: box.middle.x, y: box.middle.y), all = laid(at: item.fromSec)
+        let second = zoomSecond(item), middle = CGPoint(x: box.middle.x, y: box.middle.y), all = laid(at: second)
         guard let part = all.first(where: { $0.source.contains(middle) }) ?? all.min(by: { Self.distance(middle, $0.source) < Self.distance(middle, $1.source) }) else { return [:] }
         let inside = CGPoint(x: min(part.source.maxX, max(part.source.minX, middle.x)), y: min(part.source.maxY, max(part.source.minY, middle.y))), at = part.onCanvas(inside)
         let side = box.width / part.source.width * part.canvas.width
-        return ["scale": .number((min(4, max(1.05, 1 / max(0.25, side))) * 100).rounded() / 100), "focus": .fields(["x": .number(min(1, max(0, at.x))), "y": .number(min(1, max(0, at.y)))])]
+        let scale = ClipsJSON.number((min(4, max(1.05, 1 / max(0.25, side))) * 100).rounded() / 100), x = ClipsJSON.number(min(1, max(0, at.x))), y = ClipsJSON.number(min(1, max(0, at.y)))
+        if item.motion?.isByHand == true { return ["key": .fields(["at": .number(second), "scale": scale, "x": x, "y": y])] }
+        return ["scale": scale, "focus": .fields(["x": x, "y": y])]
     }
 
     private static func distance(_ point: CGPoint, _ rect: CGRect) -> CGFloat { hypot(point.x - min(rect.maxX, max(rect.minX, point.x)), point.y - min(rect.maxY, max(rect.minY, point.y))) }

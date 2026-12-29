@@ -1,11 +1,13 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
+import { AUDIENCES } from "../lib/audience/levels";
+import { videoAudience } from "../lib/audience/of-video";
 import type { PlanChange } from "../lib/compilation/change";
 import { entryNamed } from "../lib/compilation/entry-name";
 import { readCompilation } from "../lib/compilation/store";
 import { type CardLook, NO_CAPTIONS, OWN_CAPTIONS } from "../lib/compilation/types";
-import { changeNow, type JsonFlag } from "./compilation-output";
+import { changeNow, type JsonFlag, show } from "./compilation-output";
 
 interface CardFlags extends JsonFlag {
     words?: string;
@@ -20,6 +22,8 @@ interface CardFlags extends JsonFlag {
 }
 
 const USUAL_SECONDS = { intro: 3, end: 4 };
+/** No level for the whole video: every clip keeps its own. */
+const EACH_ITS_OWN = "own";
 
 function lookOf(flags: CardFlags, was: CardLook = {}): CardLook | null {
     if (flags.plain) {
@@ -79,6 +83,31 @@ export function registerCards(compilation: Command): void {
             .option("--json", "print as JSON")
             .action((id: string, flags: CardFlags) => changeNow(id, cardChange(id, which, flags), flags));
     }
+
+    compilation
+        .command("audience <video> [level]")
+        .description(
+            `who may watch it: one level for all of its clips (${AUDIENCES.join(", ")}), or "${EACH_ITS_OWN}"; without a level what each one would do`
+        )
+        .option("--json", "print as JSON")
+        .action(async (id: string, level: string | undefined, flags: JsonFlag) => {
+            if (level !== undefined) {
+                const audience = AUDIENCES.find((known) => known === level) ?? null;
+
+                if (!audience && level !== EACH_ITS_OWN) {
+                    throw new Error(
+                        `There is no level "${level}". There are: ${[...AUDIENCES, EACH_ITS_OWN].join(", ")}`
+                    );
+                }
+
+                await changeNow(id, { op: "audience", audience }, flags);
+                return;
+            }
+
+            const shown = await videoAudience(id);
+            const rows = shown.levels.map((row) => `${row.id === shown.level ? "* " : "  "}${row.id}: ${row.say}`);
+            show(flags, shown, [shown.say, ...rows].join("\n"));
+        });
 
     compilation
         .command("captions <video> <style> [entry]")

@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { mapPool } from "@genesiscz/utils/async";
 import { FRAME_FORMATS, formatNamed } from "@genesiscz/utils/recording-editor/formats";
 import { cardsLeadUs } from "@genesiscz/utils/recording-editor/overlays";
 import {
@@ -9,13 +11,16 @@ import {
 } from "@genesiscz/utils/recording-editor/project";
 import { knownClip } from "../clip";
 import { clipName } from "../clip-name";
+import { clipDir } from "../paths";
 import { readDraft } from "../prepare/state";
 import type { CompilationDetail, CompilationEntry, CompilationRow } from "../service/areas/compilation/protocol";
 import { clipIdOf, finishedSec, isJoined, masterOf, movieOf, settled, topFor } from "./build";
 import { captionsOf } from "./captions";
 import { isClipPart } from "./cards";
 import { type ChapterPart, type Chapters, chaptersOf } from "./chapters";
+import { faceFilesOf } from "./face-now";
 import { NOTE_FIELDS } from "./fields";
+import { madeOf } from "./made";
 import { partPoster, placeParts, readPart } from "./part-files";
 import { type PartPlan, planParts, planWhole } from "./parts";
 import type { ByHand } from "./plan-top";
@@ -23,7 +28,7 @@ import { partState } from "./render-part";
 import { compilationRows, stepNames } from "./store";
 import { ITEMS } from "./top-items";
 import type { PlacedPart } from "./top-write";
-import { type Compilation, noteOf, planSchema, type Quality, transitionOf } from "./types";
+import { type Built, type Compilation, noteOf, planSchema, type Quality, transitionOf } from "./types";
 
 /** A compilation as the window, the command line and an agent read it. Nothing here renders or changes anything. */
 
@@ -120,7 +125,9 @@ function entryView(whole: Whole, plan: PartPlan, index: number, chapters: Chapte
     const { entry, clip, key, lines, played } = plan;
     const isHis = (item: string) => byHand.some((row) => row.item === item);
     const place = finished.find((part) => part.entry === entry.id);
-    const before = finished.findLast((part) => finished.indexOf(part) < index);
+    // `finished` has the playable entries only, so the earlier ones are taken from the plan.
+    const earlier = new Set(whole.plans.slice(0, index).map((item) => item.entry.id));
+    const before = finished.findLast((part) => earlier.has(part.entry));
     const part = (quality: Quality) =>
         readPart(id, quality, key) ? "have" : (partState(id, quality, key) ?? "to-make");
     const chosen = transitionOf(compilation, entry);
@@ -157,6 +164,7 @@ export async function compilationDetail(id: string, work: WorkNow = NO_WORK): Pr
     return {
         compilation: { ...planSchema.parse(compilation), version, id, createdAt, updatedAt },
         state: stateOf(whole, work),
+        made: madeOf(compilation, plans),
         clipId: knownClip(clipIdOf(id)) ? clipIdOf(id) : null,
         durationSec: edit ? round(finishedSec(edit)) : 0,
         entries: plans.map((plan, index) => entryView(whole, plan, index, chapters)),
@@ -176,31 +184,48 @@ export const shownChapters = ({ chapters, text, why }: Chapters): CompilationDet
 export const chaptersNow = async (id: string): Promise<CompilationDetail["chapters"]> =>
     shownChapters(chaptersOf((await wholeOf(id)).finished));
 
-/** The list. The length and the state come from the last build and not from a look at every clip, so it is there at once. */
-export function compilationList(workOf: (id: string) => WorkNow = () => NO_WORK): CompilationRow[] {
-    return compilationRows().flatMap((row): CompilationRow[] => {
-        if (!row.ok) {
-            return [];
-        }
+/**
+ * Whether nothing that decides the preview was written after it was built: then the list needs no look at every clip.
+ * A later write of the same content costs that look and nothing else, so the list and the page can never disagree.
+ */
+function untouched(compilation: Compilation, built: Built): boolean {
+    const at = Date.parse(built.at);
+    const format = formatNamed(compilation.format);
+    const ids = built.parts.filter(isClipPart).map(({ entry }) => entry);
+    const entries = compilation.entries.map(({ id }) => id);
 
-        const compilation = row.value;
-        const { id, title, format, entries, updatedAt } = compilation;
-        const master = masterOf(compilation);
-        const built = master?.built.parts.filter(isClipPart).map(({ entry }) => entry) ?? [];
-        const isNow = Bun.deepEquals(
-            built,
-            entries.map((entry) => entry.id)
-        );
-        const [first] = entries;
-        return [
-            {
+    if (!Bun.deepEquals(ids, entries) || Date.parse(compilation.updatedAt) > at) {
+        return false;
+    }
+
+    return compilation.entries.every(({ clipId }) => {
+        const clip = knownClip(clipId);
+        const files = clip ? [clip.movie, join(clipDir(clipId), "clip.json"), ...faceFilesOf(clip, format.id)] : [];
+        return clip !== null && files.every((path) => (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) <= at);
+    });
+}
+
+/** The list. The state is the one of the page of the video: every look that can change it is the same one. */
+export async function compilationList(workOf: (id: string) => WorkNow = () => NO_WORK): Promise<CompilationRow[]> {
+    const rows = compilationRows().flatMap((row) => (row.ok ? [row.value] : []));
+    return mapPool({
+        items: rows,
+        jobs: 1,
+        task: async (compilation): Promise<CompilationRow> => {
+            const { id, title, format, entries, updatedAt } = compilation;
+            const master = masterOf(compilation);
+            const work = workOf(id);
+            const isKnown = master !== null && untouched(compilation, master.built);
+            const isNow = isKnown || (master !== null && !work.jobId && (await wholeOf(id)).isNow);
+            const [first] = entries;
+            return {
                 ...{ id, title, format, entries: entries.length, updatedAt },
                 durationSec: master ? round(finishedSec(readProject(master.path))) : 0,
-                state: stateOf({ compilation, isNow }, workOf(id)),
+                state: stateOf({ compilation, isNow }, work),
                 poster: first ? posterOf(id, first.clipId, master?.built.parts.find(isClipPart)?.key ?? "") : null,
                 clipId: master && existsSync(movieOf(id, master.quality)) ? clipIdOf(id) : null,
-            },
-        ];
+            };
+        },
     });
 }
 

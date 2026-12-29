@@ -54,11 +54,23 @@ final class ShellModel {
     /// The same lists for the tab of a streamer's page, so that Browse keeps what it shows.
     let viewers: BrowseModel
     let drawing: StageDrawing
-    private(set) var place = Place.today
-    private(set) var inner: Inner?
-    var isListHidden = false
+    private(set) var place = Place.today { didSet { noteArea() } }
+    private(set) var inner: Inner? { didSet { noteArea() } }
+
+    /// Every stall and dropped frame line names the screen (GenesisKit PerfContext). Never a name: a streamer's page is
+    /// "streamer" and a clip is "clip".
+    private func noteArea() {
+        let page = switch inner {
+        case .clip: "clip"
+        case .text: "text"
+        case .recording: "recording"
+        case nil: if case .streamer = place { "streamer" } else { place.title }
+        }
+        PerfContext.area = "clips › \(page)"
+    }
+    var isListHidden = false { didSet { if isListHidden != oldValue { HubMainBusy.measure("clips.shell.list") } } }
     /// The panel over the page that lists what runs.
-    var showsWork = false
+    var showsWork = false { didSet { if showsWork, !oldValue { HubMainBusy.measure("clips.work.open") } } }
 
     var today: ClipsLoad<ClipsToday> = .idle
     var clips: ClipsLoad<[ClipCard]> = .idle
@@ -75,10 +87,16 @@ final class ShellModel {
     /// ⌘F puts the keyboard into the field of the wall.
     var findRequests = 0
     /// The reason that the wall shows alone, and the word it is searched for.
-    var filter = Filter.all { didSet { if filter != oldValue { stageFollowsWall() } } }
+    var filter = Filter.all {
+        didSet {
+            guard filter != oldValue else { return }
+            HubMainBusy.measure("clips.wall.filter")
+            stageFollowsWall()
+        }
+    }
     var query = "" { didSet { if query != oldValue { stageFollowsWall() } } }
 
-    private(set) var chosen: String?
+    private(set) var chosen: String? { didSet { light() } }
     /// What a person decided and the service has not said yet, so that a late answer never puts an old word back.
     var decided: [String: ClipCard.Stage] = [:]
     var steps: [Step] = []
@@ -116,7 +134,11 @@ final class ShellModel {
         studio.tell = { [weak work] in work?.notice = .init(text: $0, isError: $1) }
         studio.showClip = { [weak self] in self?.open(clip: $0) }
         compilations.tell = { [weak work] in work?.notice = $0 }
+        compilations.untell = { [weak work] path in if work?.notice?.link == .reveal(path) { work?.notice = nil } }
         compilations.showClip = { [weak self] in self?.open(clip: $0) }
+        compilations.showInVideo = { [weak self] in self?.open(clip: $0, in: $1) }
+        compilations.editMovie = { [weak work] in work?.openInEditor(movie: $0) }
+        work.onReturn = { [weak compilations] in compilations?.returned() }
         compilations.postClip = { [weak self] in self?.open(text: $0) }
         compilations.nameOf = { [weak work] in work?.streamerName($0) ?? $0 }
         compilations.isInFront = { [weak self] in self.map { $0.place == .compilations && $0.inner == nil } ?? false }
@@ -171,6 +193,7 @@ final class ShellModel {
 
     private func wire(_ model: BrowseModel) {
         model.tell = { [weak work] in work?.notice = $0 }
+        model.isMuted = { [weak self] in self.map { $0.player.muted || $0.player.silent } ?? true }
         model.showClip = { [weak self] in self?.open(clip: $0) }
         model.showRecording = { [weak self] in self?.open(recording: $0) }
         model.showVideo = { [weak self] id in
@@ -194,6 +217,7 @@ final class ShellModel {
             if place == .compilations { compilations.leave() }
             return
         }
+        HubMainBusy.measure("clips.shell.go")
         leaveInner()
         if place == .studio { studio.left() }
         if place == .compilations { compilations.left() }
@@ -225,7 +249,11 @@ final class ShellModel {
             studio.open(video)
         }
         switch request.place {
-        case .clip(let id): open(clip: id)
+        case .clip(let id):
+            guard let parts = request.inVideo?.split(separator: ":").map(String.init), parts.count == 2 else { return open(clip: id) }
+            go(.compilations)
+            compilations.show(face: "open:\(parts[0]):\(parts[1])")
+            Task { if let shape = await compilations.shape(of: parts[1], in: parts[0]) { open(clip: id, in: shape) } else { open(clip: id) } }
         case .recording(let id): open(recording: id)
         case .streamer(let slug): go(.streamer(slug))
         case .channel: go(.posting)
@@ -235,12 +263,19 @@ final class ShellModel {
         }
     }
 
-    func open(clip id: String) {
+    /// `shape`: the shape of the video that it is opened from.
+    func open(clip id: String, in shape: ClipShape? = nil) {
         if let card = card(id), card.gone != nil { return refuse(card, "changed") }
+        // A video of clips is no clip: its page is where it is changed, and the editor of a clip shows an upright picture.
+        if let video = CompilationModel.video(of: id) {
+            go(.compilations)
+            return compilations.open(video)
+        }
+        HubMainBusy.measure("clips.shell.openClip")
         player.pause()
         playing = nil
         inner = .clip(id)
-        work.open(clip: id)
+        work.open(clip: id, in: shape)
     }
 
     /// The time that a card was carried to, for the page of the text.
@@ -271,6 +306,7 @@ final class ShellModel {
             return
         }
         guard card.ready else { return refuse(card, "posted") }
+        HubMainBusy.measure("clips.shell.openText")
         editorBehind = inner == .clip(id) ? id : nil
         // The editor played its own movie; the stage of this page has the finished clip.
         if editorBehind != nil {
@@ -295,6 +331,7 @@ final class ShellModel {
 
     /// `asked`: the moment that was pressed, by its id.
     func open(recording id: String, at second: Double? = nil, moment asked: String? = nil) {
+        HubMainBusy.measure("clips.shell.openRecording")
         leaveInner()
         player.pause()
         playing = nil
@@ -330,6 +367,7 @@ final class ShellModel {
             return open(clip: clip)
         }
         if let recording, inner != .recording(recording.id) {
+            HubMainBusy.measure("clips.shell.close")
             player.pause()
             work.leave()
             inner = .recording(recording.id)
@@ -337,6 +375,7 @@ final class ShellModel {
             Task { await readPage() }
             return
         }
+        HubMainBusy.measure("clips.shell.close")
         leaveInner()
         if let id = chosen { show(id, plays: false) }
         Task { await readPage() }
@@ -361,6 +400,8 @@ final class ShellModel {
     private(set) var person: StreamerModel?
 
     func readPerson(_ slug: String) async {
+        let span = HubPerf.begin("clips.streamer.open", slug, awaits: true)
+        defer { span.end() }
         let model = person?.slug == slug ? person : nil
         let own = model ?? StreamerModel(slug: slug, backend: backend)
         if model == nil {
@@ -383,8 +424,11 @@ final class ShellModel {
     }
 
     func neverCutOut(_ slug: String, _ never: Bool) {
+        HubMainBusy.measure("clips.streamer.cutOut")
         Task {
             do {
+                let span = HubPerf.begin("clips.streamer.cutOut", slug, awaits: true)
+                defer { span.end() }
                 try await backend.run("streamer.cutout", ["streamer": .text(slug), "never": .flag(never)])
                 await readPage()
             } catch {
@@ -428,7 +472,9 @@ final class ShellModel {
 
     /// The picture on the stage was clicked. A video of the Studio is drawn with its captions first.
     func playOrPause() {
-        if place == .studio, inner == nil { studio.play() } else { player.toggle() }
+        if place == .studio, inner == nil { return studio.play() }
+        HubMainBusy.measure("clips.stage.play")
+        player.toggle()
     }
 
     /// The clip that the pictures of the page Looks are made of: the one on the stage when it has his head, else the first that has.
@@ -441,8 +487,11 @@ final class ShellModel {
     /// Opens the clip on the stage with one more effect in it.
     /// The style of the page goes into this clip alone; one undo in the editor takes it back.
     func put(style: ClipsCaptions.Style, into clip: String) {
+        HubMainBusy.measure("clips.clip.putStyle")
         Task {
             do {
+                let span = HubPerf.begin("clips.clip.setCaptions", clip, awaits: true)
+                defer { span.end() }
                 _ = try await backend.call(ClipsAPI.SetCaptions.self, .init(clipId: clip, styleId: style.id))
                 work.notice = .init(text: "\(style.title) is in the clip.", link: .clip(clip))
             } catch {
@@ -452,9 +501,12 @@ final class ShellModel {
     }
 
     func put(effect: String, into clip: String) {
+        HubMainBusy.measure("clips.clip.putEffect")
         let second = player.second
         Task {
             do {
+                let span = HubPerf.begin("clips.clip.addEffect", clip, awaits: true)
+                defer { span.end() }
                 try await backend.run("effect.add", ["clipId": .text(clip), "effect": .text(effect), "atSec": .number(second)])
                 open(clip: clip)
             } catch {
@@ -505,6 +557,7 @@ final class ShellModel {
     }
 
     func choose(_ id: String, plays: Bool? = nil) {
+        if plays == nil { HubMainBusy.measure("clips.stage.choose") }
         following?.cancel()
         guard chosen != id || playing != id else {
             // A second press on the clip of the stage plays it or stops it. A step back only brings a clip there.
@@ -556,6 +609,7 @@ final class ShellModel {
 
     /// A post of the week: its clip comes onto the stage, and the keys under it are the ones of the post.
     func choose(post: ClipsPlan.Card, plays: Bool? = nil) {
+        if plays == nil { HubMainBusy.measure("clips.stage.choosePost") }
         posting.chosen = post.id
         posting.picked = nil
         guard chosen != post.clipId || playing != post.clipId else { return }
@@ -565,6 +619,7 @@ final class ShellModel {
 
     /// A kept clip of the week. An empty week shows them large and has no stage; else the marked one is on it.
     func pick(_ clip: ClipCard, plays: Bool? = nil) {
+        if plays == nil { HubMainBusy.measure("clips.stage.pick") }
         posting.picked = clip.id
         guard !invitesPosts, chosen != clip.id || playing != clip.id else { return }
         chosen = clip.id
@@ -575,7 +630,41 @@ final class ShellModel {
     var isDecided: Bool { today.value.map { today in !today.clips.contains { $0.ready && stage(of: $0) == .new } } ?? false }
 
     /// The card that a measurement holds the pointer on. A person's pointer is known to the card alone.
-    var pointed: String?
+    var pointed: String? { didSet { light() } }
+
+    /// Whether one card is chosen and pointed at, as a value of its own: a card that read `chosen` was drawn again at every
+    /// choice, so one click drew every card of the wall.
+    @Observable
+    @MainActor
+    final class CardMark {
+        fileprivate(set) var isChosen = false
+        fileprivate(set) var isPointed = false
+    }
+
+    @ObservationIgnored private var marks: [String: CardMark] = [:]
+    /// The two cards that are lit. The mark of a new card is made from these, so that making it reads nothing that changes.
+    @ObservationIgnored private var lit: (chosen: String?, pointed: String?) = (nil, nil)
+
+    func mark(_ id: String) -> CardMark {
+        if let mark = marks[id] { return mark }
+        let mark = CardMark()
+        (mark.isChosen, mark.isPointed) = (lit.chosen == id, lit.pointed == id)
+        marks[id] = mark
+        return mark
+    }
+
+    private func light() {
+        let next = (chosen: chosen, pointed: pointed)
+        if next.chosen != lit.chosen {
+            lit.chosen.flatMap { marks[$0] }?.isChosen = false
+            next.chosen.flatMap { marks[$0] }?.isChosen = true
+        }
+        if next.pointed != lit.pointed {
+            lit.pointed.flatMap { marks[$0] }?.isPointed = false
+            next.pointed.flatMap { marks[$0] }?.isPointed = true
+        }
+        lit = next
+    }
 
     /// Grows with each step of the keys, for a page that scrolls after them.
     var walked = 0

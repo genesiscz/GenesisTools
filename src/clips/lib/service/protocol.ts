@@ -2,6 +2,7 @@ import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { STYLE_METHODS } from "@genesiscz/utils/recording-editor/style-library/methods";
 import { z } from "zod";
 import { activitySchema } from "../activity";
+import { AUDIENCES } from "../audience/levels";
 import { CANDIDATE_STATES, candidateSchema, candidatesFileSchema } from "../candidates";
 import { CLIP_PLATFORMS, clipChannelSchema, publicationSchema } from "../channels";
 import { clipSchema } from "../clip";
@@ -35,6 +36,7 @@ import { recordingMethods } from "./areas/recording/protocol";
 import { settingsMethods } from "./areas/settings/protocol";
 import { shapeMethods } from "./areas/shape/protocol";
 import { todayMethods } from "./areas/today/protocol";
+import { videoPostMethods } from "./areas/video-post/protocol";
 import { watchMethods } from "./areas/watch/protocol";
 import { wordsMethods } from "./areas/words/protocol";
 import { captionMethods } from "./captions-protocol";
@@ -76,6 +78,8 @@ export const JOB_KINDS = [
     "recording.chat",
     /** Two seconds of the clip with a caption style; the style is in `target.url`. */
     "captions.preview",
+    /** Two seconds of the clip with a word hidden by a mix; the mix is in `target.url`. */
+    "audience.preview",
     /** The pictures of the styles, for all clips. */
     "captions.pictures",
     "clip.titles",
@@ -315,7 +319,7 @@ export const clipsApi = defineApi({
         ...browseMethods(jobSchema),
         ...watchMethods,
         ...wordsMethods,
-        ...audienceMethods(clipDetailSchema),
+        ...audienceMethods(clipDetailSchema, jobSchema),
         ...shapeMethods(clipDetailSchema),
         ...jobMethods(jobSchema),
         ...recordingMethods(jobSchema),
@@ -323,6 +327,7 @@ export const clipsApi = defineApi({
         ...settingsMethods,
         ...studioMethods,
         ...compilationMethods,
+        ...videoPostMethods,
         ...postPlanMethods(jobSchema),
         ...exportMethods,
         ...STYLE_METHODS,
@@ -451,13 +456,14 @@ export const clipsApi = defineApi({
                 format: shape,
                 ids: z.array(id).min(1),
                 state: z.enum(["accepted", "dropped", "proposed"]),
+                replace: z.literal(true).optional(),
             }),
             result: clipDetailSchema.extend({
                 changed: z.array(z.string()),
                 unchanged: z.array(z.string()),
                 warnings: z.array(z.string()),
             }),
-            doc: "Accepts proposals (writes them into the edit) or puts them aside. An accepted one that is dropped or proposed again goes out of the edit. An id may name a version as <id>:<version>.",
+            doc: "Accepts proposals (writes them into the edit) or puts them aside. An accepted one that is dropped or proposed again goes out of the edit. An id may name a version as <id>:<version>; `replace` writes it over what somebody changed in the editor.",
             effect: "reversible",
         }),
         defineMethod({
@@ -554,9 +560,14 @@ export const clipsApi = defineApi({
         }),
         defineMethod({
             name: "clip.export",
-            params: z.object({ clipId: id, variant: z.string().optional() }),
+            params: z.object({
+                clipId: id,
+                variant: z.string().optional(),
+                /** The level of the account that it is for. */
+                audience: z.enum(AUDIENCES).optional(),
+            }),
             result: jobAnswer,
-            doc: "Renders the edit at 1080x1920, as a job. `variant` (<proposal>:<version>) is accepted into the edit first.",
+            doc: "Renders the edit at 1080x1920, as a job. `variant` (<proposal>:<version>) is accepted into the edit first. With `audience` it makes the version for an account of that level beside the clip's own movie, and the clip does not change; a clip that is strict enough is exported as it is.",
             effect: "reversible",
         }),
         defineMethod({

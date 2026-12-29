@@ -31,6 +31,8 @@ extension ShellModel {
     }
 
     func readSides() async {
+        let span = HubPerf.begin("clips.reads.sides", awaits: true)
+        defer { span.end() }
         guard backend.methods.contains(ClipsAPI.Streamers.name) else {
             guard let read = try? await backend.call(ClipsAPI.Overview.self, .init()) else { return }
             let own = read.streamers.filter { $0.clips > 0 || $0.recordings > 0 || $0.candidates > 0 }
@@ -45,6 +47,8 @@ extension ShellModel {
     }
 
     func readWork() async {
+        let span = HubPerf.begin("clips.reads.work", awaits: true)
+        defer { span.end() }
         let now: ClipsWork
         if backend.methods.contains(ClipsAPI.Work.name) {
             guard let read = try? await backend.call(ClipsAPI.Work.self, .init()) else { return }
@@ -58,6 +62,8 @@ extension ShellModel {
     }
 
     func readPage() async {
+        let span = HubPerf.begin("clips.reads.page", awaits: true)
+        defer { span.end() }
         if let recording {
             async let cards: Void = readClips()
             async let page: Void = recording.read()
@@ -98,6 +104,8 @@ extension ShellModel {
     }
 
     func readToday() async {
+        let span = HubPerf.begin("clips.reads.today", awaits: true)
+        defer { span.end() }
         let turn = turn("today")
         do {
             var read = backend.methods.contains(ClipsAPI.Today.name) ? try await backend.call(ClipsAPI.Today.self, .init())
@@ -119,6 +127,8 @@ extension ShellModel {
     }
 
     func readClips() async {
+        let span = HubPerf.begin("clips.reads.clips", awaits: true)
+        defer { span.end() }
         let turn = turn("clips")
         if clips.value == nil { clips = .loading }
         do {
@@ -148,6 +158,8 @@ extension ShellModel {
 
     /// The overview knows the movie of each clip, and only a clip without a picture needs it.
     private func withMovies(_ cards: [ClipCard]) async -> [ClipCard] {
+        let span = HubPerf.begin("clips.reads.movies", "\(cards.count)", awaits: true)
+        defer { span.end() }
         guard cards.contains(where: { $0.isShown && ($0.poster == nil || $0.preview == nil) && $0.movie == nil }) else { return cards }
         if work.overview.value == nil { await work.loadOverview() }
         let movies = Dictionary((work.overview.value?.clips ?? []).map { ($0.id, $0.movie) }, uniquingKeysWith: { own, _ in own })
@@ -166,7 +178,6 @@ extension ShellModel {
     func isNewest(_ page: String, _ turn: Int) -> Bool { reads[page] == turn }
 
     /// The service says the same now, so the window's own word can go.
-    func settle(_ cards: [ClipCard]) {
-        for card in cards where decided[card.id] == card.stage { decided[card.id] = nil }
+    func settle(_ cards: [ClipCard]) {        for card in cards where decided[card.id] == card.stage { decided[card.id] = nil }
     }
 }

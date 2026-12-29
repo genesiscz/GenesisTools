@@ -1,4 +1,5 @@
 import Foundation
+import GenesisKitEditing
 
 extension EditProject {
     /// One word of a text in another colour, counted from 0; without a colour it takes the look's accent.
@@ -12,10 +13,23 @@ extension EditProject {
         var toUs: Int64
     }
 
-    struct TextKey: Codable, Equatable {
+    /// Without a size, an opacity or a turn a key has the ones of the text.
+    struct TextKey: Codable, Equatable, MotionTimed {
         var atUs: Int64
         var x: Double
         var y: Double
+        var size: Double?
+        var opacity: Double?
+        var turn: Double?
+        var ease: MotionEase?
+    }
+
+    struct ZoomKey: Codable, Equatable, MotionTimed {
+        var atUs: Int64
+        var scale: Double
+        var x: Double
+        var y: Double
+        var ease: MotionEase?
     }
 
     enum TextVoice: String, Codable { case shout }
@@ -72,9 +86,12 @@ extension EditProject {
         var root = root
         root["captionsStyle"] = nil
         guard root["captionsLook"] == nil, old["kind"] as? String != CaptionKind.line.rawValue else { return root }
-        let look = TextLook.karaoke(color: old["color"] as? String ?? CaptionsStyle().color)
         var looks = root["looks"] as? [String: Any] ?? [:]
-        looks[TextLook.karaokeID] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(look))
+        // A "karaoke" that the file already has is somebody's own, with its own colour.
+        if looks[TextLook.karaokeID] == nil {
+            let look = TextLook.karaoke(color: old["color"] as? String ?? CaptionsStyle().color)
+            looks[TextLook.karaokeID] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(look))
+        }
         root["looks"] = looks
         root["captionsLook"] = TextLook.karaokeID
         return root

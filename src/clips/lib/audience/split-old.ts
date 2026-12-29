@@ -1,4 +1,5 @@
 import { SafeJSON } from "@genesiscz/utils/json";
+import { type TimeValue, timeToUs } from "@genesiscz/utils/recording-editor/plan";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import type { MadeItem } from "../made-item";
 import type { ParamValues } from "../params";
@@ -21,8 +22,15 @@ const SOUND_OF: Readonly<Record<string, ParamValues>> = {
 const PAD_SEC = 0.07;
 const NEAR_SEC = 0.01;
 
+/** A saved time is a number of seconds, or text as "0:12" and "12s". */
+const secondsOf = (time: TimeValue): number => (typeof time === "number" ? time : timeToUs(time) / 1e6);
+
 const startOf = (op: EditOp): number | null =>
-    op.op === "audioMute" || op.op === "redact" ? Number(op.from) : op.op === "voiceover" ? Number(op.at ?? 0) : null;
+    op.op === "audioMute" || op.op === "redact"
+        ? secondsOf(op.from)
+        : op.op === "voiceover"
+          ? secondsOf(op.at ?? 0)
+          : null;
 
 /** The old shape had versions; a hidden word of today has none. */
 const isOld = (item: Proposal) => item.effect === EFFECT && item.variants !== undefined;
@@ -56,7 +64,7 @@ function partsOf(old: Proposal, items: readonly MadeItem[], entry: TunedEntry | 
             return [];
         }
 
-        const [fromSec, toSec] = [Number(op.from), Number(op.to)];
+        const [fromSec, toSec] = [secondsOf(op.from), secondsOf(op.to)];
         const isHere = (at: number | null) => at !== null && at >= fromSec - NEAR_SEC && at < toSec;
         const momentSec = Math.round((fromSec + pad) * 1000) / 1000;
         // The times that it hides stay exactly these, also when it is worked out again: two words can be under one tone.
@@ -87,9 +95,13 @@ export function splitBleeps(file: ProposalsFile): ProposalsFile {
         return file;
     }
 
-    const entryOf = (item: Proposal) => {
+    // A proposal that he changed says so itself, and its moment may have moved a little since. The choice next to one that
+    // says nothing is of another word, so it is taken only at exactly the same moment.
+    const entryOf = (item: Proposal): TunedEntry | undefined => {
         const at = item.momentSec ?? item.atSec;
-        return file.tuned?.find((entry) => entry.effect === EFFECT && Math.abs(entry.momentSec - at) < 0.75);
+        const off = (entry: TunedEntry) => Math.abs(entry.momentSec - at);
+        const [nearest] = (file.tuned ?? []).filter((entry) => entry.effect === EFFECT).sort((a, b) => off(a) - off(b));
+        return nearest && off(nearest) < (item.tuned || item.byHand ? 0.75 : 0.001) ? nearest : undefined;
     };
     // One that was only an idea is no idea any more: the list of the rude words has every word.
     const parts = old
@@ -97,6 +109,11 @@ export function splitBleeps(file: ProposalsFile): ProposalsFile {
         .flatMap((item) => partsOf(item, file.made?.[item.id] ?? [], entryOf(item)));
     const { made = {}, tuned = [] } = file;
     const isOldId = new Set(old.map((item) => item.id));
+    // Only what a part replaces goes. A choice for another word, or for a moment that no scan sees now, stays.
+    const replaced = new Set(old.filter((item) => item.state !== "proposed").map(entryOf));
+    const isReplaced = (entry: TunedEntry) =>
+        entry.effect === EFFECT &&
+        (replaced.has(entry) || parts.some((part) => part.tuned?.momentSec === entry.momentSec));
     const kept = Object.entries(made).filter(([id]) => !isOldId.has(id));
     const added = parts.filter((part) => part.proposal.state === "accepted");
     const others = file.proposals.filter((item) => !isOld(item));
@@ -113,10 +130,7 @@ export function splitBleeps(file: ProposalsFile): ProposalsFile {
             : {}),
         ...(file.tuned || parts.length > 0
             ? {
-                  tuned: [
-                      ...tuned.filter((entry) => entry.effect !== EFFECT),
-                      ...parts.flatMap((part) => part.tuned ?? []),
-                  ],
+                  tuned: [...tuned.filter((entry) => !isReplaced(entry)), ...parts.flatMap((part) => part.tuned ?? [])],
               }
             : {}),
     };

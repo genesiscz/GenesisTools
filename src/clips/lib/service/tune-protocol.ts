@@ -134,6 +134,8 @@ export const tuneMethods = <S extends z.ZodRawShape, J extends z.ZodType>(detail
                     bare: z.literal(true).optional(),
                     /** In seconds of the clip's movie. Without it a bare picture shows him where his face is seen well. */
                     atSec: z.number().nonnegative().optional(),
+                    /** The same as a second of what the clip plays, without what is cut out. */
+                    playsAtSec: z.number().nonnegative().optional(),
                     width: z.number().int().min(90).max(1080).optional(),
                 })
                 .strict()
@@ -143,7 +145,9 @@ export const tuneMethods = <S extends z.ZodRawShape, J extends z.ZodType>(detail
                 .refine(({ bare, id: own, effect, look: wanted }) => !bare || (!own && !effect && !wanted), {
                     error: "A bare picture has nothing on it",
                 })
-                .refine(({ bare, atSec }) => bare || atSec !== undefined, { error: "Name the second" }),
+                .refine(({ bare, atSec, playsAtSec }) => bare || atSec !== undefined || playsAtSec !== undefined, {
+                    error: "Name the second",
+                }),
             result: z.object({
                 path: z.string(),
                 width: z.number(),
@@ -218,9 +222,9 @@ export const tuneMethods = <S extends z.ZodRawShape, J extends z.ZodType>(detail
         }),
         defineMethod({
             name: "clip.look",
-            params: z.object({ clipId: id, format: shape, look }).strict(),
+            params: z.object({ clipId: id, format: shape, look, replace: z.literal(true).optional() }).strict(),
             result: changed,
-            doc: "The big switches: layout, zooms, chat, captions, the automatic mode, and who may watch it (audience: raw, grown-ups, every-app or with-children; audience.get says what each would hide). One change of the edit. What a person changed himself stays.",
+            doc: "The big switches: layout, zooms, chat, captions, the automatic mode, and who may watch it (audience: raw, grown-ups, every-app or with-children; audience.get says what each would hide). One change of the edit. A zoom or a message that a person changed himself stays, and a warning says so. A layout or captions that he changed in the editor are only written over with `replace`.",
             effect: "reversible",
         }),
         defineMethod({

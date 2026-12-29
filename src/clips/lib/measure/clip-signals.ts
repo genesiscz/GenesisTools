@@ -107,7 +107,7 @@ export async function clipSignals(
         signal,
     });
     const own = frames.map((frame): FrameNumbers => ({ ...frame, atSec: frame.atSec + startSec }));
-    const homes = places && places.homes.length > 0 ? places.homes : findHomes(own, durationSec);
+    const homes = places && places.homes.length > 0 ? places.homes : findHomes({ frames: own, seenSec: durationSec });
     const lengthSec = recording ? Math.max(recording.toSec, ...pieces.map((piece) => piece.toSec)) : durationSec;
     const saved = recording ? readSignals(recording.vodId)?.signals : undefined;
     const measured = measureSignals(
@@ -115,7 +115,10 @@ export async function clipSignals(
         {
             durationSec: lengthSec,
             tracks: new Tracks(lengthSec, recording ? pieces : [{ fromSec: 0, toSec: durationSec, tracks }]),
-            picture: own.length > 0 ? new PictureTrack(own, sparse.length > 0 ? sparse : own, homes) : null,
+            picture:
+                own.length > 0
+                    ? new PictureTrack({ frames: own, sparse: sparse.length > 0 ? sparse : own, homes })
+                    : null,
             words: null,
             chat: null,
             viewers: null,

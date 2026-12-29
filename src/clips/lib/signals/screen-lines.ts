@@ -5,6 +5,8 @@ import type { PictureTrack } from "./picture-track";
 /** A line that stood on the screen, from its first reading to its last. */
 export interface ScreenLine {
     text: string;
+    /** Every way in which it was read, `text` first: the first reading can be the misread one. */
+    texts: string[];
     box: Box;
     fromSec: number;
     toSec: number;
@@ -45,8 +47,12 @@ export function screenLines(picture: PictureTrack): ScreenLine[] {
             if (same) {
                 same.toSec = atSec;
                 same.readings++;
+
+                if (!same.texts.includes(text)) {
+                    same.texts.push(text);
+                }
             } else {
-                const line = { text, box, fromSec: atSec, toSec: atSec, readings: 1 };
+                const line = { text, texts: [text], box, fromSec: atSec, toSec: atSec, readings: 1 };
                 lines.push(line);
                 open.push(line);
             }

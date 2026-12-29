@@ -1,4 +1,5 @@
 import { SafeJSON } from "@genesiscz/utils/json";
+import { ownValue } from "@genesiscz/utils/object";
 import { z } from "zod";
 import { hexColor } from "./hex-color";
 import { recordingItemId } from "./item-ids";
@@ -297,7 +298,7 @@ function namedLook(
 
     for (
         let n = 2;
-        transitions.looks?.[id] && SafeJSON.stringify(transitions.looks[id]) !== SafeJSON.stringify(look);
+        ownValue(transitions.looks, id) && SafeJSON.stringify(transitions.looks?.[id]) !== SafeJSON.stringify(look);
         n++
     ) {
         id = `${base}-${n}`;

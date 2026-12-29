@@ -39,7 +39,7 @@ enum LookColors {
         return colors.map { $0.uppercased() }.filter { seen.insert($0).inserted }
     }
 
-    static func isColor(_ text: String) -> Bool { text.count == 7 && text.hasPrefix("#") && UInt32(text.dropFirst(), radix: 16) != nil }
+    static func isColor(_ text: String) -> Bool { HexColor.number(text) != nil }
 
     /// "ffe", "#ffe81a" and "FFE81A" as "#FFE81A"; nil for anything else.
     static func read(_ typed: String) -> String? {
@@ -58,6 +58,7 @@ struct LookSwatch: View {
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookSwatch")
         let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
         ZStack {
             if let color { shape.fill(HexColor.color(color)) } else {
@@ -95,6 +96,7 @@ struct LookColorRow: View {
     @Environment(\.lookIsNarrow) private var isNarrow
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookColorRow")
         let most = isNarrow ? 3 : 4, value = hand.look[path]?.text, isOptional = LookField[path]?.isOptional ?? false, says = LookField[path]?.says ?? "Colour"
         HStack(spacing: 5) {
             if isOptional {
@@ -119,8 +121,12 @@ struct LookColorKey<Label: View>: View {
     @State private var isOpen = false
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookColorKey")
         let says = LookField[path]?.says ?? "Colour"
-        Button { isOpen.toggle() } label: { label }
+        Button {
+            PerfMainBusy.measure("kit.lookColor.open")
+            isOpen.toggle()
+        } label: { label }
             .buttonStyle(.genHoverPlain())
             .popover(isPresented: $isOpen, arrowEdge: .bottom) { LookColorCard(hand: hand, path: path) }
             .instantTooltip(says)
@@ -150,10 +156,14 @@ struct LookColorCard: View {
     @FocusState private var types: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookColorCard")
         let value = hand.look[path]?.text, style = LookColors.inStyle(hand.style?.look ?? hand.look)
         VStack(alignment: .leading, spacing: 11) {
             if LookField[path]?.isOptional == true {
-                Button { hand.set(path.hasSuffix(".to") ? path : String(path.dropLast(".color".count)), to: nil) } label: {
+                Button {
+                    pause.drop()
+                    hand.set(path.hasSuffix(".to") ? path : String(path.dropLast(".color".count)), to: nil)
+                } label: {
                     HStack(spacing: 8) { LookSwatch(color: nil, isOn: value == nil, size: 20); Text(path.hasSuffix(".to") ? "No second colour" : "As the letters").font(.system(size: 12.5)) }
                 }
                 .buttonStyle(.genHoverPlain())
@@ -183,7 +193,7 @@ struct LookColorCard: View {
                 Text(verbatim: title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
                 HStack(spacing: 7) {
                     ForEach(colors.prefix(8), id: \.self) { color in
-                        Button { hand.set(path, to: .text(color)) } label: { LookSwatch(color: color, isOn: color == value?.uppercased(), size: 20) }
+                        Button { choose(color) } label: { LookSwatch(color: color, isOn: color == value?.uppercased(), size: 20) }
                             .buttonStyle(.genHoverPlain()).instantTooltip(color).accessibilityLabel(color)
                     }
                 }
@@ -194,6 +204,12 @@ struct LookColorCard: View {
     private func write() {
         guard let color = LookColors.read(typed) else { return typed = hand.look[path]?.text ?? "" }
         typed = color
+        choose(color)
+    }
+
+    /// A colour chosen at once. The step of the panel that still waits is older, so it must not come after it.
+    private func choose(_ color: String) {
+        pause.drop()
         hand.set(path, to: .text(color))
     }
 
@@ -205,7 +221,7 @@ struct LookColorCard: View {
     private func sample() {
         NSColorSampler().show { picked in
             guard let picked, let hex = HexColor.hex(Color(nsColor: picked)) else { return }
-            Task { @MainActor in hand.set(path, to: .text(hex)) }
+            Task { @MainActor in choose(hex) }
         }
     }
 }

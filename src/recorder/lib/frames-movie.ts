@@ -243,6 +243,12 @@ export function fitEditToPicture(
         return true;
     };
 
+    const movedKey = <K extends Box & { atUs: number }>(key: K): K => {
+        const rect = place(boxOf(key), key.atUs);
+        return rect
+            ? { ...key, ...rect, width: Math.max(0.005, rect.width), height: Math.max(0.005, rect.height) }
+            : key;
+    };
     const redactions = project.redactions?.map((part) => {
         const rect = place(boxOf(part), part.startUs);
 
@@ -255,9 +261,7 @@ export function fitEditToPicture(
             ...rect,
             width: Math.max(0.005, rect.width),
             height: Math.max(0.005, rect.height),
-            ...(part.track
-                ? { track: part.track.map((key) => ({ ...key, ...(place(boxOf(key), key.atUs) ?? boxOf(key)) })) }
-                : {}),
+            ...(part.track ? { track: part.track.map(movedKey) } : {}),
             ...(part.exclude ? { exclude: part.exclude.map((area) => place(boxOf(area), part.startUs) ?? area) } : {}),
         };
     });
@@ -265,7 +269,19 @@ export function fitEditToPicture(
         const from = point({ x: shape.x1, y: shape.y1 }, shape.startUs);
         const to = point({ x: shape.x2, y: shape.y2 }, shape.startUs);
         const ends = from && to ? { from, to } : undefined;
-        return count(ends) ? { ...shape, x1: ends.from.x, y1: ends.from.y, x2: ends.to.x, y2: ends.to.y } : shape;
+
+        if (!count(ends)) {
+            return shape;
+        }
+
+        return {
+            ...shape,
+            x1: ends.from.x,
+            y1: ends.from.y,
+            x2: ends.to.x,
+            y2: ends.to.y,
+            ...(shape.track ? { track: shape.track.map(movedKey) } : {}),
+        };
     });
     const zooms = project.zooms.map((zoom) => {
         if (zoom.target === "canvas") {
@@ -273,7 +289,8 @@ export function fitEditToPicture(
         }
 
         const focus = point({ x: zoom.focusX, y: zoom.focusY }, zoom.startUs);
-        return count(focus) ? { ...zoom, focusX: focus.x, focusY: focus.y } : zoom;
+        const track = zoom.track?.map((key) => ({ ...key, ...(point(key, key.atUs) ?? {}) }));
+        return count(focus) ? { ...zoom, focusX: focus.x, focusY: focus.y, ...(track ? { track } : {}) } : zoom;
     });
     const lens = project.lens && {
         ...project.lens,
@@ -299,12 +316,30 @@ export function fitEditToPicture(
     const layers = project.layers && {
         ...project.layers,
         media: project.layers.media.map((layer) => {
-            if (layer.source !== "movie" || !layer.crop) {
+            if (layer.source !== "movie" || !(layer.crop || layer.track?.some((key) => key.crop))) {
                 return layer;
             }
 
-            const crop = place(layer.crop, layer.startUs);
-            return count(crop) && crop.width >= 0.01 && crop.height >= 0.01 ? { ...layer, crop } : layer;
+            // A layer moves as a whole: crops of two pictures in one path would slide between them.
+            let isWhole = true;
+            const cropped = (crop: Box, us: number): Box => {
+                const placed = place(crop, us);
+                const isCrop = placed !== undefined && placed.width >= 0.01 && placed.height >= 0.01;
+                isWhole &&= isCrop;
+                return isCrop ? placed : crop;
+            };
+            const next = {
+                ...layer,
+                ...(layer.crop ? { crop: cropped(layer.crop, layer.startUs) } : {}),
+                ...(layer.track
+                    ? {
+                          track: layer.track.map((key) =>
+                              key.crop ? { ...key, crop: cropped(key.crop, key.atUs) } : key
+                          ),
+                      }
+                    : {}),
+            };
+            return count(isWhole ? next : undefined) ? next : layer;
         }),
     };
 

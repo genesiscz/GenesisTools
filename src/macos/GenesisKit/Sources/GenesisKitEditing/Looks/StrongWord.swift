@@ -15,7 +15,7 @@ public enum StrongWord {
                 place += 1
                 // A word with a star or a number in it is no word to show.
                 guard letters.contains(word.count), word.allSatisfy(\.isLetter) else { continue }
-                let isShouted = word == word.uppercased(), isCalled = token.hasSuffix("!")
+                let isShouted = word == word.uppercased() && word != word.lowercased(), isCalled = token.hasSuffix("!")
                 let score = 1 + (isShouted ? 1.5 : 0) + (isCalled ? 1.5 : 0)
                 let key = word.lowercased()
                 if let known = found[key] { found[key] = (known.word, known.score + score, known.place) } else {

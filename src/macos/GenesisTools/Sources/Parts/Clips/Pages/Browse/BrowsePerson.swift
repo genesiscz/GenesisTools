@@ -10,6 +10,7 @@ struct PersonViewers: View {
     private var channels: [BrowseChannelRef] { model.known.first { $0.slug == slug }?.channels ?? [] }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.personViewers")
         VStack(alignment: .leading, spacing: 0) {
             if !model.isHere {
                 PageFailed(failure: .newerService("The clips of viewers")) { Task { await model.read() } }

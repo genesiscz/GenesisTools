@@ -100,4 +100,62 @@ final class RecorderZoomPageTests: XCTestCase {
         XCTAssertEqual(changed?.startUs, 6_000_000)
         XCTAssertEqual(model.project.zooms.first { $0.id == "c" }?.scale, 3, "one that takes everything is another kind")
     }
+
+    // MARK: The aim past the edge
+
+    func testACornerThatGoesInAlongOneSideShrinksTheFrame() {
+        let size = CGSize(width: 400, height: 200), start = CGRect(x: 100, y: 50, width: 200, height: 100)
+        XCTAssertEqual(ZoomAim.resized(start, .bottomRight, CGSize(width: -50, height: 0), in: size).width, 150)
+        XCTAssertEqual(ZoomAim.resized(start, .bottomRight, CGSize(width: 0, height: -25), in: size).width, 150)
+    }
+
+    func testANudgeAtTheEdgeStopsWhereTheFrameStopsAndComesBackAtOnce() {
+        var near = zoom
+        near.focusX = 0.25
+        let (model, _) = link([near])
+        for _ in 0..<3 { model.nudgeZoom("z", dx: -0.02, dy: 0) }
+        XCTAssertEqual(model.project.zooms[0].focusX, 0.25)
+        model.nudgeZoom("z", dx: 0.02, dy: 0)
+        XCTAssertEqual(model.project.zooms[0].focusX, 0.27, accuracy: 1e-9)
+        var outside = zoom
+        outside.focusX = 0.02
+        outside.nudgeFocus(dx: 0.02, dy: 0)
+        XCTAssertEqual(outside.focusX, 0.27, accuracy: 1e-9, "from where the frame is drawn")
+    }
+
+    func testAZoomOfEverythingIsOfferedNoPresetThatFollows() {
+        var all = zoom
+        all.target = .canvas
+        XCTAssertFalse(ZoomPreset.offered(for: all, hasCursor: true).contains { $0.follows })
+        XCTAssertTrue(ZoomPreset.offered(for: zoom, hasCursor: true).contains { $0.follows })
+        XCTAssertTrue(ZoomPreset.offered(for: nil, hasCursor: true).contains { $0.follows })
+    }
+
+    func testAnotherTargetKeepsTheKeys() throws {
+        var keyed = zoom
+        keyed.track = [.init(atUs: 2_000_000, scale: 1.5, x: 0.4, y: 0.5, ease: .linear), .init(atUs: 3_000_000, scale: 2, x: 0.6, y: 0.5, ease: .linear)]
+        let (model, link) = link([keyed])
+        model.setZoomTarget("z", .canvas)
+        let made = try XCTUnwrap(link.sentOps.first { $0["op"] as? String == "zoom" })
+        let track = try XCTUnwrap(made["track"] as? [[String: Any]])
+        XCTAssertEqual(track.map { $0["at"] as? Double }, [2, 3])
+        XCTAssertEqual(track.map { $0["scale"] as? Double }, [1.5, 2])
+    }
+
+    func testTheClassicControlsShowTheKeyAtThePlayhead() {
+        var keyed = zoom
+        keyed.track = [.init(atUs: 2_000_000, scale: 1.5, x: 0.4, y: 0.5, ease: .linear), .init(atUs: 3_000_000, scale: 3, x: 0.6, y: 0.5, ease: .linear)]
+        let (model, _) = link([keyed])
+        model.selection = .zoom("z")
+        model.seek(3_000_000)
+        XCTAssertEqual(ZoomInspector.selected(model)?.scale, 3)
+    }
+
+    func testAPictureToAimAtThatDidNotComeSaysSo() async {
+        let (model, _) = link(), stage = ZoomAimPicture()
+        await stage.load(model, zoom: zoom, atUs: 3_000_000, plain: nil)
+        XCTAssertNil(stage.picture)
+        XCTAssertNotNil(stage.failure)
+    }
+
 }

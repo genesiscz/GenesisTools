@@ -1,4 +1,5 @@
 import Foundation
+import GenesisKitEditing
 
 extension EditProject {
     static let cameraLayerID = "camera"
@@ -14,12 +15,16 @@ extension EditProject {
         enum Look: String, Codable { case cutOut = "cut-out", depth }
 
         /// One place of a layer that moves (MotionKeys).
-        struct Key: Codable, Equatable {
+        struct Key: Codable, Equatable, MotionTimed {
             var atUs: Int64
             var x: Double
             var y: Double
             var width: Double
             var crop: Crop?
+            /// Without one a key has the opacity and the turn of the layer.
+            var opacity: Double?
+            var turn: Double?
+            var ease: MotionEase?
         }
 
         /// A part of the source, 0...1 from its top left.
@@ -50,6 +55,8 @@ extension EditProject {
         var startUs: Int64
         var endUs: Int64
         var x = 0.5, y = 0.5, width = 0.35, opacity = 1.0
+        /// Degrees, clockwise, about its middle; nil is straight.
+        var turn: Double?
         var shape: CameraShape?
         var hidden = false
         var name: String?
@@ -66,7 +73,8 @@ extension EditProject {
         var soft: Double?
         /// 0...1: how dark the soft shadow under it is, in the shape of what is seen.
         var shadow: Double?
-        /// Its places over time, in time order; it wins over the place, the width and the crop.
+        /// Its places over time, in time order; it wins over the place, the width and the crop, and over the opacity and the
+        /// turn where its keys say them.
         var track: [Key]?
 
         var displayName: String {
@@ -195,6 +203,7 @@ extension EditProject.MediaLayer {
         y = try c.decodeIfPresent(Double.self, forKey: .y) ?? y
         width = try c.decodeIfPresent(Double.self, forKey: .width) ?? width
         opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? opacity
+        turn = try c.decodeIfPresent(Double.self, forKey: .turn)
         shape = try c.decodeIfPresent(EditProject.CameraShape.self, forKey: .shape)
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? hidden
         name = try c.decodeIfPresent(String.self, forKey: .name)

@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { readPaused } from "../auto";
 import { readChannels } from "../channels";
@@ -26,7 +27,7 @@ export function duePosts(now: number): PostRecord[] {
 }
 
 const again = (record: PostRecord) =>
-    `To send it now: tools clips post ${record.clipId} --channel ${record.channelId} --to ${record.platform} (add --at for a new time).`;
+    `To send it now: ${toolCommand("clips post")} ${record.clipId} --channel ${record.channelId} --to ${record.platform} (add --at for a new time).`;
 
 /** Writes to a post that no run holds. What a person or a run wrote since `record` was read stays. */
 const changeWaiting = (record: PostRecord, change: Partial<PostRecord>): PostRecord =>
@@ -54,7 +55,7 @@ async function sendOne(deps: PostingDeps, record: PostRecord, run: PostRun): Pro
     if (record.state === "planned" && now - at > LATE_MS) {
         return late(
             record,
-            `The Mac slept, tools daemon did not run or all work was stopped at its time, so nothing was sent. ${again(record)}`
+            `The Mac slept, ${toolCommand("daemon")} did not run or all work was stopped at its time, so nothing was sent. ${again(record)}`
         );
     }
 
@@ -200,7 +201,7 @@ export async function changePlan(
 
     if (record.state === "planned" || record.state === "late") {
         throw new Error(
-            `A new time needs a new approval: tools clips post ${clipId} --channel ${record.channelId} --to ${platform} --at <time>`
+            `A new time needs a new approval: ${toolCommand("clips post")} ${clipId} --channel ${record.channelId} --to ${platform} --at <time>`
         );
     }
 

@@ -25,6 +25,7 @@ const JOB_FAILED: Readonly<Record<JobKind, string>> = {
     "clip.titles": "No title could be written.",
     "clip.notes": "No notes could be written.",
     "captions.preview": "The captions could not be drawn.",
+    "audience.preview": "The hidden word could not be drawn.",
     "captions.pictures": "The pictures of the captions could not be drawn.",
     "studio.part": "This part could not be made.",
     "studio.build": "The video could not be put together.",

@@ -14,6 +14,7 @@ struct EffectsPage: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectsPage")
         ToolPage(.effects, says: says) {
             if showsAll {
                 TextField("Find an effect", text: $filter, prompt: Text("Find an effect")).textFieldStyle(.plain).font(ClipsFont.read(13.5)).foregroundStyle(skin(.ink))
@@ -28,7 +29,7 @@ struct EffectsPage: View {
             } else if tiles.isEmpty {
                 Text("No effect has this name.").font(ClipsFont.strong(13)).foregroundStyle(skin(.ink)).frame(height: 40)
             } else {
-                ToolTiles(tiles, chosen: chosen, height: 104, title: { model.title(ofEffect: $0.effect) }, pick: pick) { picture($0) }
+                ToolTiles(tiles, chosen: chosen, columns: model.isWide ? 3 : 4, height: model.isWide ? 62 : 104, title: { model.title(ofEffect: $0.effect) }, pick: pick) { picture($0) }
             }
         } chosen: {
             if let proposal = model.effectInHand {
@@ -70,13 +71,13 @@ struct EffectsPage: View {
     private var chosen: String? { model.effectInHand?.id ?? model.selectedAbsent }
 
     private var tiles: [Tile] {
-        let there = model.blocks.map { Tile(effect: $0.effect, proposal: $0.id) }, can = model.absent.filter { why($0.effect) == nil }.map { Tile(effect: $0.effect, proposal: nil) }
+        let there = model.blocks.map { Tile(effect: $0.effect, proposal: $0.id) }, can = model.absent.filter { why($0.effect) == nil && !ClipsWindowModel.warnings.contains($0.effect) }.map { Tile(effect: $0.effect, proposal: nil) }
         guard showsAll else {
-            let four = Array((there + can).prefix(4))
-            guard let own = there.first(where: { $0.id == chosen }), !four.contains(where: { $0.id == own.id }) else { return four }
-            return [own] + four.prefix(3)
+            let count = model.isWide ? 6 : 4, first = Array((there + can).prefix(count))
+            guard let own = there.first(where: { $0.id == chosen }), !first.contains(where: { $0.id == own.id }) else { return first }
+            return [own] + first.prefix(count - 1)
         }
-        let cannot = model.absent.filter { why($0.effect) != nil }.map { Tile(effect: $0.effect, proposal: nil) }, words = filter.trimmingCharacters(in: .whitespaces)
+        let cannot = model.absent.filter { why($0.effect) != nil || ClipsWindowModel.warnings.contains($0.effect) }.map { Tile(effect: $0.effect, proposal: nil) }, words = filter.trimmingCharacters(in: .whitespaces)
         return (there + can + cannot).filter { words.isEmpty || model.title(ofEffect: $0.effect).localizedCaseInsensitiveContains(words) || model.about($0.effect)?.localizedCaseInsensitiveContains(words) == true }
     }
 
@@ -136,6 +137,7 @@ private struct EffectValues: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectValues")
         let isIn = model.isIn(proposal), params = (proposal.params ?? []).filter { !model.waits($0, in: proposal) }
         if proposal.apart == true {
             ToolSection("Taken apart") { note(model.items(of: proposal).isEmpty ? "What it did to the cut is yours now. The tool Cut has its pieces and their speed." : "Its parts are yours. Choose one beside the clip, and it opens in its own tool.") }
@@ -181,6 +183,7 @@ private struct EffectMore: View {
     let proposal: ClipsProposal
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectMore")
         Menu { EffectMenu(model: model, proposal: proposal) } label: { Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold)).frame(width: 24, height: 22) }
             .menuStyle(.button).buttonStyle(.genHoverPlain()).menuIndicator(.hidden).fixedSize()
             .instantTooltip("Use it for more clips, copy it, or reset it")
@@ -197,6 +200,7 @@ private struct AbsentEffect: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.absentEffect")
         ToolSection(model.title(ofEffect: effect)) {
             if let about = model.about(effect) { Text(verbatim: about).font(ClipsFont.read(13)).lineSpacing(1.5).foregroundStyle(skin(.text)).fixedSize(horizontal: false, vertical: true) }
             VStack(spacing: 9) {

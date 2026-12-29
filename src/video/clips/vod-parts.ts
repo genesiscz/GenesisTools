@@ -36,7 +36,7 @@ export interface VodHole {
 export interface VodParts {
     /** A playlist of the parts on disk, for ffmpeg. */
     playlistPath: string;
-    /** Where in the VOD the first part starts. */
+    /** Where in the VOD the first part of the playlist starts. */
     startSec: number;
     holes: VodHole[];
 }
@@ -251,6 +251,7 @@ export async function downloadVodParts({
     toSec,
     partsDir,
     jobs,
+    cutFromSec,
     keepsParts = true,
     signal,
     onProgress,
@@ -261,6 +262,11 @@ export async function downloadVodParts({
     toSec: number;
     partsDir: string;
     jobs: number;
+    /**
+     * Where the caller's cut starts. The playlist then begins after the last lost part at or before it: ffmpeg seeks by
+     * the lengths the playlist names, so a part left out before the cut would move the cut later.
+     */
+    cutFromSec?: number;
     /** The folder is still there for the next run; false when the caller removes it. */
     keepsParts?: boolean;
     signal?: AbortSignal;
@@ -341,7 +347,13 @@ export async function downloadVodParts({
         lines.push(`#EXT-X-MAP:URI="${init.name}"`);
     }
 
-    for (const segment of wanted) {
+    const lastLostBefore =
+        cutFromSec === undefined
+            ? -1
+            : wanted.findLastIndex((segment) => segment.fromSec <= cutFromSec && !parts.has(partPrefix(segment.index)));
+    let startSec: number | null = null;
+
+    for (const [position, segment] of wanted.entries()) {
         const span = { fromSec: segment.fromSec, toSec: segment.fromSec + segment.durationSec };
         const part = parts.get(partPrefix(segment.index));
 
@@ -354,6 +366,12 @@ export async function downloadVodParts({
             holes.push({ kind: "muted", ...span });
         }
 
+        if (position < lastLostBefore) {
+            continue;
+        }
+
+        startSec ??= segment.fromSec;
+
         if (segment.discontinuity) {
             lines.push("#EXT-X-DISCONTINUITY");
         }
@@ -361,7 +379,7 @@ export async function downloadVodParts({
         lines.push(`#EXTINF:${segment.durationSec},`, part.name);
     }
 
-    if (holes.filter((hole) => hole.kind === "lost").length === wanted.length) {
+    if (startSec === null) {
         throw new Error("The site has none of the parts any more");
     }
 
@@ -369,5 +387,5 @@ export async function downloadVodParts({
     const playlistPath = join(partsDir, "parts.m3u8");
     writeFileSync(playlistPath, lines.join("\n"));
     progress.joining();
-    return { playlistPath, startSec: wanted[0].fromSec, holes: joinHoles(holes) };
+    return { playlistPath, startSec, holes: joinHoles(holes) };
 }

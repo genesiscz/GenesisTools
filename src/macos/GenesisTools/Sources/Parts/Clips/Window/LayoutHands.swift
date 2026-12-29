@@ -64,7 +64,15 @@ struct LayoutHands: View {
     private var player: ClipsPlayer { model.player }
 
     var body: some View {
-        if let saved = model.partsInHand(of: layout) {
+        // The parts in hand depend on the scene under the playhead, so they are read behind the view.
+        ClockReader(key: layout, { model.partsInHand(of: layout) }) { saved in
+            hands(saved)
+        }
+    }
+
+    @ViewBuilder private func hands(_ saved: SourceParts?) -> some View {
+        let _ = RenderProbe.hit("clips.layoutHands")
+        if let saved {
             let parts = live ?? saved
             ZStack(alignment: .topLeading) {
                 if let frame, live != nil || !model.edit.isCaughtUp { PartsPicture(parts: parts, image: frame.image, picture: picture) }
@@ -76,7 +84,7 @@ struct LayoutHands: View {
                     }
                 }
             }
-            .task(id: player.isPlaying ? -1 : player.second) { await readFrame() }
+            .clockTask({ player.isPlaying ? -1 : player.second }) { await readFrame() }
             .onChange(of: model.edit.isCaughtUp) { _, isCaughtUp in if isCaughtUp, start == nil { live = nil } }
         }
     }
@@ -86,6 +94,8 @@ struct LayoutHands: View {
         let second = player.second
         guard frame?.second != second else { return }
         try? await Task.sleep(for: .milliseconds(150))
+        let span = HubPerf.begin("clips.layout.sourceFrame", (movie as NSString).lastPathComponent, awaits: true)
+        defer { span.end() }
         guard !Task.isCancelled, let image = await SourceFrame.read(movie, at: second), !Task.isCancelled else { return }
         frame = (second, image)
     }
@@ -190,6 +200,7 @@ struct LayoutHands: View {
         DragGesture(minimumDistance: 3)
             .onChanged { hand in
                 NSCursor.closedHand.set()
+                StepPace.step("clips.layout.drag")
                 live = begin(side)?.dragged(side, hand.translation.width / rect.width, hand.translation.height / rect.height)
             }
             .onEnded { hand in end("\(label(side)) \(ClipsWindowModel.direction(hand.translation.width, hand.translation.height))") }
@@ -199,6 +210,7 @@ struct LayoutHands: View {
         DragGesture(minimumDistance: 1)
             .onChanged { hand in
                 let out = hand.translation.width * (corner.isLeft ? -1 : 1) / rect.width + hand.translation.height * (corner.isTop ? -1 : 1) / rect.height
+                StepPace.step("clips.layout.drag")
                 live = begin(side)?.scaled(side, by: max(0.2, 1 + out))
             }
             .onEnded { _ in endScale(side) }
@@ -206,7 +218,10 @@ struct LayoutHands: View {
 
     private func pinch(_ side: SourceParts.Side) -> some Gesture {
         MagnifyGesture()
-            .onChanged { hand in live = begin(side)?.scaled(side, by: hand.magnification) }
+            .onChanged { hand in
+                StepPace.step("clips.layout.drag")
+                live = begin(side)?.scaled(side, by: hand.magnification)
+            }
             .onEnded { _ in endScale(side) }
     }
 
@@ -219,6 +234,7 @@ struct LayoutHands: View {
         DragGesture(minimumDistance: 1)
             .onChanged { hand in
                 guard let start = begin(nil) else { return }
+                StepPace.step("clips.layout.drag")
                 live = start.seam(at: fitted(start.seam + hand.translation.height / picture.height), webcam: webcam, source: source)
             }
             .onEnded { _ in
@@ -229,7 +245,9 @@ struct LayoutHands: View {
 
     private func end(_ name: String) {
         defer { start = nil }
+        StepPace.end("clips.layout.drag")
         guard let live else { return }
+        HubMainBusy.measure("clips.editor.layoutDrop")
         // The drawn picture stays until the still of these values is there.
         model.settle(live, of: layout, name: name)
         if model.edit.draft == nil { self.live = nil }
@@ -248,6 +266,7 @@ private struct PartsPicture: View {
     let picture: CGRect
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.partsPicture")
         VStack(spacing: 0) {
             part(.above)
             part(.below)
@@ -279,6 +298,7 @@ struct SourceBoxes: View {
     private var params: [ClipsParam] { proposal.params?.filter { $0.kind == .box && $0.of == .source } ?? [] }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sourceBoxes")
         GeometryReader { proxy in
             let picture = WebcamFrame.picture(model.player.pictureSize, in: proxy.size)
             ZStack(alignment: .topLeading) {
@@ -323,10 +343,13 @@ struct SourceBoxes: View {
             .onChanged { hand in
                 guard let from = start ?? model.edit.value(param, of: proposal)?.box else { return }
                 start = from
+                StepPace.step("clips.source.drag")
                 model.move(param, to: .box(change(from, hand.translation.width / picture.width, hand.translation.height / picture.height)), of: proposal)
             }
             .onEnded { _ in
                 defer { start = nil }
+                StepPace.end("clips.source.drag")
+                HubMainBusy.measure("clips.editor.boxDrop")
                 guard let start, let now = model.edit.value(param, of: proposal) else { return }
                 model.settle(model.name(of: param, from: .box(start), to: now, in: proposal))
             }
@@ -348,6 +371,7 @@ struct SourceStrip: View {
     let model: ClipsWindowModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sourceStrip")
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Choose the parts of the source").fontWeight(.medium)

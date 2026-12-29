@@ -22,15 +22,17 @@ export class LeanInSignal extends ClipSignal {
         }
 
         return faceSpans(
-            seenEvents(
+            seenEvents({
                 picture,
-                ({ seen }) => {
+                value: ({ seen }) => {
                     const { usual } = seen ? picture.usual("size", seen.home) : { usual: 0 };
                     const isLarger = seen !== null && seen.face.box.height >= LEAST_GROWTH * usual;
-                    return isLarger ? picture.z(seen, "size", 0.05 * usual) : null;
+                    return isLarger ? picture.z({ seen, key: "size", floor: 0.05 * usual }) : null;
                 },
-                { open: 2.5, keep: 1.8, leastSec: 0.8 }
-            ),
+                open: 2.5,
+                keep: 1.8,
+                leastSec: 0.8,
+            }),
             { fullZ: 8, fullSec: 4, say: (seconds) => `he leans to the screen${seconds}` }
         );
     }

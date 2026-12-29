@@ -29,6 +29,7 @@ struct TimelinePainter {
     var trim: ClosedRange<Double>?
     /// A block that a hand moves, where it is now.
     var moved: Moved?
+    var movedKey: MovedKey?
     /// A change of the scene that a hand moves.
     var border: MovedBorder?
 

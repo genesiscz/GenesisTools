@@ -6,8 +6,10 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { endPrograms, noteChild } from "@genesiscz/utils/process/child-scope";
 import { descendantPids } from "@genesiscz/utils/process/processes";
+import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import { wholeProject } from "@genesiscz/utils/recording-editor/project";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
+import { testChildEnv } from "@genesiscz/utils/test/child-env";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
 import { setPaused } from "../auto";
@@ -597,7 +599,7 @@ const services: Bun.Subprocess[] = [];
 async function startService(stepMs: number) {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "test-service.ts"), String(stepMs)], {
         cwd: join(import.meta.dir, "../../../.."),
-        env: { ...process.env, GENESIS_TOOLS_HOME: join(folder, "home") },
+        env: testChildEnv({ GENESIS_TOOLS_HOME: join(folder, "home") }),
         stdout: "pipe",
         stderr: "ignore",
     });
@@ -662,7 +664,7 @@ describe("the service is killed", () => {
         );
         first.child.kill("SIGKILL");
         await first.child.exited;
-        expect(() => process.kill(pid, 0)).not.toThrow();
+        expect(isProcessAlive(pid)).toBe(true);
         expect(readdirSync(exports)).toEqual([expect.stringMatching(/^\.v-1\.part-[0-9a-f]{8}\.mp4$/u)]);
 
         mkdirSync(clipsDir(), { recursive: true });
@@ -670,7 +672,7 @@ describe("the service is killed", () => {
         const second = await startService(5);
         await until("the export", () => existsSync(join(exports, "v-1.mp4")));
         await until("its end", () => !jobsNow().some(isOpen));
-        expect(() => process.kill(pid, 0)).toThrow();
+        expect(isProcessAlive(pid)).toBe(false);
         expect(readdirSync(exports)).toEqual(["v-1.mp4"]);
         expect(readFileSync(join(exports, "v-1.mp4"), "utf8")).toBe("a whole movie");
         expect(jobsNow().find(({ job }) => job.kind === "clip.export")).toMatchObject({
@@ -805,49 +807,53 @@ test("a stopped run is not being made, and a clip whose movie is gone stays and 
     expect(clip.stage).toBe("dropped");
 }, 40_000);
 
-test("a movie that a person drops into the window becomes a kept clip with every step, and only once", async () => {
-    const movie = join(folder, "Holiday 2026.mp4");
-    const source = "color=gray:s=64x36:r=10:d=2";
-    await runVideoCommand({
-        command: ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-c:v", "libx264", movie],
-        signal: new AbortController().signal,
-    });
-    const text = join(folder, "notes.mp4");
-    writeFileSync(text, "no movie at all");
-    const { client } = await startService(5);
-    const add = async (asked: object) => {
-        const { job } = await client.call<{ job: Job }>("clip.add", asked);
-        await until("everything ended", () => !jobsNow().some(isOpen));
-        return jobsNow().find((saved) => saved.job.id === job.id)?.job;
-    };
-    const added = await add({ path: movie, streamer: "alice" });
-    const id = added?.result?.clipId ?? "";
-    expect(added).toMatchObject({ kind: "clip.add", state: "done", label: "Adding Holiday 2026.mp4" });
-    const { clips } = await client.call<{ clips: ClipCard[] }>("clip.list", {});
-    expect(clips).toMatchObject([
-        { clipId: id, title: "Holiday 2026", streamer: "alice", stage: "kept", origin: "person", ready: true },
-    ]);
-    expect(calls().filter((line) => line.startsWith("begins"))).toEqual([
-        `begins scan ${id}`,
-        `begins preview ${id}`,
-        `begins head ${id}`,
-    ]);
-    expect(existsSync(movie)).toBe(true);
-    const before = calls().length;
-    // The head failed before, so only that one is tried again.
-    expect((await add({ path: movie }))?.result?.clipId).toBe(id);
-    expect(calls().slice(before)).toEqual([`begins head ${id}`, `head ${id}`]);
+test.skipIf(!Bun.which("ffmpeg"))(
+    "a movie that a person drops into the window becomes a kept clip with every step, and only once",
+    async () => {
+        const movie = join(folder, "Holiday 2026.mp4");
+        const source = "color=gray:s=64x36:r=10:d=2";
+        await runVideoCommand({
+            command: ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-c:v", "libx264", movie],
+            signal: new AbortController().signal,
+        });
+        const text = join(folder, "notes.mp4");
+        writeFileSync(text, "no movie at all");
+        const { client } = await startService(5);
+        const add = async (asked: object) => {
+            const { job } = await client.call<{ job: Job }>("clip.add", asked);
+            await until("everything ended", () => !jobsNow().some(isOpen));
+            return jobsNow().find((saved) => saved.job.id === job.id)?.job;
+        };
+        const added = await add({ path: movie, streamer: "alice" });
+        const id = added?.result?.clipId ?? "";
+        expect(added).toMatchObject({ kind: "clip.add", state: "done", label: "Adding Holiday 2026.mp4" });
+        const { clips } = await client.call<{ clips: ClipCard[] }>("clip.list", {});
+        expect(clips).toMatchObject([
+            { clipId: id, title: "Holiday 2026", streamer: "alice", stage: "kept", origin: "person", ready: true },
+        ]);
+        expect(calls().filter((line) => line.startsWith("begins"))).toEqual([
+            `begins scan ${id}`,
+            `begins preview ${id}`,
+            `begins head ${id}`,
+        ]);
+        expect(existsSync(movie)).toBe(true);
+        const before = calls().length;
+        // The head failed before, so only that one is tried again.
+        expect((await add({ path: movie }))?.result?.clipId).toBe(id);
+        expect(calls().slice(before)).toEqual([`begins head ${id}`, `head ${id}`]);
 
-    expect(await add({ path: text })).toMatchObject({
-        state: "failed",
-        message: "This is no video that the app can read.",
-    });
-    expect(readdirSync(clipsDir("clips"))).toEqual([id]);
-    const refused = (asked: object) => expect(client.call("clip.add", asked)).rejects;
-    await refused({ url: "https://www.twitch.tv/alice" }).toThrow("This is a channel");
-    await refused({ url: "https://example.com/a" }).toThrow("Give the address of a clip");
-    await refused({ path: movie, url: "https://example.com/a" }).toThrow("Give either a file or an address");
-}, 30_000);
+        expect(await add({ path: text })).toMatchObject({
+            state: "failed",
+            message: "This is no video that the app can read.",
+        });
+        expect(readdirSync(clipsDir("clips"))).toEqual([id]);
+        const refused = (asked: object) => expect(client.call("clip.add", asked)).rejects;
+        await refused({ url: "https://www.twitch.tv/alice" }).toThrow("This is a channel");
+        await refused({ url: "https://example.com/a" }).toThrow("Give the address of a clip");
+        await refused({ path: movie, url: "https://example.com/a" }).toThrow("Give either a file or an address");
+    },
+    30_000
+);
 
 test("a preview is drawn beside what an older renderer left, and nothing of either stays", async () => {
     const movie = join(clipsDir("whole.mp4"));

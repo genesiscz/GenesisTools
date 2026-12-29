@@ -37,6 +37,8 @@ final class ReadingModel {
         guard backend.methods.contains(ClipsAPI.ReadRecording.name) else { return }
         if isAsked { guard case .needs = state else { return } }
         isAsked = true
+        let span = HubPerf.begin("clips.reading.ask", vod, awaits: true)
+        defer { span.end() }
         if answer == nil { state = .asking }
         do {
             let read = try await backend.call(ClipsAPI.ReadRecording.self, .init(vodId: vod))
@@ -52,9 +54,14 @@ final class ReadingModel {
     /// Only the key that names the account and the price calls this.
     func start() {
         if case .reads = state { return }
+        HubMainBusy.measure("clips.reading.start")
         state = .reads(nil)
         Task {
-            do { take(try await backend.call(ClipsAPI.ReadRecording.self, .init(vodId: vod, confirmed: true))) } catch { state = .failed(ClipsService.failure(error, of: ClipsAPI.ReadRecording.name)) }
+            do {
+                let span = HubPerf.begin("clips.reading.start", vod, awaits: true)
+                defer { span.end() }
+                take(try await backend.call(ClipsAPI.ReadRecording.self, .init(vodId: vod, confirmed: true)))
+            } catch { state = .failed(ClipsService.failure(error, of: ClipsAPI.ReadRecording.name)) }
         }
     }
 
@@ -123,6 +130,8 @@ final class MeasureModel {
         let own = turn
         Task {
             do {
+                let span = HubPerf.begin("clips.recording.measurePlan", vod, awaits: true)
+                defer { span.end() }
                 let say = try await backend.call(ClipsAPI.Measure.self, .init(vodId: vod, groups: names, planOnly: true)).plan.say
                 if own == turn { plan = say }
             } catch {

@@ -25,6 +25,8 @@ final class BrowseModel {
     @ObservationIgnored var showClip: (String) -> Void = { _ in }
     @ObservationIgnored var showRecording: (String) -> Void = { _ in }
     @ObservationIgnored var showVideo: (String) -> Void = { _ in }
+    /// The sound of the whole window. Without a window there is none: a preview played aloud although "Clips play with sound" was off.
+    @ObservationIgnored var isMuted: () -> Bool = { true }
 
     var field = ""
     private(set) var face = Face.start
@@ -32,9 +34,9 @@ final class BrowseModel {
     private(set) var found: BrowseFound?
     private(set) var head: BrowseHead?
     private(set) var open: BrowseChannelRef?
-    var side = Side.clips { didSet { if side != oldValue { choice.reset(); Task { await readSide() } } } }
-    var range = "week" { didSet { if range != oldValue { Task { await readClips() } } } }
-    var sort = "views" { didSet { if sort != oldValue { Task { await readClips() } } } }
+    var side = Side.clips { didSet { if side != oldValue { HubMainBusy.measure("clips.browse.side"); choice.reset(); Task { await readSide() } } } }
+    var range = "week" { didSet { if range != oldValue { HubMainBusy.measure("clips.browse.range"); Task { await readClips() } } } }
+    var sort = "views" { didSet { if sort != oldValue { HubMainBusy.measure("clips.browse.sort"); Task { await readClips() } } } }
     var length = Length.any
     var search = ""
     private(set) var clips: ClipsLoad<[BrowseClip]> = .idle
@@ -89,6 +91,7 @@ final class BrowseModel {
     func submit() async {
         let input = field.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return home() }
+        HubMainBusy.measure("clips.browse.submit")
         turn += 1
         let mineTurn = turn
         isFinding = true
@@ -109,6 +112,7 @@ final class BrowseModel {
     }
 
     func home() {
+        HubMainBusy.measure("clips.browse.home")
         turn += 1
         face = .start
         found = nil
@@ -119,6 +123,7 @@ final class BrowseModel {
     }
 
     func show(_ ref: BrowseChannelRef) async {
+        HubMainBusy.measure("clips.browse.channel")
         open = ref
         head = found?.found.first { $0.ref == ref }
         face = .channel
@@ -214,6 +219,7 @@ final class BrowseModel {
     }
 
     func click(_ id: String, shift: Bool, command: Bool) {
+        HubMainBusy.measure("clips.browse.click")
         choice.click(id, in: order, shift: shift, command: command)
         checkLocked(id)
     }
@@ -295,6 +301,7 @@ final class BrowseModel {
 
     private func take(want: String, _ wanted: [BrowseWanted]) async {
         guard !wanted.isEmpty, !isTaking else { return }
+        HubMainBusy.measure("clips.browse.take")
         isTaking = true
         defer { isTaking = false }
         do {

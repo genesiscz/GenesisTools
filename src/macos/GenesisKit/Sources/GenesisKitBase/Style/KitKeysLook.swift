@@ -14,7 +14,7 @@ enum KitKeysLook {
         case .well: return KitSurface(fill: ink.opacity(ask.dark ? 0.065 : 0.055), label: ink)
         case .thumb: return KitSurface(fill: main, label: onMain)
         case .segment: return KitSurface(fill: ink.opacity(ask.by(0, 0.06, 0.12)), label: ink.opacity(0.7))
-        case .primary: return KitSurface(fill: main, shadow: KitShadow(grey(ask.dark ? 0xB9BCC6 : 0x000000), radius: 0, y: 2), label: onMain, brightness: ask.by(0, -0.04, -0.1))
+        case .primary: return KitSurface(fill: ask.tint ?? main, shadow: KitShadow(grey(ask.dark ? 0xB9BCC6 : 0x000000), radius: 0, y: 2), label: ask.tint.map(KitSurface.letters(on:)) ?? onMain, brightness: ask.by(0, -0.04, -0.1))
         // A control of this role draws its stroke and no fill, so the stroke is what makes it a key.
         case .ghost: return KitSurface(fill: ink.opacity(ask.by(0.075, 0.12, 0.18)), stroke: KitSurface.line(ink.opacity(0.16)), label: ask.tint ?? ink)
         case .tinted, .soft: return KitSurface(fill: key, shadow: foot, label: ask.tint ?? ink, brightness: ask.by(0, ask.dark ? 0.06 : -0.03, ask.dark ? 0.1 : -0.07))

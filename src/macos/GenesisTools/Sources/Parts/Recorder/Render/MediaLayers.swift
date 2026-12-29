@@ -376,8 +376,8 @@ struct MediaLayers {
         case _ where layer.source == .movie:
             frame = movie
         case .image:
-            // The picture is decoded for the width it is drawn at, and a crop draws it that much larger.
-            frame = images[layer.file]?.image(width: layer.width * canvas.width / (layer.crop?.width ?? 1), square: layer.shape != nil, canvas: canvas)
+            // The picture is decoded for the widest that it is drawn at, and a crop draws it that much larger.
+            frame = images[layer.file]?.image(width: (asked.track?.map(\.width).max() ?? layer.width) * canvas.width / (layer.crop?.width ?? 1), square: layer.shape != nil, canvas: canvas)
         case .video:
             guard let feed = video(layer) else { return base }
             let elapsed = us - layer.startUs
@@ -414,6 +414,11 @@ struct MediaLayers {
             blend.maskImage = mask
             blend.backgroundImage = CIImage.empty()
             image = blend.outputImage ?? image
+        }
+        if let turn = layer.turn, turn != 0 {
+            // Core Image counts y from the bottom, so clockwise is a turn below zero there.
+            image = image.transformed(by: CGAffineTransform(translationX: -rect.midX, y: -rect.midY).concatenating(CGAffineTransform(rotationAngle: -turn * .pi / 180))
+                .concatenating(CGAffineTransform(translationX: rect.midX, y: rect.midY)))
         }
         if layer.opacity < 1 {
             image = image.applyingFilter("CIColorMatrix", parameters: [

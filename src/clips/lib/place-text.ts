@@ -225,6 +225,8 @@ export interface TextRoom {
      * the game or a board that it opened.
      */
     place(shape: TextShape, places: readonly Place[], during: Span, strict?: boolean): Place | undefined;
+    /** The first place that keeps off every other text, whatever else it covers. */
+    offTexts(shape: TextShape, places: readonly Place[], during: Span): Place | undefined;
     /**
      * Where the person's head is in the finished picture at each reading, without room around it. `across` is where it
      * stands in the source: it tells two people apart also where one is shown above the other.
@@ -318,7 +320,17 @@ export function textRoom({
             .flatMap((zoom) => plain.map((box) => zoomed(box, zoom)));
         return { atSec: head.atSec, boxes: [...plain, ...close].map((box) => grown(box, headTop)) };
     });
-    const burned = lines.map((line) => ({ atSec: line.atSec, boxes: inPicture(line.box, line.atSec) }));
+    // A caption of the source is read wherever a part shows it, in the game as well as in the webcam. The rule that
+    // leaves out a face of the game is for faces.
+    const captionAt = (box: Box, atSec: number): Box[] => {
+        const parts = partsOf(layoutAt(layout, atSec));
+        return parts.length === 0
+            ? inPicture(box, atSec)
+            : parts.flatMap((part) =>
+                  !part.role && overlap(box, part.source) ? (placedOn([part], box, part.part) ?? []) : []
+              );
+    };
+    const burned = lines.map((line) => ({ atSec: line.atSec, boxes: captionAt(line.box, line.atSec) }));
 
     /** The camera, or the places before and after, for the seconds in which his face was not found. */
     const hidden = ({ fromSec, toSec }: Span): Box[] => {
@@ -342,24 +354,34 @@ export function textRoom({
             (head) => head.atSec >= fromSec - HEAD_NEAR_SEC && head.atSec <= toSec + HEAD_NEAR_SEC
         );
         const nearest = during.length > 0 ? undefined : headNear(facts, middleOfSpan(fromSec, toSec), 2);
-        return [
-            ...(nearest ? heads.filter((head) => head.atSec === nearest.atSec) : during),
-            ...burned.filter((line) => line.atSec >= fromSec - LINE_NEAR_SEC && line.atSec <= toSec + LINE_NEAR_SEC),
-        ]
-            .flatMap((item) => item.boxes)
-            .concat(
-                layout.filter((span) => span.fromSec < toSec && fromSec < span.toSec).flatMap((span) => cardsOf(span))
-            )
-            .concat(others === "avoid" ? [...strangeIn({ fromSec, toSec }), ...hidden({ fromSec, toSec })] : []);
+        return (
+            [
+                ...(nearest ? heads.filter((head) => head.atSec === nearest.atSec) : during),
+                ...burned.filter(
+                    (line) => line.atSec >= fromSec - LINE_NEAR_SEC && line.atSec <= toSec + LINE_NEAR_SEC
+                ),
+            ]
+                .flatMap((item) => item.boxes)
+                .concat(
+                    layout
+                        .filter((span) => span.fromSec < toSec && fromSec < span.toSec)
+                        .flatMap((span) => cardsOf(span))
+                )
+                // His own place counts for every caller; only the faces of others may be covered when nothing else is free.
+                .concat(hidden({ fromSec, toSec }))
+                .concat(others === "avoid" ? strangeIn({ fromSec, toSec }) : [])
+        );
     };
+    const textsIn = (during: Span): Box[] =>
+        [...taken, ...(context.standing ?? [])]
+            .filter((item) => item.fromSec < during.toSec && during.fromSec < item.toSec)
+            .map(({ box }) => box);
     const blocked = (during: Span): Box[] => {
         const key = `${during.fromSec} ${during.toSec}`;
         const known = fixed.get(key) ?? fixedAt(during);
         fixed.set(key, known);
-        const texts = [...taken, ...(context.standing ?? [])].filter(
-            (item) => item.fromSec < during.toSec && during.fromSec < item.toSec
-        );
-        return texts.length === 0 ? known : [...known, ...texts.map((item) => item.box)];
+        const texts = textsIn(during);
+        return texts.length === 0 ? known : [...known, ...texts];
     };
     // A text is as large at one place as at another, and it is measured letter by letter.
     const atOrigin = new Map<string, Box>();
@@ -444,6 +466,7 @@ export function textRoom({
                 y: round(place.y + held.y - (box.y + box.height / 2)),
             };
         },
+        offTexts: (shape, places, during) => places.find((place) => fits(shape, place, textsIn(during), widest)),
         free: (shape, place, during, zone) => fits(shape, place, [...blocked(during), ...boardsNow(during)], zone),
         placeBox(boxes, during) {
             const taken = blocked(during);

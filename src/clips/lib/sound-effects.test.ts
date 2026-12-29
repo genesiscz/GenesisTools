@@ -13,7 +13,7 @@ import {
 import { cutCaptions, parseJson3 } from "./captions";
 import { fights } from "./claims";
 import { withinBudget } from "./director";
-import { editMusic, playedBeats } from "./edit-music";
+import { editMusic, playedBeats, playedOnceUs, scanEditMusic } from "./edit-music";
 import { actingCaptions } from "./effects/acting-captions";
 import { beatCut, bestStart } from "./effects/beat-cut";
 import { bleep } from "./effects/bleep";
@@ -24,6 +24,7 @@ import { refrainOf, remix } from "./effects/remix";
 import { rewind } from "./effects/rewind";
 import type { Fact } from "./facts";
 import { loopPairs } from "./loop-frames";
+import type { runNativeScan } from "./native-scan";
 import { valueReader } from "./params";
 import type { Proposal } from "./proposals";
 import { ensureSounds, soundNamed, soundPath, soundSeconds } from "./sounds";
@@ -327,6 +328,46 @@ describe("rewind", () => {
     });
 });
 
+describe("music that plays once", () => {
+    /** `seconds` of silence, written by hand: 8000 samples of one byte a second. */
+    function silence(name: string, seconds: number): string {
+        const data = seconds * 8000;
+        const header = Buffer.alloc(44);
+        header.write("RIFF", 0);
+        header.writeUInt32LE(36 + data, 4);
+        header.write("WAVEfmt ", 8);
+        header.writeUInt32LE(16, 16);
+        header.writeUInt16LE(1, 20);
+        header.writeUInt16LE(1, 22);
+        header.writeUInt32LE(8000, 24);
+        header.writeUInt32LE(8000, 28);
+        header.writeUInt16LE(1, 32);
+        header.writeUInt16LE(8, 34);
+        header.write("data", 36);
+        header.writeUInt32LE(data, 40);
+        const file = join(FOLDER, name);
+        writeFileSync(file, Buffer.concat([header, Buffer.alloc(data, 128)]));
+        return file;
+    }
+
+    test.skipIf(!Bun.which("ffprobe"))("is heard for as long as its file goes on from where it starts", async () => {
+        const file = silence("short.wav", 2);
+        const played = (change: object) => playedOnceUs(VIDEO, applyOp(MOVIE, { op: "music", file, ...change }));
+        expect(await played({ loop: false })).toBe(2_000_000);
+        expect(await played({ loop: false, startMs: 500 })).toBe(1_500_000);
+        // The app starts it half a second before its end at the latest.
+        expect(await played({ loop: false, startMs: 5000 })).toBe(500_000);
+        expect(await played({})).toBeUndefined();
+        silence("short.wav", 3);
+        expect(await played({ loop: false })).toBe(3_000_000);
+    });
+
+    test("is as long as the clip when its file cannot be read", async () => {
+        const edit = applyOp(MOVIE, { op: "music", file: join(FOLDER, "song.wav"), loop: false });
+        expect(await playedOnceUs(VIDEO, edit)).toBeUndefined();
+    });
+});
+
 describe("cut on the beat", () => {
     const beats = Array.from({ length: 40 }, (_, index) => ({ atSec: 0.2 + index * 0.5, bar: index % 4 === 0 }));
     const file = { beats, durationSec: 20 };
@@ -427,6 +468,15 @@ describe("remix", () => {
     const said = [3, 6, 9].flatMap((at) => speech(at, "to není možné", 0.35));
     const facts = factsWith([...said, ...speech(12, "a tak dál")]);
 
+    test("a sentence that is cut out is not the refrain, the one that plays is", () => {
+        const other = [13, 16, 19].flatMap((at) => speech(at, "tak to je konec", 0.35));
+        const words = [...said, ...other].flatMap((fact) => (fact.kind === "word" ? [fact] : []));
+        const found = refrainOf(words, [{ fromSec: 0, toSec: 11 }]);
+        expect(found).toMatchObject({ times: 3, fromSec: 9 });
+        expect(found?.text).toContain("možné");
+        expect(refrainOf(words, [{ fromSec: 0, toSec: 6 }])).toBeUndefined();
+    });
+
     test("the sentence that comes back becomes a rhythm, only with a yes and heard times", () => {
         expect(refrainOf(said.flatMap((fact) => (fact.kind === "word" ? [fact] : [])))).toMatchObject({
             times: 3,
@@ -455,4 +505,64 @@ test("effects on the same seconds do not stand together", () => {
     };
     expect(fights(back, muted)).toBe(false);
     expect(withinBudget([back, { ...back, id: "remix-1", effect: "remix" }])).toHaveLength(1);
+});
+
+describe("the music of an edit", () => {
+    test("a zoom that plays twice is a hit both times", () => {
+        const [clip] = withMusic.clips;
+        const replayed: EditProject = {
+            ...applyOp(withMusic, { op: "zoom", from: 2, to: 4 }, newFacts()),
+            clips: [
+                { ...clip, toUs: 10_000_000 },
+                { ...clip, id: "again", fromUs: 0, toUs: 10_000_000 },
+            ],
+        };
+        expect(editMusic(VIDEO, replayed)?.hits).toEqual([2, 10, 12]);
+    });
+
+    test("a failed beat sensor saves no list, so the next look tries again", async () => {
+        const asked: string[] = [];
+        const failing: typeof runNativeScan = async () => {
+            asked.push("beat");
+            return {
+                facts: [],
+                movie: { durationSec: 1, width: 0, height: 0 },
+                stats: { seconds: 1 },
+                failed: [{ sensor: "beat", error: "no beat model" }],
+                cutout: { readings: [], masks: [], face: null },
+            };
+        };
+        const scan = () => scanEditMusic(VIDEO, withMusic, { maxLoad: 50 }, failing);
+        await expect(scan()).rejects.toThrow("no beat model");
+        await expect(scan()).rejects.toThrow("no beat model");
+        expect(asked).toHaveLength(2);
+    });
+});
+
+describe("ends that keep to the words and to what is left", () => {
+    test("a rewind turns round before the next word starts", () => {
+        const word = (fromSec: number, toSec: number, text: string) =>
+            ({ kind: "word", fromSec, toSec, text, estimated: false }) as const;
+        const facts = factsWith([
+            word(8, 8.5, "já"),
+            word(8.5, 9, "jsem"),
+            word(9, 9.94, "nepil."),
+            word(10.3, 10.8, "fakt"),
+            loud(9.5),
+            laugh(9.5),
+        ]);
+        const made = rewind.byHand(9.5, { facts, context: contextWith() });
+
+        expect("refused" in made ? {} : (made.values ?? {})).toMatchObject({ when: { toSec: 10.3 } });
+    });
+
+    test("a reaction that is cut away already stops no loop", () => {
+        const frames = Array.from({ length: 200 }, (_, index) =>
+            new Uint8Array(64).fill(index < 170 ? 100 + 80 * Math.sin((index / 160) * 2 * Math.PI) : 20)
+        );
+        const facts = factsWith([...loopPairs(frames, 8), ...speech(8, "tak to je konec"), loud(24), laugh(24)], 25);
+        const [proposal] = perfectLoop.propose(facts, contextWith({ kept: [{ fromSec: 0, toSec: 22 }] }));
+
+        expect(proposal).toBeDefined();
+    });
 });

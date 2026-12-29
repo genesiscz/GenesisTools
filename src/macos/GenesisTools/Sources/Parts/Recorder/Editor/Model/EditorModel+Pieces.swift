@@ -42,6 +42,9 @@ extension EditorModel {
         edit(ops)
     }
 
+    /// A hole shorter than this between two pieces is the air of a cut and no cut of its own: nobody left it there on purpose.
+    nonisolated static let airUs: Int64 = 90_000
+
     nonisolated static func bringBackOps(fromUs: Int64, toUs: Int64, clips: [EditProject.Clip]) -> [EditOp]? {
         guard !clips.contains(where: { $0.fromUs <= fromUs && $0.toUs >= toUs }) else { return nil }
         let before = clips.indices.filter { clips[$0].fromUs < fromUs && clips[$0].toUs < toUs }.max { clips[$0].toUs < clips[$1].toUs }
@@ -49,7 +52,12 @@ extension EditorModel {
         // How much more than the part itself comes back with each of the two.
         let withBefore = before.map { toUs - clips[$0].toUs } ?? .max, withAfter = after.map { clips[$0].fromUs - fromUs } ?? .max
         let growsBefore = withBefore <= withAfter
-        if let before, let after, after == before + 1, growsBefore ? toUs >= clips[after].fromUs : fromUs <= clips[before].toUs { return joinOps(clips[before], clips[after]) }
+        if let before, let after, after == before + 1, growsBefore ? toUs + airUs >= clips[after].fromUs : fromUs - airUs <= clips[before].toUs {
+            if clips[before].speed == clips[after].speed { return joinOps(clips[before], clips[after]) }
+            // One piece would take the first one's speed. The nearer one closes the hole instead, and both stay.
+            return growsBefore ? [.trim(EditOp.Trim(clip: clips[before].id, to: EditOpDiff.seconds(clips[after].fromUs)))]
+                : [.trim(EditOp.Trim(clip: clips[after].id, from: EditOpDiff.seconds(clips[before].toUs)))]
+        }
         if growsBefore { return before.map { [.trim(EditOp.Trim(clip: clips[$0].id, to: EditOpDiff.seconds(toUs)))] } }
         return after.map { [.trim(EditOp.Trim(clip: clips[$0].id, from: EditOpDiff.seconds(fromUs)))] }
     }

@@ -23,7 +23,7 @@ import type { Command } from "commander";
 import { registerChannelCommand } from "../channel/command";
 import { chatFileName, downloadChat, recordLiveChat } from "./chat";
 import { pickChatSource } from "./chat-sources";
-import { type ClipFileState, checkClipFiles, sayCheck } from "./check";
+import { type ClipFileState, checkClipFiles, repairClipFiles, sayCheck } from "./check";
 import { type ClipDownloadRow, downloadClips } from "./download";
 import { regularFileBytes } from "./files";
 import {
@@ -38,7 +38,7 @@ import {
     updateManifestFile,
     visitOverlaps,
 } from "./manifest";
-import { progressReporter } from "./progress";
+import { liveProgressReporter, progressReporter } from "./progress";
 import { CLIP_PROVIDERS } from "./providers";
 import {
     CHAT_SOURCE_IDS,
@@ -92,7 +92,6 @@ interface ChatFlags {
 }
 
 interface CheckFlags {
-    repair?: boolean;
     jobs: string;
     json?: boolean;
 }
@@ -629,18 +628,27 @@ async function runManifest(provider: ClipProvider, dirInput: string, flags: Mani
     }
 }
 
-async function runCheck(provider: ClipProvider, dirInput: string, flags: CheckFlags): Promise<void> {
+async function runCheck({
+    provider,
+    dirInput,
+    repair,
+    flags,
+}: {
+    provider: ClipProvider;
+    dirInput: string;
+    /** `clips repair`; without it nothing changes. */
+    repair: boolean;
+    flags: CheckFlags;
+}): Promise<void> {
     const dir = resolve(dirInput);
     const jobs = Math.max(1, parseNonNegativeInt(flags.jobs, "--jobs"));
-    const repair = Boolean(flags.repair);
     const { files, unrecorded } = await withInterrupt(
         async (signal) => {
             const spinner = flags.json ? null : out.spinner();
             spinner?.start(`Reading the ${provider.label} clips in ${dir}`);
-            const checked = await checkClipFiles({
+            const checked = await (repair ? repairClipFiles : checkClipFiles)({
                 provider,
                 dir,
-                repair,
                 jobs,
                 signal,
                 onFile: (row, done, total) =>
@@ -688,7 +696,7 @@ async function runCheck(provider: ClipProvider, dirInput: string, flags: CheckFl
     out.log.info(`${parts.join(", ")}.`);
 
     if (count("holes") > 0) {
-        out.log.info(`Load them again: ${command(provider, "clips", "check", dirInput, "--repair")}`);
+        out.log.info(`Load them again: ${command(provider, "clips", "repair", dirInput)}`);
     }
 
     if (unrecorded.length > 0) {
@@ -862,7 +870,11 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
             reporter.stop(result.status === "saved" ? "Cut saved" : "Cut already there");
             out.log.info(`${result.output} (${formatBytes(result.bytes)})`);
 
-            for (const hole of result.holes) {
+            if (result.holes === null) {
+                out.log.warn("Whether this cut has holes was not written down: cut it again with --force to check");
+            }
+
+            for (const hole of result.holes ?? []) {
                 const span = `${formatTimecode(hole.fromSec)}-${formatTimecode(hole.toSec)}`;
                 const why = {
                     lost: `is missing: ${provider.label} no longer has these parts`,
@@ -890,9 +902,26 @@ async function runDownloadChat(provider: ClipProvider, input: string, flags: Cha
                 throw new Error(refusal);
             }
 
-            const recording = { vod, file: flags.chatFile ? resolve(flags.chatFile) : undefined };
+            const toSec = Math.min(toFlag ?? vod.durationSec, vod.durationSec);
+            const isRanged = flags.from !== undefined || flags.to !== undefined;
+
+            if (vod.live && isRanged) {
+                throw new Error("A running stream is written down from its start: --from and --to work after it ends");
+            }
+
+            if (!vod.live && toSec <= fromSec) {
+                throw new Error(
+                    `The range ${formatTimecode(fromSec)}-${formatTimecode(toSec)} is empty or past the VOD's end (${formatTimecode(vod.durationSec)})`
+                );
+            }
+
+            const recording = {
+                vod,
+                file: flags.chatFile ? resolve(flags.chatFile) : undefined,
+                span: isRanged ? { fromSec, toSec } : undefined,
+            };
             const prefer = await pickEnumFlag({
-                tool: `tools video ${provider.id}`,
+                tool: toolCommand("video", provider.id),
                 subcommand: ["download-chat", input],
                 flag: "--source",
                 given: flags.source,
@@ -909,23 +938,29 @@ async function runDownloadChat(provider: ClipProvider, input: string, flags: Cha
             if (vod.live) {
                 const output = resolve(flags.out ?? chatFileName({ vod, fromSec: 0, toSec: vod.durationSec }));
                 mkdirSync(dirname(output), { recursive: true });
+                const reporter = liveProgressReporter({
+                    title: `Live chat of ${escapeTerminalControls(vod.title)}`,
+                    json: Boolean(flags.json),
+                    progress: Boolean(flags.progress),
+                });
                 const saved = await recordLiveChat({
                     recording,
                     source,
                     output,
-                    isLive: async () => (await provider.fetchVod(vod.id, signal)).live,
+                    force: Boolean(flags.force),
+                    lookUp: () => provider.fetchVod(vod.id, signal),
                     signal,
+                    onProgress: reporter.report,
                 });
+                reporter.stop(`${saved.messages} messages`);
+
+                if (flags.json) {
+                    out.result({ provider: provider.id, vodId: vod.id, vodPageUrl: vod.pageUrl, ...saved });
+                    return;
+                }
+
                 out.println(`${saved.messages} messages written to ${saved.output}`);
                 return;
-            }
-
-            const toSec = Math.min(toFlag ?? vod.durationSec, vod.durationSec);
-
-            if (toSec <= fromSec) {
-                throw new Error(
-                    `The range ${formatTimecode(fromSec)}-${formatTimecode(toSec)} is empty or past the VOD's end (${formatTimecode(vod.durationSec)})`
-                );
             }
 
             const output = resolve(flags.out ?? chatFileName({ vod, fromSec, toSec }));
@@ -1020,7 +1055,7 @@ function filterOptions(provider: ClipProvider, subcommand: Command): Command {
         .option("--json", "Print the result as JSON");
 }
 
-/** `tools video <provider> list-clips|download|channel|vods|download-vod|download-chat|clips check|manifest`, the same for every provider. */
+/** `tools video <provider> list-clips|download|channel|vods|download-vod|download-chat|clips check|repair|manifest`, the same for every provider. */
 export function registerClipCommands(program: Command, provider: ClipProvider): void {
     const root = program.command(provider.id).description(`List and download ${provider.label} clips and VODs`);
 
@@ -1114,17 +1149,28 @@ export function registerClipCommands(program: Command, provider: ClipProvider): 
             await runDownloadChat(provider, vod, flags);
         });
 
-    root.command("clips")
-        .description("Look after the clips that are already saved")
+    const clips = root.command("clips").description("Look after the clips that are already saved");
+
+    clips
         .command("check <dir>")
         .description(
-            `Read every ${provider.label} clip that the folder's ${CLIPS_MANIFEST_FILE} names, and list the files that miss a part of their picture or sound. It exits with 1 when there are any. --repair loads each of them again beside the old file, checks it, and only then puts it in its place; a clip that the site no longer has keeps its file.`
+            `Read every ${provider.label} clip that the folder's ${CLIPS_MANIFEST_FILE} names, and list the files that miss a part of their picture or sound. It exits with 1 when there are any, and changes nothing.`
         )
-        .option("--repair", "Load the files with holes again")
         .option("--jobs <n>", "Files at once", "3")
         .option("--json", "Print what was found as JSON")
         .action(async (dir: string, flags: CheckFlags) => {
-            await runCheck(provider, dir, flags);
+            await runCheck({ provider, dirInput: dir, repair: false, flags });
+        });
+
+    clips
+        .command("repair <dir>")
+        .description(
+            `Load each ${provider.label} clip with missing parts again beside the old file, check it, and only then put it in its place; a clip that the site no longer has keeps its file. It also brings the sizes in ${CLIPS_MANIFEST_FILE} up to date.`
+        )
+        .option("--jobs <n>", "Files at once", "3")
+        .option("--json", "Print what was found as JSON")
+        .action(async (dir: string, flags: CheckFlags) => {
+            await runCheck({ provider, dirInput: dir, repair: true, flags });
         });
 
     root.command("manifest <dir>")

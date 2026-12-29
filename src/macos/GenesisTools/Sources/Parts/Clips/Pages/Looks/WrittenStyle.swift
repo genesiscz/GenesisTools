@@ -17,6 +17,7 @@ struct WrittenStyle: View {
     ]
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.writtenStyle")
         let isUpper = value("capitals")?.text == "all", shown = words.map { isUpper ? $0.uppercased() : $0 }
         let box = value("box")?.text ?? "none", edge = min(3, (value("edge")?.number ?? 0) * 26), shape = value("box-shape")?.text
         let rounding: CGFloat = shape == "square" || shape == "paper" || shape == "marker" ? 2 : shape == "pill" ? 20 : 8

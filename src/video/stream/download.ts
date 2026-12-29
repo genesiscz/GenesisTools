@@ -10,7 +10,7 @@ import {
 } from "@genesiscz/utils/hls/playlist";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { loadSignal, mayStartChild, noteChild } from "@genesiscz/utils/process/child-scope";
+import { loadSignal, mayStartChild, noteChild, stopSignal } from "@genesiscz/utils/process/child-scope";
 import {
     defaultRuleContext,
     kickDrainer,
@@ -685,7 +685,7 @@ export async function downloadStream(options: StreamDownloadOptions): Promise<St
         while (true) {
             const item = await queue.next(newestFirst);
 
-            if (!item || signal.aborted) {
+            if (!item || stopSignal(signal)?.aborted) {
                 return;
             }
 
@@ -702,14 +702,15 @@ export async function downloadStream(options: StreamDownloadOptions): Promise<St
                     maxAttempts: SEGMENT_ATTEMPTS,
                     delay: options.retryDelayMs ?? 1000,
                     shouldRetry: (error) =>
-                        !signal.aborted && !(error instanceof SegmentHttpError && isGoneStatus(error.status)),
+                        !stopSignal(signal)?.aborted &&
+                        !(error instanceof SegmentHttpError && isGoneStatus(error.status)),
                 });
                 done.add(item.sequence);
                 failed.delete(item.sequence);
                 downloadedThisRun++;
                 bytesThisRun += bytes;
             } catch (error) {
-                if (signal.aborted) {
+                if (stopSignal(signal)?.aborted) {
                     return;
                 }
 

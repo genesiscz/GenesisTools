@@ -8,6 +8,7 @@ struct LayoutToolPage: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.layoutToolPage")
         ToolPage(.layout, says: says) {
             if model.scenes.isEmpty {
                 HStack(spacing: 10) {
@@ -31,7 +32,7 @@ struct LayoutToolPage: View {
                 GenSegmentedTabs("The layout is for", items: [.init(false, "Scene"), .init(true, "Clip")], selection: Binding(get: { model.layout.takesAll }, set: { model.layout.takesAll = $0 }), identifier: "clips.layout.for")
                     .instantTooltip("Whether a click on a layout is for this scene or for the whole clip")
             }
-            if model.layout.layouts.count > 4 {
+            if model.layout.layouts.count > 4, !model.isWide {
                 Button(showsAll ? "Fewer" : "All \(model.layout.layouts.count)") { showsAll.toggle() }.buttonStyle(.clipsKey(.paper)).fixedSize()
             }
         }
@@ -58,14 +59,15 @@ struct LayoutToolPage: View {
 }
 
 /// The layouts as pictures of this very moment.
-private struct LayoutChoices: View {
+struct LayoutChoices: View {
     let model: ClipsWindowModel
     let showsAll: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.layoutChoices")
         let all = model.layout.layouts, chosen = model.layout.hand.layout ?? model.scene?.layout
-        ToolTiles(showsAll ? all : first(all, chosen), chosen: chosen, height: 128, title: \.title, pick: { model.choose(layout: $0) }) { layout in
-            LayoutPicture(layout: model.follow(layout), image: model.layout.frame)
+        ToolTiles(showsAll || model.isWide ? all : first(all, chosen), chosen: chosen, columns: model.isWide ? 3 : 4, height: model.isWide ? 66 : 128, title: \.title, pick: { model.choose(layout: $0) }) { layout in
+            LayoutPicture(layout: model.follow(layout), image: model.layout.frame, canvas: Double(model.stageShape))
                 .opacity(layout.blocked == nil ? 1 : 0.35)
                 .overlay { if layout.blocked != nil { Image(systemName: "plus.viewfinder").font(.system(size: 20, weight: .bold)).foregroundStyle(.white) } }
         }
@@ -86,6 +88,7 @@ private struct MissingFrame: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.missingFrame")
         let part = layout.needs.first { model.scene?.box($0) == nil }.map { ClipsPart.title($0).lowercased() } ?? "part"
         ToolSection(layout.title) {
             HStack(spacing: 10) {
@@ -105,6 +108,7 @@ private struct PartNumbers: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.partNumbers")
         ToolSection(ClipsPart.title(part)) {
             if let box = model.box(part) {
                 ToolNumbers([number("X", box.x, across: true) { $0.x = $1 }, number("Y", box.y, across: false) { $0.y = $1 },
@@ -154,12 +158,13 @@ private struct SceneValues: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sceneValues")
         if !layout.params.isEmpty || canTakeTurns || !layout.warnings.isEmpty {
             ToolSection(model.scenes.count > 1 ? "This scene" : "The layout") {
                 ForEach(layout.params) { param in
                     if param.id == "swap" {
-                        ToolLine("On top") {
-                            GenSegmentedTabs("On top", items: tops.enumerated().map { .init($0.offset == 1, $0.element) }, selection: Binding(get: { layout.value(param.id)?.flag ?? false }, set: { model.handle(param, of: layout).settle(.flag($0)) }),
+                        ToolLine(standsBeside ? "On the left" : "On top") {
+                            GenSegmentedTabs(standsBeside ? "On the left" : "On top", items: tops.enumerated().map { .init($0.offset == 1, $0.element) }, selection: Binding(get: { layout.value(param.id)?.flag ?? false }, set: { model.handle(param, of: layout).settle(.flag($0)) }),
                                              identifier: "clips.layout.swap")
                         }
                     } else {
@@ -184,9 +189,14 @@ private struct SceneValues: View {
 
     private var canTakeTurns: Bool { ["steady", "moving"].contains(model.look?.layout.value ?? "") }
 
-    /// The upper part when nothing is swapped, then the lower one.
+    private var flatParts: [ClipsLayout.Part] { layout.parts.filter { !$0.over && !$0.soft } }
+
+    /// The parts stand beside each other in a wide picture, and one over the other in an upright one.
+    private var standsBeside: Bool { flatParts.count > 1 && flatParts.allSatisfy { abs($0.canvas.y - flatParts[0].canvas.y) < 0.01 } }
+
+    /// The upper part, or the one at the left, when nothing is swapped, then the other one.
     private var tops: [String] {
-        let flat = layout.parts.filter { !$0.over && !$0.soft }.sorted { $0.canvas.y < $1.canvas.y }.map(\.title), rows = flat.count > 1 ? [flat[0], flat[flat.count - 1]] : ["Camera", "Game"]
+        let beside = standsBeside, flat = flatParts.sorted { beside ? $0.canvas.x < $1.canvas.x : $0.canvas.y < $1.canvas.y }.map(\.title), rows = flat.count > 1 ? [flat[0], flat[flat.count - 1]] : ["Camera", "Game"]
         return layout.value("swap")?.flag == true ? rows.reversed() : rows
     }
 }
@@ -197,6 +207,7 @@ private struct SceneTimes: View {
     let scene: ClipsScene
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sceneTimes")
         let index = model.scenes.firstIndex { $0.id == scene.id } ?? 0, next = model.scenes.indices.contains(index + 1) ? model.scenes[index + 1] : nil
         ToolSection("Its time") {
             ToolNumbers([time("From", scene.fromSec, border: index > 0 ? scene.id : nil), time("To", scene.toSec, border: next?.id)], columns: 2)
@@ -223,6 +234,7 @@ struct LayoutDesk: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.layoutDesk")
         VStack(alignment: .leading, spacing: 0) {
             StreamPart(model: model, asks: true)
             if let unsure = model.scenes.first(where: \.isUnsure) { UnsureScene(model: model, scene: unsure).padding(.top, 12) }
@@ -253,6 +265,7 @@ private struct UnsureScene: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.unsureScene")
         HStack(spacing: 10) {
             Image(systemName: "questionmark.circle.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(skin(.warning)).accessibilityHidden(true)
             Text(verbatim: scene.fromSec > 0.1 ? "He may have moved his camera at \(ClipsTime.clock(scene.fromSec)). Is the frame right there?" : "Is this the place of his camera?").font(ClipsFont.strong(13)).foregroundStyle(skin(.text)).fixedSize(horizontal: false, vertical: true)
@@ -271,11 +284,12 @@ private struct SceneCard: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sceneCard")
         let isHere = model.scene?.id == scene.id, shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         Button { model.choose(ItemRef(kind: ClipsKind.scene, id: scene.id)) } label: {
             HStack(spacing: 11) {
                 ScenePicture(cut: model.stripCuts.first { $0.from == scene.fromSec }, image: model.layout.moments.first { $0.scene == scene.id }?.image)
-                    .frame(width: 44, height: 78).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .frame(width: model.isWide ? 78 : 44, height: model.isWide ? 44 : 78).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: ClipsWords.layout(scene.layout)).font(ClipsFont.name(13.5)).foregroundStyle(skin(.text)).lineLimit(2).multilineTextAlignment(.leading)
                     Text(verbatim: "\(ClipsTime.clock(scene.fromSec)) to \(ClipsTime.clock(scene.toSec))").font(ClipsFont.read(12.5)).monospacedDigit().foregroundStyle(skin(.second))
@@ -300,6 +314,7 @@ struct ScenePicture: View {
     let image: CGImage?
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.scenePicture")
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 Color.black
@@ -324,6 +339,7 @@ private struct MomentTile: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.momentTile")
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous), isHere = abs(moment.second - model.layout.second) < 0.05
         Button { model.look(at: moment.second) } label: {
             ZStack {

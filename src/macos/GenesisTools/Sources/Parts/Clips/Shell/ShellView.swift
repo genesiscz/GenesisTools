@@ -8,6 +8,7 @@ struct ShellView: View {
     @State private var isOver = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.shellView")
         GeometryReader { window in
             let layout = ShellLayout(size: window.size, isListHidden: shell.isListHidden)
             Group {
@@ -40,6 +41,7 @@ struct ShellView: View {
         .environment(\.clipsSkin, shell.choices.skin)
         .environment(\.clipsMotion, shell.choices.motion)
         .environment(\.clipsIsLookedAt, shell.attention.isLookedAt)
+        .modifier(OffersGoOn(shell: shell))
         .titlebarZone()
         .modifier(ShellSheets(model: shell.work))
     }
@@ -138,6 +140,7 @@ struct ClipPage: View {
     let shell: ShellModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.clipPage")
         WorkPane(model: shell.work, back: { shell.close() }) { ShellNotice(shell: shell).frame(maxWidth: 640) }
     }
 }
@@ -161,6 +164,7 @@ struct BackBar<Tools: View>: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.backBar")
         HStack(spacing: 12) {
             Button { if let back { back() } else { shell.close() } } label: { Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold)) }
                 .buttonStyle(.clipsKey())
@@ -200,6 +204,7 @@ struct MissingPage: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.missingPage")
         VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: title).font(ClipsFont.page(38)).tracking(-0.95)
             Text(verbatim: words.isEmpty ? "This page is not built yet." : words).font(ClipsFont.read(15)).foregroundStyle(skin(.second))

@@ -17,6 +17,7 @@ struct RoomBox<Side: View, Content: View>: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.roomBox")
         VStack(alignment: .leading, spacing: Content.self == EmptyView.self ? 0 : 8) {
             HStack(spacing: 8) {
                 Text(verbatim: title).font(ClipsFont.name(14.5)).foregroundStyle(skin(.text)).lineLimit(1).accessibilityAddTraits(.isHeader)
@@ -40,6 +41,7 @@ struct NoteBox: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.noteBox")
         let note = entry.shows.note
         RoomBox(title: "Its note") {
             if note.byHand { ResetKey(model: model, entry: entry.id, what: .note) } else if note.style != ClipsCompilation.Note.none {
@@ -114,6 +116,7 @@ struct NumberBoxes: View {
     init(_ rows: [InspectorRow]) { self.rows = rows }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.numberBoxes")
         HStack(spacing: 6) {
             // lint-rules-ignore: short list (one or two numbers)
             ForEach(rows) { ToolNumbers([$0], columns: 1).background(skin(.roomKey).opacity(0.7), in: RoundedRectangle(cornerRadius: 9, style: .continuous)) }
@@ -140,6 +143,7 @@ struct TemplateRow: View {
     @State private var isTyping = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.templateRow")
         HStack(spacing: 8) {
             Text(verbatim: name).font(ClipsFont.label(12.5)).foregroundStyle(skin(.second)).lineLimit(1).frame(width: 58, alignment: .leading)
             TokenField(name: name, template: template, fields: fields, isTyping: $isTyping, set: set).frame(height: 22)

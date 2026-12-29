@@ -28,6 +28,8 @@ const WORD_WITHIN_SEC = 3;
 const MIN_LETTERS = 4;
 /** Captions without full stops do not say where a sentence ends, so a longer silence has to. */
 const QUIET_AFTER_SEC = 1.2;
+/** A word whose end reaches this little past the stop is over: the ends of words are not that exact. */
+const WORD_TAIL_SEC = 0.15;
 
 /** The sound stops with the picture. At the start of a laugh or after it that is a joke, in the middle it is a fault. */
 const LONG_SOUNDS = ["laugh", "scream", "shout"] as const;
@@ -94,7 +96,12 @@ export const mayStop = [
             : null
     ),
     rule("nobody goes on talking", ({ peakSec }, { facts }) =>
-        factsOf(facts, "word").some((word) => word.fromSec > peakSec + 0.12 && word.fromSec < peakSec + QUIET_AFTER_SEC)
+        // The picture stops a tenth after the moment: no word may be on then, and none may follow at once.
+        factsOf(facts, "word").some(
+            (word) =>
+                (word.fromSec <= peakSec + 0.12 && word.toSec > peakSec + 0.1 + WORD_TAIL_SEC) ||
+                (word.fromSec > peakSec + 0.12 && word.fromSec < peakSec + QUIET_AFTER_SEC)
+        )
             ? "he goes on talking, and a stopped picture would cut the sentence"
             : null
     ),

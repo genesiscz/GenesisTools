@@ -1,4 +1,5 @@
 import { agentHere } from "@genesiscz/utils/cli/person";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { readLiveServiceEntry } from "@genesiscz/utils/rpc/service-entry";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
@@ -47,8 +48,7 @@ export interface WorkNow {
     ended: Array<WorkItem & { state: Job["state"] }>;
 }
 
-export const GO_ON_IS_HIS =
-    "Go on is the word of the person: it lets out the posts and the loads that he stopped. He presses it in the Clips window, or runs: tools clips go-on";
+export const GO_ON_IS_HIS = `Go on is the word of the person: it lets out the posts and the loads that he stopped. He presses it in the Clips window, or runs: ${toolCommand("clips go-on")}`;
 
 async function withService<T>(work: (client: RpcSocketClient) => Promise<T>): Promise<T | null> {
     const entry = readLiveServiceEntry(clipsServiceDir());
@@ -148,7 +148,7 @@ export async function stopOneJob(id: string): Promise<WorkItem> {
         live?.rows.find(({ job }) => job.id === id) ?? workRows(await deskOfFiles()).find(({ job }) => job.id === id);
 
     if (!row) {
-        throw new Error(`No job ${id}. "tools clips work" lists them.`);
+        throw new Error(`No job ${id}. "${toolCommand("clips work")}" lists them.`);
     }
 
     return itemOf(row);

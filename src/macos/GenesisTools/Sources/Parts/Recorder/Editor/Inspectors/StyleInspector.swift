@@ -3,8 +3,10 @@ import SwiftUI
 
 struct StyleInspector: View {
     @Bindable var model: EditorModel
+    @GenReduceMotion private var reduceMotion
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.styleInspector")
         let frame = model.project.frame
         VStack(alignment: .leading, spacing: 10) {
             Text("Style").font(RecorderSkin.title)
@@ -14,18 +16,28 @@ struct StyleInspector: View {
                              selection: Binding(get: { frame?.aspect ?? .source }, set: { model.setCanvas($0) }),
                              minSegmentWidth: 40, identifier: "recorder.style.canvas", fillsWidth: true)
                 .instantTooltip("The movie's shape; 9:16 for a Short or a Reel, 1:1 for a post. Another shape than Source puts the movie on a frame.")
-            SwitchRow("Frame", isOn: Binding(get: { frame != nil }, set: { model.setFrame($0) }))
+            SwitchRow("Frame", isOn: Binding(get: { frame != nil }, set: { model.setFrame($0) }).disclosing(reduceMotion: reduceMotion))
             .accessibilityIdentifier("recorder.style.frame")
             if frame == nil {
                 Text("A background, padding, rounded corners and a shadow around the movie, as in a product video.")
                     .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let frame { FrameValues(model: model, frame: frame) }
+            if let frame {
+                VStack(alignment: .leading, spacing: 10) { FrameValues(model: model, frame: frame) }
+                    .transition(.genReveal)
+            }
             if model.project.camera != nil && model.inspectedLayer == nil {
                 Divider().padding(.vertical, 4)
                 CameraBubbleSection(model: model)
             }
+            // Colour (Editor/Tools/ColourPage.swift).
+            Divider().padding(.vertical, 4)
+            SectionLabel(text: "Colour")
+            let stretch = model.colourStretch
+            ColourGrades(model: model, stretch: stretch)
+            // The sections of a tool page bring their own margin; this tab has one already.
+            ColourNumbers(model: model, stretch: stretch).padding(.horizontal, -16)
             // Round 4 fx-render: transitions, tilt, lens (EditorRenderFx.swift).
             Divider().padding(.vertical, 4)
             RenderFxSection(model: model)
@@ -63,6 +75,7 @@ struct FrameValues: View {
     ]
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.frameValues")
         if (frame.aspect ?? .source) != .source {
             SwitchRow("Crop to fill", isOn: Binding(get: { frame.fit == .cover }, set: { on in
                 model.setLooks { $0.frame?.fit = on ? .cover : nil }
@@ -101,35 +114,32 @@ struct FrameValues: View {
             if let image = frame.background.image {
                 HStack(spacing: 8) {
                     BackgroundPictureTile(path: image)
-                    Text(verbatim: URL(fileURLWithPath: image).lastPathComponent)
-                        .font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                    PathLabel(path: image, font: .system(size: 12), title: URL(fileURLWithPath: image).lastPathComponent, color: RecorderPalette.text)
                     Spacer(minLength: 4)
-                    IconButton(systemName: "folder", tooltip: "Show the picture in Finder", size: 11) {
-                        PathOpener.reveal(image)
-                    }
                 }
             }
-            InspectorSlider("Picture blur", shows: "\(Int(((frame.background.blur ?? 0) * 100).rounded()))%", value: frame.background.blur ?? 0, in: 0...1, step: 1.0 / 20,
+            InspectorSlider("Picture blur", words: NumberWords.percent, value: frame.background.blur ?? 0, in: 0...1, step: 1.0 / 20,
                             id: "recorder.style.pictureBlur") { value in
                 model.setLooks { $0.frame?.background.blur = value }
             }
         }
-        InspectorSlider("Padding", shows: "\(Int((frame.padding * 100).rounded()))%", value: frame.padding, in: EditLimits.framePadding, step: 1.0 / 200,
+        InspectorSlider("Padding", words: NumberWords.percent, value: frame.padding, in: EditLimits.framePadding, step: 1.0 / 200,
                         id: "recorder.style.padding") { value in model.setLooks { $0.frame?.padding = value } }
-        InspectorSlider("Corners", shows: sizeLabel(frame.cornerRadius, model, .canvasShort), value: frame.cornerRadius, in: EditLimits.frameCornerRadius, step: 1.0 / 1000,
+        InspectorSlider("Corners", words: NumberWords.share, value: frame.cornerRadius, in: EditLimits.frameCornerRadius, step: 1.0 / 1000, aside: sizePixels(frame.cornerRadius, model, .canvasShort),
                         id: "recorder.style.corners") { value in model.setLooks { $0.frame?.cornerRadius = value } }
         SwitchRow("Shadow", isOn: Binding(get: { frame.shadow }, set: { on in model.setLooks { $0.frame?.shadow = on } }))
     }
 }
 
-/// A small thumbnail of the background picture with the selected ring, read once off the main thread.
+/// A small thumbnail of the background picture with the selected ring, read off the main thread.
 private struct BackgroundPictureTile: View {
     let path: String
-    @State private var image: NSImage?
+    @State private var picture = LatestPicture<String, NSImage>()
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.backgroundPictureTile")
         Group {
-            if let image {
+            if let image = picture.picture(for: path) {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
             } else {
                 Image(systemName: "photo").font(.system(size: 12)).foregroundStyle(RecorderPalette.dim)
@@ -140,13 +150,17 @@ private struct BackgroundPictureTile: View {
         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(RecorderPalette.ink(0.95), lineWidth: 2))
         .task(id: path) {
             let url = URL(fileURLWithPath: path)
-            image = await Task.detached(priority: .utility) {
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                      let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                          kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 120,
-                      ] as CFDictionary) else { return nil }
-                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-            }.value
+            await picture.read(path) {
+                let span = HubPerf.begin("recorder.backgroundThumbnail", url.lastPathComponent, awaits: true)
+                defer { span.end() }
+                return await Task.detached(priority: .utility) {
+                    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                          let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                              kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 120,
+                          ] as CFDictionary) else { return nil }
+                    return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                }.value
+            }
         }
         .accessibilityLabel("Background picture")
     }

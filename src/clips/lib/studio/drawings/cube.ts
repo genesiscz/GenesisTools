@@ -33,6 +33,12 @@ const EDGES = CORNERS.flatMap((from, a) =>
     )
 );
 
+/** The number on the way to its target, with as many places behind the point as the target has, up to three. */
+export function countedTo(to: number, share: number): number {
+    const places = [0, 1, 2].find((at) => Number(to.toFixed(at)) === to) ?? 3;
+    return Number((to * share).toFixed(places));
+}
+
 /** How many small things float in one block of space. */
 export class Cube extends Drawing<typeof values.shape> {
     readonly id = "cube";
@@ -99,7 +105,7 @@ export class Cube extends Drawing<typeof values.shape> {
         );
         this.edgeLabel(context, own.edge, lines);
         const punch = 1 + 0.12 * jolt(at - lands, { hz: 2.6, damp: 0.24 });
-        const count = Math.round(own.to * share);
+        const count = countedTo(own.to, share);
         const text = new Intl.NumberFormat(language).format(count);
         context.save();
         context.translate(MIDDLE.x, 345);

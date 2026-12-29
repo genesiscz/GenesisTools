@@ -10,6 +10,7 @@ struct LooksPage: View {
     private struct Seen: Equatable { let effect: String?; let clip: String? }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.looksPage")
         let width = size.width - ClipsMeasure.edge * 2
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
@@ -122,6 +123,7 @@ private struct EffectTile: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectTile")
         let isChosen = model.chosen == effect.id
         // lint-rules-ignore: short list (at most 58 effects in a lazy grid, about 16 on screen)
         Button { model.choose(effect.id) } label: {
@@ -156,6 +158,7 @@ private struct EffectPanel: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectPanel")
         // A choice without options here has them only in a clip, so it is made there.
         let controls = (model.defaults.value?.params ?? []).filter { $0.kind == .number || $0.kind == .toggle || $0.kind == .choice && !($0.options ?? []).isEmpty }
         let main = (controls.filter { $0.main == true } + controls.filter { $0.main != true }).prefix(2)
@@ -192,6 +195,7 @@ struct PanelControl: View {
     let set: (ClipsValue) -> Void
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.panelControl")
         switch param.kind {
         case .number:
             let low = param.min ?? 0, high = max(low + 0.001, param.max ?? 1), now = value?.number ?? param.default?.number
@@ -251,6 +255,7 @@ private struct PanelColors: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.panelColors")
         let now = chosen?.uppercased(), own = now.flatMap { Self.usual.contains($0) ? nil : $0 }
         HStack(spacing: 9) {
             ForEach([own].compactMap { $0 } + Self.usual, id: \.self) { color in
@@ -281,6 +286,7 @@ struct FatSlider: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.fatSlider")
         let isSet = share != nil, share = min(1, max(0, share ?? 0.5))
         VStack(spacing: 8) {
             HStack {
@@ -298,7 +304,7 @@ struct FatSlider: View {
                 }
                 .frame(height: 24)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { set($0.location.x / max(1, width)) })
+                .gesture(DragGesture(minimumDistance: 0).onChanged { StepPace.step("clips.slider.drag"); set($0.location.x / max(1, width)) }.onEnded { _ in StepPace.end("clips.slider.drag") })
             }
             .frame(height: 24)
         }
@@ -318,6 +324,7 @@ struct PanelChoice: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.panelChoice")
         HStack(spacing: 0) {
             ForEach(choices, id: \.id) { choice in
                 let isOn = choice.id == chosen

@@ -8,27 +8,45 @@ import { z } from "zod";
 import { planCaptions, setCaptions } from "./caption-choice";
 import { exampleFor, phraseFor, planStylePreview } from "./caption-preview";
 import { captionStyles } from "./caption-style";
+import { captionsAfterCut } from "./captions-after-cut";
 import { type ClipInput, readClip, saveClip } from "./clip";
 import { acceptProposals, dropProposals, proposeForMovie } from "./clip-proposals";
-import { openClip, redoStep, stepNames, undoStep } from "./clip-state";
-import { all, any, type Condition, itIsHim, layout, near, not, reaction, type Scene, signal } from "./conditions";
+import { nameStep, openClip, redoStep, stepNames, undoStep } from "./clip-state";
+import {
+    all,
+    any,
+    type Condition,
+    defineFact,
+    itHappened,
+    itIsHim,
+    layout,
+    near,
+    not,
+    reaction,
+    type Scene,
+    signal,
+    word,
+} from "./conditions";
 import { propose } from "./director";
 import { effectFit } from "./effect-fit";
 import { changeByFlags, changeEffects, effectRows } from "./effect-rows";
 import { setComes, switchEffect } from "./effect-settings";
 import { explain } from "./explain";
-import { type Fact, saveFacts } from "./facts";
+import { type Fact, factsOf, saveFacts } from "./facts";
 import { hookIn } from "./hook";
 import { planHook } from "./hook-plan";
 import { STRONG } from "./modes";
 import { checkValues, defineParams, lineSchema, resolveValues } from "./params";
+import { changePieces, cutOps } from "./pieces";
 import { overlap, takenBy } from "./place-text";
 import { worthTaking } from "./prepare/taste";
 import type { Proposal } from "./proposals";
 import { changeScenes, followFacts } from "./scenes/change";
+import { LAYOUTS } from "./scenes/layouts";
 import { shownLayouts, shownScenes } from "./scenes/shown";
 import { shownLook } from "./service/tune-handlers";
 import { saveChosen } from "./taste";
+import { crash } from "./test-cases";
 import { closeness, contextWith, factsWith, HEAD, heads, of, SOURCE, speech, WEBCAM } from "./test-facts";
 import { ChangedInEditor, change, planAdd, planLook, planScenes, planSeen, planTune, planWhen, tryWhen } from "./tune";
 import { answerWebcam } from "./webcam";
@@ -320,6 +338,28 @@ describe("a person changes a clip", () => {
         expect((await only("punch-in")).changedInEditor).toBeUndefined();
     });
 
+    test("a choice for the clip does what it says, or a sentence says what stays", async () => {
+        await acceptProposals(movie, [(await only("face-over-game")).id]);
+        const layers = () => edit().layers?.media.map(({ name, x }) => [name, x]);
+        const face = edit().layers?.media.find((layer) => layer.name === "Face")?.id ?? "";
+        await applyEdit(movie, [{ op: "layer", id: face, x: 0.3 }]);
+        const look = (layout: "face" | "whole", replace?: true) =>
+            change(movie, (state) => planLook(state, { layout }, { replace }));
+        await expect(look("face")).rejects.toThrow(ChangedInEditor);
+        await expect(look("whole")).rejects.toThrow(ChangedInEditor);
+        expect(layers()).toContainEqual(["Face", 0.3]);
+        await look("face", true);
+        expect(layers()).toEqual([["Face", 0.5]]);
+        expect((await only("face-over-game")).changedInEditor).toBeUndefined();
+
+        await change(movie, (state) => planLook(state, { layout: "steady" }));
+        const zoom = await only("punch-in");
+        await change(movie, (state) => planTune(state, zoom.id, { strength: 1.3 }));
+        const { warnings } = await change(movie, (state) => planLook(state, { zooms: "none" }));
+        expect(warnings).toEqual(['"Zoom on the reaction" stays, because you made it your own.']);
+        expect((await change(movie, (state) => planLook(state, { zooms: "few" }))).warnings).toEqual([]);
+    });
+
     test("another layout moves the texts that stand on it, and one undo takes both back", async () => {
         const [face, captions] = [await only("face-over-game"), await only("acting-captions")];
         await acceptProposals(movie, [face.id, captions.id]);
@@ -480,6 +520,64 @@ describe("a person changes a clip", () => {
         expect(written()).toEqual([]);
         await undoLastEdit(movie);
         expect(written()).toEqual(before);
+    });
+
+    test("a word that is cut out goes out of its caption too, and one undo brings both back", async () => {
+        await setCaptions(movie, { styleId: "clear" });
+        const said = () => (edit().texts ?? []).map(({ text }) => text.toLowerCase());
+        const before = said();
+        const { facts } = (await openClip(movie)).input;
+        const words = factsOf(facts, "word");
+        // The first of a card of several words: a cut inside a card always split it, and one at its edge did nothing.
+        const word = words.find(({ text }) =>
+            before.some((card) => card.split(/\s+/u).length > 2 && card.startsWith(`${text.toLowerCase()} `))
+        );
+        expect(word).toBeDefined();
+        const { fromSec, toSec, text } = word ?? { fromSec: 0, toSec: 0, text: "" };
+        const count = (cards: readonly string[]) =>
+            cards.flatMap((card) => card.split(/\s+/u)).filter((one) => one === text.toLowerCase()).length;
+        await changePieces(movie, () => cutOps(fromSec, toSec), "The word out");
+        // It stands in a card of its own in the part that never plays, and beside no word that is heard.
+        const heard = (edit().texts ?? []).filter(({ startUs, endUs }) =>
+            edit().clips.some((clip) => Math.min(clip.toUs, endUs) - Math.max(clip.fromUs, startUs) > 10_000)
+        );
+        expect(count(heard.map((card) => card.text.toLowerCase()))).toBe(count(before) - 1);
+        await undoStep(movie);
+        expect(said()).toEqual(before);
+        expect(edit().clips).toHaveLength(1);
+    });
+
+    test("after two undos a cut in the editor finds the captions again", async () => {
+        await setCaptions(movie, { styleId: "clear" });
+        const state = await openClip(movie);
+        const card = (state.edit.texts ?? []).find(({ text }) => text.split(/\s+/u).length > 2);
+        const [word] = factsOf(state.input.facts, "word").filter(
+            ({ fromSec }) => fromSec >= (card?.startUs ?? 0) / 1e6 - 0.05
+        );
+        const isOn = async () =>
+            (await openClip(movie)).file.proposals.find(({ effect }) => effect === "acting-captions")?.state;
+        // As the editor does it: the operation first, and the clip hears of it afterwards.
+        const cutInEditor = async () => {
+            await applyEdit(movie, [{ op: "cut", from: word.fromSec, to: word.toSec }]);
+            await nameStep(movie, "Cut Words");
+            await captionsAfterCut(movie);
+        };
+        const heard = () =>
+            (edit().texts ?? [])
+                .filter(({ startUs, endUs }) =>
+                    edit().clips.some((clip) => Math.min(clip.toUs, endUs) - Math.max(clip.fromUs, startUs) > 10_000)
+                )
+                .map(({ text }) => text);
+        await cutInEditor();
+        const once = heard();
+        expect(once).not.toContain(card?.text ?? "");
+        await setCaptions(movie, { styleId: "karaoke" });
+        await undoStep(movie);
+        await undoStep(movie);
+        expect(heard()).toContain(card?.text ?? "");
+        await cutInEditor();
+        expect(await isOn()).toBe("accepted");
+        expect(heard()).toEqual(once);
     });
 
     test("the captions keep off a hook that a person wrote in the editor", async () => {
@@ -697,6 +795,17 @@ describe("a person changes a clip", () => {
         }
     });
 
+    test("a layout for all stretches leaves the chosen one where it cannot be", async () => {
+        await cameraShrinks();
+        const clip = { movie, streamer: "streamer-a" };
+        await changeScenes(clip, { span: "s0", layout: "camera-wide" });
+        const blocked = shownLayouts(await openClip(movie), "s0").layouts.find((row) => row.blocked !== null);
+        const layout = LAYOUTS.find(({ id }) => id === blocked?.id)?.id;
+        expect(layout).toBeDefined();
+        await changeScenes(clip, { span: "all", layout });
+        expect(shownScenes(await openClip(movie))[0]).toMatchObject({ layout: "camera-wide", chosen: true });
+    });
+
     test("a layout chosen for a stretch is there too when he added another one by hand", async () => {
         await cameraShrinks();
         await change(movie, (state) => planAdd(state, "head-center", 5));
@@ -775,6 +884,9 @@ describe("a person changes a clip", () => {
         expect(() => changeByFlags("silence-meter", { on: true, off: true })).toThrow("not both");
         expect(() => changeEffects("music-warning", { comes: "always" })).toThrow("cannot be in every clip");
         expect(() => changeEffects("bleep", { comes: "always" })).toThrow("cannot be in every clip");
+        // A command that is refused changes nothing, also the part of it that stands before the wrong flag.
+        expect(() => changeEffects("silence-meter", { comes: "always", reset: true })).toThrow("add --streamer");
+        expect(comes()).toBe("never");
     });
 
     test("the old switch leaves an effect in every clip that he wants there, and only off takes it out", () => {
@@ -849,4 +961,59 @@ test("each effect says in one sentence why it came or not", () => {
     });
     expect(of("acting-captions")).toMatchObject({ came: false, why: "This clip has no words." });
     expect(of("face-over-game")?.notByHand).toBe("no webcam window was found in this clip");
+});
+
+describe("a condition inside another one", () => {
+    test("agreement is asked for also when it is only checked at a moment", () => {
+        const two = any(signal("laugh"), signal("shout")).agreeing(2);
+        const at = (...facts: Fact[]) =>
+            all(word("go"), two).find(
+                sceneWith({ kind: "word", fromSec: 4, toSec: 4.4, text: "go", estimated: false }, ...facts),
+                read()
+            ).moments.length;
+        expect(at(laugh(4, 5, 0.9))).toBe(0);
+        expect(at(laugh(4, 5, 0.9), laugh(4, 5, 0.9, "shout"))).toBe(1);
+    });
+
+    test("a fact that is checked beside its lead keeps what it found", () => {
+        const counted = defineFact<number>({
+            id: "counted",
+            phrase: "it counts",
+            none: "nothing",
+            find: () => [{ fromSec: 4, toSec: 5, peakSec: 4, score: 1, sure: 1, say: "counted", data: 7 }],
+        });
+        const scene = sceneWith(
+            { kind: "word", fromSec: 4, toSec: 4.4, text: "go", estimated: false },
+            { kind: "word", fromSec: 5, toSec: 5.4, text: "yes", estimated: false }
+        );
+        const [moment] = all(word("go"), near(counted, word("yes"), 2)).find(scene, read()).moments;
+        expect(counted.of(moment)).toBe(7);
+    });
+
+    test("a word with punctuation is found", () => {
+        const scene = sceneWith({ kind: "word", fromSec: 4, toSec: 4.4, text: "Can't!", estimated: false });
+        expect(word("can't").find(scene).moments).toHaveLength(1);
+        expect(word("...").find(scene).moments).toEqual([]);
+    });
+
+    test("one shout is not both the sound of what happened and how he shows it", () => {
+        const still = crash.filter((fact) => fact.kind !== "loudness" && fact.kind !== "sound");
+        const shout = laugh(14.5, 15.8, 0.9, "shout");
+        const moments = (...facts: Fact[]) => itHappened.find(sceneWith(...still, ...facts), read()).moments.length;
+        expect(moments(shout)).toBe(0);
+        expect(moments(shout, laugh(16, 18, 0.9))).toBe(1);
+    });
+});
+
+describe("a phrase that is said", () => {
+    test("is its words one after the other, never two words with a silence between them", () => {
+        const at = (second: number) =>
+            word("game over").find(
+                sceneWith(
+                    { kind: "word", fromSec: 4, toSec: 4.4, text: "game", estimated: false },
+                    { kind: "word", fromSec: second, toSec: second + 0.4, text: "over", estimated: false }
+                )
+            ).moments.length;
+        expect([at(4.6), at(20)]).toEqual([1, 0]);
+    });
 });

@@ -80,6 +80,8 @@ private struct FileFrames: FrameReader {
     }
 
     func frame(at second: Double) async -> CGImage? {
+        let span = HubPerf.begin("clips.thumbnail.frame", "file \(second)", awaits: true)
+        defer { span.end() }
         do {
             return try await generator.image(at: CMTime(seconds: second, preferredTimescale: 600)).image
         } catch {
@@ -106,6 +108,8 @@ private final class StreamFrames: FrameReader {
     }
 
     func frame(at second: Double) async -> CGImage? {
+        let span = HubPerf.begin("clips.thumbnail.frame", "stream \(second)", awaits: true)
+        defer { span.end() }
         guard let item = player.currentItem else { return nil }
         for _ in 0..<50 where item.status == .unknown { try? await Task.sleep(for: .milliseconds(100)) }
         guard item.status == .readyToPlay,

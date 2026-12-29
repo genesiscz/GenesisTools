@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { all, any, type Moment, reaction, type Scene, signal } from "../conditions";
 import { steadyMatte } from "../matte";
@@ -22,7 +23,7 @@ export class DepthMove extends ClipEffect<typeof PARAMS> {
     readonly id = "depth-move";
     readonly title = "Depth move";
     readonly about =
-        "The picture stops, and the person comes nearer than the room behind them. It needs the cut-out: tools clips scan --matte.";
+        `The picture stops, and the person comes nearer than the room behind them. It needs the cut-out: ${toolCommand("clips scan")} --matte.`;
     readonly group = "picture";
     readonly size = "large";
     readonly worth = 0.75;

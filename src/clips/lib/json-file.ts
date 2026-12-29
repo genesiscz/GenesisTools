@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { isObject, mapStrings } from "@genesiscz/utils/object";
+import { isObject, mapFields } from "@genesiscz/utils/object";
 import { atomicWriteFileSync, preserveUnreadableFile } from "@genesiscz/utils/storage/atomic-file";
 import { underLock } from "@genesiscz/utils/storage/under-lock";
 import type { z } from "zod";
@@ -36,10 +36,22 @@ export function keepUnknown(raw: unknown, known: unknown, next: unknown): unknow
 
 export { underLock };
 
+/**
+ * The fields of the saved files that name a file: of a clip and its recording, of the edit's operations and items, of a
+ * prepared draft, a cover, a job, a studio or compilation plan, and the profiles folder of config.json. Only these carry
+ * the mark of the home. A new field that holds a path belongs here. Every other string is a person's words.
+ */
+const FILE_FIELDS: ReadonlySet<string> = new Set([
+    ...["movie", "earlierMovie", "video", "cursor", "recording", "chat", "file", "path", "output"],
+    ...["image", "logo", "matte", "picture", "png", "poster", "preview", "profilesDir"],
+    // The picture of the game beside a cover. In a clip the same word is the name of the game, which is no path.
+    "game",
+]);
+
 /** What the file holds, with its paths in this home; undefined when there is none. */
 function rawOf(path: string): unknown {
     return existsSync(path)
-        ? mapStrings(SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }), openPath)
+        ? mapFields(SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }), FILE_FIELDS, openPath)
         : undefined;
 }
 
@@ -104,7 +116,7 @@ export function writeJsonFile<S extends z.ZodType>(path: string, schema: S, valu
     const raw = beforeWrite(path);
     const known = raw === undefined ? undefined : schema.safeParse(raw).data;
     const next = known === undefined ? checked : keepUnknown(raw, known, checked);
-    atomicWriteFileSync(path, `${SafeJSON.stringify(mapStrings(next, savedPath), null, 2)}\n`);
+    atomicWriteFileSync(path, `${SafeJSON.stringify(mapFields(next, FILE_FIELDS, savedPath), null, 2)}\n`);
 
     if (written.size >= MOST_WRITTEN) {
         written.clear();

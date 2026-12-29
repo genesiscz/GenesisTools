@@ -10,7 +10,7 @@ extension ClipsWindowModel {
     var proposal: ClipsProposal? { clip.value?.proposals.first { $0.id == selectedProposal } }
 
     /// The effects that lay the clip out: where the face and the game stand.
-    static let layoutEffects: Set<String> = ["face-over-game", "breathing-layout", "head-center", "whole-picture"]
+    static let layoutEffects: Set<String> = ["face-over-game", "breathing-layout", "head-center", "whole-picture", "wide-layout", "square-layout"]
     /// They protect the clip and draw nothing, so there is nothing to switch on.
     static let warnings: Set<String> = ["own-captions", "cut-warning", "do-not-clip", "music-warning", "sponsor-warning", "casino-warning", "mail-warning", "other-faces"]
     /// The effects that a question at the top of the editor asks for.
@@ -49,6 +49,7 @@ extension ClipsWindowModel {
 
     func pick(proposal id: String) {
         guard let next = clip.value?.proposals.first(where: { $0.id == id }) else { return }
+        HubMainBusy.measure("clips.proposal.pick")
         edit.word = nil
         selectedProposal = id
         tool = tool(of: next)

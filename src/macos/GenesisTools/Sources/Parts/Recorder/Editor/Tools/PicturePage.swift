@@ -7,10 +7,11 @@ struct PicturePage: View {
 
     @State private var dropSettings = false
     /// The source of the chosen layer, for its crop and its shape.
-    @State private var picture: CGImage?
+    @State private var pictures = LatestPicture<LayerKey, CGImage>()
 
     var body: some View {
-        let row = model.inspectedLayer, media = row?.media, canvas = Double(model.layerCanvasSize.width / max(1, model.layerCanvasSize.height))
+        let _ = RenderProbe.hit("recorder.picturePage")
+        let row = model.inspectedLayer, media = row?.media, picture = pictures.picture(for: media.map { LayerKey(file: $0.file, id: $0.id) }), canvas = Double(model.layerCanvasSize.width / max(1, model.layerCanvasSize.height))
         let aspect = media.flatMap { model.shownAspect($0, picture: picture.map { CGSize(width: $0.width, height: $0.height) }) } ?? 16.0 / 9
         ToolPage(.picture, says: row?.name) {
             ToolTiles(LayerPlace.all, chosen: media.flatMap { media in LayerPlace.all.first { $0.fits(media, aspect: media.shape == nil ? aspect : 1, canvas: canvas) }?.id }, title: \.title, pick: { take($0, media, media?.shape == nil ? aspect : 1, canvas) }) {
@@ -19,9 +20,15 @@ struct PicturePage: View {
         } chosen: {
             if let media {
                 LayerFile(model: model, layer: media, picture: picture)
-                LayerNumbers(model: model, layer: media)
+                LayerNumbers(model: model, layer: model.shown(media))
+                if media.behind != .person || media.source != .movie { KeySection(model.keyHand(media) { change in model.changeLayer(media.id, change) }, changes: "its place, size, opacity or turn") }
                 LayerTimes(model: model, layer: media)
-                ToolSection { LayerKeys(model: model, layer: media, count: model.layerRows.count) }
+                ToolSection {
+                    VStack(spacing: 9) {
+                        if media.source != .movie { ElementCopyLook(model: model, ref: ItemRef(kind: "layer", id: media.id), word: "picture") }
+                        LayerKeys(model: model, layer: media, count: model.layerRows.count)
+                    }
+                }
             } else if let row {
                 ToolSection { LayerValues(model: model, row: row) }
             } else {
@@ -37,9 +44,12 @@ struct PicturePage: View {
                 .instantTooltip(EditorModel.addLayerTitle).accessibilityIdentifier("recorder.layers.add")
         }
         .task(id: media.map { Source(file: $0.file, id: $0.id, startMs: $0.videoStartMs) }) {
-            guard let media else { return picture = nil }
-            let made = await LayerSource.picture(media, movie: model.asset, atUs: max(media.startUs, min(media.endUs - 1, TimelineMap.sourceTime(atOutput: model.clock.outUs, in: model.project))))
-            if !Task.isCancelled { picture = made }
+            await pictures.read(media.map { LayerKey(file: $0.file, id: $0.id) }) {
+                guard let media else { return nil }
+                let span = HubPerf.begin("recorder.layerPicture", URL(fileURLWithPath: media.file).lastPathComponent, awaits: true)
+                defer { span.end() }
+                return await LayerSource.picture(media, movie: model.asset, atUs: max(media.startUs, min(media.endUs - 1, TimelineMap.sourceTime(atOutput: model.clock.outUs, in: model.project))))
+            }
         }
     }
 
@@ -49,10 +59,16 @@ struct PicturePage: View {
         let startMs: Int
     }
 
+    /// Whose picture it is: another start of the same video keeps the frame until the new one is read.
+    private struct LayerKey: Equatable {
+        let file: String
+        let id: String
+    }
+
     /// The place for the chosen layer, or for a file that is chosen now.
     private func take(_ place: LayerPlace, _ media: EditProject.MediaLayer?, _ aspect: Double, _ canvas: Double) {
+        guard let media else { return model.chooseLayerFile(in: place) }
         let middle = place.middle(aspect: aspect, canvas: canvas)
-        guard let media else { return model.chooseLayerFile(at: middle, width: place.width) }
         model.changeLayer(media.id) { ($0.x, $0.y, $0.width) = (middle.x, middle.y, place.width) }
     }
 
@@ -82,6 +98,7 @@ private struct PlacePicture: View {
     let canvas: Double
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.placePicture")
         GeometryReader { room in
             let size = room.size, middle = place.middle(aspect: 16.0 / 9, canvas: canvas), width = size.width * place.width, height = width * 9 / 16
             ZStack(alignment: .topLeading) {
@@ -102,6 +119,7 @@ private struct LayerFile: View {
     let picture: CGImage?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.layerFile")
         ToolSection(layer.displayName) {
             if let picture, layer.behind != .person || layer.source != .movie {
                 PictureCrop(picture: picture, crop: layer.crop, set: { crop in model.changeLayer(layer.id) { $0.crop = crop } }, drop: { model.finishGesture() }).frame(maxWidth: .infinity, maxHeight: 190)
@@ -125,6 +143,7 @@ private struct LayerNumbers: View {
     let layer: EditProject.MediaLayer
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.layerNumbers")
         ToolSection("Place and look") {
             FittedNumbers([
                 share("x", "X", layer.x, 0...1, "The middle of it, from the left edge") { $0.x = $1 },
@@ -139,6 +158,9 @@ private struct LayerNumbers: View {
             if layer.shape == nil { slider("corner", "Round corners", layer.corner ?? 0, 0...0.5) { $0.corner = $1 } }
             slider("shadow", "Shadow", layer.shadow ?? 0, 0...1) { $0.shadow = $1 }
             slider("opacity", "Seen", layer.opacity, 0...1) { $0.opacity = $1 }
+            ToolSlider("Turned", layer.turn ?? 0, in: -180...180, step: 1, id: "recorder.layers.turn", help: "Degrees, to the right", words: NumberWords.degrees) { value in
+                model.changeLayer(layer.id) { $0.turn = value == 0 ? nil : value }
+            }
             slider("soft", "Out of focus", layer.soft ?? 0, 0...1) { $0.soft = $1 }
             if layer.source != .movie {
                 ToolLine("Stands") {
@@ -162,7 +184,7 @@ private struct LayerNumbers: View {
     }
 
     private func share(_ id: String, _ title: String, _ value: Double, _ range: ClosedRange<Double>, _ help: String, _ set: @escaping (inout EditProject.MediaLayer, Double) -> Void) -> InspectorRow {
-        var number = InspectorRow.Number(value, in: range, step: 0.005, words: { "\(NumberWords.plain($0 * 100, 1)) %" }) { value in model.changeLayer(layer.id) { set(&$0, value) } }
+        var number = InspectorRow.Number(value, in: range, step: 0.005, words: NumberWords.share) { value in model.changeLayer(layer.id) { set(&$0, value) } }
         number.shownTimes = 100
         return InspectorRow("recorder.layers.\(id)", title, .number(number), help: help)
     }
@@ -178,17 +200,15 @@ private struct LayerTimes: View {
     let layer: EditProject.MediaLayer
 
     var body: some View {
-        let whole = Double(model.project.source.durationUs) / 1_000_000, start = Double(layer.startUs) / 1_000_000, length = Double(layer.endUs - layer.startUs) / 1_000_000
+        let _ = RenderProbe.hit("recorder.layerTimes")
+        let times = PlayedTimes(model.project, startUs: layer.startUs, endUs: layer.endUs)
         ToolSection("When", value: model.plays(fromUs: layer.startUs, toUs: layer.endUs)) {
             ToolNumbers([
-                InspectorRow("recorder.layers.from", "From", .number(.init(start, in: 0...max(0.01, whole - 0.05), step: 0.05, words: NumberWords.seconds) { value in
-                    model.changeLayer(layer.id) { layer in
-                        let us = Int64(value * 1_000_000), length = layer.endUs - layer.startUs
-                        (layer.startUs, layer.endUs) = (us, min(model.project.source.durationUs, us + length))
-                    }
+                InspectorRow("recorder.layers.from", "From", .number(.init(times.from, in: 0...max(0.01, times.whole - 0.05), step: 0.05, words: NumberWords.seconds) { value in
+                    model.changeLayer(layer.id) { ($0.startUs, $0.endUs) = times.moved(toUs: PlayedTimes.us(value)) }
                 }), help: "The second of the movie where it comes"),
-                InspectorRow("recorder.layers.lasts", "Lasts", .number(.init(length, in: 0.05...max(0.1, whole - start), step: 0.05, words: NumberWords.seconds) { value in
-                    model.changeLayer(layer.id) { $0.endUs = min(model.project.source.durationUs, $0.startUs + Int64(value * 1_000_000)) }
+                InspectorRow("recorder.layers.lasts", "Lasts", .number(.init(times.lasts, in: 0.05...max(0.1, times.whole - times.from), step: 0.05, words: NumberWords.seconds) { value in
+                    model.changeLayer(layer.id) { $0.endUs = times.end(afterUs: PlayedTimes.us(value)) }
                 }), help: "How long it stays"),
             ], columns: 2)
             if layer.kind == .video, layer.source != .movie {
@@ -198,7 +218,6 @@ private struct LayerTimes: View {
                 toggle("Its sound plays", "recorder.layers.sound", layer.videoSound) { .init(id: layer.id, videoSound: $0) }
                 toggle("Again until its end", "recorder.layers.loop", layer.loop) { .init(id: layer.id, loop: $0) }
             }
-            if layer.track != nil { InspectorNote("It moves by itself. A new place, width or cut ends that.") }
         }
     }
 
@@ -214,6 +233,7 @@ private struct LayerKeys: View {
     let count: Int
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.layerKeys")
         HStack(spacing: 8) {
             Button { model.edit([.layer(.init(id: layer.id, hidden: !layer.hidden))]) } label: { Label(layer.hidden ? "Show it" : "Hide it", systemImage: layer.hidden ? "eye" : "eye.slash") }
                 .buttonStyle(EditorKeyStyle(height: 34, fills: true)).instantTooltip(layer.hidden ? "It is there again" : "It stays in the edit and is not seen").accessibilityIdentifier("recorder.layers.hidden")

@@ -231,7 +231,16 @@ export function calmPath(points: readonly PathKey[]): PathKey[] {
         const [x, y] = [Math.abs(point.x - held.x), Math.abs(point.y - held.y)];
 
         if (Math.max(x, y) >= JUMP) {
-            keys.push({ ...held, atSec: point.atSec - 0.001 }, point);
+            const cutSec = point.atSec - 0.001;
+            let from: PathKey = { ...held, atSec: cutSec };
+
+            // A glide that still runs ends at the cut, where it has got to, so that the keys stay in the order of time.
+            if (held.atSec > cutSec) {
+                from = { ...pathAt(keys.slice(-2), cutSec), atSec: cutSec };
+                keys.pop();
+            }
+
+            keys.push(from, point);
             held = point;
             outside = null;
             continue;

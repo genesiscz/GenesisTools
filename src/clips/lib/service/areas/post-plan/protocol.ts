@@ -1,4 +1,5 @@
 import { defineMethod } from "@genesiscz/utils/api-descriptor";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { z } from "zod";
 import { CLIP_PLATFORMS } from "../../../channels";
 import { unreadableSchema } from "../../../clip-card";
@@ -41,7 +42,7 @@ export const postPlanMethods = <J extends z.ZodType>(job: J) =>
             name: "queue.alarm",
             params: z.object({}).strict(),
             result: z.object({ daemon: z.boolean(), tasks: z.array(z.string()) }),
-            doc: "Starts tools daemon when it does not run, puts the task of the planned posts into it again, and answers what runs then. Only from a person.",
+            doc: `Starts ${toolCommand("daemon")} when it does not run, puts the task of the planned posts into it again, and answers what runs then. Only from a person.`,
             effect: "reversible",
         }),
     ] as const;

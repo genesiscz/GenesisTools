@@ -1,26 +1,24 @@
-import { statSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
 import { holePlaces, holesOf, type MediaHole, missingSec } from "@genesiscz/utils/video/holes";
 import { z } from "zod";
 import { readCacheFile, writeJsonFile } from "./json-file";
+import { movieMark } from "./movie-mark";
 
-const VERSION = 1;
+const VERSION = 2;
 export const WITH_HOLES = "holes";
 const holesSchema = z.object({
     version: z.literal(VERSION),
-    /** The size of the movie that was read; another movie is read again. */
-    bytes: z.number(),
+    /** The size and the time of the movie that was read (movie-mark.ts); another movie is read again. */
+    mark: z.string(),
     holes: z.array(z.object({ kind: z.enum(["picture", "sound"]), fromSec: z.number(), toSec: z.number() })),
 });
 
 export const holesPathFor = (movie: string) => `${movie}.holes.json`;
 
-const bytesOf = (movie: string) => statSync(movie, { throwIfNoEntry: false })?.size;
-
 /** The parts that this movie lacks. Undefined: nobody read it yet, or another movie stands there now. */
 export function knownHoles(movie: string): MediaHole[] | undefined {
     const saved = readCacheFile(holesPathFor(movie), holesSchema, VERSION);
-    return saved && saved.bytes === bytesOf(movie) ? saved.holes : undefined;
+    return saved && saved.mark === movieMark(movie) ? saved.holes : undefined;
 }
 
 /**
@@ -34,7 +32,7 @@ export async function movieHoles(movie: string, signal?: AbortSignal): Promise<M
         return known;
     }
 
-    const bytes = bytesOf(movie) ?? 0;
+    const mark = movieMark(movie) ?? "";
     let holes: MediaHole[];
 
     try {
@@ -45,7 +43,7 @@ export async function movieHoles(movie: string, signal?: AbortSignal): Promise<M
         return [];
     }
 
-    return writeJsonFile(holesPathFor(movie), holesSchema, { version: VERSION, bytes, holes }).holes;
+    return writeJsonFile(holesPathFor(movie), holesSchema, { version: VERSION, mark, holes }).holes;
 }
 
 /**

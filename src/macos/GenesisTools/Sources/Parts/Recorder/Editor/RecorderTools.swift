@@ -54,7 +54,8 @@ extension EditorModel {
         if case .sound = next { return }
         let now = TimelineMap.sourceTime(atOutput: clock.outUs, in: project)
         if case let .clip(id) = next {
-            guard let piece = TimelineMap.placed(project).first(where: { $0.clip.id == id }), !(piece.clip.fromUs..<piece.clip.toUs).contains(now) else { return }
+            // Where this clip plays, not what it shows: a replay shows the same footage at another time.
+            guard let piece = TimelineMap.placed(project).first(where: { $0.clip.id == id }), !(piece.outStartUs..<piece.outEndUs).contains(clock.outUs) else { return }
             seek(piece.outStartUs)
         } else if let span = selectedSpan?.1 ?? layerSpan, !(span.start..<span.end).contains(now), let at = TimelineMap.outputTime(ofSource: span.start, in: project) {
             seek(at)
@@ -72,7 +73,7 @@ extension EditorModel {
             pickedWords = nil
             return
         }
-        if selection == .none, timelineRange == nil, RecorderSkin.isCutout { tool = nil }
+        if selection == .none, timelineRange == nil, isCutout { tool = nil }
         (selection, timelineRange) = (.none, nil)
     }
 

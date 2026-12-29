@@ -33,6 +33,8 @@ enum CompilationKey {
     @MainActor
     func run(on model: CompilationModel) -> Bool {
         if self == .close { return model.goBack() }
+        // The page of the title and the picture lies over the board.
+        guard model.post == nil else { return false }
         // While a hand holds a clip no key changes the order under it.
         guard !model.hand.isCarrying else { return true }
         switch self {
@@ -52,13 +54,13 @@ enum CompilationKey {
             guard let id = model.chosenVideo else { return false }
             model.open(id)
         case .post:
-            guard model.face == .list, let row = model.shownVideo, row.state == .ready, let clip = row.clipId else { return false }
+            guard model.face == .list, let row = model.shownVideo, model.isFinished(row), let clip = row.clipId else { return false }
             model.postClip(clip)
         case .takeOut where model.chosenCard != nil:
             if let card = model.chosenCard { model.change(.card(card.kind, nil)) }
         case .edit where model.entry == nil:
-            guard let clip = model.open?.clipId else { return false }
-            model.showClip(clip)
+            guard model.open?.clipId != nil else { return false }
+            model.editWhole()
         default:
             guard let id = model.chosen, let entries = model.open?.entries, let now = entries.firstIndex(where: { $0.id == id }) else { return false }
             switch self {

@@ -52,6 +52,7 @@ struct SettingsView: View {
     private var skin: ClipsSkin { shell.choices.skin }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.settingsView")
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 ForEach(Tab.allCases, id: \.self) { item in
@@ -105,6 +106,7 @@ private struct LookSettings: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.lookSettings")
         VStack(alignment: .leading, spacing: 0) {
             PageTitle("How loud may it be?", size: 27)
             HStack(alignment: .top, spacing: 21) {
@@ -154,6 +156,7 @@ private struct LookSample: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.lookSample")
         HStack(spacing: 0) {
             skin(.side).frame(width: 44)
             VStack(alignment: .leading, spacing: 12) {
@@ -190,6 +193,7 @@ private struct SettingRow<Control: View>: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.settingRow")
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title).font(ClipsFont.name(15)).foregroundStyle(skin(.text))
@@ -215,6 +219,7 @@ private struct SavedSwitch: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.savedSwitch")
         SettingRow(choice.key == ClipsPreferences.playOnSelect.key ? "A clip plays when you choose it" : "The next clip comes after Keep and Drop", choice.key == ClipsPreferences.playOnSelect.key ? "Off: Space starts it" : "0.3 s after the stamp") {
             Toggle(choice.title, isOn: Binding(get: { isOn }, set: {
                 isOn = $0
@@ -231,6 +236,7 @@ private struct SoundSettings: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.soundSettings")
         VStack(alignment: .leading, spacing: 0) {
             PageTitle("What do you hear?", size: 27)
             VStack(spacing: 0) {
@@ -296,6 +302,7 @@ private struct NightSettings: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.nightSettings")
         VStack(alignment: .leading, spacing: 0) {
             PageTitle("When may it work alone?", size: 27)
             Text(verbatim: lead).font(ClipsFont.read(14)).lineSpacing(4).foregroundStyle(skin(.second)).frame(maxWidth: 620, alignment: .leading).padding(.top, 10)
@@ -372,6 +379,7 @@ private struct KeySettings: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.keySettings")
         VStack(alignment: .leading, spacing: 0) {
             PageTitle("Every key", size: 27)
             HStack(alignment: .top, spacing: 30) {

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { clipsMatteCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { ownValue } from "@genesiscz/utils/object";
 import { type AudioFacts, audioLanesOf } from "./audio-lanes";
 import { bubbleRect } from "./camera";
 import { focusAt } from "./focus-track";
@@ -762,7 +763,7 @@ export function textBoxes(note: TextBoxNote, canvas: TextCanvas): { plate: Canva
  * Nothing for a plain text with no letters.
  */
 function shownBox(note: EditTextNote, canvas: TextCanvas, looks: EditProject["looks"]): CanvasBox | undefined {
-    const look = note.look ? looks?.[note.look] : undefined;
+    const look = note.look ? ownValue(looks, note.look) : undefined;
 
     if (look) {
         const unit = canvas.shortSidePx ?? DEFAULT_SHORT_SIDE_PX;

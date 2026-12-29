@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { z } from "zod";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
@@ -6,7 +7,6 @@ import { UPRIGHT_ONLY } from "../clip-format";
 import { type Condition, defineFact, type FactCondition, type Moment, type Scene } from "../conditions";
 import { type Box, type FactsFile, factsOf, readFacts } from "../facts";
 import { readJsonFile, writeJsonFile } from "../json-file";
-import { cameraIn } from "../layout";
 import { defineParams, type ValuesOf } from "../params";
 import { type Band, bandsOps, ownFace } from "./call-faces";
 import { sec } from "./make";
@@ -35,22 +35,24 @@ export const saveBefore = (movie: string, before: Before) => writeJsonFile(befor
 /** How far the words stand from the line between the halves. */
 const BESIDE = 0.065;
 
-/** The person of the earlier clip: their webcam window, else the largest head seen there. */
-function personIn(facts: FactsFile, fromSec: number): Pair["face"] {
+/** The person of the earlier clip: their webcam window, else the largest head seen in the part that is shown. */
+function personIn(facts: FactsFile, fromSec: number, toSec: number): Pair["face"] {
     const webcam = factsOf(facts, "webcam-box").sort((a, b) => b.score - a.score)[0];
 
     if (webcam) {
         return { box: webcam.box, isWindow: true };
     }
 
-    const heads = factsOf(facts, "head").filter((fact) => fact.atSec >= fromSec);
+    const heads = factsOf(facts, "head").filter((fact) => fact.atSec >= fromSec && fact.atSec <= toSec);
     const [largest] = heads.sort((a, b) => b.box.height - a.box.height);
     return largest ? { box: largest.box, isWindow: false } : null;
 }
 
 export function apartText(seconds: number): string {
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.round((seconds % 3600) / 60);
+    // Rounded first, so that the minutes never read 60.
+    const total = Math.round(seconds / 60);
+    const hours = Math.floor(total / 60);
+    const minutes = total % 60;
     return hours > 0 ? `${hours} h ${minutes} min` : `${Math.max(1, minutes)} min`;
 }
 
@@ -59,6 +61,8 @@ interface Pair {
     before: Before;
     /** The person of the earlier clip around its start, so that the half shows the person and not the whole stream. */
     face: { box: Box; isWindow: boolean } | null;
+    /** How long the earlier recording is. Absent: nobody measured it. */
+    earlierSec?: number;
 }
 
 function readPair(movie: string): Pair | null {
@@ -69,7 +73,8 @@ function readPair(movie: string): Pair | null {
     }
 
     const earlier = readFacts(before.earlierMovie);
-    return { before, face: earlier ? personIn(earlier, before.earlierFromSec) : null };
+    const face = earlier ? personIn(earlier, before.earlierFromSec, before.earlierFromSec + before.seconds) : null;
+    return { before, face, ...(earlier ? { earlierSec: earlier.durationSec } : {}) };
 }
 
 const PARAMS = defineParams([
@@ -116,7 +121,8 @@ const PARAMS = defineParams([
 export class BeforeAfter extends ClipEffect<typeof PARAMS> {
     readonly id = "before-after";
     readonly title = "Before and after";
-    readonly about = "The first try above and this one below, after you pair the two with `tools clips before`.";
+    readonly about =
+        `The first try above and this one below, after you pair the two with \`${toolCommand("clips before")}\`.`;
     readonly group = "picture";
     readonly size = "star";
     // A person paired the two, so nothing that the director found goes before it, and no calm start is asked for.
@@ -160,9 +166,20 @@ export class BeforeAfter extends ClipEffect<typeof PARAMS> {
             return refuse("this clip is not paired with an earlier try yet");
         }
 
-        const { before, face } = pair;
+        const { before, face, earlierSec } = pair;
         const { language } = context;
-        const during = spanOf(own.when, moment);
+        const asked = spanOf(own.when, moment);
+        // The other half plays as long as this one, so it may not ask for more than the earlier recording has.
+        const offsetSec = before.earlierFromSec - before.fromSec;
+        const during = {
+            fromSec: Math.max(asked.fromSec, -offsetSec),
+            toSec: Math.min(asked.toSec, earlierSec === undefined ? asked.toSec : earlierSec - offsetSec),
+        };
+
+        if (during.toSec - during.fromSec < 0.5) {
+            return refuse("the earlier clip does not last that long");
+        }
+
         const apart = before.apartSec ? `\n${label(language, "earlier", { n: apartText(before.apartSec) })}` : "";
         const above = own.above ?? `${label(language, "before")}${apart}`;
         const below = own.below ?? label(language, "after");
@@ -181,12 +198,13 @@ export class BeforeAfter extends ClipEffect<typeof PARAMS> {
         const line = own.swap ? 1 - own.share : own.share;
         const [first, second] = own.swap ? [line + BESIDE, line - BESIDE] : [line - BESIDE, line + BESIDE];
         const earlier = {
-            other: { movie: before.earlierMovie, streamer: null, durationSec: 1e9, ...before.source },
-            offsetSec: before.earlierFromSec - before.fromSec,
+            other: { movie: before.earlierMovie, streamer: null, durationSec: earlierSec ?? 1e9, ...before.source },
+            offsetSec,
             by: "clock" as const,
             score: 0,
             turns: [],
         };
+        const mine = ownFace(facts, context, during.fromSec, during.toSec);
         const bands: Band[] = [
             {
                 name: "Before",
@@ -199,8 +217,8 @@ export class BeforeAfter extends ClipEffect<typeof PARAMS> {
             {
                 name: "After",
                 share: 1 - own.share,
-                face: ownFace(facts, context, during.fromSec, during.toSec),
-                window: context.layout.some((span) => cameraIn(span) !== null),
+                face: mine.box,
+                window: mine.isWindow,
             },
         ];
         return {

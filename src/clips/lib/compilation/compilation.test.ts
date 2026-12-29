@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { clipSchema } from "../clip";
 import { clipperOf, showClippers } from "../clipper";
+import * as jsonFile from "../json-file";
 import { writeJsonFile } from "../json-file";
 import { clipsDir } from "../paths";
 import { noteChapters, noteRecording } from "../recording";
@@ -282,5 +283,36 @@ describe("the chapters", () => {
         expect(chaptersOf(parts(40, 40)).why).toContain("this video has 2 clips");
         expect(chaptersOf(parts(40, 3, 4, 5)).why).toContain("here is only one");
         expect(chaptersOf([]).why).toContain("0 clips");
+    });
+});
+
+describe("a write of the plan that does not finish", () => {
+    test("leaves the plan and its undo as they were", () => {
+        const { id } = newCompilation({ title: "Broken write", format: "9x16" });
+        changed(id, { op: "title", title: "A" });
+        changed(id, { op: "title", title: "B" });
+        const before = stepNames(readCompilation(id));
+        const write = jsonFile.writeJsonFile;
+        let calls = 0;
+        // The second of the two files of one change cannot be written.
+        const spy = spyOn(jsonFile, "writeJsonFile").mockImplementation(((path, schema, value) => {
+            calls += 1;
+
+            if (calls === 2) {
+                throw new Error("ENOSPC");
+            }
+
+            return write(path, schema, value);
+        }) as typeof write);
+
+        try {
+            expect(() => changed(id, { op: "title", title: "C" })).toThrow("ENOSPC");
+        } finally {
+            spy.mockRestore();
+        }
+
+        expect(readCompilation(id).title).toBe("B");
+        expect(stepNames(readCompilation(id)).undo).toBe(before.undo);
+        expect(undoPlan(id).title).toBe("A");
     });
 });

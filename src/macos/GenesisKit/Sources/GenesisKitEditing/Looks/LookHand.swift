@@ -18,16 +18,20 @@ struct LookHand {
     func value(_ path: String) -> LookValue? { LookReason.shown(path, in: look) }
 
     /// Why a control is off: the editor's reason first, then the one of the look itself.
-    func why(_ path: String) -> String? {
+    func why(_ path: String) -> String? { refusal(path) ?? LookReason.of(path, in: look) }
+
+    /// The editor's reason alone, for the path or for a part that holds it. Such a value is not written.
+    func refusal(_ path: String) -> String? {
         var steps = path.split(separator: ".").map(String.init)
         while !steps.isEmpty {
             if let why = shelf.why(steps.joined(separator: ".")) { return why }
             steps.removeLast()
         }
-        return LookReason.of(path, in: look)
+        return nil
     }
 
     func set(_ path: String, to value: LookValue?, isHeld: Bool = false) {
+        guard refusal(path) == nil else { return }
         var now = shelf.look ?? look
         // Who asks for a bar wants the bar: the box that carries it is there and not seen.
         if path.hasPrefix("box.bar"), now["box"] == nil, value != nil { now = now.setting("box.opacity", to: 0) }
@@ -36,6 +40,7 @@ struct LookHand {
 
     /// Several values of one part in one step: a ready kind of a shadow.
     func set(_ path: String, values: [String: LookValue]) {
+        guard refusal(path) == nil, values.keys.allSatisfy({ refusal("\(path).\($0)") == nil }) else { return }
         let next = values.sorted { $0.key < $1.key }.reduce(shelf.look ?? look) { $0.setting("\(path).\($1.key)", to: $1.value) }
         shelf.change(LookChange(path: path, value: next[path], look: next, name: Self.name(path), isHeld: false))
     }
@@ -98,14 +103,23 @@ final class LookOpened {
 final class LookPause {
     private var rest: Task<Void, Never>?
     private var waits: (() -> Void)?
+    private let wait: Duration
+
+    init(_ wait: Duration = .milliseconds(600)) { self.wait = wait }
 
     func after(_ end: @escaping () -> Void) {
         rest?.cancel()
         waits = end
-        rest = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(600))
+        rest = Task { [weak self, wait] in
+            try? await Task.sleep(for: wait)
             if !Task.isCancelled { self?.now() }
         }
+    }
+
+    /// Something newer was chosen: what waits is forgotten.
+    func drop() {
+        rest?.cancel()
+        waits = nil
     }
 
     /// The end is here: the key went up, or the page closes.

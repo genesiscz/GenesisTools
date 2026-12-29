@@ -30,10 +30,13 @@ public struct CaptionLineActions {
     /// Why these words cannot be kept (nil: they can), and where that is said.
     public var refusal: (String) -> String?
     public var refuse: (String) -> Void
+    /// The stored words follow a while after `write`, so the field keeps what is typed until they do.
+    public var writesLater: Bool
 
     public init(go: @escaping () -> Void, write: @escaping (String) -> Void, restore: @escaping () -> Void,
                 hide: @escaping (Bool) -> Void, refusal: @escaping (String) -> String? = { _ in nil },
-                refuse: @escaping (String) -> Void = { _ in }) {
+                refuse: @escaping (String) -> Void = { _ in }, writesLater: Bool = false) {
+        self.writesLater = writesLater
         self.go = go
         self.write = write
         self.restore = restore
@@ -59,6 +62,7 @@ public struct CaptionLineRow<Tools: View>: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.captionLineRow")
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Button(action: actions.go) {
                 Text(verbatim: line.time ?? "cut")
@@ -80,7 +84,7 @@ public struct CaptionLineRow<Tools: View>: View {
     private var isEdited: Bool { line.heard != nil }
 
     private var words: some View {
-        DraftField(title: "", stored: line.words, axis: .vertical, refusal: actions.refusal, refuse: actions.refuse, set: actions.write)
+        DraftField(title: "", stored: line.words, axis: .vertical, writesLater: actions.writesLater, refusal: actions.refusal, refuse: actions.refuse, set: actions.write)
             .textFieldStyle(.plain)
             .font(.system(size: 12, design: skin.letters))
             .foregroundStyle(line.isHidden ? skin.colors.dim : skin.colors.text)
@@ -107,17 +111,18 @@ public struct WordChips: View {
     let words: [String]
     let hint: String
     @Binding var picked: ClosedRange<Int>?
-    @State private var anchor: Int?
+    /// The last click: what it left picked, and where it counts from.
+    @State private var clicked: (picked: ClosedRange<Int>?, anchor: Int?) = (nil, nil)
 
     /// `hint` says what picking a word is for, to VoiceOver.
     public init(_ words: [String], hint: String, picked: Binding<ClosedRange<Int>?>) {
         self.words = words
         self.hint = hint
         _picked = picked
-        _anchor = State(initialValue: picked.wrappedValue?.lowerBound)
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.wordChips")
         WrapLayout(spacing: 4, lineSpacing: 4) {
             ForEach(Array(words.enumerated()), id: \.offset) { index, word in
                 chip(word, index: index)
@@ -128,7 +133,9 @@ public struct WordChips: View {
     private func chip(_ word: String, index: Int) -> some View {
         let on = picked?.contains(index) == true
         return Button {
-            (picked, anchor) = Self.picking(index, extending: NSEvent.modifierFlags.contains(.shift), picked: picked, anchor: anchor)
+            clicked = Self.picking(index, extending: NSEvent.modifierFlags.contains(.shift), picked: picked,
+                                   anchor: Self.anchor(of: picked, after: clicked))
+            picked = clicked.picked
         } label: {
             Text(verbatim: word)
                 .font(.system(size: 12))
@@ -142,6 +149,12 @@ public struct WordChips: View {
         .accessibilityLabel(word)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityHint(hint)
+    }
+
+    /// Where a Shift-click counts from. The window may change the pick too, and then it is the first word that is picked
+    /// now, or none.
+    nonisolated static func anchor(of picked: ClosedRange<Int>?, after clicked: (picked: ClosedRange<Int>?, anchor: Int?)) -> Int? {
+        picked == clicked.picked ? clicked.anchor : picked?.lowerBound
     }
 
     /// What a click on a word leaves picked, and the word that a later Shift-click counts from.

@@ -196,11 +196,14 @@ async function completeClips({
     incomplete,
     jobs,
     signal,
+    details,
 }: {
     clips: Clip[];
     incomplete: (clip: Clip) => boolean;
     jobs: number;
     signal?: AbortSignal;
+    /** The details that were already read, by clip id: one placement asks for each clip once. */
+    details: Map<string, Awaited<ReturnType<typeof fetchKickClip>>>;
 }): Promise<Clip[]> {
     return mapPool({
         items: clips,
@@ -212,7 +215,8 @@ async function completeClips({
             }
 
             try {
-                const detail = await fetchKickClip(clip.id, signal);
+                const detail = details.get(clip.id) ?? (await fetchKickClip(clip.id, signal));
+                details.set(clip.id, detail);
                 return {
                     ...clip,
                     streamId: clip.streamId ?? detail.streamId,
@@ -295,7 +299,14 @@ async function placeKickClips({
     signal?: AbortSignal;
     vod?: { vod: Vod; playback: VodPlayback };
 }): Promise<PlacedClips> {
-    const withVod = await completeClips({ clips: listed, incomplete: (clip) => clip.streamId === null, jobs, signal });
+    const details = new Map<string, Awaited<ReturnType<typeof fetchKickClip>>>();
+    const withVod = await completeClips({
+        clips: listed,
+        incomplete: (clip) => clip.streamId === null,
+        jobs,
+        signal,
+        details,
+    });
     // A cut already read its VOD and the variant it cuts: that variant's start is the origin of the cut's offsets.
     const vods = known ? [known] : await readKickVods({ clips: withVod, jobs, signal });
     const vodByStream = new Map(vods.map((entry) => [entry.vod.streamId, entry]));
@@ -306,6 +317,7 @@ async function placeKickClips({
             streamId !== null && vodOffsetSec === null && !vodByStream.get(streamId)?.playback?.startAt,
         jobs,
         signal,
+        details,
     });
     const spans = new Map<string, StreamSpan | null>();
 

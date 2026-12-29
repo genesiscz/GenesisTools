@@ -4,7 +4,7 @@ import { connectAccount } from "./accounts";
 import { PublisherError } from "./http";
 import { planFacts } from "./plan-facts";
 import { changePlan, runDuePosts } from "./plan-run";
-import { planAsks, planRows } from "./post-place";
+import { type PlanRow, planAsks, planCards, planDays, planRows } from "./post-place";
 import { type PostRequest, previewPost } from "./post-preview";
 import { listPosts, readPost, savePost } from "./post-record";
 import { whenOf } from "./post-words";
@@ -313,4 +313,39 @@ describe("a new text for a video that may be at YouTube already", () => {
         await expect(click({ ...asked, ...words })).rejects.toThrow(there);
         expect(posting.sites.youtube).toMatchObject({ videos: 1, sessions: 1, updates: [] });
     });
+});
+
+test("the calendar keeps every row of a day and of a minute, in the order of the rows", () => {
+    const rows = [0, 1, 2, 3, 4, 5].map(
+        (at) =>
+            ({
+                clipId: `clip-${at % 2}`,
+                at: new Date(2026, 0, at < 4 ? 5 : 6, 10, 0, at).toISOString(),
+                platform: at < 2 ? "tiktok" : "youtube",
+                group: at === 2 ? "you" : "waits",
+                usd: 0.1,
+            }) as PlanRow
+    );
+    const days = planDays(rows);
+
+    expect(days.map(({ day, cards }) => [day, cards.map((card) => [card.clipId, card.group, card.usd])])).toEqual([
+        [
+            "2026-01-05",
+            [
+                ["clip-0", "you", 0.2],
+                ["clip-1", "waits", 0.2],
+            ],
+        ],
+        [
+            "2026-01-06",
+            [
+                ["clip-0", "waits", 0.1],
+                ["clip-1", "waits", 0.1],
+            ],
+        ],
+    ]);
+    expect(planCards(rows.slice(0, 4)).map(({ rows: list }) => list)).toEqual([
+        [rows[0], rows[2]],
+        [rows[1], rows[3]],
+    ]);
 });

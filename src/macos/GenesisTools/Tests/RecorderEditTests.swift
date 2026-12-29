@@ -173,6 +173,44 @@ final class RecorderTranscriptCutViewTests: XCTestCase {
         XCTAssertEqual(service.count("movie.lineWords"), 3, "a line fix changes the line's words")
     }
 
+    /// A read that fails must say so with a way to try again, and not spin for ever.
+    func testWordsThatDidNotLoadOfferAnotherTry() throws {
+        try writeTranscript()
+        let project = EditProject.whole(video: folder.appendingPathComponent("talk.mp4").path, durationUs: 60_000_000,
+                                        width: 1920, height: 1080, cursor: nil, recording: nil)
+        let service = FakeServiceLink(project: project)
+        service.serviceMethods.append("movie.lineWords")
+        service.movieAnswer = { _, _ in nil }
+        let model = EditorModel.on(service, store: ProjectStore(url: folder.appendingPathComponent("edit.json")))
+        model.readLineWords()
+        for _ in 0..<50 where model.isReadingLineWords { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertNotNil(model.lineWordsFailure)
+        let image = try EditorShots.write(TranscriptPaper(model: model), name: "words-failed", width: 320)
+        let text = try EditorShots.text(image).lowercased()
+        XCTAssertTrue(text.contains("did not load") && text.contains("try again"), text)
+    }
+
+    /// A transcription from outside the window writes the words while the Cut tool is open.
+    func testTheWordsAreReadWhenATranscriptAppears() throws {
+        let project = EditProject.whole(video: folder.appendingPathComponent("talk.mp4").path, durationUs: 60_000_000,
+                                        width: 1920, height: 1080, cursor: nil, recording: nil)
+        let service = FakeServiceLink(project: project)
+        service.serviceMethods.append("movie.lineWords")
+        let model = EditorModel.on(service, store: ProjectStore(url: folder.appendingPathComponent("edit.json")))
+        XCTAssertFalse(model.hasTranscript)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: WithWordCuts(model: model) { _ in Text("cuts") })
+        window.contentView?.layoutSubtreeIfNeeded()
+        defer { window.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(service.count("movie.lineWords"), 0)
+        try writeTranscript()
+        model.hasTranscript = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(service.count("movie.lineWords"), 1)
+    }
+
     func testTheWordPickerShowsTheLinesWordsAndNamesThePickedOnes() throws {
         let model = try model()
         let line = try XCTUnwrap(model.zoom.captionLines.first { $0.fromUs == 20_000_000 })
@@ -340,16 +378,16 @@ final class RecorderScreenFindViewTests: XCTestCase {
         XCTAssertEqual(EditorModel.screenSearchProblem(stderr: "/x has no screen text: only a frames recording …\n", status: 1),
                        EditorModel.noScreenText)
         let image = try EditorShots.write(ScreenFindInspector(model: model).padding(18), name: "find-on-screen-no-text", width: 300)
-        XCTAssertTrue(try EditorShots.text(image).lowercased().contains("no screen text"))
+        XCTAssertTrue(try EditorShots.text(image).lowercased().contains("nothing to read here"))
     }
 
     // Regression test: deep test 2026-11-07 R3-RX2. On a movie recording the Find tab offered a search box and "Type a
-    // word you saw on the screen", though a movie keeps no screen text: every search could only fail. The tab now says so
-    // at once, with no box.
+    // word you saw on the screen", though there was nothing to read: every search could only fail. The tab says so at
+    // once, with no box. Since 2026-12-29 every movie that is in its place can be read.
     func testAMovieRecordingSaysItHasNoScreenTextBeforeAnySearch() throws {
         let manifest = folder.appendingPathComponent("recording.json")
         let movie = folder.appendingPathComponent("missing-screen.mp4")
-        XCTAssertEqual(EditorModel.hasScreenText(recordingFolder: folder, movie: movie), false, "no recording.json: find-screen refuses it")
+        XCTAssertEqual(EditorModel.hasScreenText(recordingFolder: folder, movie: movie), false, "no movie and no recording.json: nothing to read")
         try Data(#"{"settings":{"kind":"video"},"frames":[]}"#.utf8).write(to: manifest)
         XCTAssertEqual(EditorModel.hasScreenText(recordingFolder: folder, movie: movie), false, "no frames and no movie to read")
         try Data(#"{"frames":[{"file":"frames/0001.jpg","t":0}]}"#.utf8).write(to: manifest)
@@ -361,12 +399,23 @@ final class RecorderScreenFindViewTests: XCTestCase {
         model.screenTextKnown = false
         let image = try EditorShots.write(ScreenFindInspector(model: model).padding(18), name: "find-on-screen-movie", width: 300)
         let text = try EditorShots.text(image).lowercased()
-        XCTAssertTrue(text.contains("no screen text"), text)
+        XCTAssertTrue(text.contains("nothing to read here"), text)
         XCTAssertFalse(text.contains("a name, an error"), "no search box that can only fail: \(text)")
     }
 }
 
 final class RecorderEditTests: XCTestCase {
+    func testAPresetKeepsItsMarkForSettingsThatExportTheSame() throws {
+        let youtube = try XCTUnwrap(ExportPreset.all.first { $0.name == "YouTube" })
+        var settings = EditProject.ExportSettings()
+        youtube.set(&settings, transcript: false)
+        settings.format = .mp4
+        settings.chapters = true
+        XCTAssertTrue(youtube.matches(settings, transcript: false), "MP4 and chapters said aloud export as when nobody says them")
+        settings.chapters = false
+        XCTAssertFalse(youtube.matches(settings, transcript: false))
+    }
+
     func testSourceSeekArgumentUsesCheckedMicroseconds() {
         let request = RecorderRequest.parse(["--at-source-seconds", "1.2345676"])
         XCTAssertEqual(request.atSourceUs, 1_234_568)
@@ -1380,6 +1429,13 @@ final class RecorderEditTests: XCTestCase {
         withText.texts = [EditProject.TextNote(id: "t1", startUs: 0, endUs: 1_000_000, text: "Hello")]
         XCTAssertEqual(EditorModel.changeName(from: base, to: withText).name, "Add Text")
         XCTAssertEqual(EditorModel.changeName(from: withText, to: base).name, "Delete Text")
+        func clips(_ spans: (Int64, Int64)...) -> EditProject { project(spans.enumerated().map { EditProject.Clip(id: "c\($0)", fromUs: $1.0, toUs: $1.1) }) }
+        XCTAssertEqual(EditorModel.changeName(from: base, to: clips((0, 4_000_000), (4_000_000, 10_000_000))).name, "Split")
+        let cut = clips((0, 4_000_000), (5_000_000, 10_000_000))
+        XCTAssertEqual(EditorModel.changeName(from: base, to: cut).name, "Cut", "two clips, and a second is gone")
+        XCTAssertEqual(EditorModel.changeName(from: cut, to: base).name, "Put Back", "one clip, and the second is there again")
+        XCTAssertEqual(EditorModel.changeName(from: clips((0, 4_000_000), (4_000_000, 10_000_000)), to: base).name, "Join")
+        XCTAssertEqual(EditorModel.changeName(from: cut, to: clips((0, 4_000_000))).name, "Delete Clip")
         var moved = withText
         moved.texts?[0].x = 0.3
         XCTAssertEqual(EditorModel.changeName(from: withText, to: moved).name, "Text Change")

@@ -89,3 +89,21 @@ describe("a zoom on the whole canvas", () => {
         expect(punchIn.propose(factsOfTexts(...shout, head, banner), toGame)).toEqual([]);
     });
 });
+
+describe("a tall text", () => {
+    test("gets a strip that stays in the game half, or none", () => {
+        const half = { ...span, seam: 0.5, game: { x: 0.3, y: 0, width: 0.45, height: 1 } };
+        const facts = factsOfTexts(text(23, 0.25, 0.3, 0.6));
+        const tall = (strip: { crop: { width: number; height: number } }) =>
+            ((strip.crop.height * 1080) / (strip.crop.width * 1920)) * (1080 / 1920);
+
+        for (const strip of wideBanners({ facts, span: half, ...screen })) {
+            expect(strip.y - tall(strip) / 2).toBeGreaterThanOrEqual(0.5 - 0.001);
+            expect(strip.y + tall(strip) / 2).toBeLessThanOrEqual(1.001);
+            expect(strip.crop.x).toBeLessThanOrEqual(0.25);
+            expect(strip.crop.x + strip.crop.width).toBeGreaterThanOrEqual(0.55);
+        }
+
+        expect(wideBanners({ facts, span: half, ...screen })).toHaveLength(1);
+    });
+});

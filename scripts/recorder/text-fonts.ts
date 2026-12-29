@@ -9,8 +9,11 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { watchToolRun } from "@genesiscz/utils/cli/failures/watch";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
+
+watchToolRun({ tool: "recorder-text-fonts" });
 
 const FOLDER = join(import.meta.dir, "..", "..", "src", "utils", "recording-editor", "text-fonts");
 

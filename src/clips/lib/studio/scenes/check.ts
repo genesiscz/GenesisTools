@@ -31,6 +31,9 @@ const smaller = ({ left, right, top, bottom }: Box): Box => {
     return { left: left + x, right: right - x, top: top + y, bottom: bottom - y };
 };
 
+/** Two labels lie over each other: against the smaller of the two, whichever of them came first. */
+export const liesOver = (a: Box, b: Box): boolean => Math.max(shareOf(a, b), shareOf(b, a)) > 0.12;
+
 /** Seconds of each fault, by its sentence. */
 class Watch {
     readonly long = new Map<string, number>();
@@ -61,7 +64,7 @@ function lookAt(shown: Shown, at: number, seen: readonly Seen[], watch: Watch): 
 
     for (const [index, { text, box }] of words.entries()) {
         for (const other of words.slice(index + 1)) {
-            if (shareOf(box, other.box) > 0.12) {
+            if (liesOver(box, other.box)) {
                 watch.saw(
                     `The labels "${text}" and "${other.text}" lie over each other. Put them on different actors or spots`
                 );

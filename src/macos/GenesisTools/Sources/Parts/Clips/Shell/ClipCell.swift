@@ -21,11 +21,12 @@ struct ClipCell: View {
     @Environment(\.clipsIsLookedAt) private var isLookedAt
 
     private var stage: ClipCard.Stage { shell.stage(of: card) }
-    private var isChosen: Bool { shell.chosen == card.id }
+    private var isChosen: Bool { shell.mark(card.id).isChosen }
     /// Who does not want clips to play when he chooses one does not want them to play under the pointer either.
-    private var mayPlay: Bool { (isPointed || shell.pointed == card.id) && isLookedAt && moves.isFull && shell.choices.hoverMovies == .all && shell.playsChosen }
+    private var mayPlay: Bool { (isPointed || shell.mark(card.id).isPointed) && isLookedAt && moves.isFull && shell.choices.hoverMovies == .all && shell.playsChosen }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.clipCell")
         Button { shell.choose(card.id) } label: {
             VStack(alignment: .leading, spacing: setting == .wall ? 10 : 13) {
                 cover

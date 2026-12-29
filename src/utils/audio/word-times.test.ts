@@ -117,6 +117,23 @@ test("an abbreviation is heard as its letters are said, so the word after it sta
     const off = starts.map((start, index) => Math.abs((heard?.[index].fromSec ?? 0) - start));
     expect(Math.max(...off)).toBeLessThanOrEqual(0.08);
 });
+test("a silence of more than eleven minutes keeps the words on both sides of it in their places", () => {
+    // Given as band strengths: eleven minutes of real samples would only make the test slow. A step is 10 ms.
+    const steps = 67_000;
+    const band = () => {
+        const values = new Float32Array(steps);
+        values.fill(40, 20, 40);
+        values.fill(40, 66_600, 66_620);
+        return values;
+    };
+    const rough = [0.2, 666].map((fromSec) => ({ text: "a.", fromSec, toSec: fromSec + 0.2, estimated: false }));
+
+    const heard = hearWords({ low: band(), mid: band(), high: new Float32Array(steps) }, rough, 0);
+
+    expect(heard?.[0].toSec).toBeLessThan(1);
+    expect(heard?.[1].fromSec).toBeCloseTo(666, 0);
+});
+
 test("times are on the clock of the words, and too little sound gives no answer", () => {
     const { samples, starts } = speech(WORDS.slice(0, 2), 0.001);
     const rough = starts.map((start, index) => ({

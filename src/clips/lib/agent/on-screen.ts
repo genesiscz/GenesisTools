@@ -1,7 +1,7 @@
 import type { EditProject } from "@genesiscz/utils/recording-editor/project";
 import { EFFECTS } from "../director";
 import type { Proposal } from "../proposals";
-import { clipSecondAt, piecesOf, playsAt, STILL_SPEED } from "./clock";
+import { clipSecondAt, piecesOf, playingsOf, STILL_SPEED } from "./clock";
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
@@ -65,8 +65,8 @@ export function timeOf(item: Proposal, project: EditProject): string | null {
             : null;
     }
 
-    const steps = Array.from({ length: Math.ceil((item.toSec - item.atSec) * 2) + 1 }, (_, n) => item.atSec + n / 2);
-    return steps.some((sec) => sec <= item.toSec && playsAt(project, sec) !== null)
+    // A short piece that a cut left between two seconds counts too.
+    return playingsOf(project, item.atSec, Math.max(item.toSec, item.atSec + 0.04)).length > 0
         ? `${round(item.atSec)} to ${round(item.toSec)} s`
         : null;
 }

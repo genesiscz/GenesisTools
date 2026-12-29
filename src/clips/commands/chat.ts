@@ -3,6 +3,7 @@ import { CHAT_SOURCE_IDS } from "@app/video/clips/types";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
@@ -46,7 +47,7 @@ export function registerChatCommand(program: Command): void {
         .action(async (url: string, flags: ChatFlags) => {
             const range = { fromSec: seconds("--from", flags.from), toSec: seconds("--to", flags.to) };
             const prefer = await pickEnumFlag({
-                tool: "tools clips",
+                tool: toolCommand("clips"),
                 subcommand: ["chat", url],
                 flag: "--source",
                 given: flags.source,
@@ -70,6 +71,6 @@ export function registerChatCommand(program: Command): void {
                 return;
             }
 
-            out.println(`The chat is loaded. ${file.candidates.length} moments: tools clips find ${url}`);
+            out.println(`The chat is loaded. ${file.candidates.length} moments: ${toolCommand("clips find")} ${url}`);
         });
 }

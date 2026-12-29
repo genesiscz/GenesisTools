@@ -4,7 +4,8 @@ import { z } from "zod";
 
 export const MEDIA_KINDS = ["video", "image", "speech"] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
-export const jsonSchema = z.custom<JSONValue>((value) => value !== undefined);
+/** JSON data all the way down, so a stored value is read back as it was: no NaN, no function, no hole. */
+export const jsonSchema = z.custom<JSONValue>((value) => z.json().safeParse(value).success);
 /** A file that goes in. The hash names its content, so the same picture under another path is the same ask. */
 export const fileRefSchema = z.object({ path: z.string(), sha: z.string() });
 export type FileRef = z.infer<typeof fileRefSchema>;

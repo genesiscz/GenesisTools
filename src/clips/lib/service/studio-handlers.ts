@@ -64,7 +64,7 @@ const partParams = z
     .strict();
 /** An order that was sent and that a stop left open. */
 const orderParams = z.object({ videoId: z.string(), orderId: z.string(), beside: z.literal(true) }).strict();
-const buildParams = z.object({ videoId: z.string(), confirmed: z.boolean() }).strict();
+const buildParams = z.object({ videoId: z.string(), confirmed: z.boolean(), reviewed: z.string().optional() }).strict();
 
 async function makePart(
     asked: z.infer<typeof partParams> | z.infer<typeof orderParams>,
@@ -164,8 +164,9 @@ export function studioHandlers({
 
         return { path: order.file?.path };
     });
-    jobs.handle("studio.build", buildParams, async ({ videoId, confirmed }, { signal, progress }) => {
-        const { clip } = await buildVideo({ videoId, door: await deps.openDoor(), signal, progress, confirmed });
+    jobs.handle("studio.build", buildParams, async ({ videoId, confirmed, reviewed }, { signal, progress }) => {
+        const door = await deps.openDoor();
+        const { clip } = await buildVideo({ videoId, door, signal, progress, confirmed, reviewed });
         changed({ what: "studio", id: videoId });
         changed({ what: "clip", id: clip.id });
         return { clipId: clip.id, path: clip.movie };
@@ -197,6 +198,9 @@ export function studioHandlers({
                 by,
             }).id;
         });
+
+    /** Per video, the question about a hand edit that was shown last, so that a yes is for that one. */
+    const shownQuestions = new Map<string, string>();
 
     return {
         "studio.list": () => ({
@@ -312,9 +316,12 @@ export function studioHandlers({
         "studio.build": ({ videoId, confirmed }: { videoId: string; confirmed?: true }, { by }: HandlerContext) =>
             answered(async () => {
                 const door = await deps.openDoor();
-                const { video, clipId, ask } = await planBuild({ videoId, door });
+                const { video, clipId, ask, reviewed } = await planBuild({ videoId, door });
 
-                if (ask && !confirmed) {
+                // A yes is for the question that the window showed. When a build would do something else by now, the
+                // person is asked again.
+                if (ask && (!confirmed || shownQuestions.get(videoId) !== reviewed)) {
+                    shownQuestions.set(videoId, reviewed);
                     return { status: "confirm" as const, clipId, ...ask };
                 }
 
@@ -322,7 +329,11 @@ export function studioHandlers({
                     kind: "studio.build",
                     label: `Building "${video.question}"`,
                     target: { clipId },
-                    params: { videoId, confirmed: confirmed ?? false } satisfies z.infer<typeof buildParams>,
+                    params: {
+                        videoId,
+                        confirmed: confirmed ?? false,
+                        ...(ask ? { reviewed } : {}),
+                    } satisfies z.infer<typeof buildParams>,
                     by: by(),
                 });
                 return { status: "started" as const, jobId: job.id, clipId };

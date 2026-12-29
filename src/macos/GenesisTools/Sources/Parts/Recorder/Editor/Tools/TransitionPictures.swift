@@ -36,6 +36,26 @@ final class TransitionPictures {
     private(set) var hasFailed = false
     @ObservationIgnored private var sides: Sides?
     @ObservationIgnored private var subject: Subject?
+    /// The numbers each row's still and film were asked for with. Another window can save other numbers under the same id.
+    @ObservationIgnored private var drawnAs: [String: EditProject.TransitionShape] = [:]
+    @ObservationIgnored private var filmedAs: [String: EditProject.TransitionShape] = [:]
+
+    typealias Frames = @Sendable (_ project: EditProject, _ atOutput: [Int64], _ cursor: CursorTrack?) async throws -> [CGImage]
+    @ObservationIgnored private let frames: Frames
+
+    init(frames: @escaping Frames = { project, times, cursor in
+        try await stillFrames(project: project, atOutput: times, zoom: ZoomState(project: project, cursor: cursor), maxHeight: 360)
+    }) { self.frames = frames }
+
+    /// What a picture depends on: the numbers, not the name or the origin of the look.
+    nonisolated private static func numbers(_ shape: EditProject.TransitionShape) -> EditProject.TransitionShape {
+        var plain = shape
+        (plain.title, plain.from) = (nil, nil)
+        return plain
+    }
+
+    /// The last moment of the clip that leaves: 40 ms before the join, but never before the clip itself.
+    nonisolated static func leavingMoment(_ join: EditJoin) -> Int64 { join.atUs - min(40_000, join.before.outputDurationUs) }
 
     static let filmFrames = 14
     nonisolated private static let context = CIContext(options: [.cacheIntermediates: false])
@@ -49,7 +69,7 @@ final class TransitionPictures {
             if subject != nil { try? await Task.sleep(for: .milliseconds(180)) }
             guard !Task.isCancelled else { return }
             let span = HubPerf.begin("recorder.transitions.pictures", join.id)
-            let made = await Self.draw(next.project, atUs: join.atUs, cursor: cursor)
+            let made = await draw(next.project, join: join, cursor: cursor)
             span.end()
             guard let drawn = made else {
                 if !Task.isCancelled { hasFailed = true }
@@ -58,24 +78,29 @@ final class TransitionPictures {
             guard !Task.isCancelled else { return }
             (sides, subject, hasFailed) = (drawn, next, false)
             (leaves, comes, stills, films) = (drawn.leaves, drawn.comes, [:], [:])
+            (drawnAs, filmedAs) = ([:], [:])
         }
         guard let sides else { return }
-        let missing = rows.filter { stills[$0.id] == nil }
+        let missing = rows.filter { stills[$0.id] == nil || drawnAs[$0.id] != Self.numbers($0.transition) }
         guard !missing.isEmpty else { return }
+        for row in missing { drawnAs[row.id] = Self.numbers(row.transition) }
         let drawn = await Task.detached(priority: .userInitiated) {
-            missing.compactMap { row in Self.blend(sides, row.transition, at: Self.tellingMoment(row.transition)).map { (row.id, $0) } }
+            missing.compactMap { row in Self.blend(sides, row.transition, at: Self.tellingMoment(row.transition)).map { (row.id, $0, Self.numbers(row.transition)) } }
         }.value
         guard !Task.isCancelled, self.sides?.leaves === sides.leaves else { return }
-        for (id, picture) in drawn { stills[id] = picture }
+        for (id, picture, numbers) in drawn where drawnAs[id] == numbers { stills[id] = picture }
     }
 
     /// Every step of a transition, for the tile under the pointer.
     func film(_ id: String, _ shape: EditProject.TransitionShape) async {
-        guard films[id] == nil, let sides else { return }
+        let numbers = Self.numbers(shape)
+        guard films[id] == nil || filmedAs[id] != numbers, let sides else { return }
+        films[id] = nil
+        filmedAs[id] = numbers
         let film = await Task.detached(priority: .userInitiated) {
             Film(frames: (0..<Self.filmFrames).compactMap { Self.blend(sides, shape, at: (Double($0) + 0.5) / Double(Self.filmFrames)) })
         }.value
-        guard self.sides?.leaves === sides.leaves else { return }
+        guard self.sides?.leaves === sides.leaves, filmedAs[id] == numbers else { return }
         films[id] = film.frames
     }
 
@@ -85,13 +110,13 @@ final class TransitionPictures {
         return shape.through == nil ? 0.46 : 0.3
     }
 
-    nonisolated private static func draw(_ project: EditProject, atUs: Int64, cursor: CursorTrack?) async -> Sides? {
+    private func draw(_ project: EditProject, join: EditJoin, cursor: CursorTrack?) async -> Sides? {
         do {
-            let images = try await stillFrames(project: project, atOutput: [atUs - 40_000, atUs + 1_000], zoom: ZoomState(project: project, cursor: cursor), maxHeight: 360)
+            let images = try await frames(project, [Self.leavingMoment(join), join.atUs + 1_000], cursor)
             guard images.count == 2 else { return nil }
             return Sides(leaves: images[0], comes: images[1])
         } catch {
-            HubPerf.log("recorder.transitions.pictures failed at \(atUs) µs: \(error.localizedDescription)")
+            HubPerf.log("recorder.transitions.pictures failed at \(join.atUs) µs: \(error.localizedDescription)")
             return nil
         }
     }
@@ -115,6 +140,7 @@ struct TransitionPicture: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.transitionPicture")
         ZStack {
             if let still = pictures.stills[row.id] {
                 if isPointed, !reduceMotion, let film = pictures.films[row.id], !film.isEmpty {
@@ -127,7 +153,12 @@ struct TransitionPicture: View {
             }
         }
         .onHover { isPointed = $0 }
-        .task(id: isPointed) { if isPointed, row.plays { await pictures.film(row.id, row.transition) } }
+        .task(id: Filmed(isPointed: isPointed, shape: row.transition)) { if isPointed, row.plays { await pictures.film(row.id, row.transition) } }
+    }
+
+    private struct Filmed: Equatable {
+        let isPointed: Bool
+        let shape: EditProject.TransitionShape
     }
 
     static func fill(_ picture: CGImage) -> some View {

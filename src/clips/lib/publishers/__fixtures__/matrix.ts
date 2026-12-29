@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 /**
  * What a kill, a 503, a lost network, a Cancel, a second click, a new text and "Stop all" do at each moment of a post, for
- * each site. matrix.test.ts plays every cell with the fake sites, and the table in the README is made from this file.
+ * each site. matrixOf (matrix-tests.ts) plays every cell with the fake sites, and the table in the README is made from this file.
  */
 export const MATRIX_SITES = {
     tiktok: "TikTok, a direct post that this Mac sends at its time",

@@ -1,33 +1,16 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { applyEdit } from "@app/recorder/lib/movie-client";
-import { env } from "@genesiscz/utils/env";
-import { SafeJSON } from "@genesiscz/utils/json";
-import { formatNamed } from "@genesiscz/utils/recording-editor/formats";
-import {
-    type EditProject,
-    projectPathFor,
-    readProject,
-    textNoteSchema,
-    wholeProject,
-    writeProject,
-} from "@genesiscz/utils/recording-editor/project";
-import { CAPTIONS, setCaptions } from "../caption-choice";
-import { readClip, saveClip } from "../clip";
+import { describe, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { dirname } from "node:path";
+import { projectPathFor, readProject, textNoteSchema, writeProject } from "@genesiscz/utils/recording-editor/project";
 import { UPRIGHT_ONLY } from "../clip-format";
-import { acceptProposals, dropProposals, reopenProposals } from "../clip-proposals";
-import { editMark, openClip, stepNames, undoStep } from "../clip-state";
 import { EFFECTS } from "../director";
 import { punchIn } from "../effects/punch-in";
 import { explain } from "../explain";
-import { type Box, type Fact, factsOf, saveFacts } from "../facts";
+import type { Box, Fact } from "../facts";
 import { OWNERS_LOOK } from "../look";
-import { clipDir, faceEditPath, factsPathFor, transcriptPathFor } from "../paths";
+import { factsPathFor } from "../paths";
 import { looksOf, textBox } from "../place-text";
-import { readProposals, saveProposals } from "../proposals";
-import { correctWords, replaceFix } from "../recorrect";
+import { readProposals } from "../proposals";
 import { partsOf } from "../scenes/arrange";
 import { changeScenes } from "../scenes/change";
 import { scenesFor } from "../scenes/for-format";
@@ -38,28 +21,12 @@ import { LEAST_SEC } from "../scenes/wide-input";
 import { planWide } from "../scenes/wide-plan";
 import { setStage } from "../stage";
 import { CASES } from "../test-cases";
-import { contextWith, factsWith, HEAD, heads, SOURCE, speech, WEBCAM } from "../test-facts";
-import { change, planTune } from "../tune";
-import { writeOps } from "../write-ops";
-import { captionsBack } from "./face-list";
+import { contextWith, factsWith, HEAD, heads, SOURCE, WEBCAM } from "../test-facts";
+import { laugh, motion, scene, WIDE, wideClip, words } from "./__fixtures__/wide-clip";
 import { faceNow, faceState } from "./face-now";
-import { chooseInFace, inFace, settleFace, stepFace, throughFace } from "./face-steps";
+import { inFace, stepFace } from "./face-steps";
 
-const WIDE = formatNamed("16x9");
 const canvas = WIDE.full;
-/** Every half second so many grey levels, in all of the picture. */
-const motion = (from: number, to: number, level: string): Fact[] =>
-    Array.from({ length: Math.round((to - from) * 2) }, (_, index) => ({
-        kind: "motion",
-        atSec: from + index / 2 + 0.1,
-        columns: 16,
-        cells: level.repeat(144),
-    }));
-const scene = (fromSec: number, toSec: number, more: Partial<Extract<Fact, { kind: "scene" }>> = {}): Fact => ({
-    ...{ kind: "scene", fromSec, toSec, camera: WEBCAM, overlays: [], sure: 1, ended: "clip-ended" },
-    ...more,
-});
-const laugh = (fromSec: number, toSec: number): Fact => ({ kind: "sound", label: "laugh", fromSec, toSec, score: 0.9 });
 const banner: Box = { x: 0, y: 0.91, width: 1, height: 0.09 };
 
 function planOf(facts: Fact[], more: Partial<Parameters<typeof planWide>[0]> = {}) {
@@ -70,7 +37,6 @@ function planOf(facts: Fact[], more: Partial<Parameters<typeof planWide>[0]> = {
 }
 const shape = (spans: ReturnType<typeof planOf>) =>
     spans.map(({ layout, fromSec, toSec }) => [layout, Math.round(fromSec), Math.round(toSec)]);
-const words = [...speech(9, "Tak to je konec."), ...speech(16, "Jedeme dál.")];
 
 describe("the plan of a wide picture", () => {
     test("shows the game without the window and the frames, and only his face while a menu stands there", () => {
@@ -268,60 +234,7 @@ describe("the plan of a wide picture", () => {
 });
 
 describe("a clip in a wide video", () => {
-    let home: string;
-    const id = "clip-w";
-    const facts = [
-        scene(0, 30),
-        { kind: "webcam-box", fromSec: 0, toSec: 30, box: WEBCAM, score: 1 } as const,
-        ...heads(0, 30, () => HEAD),
-        ...motion(0, 30, "20"),
-        ...words,
-        laugh(10, 16),
-    ];
-    const path = () => faceEditPath(id, WIDE.id);
-    const clip = () => readClip(id);
-    const now = async () => (await faceNow(clip(), WIDE)).edit;
-    const layers = ({ layers: own }: EditProject) => own?.media.map(({ name }) => name);
-
-    beforeAll(async () => {
-        home = mkdtempSync(join(tmpdir(), "clips-wide-"));
-        env.testing.set("GENESIS_TOOLS_HOME", home);
-        const movie = join(clipDir(id), "movie.mp4");
-        mkdirSync(clipDir(id), { recursive: true });
-        writeFileSync(movie, "movie");
-        writeProject(projectPathFor(movie), wholeProject({ video: movie, durationUs: 30e6, ...SOURCE }));
-        saveFacts({ ...factsWith(facts), movie });
-        saveClip({
-            ...{ version: 1, id, title: "Clip", streamer: null, language: "cs", movie, durationSec: 30 },
-            source: { site: "file", url: null, fromSec: 0, toSec: 30, chat: null },
-            ...{ candidateId: null, createdAt: "2026-01-01T00:00:00Z", origin: { kind: "file" } },
-        });
-        const { input } = await openClip(movie);
-        const stage = setStage(input);
-        const proposals = EFFECTS.filter(({ id: effect }) =>
-            ["face-over-game", "acting-captions"].includes(effect)
-        ).flatMap((effect) => stage.found(effect));
-        saveProposals({ version: 1, movie, proposals });
-        await acceptProposals(
-            movie,
-            proposals.map((item) => item.id)
-        );
-        const edit = readProject(projectPathFor(movie));
-        writeProject(projectPathFor(movie), {
-            ...edit,
-            zooms: [
-                {
-                    ...{ id: "z1", startUs: 1e6, endUs: 3e6, scale: 1.4, mode: "manual", focusX: 0.4, focusY: 0.5 },
-                    ...{ easeInMs: 100, easeOutMs: 100 },
-                },
-            ],
-        });
-    });
-
-    afterAll(() => {
-        env.testing.unset("GENESIS_TOOLS_HOME");
-        rmSync(home, { recursive: true, force: true });
-    });
+    const { id, path, clip, now, layers, acceptZoom } = wideClip();
 
     test("gets no upright layout and keeps its captions and its zoom on the picture", async () => {
         const upright = readProject(projectPathFor(clip().movie));
@@ -396,17 +309,7 @@ describe("a clip in a wide video", () => {
     });
 
     test("an effect of the clip stands at the same moment in this shape, and one that is made for another shape says so", async () => {
-        const { movie } = clip();
-        const { input } = await openClip(movie);
-        const zoom = setStage(input).one(punchIn, { effect: punchIn.id, momentSec: 5, values: {}, added: true });
-
-        if ("refused" in zoom) {
-            throw new Error(zoom.refused);
-        }
-
-        const list = readProposals(movie);
-        saveProposals({ ...list, version: 1, movie, proposals: [...(list?.proposals ?? []), zoom] });
-        await acceptProposals(movie, [zoom.id]);
+        const zoom = await acceptZoom();
         const { directed } = await faceNow(clip(), WIDE);
         const here = directed?.file.proposals.find(({ effect }) => effect === punchIn.id);
         expect(here).toMatchObject({ state: "accepted", momentSec: zoom.momentSec });
@@ -415,145 +318,6 @@ describe("a clip in a wide video", () => {
         expect(closer?.id).toStartWith("here-layer-");
         expect(closer?.width).toBeLessThan(0.6);
         expect(directed?.left).toEqual([]);
-    });
-
-    describe("has one Undo in this shape, whoever made the change", () => {
-        const upright = () => readProject(projectPathFor(clip().movie));
-        const here = () => readProject(path());
-        const said = () => (here().texts ?? []).map(({ text }) => text).join(" ");
-        const names = () => stepNames(path(), here());
-        const back = () => stepFace(clip(), WIDE, -1);
-        const forth = () => stepFace(clip(), WIDE, 1);
-
-        beforeEach(async () => {
-            rmSync(dirname(path()), { recursive: true, force: true });
-            await settleFace(clip(), WIDE);
-        });
-
-        test("a layout of the list and a text of the editor go back one after the other, also after the clip was closed", async () => {
-            const start = here();
-            const [stretch] = shownScenes(await faceState(clip(), WIDE));
-            await inFace(clip(), WIDE, (movie) =>
-                changeScenes({ movie, streamer: null }, { span: stretch.id, layout: "face-fills" })
-            );
-            const laid = here();
-            expect(layers(laid)).toEqual(["Face"]);
-            await applyEdit(path(), [{ op: "text", text: "By hand", from: 1, to: 3, x: 0.5, y: 0.2, size: 0.1 }]);
-            await settleFace(clip(), WIDE, "Text");
-            expect(names()).toEqual({ undo: "Text", redo: null });
-            expect((await faceNow(clip(), WIDE)).kind).toBe("by-hand");
-
-            await back();
-            expect(editMark(here())).toBe(editMark(laid));
-            expect((await faceNow(clip(), WIDE)).kind).toBe("derived");
-            await back();
-            expect(layers(here())).toEqual(layers(start));
-            await expect(back()).rejects.toThrow("nothing to take back");
-            await forth();
-            await forth();
-            expect(said()).toContain("By hand");
-            expect(names().undo).toBe("Text");
-        });
-
-        test("what the editor cut here is cut in the clip, and both get it back", async () => {
-            const whole = upright();
-            await applyEdit(path(), [{ op: "cut", from: 12, to: 20 }]);
-            await settleFace(clip(), WIDE, "Cut");
-            expect(here().clips).toHaveLength(2);
-            expect(upright().clips).toEqual(here().clips);
-            expect(stepNames(clip().movie, upright()).undo).toBe("Cut");
-            await back();
-            expect(upright().clips).toEqual(whole.clips);
-            expect(here().clips).toEqual(whole.clips);
-            await forth();
-            expect(upright().clips).toHaveLength(2);
-            expect(here().clips).toHaveLength(2);
-
-            // The clip went on in its own shape, so the cut is an older story there and stays.
-            const later = [{ op: "text" as const, text: "Later", from: 1, to: 2 }];
-            await writeOps(clip().movie, later, "Text");
-            expect(await back()).toEqual([expect.stringContaining("own shape")]);
-            expect(here().clips).toEqual(upright().clips);
-            expect(upright().clips).toHaveLength(2);
-            await undoStep(clip().movie);
-            await undoStep(clip().movie);
-            await settleFace(clip(), WIDE);
-            expect(here().clips).toEqual(whole.clips);
-        });
-
-        test("a corrected word holds in the clip and here, as one step", async () => {
-            const heard = factsOf(factsWith(facts), "word");
-            const segments = [heard.slice(0, 4), heard.slice(4)].map((line) => ({
-                text: line.map(({ text }) => text).join(" "),
-                start: line[0].fromSec,
-                end: line.at(-1)?.toSec,
-                words: line.map(({ text, fromSec, toSec }) => ({ text, start: fromSec, end: toSec })),
-            }));
-            writeFileSync(transcriptPathFor(clip().movie), SafeJSON.stringify({ segments }));
-            const before = said();
-            const { ops, say } = await replaceFix(clip().movie, "konec", "zebra");
-            await throughFace(clip(), WIDE, (movie) => correctWords(movie, ops, { say }));
-            expect(said().toLowerCase()).toContain("zebra");
-            expect(names().undo).toContain("replaced");
-            await back();
-            expect(said()).toBe(before);
-            expect(upright().texts?.some(({ text }) => text.toLowerCase().includes("zebra"))).toBe(false);
-        });
-
-        test("captions, their size and an effect less are chosen for this shape alone", async () => {
-            const [own] = (await faceState(clip(), WIDE)).file.proposals.filter(({ effect }) => effect === CAPTIONS);
-            const looks = (edit: EditProject) => [...new Set(edit.texts?.map(({ look }) => look))];
-            const before = { list: readProposals(clip().movie), edit: upright() };
-            const low = here().texts?.[0];
-            expect(own).toMatchObject({ state: "accepted", values: { place: { x: 0.5, y: low?.y } } });
-
-            await inFace(clip(), WIDE, (movie) => setCaptions(movie, { styleId: "comic" }));
-            expect(looks(here())).toEqual(["comic"]);
-            // They stay low, where the ones of the clip stood.
-            expect(Math.abs((here().texts?.[0].y ?? 0) - (low?.y ?? 1))).toBeLessThan(0.06);
-            expect((await faceNow(clip(), WIDE)).captions).toBe("by-hand");
-            await inFace(clip(), WIDE, (movie) => change(movie, (state) => planTune(state, own.id, { size: 1.2 })));
-            expect(here().texts?.[0].size).toBeGreaterThan(low?.size ?? 1);
-            expect({ list: readProposals(clip().movie), edit: upright() }).toEqual(before);
-
-            await chooseInFace(clip(), WIDE, "Captions", (now) => captionsBack(now, true));
-            expect(here().texts?.[0]).toMatchObject({ size: low?.size, y: low?.y });
-            await back();
-            expect(looks(here())).toEqual(["comic"]);
-            await back();
-            await back();
-            expect(here().texts?.[0]).toMatchObject({ size: low?.size, y: low?.y });
-
-            await chooseInFace(clip(), WIDE, "No captions", (now) => captionsBack(now, false));
-            expect(here().texts ?? []).toEqual([]);
-            await back();
-            expect(here().texts?.length).toBeGreaterThan(0);
-        });
-
-        test("an effect that comes along follows the clip, until somebody takes it out here", async () => {
-            const { movie } = clip();
-            const zoomed = async () =>
-                (await faceState(clip(), WIDE)).file.proposals.filter(({ effect }) => effect === "punch-in");
-            const list = async () => (await zoomed()).filter(({ state }) => state === "accepted").map(({ id }) => id);
-            const there = readProposals(movie)?.proposals.find(
-                ({ effect, state }) => effect === "punch-in" && state === "accepted"
-            );
-            const zoom = there?.id ?? "";
-            expect(await list()).toEqual([zoom]);
-            await reopenProposals(movie, [zoom]);
-            expect(await list()).toEqual([]);
-            await undoStep(movie);
-            expect(await list()).toEqual([zoom]);
-
-            await inFace(clip(), WIDE, (face) => dropProposals(face, [zoom]));
-            expect(await list()).toEqual([]);
-            await settleFace(clip(), WIDE);
-            expect(await list()).toEqual([]);
-            const inClip = (await openClip(movie)).file.proposals.find(({ id }) => id === zoom);
-            expect(inClip?.state).toBe("accepted");
-            await back();
-            expect(await list()).toEqual([zoom]);
-        });
     });
 
     test("every layout says for which shape it is made, and the effect that draws it says the same", () => {

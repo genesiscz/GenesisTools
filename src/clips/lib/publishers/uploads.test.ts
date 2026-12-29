@@ -190,6 +190,14 @@ describe("YouTube", () => {
         expect(posting.sites.youtube.videos).toBe(1);
     });
 
+    test("an end of an upload that is no JSON is not counted as refused, so nothing is sent twice", async () => {
+        saveTestClip(100);
+        await connect("youtube");
+        posting.sites.youtube.unreadableEnd = true;
+        await expect(post(request("youtube"))).rejects.toThrow("the post may be out");
+        expect(posting.sites.youtube.videos).toBe(1);
+    });
+
     test("tells when the day's quota is used up, and when YouTube refuses the upload", async () => {
         saveTestClip(100);
         await connect("youtube");
@@ -292,6 +300,15 @@ describe("X", () => {
         posting.sites.x.postFault = "";
         const [record] = await refreshPosts(posting.deps, { signal });
         expect(record?.state).toBe("published");
+        expect(posting.sites.x.posts).toHaveLength(1);
+    });
+
+    test("an answer of the post that is no JSON leaves the post unknown, not refused", async () => {
+        saveTestClip(100);
+        await connect("x");
+        posting.sites.x.postFault = "unreadable";
+        await expect(post(request("x"))).rejects.toThrow("Nothing is sent again");
+        expect(readPost(CLIP_ID, "x")?.state).toBe("unknown");
         expect(posting.sites.x.posts).toHaveLength(1);
     });
 

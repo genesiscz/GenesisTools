@@ -18,7 +18,15 @@ const jobSchema = z.looseObject({
     usage: z.looseObject({ cost: z.number().nullish() }).nullish(),
 });
 
-export const openRouterVideo = (apiKey: string, baseUrl: string, transport?: typeof fetch): RestVideo => ({
+export const openRouterVideo = ({
+    apiKey,
+    baseUrl,
+    transport,
+}: {
+    apiKey: string;
+    baseUrl: string;
+    transport?: typeof fetch;
+}): RestVideo => ({
     provider: PROVIDER,
     startUrl: () => `${baseUrl}/videos`,
     statusUrl: (id) => `${baseUrl}/videos/${encodeURIComponent(id)}`,

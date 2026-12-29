@@ -8,6 +8,7 @@ struct StudioPage: View {
     private var model: StudioModel { shell.studio }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.studioPage")
         Group {
             if !model.can(ClipsAPI.StudioList.name) {
                 PageEmpty(title: "Not here yet", fact: "The Studio comes with the next update of GenesisTools.", mood: .follows)
@@ -36,6 +37,7 @@ private struct StudioFailed: View {
     let back: () -> Void
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.studioFailed")
         PageFailed(failure: failure, retry: retry)
             .overlay(alignment: .topTrailing) { Button("All videos", action: back).buttonStyle(.clipsKey()).padding(24) }
     }
@@ -61,6 +63,7 @@ private struct VideoList: View {
     private static let gap: CGFloat = 16
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.videoList")
         let width = size.width - ClipsMeasure.edge * 2
         if list.videos.isEmpty { FirstVideo(model: model) } else {
             let columns = max(2, Int((width + Self.gap) / (Self.least + Self.gap))), poster = ((width - Self.gap * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down)
@@ -113,6 +116,7 @@ private struct VideoPoster: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.videoPoster")
         let tint = StudioRow.colors[(number - 1) % StudioRow.colors.count], isChosen = model.chosenVideo == video.id, corner: CGFloat = 24
         Button { model.open(video.id) } label: {
             VStack(alignment: .leading, spacing: 10) {
@@ -154,6 +158,7 @@ struct NewVideo: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.newVideo")
         @Bindable var model = model
         HStack(spacing: 10) {
             TextField(hint, text: $model.wish)
@@ -176,6 +181,7 @@ private struct LanguageMenu: View {
     let model: StudioModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.languageMenu")
         MenuButton(style: .clipsKey(), items: {
             StudioVoices.languages.map { language in .action(language.name, checked: language.code == model.wishLanguage) { model.wishLanguage = language.code } }
         }) {
@@ -199,6 +205,7 @@ private struct QuestionPoster: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.questionPoster")
         let look = Self.looks[place % Self.looks.count]
         // lint-rules-ignore: short list (the three questions of the first page)
         Button(action: start) {
@@ -227,6 +234,7 @@ private struct FirstVideo: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.firstVideo")
         VStack(spacing: 0) {
             Snip(size: 74, mood: .looks)
             Text("What do you want to know?").font(ClipsFont.page(32)).tracking(-0.8).foregroundStyle(skin(.text)).padding(.top, 26).accessibilityAddTraits(.isHeader)

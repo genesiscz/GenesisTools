@@ -8,6 +8,7 @@ struct GoneNotice: View {
     let card: ClipCard
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.goneNotice")
         VStack(spacing: 14) {
             Image(systemName: "questionmark.folder.fill").font(.system(size: 38, weight: .semibold)).foregroundStyle(.white)
             Text("The movie is gone").font(ClipsFont.page(26)).foregroundStyle(.white)
@@ -29,6 +30,7 @@ struct LostNotice: View {
     let lost: ClipCard.Lost
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.lostNotice")
         let canLoad = lost.canLoad && shell.can(ClipsAPI.LoadMovie.name)
         VStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -66,6 +68,7 @@ struct GoneKeys: View {
     let card: ClipCard
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.goneKeys")
         let isDropped = shell.stage(of: card) == .dropped
         HStack(spacing: 10) {
             Button { shell.decide(card.id, isDropped ? .new : .dropped) } label: { KeyLabel(title: isDropped ? "Back" : "Drop", letter: "D") }.buttonStyle(.clipsKey(.room, .large, fills: true))
@@ -103,12 +106,15 @@ extension ShellModel {
         panel.allowedContentTypes = [.movie]
         panel.directoryURL = card.goneFolder
         guard panel.runModal() == .OK, let file = panel.url else { return }
+        HubMainBusy.measure("clips.clip.findMovie")
         useMovie(at: file.path, for: card.id)
     }
 
     func useMovie(at path: String, for id: String) {
         Task {
             do {
+                let span = HubPerf.begin("clips.movie.find", id, awaits: true)
+                defer { span.end() }
                 take(try await backend.call(ClipsAPI.FindMovie.self, .init(clipId: id, path: path)).clip)
                 showAgain(id)
             } catch { work.notice = .init(ClipsService.failure(error, of: ClipsAPI.FindMovie.name)) }
@@ -116,8 +122,11 @@ extension ShellModel {
     }
 
     func loadMovie(of card: ClipCard) {
+        HubMainBusy.measure("clips.clip.loadMovie")
         Task {
             do {
+                let span = HubPerf.begin("clips.movie.load", card.id, awaits: true)
+                defer { span.end() }
                 _ = try await backend.call(ClipsAPI.LoadMovie.self, .init(clipId: card.id))
                 work.notice = .init(text: "The movie of “\(card.title)” is loaded again. The work at the foot of the list says how far it is.")
             } catch { work.notice = .init(ClipsService.failure(error, of: ClipsAPI.LoadMovie.name)) }

@@ -14,6 +14,27 @@ final class ClipsEditTests: ClipsWindowCase {
     private func proposal(_ model: ClipsWindowModel, _ id: String) throws -> ClipsProposal { try XCTUnwrap(model.clip.value?.proposals.first { $0.id == id }) }
     private func param(_ model: ClipsWindowModel, _ id: String, _ name: String) throws -> ClipsParam { try XCTUnwrap(proposal(model, id).params?.first { $0.id == name }) }
 
+    /// A newer service can give a control a value of a shape this window does not know. The clip opens, and the value
+    /// goes back as it came.
+    func testAValueOfANewerShapeIsKept() throws {
+        let sent = Data(#"{"values":{"a":{"curve":[1,2]},"b":true,"c":null}}"#.utf8)
+        struct Holder: Codable { var values: [String: ClipsValue?] }
+        let values = try JSONDecoder().decode(Holder.self, from: sent).values
+        XCTAssertEqual(values["b"], .flag(true))
+        let back = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(Holder(values: values))) as? [String: [String: Any]])
+        XCTAssertEqual((back["values"]?["a"] as? [String: [Int]])?["curve"], [1, 2])
+        let param = try JSONDecoder().decode(ClipsParam.self, from: Data(#"{"id":"a","label":"A","kind":"curve","default":{"curve":[1]}}"#.utf8))
+        XCTAssertNil(param.kind)
+    }
+
+    func testAZoomOfTheCanvasDoesNotLieOnTheStream() {
+        func zoom(_ space: ClipsItem.Space?) -> ClipsItem {
+            ClipsItem(id: "z", kind: "zoom", title: "Zoom", fromSec: 0, toSec: 1, box: nil, by: .init(who: .you), depth: 1, space: space)
+        }
+        XCTAssertTrue(zoom(nil).isOnStream)
+        XCTAssertFalse(zoom(.canvas).isOnStream)
+    }
+
     // MARK: The choices
 
     func testOneClickChangesTheClipAndUndoTakesItBack() async throws {

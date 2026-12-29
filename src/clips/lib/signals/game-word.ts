@@ -31,7 +31,17 @@ const MOST_LETTERS_MORE = 6;
 const LEAST_HEIGHT = 0.045;
 
 /** While these are on no game of his is, and "victory" stands in a film or on a machine. */
-const NO_GAME = /just chatting|talk shows|slots|casino|gambl|music|\bart\b|irl|watch part|cooking|special events/i;
+const NO_GAME = /just chatting|talk shows|slots|casino|gambl|music|\bart\b|\birl\b|watch part|cooking|special events/i;
+
+/** The word of a game that a line says, with at most a few letters more. */
+const ruleOf = (line: string): OverWord | undefined => {
+    const read = foldText(line);
+    return OVER_WORDS.find((item) => {
+        const wanted = foldText(item.text);
+        const holds = read.includes(wanted) && read.length <= wanted.length + MOST_LETTERS_MORE;
+        return holds || isWritten(line, item.text);
+    });
+};
 
 /** What was on, by the site; a category holds for a stretch of the recording. */
 export interface Category {
@@ -71,21 +81,25 @@ export class GameWordSignal extends ClipSignal {
         const busy = this.after.flatMap((id) => of(id));
         const isBusy = (atSec: number) => busy.some(({ fromSec, toSec }) => atSec >= fromSec && atSec <= toSec);
         return picture
-            ? screenLines(picture).flatMap(({ text, box, fromSec, toSec, readings }) => {
-                  const read = foldText(text);
-                  const rule = OVER_WORDS.find((item) => {
-                      const wanted = foldText(item.text);
-                      const holds = read.includes(wanted) && read.length <= wanted.length + MOST_LETTERS_MORE;
-                      return holds || isWritten(text, item.text);
-                  });
-                  return rule && box.height >= LEAST_HEIGHT && this.isOn(rule, fromSec) && !isBusy(fromSec)
+            ? screenLines(picture).flatMap(({ texts, box, fromSec, toSec, readings }) => {
+                  const found = texts.flatMap((text) => {
+                      const rule = ruleOf(text);
+                      return rule ? [{ rule, text }] : [];
+                  })[0];
+
+                  if (!found) {
+                      return [];
+                  }
+
+                  const { rule, text } = found;
+                  return box.height >= LEAST_HEIGHT && this.isOn(rule, fromSec) && !isBusy(fromSec)
                       ? [
                             {
                                 fromSec,
                                 toSec: Math.max(toSec, fromSec + 1),
                                 peakSec: fromSec,
                                 score: rule.score,
-                                sure: readings > 1 || read.includes(foldText(rule.text)) ? 0.85 : 0.55,
+                                sure: readings > 1 || foldText(text).includes(foldText(rule.text)) ? 0.85 : 0.55,
                                 say: `the game writes "${text.trim()}": ${rule.say}`,
                             },
                         ]

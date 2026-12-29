@@ -59,6 +59,29 @@ struct ClipsCompilation: Decodable, Equatable {
         var holdSec: Double
     }
 
+    /// What stands on the disk: nothing, a draft that only plays here, a finished file that the video has moved on from,
+    /// or the finished file of the video as it is.
+    struct Made: Decodable, Equatable {
+        enum Kind: String, Decodable {
+            case nothing = "none", draft, changed, finished
+            init(from decoder: Decoder) throws { self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .draft }
+        }
+
+        var kind: Kind
+        /// Clips that are not as they were in what was made last.
+        var changed: Int
+
+        var words: String {
+            if kind == .finished { return "Finished" }
+            if changed > 0 { return "\(Plural.count(changed, "clip")) changed since" }
+            return switch kind {
+            case .nothing: "Not drawn yet"
+            case .changed: "Changed since it was finished"
+            default: "Draft"
+            }
+        }
+    }
+
     struct Join: Codable, Equatable { var look: String; var ms: Int? }
     /// A caption style of the library, or one of the two words here.
     struct Captions: Codable, Equatable {
@@ -94,6 +117,8 @@ struct ClipsCompilation: Decodable, Equatable {
         var end: End?
         var music: Music?
         var loudness: Loudness
+        /// Who may watch all of it: one level for every clip. Nil: each clip keeps its own.
+        var audience: String?
     }
 
     struct Span: Codable, Equatable { var fromSec: Double; var toSec: Double }
@@ -173,6 +198,8 @@ struct ClipsCompilation: Decodable, Equatable {
 
     var compilation: Plan
     var state: State
+    /// Absent from an older service.
+    var made: Made?
     let clipId: String?
     var durationSec: Double
     var entries: [Entry]
@@ -279,6 +306,13 @@ extension ClipsAPI {
         static let name = "compilation.face"
         struct Params: Encodable { let id: String; let entry: String }
         struct Result: Decodable { let clipId: String; let format: String; let edit: String; let face: String }
+    }
+
+    /// The whole clip of an entry as a movie in the shape of the video, in seconds of the clip as it plays.
+    enum CompilationMovie: ClipsMethod {
+        static let name = "compilation.movie"
+        struct Params: Encodable { let id: String; let entry: String }
+        struct Result: Decodable { let path: String; let seconds: Double }
     }
 
     /// The intro or the end as it is drawn now, also before a build.

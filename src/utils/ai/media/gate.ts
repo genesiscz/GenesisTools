@@ -1,6 +1,6 @@
 import type { MediaQuote } from "@genesiscz/utils/ai/catalog/media/types";
 import type { MediaFeatures } from "@genesiscz/utils/ai/providers/plugin-types";
-import { heldUsd, type MediaOrder, type OrderState, type YesItem } from "./order";
+import { heldUsd, type MediaOrder, type OrderState, usdText, type YesItem } from "./order";
 import {
     changeYeses,
     listOrders,
@@ -16,6 +16,9 @@ import {
 /**
  * 🛑 The door to money. A paid request leaves this Mac at one place only: `maker.start(permit)` in `drive.ts`. It takes
  * a Permit, and only `reserve()` below makes one, after `admit()` said yes.
+ *
+ * `ai.image` does not come through here. So a key account whose pictures are ordered here (OpenAI, xAI) declares no
+ * `image` capability, and `ai.image` cannot reach it.
  */
 
 export type Repeat = MediaFeatures["repeat"];
@@ -69,6 +72,12 @@ export function admit(input: {
     const { order, orders, limit, yeses } = input;
     const { costs, quote } = order;
 
+    // A stop can stand beside a yes that covers it: a process died between the two, or the order was busy. Refused
+    // here, the person is asked again, and that yes takes the stop back.
+    if (order.stoppedAt !== null) {
+        return { ok: false, code: "yes", text: "This order was stopped, so it needs a new yes." };
+    }
+
     if (costs === "free") {
         return { ok: true, yesId: null };
     }
@@ -89,7 +98,7 @@ export function admit(input: {
 
         if (!(held + maxUsd <= limit.usd + 1e-9)) {
             const left = Math.max(0, limit.usd - held);
-            const text = `The limit of $${limit.usd.toFixed(2)} has $${left.toFixed(2)} left, and this needs $${maxUsd.toFixed(2)}.`;
+            const text = `The limit of ${usdText(limit.usd)} has ${usdText(left)} left, and this needs ${usdText(maxUsd)}.`;
             return { ok: false, code: "limit", text };
         }
     }
@@ -100,7 +109,7 @@ export function admit(input: {
         const text =
             costs === "quota"
                 ? "This uses up a subscription, and no person has said yes to it yet."
-                : `No person has said yes to exactly this part at $${(quote.maxUsd ?? 0).toFixed(2)} yet.`;
+                : `No person has said yes to exactly this part at ${usdText(quote.maxUsd ?? 0)} yet.`;
         return { ok: false, code: "yes", text };
     }
 
@@ -169,6 +178,25 @@ export function nextStep(
 /** A refused start that was never sent stays queued. One that may have been sent before is unsure, and never "not paid". */
 export const refusedStart = (state: OrderState): OrderState => (state === "sending" ? "unsure" : state);
 
+const dearer = (first: number | null, second: number | null): number | null =>
+    first === null || second === null ? (first ?? second) : Math.max(first, second);
+
+/**
+ * The price that an order is admitted and held at: the one of today. An order in "sending" may have a bill at the price
+ * of its first request already, so a price that fell since then does not make it cheaper.
+ */
+export function quoteOf({ state, quote }: Pick<MediaOrder, "state" | "quote">, today?: MediaQuote): MediaQuote {
+    if (!today || state !== "sending") {
+        return today ?? quote;
+    }
+
+    return {
+        usd: dearer(quote.usd, today.usd),
+        maxUsd: dearer(quote.maxUsd, today.maxUsd),
+        credits: dearer(quote.credits, today.credits),
+    };
+}
+
 /** Nobody can make one outside this file: the class is not exported. */
 class StartPermit {
     readonly #made = true;
@@ -206,7 +234,7 @@ export function reserve(
             return saved;
         }
 
-        const order = now.quote ? { ...saved, quote: now.quote } : saved;
+        const order = { ...saved, quote: quoteOf(saved, now.quote) };
         const answer = admitNow(order);
 
         if (!answer.ok) {

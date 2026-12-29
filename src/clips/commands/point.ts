@@ -1,6 +1,7 @@
 import { suggestCommand } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { movieOf } from "../lib/clip-proposals";
@@ -41,6 +42,10 @@ export function registerPointCommand(program: Command): void {
             const movie = movieOf(value);
             const quiet = flags.json || isQuietOutput("text");
 
+            if (flags.forget && flags.at !== undefined) {
+                throw new Error("--forget removes every thing, so it takes no --at. Run them one after the other");
+            }
+
             if (flags.forget) {
                 const forgotten = forgetTracked(movie);
 
@@ -74,7 +79,7 @@ export function registerPointCommand(program: Command): void {
             }
 
             out.println(
-                `Followed from ${tracked.fromSec.toFixed(1)} to ${tracked.toSec.toFixed(1)} s (${tracked.keys.length} places, certainty ${Math.round(tracked.score * 100)}%). Next: tools clips propose ${value}`
+                `Followed from ${tracked.fromSec.toFixed(1)} to ${tracked.toSec.toFixed(1)} s (${tracked.keys.length} places, certainty ${Math.round(tracked.score * 100)}%). Next: ${toolCommand("clips propose")} ${value}`
             );
         });
 }

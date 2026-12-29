@@ -10,6 +10,7 @@ struct QuietToday: View {
     @ClipsMoves private var moves
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.quietToday")
         let width = size.width - ClipsMeasure.edge * 2, kept = shell.kept
         ScrollViewReader { reader in
             PageScroll {

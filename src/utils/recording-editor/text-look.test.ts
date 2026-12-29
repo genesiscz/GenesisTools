@@ -1,10 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import old from "./__fixtures__/old-captions-style.json";
 import cases from "./__fixtures__/text-layout.json";
 import fields from "./__fixtures__/text-look-fields.json";
 import { ALL_LOOKS, LOOK_GROUPS, LOOKS, libraryLook, looksFor } from "./looks";
-import { applyOp, type EditProject, parseProject, projectFileText, wholeProject } from "./project";
+import {
+    applyOp,
+    type EditProject,
+    editOpSchema,
+    parseProject,
+    projectFileText,
+    wholeProject,
+    writeProject,
+} from "./project";
 import { TEXT_FONTS, textFont } from "./text-fonts";
 import { cardBox, layoutCard } from "./text-layout";
 import { textLayoutCases } from "./text-layout-cases";
@@ -24,6 +35,35 @@ const noteOf = (project: EditProject) => {
     return note;
 };
 
+describe("a look that somebody defined", () => {
+    const saved = (project: EditProject) => {
+        const path = join(mkdtempSync(join(tmpdir(), "looks-")), "clip.edit.json");
+        writeProject(path, project);
+        return parseProject(readFileSync(path, "utf8"), path);
+    };
+
+    for (const id of ["my-own", "outline"]) {
+        test(`stays in the edit though no text names it yet (${id})`, () => {
+            const own = { fill: { color: "#FF00FF" } };
+            const defined = saved(applyOp(whole(), { op: "look", id, look: textLookSchema.parse(own) }));
+            const named = applyOp(defined, { op: "text", from: 1, to: 2, text: "Ahoj", look: id });
+            expect(named.looks?.[id]).toMatchObject(own);
+        });
+    }
+
+    test('cannot be called "none", which is what takes a look away', () => {
+        const look = textLookSchema.parse({});
+        expect(() => editOpSchema.parse({ op: "look", id: "none", look })).toThrow(/none/);
+    });
+
+    test("is never a member that every object has", () => {
+        const project = applyOp(whole(), { op: "captionsStyle", look: "outline" });
+        expect(() => applyOp(project, { op: "text", from: 1, to: 2, text: "Ahoj", look: "constructor" })).toThrow(
+            /no look constructor/
+        );
+    });
+});
+
 describe("an edit from before looks were data", () => {
     for (const { old: captionsStyle, look, color } of old.cases) {
         test(`${captionsStyle.kind} in ${captionsStyle.color}`, () => {
@@ -36,6 +76,18 @@ describe("an edit from before looks were data", () => {
             expect(parseProject(projectFileText(loaded), "/x/clip.edit.json")).toEqual(loaded);
         });
     }
+
+    test('a "karaoke" that the file already has keeps its own look', () => {
+        const own = textLookSchema.parse({ ...libraryLook("karaoke"), fill: { color: "#00FF00" } });
+        const saved = SafeJSON.stringify({
+            ...whole(),
+            looks: { karaoke: own },
+            captionsStyle: { kind: "karaoke", color: "#FF9F0A" },
+        });
+        const loaded = parseProject(saved, "/x/clip.edit.json");
+        expect(loaded.captionsLook).toBe("karaoke");
+        expect(loaded.looks?.karaoke).toEqual(own);
+    });
 
     test("the look that is there wins over the old words", () => {
         const project = applyOp(whole(), { op: "captionsStyle", look: "outline" });
@@ -296,8 +348,21 @@ describe("the layout of a card", () => {
     test("a word longer than the line becomes smaller and stays whole", () => {
         const long = set("nejneobhospodařovávatelnějšími");
         expect(long.lines).toHaveLength(1);
-        expect(long.box.right - long.box.left).toBeLessThanOrEqual(600 + 2 * 0.1 * 90 + 1);
+        expect(long.box.right - long.box.left).toBeLessThanOrEqual(600 + 1);
         expect(long.px).toBeLessThan(90);
+    });
+
+    test("the outline and the edge of a box have their room inside the width, too", () => {
+        const word = "nejneobhospodařovávatelnějšími";
+        const rimmed = textLookSchema.parse({ outline: [{ color: "#000000", width: 0.4 }] });
+        const edged = textLookSchema.parse({
+            box: { color: "#000000", padX: 0.1, edge: { color: "#FFFFFF", width: 0.2 } },
+        });
+
+        for (const look of [rimmed, edged]) {
+            const { box } = set(word, look);
+            expect(box.right - box.left).toBeLessThanOrEqual(600 + 0.01);
+        }
     });
 
     test("no look breaks a word or lets a line leave its block, however large the letters are", () => {

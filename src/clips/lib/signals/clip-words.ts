@@ -20,14 +20,11 @@ const isPlain = (word: string) => foldChat(word) === word.toLowerCase();
 
 /** Answers whether a word of the text is this word of a phrase. */
 function matcherOf(word: string): (said: string) => boolean {
-    if (!isPlain(word)) {
-        // "klipněte" asks and "klipnete" tells, so a phrase with an accent wants the accent.
-        return (said) => lettersOf(said) === word;
-    }
-
     const isStem = word.endsWith("*");
     const pattern = new RegExp(`^${literal(isStem ? word.slice(0, -1) : word)}${isStem ? "\\p{L}*" : ""}$`, "u");
-    return (said) => pattern.test(lettersOf(foldChat(said)));
+    // "klipněte" asks and "klipnete" tells, so a phrase with an accent wants the accent.
+    const keepsAccents = !isPlain(word);
+    return (said) => pattern.test(lettersOf(keepsAccents ? said : foldChat(said)));
 }
 
 /**
@@ -49,9 +46,14 @@ export function clipAsks(words: readonly string[], own: readonly string[] = []):
         .filter((ask) => !never.some((item) => Math.abs(item.index - ask.index) <= list.neverWithinWords))
         .sort((a, b) => b.length - a.length || a.index - b.index);
     // "clip it" can be found by two phrases of the list; the longer one says it.
-    const once = asks.filter(
-        (ask, i) =>
-            !asks.slice(0, i).some((other) => ask.index >= other.index && ask.index < other.index + other.length)
-    );
+    const once: ClipAsk[] = [];
+
+    for (const ask of asks) {
+        // Only an ask that stays covers its words; one that was dropped must not take the next one with it.
+        if (!once.some((other) => ask.index >= other.index && ask.index < other.index + other.length)) {
+            once.push(ask);
+        }
+    }
+
     return [...never, ...once].sort((a, b) => a.index - b.index);
 }

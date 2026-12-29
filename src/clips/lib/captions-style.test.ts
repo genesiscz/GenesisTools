@@ -6,11 +6,19 @@ import { layoutCard } from "@genesiscz/utils/recording-editor/text-layout";
 import { textLookSchema } from "@genesiscz/utils/recording-editor/text-look";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { accentOf } from "./accent-word";
-import { type CardWord, cardsOf, groupWords, rateOf } from "./caption-cards";
+import { type CardWord, cardsAround, cardsOf, groupWords, rateOf, usualSize } from "./caption-cards";
 import { helped, helpFor, LEAST_CONTRAST, letterContrast } from "./caption-contrast";
 import { calmPath, pathAt } from "./caption-follow";
 import { captionStyles, readStyle, STYLE_PARAMS, styledLook, writeStyle } from "./caption-style";
-import { cutLongWords, splitLine, twoInPicture, withSpeakers, withTyped } from "./caption-text";
+import {
+    cutLongWords,
+    hideTyped,
+    splitLine,
+    twoInPicture,
+    withoutViewers,
+    withSpeakers,
+    withTyped,
+} from "./caption-text";
 import { propose } from "./director";
 import type { Box, Fact } from "./facts";
 import { partsOf } from "./layout";
@@ -75,6 +83,20 @@ describe("what stands together", () => {
         const { cards, dropped } = cardsOf(words, { words: 4, letters: 20 }, 10);
         expect(texts(cards.map((card) => card.words))).toEqual(["tak jo.", "jdeme"]);
         expect(dropped).toBe(2);
+    });
+
+    test("a word that was cut out is seen in no part that plays, also not in the air before the cut", () => {
+        // "tak" is said from 0 to 0.3 s, and the cut begins 0.1 s after it does.
+        const words = said("tak jedeme domů", 0.3);
+        const cut = { from: words[0].fromSec + 0.1, to: words[0].toSec };
+        const { cards } = cardsAround(words, { words: 4, letters: 20 }, 10, [cut]);
+        expect(texts(cards.map((card) => card.words))).toEqual(["tak", "jedeme domů"]);
+        const [out, heard] = cards;
+        expect([out.fromSec, out.toSec]).toEqual([cut.from, cut.to]);
+        expect(out.words[0].fromSec).toBe(cut.from);
+        expect(heard.fromSec).toBeGreaterThanOrEqual(cut.to);
+        // Without a cut it is one card, as always.
+        expect(cardsAround(words, { words: 4, letters: 20 }, 10, []).cards).toHaveLength(1);
     });
 
     test("a card that is too fast takes the free time, and then it loses its filler words", () => {
@@ -418,5 +440,94 @@ describe("who says it", () => {
                 .split(" ")
                 .map((word) => word.length)
         ).toEqual([2, 25, 25, 25, 25]);
+    });
+});
+
+describe("what a card may not do", () => {
+    test("a hanging letter stays with the voice that said it", () => {
+        const words = [...said("tak v", 0.3).map((word) => ({ ...word, speaker: 0 })), ...said("Praze", 0.3, 0.6)];
+        expect(texts(groupWords([words[0], words[1], { ...words[2], speaker: 1 }]))).toEqual(["tak v", "Praze"]);
+    });
+
+    test("a lonely word joins its neighbour only while the card holds their letters", () => {
+        const words = said("extraordinary circumstances", 0.6);
+        expect(texts(groupWords(words))).toEqual(["extraordinary", "circumstances"]);
+    });
+
+    test("help takes the colour of the letters as they are shown", () => {
+        const white = textLookSchema.parse({ fill: { color: "#FFFFFF" } });
+        expect(helped(white, "edge").outline[0].color).toBe("#101014");
+        expect(helped(white, "edge", "#101014").outline[0].color).toBe("#FFFFFF");
+    });
+
+    test("in a typed line the word goes at the place where it was bleeped", () => {
+        const spoken = said("kurva to je kurva", 0.5).map((word) => ({ ...word, estimated: false }));
+        const [typed] = withTyped(spoken, [{ fromSec: 0, toSec: 2, text: "kurva to je kurva" }], () => 0);
+        const context = { ...contextWith(), muted: [{ fromSec: 1.5, toSec: 2 }] };
+        expect(hideTyped([typed], spoken, context)[0].text).toBe("kurva to je k••••");
+        // He left one of them out, so nobody knows which one stayed: it goes.
+        const [shorter] = withTyped(spoken, [{ fromSec: 0, toSec: 2, text: "to je kurva ale" }], () => 0);
+        expect(hideTyped([shorter], spoken, context)[0].text).toBe("to je k•••• ale");
+    });
+
+    test("a camera cut during a glide moves the words at the cut", () => {
+        const at = (atSec: number, x: number) => ({ atSec, x, y: 0.5 });
+        const points = [
+            ...[0, 0.1, 0.2, 0.3].map((sec) => at(sec, 0.2)),
+            ...[0.35, 0.45, 0.55, 0.66, 0.7].map((sec) => at(sec, 0.3)),
+            ...[0.8, 0.82, 0.84].map((sec) => at(sec, 0.8)),
+            ...[0.9, 1, 1.1].map((sec) => at(sec, 0.3)),
+        ];
+        const keys = calmPath(points);
+        const times = keys.map(({ atSec }) => atSec);
+        expect(times).toEqual([...times].sort((a, b) => a - b));
+        expect(pathAt(keys, 0.82).x).toBeCloseTo(0.8);
+    });
+
+    test("a spoken name goes also without the digits and the signs of the login", () => {
+        const words = [{ text: "Coffee" }, { text: "Guy," }];
+        const viewers = new Set(["coffee_guy_99"]);
+        expect(withoutViewers(words, { viewers }).map(({ text }) => text)).toEqual(["•••", "•••,"]);
+    });
+});
+
+describe("a part that is switched off", () => {
+    const look = textLookSchema.parse({ fill: { color: "#FFFFFF" } });
+
+    test("stays off when its saved shape or colour is applied too", () => {
+        const off = writeStyle(look, { box: "none", "box-color": "#123456", edge: 0, "edge-color": "#123456" });
+        expect(off.box).toBeUndefined();
+        expect(off.outline).toEqual([]);
+    });
+});
+
+test("capitals that he set to Nothing stay Nothing when the look is read again", () => {
+    const look = writeStyle(textLookSchema.parse(libraryLook("jumping-box")), { capitals: "none" });
+    expect(readStyle(look).capitals).toBe("none");
+    expect(readStyle(writeStyle(look, { capitals: "loud" })).capitals).toBe("loud");
+});
+
+describe("the end of a short card and a box that shows through", () => {
+    const said = (text: string, fromSec: number, speaker: number) => ({
+        ...{ text, fromSec, toSec: fromSec + 0.02, z: 0, speaker },
+    });
+
+    test("the shortest card stands into neither the next one nor past the clip", () => {
+        const { cards } = cardsOf([said("one", 1, 0), said("two", 1.05, 1), said("three", 9.96, 0)], usualSize(4), 10);
+        expect(cards.map(({ toSec }) => toSec)).toEqual([1.05, expect.any(Number), 10]);
+    });
+
+    test("a bright picture through a box counts against the letters", () => {
+        const half = (opacity: number) =>
+            textLookSchema.parse({
+                ...look("film"),
+                outline: [],
+                fill: { color: "#FFFFFF" },
+                box: { around: "line", shape: "round", color: "#101014", opacity, padX: 0.3, padY: 0.16 },
+            });
+        const white = { bright: 255, brightest: 255, darkest: 255, rough: 0 };
+        expect(letterContrast(half(1), white)).toBeGreaterThan(15);
+        expect(letterContrast(half(0.5), white) ?? 0).toBeLessThan(LEAST_CONTRAST);
+        expect(letterContrast(half(0.66), white) ?? 0).toBeGreaterThanOrEqual(LEAST_CONTRAST);
     });
 });

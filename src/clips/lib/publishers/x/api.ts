@@ -1,4 +1,5 @@
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import {
     loginFault,
@@ -31,8 +32,9 @@ function parseJson(text: string, what: string): unknown {
     try {
         return SafeJSON.parse(text, { strict: true });
     } catch (error) {
-        const name = error instanceof Error ? error.name : "unknown";
-        throw new PublisherError(`${what}: X sent no readable answer`, "resume", name);
+        logger.debug({ error, what }, "[clips] X sent an answer that is no JSON");
+        // "shape": X may have done what was asked, so nobody may count it as refused.
+        throw new PublisherError(`${what}: X sent no readable answer`, "resume", "shape");
     }
 }
 

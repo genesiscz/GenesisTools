@@ -37,6 +37,14 @@ struct TimelineView: View {
     private var fit: Double { Self.fit(model, width: viewportWidth) }
     private var scale: TimelineScale { Self.scale(model, width: viewportWidth) }
 
+    /// The viewport-wide page that the left edge of the scroll is in.
+    nonisolated static func scrollPage(offset: CGFloat, viewport: CGFloat) -> Int { Int(max(0, offset) / max(1, viewport)) }
+
+    /// What the ruler and the waveforms draw while the scroll is in `page`: that page and one at each side.
+    nonisolated static func drawnWindow(page: Int, viewport: CGFloat) -> ClosedRange<CGFloat> {
+        CGFloat(page - 1) * max(1, viewport)...CGFloat(page + 2) * max(1, viewport)
+    }
+
     static func fit(_ model: EditorModel, width: CGFloat) -> Double {
         Double(max(200, width - inset - trailing)) / max(0.5, Double(model.durationUs) / 1_000_000)
     }
@@ -46,17 +54,20 @@ struct TimelineView: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.timelineView")
         let scale = scale
         let layout = TimelineLayout(model: model, lanesShown: lanesShown, soundsShown: soundsShown)
         let contentWidth = max(viewportWidth, scale.x(model.durationUs) + Self.trailing)
-        let page = max(1, viewportWidth)
-        let drawn = CGFloat(scrollPage - 1) * page...CGFloat(scrollPage + 2) * page
+        let drawn = Self.drawnWindow(page: scrollPage, viewport: viewportWidth)
         ScrollView([.horizontal, .vertical], showsIndicators: true) {
             ZStack(alignment: .topLeading) {
                 TimelineRuler(durationUs: model.durationUs, scale: scale, window: drawn)
                     .frame(width: contentWidth, height: Self.rulerHeight)
                     .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in model.seek(scale.us(value.location.x)) })
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                        StepPace.step("recorder.scrub.drag")
+                        model.seek(scale.us(value.location.x))
+                    }.onEnded { _ in StepPace.end("recorder.scrub.drag") })
                 // Each lane is a named group for VoiceOver, so "Zooms, 3 items" says which lane the cursor is in.
                 if !model.layerRows.isEmpty {
                     LayerRowsView(model: model, scale: scale)
@@ -113,7 +124,7 @@ struct TimelineView: View {
             .frame(width: contentWidth, height: layout.totalHeight, alignment: .topLeading)
             .background(GeometryReader { geo in
                 Color.clear.preference(key: TimelineScrollPage.self,
-                                       value: Int(max(0, -geo.frame(in: .named(Self.space)).minX) / max(1, viewportWidth)))
+                                       value: Self.scrollPage(offset: -geo.frame(in: .named(Self.space)).minX, viewport: viewportWidth))
             })
             .dropDestination(for: URL.self) { urls, _ in
                 guard urls.count == 1, let url = urls.first else { return false }
@@ -124,9 +135,31 @@ struct TimelineView: View {
         .onPreferenceChange(TimelineScrollPage.self) { page in
             if page != scrollPage { scrollPage = page }
         }
+        .modifier(TimelineScrollWatch(viewport: viewportWidth, page: $scrollPage))
         .background(RecorderPalette.window)
         .onAppear { model.fittedPointsPerSecond = fit }
         .onChange(of: fit) { _, value in model.fittedPointsPerSecond = value }
+    }
+}
+
+/// A scroll lays nothing out again, so the preference of the content does not hear of it: what the lanes draw stayed
+/// where the last layout left it, and the ruler and the waveforms ended before the end of the movie. macOS 15 tells
+/// the scroll itself.
+private struct TimelineScrollWatch: ViewModifier {
+    let viewport: CGFloat
+    @Binding var page: Int
+
+    func body(content: Content) -> some View {
+        let _ = RenderProbe.hit("recorder.timelineScrollWatch")
+        if #available(macOS 15, *) {
+            content.onScrollGeometryChange(for: Int.self) { geometry in
+                TimelineView.scrollPage(offset: geometry.contentOffset.x + geometry.contentInsets.leading, viewport: viewport)
+            } action: { _, next in
+                page = next
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -145,7 +178,7 @@ struct TimelineLayout: Equatable {
 
     @MainActor
     init(model: EditorModel, lanesShown: Int = EditorModel.lanesShown,
-         soundsShown: Bool = UserDefaults.standard.object(forKey: EditorModel.soundLanesShownKey) as? Bool ?? true) {
+         soundsShown: Bool = UserDefaults.standard.flag(EditorModel.soundLanesShownKey, true)) {
         let project = model.project
         lanes = model.effectLanes
         effectsHeight = EffectLaneMetrics.areaHeight(lanes, maxLanes: lanesShown)
@@ -180,7 +213,9 @@ struct TimelineLayout: Equatable {
     func height(atMost most: CGFloat) -> CGFloat {
         guard totalHeight > most else { return totalHeight }
         let row = TimelineView.sourceRowHeight
-        let ends = [marksTop, audioTop, soundTop] + stride(from: soundTop + row, through: musicTop, by: row)
+        // The rows of the picture layers, then the effects, the displays and the clips: a limit inside one ends before it.
+        let above = stride(from: TimelineView.effectsTop, through: effectRowsTop, by: row) + [displaysTop, clipTop]
+        let ends = above + [marksTop, audioTop, soundTop] + stride(from: soundTop + row, through: musicTop, by: row)
         return ends.last { $0 <= most } ?? most
     }
 }
@@ -193,6 +228,7 @@ private struct DisplaySwitchLines: View {
     let scale: TimelineScale
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.displaySwitchLines")
         Canvas { context, size in
             var path = Path()
             for atUs in plan.switches {
@@ -216,6 +252,7 @@ private struct PartBand: View {
     let layout: TimelineLayout
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.partBand")
         TimelinePartBand(range: part.fromUs..<max(part.fromUs, part.toUs), scale: scale, durationUs: model.durationUs,
                          leastUs: TimelineMap.minimumClipUs, top: TimelineView.rulerHeight,
                          height: layout.lanesBottom - TimelineView.rulerHeight + 2,
@@ -235,8 +272,9 @@ struct PlayheadView: View {
     let layout: TimelineLayout
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.playheadView")
         TimelinePlayhead(clock: clock, scale: scale, durationUs: model.durationUs, top: TimelineView.rulerHeight,
-                         bottom: layout.lanesBottom, identifier: "recorder.playhead") { us in
+                         bottom: layout.lanesBottom, trailing: TimelineView.trailing, identifier: "recorder.playhead") { us in
             model.player.pause()
             model.seek(us)
         } beside: { us, x in

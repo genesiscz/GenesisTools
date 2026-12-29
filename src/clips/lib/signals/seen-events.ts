@@ -18,6 +18,13 @@ export interface SeenEvent {
     isClose: boolean;
 }
 
+/**
+ * How much of a hand lies on his face; 0 when hands were looked for and none is there, null when nobody looked. The
+ * reader writes no share for a frame without a hand.
+ */
+export const handOnFaceOf = ({ handOnFace, hands }: FrameNumbers): number | null =>
+    handOnFace ?? (hands === 0 ? 0 : null);
+
 /** Two frames that are further apart belong to two looks. */
 const LONGEST_GAP_SEC = 0.7;
 
@@ -47,14 +54,28 @@ export function looksOf(picture: PictureTrack): SeenFrame[][] {
  * Stretches in which a value reaches `open` and holds above `keep`. Over `gapSec` it may be lost: the landmark model
  * loses a face now and then.
  */
-export function seenEvents(
-    picture: PictureTrack,
-    value: (item: SeenFrame) => number | null,
-    { open, keep, leastSec, gapSec = 0.5 }: { open: number; keep: number; leastSec: number; gapSec?: number }
-): SeenEvent[] {
+export function seenEvents({
+    picture,
+    value,
+    open,
+    keep,
+    leastSec,
+    gapSec = 0.5,
+    endsUnderKeep = false,
+}: {
+    picture: PictureTrack;
+    value: (item: SeenFrame) => number | null;
+    open: number;
+    keep: number;
+    leastSec: number;
+    gapSec?: number;
+    /** For what has to stay: a value that was read under `keep` ends the run, and only an unread one is bridged. */
+    endsUnderKeep?: boolean;
+}): SeenEvent[] {
     return looksOf(picture).flatMap((look) => {
         const isClose = look.length > 1;
         const runs: SeenEvent[] = [];
+        let isEnded = false;
 
         for (const item of look) {
             const now = item.frame.atSec;
@@ -62,10 +83,12 @@ export function seenEvents(
             const last = runs.at(-1);
 
             if (read === null || read < keep) {
+                isEnded ||= endsUnderKeep && read !== null;
                 continue;
             }
 
-            if (!last || now - last.toSec > gapSec) {
+            if (!last || isEnded || now - last.toSec > gapSec) {
+                isEnded = false;
                 runs.push({ fromSec: now, toSec: now, peakSec: now, top: read, frames: 1, isClose });
                 continue;
             }

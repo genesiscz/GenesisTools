@@ -31,7 +31,8 @@ export async function textOps({ movie, durationSec }: Clip, text: string, option
     const to = Math.min(options.to ?? from + 2.5, durationSec);
     const made = look ? lookOps(look) : [];
     const shape = { text, size, block: { width }, ...(look ? { look } : { style }) };
-    const free = options.y === undefined ? await freePlace(movie, shape, { fromSec: from, toSec: to }) : null;
+    const free =
+        options.y === undefined ? await freePlace(movie, shape, { fromSec: from, toSec: to }, options.x) : null;
 
     if (options.y === undefined && !free) {
         throw new Error(

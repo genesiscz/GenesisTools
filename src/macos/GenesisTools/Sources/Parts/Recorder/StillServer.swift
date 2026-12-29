@@ -46,10 +46,13 @@ private enum StillServer {
         guard let question = try? JSONDecoder().decode(StillQuestion.self, from: Data(line.utf8)) else {
             return ["ok": false, "error": "no question: \(line.prefix(200))"]
         }
+        guard let atUs = RecorderRequest.microseconds(question.atSeconds) else {
+            return ["id": question.id, "ok": false, "error": "atSeconds \(question.atSeconds) is no time of a movie"]
+        }
         do {
             let project = try await ProjectStore.load(path: question.edit).project
             let zoom = ZoomState(project: project, cursor: CursorTrack.load(project.source.cursor))
-            let image = try await stillFrame(project: project, atOutput: Int64((question.atSeconds * 1_000_000).rounded()), zoom: zoom,
+            let image = try await stillFrame(project: project, atOutput: atUs, zoom: zoom,
                                              size: EditProject.OutputSize(width: question.width, height: nil),
                                              asset: await movies.asset(project.source.video))
             try RecorderRenders.writePicture(image, to: URL(fileURLWithPath: question.out), what: "the frame")
@@ -81,7 +84,7 @@ func runStills() -> Never {
             for await line in questions {
                 idle.cancel()
                 let answer = await StillServer.answer(line, movies: movies)
-                FileHandle.standardOutput.write(Data(jsonLine(answer).utf8))
+                AnswerPipe.write(Data(jsonLine(answer).utf8))
                 idle = exitLater()
             }
             exit(0)

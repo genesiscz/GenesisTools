@@ -29,7 +29,13 @@ const night = join(dir, "night.mp4");
 const cutOfNight = join(dir, "cut.mp4");
 const RECORDING = "https://www.twitch.tv/videos/1000001";
 
+const withMovie = test.skipIf(!Bun.which("ffmpeg"));
+
 beforeAll(async () => {
+    if (!Bun.which("ffmpeg")) {
+        return;
+    }
+
     for (const [path, seconds] of [
         [long, 3],
         [short, 1],
@@ -78,7 +84,7 @@ function goneClip(source: Partial<Clip["source"]>): Clip {
 }
 
 describe("a clip whose movie is gone", () => {
-    test("the file that a person finds takes its place as a copy, with the time of the old one", async () => {
+    withMovie("the file that a person finds takes its place as a copy, with the time of the old one", async () => {
         const clip = goneClip({});
         expect(movieMissing(clip)).toEqual({
             state: "movie-gone",
@@ -98,7 +104,7 @@ describe("a clip whose movie is gone", () => {
         expect(existsSync(long)).toBe(true);
     });
 
-    test("it is loaded again from its recording, and nothing half stays when that fails", async () => {
+    withMovie("it is loaded again from its recording, and nothing half stays when that fails", async () => {
         const clip = goneClip({ site: "twitch", url: RECORDING });
         expect(movieMissing(clip)).toMatchObject({ canLoad: true, whyNot: null });
         const gone = async () => {
@@ -117,7 +123,7 @@ describe("a clip whose movie is gone", () => {
         expect(readdirSync(clipDir(clip.id)).sort()).toEqual(["clip.json", "movie.mp4"]);
     });
 
-    test("the app says why it cannot be loaded, also for an address that is none", async () => {
+    withMovie("the app says why it cannot be loaded, also for an address that is none", async () => {
         const seen = { site: "twitch", url: RECORDING, title: "Night", id: "twitch-1000001" };
         noteRecording({ ...seen, goneAt: new Date().toISOString() });
         const clip = goneClip({ site: "twitch", url: RECORDING });
@@ -140,20 +146,23 @@ describe("a clip whose movie lost a part when it was loaded", () => {
         return path;
     };
 
-    test("everything that listens hears silence there, and the seconds behind it stay where they are", async () => {
-        const [levels, samples] = [await soundLevels({ path: holed, windowSec: 0.5 }), await samplesOf(holed)];
-        const rate = samples.length / 3;
-        const loudest = (from: number, to: number) =>
-            samples.subarray(from * rate, to * rate).reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+    withMovie(
+        "everything that listens hears silence there, and the seconds behind it stay where they are",
+        async () => {
+            const [levels, samples] = [await soundLevels({ path: holed, windowSec: 0.5 }), await samplesOf(holed)];
+            const rate = samples.length / 3;
+            const loudest = (from: number, to: number) =>
+                samples.subarray(from * rate, to * rate).reduce((most, value) => Math.max(most, Math.abs(value)), 0);
 
-        expect(levels.map((db) => db > -40)).toEqual([true, true, false, false, true, true]);
-        expect([loudest(0.1, 0.9), loudest(1.1, 1.9), loudest(2.1, 2.9)].map((most) => most > 0.05)).toEqual([
-            ...[true, false, true],
-        ]);
-        expect(await soundLevels({ path: heard, windowSec: 0.5 })).toHaveLength(6);
-    });
+            expect(levels.map((db) => db > -40)).toEqual([true, true, false, false, true, true]);
+            expect([loudest(0.1, 0.9), loudest(1.1, 1.9), loudest(2.1, 2.9)].map((most) => most > 0.05)).toEqual([
+                ...[true, false, true],
+            ]);
+            expect(await soundLevels({ path: heard, windowSec: 0.5 })).toHaveLength(6);
+        }
+    );
 
-    test("it says so, and the levels of before are heard again", async () => {
+    withMovie("it says so, and the levels of before are heard again", async () => {
         const clip = clipOf(holed, { site: "twitch", url: RECORDING });
         await Bun.write(
             levelsPathFor(clip.movie),
@@ -170,7 +179,7 @@ describe("a clip whose movie lost a part when it was loaded", () => {
         expect(savedLevels(clip.movie)?.db).toHaveLength(30);
     });
 
-    test("it is loaded again, and a movie that lacks as much never takes its place", async () => {
+    withMovie("it is loaded again, and a movie that lacks as much never takes its place", async () => {
         const clip = clipOf(holed, { site: "twitch", url: RECORDING });
         await expect(loadMovieAgain(clip.id, { fetch: giving(holed) })).rejects.toThrow("so the old file stays");
         expect(statSync(clip.movie).size).toBe(statSync(holed).size);
@@ -188,7 +197,7 @@ describe("a clip whose movie lost a part when it was loaded", () => {
         expect(readSavedFacts(clip.movie)?.facts).toHaveLength(1);
     });
 
-    test("a clip that he made longer while its movie loaded keeps the longer movie", async () => {
+    withMovie("a clip that he made longer while its movie loaded keeps the longer movie", async () => {
         const clip = clipOf(holed, { site: "twitch", url: RECORDING });
         const meanwhile: FetchMovie = async (asked, options) => {
             const path = await giving(heard)(asked, options);
@@ -203,7 +212,7 @@ describe("a clip whose movie lost a part when it was loaded", () => {
         expect(readdirSync(clipDir(clip.id)).filter((name) => name.startsWith("."))).toEqual([]);
     });
 
-    test("a scan that ends after the clip got longer keeps nothing of what it found", async () => {
+    withMovie("a scan that ends after the clip got longer keeps nothing of what it found", async () => {
         const clip = clipOf(heard, { site: "file" });
         const all = SENSORS as Sensor[];
         const real = all.splice(0, all.length, {
@@ -225,7 +234,7 @@ describe("a clip whose movie lost a part when it was loaded", () => {
         }
     });
 
-    test("a card that is drawn while the clip gets longer is not saved", async () => {
+    withMovie("a card that is drawn while the clip gets longer is not saved", async () => {
         const clip = clipOf(heard, { site: "file" });
         saveFacts({ version: 1, movie: clip.movie, durationSec: 3, sensors: [], facts: [] });
         const cut: typeof makeCutout = async () => {
@@ -246,14 +255,17 @@ describe("a clip whose movie lost a part when it was loaded", () => {
         expect(readCover(clip.movie)).toBeUndefined();
     });
 
-    test("the new movie is cut where the old one is heard in it, also when the clock of the site is a second off", async () => {
-        const clip = { ...clipOf(`${cutOfNight}.holed.mp4`, { fromSec: 100, toSec: 110 }), durationSec: 10 };
-        const place = await placeOf(clip, { path: night, fromSec: 98, isAll: true, reachSec: 12 });
-        expect(place?.sure).toBe(true);
-        expect(place?.offsetSec).toBeCloseTo(3, 1);
-    });
+    withMovie(
+        "the new movie is cut where the old one is heard in it, also when the clock of the site is a second off",
+        async () => {
+            const clip = { ...clipOf(`${cutOfNight}.holed.mp4`, { fromSec: 100, toSec: 110 }), durationSec: 10 };
+            const place = await placeOf(clip, { path: night, fromSec: 98, isAll: true, reachSec: 12 });
+            expect(place?.sure).toBe(true);
+            expect(place?.offsetSec).toBeCloseTo(3, 1);
+        }
+    );
 
-    test("a file from this Mac with a picture that stands still lost nothing", async () => {
+    withMovie("a file from this Mac with a picture that stands still lost nothing", async () => {
         expect(await readLost(clipOf(still, { site: "file" }))).toBeNull();
         expect(await readLost(clipOf(still, { site: "twitch", url: RECORDING }))).toMatchObject({ holes: 1 });
         expect((await readLost(clipOf(holed, { site: "file" })))?.say).toEndWith("so no site has it.");

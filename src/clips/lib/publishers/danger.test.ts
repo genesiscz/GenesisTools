@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
+import { testChildEnv } from "@genesiscz/utils/test/child-env";
 import { readAuto, readPaused, setPaused } from "../auto";
 import { clipDir, clipsDir } from "../paths";
 import { type JobRequest, JobStore } from "../service/job-store";
@@ -306,7 +307,7 @@ describe("who can send", () => {
         const script = join(import.meta.dir, "__fixtures__", "agent-client.ts");
         const child = Bun.spawn([process.execPath, "run", script, socket, SafeJSON.stringify(calls)], {
             stdout: "pipe",
-            env: { ...process.env, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "invented-session" },
+            env: testChildEnv({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "invented-session" }),
         });
         const answers: Record<string, string> = SafeJSON.parse(await new Response(child.stdout).text(), {
             strict: true,
@@ -532,6 +533,7 @@ describe("who can send", () => {
             await Bun.sleep(50);
         }
 
+        expect(saved()?.state).toBe("published");
         expect(posting.sites.x.posts.length).toBe(1);
         client.close();
     }, 30_000);
@@ -543,7 +545,7 @@ describe("who can send", () => {
             const calls = [{ method: "queue.pause", params: { paused } }];
             const child = Bun.spawn([process.execPath, "run", script, socket, SafeJSON.stringify(calls)], {
                 stdout: "pipe",
-                env: { ...process.env, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "invented-session" },
+                env: testChildEnv({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "invented-session" }),
             });
             return new Response(child.stdout).text();
         };

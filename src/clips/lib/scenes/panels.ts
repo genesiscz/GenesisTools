@@ -94,19 +94,23 @@ export function panelsIn(
 
         const box = around(near);
         const toSec = Math.min(span.toSec, Math.max(...lasting.map((line) => (line.toSec ?? line.atSec) + 1)));
-        const known = panels.find((panel) => middleIn(panel.box, box) || middleIn(box, panel.box));
-
         if (!isBoard(box)) {
             continue;
         }
 
-        // The same board with some more lines. What would fill the picture together is two things.
-        const both = known ? unionOf(known.box, box) : box;
+        // The same board with some more lines. One that closed and opened again is a second one, and what would fill the
+        // picture together is two things.
+        const known = panels.find(
+            (panel) =>
+                first.atSec - 1 <= panel.toSec + TOGETHER_SEC &&
+                (middleIn(panel.box, box) || middleIn(box, panel.box)) &&
+                isBoard(unionOf(panel.box, box))
+        );
 
-        if (known && isBoard(both)) {
+        if (known) {
             known.toSec = Math.max(known.toSec, toSec);
-            known.box = both;
-        } else if (!known) {
+            known.box = unionOf(known.box, box);
+        } else {
             panels.push({ box, fromSec: Math.max(span.fromSec, first.atSec - 1), toSec });
         }
     }

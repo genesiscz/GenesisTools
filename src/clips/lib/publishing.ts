@@ -1,6 +1,8 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
+import type { Audience } from "./audience/levels";
 import type { ChannelsFile, ClipChannel } from "./channels";
 import type { Platform } from "./rules-check";
 
@@ -19,7 +21,7 @@ export function parseAccount(value: string, platforms: readonly string[]): ClipC
 export function addChannel(file: ChannelsFile, channel: ClipChannel): ChannelsFile {
     if (file.channels.some((other) => other.id === channel.id)) {
         throw new Error(
-            `A channel ${channel.id} already exists; change it with \`tools clips channels edit ${channel.id}\``
+            `A channel ${channel.id} already exists; change it with \`${toolCommand("clips channels edit")} ${channel.id}\``
         );
     }
 
@@ -30,7 +32,8 @@ export function findChannel(file: ChannelsFile, id: string): ClipChannel {
     const channel = file.channels.find((other) => other.id === id);
 
     if (!channel) {
-        const known = file.channels.map((other) => other.id).join(", ") || "none yet (tools clips channels add)";
+        const known =
+            file.channels.map((other) => other.id).join(", ") || `none yet (${toolCommand("clips channels add")})`;
         throw new Error(`No channel ${id}. Channels: ${known}`);
     }
 
@@ -47,12 +50,36 @@ export function editChannel(
         ...(change.accounts ?? []).map((a) => a.platform as string),
         ...(change.removeAccounts ?? []),
     ]);
+    // Another address of the same account is still watched by the same people.
+    const audienceOf = (platform: string) => channel.accounts.find((a) => a.platform === platform)?.audience;
+    const changed = (change.accounts ?? []).map((a) => {
+        const audience = a.audience ?? audienceOf(a.platform);
+        return audience ? { ...a, audience } : a;
+    });
     const next: ClipChannel = {
         ...channel,
         name: change.name ?? channel.name,
-        accounts: [...channel.accounts.filter((a) => !replaced.has(a.platform)), ...(change.accounts ?? [])],
+        accounts: [...channel.accounts.filter((a) => !replaced.has(a.platform)), ...changed],
     };
     return { ...file, channels: file.channels.map((other) => (other.id === id ? next : other)) };
+}
+
+/** Who watches an account: a clip on a more open level goes there in a stricter version. Null: every clip goes as it is. */
+export function setAccountAudience(
+    file: ChannelsFile,
+    { channelId, platform, level }: { channelId: string; platform: string; level: Audience | null }
+): ChannelsFile {
+    const channel = findChannel(file, channelId);
+
+    if (!channel.accounts.some((account) => account.platform === platform)) {
+        throw new Error(`${channel.name} has no account on ${platform}`);
+    }
+
+    const accounts = channel.accounts.map((account) => {
+        const { audience: _before, ...rest } = account;
+        return account.platform !== platform ? account : level ? { ...rest, audience: level } : rest;
+    });
+    return { ...file, channels: file.channels.map((other) => (other === channel ? { ...channel, accounts } : other)) };
 }
 
 const viewsSchema = z.object({ view_count: z.number().int().nonnegative().nullish() });

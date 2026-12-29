@@ -1084,7 +1084,7 @@ describe("undoCommand", () => {
 });
 
 function hardwareReady(): boolean {
-    if (process.platform !== "darwin") {
+    if (process.platform !== "darwin" || !Bun.which("ffmpeg")) {
         return false;
     }
 

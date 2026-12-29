@@ -14,6 +14,7 @@ struct BrowseBar: View {
     private var streamsChosen: Int { model.face == .addresses ? model.chosenAddresses.filter(\.isStream).count : model.chosenStreams.count }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseBar")
         let clips = clipsChosen, streams = streamsChosen, shows = !model.openTakes.isEmpty || !model.momentJobs.isEmpty
         if !clips.isEmpty || streams > 0 || shows {
             VStack(alignment: .leading, spacing: 10) {
@@ -65,6 +66,7 @@ private struct BrowsePartForm: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browsePartForm")
         let start = BrowseWords.seconds(from), end = BrowseWords.seconds(to)
         let ready = start != nil && end != nil && end! > start! && end! <= stream.durationSec + 1
         VStack(alignment: .leading, spacing: 10) {
@@ -95,6 +97,7 @@ private struct BrowseTaken: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseTaken")
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(model.openTakes) { take in group(take) }

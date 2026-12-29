@@ -36,6 +36,13 @@ export const streamerMemorySchema = z.object({
     words: z.record(z.string(), z.array(z.string())).default({}),
     /** Words that a person or an agent corrected, for the transcripts that come later (heard-list.ts). */
     heard: z.array(heardWordSchema).default([]),
+    /** By a word in small letters: the clips in which he turned it over, and whether he was asked about it (audience/learned-words.ts). */
+    turned: z
+        .record(
+            z.string(),
+            z.object({ heard: z.array(z.string()), hidden: z.array(z.string()), asked: z.boolean().optional() })
+        )
+        .default({}),
     /** What a person wants in every clip of this streamer: the controls of each effect, and the big switches. */
     values: z.record(z.string(), paramValuesSchema).default({}),
     look: clipLookSchema.partial().default({}),

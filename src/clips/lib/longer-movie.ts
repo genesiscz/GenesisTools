@@ -83,7 +83,7 @@ export async function viewersClip(
     try {
         const page = await provider.fetchClip(id, signal);
         const media = await provider.clipMedia({ clip: page, signal });
-        await writeWholeClip({ provider, url: media.url, output: path, signal });
+        await writeWholeClip({ provider, url: media.url, output: path, lengthSec: page.durationSec, signal });
         return { ...source, fromSec: page.vodOffsetSec ?? clip.source.fromSec };
     } catch (error) {
         signal?.throwIfAborted();

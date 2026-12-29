@@ -1,11 +1,13 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { constants, copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
 import { aiDataDir } from "@genesiscz/utils/ai/config/paths";
 import {
     heardPairs,
     indexSound,
     PRINT_RATE,
     printSamples,
+    printWindows,
     type SoundPrint,
     soundPrint,
 } from "@genesiscz/utils/audio/sound-print";
@@ -74,35 +76,57 @@ function save(row: z.infer<typeof printSchema>): void {
     atomicWriteFileSync(printPath(row.sha), `${SafeJSON.stringify(printSchema.parse(row))}\n`);
 }
 
+/**
+ * The hash and the print of a sound have to be of the same bytes, and a file can be written again while ffmpeg reads
+ * it. So both read a copy of their own, which costs nothing where the disk can clone.
+ */
+async function withCopyOf<T>(path: string, work: (copy: string) => Promise<T>): Promise<T> {
+    const dir = mkdtempSync(join(tmpdir(), "gt-voice-"));
+
+    try {
+        const copy = join(dir, `sound${extname(path)}`);
+        copyFileSync(path, copy, constants.COPYFILE_FICLONE);
+        return await work(copy);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
 /** Notes how a made voice sounds. The same file is noted once. */
 export async function rememberVoice(
     { path, ...voice }: MadeVoice & { path: string },
     signal?: AbortSignal
 ): Promise<void> {
-    const sha = sha256File(path);
-    const known = readJsonFile(printPath(sha), printSchema);
+    await withCopyOf(path, async (copy) => {
+        const sha = sha256File(copy);
+        const known = readJsonFile(printPath(sha), printSchema);
 
-    if (known) {
-        // The engine notes its sound first, and the order that asked for it knows what it is for.
-        if (known.scope === null && voice.scope !== null) {
-            save({ ...known, scope: voice.scope });
+        if (known) {
+            // The engine notes its sound first, and the order that asked for it knows what it is for.
+            if (known.scope === null && voice.scope !== null) {
+                save({ ...known, scope: voice.scope });
+            }
+
+            return;
         }
 
-        return;
-    }
-
-    const { marks, at } = soundPrint(await printSamples(path, signal));
-    const made = { version: 1 as const, sha, ...voice, at: new Date().toISOString() };
-    save({ ...made, marks: packed(marks), times: packed(at) });
+        const { marks, at } = soundPrint(await printSamples(copy, signal));
+        const made = { version: 1 as const, sha, ...voice, at: new Date().toISOString() };
+        save({ ...made, marks: packed(marks), times: packed(at) });
+    });
 }
 
 const read = new Map<string, Known>();
 
-function knownVoices(): Known[] {
+/** The voices that are noted, and a mark that changes when one of them is added or written again, by any process. */
+function knownVoices(): { known: Known[]; revision: string } {
+    const places: string[] = [];
     const names = existsSync(voicesDir()) ? readdirSync(voicesDir()).filter((name) => name.endsWith(".json")) : [];
-    return names.flatMap((name) => {
+    const known = names.flatMap((name) => {
         const path = join(voicesDir(), name);
-        const place = `${path}:${statSync(path).mtimeMs}`;
+        const { ino, size, mtimeMs } = statSync(path);
+        const place = `${path}:${ino}:${size}:${mtimeMs}`;
+        places.push(place);
         const saved = read.get(place);
 
         if (saved) {
@@ -128,6 +152,7 @@ function knownVoices(): Known[] {
         read.set(place, known);
         return [known];
     });
+    return { known, revision: String(Bun.hash(places.join("\n"))) };
 }
 
 /** The voices of orders that an older version made, before anybody noted their sound. */
@@ -156,31 +181,31 @@ const MOST_HEARD = 200;
 /** The made voices that are heard in a file, whatever happened to them since. Empty: none that was made here. */
 export async function voicesHeardIn(path: string, signal?: AbortSignal): Promise<HeardVoice[]> {
     await rememberOrders(signal);
-    const known = knownVoices();
+    const { known, revision } = knownVoices();
     const { ino, size, mtimeMs, ctimeMs } = statSync(path);
-    const key = [path, ino, size, mtimeMs, ctimeMs, voicesDir(), known.length].join(":");
+    const key = [path, ino, size, mtimeMs, ctimeMs, voicesDir(), revision].join(":");
     const saved = heard.get(key);
 
     if (saved || known.length === 0) {
         return saved ?? [];
     }
 
-    const samples = await printSamples(path, signal);
-    const sha = sha256File(path);
-    const found = new Set(known.filter((voice) => voice.sha === sha));
+    const found = await withCopyOf(path, async (copy) => {
+        const sha = sha256File(copy);
+        const matches = new Set(known.filter((voice) => voice.sha === sha));
+        await printWindows(copy, { size: PART + OVERLAP, step: PART, signal }, async (samples) => {
+            const index = indexSound(samples);
 
-    for (let from = 0; from < samples.length; from += PART) {
-        signal?.throwIfAborted();
-        const index = indexSound(samples.subarray(from, from + PART + OVERLAP));
-
-        for (const voice of known) {
-            if (!found.has(voice) && heardPairs(index, voice.print) >= LEAST_PAIRS) {
-                found.add(voice);
+            for (const voice of known) {
+                if (!matches.has(voice) && heardPairs(index, voice.print) >= LEAST_PAIRS) {
+                    matches.add(voice);
+                }
             }
-        }
 
-        await Bun.sleep(0);
-    }
+            await Bun.sleep(0);
+        });
+        return matches;
+    });
 
     const voices = [...found].map(({ print: _print, ...voice }) => voice);
 

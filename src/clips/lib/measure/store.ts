@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { boxSchema } from "../facts";
 import { clipsDir } from "../paths";
@@ -17,6 +18,9 @@ export type Stage = (typeof STAGES)[number];
 
 /** A higher number reads that stage again, because its numbers mean something else now. */
 const STAGE_VERSION: Record<Stage, number> = { listen: 1, glance: 1, look: 1, read: 1, close: 1 };
+
+/** Read first: a piece of another version can lack a field that one of today needs. */
+const versionSchema = z.object({ version: z.number() });
 
 const pieceSchema = z.object({
     version: z.number(),
@@ -69,8 +73,17 @@ export function readPieces(dir: string, stage: Stage): Piece[] {
         ? readdirSync(dir).filter((name) => new RegExp(`^${stage}-\\d+-\\d+(-\\d+)?\\.json$`).test(name))
         : [];
     return names
-        .map((name) => pieceSchema.parse(SafeJSON.parse(readFileSync(join(dir, name), "utf8"), { strict: true })))
-        .filter((piece) => piece.version === STAGE_VERSION[stage])
+        .flatMap((name) => {
+            const raw: unknown = SafeJSON.parse(readFileSync(join(dir, name), "utf8"), { strict: true });
+            const { version } = versionSchema.parse(raw);
+
+            if (version !== STAGE_VERSION[stage]) {
+                logger.debug({ dir, name, version }, "[clips] a saved piece of another version counts as not read");
+                return [];
+            }
+
+            return [pieceSchema.parse(raw)];
+        })
         .sort((a, b) => a.fromSec - b.fromSec);
 }
 

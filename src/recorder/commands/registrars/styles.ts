@@ -2,9 +2,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runFaceProcess } from "@app/recorder/lib/library";
 import { renderLooks } from "@app/recorder/lib/style-render";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
+import { deepMerge, isObject } from "@genesiscz/utils/object";
 import { stylePictures } from "@genesiscz/utils/recording-editor/style-library/pictures";
 import {
     copyStyle,
@@ -25,7 +27,7 @@ import {
 import { textLookSchema } from "@genesiscz/utils/recording-editor/text-look";
 import { transitionLookSchema } from "@genesiscz/utils/recording-editor/transitions/types";
 import { createBoxTable } from "@genesiscz/utils/table";
-import { type Command, Option } from "commander";
+import type { Command } from "commander";
 
 interface SaveFlags {
     from?: string;
@@ -58,27 +60,54 @@ function done(style: Style, flags: { json?: boolean }, verb: string): void {
     out.println(`${verb} ${style.id} (revision ${style.revision})`);
 }
 
+function sourceOfKind<K extends Style["kind"]>(
+    from: Style | undefined,
+    kind: K
+): Extract<Style, { kind: K }> | undefined {
+    if (!from) {
+        return undefined;
+    }
+
+    if (from.kind !== kind) {
+        throw new Error(`"${from.id}" is a ${from.kind} style, not a ${kind} one.`);
+    }
+
+    return from as Extract<Style, { kind: K }>;
+}
+
+/** The fields of the file over the ones of the source, before any default fills a field that the file leaves out. */
+const onTopOf = (source: object | undefined, file: unknown): unknown =>
+    source && isObject(file) ? deepMerge<Record<string, unknown>>({ ...source }, file) : file;
+
 /** The style that `save` writes: the file that was given, on top of the style it is made from. */
 function toSave(title: string, flags: SaveFlags): StyleSave {
     const base = { id: flags.id, title, basedOn: flags.from };
+    const from = flags.from ? getStyle(flags.from) : undefined;
+
+    if (flags.from && !from) {
+        throw new Error(`No style "${flags.from}".`);
+    }
 
     if (flags.look) {
-        return { ...base, kind: "text", look: textLookSchema.parse(fileValue(flags.look)) };
+        const source = sourceOfKind(from, "text")?.look;
+        return { ...base, kind: "text", look: textLookSchema.parse(onTopOf(source, fileValue(flags.look))) };
     }
 
     if (flags.transition) {
-        return { ...base, kind: "transition", transition: transitionLookSchema.parse(fileValue(flags.transition)) };
+        const source = sourceOfKind(from, "transition")?.transition;
+        const file = onTopOf(source, fileValue(flags.transition));
+        return { ...base, kind: "transition", transition: transitionLookSchema.parse(file) };
     }
 
-    const from = flags.from ? getStyle(flags.from) : undefined;
-
     if (!from) {
-        throw new Error(flags.from ? `No style "${flags.from}".` : "Give --from, --look or --transition.");
+        throw new Error("Give --from, --look or --transition.");
     }
 
     return from.kind === "text"
         ? { ...base, kind: "text", uses: from.uses, look: from.look }
-        : { ...base, kind: "transition", transition: from.transition };
+        : from.kind === "transition"
+          ? { ...base, kind: "transition", transition: from.transition }
+          : { ...base, kind: "values", of: from.of, values: from.values };
 }
 
 export function register(program: Command): void {
@@ -89,12 +118,25 @@ export function register(program: Command): void {
     styles
         .command("list", { isDefault: true })
         .description("List the styles")
-        .addOption(new Option("--kind <kind>", "only styles of one kind").choices(STYLE_KINDS))
-        .addOption(new Option("--use <use>", "only text styles for one place").choices(STYLE_USES))
+        .option("--kind [kind]", `only styles of one kind: ${STYLE_KINDS.join(", ")}`)
+        .option("--use [use]", `only text styles for one place: ${STYLE_USES.join(", ")}`)
         .option("--json", "print the styles with their looks as JSON")
-        .action((flags: { kind?: Style["kind"]; use?: string; json?: boolean }) =>
-            said(() => {
-                const list = listStyles(flags);
+        .action((flags: { kind?: string | true; use?: string | true; json?: boolean }) =>
+            said(async () => {
+                const asked = { tool: "tools recorder", subcommand: ["styles", "list"] };
+                const kind = await pickEnumFlag({ ...asked, flag: "--kind", given: flags.kind, values: STYLE_KINDS });
+
+                if (kind === null) {
+                    return;
+                }
+
+                const use = await pickEnumFlag({ ...asked, flag: "--use", given: flags.use, values: STYLE_USES });
+
+                if (use === null) {
+                    return;
+                }
+
+                const list = listStyles({ kind, use });
 
                 if (asJson(flags)) {
                     out.result({ styles: list });

@@ -118,6 +118,57 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(half, clipsEnd, "the clips are whole")
     }
 
+    /// Many picture layers push the clips down: a limit in the middle of them must not leave half a lane.
+    func testALimitInsideTheClipsEndsBeforeThem() {
+        var layout = TimelineLayout(model: model())
+        layout.layerHeight = 6 * TimelineView.sourceRowHeight
+        XCTAssertGreaterThan(layout.clipTop, 150)
+        XCTAssertEqual(layout.height(atMost: layout.clipTop + TimelineView.clipLaneHeight / 2), layout.clipTop)
+        XCTAssertEqual(layout.height(atMost: TimelineView.effectsTop + TimelineView.sourceRowHeight * 1.5),
+                       TimelineView.effectsTop + TimelineView.sourceRowHeight)
+    }
+
+    /// A name that is cut short at the next flag takes no click past that flag.
+    func testAClickPastAShortenedNameIsNotOnItsMarker() {
+        let model = model(markers: [.init(id: "m1", atUs: 2_000_000, label: "Alice: the longest run of the whole evening, told twice"),
+                                    .init(id: "m2", atUs: 3_000_000, label: "b")])
+        let width: CGFloat = 1000, window = host(model, width: width), scale = scale(model, width: width)
+        click(window, x: scale.x(3_000_000) + 40, y: TimelineLayout(model: model).marksTop + TimelineView.marksLaneHeight / 2)
+        XCTAssertEqual(model.selection, .none, "the click is past the drawn name and past the next flag")
+    }
+
+    /// Zoomed in and scrolled to the end: the ruler (and the waveforms, which draw the same part) must reach the end.
+    func testTheRulerReachesTheEndOfAZoomedTimelineAfterAScroll() throws {
+        let model = model()
+        let window = host(model, width: 900), content = try XCTUnwrap(window.contentView)
+        for _ in 0..<3 { model.zoomTimeline(by: 1.4) }
+        pump(0.4)
+        func scroller(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scroller).first }
+        let scroll = try XCTUnwrap(scroller(content))
+        let end = (scroll.documentView?.frame.width ?? 0) - scroll.contentView.bounds.width
+        XCTAssertGreaterThan(end, 900, "the end lies past the first page, or the test proves nothing")
+        scroll.contentView.scroll(to: NSPoint(x: end, y: 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        pump(0.6)
+        let y = content.isFlipped ? 0 : content.bounds.height - TimelineView.rulerHeight
+        let strip = NSRect(x: 0, y: y, width: 900, height: TimelineView.rulerHeight)
+        let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: strip))
+        content.cacheDisplay(in: strip, to: bitmap)
+        let labels = try EditorShots.text(try XCTUnwrap(bitmap.cgImage))
+        XCTAssertTrue(labels.contains("10.0"), "the last labels are missing: \(labels)")
+    }
+
+    func testTheDrawnPartHoldsWhatIsOnScreenAtBothEndsOfAScroll() {
+        let viewport: CGFloat = 900
+        // The start, the end of a long movie, and a movie that is not wider than the window.
+        for (offset, content) in [(CGFloat(0), CGFloat(2_284)), (1_384, 2_284), (0, 900), (4_100, 5_000)] {
+            let page = TimelineView.scrollPage(offset: offset, viewport: viewport)
+            let drawn = TimelineView.drawnWindow(page: page, viewport: viewport)
+            XCTAssertLessThanOrEqual(drawn.lowerBound, offset, "offset \(offset) of \(content)")
+            XCTAssertGreaterThanOrEqual(drawn.upperBound, min(content, offset + viewport), "offset \(offset) of \(content)")
+        }
+    }
+
     /// The timeline is zoomed in and scrolled: the clips move, and the words before them stay.
     func testTheNamesOfTheLanesStayWhileTheTimelineScrolls() throws {
         try XCTSkipUnless(RecorderSkin.isCutout, "the classic look has no names")
@@ -133,6 +184,11 @@ final class RecorderTimelineTests: XCTestCase {
         let top = TimelineView.effectsTop, height = TimelineLayout(model: model).clipTop + TimelineView.clipLaneHeight - top
         let y = content.isFlipped ? top : content.bounds.height - top - height
         let names = NSRect(x: 0, y: y, width: TimelineView.inset - 8, height: height), lanes = NSRect(x: 200, y: y, width: 500, height: height)
+        // The names must be there, or the comparison below holds with an empty column too.
+        let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: names))
+        content.cacheDisplay(in: names, to: bitmap)
+        let written = try EditorShots.text(try XCTUnwrap(bitmap.cgImage)).lowercased()
+        XCTAssertTrue(written.contains("clips"), "no lane names in: \(written)")
         let before = (names: try picture(names), lanes: try picture(lanes))
         let scroll = try XCTUnwrap(scroller(content))
         scroll.contentView.scroll(to: NSPoint(x: 300, y: 0))

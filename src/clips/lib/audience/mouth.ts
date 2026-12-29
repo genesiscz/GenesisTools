@@ -15,6 +15,7 @@ const NEAR_SEC = 0.3;
 const AROUND_SEC = 0.2;
 /** A bar over the mouth: a share of the face. The scan boxes a face from the brows to the chin, so the mouth is at 0.77 of it. */
 const BAR = { width: 0.9, height: 0.26, at: 0.77 };
+export const MOUTH_OF_FACE = BAR.width;
 
 /** Undefined: no face is seen there, so nobody knows where his mouth is. */
 export function mouthDuring(facts: FactsFile, span: Span, times: number): MouthKey[] | undefined {

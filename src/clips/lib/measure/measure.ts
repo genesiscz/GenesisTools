@@ -128,7 +128,9 @@ export function computeSignals(
         durationSec: recording.durationSec,
         tracks: pieces.length > 0 ? new Tracks(recording.durationSec, pieces) : null,
         picture:
-            frames.length > 0 ? new PictureTrack(frames, sparse, readPlaces(dir)?.homes, framesOf(dir, "read")) : null,
+            frames.length > 0
+                ? new PictureTrack({ frames, sparse, homes: readPlaces(dir)?.homes, texts: framesOf(dir, "read") })
+                : null,
         words: null,
         // The reader dates every message earlier; a signal measures the delay of this chat itself.
         chat: events.length > 0 ? events.map((event) => ({ ...event, atSec: event.atSec + CHAT_DELAY_SEC })) : null,

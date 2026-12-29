@@ -13,6 +13,7 @@ struct StreamWithFrames: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.streamWithFrames")
         GeometryReader { proxy in
             let size = proxy.size
             ZStack(alignment: .topLeading) {
@@ -20,16 +21,18 @@ struct StreamWithFrames: View {
                 shade(size)
                 // The taken one lies over the others, so that its grips can be reached.
                 ForEach(model.streamParts.filter { $0 != model.chosenPart } + [model.chosenPart].compactMap { $0 }, id: \.self) { part in if let box = model.box(part) { frame(part, box, size) } }
-                ForEach(marks) { item in if let box = held?.item == item.id ? held?.box : model.streamBox(of: item) { mark(item, box, size) } }
+                ClockReader({ marks }) { marks in
+                    ForEach(marks) { item in if let box = held?.item == item.id ? held?.box : model.streamBox(of: item) { mark(item, box, size) } }
+                }
                 HandleGuideLines(guides, size: size).allowsHitTesting(false)
             }
             .coordinateSpace(.named(Self.space))
         }
         .aspectRatio(model.sourceShape, contentMode: .fit)
-        .task(id: Rest(second: model.player.second, isPlaying: model.player.isPlaying)) {
+        .clockTask({ Rest(second: model.player.isPlaying ? (model.player.second * 4).rounded(.down) / 4 : model.player.second, isPlaying: model.player.isPlaying) }) {
             // A playing clip has a new frame four times a second here: enough to find a moment, and it costs little.
             try? await Task.sleep(for: .milliseconds(model.player.isPlaying ? 0 : 60))
-            guard !Task.isCancelled, !model.player.isPlaying || abs(model.layout.second - model.player.second) > 0.24 else { return }
+            guard !Task.isCancelled, !model.player.isPlaying || abs(model.layout.second - model.player.second) > 0.2 else { return }
             model.followStream(model.player.second)
         }
         .accessibilityElement(children: .contain)
@@ -85,7 +88,8 @@ struct StreamWithFrames: View {
                 .accessibilityValue(box.words)
                 .accessibilityAddTraits(isTaken ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { model.choose(ItemRef(kind: ClipsKind.part, id: part)) }
-            tag(ClipsPart.title(part), color, rect, size, isOver: isTaken)
+            // On a page the stream is so small that the names of two frames lie over each other.
+            if isTaken || size.width > 420 { tag(ClipsPart.title(part), color, rect, size, isOver: isTaken) }
             if isTaken { ForEach(HandleGrip.all, id: \.self) { grip in dot(grip).gesture(drag(part, size, grip)).position(point(grip, rect)) } }
         }
     }
@@ -120,6 +124,7 @@ struct StreamWithFrames: View {
                 guard let from = start ?? model.box(part) else { return }
                 if start == nil, model.chosenPart != part { model.choose(ItemRef(kind: ClipsKind.part, id: part)) }
                 start = from
+                StepPace.step("clips.stream.drag")
                 let right = hand.translation.width / size.width, down = hand.translation.height / size.height
                 let free = grip.map { from.pulled($0, right, down) } ?? from.moved(right, down)
                 guard !NSEvent.modifierFlags.contains(.option) else {
@@ -132,6 +137,8 @@ struct StreamWithFrames: View {
                 model.layout.hold(part, box)
             }
             .onEnded { _ in
+                StepPace.end("clips.stream.drag")
+                HubMainBusy.measure("clips.stream.boxDrop")
                 (start, guides) = (nil, HandleSnap.Guides())
                 model.settle(box: part)
             }
@@ -165,14 +172,17 @@ struct StreamWithFrames: View {
                 guard let from = start ?? model.streamBox(of: item) else { return }
                 if start == nil, !model.isChosen(item) { model.choose(item.ref) }
                 start = from
+                StepPace.step("clips.stream.drag")
                 let right = hand.translation.width / size.width, down = hand.translation.height / size.height
                 // A zoom has the shape of the picture, so its corners keep it.
                 let next = grip.map { item.kind == "zoom" ? from.scaled(Self.corner(of: $0), right) : from.pulled($0, right, down) } ?? from.moved(right, down)
                 held = (item.id, next)
             }
             .onEnded { _ in
+                StepPace.end("clips.stream.drag")
                 defer { (start, held) = (nil, nil) }
                 guard let held, let old = start, held.box != old else { return }
+                HubMainBusy.measure("clips.stream.markDrop")
                 model.set(item, model.values(of: item, at: held.box), named: "\(abs(held.box.width - old.width) < 0.0001 ? "Move" : "Size of") \(item.title)")
             }
     }

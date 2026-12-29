@@ -25,13 +25,19 @@ export function nameMatcher(viewers: ReadonlySet<string>): NameMatcher {
 
     for (const viewer of viewers) {
         const name = foldChat(viewer);
-        const plain = name.replace(/[\d_]+$/u, "").replace(/^[\d_]+/u, "");
+        // As a spoken word is read: without the signs of the login.
+        const said = lettersOf(viewer);
+        const plain = said.replace(/[\d_]+$/u, "").replace(/^[\d_]+/u, "");
         exact.add(name);
-        exact.add(name.replace(/_/g, ""));
+        exact.add(said);
+        exact.add(said.replace(/_/g, ""));
 
-        if (plain.length >= MIN_STEM) {
-            exact.add(plain);
-            stems.add(plain.length > MIN_STEM ? plain.replace(/[aeiouy]$/u, "") : plain);
+        // Who says the name leaves out the digits, and with them every "_" of the login.
+        for (const alias of [plain, plain.replace(/_/g, "")]) {
+            if (alias.length >= MIN_STEM) {
+                exact.add(alias);
+                stems.add(alias.length > MIN_STEM ? alias.replace(/[aeiouy]$/u, "") : alias);
+            }
         }
     }
 

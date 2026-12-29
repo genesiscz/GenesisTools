@@ -124,6 +124,11 @@ export class NearLooks {
             return false;
         }
 
+        // Another look may have begun a load while the pause was read.
+        if (this.loading) {
+            return this.loading === vod.id;
+        }
+
         this.loading = vod.id;
         void this.hearPart(vod, part);
         return true;

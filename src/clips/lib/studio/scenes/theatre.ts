@@ -4,6 +4,7 @@ import { Ray } from "./actors/ray";
 import type { State } from "./acts";
 import { after, before, showers } from "./effects";
 import type { Air, Layer, Time } from "./place";
+import { fartherFirst } from "./seen";
 import type { Member, Stage } from "./stage";
 import { onScreen, PLAIN_VIEW, type Size, through, type View, viewOf } from "./view";
 
@@ -128,11 +129,7 @@ export function paintStage(context: SKRSContext2D, moment: Moment): void {
     const there = stage.members
         .map((member) => ({ member, state: stage.stateOf(member, at) }))
         .filter(({ state }) => state.fade > 0.01 && state.size > 0.01)
-        // Whoever is farther away is painted first, and light before those it falls on. The others in the order of the list.
-        .sort(
-            (a, b) =>
-                a.state.depth - b.state.depth || Number(b.member.role.is === "ray") - Number(a.member.role.is === "ray")
-        );
+        .sort(fartherFirst);
 
     for (const layer of stage.place.back) {
         paintLayer(context, layer, moment);

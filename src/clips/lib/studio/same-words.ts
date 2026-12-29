@@ -59,7 +59,10 @@ function heavy(items: readonly Item[], language: NumberLanguage): Item[] {
         if (word !== null) {
             const isRound = ROUND[language].has(word) && amountOf(items[index + 1]) !== null;
 
-            if (!isRound && !LITTLE[language].has(word)) {
+            // "too hot" says that a limit was passed; only the "too" that ends a text says no more than "also".
+            const isLimit = language === "en" && word === "too" && index < items.length - 1;
+
+            if (!isRound && (!LITTLE[language].has(word) || isLimit)) {
                 kept.push(item);
             }
 

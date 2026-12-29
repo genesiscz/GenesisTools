@@ -1,3 +1,4 @@
+import type { Box } from "../../facts";
 import { sourceTextsIn } from "../source-texts";
 import type { DrawnText, Evidence } from "./evidence";
 import type { Finding } from "./finding";
@@ -5,13 +6,15 @@ import { freeHeight, moved, playsOf, short } from "./text-rules";
 
 const LEAST_SHARE = 0.25;
 const LEAST_SEC = 0.8;
+/** Two texts whose heights differ by less stand at one place. */
+const SAME_PLACE = 0.02;
 
 const area = ({ width, height }: { width: number; height: number }) => width * height;
 
 /** A text of the clip over a text that the stream shows itself: neither of them can be read. */
 export function textOverText(evidence: Evidence): Finding[] {
     const { facts, project, texts } = evidence;
-    const found = new Map<string, { text: DrawnText; seconds: number }>();
+    const found = new Map<string, { texts: DrawnText[]; seconds: number }>();
 
     if (!facts) {
         return [];
@@ -31,33 +34,76 @@ export function textOverText(evidence: Evidence): Finding[] {
               });
 
         if (hit) {
-            const known = found.get(hit.text) ?? { text, seconds: 0 };
+            const known = found.get(hit.text) ?? { texts: [], seconds: 0 };
+            known.texts.push(text);
             known.seconds += during.toSec - during.fromSec;
             found.set(hit.text, known);
         }
     }
 
-    return [...found].flatMap(([line, { text, seconds }]): Finding[] => {
-        const span = playsOf(evidence, text);
+    // Where the earlier repairs put their texts, so that two that show at once are not moved onto each other.
+    const placed: Array<{ box: Box; note: DrawnText["note"] }> = [];
 
-        if (!span || seconds < LEAST_SEC) {
+    return [...found].flatMap(([line, { texts: over, seconds }]): Finding[] => {
+        if (seconds < LEAST_SEC) {
             return [];
         }
 
-        const during = { fromSec: text.note.startUs / 1e6, toSec: text.note.endUs / 1e6 };
-        const others = sourceTextsIn(project, facts, during).map((item) => item.box);
-        const y = freeHeight(evidence, [text], span, others);
-        return [
-            {
-                rule: "text-over-text",
-                playsSec: (span.fromSec + span.toSec) / 2,
-                sees: `"${short(text.note.text)}" lies over a text of the stream, "${short(line)}", for ${Math.round(seconds)} s`,
-                weight: "fix",
-                marks: [text.box],
-                ...(y === null
-                    ? { advice: "Make it smaller or shorter, or write it at another second" }
-                    : { repair: moved([text], y) }),
-            },
-        ];
+        return takingTurns(over).flatMap((group): Finding[] => {
+            const shown = group.flatMap((text) => playsOf(evidence, text) ?? []);
+
+            if (shown.length === 0) {
+                return [];
+            }
+
+            const [first] = group;
+            const span = { fromSec: shown[0].fromSec, toSec: shown[shown.length - 1].toSec };
+            const others = group.flatMap(({ note }) =>
+                sourceTextsIn(project, facts, { fromSec: note.startUs / 1e6, toSec: note.endUs / 1e6 }).map(
+                    (item) => item.box
+                )
+            );
+            const moving = placed.filter(({ note }) => group.some((text) => atOnce(text.note, note)));
+            const y = freeHeight(evidence, group, span, [...others, ...moving.map(({ box }) => box)]);
+
+            if (y !== null) {
+                placed.push(...group.map(({ box, note }) => ({ box: { ...box, y: y - box.height / 2 }, note })));
+            }
+
+            const more = group.length > 1 ? ` and ${group.length - 1} more after it` : "";
+            return [
+                {
+                    rule: "text-over-text",
+                    playsSec: (span.fromSec + span.toSec) / 2,
+                    sees: `"${short(first.note.text)}"${more} lies over a text of the stream, "${short(line)}", for ${Math.round(seconds)} s`,
+                    weight: "fix",
+                    marks: [first.box],
+                    ...(y === null
+                        ? { advice: "Make it smaller or shorter, or write it at another second" }
+                        : { repair: moved(group, y) }),
+                },
+            ];
+        });
     });
+}
+
+const atOnce = (a: DrawnText["note"], b: DrawnText["note"]) => a.startUs < b.endUs && a.endUs > b.startUs;
+
+/** Texts that follow one another at one height can move as one; the others each get a place of their own. */
+function takingTurns(texts: readonly DrawnText[]): DrawnText[][] {
+    const groups: DrawnText[][] = [];
+
+    for (const text of [...texts].sort((a, b) => a.note.startUs - b.note.startUs)) {
+        const group = groups.find((items) =>
+            items.every((other) => Math.abs(other.note.y - text.note.y) < SAME_PLACE && !atOnce(other.note, text.note))
+        );
+
+        if (group) {
+            group.push(text);
+        } else {
+            groups.push([text]);
+        }
+    }
+
+    return groups;
 }

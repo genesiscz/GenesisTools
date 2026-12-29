@@ -1,39 +1,55 @@
 import CoreGraphics
 import Foundation
+import GenesisKitEditing
 
-/// Things of an edit that move: a layer with places over time (`layers.media[].track`) and a shape that follows
-/// something in the picture (`shapes[].track`). Between two keys everything moves evenly; the ends hold.
+/// Things of an edit that move, for the renderer: a layer, a text and a zoom with keys over time, and a shape that follows
+/// something in the picture (`shapes[].track`). How far it is between two keys says MotionCurve.
 enum MotionKeys {
-    /// The keys around a time and how far it is from the first to the second, 0...1.
-    static func around<Key>(_ keys: [Key], us: Int64, time: (Key) -> Int64) -> (from: Key, to: Key, share: Double)? {
-        guard let first = keys.first, let last = keys.last else { return nil }
-        guard let next = keys.firstIndex(where: { time($0) > us }) else { return (last, last, 0) }
-        guard next > 0 else { return (first, first, 0) }
-        let from = keys[next - 1], to = keys[next]
-        return (from, to, Double(us - time(from)) / Double(time(to) - time(from)))
-    }
-
-    static func mix(_ a: Double, _ b: Double, _ share: Double) -> Double { a + (b - a) * share }
+    static func mix(_ a: Double, _ b: Double, _ share: Double) -> Double { MotionCurve.mix(a, b, share) }
 
     static func placed(_ layer: EditProject.MediaLayer, atSourceUs us: Int64) -> EditProject.MediaLayer {
-        guard let keys = layer.track, let (from, to, share) = around(keys, us: us, time: \.atUs) else { return layer }
+        guard let keys = layer.track, let (from, to, share) = MotionCurve.around(keys, us: us) else { return layer }
         var moved = layer
         moved.x = mix(from.x, to.x, share)
         moved.y = mix(from.y, to.y, share)
         moved.width = mix(from.width, to.width, share)
-        if let a = from.crop, let b = to.crop {
-            moved.crop = .init(x: mix(a.x, b.x, share), y: mix(a.y, b.y, share),
-                               width: mix(a.width, b.width, share), height: mix(a.height, b.height, share))
-        } else {
-            moved.crop = from.crop ?? layer.crop
-        }
+        moved.opacity = mix(from.opacity ?? layer.opacity, to.opacity ?? layer.opacity, share)
+        moved.turn = mix(from.turn ?? layer.turn ?? 0, to.turn ?? layer.turn ?? 0, share)
+        moved.crop = crop(from.crop, to.crop, share) ?? layer.crop
+        return moved
+    }
+
+    /// The part of its source that the keys of a layer show at a time; nil where they say none.
+    static func crop(_ keys: [EditProject.MediaLayer.Key], atUs us: Int64) -> EditProject.MediaLayer.Crop? {
+        MotionCurve.around(keys, us: us).flatMap { crop($0.from.crop, $0.to.crop, $0.share) }
+    }
+
+    private static func crop(_ a: EditProject.MediaLayer.Crop?, _ b: EditProject.MediaLayer.Crop?, _ share: Double) -> EditProject.MediaLayer.Crop? {
+        guard let a, let b else { return a }
+        return .init(x: mix(a.x, b.x, share), y: mix(a.y, b.y, share), width: mix(a.width, b.width, share), height: mix(a.height, b.height, share))
+    }
+
+    static func placed(_ note: EditProject.TextNote, atSourceUs us: Int64) -> EditProject.TextNote {
+        guard let keys = note.track, let (from, to, share) = MotionCurve.around(keys, us: us) else { return note }
+        var moved = note
+        (moved.x, moved.y) = (mix(from.x, to.x, share), mix(from.y, to.y, share))
+        moved.size = mix(from.size ?? note.size, to.size ?? note.size, share)
+        moved.opacity = mix(from.opacity ?? note.opacity ?? 1, to.opacity ?? note.opacity ?? 1, share)
+        moved.turn = mix(from.turn ?? note.turn ?? 0, to.turn ?? note.turn ?? 0, share)
+        return moved
+    }
+
+    static func placed(_ zoom: EditProject.Zoom, atSourceUs us: Int64) -> EditProject.Zoom {
+        guard let keys = zoom.track, let (from, to, share) = MotionCurve.around(keys, us: us) else { return zoom }
+        var moved = zoom
+        (moved.scale, moved.focusX, moved.focusY) = (mix(from.scale, to.scale, share), mix(from.x, to.x, share), mix(from.y, to.y, share))
         return moved
     }
 
     /// A box or a circle takes the place of the followed thing. An arrow keeps its length and its direction, and its
     /// head stays at the edge of the thing.
     static func placed(_ shape: EditProject.Shape, atSourceUs us: Int64) -> EditProject.Shape {
-        guard let keys = shape.track, let (from, to, share) = around(keys, us: us, time: \.atUs) else { return shape }
+        guard let keys = shape.track, let (from, to, share) = MotionCurve.around(keys, us: us) else { return shape }
         let rect = CGRect(x: mix(from.x, to.x, share), y: mix(from.y, to.y, share),
                           width: mix(from.width, to.width, share), height: mix(from.height, to.height, share))
         var moved = shape

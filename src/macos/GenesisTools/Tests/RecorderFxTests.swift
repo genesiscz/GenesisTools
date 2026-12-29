@@ -213,6 +213,14 @@ final class RecorderFxTests: XCTestCase {
         }
     }
 
+    /// A bell that rises only late would first swing below zero: a blur sigma below zero is no blur.
+    func testABellNeverSwingsPastWhatItsNumberCanBe() {
+        let shape = EditProject.TransitionShape(ms: 600, out: .init(opacity: [1, 1, 0], blur: [0, 0, 0.3]), in: .init())
+        let out = TransitionLook.values(shape, at: 0.25).out
+        XCTAssertEqual(out.blur, 0)
+        XCTAssertEqual(out.opacity, 1)
+    }
+
     /// The coming side of a slide casts its shadow ahead of itself, onto the slower side it covers.
     func testASlideCastsAShadowAheadOfTheComingSide() {
         let extent = CGRect(x: 0, y: 0, width: 200, height: 100)

@@ -1,3 +1,4 @@
+import GenesisKitBase
 import SwiftUI
 
 /// A key of an editor in the raised look: it stands on a foot and goes down under the finger. In the classic look a window
@@ -57,6 +58,7 @@ public struct EditorSlider: View {
     let changing: (Bool) -> Void
     @Environment(\.editorSkin) private var skin
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.sliderNumber) private var number
     @State private var isHeld = false
 
     public init(value: Binding<Double>, in range: ClosedRange<Double>, step: Double? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
@@ -67,11 +69,19 @@ public struct EditorSlider: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.editorSlider")
+        let _ = SliderAudit.saw?(number, range)
         if skin.look == .cutout { colored } else { system }
     }
 
     @ViewBuilder private var system: some View {
         if let step { Slider(value: $value, in: range, step: step, onEditingChanged: changing) } else { Slider(value: $value, in: range, onEditingChanged: changing) }
+    }
+
+    /// How far one arrow key goes: a step, as the slider of the system goes, or a twentieth of one without steps.
+    nonisolated static func arrowStep(_ step: Double?, length: Double) -> Double {
+        if let step, step > 0 { return step }
+        return 0.05 * length
     }
 
     private func fitted(_ next: Double) -> Double {
@@ -95,9 +105,12 @@ public struct EditorSlider: View {
                     isHeld = true
                     changing(true)
                 }
+                StepPace.step("kit.slider.drag")
                 value = fitted(range.lowerBound + min(1, max(0, (hand.location.x - knob / 2) / way)) * length)
             }.onEnded { _ in
                 isHeld = false
+                StepPace.end("kit.slider.drag")
+                PerfMainBusy.measure("kit.slider.release")
                 changing(false)
             })
         }
@@ -108,7 +121,7 @@ public struct EditorSlider: View {
         .focusable(isEnabled)
         .onMoveCommand { direction in
             guard direction == .left || direction == .right else { return }
-            let by = max(step ?? 0, 0.05 * length)
+            let by = Self.arrowStep(step, length: length)
             value = fitted(min(range.upperBound, max(range.lowerBound, value + (direction == .right ? by : -by))))
         }
     }
@@ -136,7 +149,7 @@ public struct EditorSwitchStyle: ToggleStyle {
                 .contentShape(Rectangle())
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.genHoverPlain())
             .opacity(isEnabled ? 1 : 0.45)
             .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
         }

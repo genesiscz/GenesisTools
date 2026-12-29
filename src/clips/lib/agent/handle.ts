@@ -1,3 +1,4 @@
+import type { AudienceWish } from "../audience/wish";
 import { readClip } from "../clip";
 import { nameOf } from "../clip-name";
 import type { Box } from "../facts";
@@ -7,6 +8,7 @@ import type { LayoutId } from "../scenes/layouts";
 import { callsHere } from "../work-here";
 import { AgentClip, NO_WORDS } from "./agent-clip";
 import type { Eyes } from "./area";
+import { audienceChange, audienceIs } from "./audience";
 import { captionsOf, tryStyles } from "./captions";
 import type { Changed, ChangeOptions } from "./change";
 import { type CaptionOptions, captionOf, type ExportOptions, finishClip } from "./finish";
@@ -133,6 +135,12 @@ export function clipHandle(id: string, eyes: Show) {
         look: async (change: Partial<ClipLook> & ChangeOptions = {}) => {
             const { still: _still, dry: _dry, ...look } = change;
             return Object.keys(look).length === 0 ? lookIs(desk.movieFile) : seen.change(desk.setLook(change));
+        },
+        audience: async (change: AudienceWish & ChangeOptions = {}) => {
+            const { still, dry, ...wish } = change;
+            return Object.keys(wish).length === 0
+                ? audienceIs(desk.movieFile)
+                : seen.change(desk.tune(audienceChange(wish), { still, dry }));
         },
         layouts: async (at?: number) => layoutsOf(desk.movieFile, at),
         layout: Object.assign(layout, {

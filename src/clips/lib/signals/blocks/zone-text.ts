@@ -49,6 +49,8 @@ interface Hit {
 /** Whether a line says what the rule looks for; "exact" when no letter was misread. */
 function match(line: string, { text }: ZoneText): "exact" | "near" | null {
     if (text instanceof RegExp) {
+        // A global or sticky rule goes on from its last match, and this line is another one.
+        text.lastIndex = 0;
         return text.test(line) ? "exact" : null;
     }
 

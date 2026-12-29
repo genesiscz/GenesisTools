@@ -35,8 +35,10 @@ struct TextCard {
     }
 
     /// The card at `centre` (Core Image pixels) over `image`.
-    func draw(_ moment: TextCardMoment, centre: CGPoint, ink: TextCardInk, over image: CIImage) -> CIImage {
-        guard let card = picture(moment, ink: ink) else { return image }
+    /// `pose`: how the element itself is sized, turned and seen, over what its look does.
+    func draw(_ moment: TextCardMoment, centre: CGPoint, ink: TextCardInk, over image: CIImage, pose: TextCardPose = .init()) -> CIImage {
+        guard pose.opacity > 0.004, var card = picture(moment, ink: ink) else { return image }
+        if pose != TextCardPose() { card = card.placed(pose.transform(about: .zero), opacity: pose.opacity, blur: 0) }
         return card.transformed(by: CGAffineTransform(translationX: centre.x.rounded(), y: centre.y.rounded())).composited(over: image)
     }
 

@@ -18,7 +18,11 @@ enum LookReason {
             if key == "come.gapMs", (look["come.by"]?.text ?? "text") == "text" { return "The whole comes in one piece" }
             if key == "come.spring", look["come.how"]?.text != "pop" { return "Only a pop springs" }
         case "leave.ms": if look["leave.how"]?.text == "none" { return "It is gone at once" }
-        case "box.come.barMs": if look["box.bar"] == nil { return "It has no bar" }
+        case "box.come.ms", "box.come.barMs":
+            if look["box.come.how"]?.text == "none" { return "It is there at once" }
+            if key == "box.come.barMs", look["box.bar"] == nil { return "It has no bar" }
+        // Without a way in of the box, this time still says how early the letters go.
+        case "box.leave.ms": if look["box.leave.how"]?.text == "none", look["box.come"] != nil { return "It is gone at once" }
         case "said.along", "said.keep": if look["said.fill"] == nil { return "The word has no colour of its own" }
         case "said.glide": if look["said.box"] == nil { return "The word has no box" }
         default: break

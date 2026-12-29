@@ -13,6 +13,7 @@ struct ToolOverview: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.toolOverview")
         let tools = table.shown(context), groups = ToolGroups.of(tools)
         GeometryReader { place in
             let pitch = ToolGroups.pitch(room: place.size.height, tools: tools.count, groups: groups.count, between: 45...66)
@@ -47,6 +48,7 @@ private struct OverviewRow: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.overviewRow")
         let name = tool.name, side = min(38, height - 11), says = tool.says(context), shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         // lint-rules-ignore: short list (at most 18 tools)
         Button { context.open(tool.id) } label: {

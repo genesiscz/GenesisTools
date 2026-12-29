@@ -1,5 +1,5 @@
-import AppKit
 import Observation
+import SwiftUI
 
 /// What the Look page reads and writes for a text or a note of the open clip: the library of the service, the look of the chosen
 /// element, and its words, its size, its time and its place. A moving hand asks only for a still; the value where it rests is
@@ -17,6 +17,7 @@ final class ClipsShelf: StyleShelf {
 
     @ObservationIgnored private unowned let model: ClipsWindowModel
     @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var lastRest = 0.0
 
     init(model: ClipsWindowModel, library: LookLibrary) { (self.model, self.library, use) = (model, library, library.use) }
 
@@ -65,7 +66,15 @@ final class ClipsShelf: StyleShelf {
         model.player.pause()
         var values = heldValues
         if let held { values["look"] = held.json }
-        model.edit.hold(element.item.id, values, at: seen(element.item))
+        let item = element.item
+        model.edit.hold(item.id, item.placed(values, at: restSecond), at: item.motion == nil ? seen(item) : item.keySecond(restSecond))
+    }
+
+    /// The second that the values on the page are of. While the clip plays it is the one where it started, so that the page is
+    /// not drawn with every picture.
+    private var restSecond: Double {
+        if !model.player.isPlaying { lastRest = model.player.second }
+        return lastRest
     }
 
     /// A second at which the element stands whole: it is still coming in at its start.
@@ -76,7 +85,7 @@ final class ClipsShelf: StyleShelf {
 
     private func save(_ values: [String: ClipsJSON], named name: String, of item: ClipsItem) {
         still()
-        model.set(item, values, named: name)
+        model.set(item, item.placed(values, at: restSecond), named: name)
     }
 
     // MARK: The library
@@ -124,14 +133,41 @@ final class ClipsShelf: StyleShelf {
         return looks.compactMap { $0?["fill.color"]?.text }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
-    private func value(_ key: String) -> ClipsJSON? { heldValues[key] ?? element?.values[key] }
+    /// Of an element with keys the place, the size and how it is seen are the ones at the playhead.
+    private func value(_ key: String) -> ClipsJSON? {
+        if let held = heldValues[key] { return held }
+        if let item = element?.item, let place = item.motion?.place(at: Int64(sec: item.keySecond(restSecond))), let word = Self.placeWords[key] { return .number(place[keyPath: word]) }
+        return element?.values[key]
+    }
+
+    private static let placeWords: [String: KeyPath<MotionPlace, Double>] = ["x": \.x, "y": \.y, "size": \.size, "opacity": \.opacity, "turn": \.turn]
+
+    var keys: KeyHand? {
+        guard let item = element?.item else { return nil }
+        let motion = item.motion, now = { [self] in item.keySecond(restSecond) }
+        let set = { [model] (values: [String: ClipsJSON], name: String) in
+            model.player.pause()
+            model.set(item, values, named: name)
+        }
+        return KeyHand(track: motion, now: { Int64(sec: now()) }, clock: { ClipsTime.fine($0.sec) }, toggle: {
+            let at: ClipsJSON = .fields(["at": .number(now())]), isThere = motion?.index(at: Int64(sec: now())) != nil
+            set([isThere ? "unkey" : "key": at], isThere ? "Remove Key" : "Add Key")
+        }, go: { [model] in model.show($0.sec) }, ease: { index, ease in
+            guard let key = motion?.keys[index] else { return }
+            set(["key": .fields(["at": .number(key.atUs.sec), "ease": .text(ease.rawValue)])], "Key Change")
+        }, clear: {
+            // Plain values end the movement, and it stays as it is at this second.
+            guard let place = motion?.place(at: Int64(sec: now())) else { return }
+            set(Self.placeWords.mapValues { .number(place[keyPath: $0]) }, "Remove Keys")
+        })
+    }
 
     func rows(_ place: LookPlace) -> [InspectorRow] {
         guard let element else { return [] }
         let item = element.item
         return switch place {
         case .words: words(item)
-        case .size: [number("size", "Size", value("size")?.amount ?? 0.055, 0.02...0.15, 0.001, times: 100, item) { ["size": .number($0)] }]
+        case .size: [number("size", "Size", value("size")?.amount ?? 0.055, TextSize.least...TextSize.most(value("text")?.string ?? item.title, behindPerson: value("behind")?.string == "person"), 0.001, times: 100, item) { ["size": .number($0)] }]
         case .letters: [number("wide", "Wide", block("width")?.amount ?? 0.8, 0.15...0.95, 0.01, times: 100, unit: " %", item) { [weak self] in ["block": self?.block(with: "width", .number($0)) ?? .null] },
                         InspectorRow("clips.look.align", "Lines", .choice(.init(block("align")?.string ?? "center", [.init("left", "Left"), .init("center", "Middle"), .init("right", "Right")]) { [weak self] in
                             guard let self else { return }
@@ -140,10 +176,12 @@ final class ClipsShelf: StyleShelf {
         case .word: []
         case .time: [time("from", "From", item.fromSec, item) { ["from": .number($0)] }, length(item)]
         case .place: [number("x", "X", value("x")?.amount ?? 0.5, 0...1, 0.005, times: 100, unit: " %", item) { ["x": .number($0)] }, number("y", "Y", value("y")?.amount ?? 0.12, 0...1, 0.005, times: 100, unit: " %", item) { ["y": .number($0)] },
+                      number("opacity", "Seen", value("opacity")?.amount ?? 1, 0...1, 0.01, times: 100, unit: " %", item) { ["opacity": .number($0)] },
+                      number("turn", "Turned", value("turn")?.amount ?? 0, -360...360, 1, times: 1, unit: "°", item) { ["turn": .number($0)] },
                       InspectorRow("clips.look.depth", "Depth", .choice(.init(value("behind")?.string == "person" ? "person" : "none", [.init("none", "In front"), .init("person", "Behind him")]) { [weak self] in
                           self?.save(["behind": .text($0)], named: $0 == "person" ? "Behind Him" : "In Front", of: item)
                       }))]
-        case .end: [InspectorRow("clips.look.copy", "Copy its look to all \(use == .note ? "notes" : "texts")", .button(symbol: "paintbrush.fill", role: nil) { [weak self] in self?.model.copyLook(of: item) }, isOff: model.textItems(notes: use == .note).count < 2),
+        case .end: [InspectorRow("clips.look.copy", "", .own(AnyView(ElementCopy(model: model, item: item)))),
                     InspectorRow("clips.look.twice", "One more like it", .button(symbol: "doc.on.doc.fill", role: nil) { [weak self] in self?.model.duplicate(item) }),
                     InspectorRow("clips.look.away", "Take it out", .button(symbol: "trash.fill", role: .destructive) { [weak self] in self?.model.remove(item) })]
         }

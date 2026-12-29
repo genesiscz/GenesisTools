@@ -17,6 +17,7 @@ const LAYOUTS: ReadonlySet<string> = new Set([
     "whole-picture",
     "breathing-layout",
     "wide-layout",
+    "square-layout",
 ]);
 export const isLayout = (effect: string) => LAYOUTS.has(effect);
 const DRAWS: ReadonlySet<string> = new Set(["text", "layerAdd", "zoom"]);

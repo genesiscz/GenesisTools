@@ -37,6 +37,9 @@ const spread = (values: readonly number[]) => {
     return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length);
 };
 
+/** From where to where the two boxes reach together. */
+const spanOf = (a: Box, b: Box) => ({ from: Math.min(a.x, b.x), to: Math.max(a.x + a.width, b.x + b.width) });
+
 /** The frames with two people large enough to be people, sides told apart by where they stand. */
 export function twoPeople(
     facts: FactsFile,
@@ -58,7 +61,8 @@ export function twoPeople(
                 .sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)
                 .slice(0, 2)
                 .sort((a, b) => a.box.x - b.box.x);
-            const fits = right.box.x + right.box.width - left.box.x <= shown * FIT;
+            const both = spanOf(left.box, right.box);
+            const fits = both.to - both.from <= shown * FIT;
             return { atSec, left, right, fits };
         })
         .sort((a, b) => a.atSec - b.atSec);
@@ -79,13 +83,17 @@ export function followTalker(frames: readonly TwoFrame[]): Map<number, number> {
     let wanted: { side: "left" | "right"; fromSec: number } | undefined;
 
     for (const frame of frames) {
-        if (frame.fits) {
-            targets.set(frame.atSec, (middleOf(frame.left.box).x + middleOf(frame.right.box).x) / 2);
-            continue;
-        }
-
         const louder = frame.talk.right > frame.talk.left ? "right" : "left";
         const speaks = Math.max(frame.talk.left, frame.talk.right) >= TALKING ? louder : undefined;
+
+        if (frame.fits) {
+            // Also while both are seen, the other one has to talk on without a break.
+            wanted = wanted?.side === speaks ? wanted : undefined;
+            const both = spanOf(frame.left.box, frame.right.box);
+            // The middle of what has to be seen, not of the two heads: a wide one would be cut off.
+            targets.set(frame.atSec, (both.from + both.to) / 2);
+            continue;
+        }
 
         if (side === undefined) {
             side = speaks ?? (frame.left.box.height >= frame.right.box.height ? "left" : "right");

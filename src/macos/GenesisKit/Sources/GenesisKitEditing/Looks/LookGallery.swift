@@ -10,6 +10,7 @@ struct LookGallery: View {
     static let few = 8
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookGallery")
         if let styles = shelf.styles {
             let chosen = shelf.chosenStyle
             if isAll {
@@ -74,6 +75,7 @@ struct LookTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookTile")
         let shown = picture.map(ObjectIdentifier.init)
         ZStack { drawing.id(shown).transition(.opacity) }.animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: shown)
     }
@@ -106,6 +108,7 @@ struct LookGalleryKeys: View {
     private enum Ask: Equatable { case save, copy(LookStyle), rename(LookStyle) }
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookGalleryKeys")
         let count = shelf.styles?.count ?? 0
         HStack(spacing: 4) {
             if count > (isNarrow ? 4 : LookGallery.few) || isAll {

@@ -5,12 +5,40 @@ struct StreamDesk: View {
     let model: ClipsWindowModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.streamDesk")
         VStack(alignment: .leading, spacing: 0) {
             StreamPart(model: model, asks: true)
-            DeskHead("Add at \(ClipsTime.clock(model.addSecond))").padding(.top, 14)
+            ClockReader({ ClipsTime.clock(model.addSecond) }) { at in DeskHead("Add at \(at)").padding(.top, 14) }
             AddKeys(model: model).padding(.top, 7)
         }
         .padding(.bottom, 8)
+    }
+}
+
+/// A list of a clip. Beside the picture it stands alone, and at the end of a page it is one more group of it.
+struct ListOfClip<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.toolListPlace) private var place
+
+    var body: some View { if place == .desk { content } else { ToolSection { content } } }
+}
+
+/// On the pages whose changes do not stay in the shape of a video: a person who shortens the clip there would not expect it.
+struct InEveryShape: View {
+    let words: String
+    @Environment(\.clipsSkin) private var skin
+
+    static func head(_ model: ClipsWindowModel, _ words: String) -> [String: AnyView] { model.shape == nil ? [:] : ["head": AnyView(InEveryShape(words: words))] }
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.inEveryShape")
+        ToolSection {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "rectangle.on.rectangle").font(.system(size: 11.5, weight: .semibold)).accessibilityHidden(true)
+                Text(verbatim: words).font(ClipsFont.read(12.5)).fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(skin(.second))
+        }
     }
 }
 
@@ -20,6 +48,7 @@ struct SharedDesk: View {
     let list: AnyView?
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sharedDesk")
         VStack(alignment: .leading, spacing: 14) {
             if let list { list }
             StreamPart(model: model).padding(.horizontal, list == nil ? 0 : 3)
@@ -56,8 +85,15 @@ struct StreamPart: View {
     /// Only "The clip" and "Layout" ask about his camera. Beside the other tools the question would be asked again on every page.
     var asks = false
     @Environment(\.clipsSkin) private var skin
+    @Environment(\.toolListPlace) private var place
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.streamPart")
+        // At the end of a page it would stand under every tool, and the page before it is long enough.
+        if asks || place == .desk { stream }
+    }
+
+    private var stream: some View {
         VStack(alignment: .leading, spacing: 7) {
             DeskHead("The stream") {
                 if asks, model.offersWebcam {
@@ -82,6 +118,7 @@ private struct SourceQuestion: View {
     let model: ClipsWindowModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sourceQuestion")
         VStack(spacing: 6) {
             ZStack {
                 Color.black
@@ -151,6 +188,7 @@ struct AddKeys: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.addKeys")
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 260), spacing: 10)], spacing: 11) {
             ForEach(ClipsAddition.allCases) { one in
                 Button { model.add(one) } label: {
@@ -213,6 +251,7 @@ struct AddMenu: View {
     let model: ClipsWindowModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.addMenu")
         MenuButton(style: .clipsKey(), items: { ClipsAddition.allCases.map { one in .action(one.title, systemImage: one.symbol) { model.add(one) } } }) { KeyLabel(title: "Add", symbol: "plus") }
             .fixedSize()
             .instantTooltip("A text, a note, a zoom and more, at the playhead")

@@ -19,7 +19,7 @@ actor StudioCutter {
     func cut(_ path: String) async -> Cut? {
         if let cut = known[path] { return cut }
         guard case .ready(let picture) = await MediaThumbnailCache.shared.thumbnail(path: path, maxPixels: 720, kind: .image), !picture.isIcon else { return nil }
-        let cut = lift(picture.image).map { Cut(image: $0, isCutOut: true) } ?? Cut(image: picture.image, isCutOut: false)
+        let cut = HubPerf.measure("clips.studio.cutout", URL(fileURLWithPath: path).lastPathComponent) { lift(picture.image) }.map { Cut(image: $0, isCutOut: true) } ?? Cut(image: picture.image, isCutOut: false)
         known[path] = cut
         order.append(path)
         if order.count > 120 { known[order.removeFirst()] = nil }
@@ -48,6 +48,7 @@ struct StudioCard: View {
     @State private var cut: (path: String, cut: StudioCutter.Cut)?
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.studioCard")
         ZStack(alignment: .topLeading) {
             shape.fill(skin(tint)).frame(width: size.width, height: size.height)
             if let shown = cut?.cut {

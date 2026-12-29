@@ -1,4 +1,3 @@
-import { foldText } from "../screen-words";
 import { screenLines } from "./screen-lines";
 import { ClipSignal, type SignalInput, type SignalSpan } from "./types";
 
@@ -7,7 +6,17 @@ const ALERT =
     /(diky|dekuj|dakuj|thank).{0,40}(sub|donat|follow|raid|gift|cheer|bits|mesic|mesiac)|novejch? ?sub|new ?sub|just ?subscribed|gifted|daroval|donated|poslal|zaslal|raid(ed|uje)|hype ?train/;
 /** A goal that stands there all night is no alert: "DNEŠNÍ SUBGOAL: 77 / 100", "Top Donate: ...". */
 const STANDS_LONG = 40;
-const GOAL = /goal|top ?donat|cil/;
+// Whole words at their end or start, because the line names a viewer: "Cecil" and "Goalie" are no goal.
+const GOAL = /goals?(?![a-z])|(?<![a-z])(top ?donat|cil(e|i|u|em)?(?![a-z]))/;
+
+/** One reading of a line: the first one can be the misread one, so every reading is asked. */
+function isAlert(text: string): boolean {
+    const words = text
+        .normalize("NFD")
+        .replace(/\p{Diacritic}/gu, "")
+        .toLowerCase();
+    return ALERT.test(words) && !GOAL.test(words);
+}
 
 /** An alert of a donation or a sub shows on the screen. */
 export class AlertSignal extends ClipSignal {
@@ -23,13 +32,7 @@ export class AlertSignal extends ClipSignal {
     measure({ picture }: SignalInput): SignalSpan[] {
         return picture
             ? screenLines(picture)
-                  .filter(({ text, fromSec, toSec }) => {
-                      const words = text
-                          .normalize("NFD")
-                          .replace(/\p{Diacritic}/gu, "")
-                          .toLowerCase();
-                      return toSec - fromSec < STANDS_LONG && ALERT.test(words) && !GOAL.test(foldText(text));
-                  })
+                  .filter(({ texts, fromSec, toSec }) => toSec - fromSec < STANDS_LONG && texts.some(isAlert))
                   .map(({ fromSec, toSec, readings }) => ({
                       fromSec,
                       toSec: Math.max(toSec, fromSec + 1),

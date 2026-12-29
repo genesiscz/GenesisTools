@@ -44,7 +44,8 @@ export type LayoutSpan =
     | { kind: "parts"; fromSec: number; toSec: number; layout: LayoutId; parts: PlacedPart[]; paused?: true }
     /** `path`: the way of the camera that stands in the edit. Absent: it is planned (camera-path.ts). */
     | { kind: "head"; fromSec: number; toSec: number; view?: HeadView; layout?: LayoutId; path?: CameraKeys }
-    | { kind: "source"; fromSec: number; toSec: number; layout?: LayoutId };
+    /** `why`: what the director would have left out and could not. */
+    | { kind: "source"; fromSec: number; toSec: number; layout?: LayoutId; why?: string };
 
 /** Where the camera stands over time, in the words of the editor. */
 export type CameraKeys = NonNullable<NonNullable<Extract<EditOp, { op: "frame" }>["layout"]>["focusTrack"]>;
@@ -184,7 +185,9 @@ export function planLayout({
     const plans = new Map<string, LayoutSpan>();
     const steady = (scene: SceneSpan): LayoutSpan => {
         const key = windowKey(scene);
-        const own = scenes.filter((other) => windowKey(other) === key && windowOf(other) && !other.paused);
+        const playing = scenes.filter((other) => windowKey(other) === key && windowOf(other) && !other.paused);
+        // Every stretch with this window can be a pause of the game.
+        const own = playing.length > 0 ? playing : [scene];
         const whole = { fromSec: own[0].fromSec, toSec: Math.max(...own.map((other) => other.toSec)) };
         const known = plans.get(key);
         const split = known ?? as(scene, "split", whole);
@@ -307,7 +310,9 @@ export function planLayout({
             const isWide =
                 room !== null
                     ? room > shown
-                    : needsRoom && camera && isTooWide(facts, scene, camera, shown, head?.everybody ?? true);
+                    : needsRoom &&
+                      camera &&
+                      isTooWide({ facts, span: scene, box: camera, shown, everybody: head?.everybody });
             const roomy = room === null ? scene : { ...scene, values: { ...scene.values, room } };
             const { people } = scene;
             // Two people who are small in one wide picture are large in a half each.

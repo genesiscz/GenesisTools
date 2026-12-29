@@ -1,4 +1,5 @@
 import Foundation
+import GenesisKitEditing
 
 /// One edit of one recording: what to keep (clips), where to zoom, the audio and the export settings. It is saved as
 /// `edit.json` beside the recording (or beside a plain movie as `<name>.edit.json`), and the TypeScript side reads and
@@ -204,6 +205,8 @@ struct EditProject: Codable, Equatable {
         var target: ZoomTarget?
         /// "auto" when autoZoom made it (a later autoZoom replaces only those); nil is the user's own zoom.
         var origin: String?
+        /// How close and where over time, inside its ways in and out; it wins over the scale and the focus.
+        var track: [ZoomKey]?
     }
 
     // R5 4 canvas zoom
@@ -429,12 +432,14 @@ struct EditProject: Codable, Equatable {
     }
 
     /// fx B (round 4): one keyframe of a tracked hidden part, at SOURCE microseconds.
-    struct TrackKey: Codable, Equatable {
+    struct TrackKey: Codable, Equatable, MotionTimed {
         var atUs: Int64
         var x: Double
         var y: Double
         var width: Double
         var height: Double
+        /// It follows what was measured, evenly from place to place; an edit file has no word for it here.
+        var ease: MotionEase? { nil }
     }
 
     /// The fixed words of a transcript line by its start in source milliseconds; an empty text hides the line.
@@ -486,14 +491,24 @@ struct EditProject: Codable, Equatable {
         var words: [TextWord]?
         var voice: TextVoice?
         var speaker: Int?
-        /// Its centre over time; it wins over x and y.
+        /// How strongly all of it is seen, over what its look says; nil is fully.
+        var opacity: Double?
+        /// Degrees, clockwise, over the turn of its look; nil is none.
+        var turn: Double?
+        /// Its centre over time; it wins over x and y, and over the size, the opacity and the turn where its keys say them.
         var track: [TextKey]?
+
+        /// Its largest size, a share of the canvas's short side.
+        var sizeMax: Double { TextSize.most(text, behindPerson: behind == .person) }
+
+        /// Other words, and no larger than those may be.
+        mutating func say(_ words: String) {
+            text = words
+            size = min(size, sizeMax)
+        }
     }
 
     enum TextDepth: String, Codable { case person }
-
-    /// The largest text size, a share of the canvas's short side (src/utils/recording-editor/behind.ts).
-    static func textSizeMax(_ behind: TextDepth?) -> Double { behind == nil ? 0.15 : 0.4 }
 
     /// The slowest and the fastest a clip plays (CLIP_SPEED in plan.ts). At the slow end one frame is a freeze.
     static let clipSpeed = 0.02...16.0
@@ -628,14 +643,13 @@ struct EditProject: Codable, Equatable {
         var focusTrack: [FocusKey]?
     }
 
-    enum FocusEase: String, Codable { case smooth, linear, cut }
 
-    struct FocusKey: Codable, Equatable {
+    struct FocusKey: Codable, Equatable, MotionTimed {
         var atUs: Int64
         var x: Double
         var y: Double
         /// How the view reaches this point; nil is `.smooth`.
-        var ease: FocusEase?
+        var ease: MotionEase?
     }
 
     // R7 9 phone layouts

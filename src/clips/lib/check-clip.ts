@@ -1,4 +1,6 @@
 import { statSync } from "node:fs";
+import { stillHeard } from "./audience/still-heard";
+import { sayOfApp } from "./audience/title";
 import type { ClipChannel } from "./channels";
 import { type Clip, listClips, movieGone } from "./clip";
 import { readLost } from "./movie-back";
@@ -17,6 +19,23 @@ export function clipOfPath(movie: string): Clip | null {
 async function profileOf(slug: string | null): Promise<StreamerProfile | null> {
     const dir = await profilesDir();
     return dir && slug ? readProfile(dir, slug) : null;
+}
+
+/** The rude words of a post, for the person who decides: in its text, and in the voice against the level of the clip. */
+async function rudeIn({
+    clip,
+    caption,
+    platform,
+    slug,
+}: {
+    clip: Clip | null;
+    caption: string;
+    platform: Platform | null;
+    slug: string | null;
+}): Promise<string[]> {
+    const text = sayOfApp(caption, { app: platform, streamer: slug });
+    const heard = clip && !movieGone(clip) ? await stillHeard(clip) : [];
+    return [...(text ? [text] : []), ...heard];
 }
 
 let lastRead: { key: string; texts: string[] } | null = null;
@@ -63,6 +82,7 @@ export async function checkMovie({
     const lost = clip && !movieGone(clip) ? await readLost(clip, signal) : null;
     const result = checkClip({
         lost: lost?.say ?? null,
+        rude: await rudeIn({ clip, caption, platform, slug }),
         profile,
         channel,
         platform,

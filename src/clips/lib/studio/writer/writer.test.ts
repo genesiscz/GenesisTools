@@ -430,3 +430,17 @@ describe("the reading judge", () => {
         expect(judgeSet.every(({ holds, expect: grades }) => holds === grades.includes("says-it"))).toBe(true);
     });
 });
+
+test("one long picture is a fault, also when the pictures of the sentence are short on average", () => {
+    const say = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen";
+    const see = { from: "drawing" as const, drawing: "drops", values: {} };
+    const at = (second: number) => [
+        { id: "a", fromWord: 0, see },
+        { id: "b", fromWord: second, see },
+    ];
+    const faultsAt = (second: number) =>
+        formFaults([{ id: "s1", say, sayAs: null, shots: at(second) }], "en").join("\n");
+
+    expect(faultsAt(14)).toContain("one of them stands");
+    expect(faultsAt(8)).not.toContain("No picture stands longer");
+});

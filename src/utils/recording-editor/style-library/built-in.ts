@@ -44,6 +44,13 @@ const transitionRows = (): TransitionStyle[] =>
 const BUILT_IN: Record<StyleKind, () => Style[]> = {
     text: textRows,
     transition: transitionRows,
+    // A tool brings its own ready values, and the library knows none of them.
+    values: () => [],
 };
 
-export const builtInStyles = (): Style[] => Object.values(BUILT_IN).flatMap((rows) => rows());
+let made: Style[] | undefined;
+/** They are code, and every read of the library builds them again otherwise: a video of sixty clips asks hundreds of times. */
+export function builtInStyles(): Style[] {
+    made ??= Object.values(BUILT_IN).flatMap((rows) => rows());
+    return [...made];
+}

@@ -24,6 +24,7 @@ struct ClipCover: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.clipCover")
         ZStack(alignment: .topLeading) {
             shape.fill(card.isShown ? skin(card.reason) : skin(.field)).frame(width: size.width, height: size.height)
             if !card.isShown {
@@ -110,6 +111,7 @@ struct HeadPicture: View {
     var foot: CGFloat = 0
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.headPicture")
         // The service says where the face is. A head with its hat and headphones is wider, and it begins where the picture does.
         let share = max(0.05, head.width * Self.headOfFace)
         ClipsPicture(path: path, pixels: min(1400, width / share * 2)) { image in

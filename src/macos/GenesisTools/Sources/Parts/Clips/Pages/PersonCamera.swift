@@ -9,6 +9,7 @@ struct PersonCamera: View {
     @State private var still: (movie: String, image: CGImage)?
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.personCamera")
         switch model.webcam {
         case .idle, .loading: PageWaits(title: "Looking where it stands").frame(height: 300)
         case .failed(let failure): PageFailed(failure: failure) { Task { await shell.readPage() } }.frame(height: 360)

@@ -29,7 +29,7 @@ export const ROOM = defineParams([
     },
 ]);
 export const SWAP = defineParams([
-    { id: "swap", label: "The other one on top", kind: "switch", default: false, main: true },
+    { id: "swap", label: "Swap the two people", kind: "switch", default: false, main: true },
 ]);
 /** The size and the place of a small card. */
 export const card = (width: number, { min = 0.2, max = 0.8 } = {}) =>

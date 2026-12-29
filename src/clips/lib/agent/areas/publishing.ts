@@ -1,4 +1,5 @@
 import { defineMethod } from "@genesiscz/utils/api-descriptor";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { shellWord } from "@genesiscz/utils/shell/quote";
 import { z } from "zod";
 import { readPaused } from "../../auto";
@@ -57,7 +58,7 @@ export function postCommand(clipId: string, options: PreviewOptions): string {
         ]),
     ];
     const words = flags.flatMap(([flag, value]) => (value === undefined ? [] : [flag, shellWord(String(value))]));
-    return ["tools clips post", shellWord(clipId), ...words].join(" ");
+    return [toolCommand("clips post"), shellWord(clipId), ...words].join(" ");
 }
 
 /** Exactly what would go out, and what is still missing. It sends nothing. */
@@ -255,7 +256,7 @@ export const publishingArea: AgentArea = {
         }),
     ],
     notes: [
-        "A post is sent only by a person, in the window or with `tools clips post`. Prepare it with publishing.preview().",
+        `A post is sent only by a person, in the window or with \`${toolCommand("clips post")}\`. Prepare it with publishing.preview().`,
     ],
     calls: (eyes) => ({
         preview: async (name: string, options: PreviewOptions) => previewOf(name, options, eyes),

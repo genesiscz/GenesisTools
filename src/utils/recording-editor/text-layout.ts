@@ -186,9 +186,9 @@ export function layoutCard({ text, look, px: asked, wrapPx, align = "center", ac
     });
     const rowAt = paragraphs.flatMap((paragraph, row) => paragraph.map(() => row));
     const accentSize = look.accent?.size ?? 1;
-    const boxPad = Math.max(look.box?.padX ?? 0, look.said?.box?.padX ?? 0, look.accent?.box?.padX ?? 0);
     const px = asked * look.type.size * (voice === "shout" ? (look.shout?.size ?? 1) : 1);
-    const wrap = Math.max(px, wrapPx - (2 * boxPad + barRoom(look, "left") + barRoom(look, "right")) * px);
+    const side = reachBeyond(look).x;
+    const wrap = Math.max(px, wrapPx - (2 * side + barRoom(look, "left") + barRoom(look, "right")) * px);
     // Boxes of two lines touch at most, and rows stand on each other.
     const boxed = look.box !== undefined && look.box.around !== "text";
     const boxedPad = boxed ? 2 * (look.box?.padY ?? 0) + barRoom(look, "top") + barRoom(look, "bottom") : 0;
@@ -283,13 +283,22 @@ function barRoom(look: TextLook, side: NonNullable<NonNullable<TextLook["box"]>[
     return bar?.side === side ? bar.width : 0;
 }
 
-/** The letters with their outline, or the box behind them, whichever is larger. */
-function coveredBox(look: TextLook, px: number, lines: readonly CardLine[]): CardLayout["box"] {
+/** How far the outline, or a box with its edge, reaches beyond the letters, in shares of the letter size. */
+function reachBeyond(look: TextLook): { x: number; y: number } {
     const outline = look.outline.reduce((sum, ring) => sum + ring.width, 0);
     const boxes = [look.box, look.said?.box, look.accent?.box].filter((box) => box !== undefined);
     const edge = (box: (typeof boxes)[number]) => box.edge?.width ?? 0;
-    const padX = Math.max(outline, ...boxes.map((box) => box.padX + edge(box))) * px;
-    const padY = Math.max(outline, ...boxes.map((box) => box.padY + edge(box))) * px;
+    return {
+        x: Math.max(outline, ...boxes.map((box) => box.padX + edge(box))),
+        y: Math.max(outline, ...boxes.map((box) => box.padY + edge(box))),
+    };
+}
+
+/** The letters with their outline, or the box behind them, whichever is larger. */
+function coveredBox(look: TextLook, px: number, lines: readonly CardLine[]): CardLayout["box"] {
+    const beyond = reachBeyond(look);
+    const padX = beyond.x * px;
+    const padY = beyond.y * px;
     const flat = {
         left: Math.min(0, ...lines.map((line) => line.left)) - padX - barRoom(look, "left") * px,
         right: Math.max(0, ...lines.map((line) => line.left + line.width)) + padX + barRoom(look, "right") * px,

@@ -17,11 +17,13 @@ struct NightField: View {
     private var chat: [Double] { Hill.smooth(stream.chat ?? [], 2) }
 
     var body: some View {
-        let chat = chat, places = Self.places(stream.ofNight.map { x($0.atSec ?? 0) }, in: width)
+        let _ = RenderProbe.hit("clips.nightField")
+        let chat = HubPerf.measure("clips.today.hills", stream.recordingId) { self.chat }, places = Self.places(stream.ofNight.map { x($0.atSec ?? 0) }, in: width)
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: ClipsMeasure.panelCorner, style: .continuous).fill(skin(.sky))
             if stream.chat == nil, stream.sound == nil {
-                Text("The chat of this stream was not read yet.").font(ClipsFont.read(13)).foregroundStyle(skin(.second)).offset(x: 20, y: 60)
+                // Under the line of the stopped clips, which has a key and is higher.
+                Text("The chat of this stream was not read yet.").font(ClipsFont.read(13)).foregroundStyle(skin(.second)).offset(x: 20, y: stoppedSays == nil ? 60 : 90)
             }
             hills(chat)
             hours
@@ -84,15 +86,18 @@ struct NightField: View {
     }
 
     /// The clips that nothing works on now, and the one key that goes on with them.
-    @ViewBuilder private var stopped: some View {
+    private var stoppedSays: (words: String, key: String)? {
         let count = stream.unmade.count
-        let says: (words: String, key: String)? = switch shell.making(of: stream) {
+        return switch shell.making(of: stream) {
         // That all work is stopped stands once, over the whole page.
         case .none, .going, .held: nil
         case .stopped: ("\(Plural.count(count, "clip")) \(count == 1 ? "waits" : "wait"), because you stopped \(count == 1 ? "it" : "them").", "Go on")
         case .failed: ("\(Plural.count(count, "clip")) \(count == 1 ? "was" : "were") not made.", "Try again")
         }
-        if let says {
+    }
+
+    @ViewBuilder private var stopped: some View {
+        if let says = stoppedSays {
             HStack(spacing: 10) {
                 Text(verbatim: says.words).font(ClipsFont.read(13)).foregroundStyle(skin(.text)).fixedSize()
                 Button(says.key) { shell.goOn(with: stream) }.buttonStyle(.clipsKey())

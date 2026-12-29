@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
-import type { MediaAsk } from "../catalog/media/types";
+import { jsonSchema, type MediaAsk } from "../catalog/media/types";
 import { AiConfigStore } from "../config/AiConfigStore";
 import { CONFIG_VERSION } from "../config/schema";
 import { wordsOfCharacters } from "../providers/elevenlabs/word-times";
 import { higgsfieldCliMedia, higgsfieldCliModel, type RunTool } from "../providers/plugins/higgsfield-cli/model";
+import { NotSentError, restJson, restVideoModel } from "../providers/rest-video-model";
+import { xaiImageModel, xaiVideo } from "../providers/xai/media";
 import { type DriveDeps, driveOrder } from "./drive";
 import { finishOrder, wishFor } from "./make";
 import { videoMaker } from "./makers";
@@ -26,6 +28,7 @@ interface Sent {
     url: string;
     headers: Headers;
     body: Record<string, unknown>;
+    signal: AbortSignal | null | undefined;
 }
 
 type Reply = (sent: Sent) => Response | Error;
@@ -42,7 +45,8 @@ function parsed(body: unknown): Record<string, unknown> {
 const service = Object.assign(
     async (input: string | URL | Request, init: RequestInit = {}) => {
         const url = input instanceof Request ? input.url : String(input);
-        const one = { method: init.method ?? "GET", url, headers: new Headers(init.headers), body: parsed(init.body) };
+        const headers = new Headers(init.headers);
+        const one = { method: init.method ?? "GET", url, headers, body: parsed(init.body), signal: init.signal };
         sent.push(one);
         const answer = reply(one);
 
@@ -272,6 +276,111 @@ describe.each(CASES)("$provider", ({ provider, model, started, working, done, bo
     });
 });
 
+describe.each([
+    {
+        name: "xAI says done and gives no video",
+        provider: "xai",
+        model: "grok-imagine-video-1.5-lite",
+        started: { request_id: "r1" },
+        end: { status: "done" },
+    },
+    {
+        name: "Higgsfield says completed and gives no video",
+        provider: "higgsfield",
+        model: "alibaba/happy-wan",
+        started: { status: "queued", request_id: "r1" },
+        end: { status: "completed", request_id: "r1" },
+    },
+    {
+        name: "BytePlus says succeeded and gives no video",
+        provider: "byteplus",
+        model: "dreamina-seedance-2-6-261215",
+        started: { id: "r1" },
+        end: { id: "r1", status: "succeeded" },
+    },
+    {
+        name: "BytePlus says a word that is not known",
+        provider: "byteplus",
+        model: "dreamina-seedance-2-6-261215",
+        started: { id: "r1" },
+        end: { id: "r1", status: "paused" },
+    },
+])("a job that may have been billed: $name", ({ provider, model, started, end }) => {
+    test("it ends, and the order keeps holding its most", async () => {
+        reply = ({ method }) => json(method === "POST" ? started : end);
+        const made = await order(provider, model, asks(), { signal: AbortSignal.timeout(2_000) });
+        expect(made).toMatchObject({ state: "failed", cost: null });
+        expect([posts().length, heldUsd(made)]).toEqual([1, made.quote.maxUsd ?? -1]);
+        expect(made.why?.text).toContain("did not say if it was paid");
+    });
+});
+
+describe("no wait without an end", () => {
+    test("a request that is never answered ends at its deadline", async () => {
+        const silent = Object.assign(
+            (_input: string | URL | Request, init?: RequestInit) =>
+                new Promise<Response>((_resolve, reject) =>
+                    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))
+                ),
+            { preconnect: () => {} }
+        );
+        const asked = restJson({ url: "https://files.test/x", init: {}, transport: silent, timeoutMs: 20 });
+        expect(asked).rejects.toMatchObject({ name: "TimeoutError" });
+    }, 2_000);
+
+    test("the paid request of a video has a deadline and stops with its caller", async () => {
+        reply = () => json({ request_id: "r1" });
+        const stop = new AbortController();
+        const video = xaiVideo({ apiKey: "test-key", baseUrl: "https://api.test", transport: service });
+        const model = restVideoModel(video, "grok-imagine-video-1.5-lite");
+        await model.doStart?.({ prompt: "rain", providerOptions: {}, abortSignal: stop.signal } as never);
+        expect(sent[0]?.signal?.aborted).toBe(false);
+        stop.abort();
+        expect(sent[0]?.signal?.aborted).toBe(true);
+    });
+
+    test("a picture of xAI that cannot be asked for was never sent", async () => {
+        const model = xaiImageModel({
+            apiKey: "test-key",
+            baseUrl: "https://api.test",
+            modelId: "m",
+            transport: service,
+        });
+        const ask = { prompt: "rain", providerOptions: {}, headers: { "x-bad": "a\nb" } };
+        expect(model.doGenerate(ask as never)).rejects.toBeInstanceOf(NotSentError);
+        expect(sent).toEqual([]);
+    });
+});
+
+describe("what an order stores", () => {
+    test("only JSON all the way down", () => {
+        expect(jsonSchema.safeParse({ a: [1, "b", null, { c: true }] }).success).toBe(true);
+
+        for (const value of [undefined, Number.NaN, { a: () => 1 }, { a: { b: Number.POSITIVE_INFINITY } }, [1n]]) {
+            expect(jsonSchema.safeParse(value).success).toBe(false);
+        }
+    });
+
+    test("the name of a paid job is stored also when the model answers it with a hole", async () => {
+        const model = {
+            specificationVersion: "v4",
+            provider: "test",
+            modelId: "m",
+            maxVideosPerCall: 1,
+            doStart: async () => ({
+                operation: { id: "r1", extra: undefined },
+                warnings: [],
+                response: { timestamp: new Date(), modelId: "m", headers: undefined },
+            }),
+            doStatus: async () => ({ status: "pending" }),
+        };
+        const maker = videoMaker({ model: model as never, readFile: readRef });
+        const permit = { order: { ask: asks(), key: "k", provider: "test", uploads: {} } };
+        const started = await maker.start(permit as never);
+        expect(started).toStrictEqual({ is: "running", operation: { id: "r1" } });
+    });
+});
+
 describe("pictures that go into a video", () => {
     test("xAI: a first and a last picture without a ratio, or references with one, and never both", async () => {
         const finished = { video: { url: "https://files.test/a" } };
@@ -328,6 +437,7 @@ describe("pictures that go into a video", () => {
             null,
             "t",
         ]);
+        expect(puts[0]?.signal).toBeInstanceOf(AbortSignal);
     });
 
     test("Higgsfield: a new process sends the same address with the same key, so a crash makes no second bill", async () => {
@@ -531,7 +641,8 @@ describe("the tool of Higgsfield, for the credits of its web plan", () => {
         const stop = new AbortController();
         const changed = ({ notBefore }: MediaOrder) =>
             Date.parse(notBefore ?? "") - Date.now() > 30_000 && stop.abort();
-        const deps = { app: "test", signal: stop.signal, changed, checkEveryMs: 1, waitMs: 1, made, fetch: service };
+        const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(2_000)]);
+        const deps = { app: "test", signal, changed, checkEveryMs: 1, waitMs: 1, made, fetch: service };
         return (await driveOrder(placed.id, deps)) ?? placed;
     }
 
@@ -575,7 +686,7 @@ describe("the tool of Higgsfield, for the credits of its web plan", () => {
         expect(await make()).toMatchObject({ state: "failed", why: { code: "refused" } });
     });
 
-    test("a lost answer: its own list is searched, and two candidates are a question for a person", async () => {
+    test("a lost answer: its own list is searched for the one job that fits", async () => {
         created = () => refused("connection closed");
         const mine = {
             id: "h7",
@@ -586,6 +697,42 @@ describe("the tool of Higgsfield, for the credits of its web plan", () => {
         listed = [mine, old, { ...mine, id: "h8", prompt: "other" }];
         expect(await make()).toMatchObject({ state: "ready", operation: { id: "h7" } });
         expect(creates()).toHaveLength(1);
+    });
+
+    test("two jobs that fit a lost answer are a question for a person", async () => {
+        created = () => refused("connection closed");
+        const mine = {
+            id: "h7",
+            prompt: "drops rise in warm air",
+            created_at: new Date(Date.now() + 60_000).toISOString(),
+        };
+        listed = [mine, { ...mine, id: "h9" }];
+        expect(await make()).toMatchObject({ state: "unsure", operation: null });
+        expect(creates()).toHaveLength(1);
+    });
+
+    test.each([
+        ["completed with no address under the known name", { status: "completed" }, "failed"],
+        ["cancelled, however it is written", { status: "Cancelled" }, "failed"],
+    ] as const)("a job that is %s does not stay open", async (_name, end, state) => {
+        ended = { id: "h1", ...end };
+        expect(await make()).toMatchObject({ state, why: { code: "failed" } });
+        expect(creates()).toHaveLength(1);
+    });
+
+    test("a first picture that cannot be written down: the tool is not run", async () => {
+        env.testing.set("TMPDIR", join(home, "no-such-folder"));
+        const image = { type: "file" as const, data: new Uint8Array([1]), mediaType: "image/png" };
+        const ask = { prompt: "rain", providerOptions: {}, frameImages: [{ image, frameType: "first_frame" }] };
+
+        try {
+            const started = higgsfieldCliModel(run, model).doStart?.(ask as never);
+            await expect(Promise.resolve(started)).rejects.toBeInstanceOf(NotSentError);
+        } finally {
+            env.testing.unset("TMPDIR");
+        }
+
+        expect(creates()).toEqual([]);
     });
 
     test("a lost answer that the list does not show", async () => {

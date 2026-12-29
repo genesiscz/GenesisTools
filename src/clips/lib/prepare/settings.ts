@@ -16,7 +16,11 @@ export async function loadSettings(): Promise<LoadSettings> {
 }
 
 export async function saveLoadSettings(change: Partial<LoadSettings>): Promise<LoadSettings> {
-    const next = loadSchema.parse({ ...(await loadSettings()), ...change });
-    await storage.setConfigValue("load", next);
+    let next = loadSchema.parse({});
+    // Read and written under one lock, so that two changes at once keep each other's keys.
+    await storage.atomicConfigUpdate<{ load?: unknown }>((config) => {
+        next = loadSchema.parse({ ...loadSchema.parse(config.load ?? {}), ...change });
+        config.load = next;
+    });
     return next;
 }

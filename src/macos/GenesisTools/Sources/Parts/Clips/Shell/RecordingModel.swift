@@ -92,6 +92,8 @@ final class RecordingModel {
     func readWhy() async {
         guard making.values.contains(where: { $0.job?.state == .queued }), backend.methods.contains(ClipsAPI.WorkList.name),
               let list = try? await backend.call(ClipsAPI.WorkList.self, .init()) else { return }
+        let span = HubPerf.begin("clips.recording.why", awaits: true)
+        defer { span.end() }
         let next = Dictionary(list.rows.compactMap { row in row.waits.map { (row.job.id, $0.say) } }) { $1 }
         if next != why { why = next }
     }
@@ -99,6 +101,8 @@ final class RecordingModel {
     // MARK: What the service knows
 
     func read() async {
+        let span = HubPerf.begin("clips.recording.read", id, awaits: true)
+        defer { span.end() }
         async let own: Void = readActivity()
         async let said: Void = readWords()
         async let read: Void = reading.ask()
@@ -106,6 +110,8 @@ final class RecordingModel {
     }
 
     private func readActivity() async {
+        let span = HubPerf.begin("clips.recording.activity", id, awaits: true)
+        defer { span.end() }
         do {
             var read = try await backend.call(ClipsAPI.Activity.self, .init(vodId: id))
             let found = try? await backend.call(ClipsAPI.Candidates.self, .init(vodId: id))
@@ -124,6 +130,8 @@ final class RecordingModel {
     }
 
     private func sortStories() {
+        let span = HubPerf.begin("clips.recording.sortStories", "\(candidates.count)")
+        defer { span.end() }
         let told = candidates.filter { $0.told != nil && $0.state != .dropped }.sorted { ($0.score ?? 0, $1.fromSec) > ($1.score ?? 0, $0.fromSec) }
         if told != stories { stories = told }
     }
@@ -136,6 +144,8 @@ final class RecordingModel {
     }
 
     private func readWords() async {
+        let span = HubPerf.begin("clips.recording.words", id, awaits: true)
+        defer { span.end() }
         guard backend.methods.contains(ClipsAPI.RecordingWords.name) else { return }
         if let read = try? await backend.call(ClipsAPI.RecordingWords.self, .init(vodId: id)), read != words { words = read }
     }
@@ -144,6 +154,8 @@ final class RecordingModel {
     func openStream() async {
         guard !isAsked else { return }
         isAsked = true
+        let span = HubPerf.begin("clips.recording.stream", id, awaits: true)
+        defer { span.end() }
         do {
             let answer = try await backend.call(ClipsAPI.Stream.self, .init(vodId: id))
             stream = URL(string: answer.url)
@@ -241,6 +253,8 @@ final class RecordingModel {
         fineTurn += 1
         let turn = fineTurn, asked = near
         Task {
+            let span = HubPerf.begin("clips.recording.near", id, awaits: true)
+            defer { span.end() }
             let read = try? await backend.call(ClipsAPI.RecordingNear.self, .init(vodId: id, fromSec: asked.lowerBound, toSec: asked.upperBound))
             if turn == fineTurn { fine = read }
         }
@@ -262,12 +276,15 @@ final class RecordingModel {
 
     func cut() {
         guard let range, !isCutting else { return }
+        HubMainBusy.measure("clips.recording.cut")
         let key = front
         let asked = moment != nil && !isTrimmed ? ClipsAPI.Cut.Params(vodId: id, candidateId: moment) : ClipsAPI.Cut.Params(vodId: id, fromSec: range.lowerBound.rounded(), toSec: range.upperBound.rounded())
         making[key] = .asked
         takes[key] = range
         Task {
             do {
+                let span = HubPerf.begin("clips.recording.cut", id, awaits: true)
+                defer { span.end() }
                 let job = try await backend.call(ClipsAPI.Cut.self, asked).job
                 take(ended.removeValue(forKey: job.id) ?? job, for: key)
                 await readWhy()
@@ -293,6 +310,8 @@ final class RecordingModel {
         note(id, state)
         Task {
             do {
+                let span = HubPerf.begin("clips.recording.setCandidate", id, awaits: true)
+                defer { span.end() }
                 _ = try await backend.call(ClipsAPI.SetCandidate.self, .init(vodId: self.id, id: id, state: state))
             } catch {
                 if var now = activity.value, let index = now.spikes.firstIndex(where: { $0.id == id }) {
@@ -307,12 +326,14 @@ final class RecordingModel {
 
     /// Reads the chat and the clips of the viewers, and finds the moments. Also the way to a chat that did not come.
     func find() {
+        HubMainBusy.measure("clips.recording.find")
         guard lookJob == nil, let page else { return }
         start("recording.open") { [backend] in try await backend.call(ClipsAPI.OpenRecording.self, .init(url: page.absoluteString)).job }
     }
 
     /// Only the key under the sentence that says how long it takes calls this.
     func lookAround() {
+        HubMainBusy.measure("clips.recording.lookAround")
         guard lookJob == nil else { return }
         measure.isOpen = false
         start(ClipsAPI.Measure.name) { [backend, id, names = measure.names] in try await backend.call(ClipsAPI.Measure.self, .init(vodId: id, groups: names, confirmed: true)).job }
@@ -322,6 +343,8 @@ final class RecordingModel {
         lookJob = ""
         Task {
             do {
+                let span = HubPerf.begin("clips.recording.look", method, awaits: true)
+                defer { span.end() }
                 let job = try await call()
                 lookJob = job?.isOpen == true ? job?.id : nil
             } catch {

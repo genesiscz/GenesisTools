@@ -11,6 +11,7 @@ struct NewVideoPage: View {
     private var shown: [ClipCard] { cards.filter { model.person == nil || $0.streamer == model.person } }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.newVideoPage")
         let isSmall = size.width < 1100, left: CGFloat = isSmall ? 220 : 322, right = size.width - left - ClipsMeasure.edge * 2 - (isSmall ? 30 : 48)
         HStack(alignment: .top, spacing: isSmall ? 30 : 48) {
             VStack(alignment: .leading, spacing: 0) {
@@ -62,6 +63,7 @@ private struct ShapeCards: View {
     private static let looks: [(tint: ClipsReason, tilt: Double)] = [(.laugh, -1.2), (.viewers, 1.6), (.chat, -2)]
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.shapeCards")
         // A face of its own for each shape: the clearest cut-outs of different clips.
         let covers = Self.faces(cards), formats = Array(model.formats.enumerated())
         let wide = formats.filter { $0.element.ratio > 1.2 }, others = formats.filter { $0.element.ratio <= 1.2 }
@@ -78,6 +80,8 @@ private struct ShapeCards: View {
 
     /// Everybody comes once before somebody comes twice.
     static func faces(_ cards: [ClipCard]) -> [ClipCard.Cover] {
+        let span = HubPerf.begin("clips.video.faces", "\(cards.count) clips")
+        defer { span.end() }
         let clear = cards.filter { $0.cover.map { $0.poster != true } == true }.sorted { ($0.cover?.quality ?? 0) > ($1.cover?.quality ?? 0) }
         var seen: [String: Int] = [:]
         return clear.map { card in
@@ -108,6 +112,7 @@ private struct ShapeCard: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.shapeCard")
         let shape = RoundedRectangle(cornerRadius: 26, style: .continuous), isWide = format.ratio > 1.2, foot: CGFloat = isWide ? 0 : max(54, min(62, (size.height * 0.42).rounded())), over: CGFloat = isWide ? 34 : 28
         Button(action: act) {
             ZStack(alignment: .bottomLeading) {
@@ -150,6 +155,7 @@ private struct StandingPicture: View {
     let lift: CGFloat
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.standingPicture")
         let share = max(0.05, cover.head.width * HeadPicture.headOfFace)
         ClipsPicture(path: cover.person, pixels: min(1400, width / share * 2)) { image in
             let shape = CGFloat(image.height) / CGFloat(max(1, image.width)), crown = ClipsPictures.shared.crown(of: image, cover.person), whole = min(width / share, tall / max(0.05, (1 - crown) * shape)), height = whole * shape
@@ -169,6 +175,7 @@ private struct PersonFilter: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.personFilter")
         let counts = Dictionary(grouping: cards.compactMap(\.streamer), by: { $0 }).mapValues(\.count), people = shell.streamers.filter { counts[$0.slug] != nil }
         HStack(spacing: 8) {
             ScrollView(.horizontal) {
@@ -217,6 +224,7 @@ private struct PickTray: View {
     private static let gap: CGFloat = 14
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pickTray")
         let picks = model.picks.compactMap { id in cards.first { $0.id == id } }, inner = width - 40, count = CGFloat(max(1, picks.count))
         let wide = max(84, min(126, (inner - Self.gap * (count - 1)) / count)).rounded(.down), high = (wide * 0.587).rounded(), seconds = picks.map(\.stageSec).reduce(0, +)
         VStack(alignment: .leading, spacing: 0) {
@@ -287,6 +295,7 @@ private struct TrayCard: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.trayCard")
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         VStack(alignment: .leading, spacing: 9) {
             ZStack(alignment: .topLeading) {
@@ -329,6 +338,7 @@ private struct TrayLifted: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.trayLifted")
         WidePoster(face: face, size: carried.size, corner: 14).equatable()
             .overlay(alignment: .topLeading) { NumberTag(number: hand.to + 1, size: 24).offset(x: -7, y: -8) }
             .shadow(color: .black.opacity(hand.isLanding ? 0 : 0.5), radius: 12, y: 10)

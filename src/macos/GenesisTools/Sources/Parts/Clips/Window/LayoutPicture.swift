@@ -4,8 +4,11 @@ import SwiftUI
 struct LayoutPicture: View {
     let layout: ClipsLayout
     let image: CGImage?
+    /// The finished picture, width over height.
+    var canvas = SourceParts.canvas
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.layoutPicture")
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 Color.black
@@ -16,7 +19,7 @@ struct LayoutPicture: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
         }
-        .aspectRatio(SourceParts.canvas, contentMode: .fit)
+        .aspectRatio(canvas, contentMode: .fit)
         .accessibilityHidden(true)
     }
 
@@ -40,6 +43,7 @@ struct AppOverlay: View {
     let caption: String
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.appOverlay")
         GeometryReader { proxy in
             let unit = proxy.size.width / 390
             ZStack {

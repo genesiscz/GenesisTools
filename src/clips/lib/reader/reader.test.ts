@@ -6,6 +6,7 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { propose } from "../director";
 import { keptParts } from "../effects/tell-it-short";
+import { clipsDir } from "../paths";
 import { isDraftBase, worthTaking } from "../prepare/taste";
 import { CASES } from "../test-cases";
 import { contextWith, factsWith, speech } from "../test-facts";
@@ -21,7 +22,7 @@ import { onClipClock } from "./told";
 import { parseTrack, shareOfWords, type TrackLine, wordsOfTrack } from "./track";
 import { linesOfTwin, oneShift, placeOnce, twinParts } from "./twin";
 import { findTwins, likelyUploads, type TwinDeps } from "./uploads";
-import { momentsOfWords } from "./word-moments";
+import { momentsOfWords, wordWindows } from "./word-moments";
 
 env.testing.set("GENESIS_TOOLS_HOME", mkdtempSync(join(tmpdir(), "clips-reader-")));
 
@@ -191,6 +192,19 @@ describe("the same evening on YouTube", () => {
         await findTwins({ vod, levels: evening }, deps);
         expect(heard).toHaveLength(4);
     });
+
+    test("an upload that a person names is heard, also when the others cover the recording already", async () => {
+        const deps: TwinDeps = {
+            pages: async () => ["@streamer-a"],
+            list: async () => [video("whole123456", "Večer", 6000)],
+            hear: async ({ fromSec = 0, toSec = 6000 }) => louder(evening.slice(fromSec, toSec)),
+        };
+        const vod = { id: "kick-named", streamer: "streamer-a", startedAt: "2026-12-23T19:00:00Z", durationSec: 6000 };
+        await findTwins({ vod, levels: evening }, deps);
+        const named = video("named123456", "Sestřih", 6000);
+        const { uploads } = await findTwins({ vod, levels: evening, named }, deps);
+        expect(uploads.map(({ id }) => id)).toEqual(["whole123456", "named123456"]);
+    });
 });
 
 describe("moments from the words alone", () => {
@@ -200,6 +214,13 @@ describe("moments from the words alone", () => {
         expect(best.toSec).toBeGreaterThanOrEqual(3612);
         expect(best.reasons[0]).toBe("3 laughs in half a minute");
         expect(others.every((moment) => moment.score < best.score)).toBe(true);
+    });
+
+    test("a window at the end of the asked range counts nothing that comes after it", () => {
+        const late = wordWindows(talk(7200, STORY), { fromSec: 3580, toSec: 3610 });
+        const seconds = late.flatMap(({ parts }) => parts.flatMap(({ hits }) => hits.map(({ atSec }) => atSec)));
+        expect(seconds.filter((atSec) => atSec > 3610)).toEqual([]);
+        expect(seconds.length).toBeGreaterThan(0);
     });
 
     test("what he does all evening is no moment", () => {
@@ -270,6 +291,17 @@ describe("the check of what a reader answers", () => {
         );
         const long = checkPiece({ moments: [answer({ hook: "tohle je mnohem delší než šest slov" })] }, context);
         expect(long.moments[0].hook).toBeNull();
+    });
+
+    test("a quote counts where the clip plays it, also when it was said before that too", () => {
+        const twice = { ...context, lines: talk(7200, { ...STORY, 3660: "Můžeš si ho pohladit jako psa" }) };
+        const parts = [{ from: 3655, to: 3672, role: "pay-off" as const }];
+        const [read] = checkPiece({ moments: [answer({ to: 3680, parts })] }, twice).moments;
+        expect(read.quoteSec).toBe(3660);
+    });
+
+    test("the quote of a moment that plays whole has to lie inside it", () => {
+        expect(why({ from: 3602, to: 3618 })).toBe("its quote is said outside of it");
     });
 
     test("on the clock of a clip, and without parts that the clip does not hold", () => {
@@ -368,6 +400,21 @@ describe("the reader", () => {
         expect(story?.reasons[0]).toBe("He says that you can stroke it like a dog, and it bites him.");
         expect(story?.told).toMatchObject({ hook: "Pohlaď si ho" });
         expect(read.filter((moment) => moment.peakSec >= 3590)).toHaveLength(1);
+    });
+
+    test("a reading that another set of rules made is read again, and what it cost stays counted", async () => {
+        const lines = talk(100);
+        const { asked, door } = recorded(() => ({ moments: [] }));
+        const read = () => readRecordingWords({ ...input("youtube-rules", lines, door), toSec: 100 });
+        await read();
+        await read();
+        expect(asked).toHaveLength(1);
+        const path = join(clipsDir("vods", "youtube-rules"), "reading.json");
+        const older = { ...savedReading("youtube-rules"), rules: 0 };
+        writeFileSync(path, SafeJSON.stringify(older));
+
+        expect((await read()).calls).toBe(2);
+        expect(asked).toHaveLength(2);
     });
 
     test("a stop keeps the finished pieces, and the next call goes on", async () => {

@@ -47,7 +47,7 @@ describe("the edit over the whole", () => {
     };
     const planWith = (entries: Entry[], extra: Partial<Plan> = {}): Plan => ({
         ...{ title: "Week", format: "16x9", entries, defaults: FIRST_DEFAULTS, loudness: { lufs: -14 } },
-        ...{ intro: null, end: null, music: null, thumbnail: null, post: null },
+        ...{ intro: null, end: null, music: null, thumbnail: null, post: null, audience: null },
         ...extra,
     });
     const looks: TopLooks = {
@@ -360,4 +360,15 @@ describe("the edit over the whole", () => {
         expect(textAt(next.edit, "plan-note-b")).toMatchObject({ look: "bar-plate" });
         expect(transitionJoins(next.edit)).toHaveLength(1);
     });
+});
+
+test("a text stands where its seconds play: a cut moves its end and a double speed halves it", () => {
+    const source = { video: "/c/movie.mp4", durationUs: 30e6, width: 1920, height: 1080 };
+    const text = textNoteSchema.parse({ id: "c", text: "word", startUs: 4e6, endUs: 10e6, y: 0.9 });
+    const clips = [
+        { id: "a", fromUs: 0, toUs: 5e6, speed: 1 },
+        { id: "b", fromUs: 8e6, toUs: 30e6, speed: 2 },
+    ];
+    const bands = textBands({ ...wholeProject(source), clips, texts: [text] }, formatNamed("16x9"));
+    expect(bands).toMatchObject([{ fromSec: 4, toSec: 6 }]);
 });

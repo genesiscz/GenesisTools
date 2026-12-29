@@ -5,7 +5,7 @@ import { onClip } from "./clip-line";
 import { type FactOf, type FactsFile, factsOf, readSavedFacts, saveFacts, startOf } from "./facts";
 import { holesStamp } from "./movie-holes";
 import { hasOtherSeconds, movieMark } from "./movie-mark";
-import { type NativeScan, type NativeScanInput, runNativeScan } from "./native-scan";
+import { assertRan, type NativeScan, type NativeScanInput, runNativeScan } from "./native-scan";
 
 export const VOICE_SENSOR = { id: "voice", version: 1 } as const;
 
@@ -114,6 +114,7 @@ export async function makeVoice(
         webcamBox: null,
         voice: fresh,
     });
+    assertRan(scan, "voice", "The voice without the music");
     return {
         native: scan.stats,
         place: () => {

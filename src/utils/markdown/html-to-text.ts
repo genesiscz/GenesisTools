@@ -14,33 +14,59 @@ const UNSEEN = new Set(["script", "style", "noscript", "template", "svg", "del",
 const RAW = new Set(["script", "style", "noscript", "template", "svg"]);
 const EMPTY = new Set("area base br col embed hr img input link meta param source track wbr".split(" "));
 
-const NAMED: Record<string, string> = {
-    amp: "&",
-    lt: "<",
-    gt: ">",
-    quot: '"',
-    apos: "'",
-    nbsp: " ",
-    ndash: "–",
-    mdash: "—",
-    lsquo: "‘",
-    rsquo: "’",
-    ldquo: "“",
-    rdquo: "”",
-    hellip: "…",
-    deg: "°",
-    times: "×",
-    frac12: "½",
-    sup1: "¹",
-    sup2: "²",
-    sup3: "³",
-    frac14: "¼",
-    frac34: "¾",
-    minus: "−",
-    plusmn: "±",
-    micro: "µ",
-    thinsp: " ",
+/** Pairs of a name and its character, one after the other. */
+const pairsOf = (text: string) =>
+    [...text.matchAll(/(\w+) (\S+)/g)].map(([, name, sign]): [string, string] => [name, sign]);
+const GREEK = pairsOf(
+    "alpha α beta β gamma γ delta δ epsilon ε zeta ζ eta η theta θ iota ι kappa κ lambda λ mu μ nu ν xi ξ omicron ο pi π " +
+        "rho ρ sigma σ tau τ upsilon υ phi φ chi χ psi ψ omega ω"
+);
+/** The names of HTML that are no letter with an accent. A name tells large from small letters. */
+const NAMED: Readonly<Record<string, string>> = Object.fromEntries([
+    ...pairsOf('amp & AMP & lt < LT < gt > GT > quot " QUOT " apos \' copy © COPY © reg ® REG ® trade ™'),
+    ...pairsOf("ndash – mdash — lsquo ‘ rsquo ’ sbquo ‚ ldquo “ rdquo ” bdquo „ laquo « raquo » lsaquo ‹ rsaquo ›"),
+    ...pairsOf("hellip … middot · bull • dagger † Dagger ‡ permil ‰ prime ′ Prime ″ sect § para ¶ iexcl ¡ iquest ¿"),
+    ...pairsOf("deg ° times × divide ÷ minus − plusmn ± frac12 ½ frac14 ¼ frac34 ¾ sup1 ¹ sup2 ² sup3 ³ micro µ"),
+    ...pairsOf("le ≤ ge ≥ ne ≠ asymp ≈ infin ∞ radic √ sum ∑ prod ∏ larr ← uarr ↑ rarr → darr ↓ harr ↔ not ¬"),
+    ...pairsOf("euro € pound £ yen ¥ cent ¢ curren ¤ fnof ƒ ordf ª ordm º brvbar ¦ acute ´ uml ¨ cedil ¸ macr ¯"),
+    ...pairsOf("szlig ß aelig æ AElig Æ oelig œ OElig Œ oslash ø Oslash Ø eth ð ETH Ð thorn þ THORN Þ"),
+    ...pairsOf("lstrok ł Lstrok Ł dstrok đ Dstrok Đ inodot ı sigmaf ς"),
+    ...GREEK,
+    ...GREEK.map(([name, sign]) => [name[0].toUpperCase() + name.slice(1), sign.toUpperCase()]),
+]);
+/** Spaces that the words are joined with, as with any other space. */
+const SPACES = new Set(["nbsp", "ensp", "emsp", "thinsp"]);
+/** A letter and its accent, as "eacute" and "Ccaron" name them; the two together are one character. */
+const ACCENTED = /^([A-Za-z])(acute|grave|circ|uml|tilde|cedil|caron|ring|ogon|breve|macr|dblac|dot)$/;
+const ACCENTS: Readonly<Record<string, string>> = {
+    ...{ acute: "\u0301", grave: "\u0300", circ: "\u0302", uml: "\u0308", tilde: "\u0303", cedil: "\u0327" },
+    ...{
+        caron: "\u030c",
+        ring: "\u030a",
+        ogon: "\u0328",
+        breve: "\u0306",
+        macr: "\u0304",
+        dblac: "\u030b",
+        dot: "\u0307",
+    },
 };
+
+/** The character that a name of HTML stands for; an unknown name stays as it is written. */
+function namedCharacter(name: string): string {
+    if (SPACES.has(name)) {
+        return " ";
+    }
+
+    const [, letter, accent] = name.match(ACCENTED) ?? [];
+
+    if (letter && accent) {
+        const joined = `${letter}${ACCENTS[accent]}`.normalize("NFC");
+        // "gacute" is a letter, "bacute" is none: only what is one character is a name.
+        return joined.length === 1 ? joined : `&${name};`;
+    }
+
+    return Object.hasOwn(NAMED, name) ? NAMED[name] : `&${name};`;
+}
 
 function characterOf(entity: string): string {
     const code = /^#x/i.test(entity) ? Number.parseInt(entity.slice(2), 16) : Number(entity.slice(1));
@@ -49,7 +75,7 @@ function characterOf(entity: string): string {
         return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
     }
 
-    return NAMED[entity.toLowerCase()] ?? `&${entity};`;
+    return namedCharacter(entity);
 }
 
 const decoded = (text: string) =>
@@ -79,7 +105,7 @@ function isUnseen(tag: string, attributes: string): boolean {
     const bare = attributes.replace(/"[^"]*"|'[^']*'/g, "");
     // Wikipedia hides the formula itself and shows its picture.
     const isHidden =
-        (/display\s*:\s*none/i.test(style) || /(^|\s)hidden(\s|$)/i.test(bare)) && !/mwe-math/.test(attributes);
+        (/display\s*:\s*none/i.test(style) || /(^|\s)hidden(\s|=|\/|$)/i.test(bare)) && !/mwe-math/.test(attributes);
     return UNSEEN.has(tag) || isHidden || /line-through/i.test(style) || /katex-html/.test(classOf(attributes));
 }
 
@@ -174,7 +200,8 @@ class Reader {
         }
 
         if (RAW.has(tag) || tag === "math") {
-            return isEnd ? next : this.raw(tag, attributes, next);
+            // A drawing that closes itself holds nothing.
+            return isEnd || (tag === "svg" && attributes.endsWith("/")) ? next : this.raw(tag, attributes, next);
         }
 
         if (this.unseen) {
@@ -199,9 +226,7 @@ class Reader {
 
     /** A program, a drawing or a formula, as a whole. */
     private raw(tag: string, attributes: string, next: number): number {
-        const close = new RegExp(`</${tag}\\s*>`, "gi");
-        close.lastIndex = next;
-        const end = close.exec(this.html);
+        const end = this.closeOf(tag, next);
 
         if (end && !this.unseen && tag === "math") {
             this.formula(mathText(this.html.slice(next, end.index), decoded));
@@ -209,7 +234,35 @@ class Reader {
             this.formula(` ${UNREAD_FORMULA} `);
         }
 
-        return end ? end.index + end[0].length : next;
+        if (end) {
+            return end.index + end[0].length;
+        }
+
+        // A program or a sheet of rules with no end runs to the end of the page, as a browser takes it.
+        const isOpenToEnd = (tag === "script" || tag === "style") && !attributes.endsWith("/");
+        return isOpenToEnd ? this.html.length : next;
+    }
+
+    /** The end tag of an element whose content is left as a whole. A drawing and a template can hold their own kind. */
+    private closeOf(tag: string, next: number): RegExpExecArray | null {
+        const nests = tag === "svg" || tag === "template";
+        const marks = new RegExp(`<(/?)${tag}(?=[\\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>`, "gi");
+        marks.lastIndex = next;
+        let depth = 1;
+
+        for (let mark = marks.exec(this.html); mark; mark = marks.exec(this.html)) {
+            if (mark[1]) {
+                depth--;
+            } else if (nests && !(tag === "svg" && mark[0].endsWith("/>"))) {
+                depth++;
+            }
+
+            if (depth === 0) {
+                return mark;
+            }
+        }
+
+        return null;
     }
 
     /** Where this tag ends for the last time on the page. */

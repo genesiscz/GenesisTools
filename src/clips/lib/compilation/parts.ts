@@ -2,16 +2,18 @@ import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { exportInputsOf } from "@app/recorder/lib/edit";
 import { hashOf } from "@genesiscz/utils/ai/media/order";
+import { mapPool } from "@genesiscz/utils/async";
 import { formatNamed } from "@genesiscz/utils/recording-editor/formats";
 import { clipOutputUs, type EditProject } from "@genesiscz/utils/recording-editor/project";
 import { z } from "zod";
+import type { Audience } from "../audience/levels";
 import { type Clip, knownClip, movieGone } from "../clip";
 import { readCacheFile, writeJsonFile } from "../json-file";
 import { clipDir } from "../paths";
 import { contentOf } from "../studio/made-files";
 import type { CaptionState } from "./captions";
 import { type Card, cardEntry, cardKey, cardOf } from "./cards";
-import { faceNow } from "./face-now";
+import { faceForPart } from "./face-memory";
 import { textBands } from "./note-place";
 import { type EntryWords, wordsOf } from "./part-words";
 import type { Compilation, Entry, Played, TextBand, Trim } from "./types";
@@ -148,46 +150,56 @@ function movieSha({ id, movie }: Clip): string {
 
 const NOTHING_LEFT = "Nothing of this clip plays between the two ends that were chosen for it.";
 
-/** Every entry as it would be rendered now, in the order of the plan. */
-export async function planParts(compilation: Compilation): Promise<PartPlan[]> {
-    const { entries, loudness, format: formatId } = compilation;
-    const format = formatNamed(formatId);
-    const words = wordsOf(compilation);
-    const plans: PartPlan[] = [];
+/** So many clips are read at once: each one asks ffprobe and waits, and the pages of a video ask for all of them. */
+const CLIPS_AT_ONCE = 8;
 
-    for (const entry of entries) {
-        const said = words.get(entry.id) ?? { title: entry.clipId, streamer: null, lines: [] };
-        const clip = knownClip(entry.clipId);
-        const gone = clip ? movieGone(clip) : "This clip was deleted.";
+/** One entry as it would be rendered now. */
+async function planEntry(
+    compilation: Compilation,
+    { entry, said, atLeast }: { entry: Entry; said: EntryWords; atLeast: Audience | undefined }
+): Promise<PartPlan> {
+    const { loudness } = compilation;
+    const format = formatNamed(compilation.format);
+    const clip = knownClip(entry.clipId);
+    const gone = clip ? movieGone(clip) : "This clip was deleted.";
 
-        if (!clip || gone) {
-            plans.push({
-                ...{ entry, clip, ...said, gone, face: "derived", captions: "none", card: null, edit: null },
-                ...{ plays: [], texts: [], key: "", seconds: 0, wholeSec: 0, played: { fromSec: 0, toSec: 0 } },
-            });
-            continue;
-        }
-
-        const { edit: whole, kind, captions } = await faceNow(clip, format, { plan: compilation, entry });
-        const edit = asPart(trimmed(whole, entry.trim));
-        const wholeSec = secondsOf(whole);
-        const files = [...new Set(exportInputsOf(edit))].filter((path) => path !== clip.movie && existsSync(path));
-        const isEmpty = edit.clips.length === 0;
-        plans.push({
-            ...{ entry, clip, ...said, face: kind, captions, card: null, wholeSec, plays: playsOf(edit) },
-            seconds: secondsOf(edit),
-            texts: textBands(edit, format),
-            gone: isEmpty ? NOTHING_LEFT : null,
-            edit: isEmpty ? null : edit,
-            played: playedRange(whole, entry.trim, wholeSec),
-            key: partKey({
-                ...{ movieSha: movieSha(clip), edit, trim: null, format: format.id, lufs: loudness.lufs },
-                files: files.map((path) => `${basename(path)} ${contentOf(path)}`),
-            }),
-        });
+    if (!clip || gone) {
+        return {
+            ...{ entry, clip, ...said, gone, face: "derived", captions: "none", card: null, edit: null },
+            ...{ plays: [], texts: [], key: "", seconds: 0, wholeSec: 0, played: { fromSec: 0, toSec: 0 } },
+        };
     }
 
-    return plans;
+    const { edit: whole, kind, captions } = await faceForPart(clip, format, { plan: compilation, entry, atLeast });
+    const edit = asPart(trimmed(whole, entry.trim));
+    const wholeSec = secondsOf(whole);
+    const files = [...new Set(exportInputsOf(edit))].filter((path) => path !== clip.movie && existsSync(path));
+    const isEmpty = edit.clips.length === 0;
+    return {
+        ...{ entry, clip, ...said, face: kind, captions, card: null, wholeSec, plays: playsOf(edit) },
+        seconds: secondsOf(edit),
+        texts: textBands(edit, format),
+        gone: isEmpty ? NOTHING_LEFT : null,
+        edit: isEmpty ? null : edit,
+        played: playedRange(whole, entry.trim, wholeSec),
+        key: partKey({
+            ...{ movieSha: movieSha(clip), edit, trim: null, format: format.id, lufs: loudness.lufs },
+            files: files.map((path) => `${basename(path)} ${contentOf(path)}`),
+        }),
+    };
+}
+
+/** Every entry as it would be rendered now, in the order of the plan. `atLeast`: the level of the account it goes to. */
+export async function planParts(compilation: Compilation, atLeast?: Audience): Promise<PartPlan[]> {
+    const words = wordsOf(compilation);
+    return mapPool({
+        items: compilation.entries,
+        jobs: CLIPS_AT_ONCE,
+        task: (entry) => {
+            const said = words.get(entry.id) ?? { title: entry.clipId, streamer: null, lines: [] };
+            return planEntry(compilation, { entry, said, atLeast });
+        },
+    });
 }
 
 function planCard(compilation: Compilation, kind: "intro" | "end"): PartPlan[] {

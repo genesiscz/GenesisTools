@@ -25,6 +25,7 @@ struct EditorView: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.editorView")
         GeometryReader { geometry in
             if RecorderSkin.isCutout {
                 CutoutEditor(model: model) { EditorPicture(model: model, still: stillPreview) }
@@ -84,7 +85,9 @@ struct EditorPicture: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.editorPicture")
         PreviewView(model: model, still: still, clickNothing: clickNothing)
+            .equatable()
             .attentionPulse(trigger: model.previewFlash, style: Self.pulse(cornerRadius: RecorderSkin.isCutout ? 20 : 4))
             .overlay(alignment: .topTrailing) { ChangeBanners(model: model) }
             // On the preview's bottom edge: over the transport bar it covered the play buttons.
@@ -115,6 +118,7 @@ struct IconRail: View {
     @State private var cutEdges: Edge.Set = []
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.iconRail")
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 tabs
@@ -160,6 +164,7 @@ struct RailCutEdges: ViewModifier {
     @Binding var edges: Edge.Set
 
     func body(content: Content) -> some View {
+        let _ = RenderProbe.hit("recorder.railCutEdges")
         if #available(macOS 15, *) {
             content.onScrollGeometryChange(for: Edge.Set.self) { geometry in
                 var cut: Edge.Set = []
@@ -183,6 +188,7 @@ struct RailFade: View {
     private let depth: CGFloat = 24
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.railFade")
         VStack(spacing: 0) {
             LinearGradient(colors: [.black.opacity(edges.contains(.top) ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
                 .frame(height: depth)
@@ -200,6 +206,7 @@ private struct InspectorView: View {
     static let padding: CGFloat = 18
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.inspectorView")
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 switch model.tab {

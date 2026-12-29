@@ -5,6 +5,8 @@ import SwiftUI
 enum CaptionBlocks {
     /// A block this wide has room for a few words.
     static let readable: CGFloat = 110
+    /// Off: every caption stands on its own, however narrow it is.
+    static let joinKey = "recorder.timeline.joinCaptions"
     /// The next caption belongs to the same words when it comes this soon.
     static let gapUs: Int64 = 700_000
 
@@ -22,7 +24,10 @@ enum CaptionBlocks {
     }
 
     /// The captions of one row as blocks. The chosen one always stands alone, so that a hand can move it.
-    static func joined(_ captions: [Placed], chosen: String?, width: (Int64) -> CGFloat) -> [[Placed]] {
+    static func joined(_ captions: [Placed], chosen: String?, defaults: UserDefaults = .standard, width: (Int64) -> CGFloat) -> [[Placed]] {
+        guard defaults.flag(joinKey, true) else { return captions.map { [$0] } }
+        let span = HubPerf.begin("recorder.captions.blocks", "\(captions.count) captions")
+        defer { span.end() }
         var blocks: [[Placed]] = []
         for caption in captions.sorted(by: { ($0.span.lowerBound, $0.item.id) < ($1.span.lowerBound, $1.item.id) }) {
             guard let block = blocks.last, let first = block.first, let last = block.last, caption.item.id != chosen, last.item.id != chosen,
@@ -49,6 +54,7 @@ struct CaptionsBlock: View {
     let height: CGFloat
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.captionsBlock")
         if let first = captions.first, let last = captions.last {
             let from = first.span.lowerBound, words = CaptionBlocks.words(captions), width = max(8, scale.width(last.span.upperBound - from))
             LaneBlock(LaneBlock.Look(width: width, height: height, kind: .text, label: words, isSelected: false), can: [], actions: .init(tap: {}))

@@ -2,6 +2,7 @@ import { runFaceProcess } from "@app/recorder/lib/library";
 import { isInteractive } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { agentHere } from "@genesiscz/utils/cli/person";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { renderStill } from "../lib/clip-still";
@@ -50,12 +51,10 @@ async function made<T>(
 export function registerMaking(compilation: Command): void {
     compilation
         .command("build <video>")
-        .description("render the clips that changed, join all of them and lay the notes and transitions over it")
-        .option(
-            "--quality [which]",
-            `draft for the editor, full for the finished file: ${QUALITIES.join(", ")}`,
-            "draft"
+        .description(
+            "render the clips that changed and join all of them to the film under the edit. The notes, transitions and cards are only in the edit then; export makes the file that has them"
         )
+        .option("--quality [which]", `draft for the editor, full for an export: ${QUALITIES.join(", ")}`, "draft")
         .option("--lose-work", "go on although something that somebody did in the editor has no place any more")
         .option("--json", "print as JSON")
         .action(async (id: string, flags: BuildFlags & { quality: string | true }) => {
@@ -66,17 +65,17 @@ export function registerMaking(compilation: Command): void {
             }
 
             const answer = await made(flags, (request) => buildCompilation({ id, quality, ...request }));
-            const { rendered, reused, seconds, movie } = answer;
+            const { rendered, reused, seconds, movie, measured } = answer;
             show(
                 flags,
                 answer,
-                `${clock(seconds)}: ${rendered.length} rendered, ${reused.length} there already.\n${movie}`
+                `${clock(seconds)}: ${rendered.length} rendered, ${reused.length} there already.\n${movie}\nThis is the film under the edit, without its notes. The file to watch or to send: ${toolCommand("clips compilation export")} ${id}\nTook ${clock(measured.totalSec)}: parts ${measured.partsSec} s, join ${measured.joinSec} s, write ${measured.writeSec} s`
             );
         });
 
     compilation
         .command("export <video>")
-        .description("make the finished file in full quality")
+        .description("make the finished file in full quality, with the notes, the transitions, the cards and the music")
         .option("--lose-work", "go on although something that somebody did in the editor has no place any more")
         .option("--json", "print as JSON")
         .action(async (id: string, flags: BuildFlags) => {

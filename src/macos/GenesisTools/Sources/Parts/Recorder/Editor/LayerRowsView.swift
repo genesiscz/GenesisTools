@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
@@ -66,6 +67,8 @@ private struct LayerRowLabel: View, Equatable {
     let name: String
     let icon: String
     let hidden: Bool
+    /// Its keys take the place of the name on its block; the name stands at the left too.
+    let hasKeys: Bool
     let spans: [Range<Int64>]
     let scale: TimelineScale
     let selected: Bool
@@ -75,12 +78,13 @@ private struct LayerRowLabel: View, Equatable {
 
     // The callback belongs to this row's stable editor and ID.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.name == rhs.name && lhs.icon == rhs.icon && lhs.hidden == rhs.hidden
+        lhs.id == rhs.id && lhs.name == rhs.name && lhs.icon == rhs.icon && lhs.hidden == rhs.hidden && lhs.hasKeys == rhs.hasKeys
             && lhs.spans == rhs.spans && lhs.scale == rhs.scale && lhs.selected == rhs.selected
             && lhs.focused == rhs.focused && lhs.dropTarget == rhs.dropTarget
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.layerRowLabel")
         if RecorderSkin.isCutout { lane } else { classic }
     }
 
@@ -103,7 +107,7 @@ private struct LayerRowLabel: View, Equatable {
                 for span in spans {
                     let rect = CGRect(x: scale.x(span.lowerBound), y: 3, width: max(2, scale.width(span.upperBound - span.lowerBound) - 1), height: size.height - 6)
                     context.fill(Path(roundedRect: rect, cornerRadius: min(6, rect.width / 2)), with: .color(block.fill.opacity(hidden ? 0.3 : 1)))
-                    if rect.width >= needed { context.draw(words, at: CGPoint(x: rect.minX + 9, y: rect.midY), anchor: .leading) }
+                    if rect.width >= needed, !hasKeys { context.draw(words, at: CGPoint(x: rect.minX + 9, y: rect.midY), anchor: .leading) }
                 }
             }
             LaneName(word: name, height: TimelineView.sourceRowHeight, isStrong: selected) { eye(20).font(.system(size: 10.5)) }
@@ -161,16 +165,18 @@ struct LayerRowsView: View {
     @Environment(\.snapshotLayerMenu) private var snapshotLayerMenu
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.layerRowsView")
         LazyVStack(spacing: 0) {
             ForEach(model.layerRows) { row in
                 let id = "recorder.timeline.layer." + row.id
                 let selected = model.selection == .layer(row.id)
-                LayerRowLabel(id: row.id, name: row.name, icon: row.icon, hidden: row.hidden,
+                LayerRowLabel(id: row.id, name: row.name, icon: row.icon, hidden: row.hidden, hasKeys: row.media?.track != nil,
                               spans: row.spans, scale: scale, selected: selected, focused: focus == row.id,
                               dropTarget: target == row.id) {
                     model.toggleVisibility(row)
                 }
                 .equatable()
+                .overlay(alignment: .topLeading) { dots(row) }
                 .simultaneousGesture(TapGesture().onEnded { model.selectLayer(row.id); focus = row.id })
                 .focusable()
                 .focused($focus, equals: row.id)
@@ -228,6 +234,15 @@ struct LayerRowsView: View {
         }
     }
 
+    /// The keys of a layer on its block.
+    @ViewBuilder private func dots(_ row: EditorLayerRow) -> some View {
+        if let media = row.media, media.track != nil, let first = row.spans.first, let last = row.spans.last, RecorderSkin.isCutout {
+            let from = scale.x(first.lowerBound), size = CGSize(width: max(2, scale.x(last.upperBound) - from - 1), height: TimelineView.sourceRowHeight - 6)
+            KeyedDots(model: model, thing: media, id: media.id, scale: scale, from: from, size: size, choose: { model.selectLayer(media.id) }) { change in model.changeLayer(media.id, change) }
+                .offset(x: from, y: 3)
+        }
+    }
+
     @ViewBuilder private func actions(_ row: EditorLayerRow) -> some View {
         ForEach(LayerOrderCommand.allCases, id: \.self) { command in
             Button(command.rawValue) { model.moveLayer(row.id, to: command.move) }
@@ -237,7 +252,7 @@ struct LayerRowsView: View {
         Divider()
         Button(row.hidden ? "Show" : row.media == nil ? "Hide Camera" : "Hide") { model.toggleVisibility(row) }
         if let media = row.media {
-            Button("Rename…") { name = row.name; renaming = row }
+            Button("Rename…") { HubMainBusy.measure("recorder.layers.renameSheet"); name = row.name; renaming = row }
             Button("Replace File…") { model.chooseLayerFile(replacing: media) }
             Divider()
             Button("Delete", role: .destructive) { model.edit([.layerRemove(.init(id: row.id))]) }
@@ -293,8 +308,8 @@ extension EditorModel {
         item.representedObject = CommandBox(command)
     }
 
-    /// `middle` and `width` are for a new layer: a place that was taken before the file.
-    func chooseLayerFile(replacing media: EditProject.MediaLayer? = nil, at middle: CGPoint? = nil, width: Double? = nil) {
+    /// `place` is for a new layer: it was taken before the file.
+    func chooseLayerFile(replacing media: EditProject.MediaLayer? = nil, in place: LayerPlace? = nil) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = media.map { $0.kind == .image ? [UTType.image] : [UTType.movie] } ?? [.image, .movie]
         panel.canChooseDirectories = false
@@ -302,12 +317,12 @@ extension EditorModel {
         panel.prompt = media == nil ? "Add" : "Replace"
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
-            _ = self?.acceptLayerFile(url, at: middle, width: width, replacing: media)
+            _ = self?.acceptLayerFile(url, in: place, replacing: media)
         }
     }
 
     @discardableResult
-    func acceptLayerFile(_ url: URL, pointer: CGPoint? = nil, at middle: CGPoint? = nil, width: Double? = nil, replacing media: EditProject.MediaLayer? = nil) -> Bool {
+    func acceptLayerFile(_ url: URL, pointer: CGPoint? = nil, in place: LayerPlace? = nil, replacing media: EditProject.MediaLayer? = nil) -> Bool {
         guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension),
               type.conforms(to: .image) || type.conforms(to: .movie) else {
             show("Choose an image or video file.", error: true)
@@ -325,7 +340,6 @@ extension EditorModel {
         }
         let folder = URL(fileURLWithPath: project.source.video).deletingLastPathComponent()
         let defaults = DropDefaults()
-        let position = middle ?? (defaults.atPointer ? pointer : nil)
         show("Importing \(url.lastPathComponent)…", error: false)
         Task {
             do {
@@ -345,8 +359,13 @@ extension EditorModel {
                         }
                     }
                 } else {
+                    // A place keeps its room to the edges, so it needs the shape of the file, which nobody knew at the click.
+                    let shape = EditProject.MediaLayer(id: "", kind: kind, file: copied.path, startUs: start, endUs: start + 1)
+                    let picture = place == nil ? nil : await LayerSource.picture(shape, movie: AVURLAsset(url: URL(fileURLWithPath: project.source.video)), atUs: start)
+                    let aspect = picture.map { Double($0.width) / Double(max(1, $0.height)) } ?? 16.0 / 9
+                    let position = place?.middle(aspect: aspect, canvas: Double(layerCanvasSize.width / max(1, layerCanvasSize.height))) ?? (defaults.atPointer ? pointer : nil)
                     let op = EditOp.LayerAdd(kind: kind, file: copied.lastPathComponent, startUs: start,
-                                             x: position?.x ?? 0.5, y: position?.y ?? 0.5, width: width ?? defaults.width)
+                                             x: position?.x ?? 0.5, y: position?.y ?? 0.5, width: place?.width ?? defaults.width)
                     edit([.layerAdd(op)], then: { before, after in
                         let oldIDs = Set((before.layers?.media ?? []).map(\.id))
                         if let added = after.layers?.media.first(where: {

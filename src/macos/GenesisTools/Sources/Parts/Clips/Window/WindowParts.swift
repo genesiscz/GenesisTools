@@ -11,6 +11,7 @@ struct PaneMessage: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.paneMessage")
         VStack(spacing: 0) {
             Snip(size: 38, mood: isBusy ? .works : symbol == nil ? .looks : .oops).padding(.bottom, 14)
             Text(verbatim: title).font(ClipsFont.part(17)).tracking(-0.3).foregroundStyle(skin(.text)).accessibilityAddTraits(.isHeader)
@@ -50,6 +51,7 @@ struct AddressSheet: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.addressSheet")
         ClipsSheet(title: "Which stream?", about: "The app reads the chat and the sound, and finds the best moments. A long stream takes some minutes.") {
             ClipsField(title: "Address", prompt: "https://www.twitch.tv/videos/…", text: $address, isDisabled: isBusy, submit: submit)
             // The address stays in the field, so a wrong letter is corrected and not typed again.

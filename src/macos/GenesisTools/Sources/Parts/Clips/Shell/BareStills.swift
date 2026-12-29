@@ -24,6 +24,8 @@ final class BareStills {
     }
 
     private func draw() async {
+        let span = HubPerf.begin("clips.looks.bareStills", "\(waiting.count)", awaits: true)
+        defer { span.end() }
         while !waiting.isEmpty {
             let clip = waiting.removeFirst()
             do {

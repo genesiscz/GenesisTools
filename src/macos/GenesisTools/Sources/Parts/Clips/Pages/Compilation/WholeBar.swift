@@ -10,8 +10,9 @@ struct WholeBar: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
-        // Each name stands over its choice until the window is so wide that all five have their place beside it.
-        let isTight = width < 1080
+        let _ = RenderProbe.hit("clips.wholeBar")
+        // Each name stands over its choice until the window is so wide that all six have their place beside it.
+        let isTight = width < 1240
         HStack(alignment: .center, spacing: 6) {
             part("Notes", isTight) { choice("Notes", notesTitle, items: noteItems) }
             Spacer(minLength: 0)
@@ -24,6 +25,10 @@ struct WholeBar: View {
             part("Music", isTight) { choice("Music", musicTitle, symbol: "music.note", items: musicItems) }
             Spacer(minLength: 0)
             part("Same loudness", isTight) { choice("Loudness of every clip", Self.loudness(video.compilation.loudness.lufs).title, items: loudnessItems) }
+            if model.can(ClipsAPI.VideoAudience.name) {
+                Spacer(minLength: 0)
+                part("For", isTight) { VideoAudienceKey(model: model, video: video, isTight: isTight) }
+            }
         }
         .padding(.horizontal, 16)
         .frame(width: width, height: 62)
@@ -44,8 +49,8 @@ struct WholeBar: View {
                 Text(verbatim: title).lineLimit(1).truncationMode(.tail)
                 Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(skin(.second))
             }
-            // Five of them share the bar, and a long name gives way at its end.
-            .frame(maxWidth: max(76, (width - 32) / 5 - 30))
+            // Six of them share the bar, and a long name gives way at its end.
+            .frame(maxWidth: max(76, (width - 32) / 6 - 30))
             .fixedSize(horizontal: true, vertical: false)
         }
         .disabled(!model.can(ClipsAPI.CompilationSet.name))

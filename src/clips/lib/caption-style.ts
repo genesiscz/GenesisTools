@@ -161,7 +161,7 @@ const READ: Read = {
     "said-color": (look) => look.said?.fill?.color ?? look.said?.box?.color ?? null,
     "accent-color": (look) => look.accent?.fill?.color ?? null,
     font: (look) => look.type.font,
-    capitals: (look) => (look.type.case === "upper" ? "all" : "loud"),
+    capitals: (look) => (look.type.case === "upper" ? "all" : look.type.loud === false ? "none" : "loud"),
     edge: (look) => look.outline[0]?.width ?? 0,
     "edge-color": (look) => look.outline[0]?.color ?? null,
     shadow: (look) => look.shadow?.opacity ?? 0,
@@ -189,7 +189,10 @@ const WRITE: Write = {
     }),
     "accent-color": (look, color) => ({ ...look, accent: { ...look.accent, fill: { color } } }),
     font: (look, font) => ({ ...look, type: { ...look.type, font } }),
-    capitals: (look, kind) => ({ ...look, type: { ...look.type, case: kind === "all" ? "upper" : "typed" } }),
+    capitals: (look, kind) => ({
+        ...look,
+        type: { ...look.type, case: kind === "all" ? "upper" : "typed", loud: kind === "none" ? false : undefined },
+    }),
     edge: (look, width) => ({
         ...look,
         outline: width === 0 ? [] : [{ color: look.outline[0]?.color ?? DARK, width }, ...look.outline.slice(1)],
@@ -230,9 +233,20 @@ function written<K extends StyleId>(look: TextLook, id: K, value: StyleValues[K]
     return textLookSchema.parse(SafeJSON.parse(SafeJSON.stringify(next, { strict: true }), { strict: true }));
 }
 
+/** A part that is switched off has no shape and no colour: writing one would bring it back. */
+function isOfOffPart(id: StyleId, values: Partial<StyleValues>): boolean {
+    return (
+        (values.box === "none" && (id === "box-shape" || id === "box-color")) ||
+        (values.edge === 0 && id === "edge-color")
+    );
+}
+
 /** The look after a person's changes. */
 export function writeStyle(look: TextLook, values: Partial<StyleValues>): TextLook {
-    return IDS.reduce((rest, id) => (values[id] === undefined ? rest : written(rest, id, values[id])), look);
+    return IDS.reduce(
+        (rest, id) => (values[id] === undefined || isOfOffPart(id, values) ? rest : written(rest, id, values[id])),
+        look
+    );
 }
 
 export interface CaptionStyle {

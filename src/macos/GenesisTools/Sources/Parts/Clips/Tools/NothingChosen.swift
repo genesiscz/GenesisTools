@@ -9,6 +9,7 @@ struct NothingChosen: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.nothingChosen")
         ToolSection {
             Text(verbatim: says).font(ClipsFont.read()).lineSpacing(1.5).foregroundStyle(skin(.second)).monospacedDigit().fixedSize(horizontal: false, vertical: true)
         }

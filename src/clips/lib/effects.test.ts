@@ -4,12 +4,18 @@ import { applyOp, outputDurationUs, wholeProject } from "@genesiscz/utils/record
 import { alignLevels, turnsOfOther } from "./align";
 import { messagesOf } from "./chat-messages";
 import { clipSchema } from "./clip";
+import { type Built, ClipEffect } from "./clip-effect";
+import { shapeOf } from "./clip-shape";
+import { defineFact } from "./conditions";
 import { propose } from "./director";
-import { chatPunchline } from "./effects/chat-punchline";
+import { keptFor } from "./effect-fit";
+import { chatPunchline, saidAround } from "./effects/chat-punchline";
 import { chatStorm } from "./effects/chat-storm";
 import { cutOut } from "./effects/cut-out";
-import { freezeFrame } from "./effects/freeze-frame";
-import { opensWide } from "./effects/punch-in";
+import { freezeFrame, mayStop } from "./effects/freeze-frame";
+import { headCenter } from "./effects/head-center";
+import { instantReplay } from "./effects/instant-replay";
+import { opensWide, zoomOn } from "./effects/punch-in";
 import { silenceMeter } from "./effects/silence-meter";
 import { threeHooks } from "./effects/three-hooks";
 import { twoSides } from "./effects/two-sides";
@@ -530,4 +536,166 @@ test("chat texts have one place function: the punchline moves off a source capti
     expect(takenBy(chat.ops).some((text) => overlap(text.box, { x: 0.2, y: 0.66, width: 0.6, height: 0.08 }))).toBe(
         false
     );
+});
+
+describe("what stands in a cut", () => {
+    class AtFive extends ClipEffect<never[]> {
+        readonly id = "at-five";
+        readonly title = "At five";
+        readonly about = "A made-up effect.";
+        readonly group = "words";
+        readonly worth = 1;
+        readonly params = [];
+        readonly when = defineFact<null>({
+            id: "at-five",
+            phrase: "five",
+            none: "no five",
+            find: () => [{ fromSec: 5, toSec: 5.5, peakSec: 5, score: 1, sure: 1, say: "five", data: null }],
+        });
+
+        build(): Built {
+            return { ops: [], does: "Stands" };
+        }
+    }
+
+    test("an effect before a part that is kept later is not proposed", () => {
+        const proposals = (fromSec: number) =>
+            new AtFive().propose(factsWith([]), contextWith({ kept: [{ fromSec, toSec: 20 }] }));
+
+        expect(proposals(0)).toHaveLength(1);
+        expect(proposals(10)).toEqual([]);
+    });
+
+    test("a reaction in a cut is not the best moment", () => {
+        const facts = factsWith([
+            { kind: "signal", id: "scream", fromSec: 12, toSec: 13, peakSec: 12, score: 1, sure: 1, say: "a scream" },
+        ]);
+        const best = (from: number) =>
+            shapeOf({
+                facts,
+                context: contextWith({
+                    kept: [
+                        { fromSec: 0, toSec: 5 },
+                        { fromSec: from, toSec: 20 },
+                    ],
+                }),
+            }).best;
+
+        expect(best(10)?.peakSec).toBe(12);
+        expect(best(15)).toBeNull();
+    });
+});
+
+describe("a picture that stops or comes closer at the right time", () => {
+    test("no freeze inside a word that is being said", () => {
+        const rule = mayStop[3];
+        const moment = { fromSec: 10.2, toSec: 10.2, peakSec: 10.2, score: 1, sure: 1, say: "", parts: [] };
+        const facts = factsWith([{ kind: "word", fromSec: 10, toSec: 11, text: "počkej", estimated: false }]);
+        const scene = { facts, context: contextWith() };
+
+        expect(rule.check(moment, scene).ok).toBe(false);
+        expect(rule.check({ ...moment, peakSec: 10.85 }, scene).ok).toBe(true);
+    });
+
+    test("a zoom that a person moved takes the face of that time and ends with its scene", () => {
+        const first = { x: 0.1, y: 0.2, width: 0.08, height: 0.14 };
+        const later = { x: 0.7, y: 0.2, width: 0.08, height: 0.14 };
+        const facts = factsWith([...heads(0, 10, () => first), ...heads(10, 30, () => later)]);
+        const layout = [
+            { kind: "source" as const, fromSec: 0, toSec: 10 },
+            { kind: "source" as const, fromSec: 10, toSec: 13 },
+        ];
+        const zoom = zoomOn(
+            { fromSec: 4, toSec: 7, atSec: 5, scale: 1.2, easeOutSec: 0.4, leastSec: 0.6 },
+            { strength: 1.2, speed: 0.4, target: null, when: { fromSec: 12, toSec: 15 } },
+            { facts, context: contextWith({ layout }) }
+        );
+
+        expect("refused" in zoom ? null : zoom.to).toBe(13);
+        expect("refused" in zoom ? 0 : zoom.target.x).toBeGreaterThan(0.5);
+    });
+});
+
+describe("two who speak over two parts of the head layout", () => {
+    test("are shown above each other in both parts", () => {
+        const facts: Fact[] = Array.from({ length: 60 }, (_, index) => {
+            const atSec = index * 0.2;
+            const isBoth = atSec >= 3 && atSec < 9;
+            const head = (x: number, speaks: boolean): Fact => ({
+                kind: "head",
+                atSec,
+                box: { x, y: 0.2, width: 0.1, height: 0.18 },
+                mouthOpen: speaks && index % 2 === 0 ? 0.9 : 0.3,
+            });
+            return [head(0.15, true), head(0.72, isBoth)];
+        }).flat();
+        const layout = [
+            { kind: "head" as const, fromSec: 0, toSec: 5 },
+            { kind: "head" as const, fromSec: 6, toSec: 12 },
+        ];
+        const made = headCenter.build(
+            { fromSec: 0, toSec: 12, peakSec: 0, score: 1, sure: 1, say: "", parts: [] },
+            { closer: 1, aside: 0, room: null, follow: true, both: true },
+            { facts: factsWith(facts, 12), context: contextWith({ layout }) }
+        );
+        const starts =
+            "refused" in made ? [] : made.ops.flatMap((op) => (op.op === "layerAdd" ? [op.startUs ?? 0] : []));
+
+        expect(starts.some((us) => us === 6_000_000)).toBe(true);
+    });
+});
+
+describe("a replay of a moment that is talked over", () => {
+    test("counts the words to the end of the range that plays again", () => {
+        const motion: Fact[] = Array.from({ length: 30 }, (_, index) => ({
+            kind: "motion",
+            atSec: index * 0.5,
+            columns: 2,
+            cells: index * 0.5 === 11 ? "ffffffff" : "10101010",
+        }));
+        const facts = factsWith([
+            ...motion,
+            ...speech(10.3, "a b c d"),
+            { kind: "sound", label: "laugh", fromSec: 9.8, toSec: 10.4, score: 0.9 },
+            { kind: "loudness", atSec: 10, z: 4 },
+            ...heads(0, 20, () => ({ x: 0.83, y: 0.1, width: 0.07, height: 0.13 })),
+        ]);
+        const { why, moments } = instantReplay.consider({ facts, context: contextWith() });
+
+        expect([why, ...moments.map((item) => item.why)].join(" ")).toContain("words are said");
+    });
+});
+
+describe("what a pass over the clips keeps", () => {
+    test("a full cache takes no more, and a clip that is gone gives its room back", () => {
+        const kept = keptFor<number>(2);
+        for (const [index, id] of ["a", "b", "c"].entries()) {
+            kept.set(id, index);
+        }
+
+        expect(["a", "b", "c"].map((id) => kept.get(id))).toEqual([0, 1, undefined]);
+        kept.only(new Set(["b", "c"]));
+        kept.set("c", 2);
+        expect(["a", "b", "c"].map((id) => kept.get(id))).toEqual([undefined, 1, 2]);
+    });
+});
+
+test("finds the words around a second as a look at every word would", () => {
+    const words = Array.from({ length: 300 }, (_, index) => {
+        const fromSec = (index * 53) % 200;
+        return {
+            fromSec,
+            toSec: fromSec + (index % 3),
+            text: index % 4 === 0 ? "ano" : `slovo${"x".repeat(index % 5)}`,
+        };
+    });
+    const around = saidAround(words);
+
+    for (const atSec of [0, 7.5, 60, 199, 260]) {
+        const slow = words
+            .filter((word) => word.toSec <= atSec + 1 && word.fromSec >= atSec - 12)
+            .map((word) => word.text)
+            .filter((word) => word.length >= 5);
+        expect(around(atSec).sort()).toEqual(slow.sort());
+    }
 });

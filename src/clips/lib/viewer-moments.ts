@@ -84,15 +84,23 @@ export function groupViewerClips<C extends ViewerClip>(clips: readonly C[]): Vie
 
 function peakOf(clips: readonly ViewerClip[]): number {
     const edges = [...new Set(clips.flatMap((clip) => [clip.atSec, endOf(clip)]))].sort((a, b) => a - b);
+    const starts = [...clips].sort((a, b) => a.atSec - b.atSec);
+    const ends = [...clips].sort((a, b) => endOf(a) - endOf(b));
     let best = { weight: 0, atSec: clips[0].atSec };
+    let [started, ended, weight] = [0, 0, 0];
 
+    // Between two edges stands every clip that started at the first or before it and has not ended there.
     for (let i = 0; i + 1 < edges.length; i++) {
-        const inside = (edges[i] + edges[i + 1]) / 2;
-        const weight = clips
-            .filter((clip) => clip.atSec <= inside && endOf(clip) >= inside)
-            .reduce((sum, clip) => sum + weightOf(clip), 0);
+        while (started < starts.length && starts[started].atSec <= edges[i]) {
+            weight += weightOf(starts[started++]);
+        }
 
-        if (weight > best.weight) {
+        while (ended < ends.length && endOf(ends[ended]) <= edges[i]) {
+            weight -= weightOf(ends[ended++]);
+        }
+
+        // What adding and taking away leaves behind is no second peak.
+        if (weight > best.weight + 1e-9) {
             best = { weight, atSec: edges[i] + PEAK_OF_ONE * (edges[i + 1] - edges[i]) };
         }
     }
@@ -101,8 +109,10 @@ function peakOf(clips: readonly ViewerClip[]): number {
 }
 
 /** At most so many people made these clips. A clip that names nobody counts as one of its own. */
-const mostViewers = (clips: readonly ViewerClip[]): number =>
-    new Set(clips.map((clip, index) => clip.maker ?? `clip ${index}`)).size;
+const mostViewers = (clips: readonly ViewerClip[]): number => {
+    const named = clips.flatMap(({ maker }) => maker ?? []);
+    return new Set(named).size + clips.length - named.length;
+};
 
 /** The number that is true: people, when each clip says whose it is, else clips. */
 export function countOf(clips: readonly ViewerClip[]): { count: number; counts: "viewers" | "clips" } {
@@ -179,8 +189,10 @@ export function withoutStream(reason: string, stream: string): string | null {
     const whole = new Set(wordsIn(stream));
     const isTitle = (name: string) => {
         const words = wordsIn(name);
-        const same = words.filter((word) => whole.has(word)).length;
-        return same === whole.size || (words.length >= TITLE.words && same >= TITLE.share * words.length);
+        const inTitle = words.filter((word) => whole.has(word));
+        // A word that is said three times covers one word of the title, not three.
+        const isAll = whole.size > 0 && new Set(inTitle).size === whole.size;
+        return isAll || (words.length >= TITLE.words && inTitle.length >= TITLE.share * words.length);
     };
     // A name can have quotes of its own.
     const names = reason
@@ -217,18 +229,25 @@ export function viewerMoments(clips: readonly ViewerClip[]): Moment[] {
 /** One list from two signals: moments that overlap are one, with both scores and both reasons. */
 export function joinMoments(heard: readonly Moment[], clipped: readonly Moment[]): Moment[] {
     const left = [...clipped];
-    const joined = heard.map((moment) => {
-        const index = left.findIndex(
-            (other) => other.peakSec >= moment.fromSec - 5 && other.peakSec <= moment.toSec + 5
-        );
+    const take = (fits: (other: Moment) => boolean): Moment | undefined => {
+        const index = left.findIndex(fits);
+        return index < 0 ? undefined : left.splice(index, 1)[0];
+    };
+    // Those whose peak a heard moment holds come first; then an overlap of the two stretches is enough.
+    const byPeak = heard.map((moment) =>
+        take((other) => other.peakSec >= moment.fromSec - 5 && other.peakSec <= moment.toSec + 5)
+    );
+    const joined = heard.map((moment, i) => {
+        const other = byPeak[i] ?? take((item) => item.fromSec <= moment.toSec + 5 && item.toSec >= moment.fromSec - 5);
 
-        if (index < 0) {
+        if (!other) {
             return moment;
         }
 
-        const [other] = left.splice(index, 1);
         return {
             ...moment,
+            fromSec: Math.min(moment.fromSec, other.peakSec),
+            toSec: Math.max(moment.toSec, other.peakSec),
             peakSec: other.peakSec,
             clipped: other.clipped,
             title: other.title,

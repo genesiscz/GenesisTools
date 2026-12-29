@@ -112,10 +112,12 @@ extension EditorModel {
         edit([.unshape(EditOp.Unshape(id: id))])
     }
 
+    /// With keys a new place, size, opacity or turn is a key at the playhead.
     func updateText(_ id: String, _ change: (inout EditProject.TextNote) -> Void) {
+        let us = restUs
         self.change { project in
             guard var list = project.texts, let index = list.firstIndex(where: { $0.id == id }) else { return }
-            change(&list[index])
+            list[index] = list[index].changed(atSourceUs: us, change)
             project.texts = list
         }
     }
@@ -160,10 +162,12 @@ extension EditorModel {
         edit([.unredact(EditOp.Unredact(id: id))])
     }
 
+    /// With keys a new strength or aim is a key at the playhead.
     func updateZoom(_ id: String, _ change: (inout EditProject.Zoom) -> Void) {
+        let us = restUs
         self.change { project in
             guard let index = project.zooms.firstIndex(where: { $0.id == id }) else { return }
-            change(&project.zooms[index])
+            project.zooms[index] = project.zooms[index].changed(atSourceUs: us, change)
         }
     }
 

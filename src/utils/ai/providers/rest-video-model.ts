@@ -36,12 +36,26 @@ export interface RestVideo {
 }
 
 const QUESTION_MS = 60_000;
-const LOAD_MS = 10 * 60_000;
+/** For a file that goes in or comes out, and for the paid request: ending that one early makes a lost answer. */
+export const LOAD_MS = 10 * 60_000;
 const operationSchema = z.object({ id: z.string().min(1) });
 
+const withDeadline = (ms: number, signal?: AbortSignal | null) =>
+    signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+
 /** One request of a service with JSON in and out. A refusal keeps its status and its headers. */
-export async function restJson(url: string, init: RequestInit, transport: typeof fetch = fetch): Promise<unknown> {
-    const answer = await transport(url, init);
+export async function restJson({
+    url,
+    init,
+    transport = fetch,
+    timeoutMs = QUESTION_MS,
+}: {
+    url: string;
+    init: RequestInit;
+    transport?: typeof fetch;
+    timeoutMs?: number;
+}): Promise<unknown> {
+    const answer = await transport(url, { ...init, signal: withDeadline(timeoutMs, init.signal) });
     const text = await answer.text();
 
     if (!answer.ok) {
@@ -66,8 +80,6 @@ const textHeaders = (headers: Record<string, string | undefined> | undefined): R
 /** A service as a video model of the AI SDK. The paid request leaves here once; who may call it stands in `media/gate.ts`. */
 export function restVideoModel(service: RestVideo, modelId: string): VideoModelV4 {
     const response = () => ({ timestamp: new Date(), modelId, headers: undefined });
-    const withDeadline = (ms: number, signal?: AbortSignal) =>
-        signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
 
     return {
         specificationVersion: "v4",
@@ -88,15 +100,17 @@ export function restVideoModel(service: RestVideo, modelId: string): VideoModelV
 
             const headers = { "content-type": "application/json", ...textHeaders(ask.headers), ...service.headers };
             const url = service.startUrl(modelId, ask);
-            const answer = await restJson(url, { method: "POST", headers, body }, service.fetch);
+            const init = { method: "POST", headers, body, signal: ask.abortSignal };
+            const answer = await restJson({ url, init, transport: service.fetch, timeoutMs: LOAD_MS });
             return { operation: { id: service.idOf(answer) }, warnings: [], response: response() };
         },
 
         async doStatus({ operation, abortSignal }) {
             const { id } = operationSchema.parse(operation);
             const { headers } = service;
-            const asked = { headers, signal: withDeadline(QUESTION_MS, abortSignal) };
-            const answer = service.read(await restJson(service.statusUrl(id), asked, service.fetch));
+            const init = { headers, signal: abortSignal };
+            const asked = { url: service.statusUrl(id), init, transport: service.fetch };
+            const answer = service.read(await restJson(asked));
 
             if (answer.status !== "completed") {
                 return { ...answer, response: response() };

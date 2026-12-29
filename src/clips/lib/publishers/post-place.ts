@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { z } from "zod";
 import { CLIP_PLATFORMS } from "../channels";
 import type { Ask } from "../service/areas/today/ask";
@@ -156,7 +157,13 @@ export function planCards(rows: readonly PlanRow[]): PlanCard[] {
 
     for (const row of rows) {
         const key = `${row.clipId}@${Math.floor(Date.parse(row.at) / 60_000)}`;
-        cards.set(key, [...(cards.get(key) ?? []), row]);
+        const card = cards.get(key);
+
+        if (card) {
+            card.push(row);
+        } else {
+            cards.set(key, [row]);
+        }
     }
 
     return [...cards.values()].map((list) => ({
@@ -173,7 +180,13 @@ export function planDays(rows: readonly PlanRow[]): Array<{ day: string; cards: 
 
     for (const row of rows) {
         const day = new Date(row.at).toLocaleDateString("en-CA");
-        days.set(day, [...(days.get(day) ?? []), row]);
+        const list = days.get(day);
+
+        if (list) {
+            list.push(row);
+        } else {
+            days.set(day, [row]);
+        }
     }
 
     return [...days].map(([day, list]) => ({ day, cards: planCards(list) }));
@@ -233,7 +246,9 @@ export function planAsks(
     const [next, ...more] = rows.filter((row) => row.state === "planned");
 
     if (next && !(clock.daemon && clock.armed)) {
-        const why = clock.daemon ? "the task of clips is not in tools daemon" : "tools daemon does not run";
+        const why = clock.daemon
+            ? `the task of clips is not in ${toolCommand("daemon")}`
+            : `${toolCommand("daemon")} does not run`;
         const others = more.length > 0 ? ` and ${more.length} more` : "";
         asks.unshift({
             key: "post:clock",

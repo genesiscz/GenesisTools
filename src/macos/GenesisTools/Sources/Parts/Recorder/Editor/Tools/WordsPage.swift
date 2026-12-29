@@ -6,6 +6,7 @@ struct WordsPage: View {
     let context: ToolContext
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.wordsPage")
         WithWordCuts(model: model) { cuts in
             ToolPage(.words, says: Self.says(model)) {
                 if model.hasTranscript { WordCutTiles(model: model, cuts: cuts) } else { TranscribeRow(model: model) }
@@ -16,6 +17,7 @@ struct WordsPage: View {
                     } else {
                         ToolSection { InspectorNote("Choose a word in the text to cut it out, hear it or correct it. With Shift you choose every word up to it.") }
                     }
+                    ToolExtra("words")
                     WordCutValues(model: model, cuts: cuts)
                     ToolSection { ReplaceWordsRow(model: model) }
                 } else {
@@ -42,6 +44,7 @@ private struct WordsList: View {
     @AppStorage("recorder.words.asLines") private var asLines = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.wordsList")
         if model.hasTranscript {
             ToolSection("What is said") {
                 if asLines { CaptionLineRows(model: model) } else { TranscriptPaper(model: model) }
@@ -57,15 +60,16 @@ private struct PickedWords: View {
     @Bindable var model: EditorModel
 
     var body: some View {
-        let words = model.picked, isOneLine = model.pickedWords.map { $0.lowerBound.line == $0.upperBound.line } ?? false
+        let _ = RenderProbe.hit("recorder.pickedWords")
+        let words = model.picked, said = words.map(\.reads).filter { !$0.isEmpty }.joined(separator: " "), isOneLine = model.pickedWords.map { $0.lowerBound.line == $0.upperBound.line } ?? false
         if let span = model.pickedSpan {
             let isOut = words.allSatisfy(model.isOut)
             ToolSection(words.count == 1 ? "This word" : "These \(words.count) words") {
                 if isOneLine {
-                    InspectorTextField("He says", value: words.map(\.word).joined(separator: " "), move: { _ in }, settle: { model.correctPicked($0) })
+                    InspectorTextField("He says", value: said, move: { _ in }, settle: { model.correctPicked($0) })
                         .accessibilityIdentifier("recorder.words.says").instantTooltip("Type what is really said there. The captions say it too")
                 } else {
-                    Text(verbatim: words.map(\.word).joined(separator: " ")).font(.system(size: 13, weight: .semibold)).foregroundStyle(RecorderPalette.text).lineLimit(3)
+                    Text(verbatim: said).font(.system(size: 13, weight: .semibold)).foregroundStyle(RecorderPalette.text).lineLimit(3)
                 }
                 HStack(spacing: 8) {
                     if isOut {
@@ -79,14 +83,21 @@ private struct PickedWords: View {
                     }
                 }
                 .padding(.vertical, 3)
+                if isOneLine, words.allSatisfy(\.isHidden) {
+                    Button { model.correctPicked(said) } label: { Label("Show in the captions", systemImage: "captions.bubble") }
+                        .buttonStyle(EditorKeyStyle(height: 34, fills: true)).instantTooltip("He says it, and no caption shows it now").accessibilityIdentifier("recorder.words.show").padding(.vertical, 3)
+                }
+                ToolExtra("words.chosen")
                 if words.contains(where: \.estimated) { InspectorNote("The times of these words are estimated from their letters. Listen before you cut.") }
+                if !isOut, EditorModel.takesMore(span, than: said) { InspectorNote("This is longer than it takes to say: \(EditorModel.seconds(span.upperBound - span.lowerBound)). A pause or something else goes with it.") }
             } trailing: { Text(verbatim: isOut ? "cut out" : "\(model.shownStart(span)), \(EditorModel.seconds(span.upperBound - span.lowerBound))") }
         }
     }
 
     private func listen(_ span: Range<Int64>) {
         let spans = TimelineMap.outputSpans(fromUs: span.lowerBound, toUs: span.upperBound, in: model.project)
-        if let first = spans.first, let last = spans.last { model.play(fromUs: first.fromUs, untilUs: last.toUs) }
+        // Clips in another order put the chosen words apart: only their parts play, not what lies between.
+        model.play(spans.map { $0.fromUs..<$0.toUs })
     }
 }
 

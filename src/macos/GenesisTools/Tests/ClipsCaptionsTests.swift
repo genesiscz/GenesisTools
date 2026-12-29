@@ -33,6 +33,23 @@ final class ClipsCaptionsTests: ClipsWindowCase {
         try await until("no captions") { model.look?.captions.value == "off" }
     }
 
+    /// The page of the whole clip chooses with the gallery closed. The next clips get that style, and not the one before it.
+    func testAStyleThatIsChosenWithTheGalleryClosedIsTheOneThatCounts() async throws {
+        let backend = try fixture()
+        let model = try await openGallery(backend)
+        model.choose(style: try style("candy", model))
+        await model.changing?.value
+        model.gallery.close()
+        let next = try XCTUnwrap(model.look?.captions.options.first { !["off", "candy"].contains($0.id) && model.gallery.style($0.id) != nil })
+        model.set(.captions, to: next.id)
+        XCTAssertEqual(model.captionStyleTitle, model.gallery.style(next.id)?.title, "the name changes with the click")
+        model.keepLook(for: .all)
+        try await until("the look for the next clips") { model.notice?.text.contains("starts like this one") == true }
+        XCTAssertEqual(model.gallery.chosen?.id, next.id)
+        XCTAssertEqual(backend.asked["captions.set"]?["remember"] as? String, "all")
+        XCTAssertEqual(backend.asked["captions.set"]?["styleId"] as? String, next.id)
+    }
+
     func testAControlShowsUnderTheHandAndIsAChangeOfTheStyle() async throws {
         let model = try await openGallery()
         model.choose(style: try style("candy", model))

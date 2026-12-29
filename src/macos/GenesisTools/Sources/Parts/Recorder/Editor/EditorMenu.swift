@@ -236,6 +236,7 @@ private struct ShortcutsSheet: View {
     let done: () -> Void
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.shortcutsSheet")
         VStack(alignment: .leading, spacing: 14) {
             Text("Keyboard Shortcuts").font(.system(size: 15, weight: .semibold))
             ScrollView {
@@ -307,20 +308,20 @@ final class EditorMenuTarget: NSObject, NSMenuItemValidation {
 
     /// The library's hover scrub (on by default), a View menu item with a check mark.
     @objc func toggleHoverScrub(_ sender: Any?) {
-        let on = UserDefaults.standard.object(forKey: LibraryModel.hoverScrubKey) as? Bool ?? true
+        let on = UserDefaults.standard.flag(LibraryModel.hoverScrubKey, true)
         UserDefaults.standard.set(!on, forKey: LibraryModel.hoverScrubKey)
     }
 
     /// Snapping on the timeline (on by default), a View menu item with a check mark.
     @objc func toggleSnap(_ sender: Any?) {
-        let on = UserDefaults.standard.object(forKey: EditorModel.snapKey) as? Bool ?? true
+        let on = UserDefaults.standard.flag(EditorModel.snapKey, true)
         UserDefaults.standard.set(!on, forKey: EditorModel.snapKey)
     }
 
     /// On by default: the keys without ⌘ (S splits, Z zooms…). Off for a user who presses them by mistake.
     static let singleKeysKey = "recorder.editor.singleKeys"
 
-    static var singleKeysOn: Bool { UserDefaults.standard.object(forKey: singleKeysKey) as? Bool ?? true }
+    static var singleKeysOn: Bool { UserDefaults.standard.flag(singleKeysKey, true) }
 
     /// A key with no modifier at all (S, Z, Space): it runs only while Single-Key Shortcuts is on; ⇧←, ← and Esc stay.
     static func isSingleKey(_ command: EditorCommand) -> Bool {
@@ -332,7 +333,7 @@ final class EditorMenuTarget: NSObject, NSMenuItemValidation {
     }
 
     @objc func toggleSnapHaptic(_ sender: Any?) {
-        let on = UserDefaults.standard.object(forKey: EditorModel.snapHapticKey) as? Bool ?? true
+        let on = UserDefaults.standard.flag(EditorModel.snapHapticKey, true)
         UserDefaults.standard.set(!on, forKey: EditorModel.snapHapticKey)
     }
 
@@ -365,6 +366,7 @@ final class EditorMenuTarget: NSObject, NSMenuItemValidation {
     }
 
     @objc func showShortcuts(_ sender: Any?) {
+        HubMainBusy.measure("recorder.shortcuts.open")
         ShortcutsPresenter.show(on: NSApp.keyWindow)
     }
 
@@ -387,7 +389,7 @@ final class EditorMenuTarget: NSObject, NSMenuItemValidation {
         }
         if item.action == #selector(addLane(_:)) { return EditorWindows.shared.frontModel() != nil }
         if item.action == #selector(toggleSnap(_:)) {
-            item.state = (UserDefaults.standard.object(forKey: EditorModel.snapKey) as? Bool ?? true) ? .on : .off
+            item.state = UserDefaults.standard.flag(EditorModel.snapKey, true) ? .on : .off
             return true
         }
         if item.action == #selector(toggleSingleKeys(_:)) {
@@ -395,11 +397,11 @@ final class EditorMenuTarget: NSObject, NSMenuItemValidation {
             return true
         }
         if item.action == #selector(toggleSnapHaptic(_:)) {
-            item.state = (UserDefaults.standard.object(forKey: EditorModel.snapHapticKey) as? Bool ?? true) ? .on : .off
+            item.state = UserDefaults.standard.flag(EditorModel.snapHapticKey, true) ? .on : .off
             return true
         }
         if item.action == #selector(toggleHoverScrub(_:)) {
-            item.state = (UserDefaults.standard.object(forKey: LibraryModel.hoverScrubKey) as? Bool ?? true) ? .on : .off
+            item.state = UserDefaults.standard.flag(LibraryModel.hoverScrubKey, true) ? .on : .off
             return true
         }
         guard let box = item.representedObject as? CommandBox else { return true }

@@ -23,6 +23,8 @@ export const HIGGSFIELD_TOOL = "higgsfield";
 export type RunTool = (args: readonly string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 const ANSWER_MS = 120_000;
+/** States of a job that will never have a result. */
+const ENDED: ReadonlySet<string> = new Set(["failed", "nsfw", "canceled", "cancelled"]);
 
 export const runHiggsfield: RunTool = async (args) => {
     const child = Bun.spawn([HIGGSFIELD_TOOL, ...args], {
@@ -60,11 +62,15 @@ const jobSchema = z.looseObject({
 });
 const jobsOf = (answer: unknown) => z.array(jobSchema).parse([answer].flat());
 
-function argsOf(
-    model: string,
-    ask: Pick<MediaAsk, "prompt" | "aspect" | "seconds" | "size">,
-    first?: string
-): string[] {
+function argsOf({
+    model,
+    ask,
+    first,
+}: {
+    model: string;
+    ask: Pick<MediaAsk, "prompt" | "aspect" | "seconds" | "size">;
+    first?: string;
+}): string[] {
     const { prompt, aspect, seconds, size } = ask;
     return [
         model,
@@ -112,7 +118,16 @@ export function higgsfieldCliModel(run: RunTool, modelId: string): VideoModelV4 
                 throw new NotSentError("The Higgsfield tool needs words");
             }
 
-            const args = argsOf(modelId, { prompt, aspect, seconds, size }, firstPath(ask));
+            let first: string | undefined;
+
+            // The tool was not run yet, so a picture that cannot be written down costs nothing.
+            try {
+                first = firstPath(ask);
+            } catch (error) {
+                throw new NotSentError(error instanceof Error ? error.message : String(error), { cause: error });
+            }
+
+            const args = argsOf({ model: modelId, ask: { prompt, aspect, seconds, size }, first });
             const [job] = jobsOf(await asked(run, ["generate", "create", ...args]));
 
             if (!job) {
@@ -126,13 +141,21 @@ export function higgsfieldCliModel(run: RunTool, modelId: string): VideoModelV4 
             const { id } = z.object({ id: z.string() }).parse(operation);
             const [job] = jobsOf(await asked(run, ["generate", "get", id]));
 
-            if (job?.status === "completed" && job.result_url) {
+            const state = job?.status?.toLowerCase();
+
+            if (state === "completed") {
+                // The name of the address is a guess: a finished job without it must not be asked forever.
+                if (!job?.result_url) {
+                    const error = `completed without a result address (job ${id})`;
+                    return { status: "error", error, response: response() };
+                }
+
                 const video = { type: "url" as const, url: job.result_url, mediaType: "video/mp4" };
                 return { status: "completed", videos: [video], warnings: [], response: response() };
             }
 
-            return job?.status === "failed" || job?.status === "nsfw" || job?.status === "canceled"
-                ? { status: "error", error: job.status, response: response() }
+            return state && ENDED.has(state)
+                ? { status: "error", error: state, response: response() }
                 : { status: "pending", response: response() };
         },
     };
@@ -173,7 +196,7 @@ export const higgsfieldCliMedia = (run: RunTool): MediaFeatures => ({
         return mine.length === 1 && mine[0] ? { id: mine[0].id } : null;
     },
     async quote({ ask, model }) {
-        const answer = await asked(run, ["generate", "cost", ...argsOf(model, ask)]);
+        const answer = await asked(run, ["generate", "cost", ...argsOf({ model, ask })]);
         return { usd: null, credits: z.looseObject({ credits: z.number() }).parse(answer).credits };
     },
 });

@@ -18,9 +18,19 @@ public struct TransportClock: View {
         self.label = label
     }
 
+    private struct Read: Equatable { let clock: ObjectIdentifier; let durationUs: Int64 }
+
     public var body: some View {
+        // The clock of a live edit moves 30 times a second and the text ten times.
+        ClockReader(key: Read(clock: ObjectIdentifier(clock), durationUs: durationUs)) { label(clock.outUs) } content: { time in
+            face(time)
+        }
+    }
+
+    @ViewBuilder private func face(_ time: String) -> some View {
+        let _ = RenderProbe.hit("kit.transportClock")
         HStack(spacing: 6) {
-            Text(verbatim: label(clock.outUs)).foregroundStyle(skin.colors.text)
+            Text(verbatim: time).foregroundStyle(skin.colors.text)
             Text(verbatim: "/").foregroundStyle(skin.colors.dim)
             Text(verbatim: label(durationUs)).foregroundStyle(skin.colors.dim)
         }
@@ -28,7 +38,7 @@ public struct TransportClock: View {
         // One element, "Time, 00:12.5 of 00:44.8", not three texts with a bare slash between them.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Time")
-        .accessibilityValue("\(label(clock.outUs)) of \(label(durationUs))")
+        .accessibilityValue("\(time) of \(label(durationUs))")
         .accessibilityIdentifier(identifier)
     }
 }
@@ -70,6 +80,7 @@ public struct TransportButtons: View {
     @Environment(\.editorSkin) private var skin
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.transportButtons")
         if skin.look == .cutout {
             HStack(spacing: 6) {
                 IconButton(systemName: "backward.end.fill", tooltip: tips.back, size: 14, action: toStart)
@@ -140,6 +151,7 @@ public struct TransportZoom: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.transportZoom")
         ViewThatFits(in: .horizontal) {
             controls(slider: true)
             controls(slider: false)
@@ -148,7 +160,7 @@ public struct TransportZoom: View {
 
     /// No part of the line is filled: the scale has no amount.
     @ViewBuilder private var scale: some View {
-        if skin.look == .cutout { EditorSlider(value: level, in: range).environment(\.editorSkin, skin.colored(.clear)) } else { Slider(value: level, in: range) }
+        if skin.look == .cutout { EditorSlider(value: level, in: range).environment(\.editorSkin, skin.colored(.clear)).environment(\.sliderNumber, .needless("how far the timeline is zoomed")) } else { Slider(value: level, in: range) }
     }
 
     private func controls(slider: Bool) -> some View {
@@ -190,10 +202,18 @@ public struct TransportScrubber: View {
         self.seek = seek
     }
 
+    /// The whole movie, however short. A slider takes no empty range, so one without a length has a stand-in and is off.
+    static func range(durationUs: Int64) -> ClosedRange<Double> { 0...Double(max(1, durationUs)) }
+
+    static func inside(_ us: Double, durationUs: Int64) -> Int64 { min(max(0, durationUs), max(0, Int64(us))) }
+
     public var body: some View {
+        let _ = RenderProbe.hit("kit.transportScrubber")
         HStack(spacing: 10) {
             Text(verbatim: label(clock.outUs)).monospacedDigit()
-            Slider(value: Binding(get: { Double(min(durationUs, clock.outUs)) }, set: { seek(Int64($0)) }), in: 0...Double(max(1_000_000, durationUs)))
+            Slider(value: Binding(get: { Double(Self.inside(Double(clock.outUs), durationUs: durationUs)) },
+                                  set: { seek(Self.inside($0, durationUs: durationUs)) }), in: Self.range(durationUs: durationUs))
+                .disabled(durationUs <= 0)
                 .labelsHidden()
                 .controlSize(.mini)
                 .accessibilityLabel("Place in the movie")

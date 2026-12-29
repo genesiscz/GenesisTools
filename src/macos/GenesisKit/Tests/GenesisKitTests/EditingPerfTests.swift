@@ -105,7 +105,7 @@ final class EditingPerfTests: XCTestCase {
             let clock = Clock()
             let tick = { (index: Int) in clock.outUs = Int64(index) * 200_000 }
             arms["playhead, SwiftUI", default: []].append(try await cost(
-                TimelinePlayhead(clock: clock, scale: scale, durationUs: 60_000_000, top: 26, bottom: 240, identifier: "bench", seek: { _ in }), step: tick))
+                TimelinePlayhead(clock: clock, scale: scale, durationUs: 60_000_000, top: 26, bottom: 240, trailing: 28, identifier: "bench", seek: { _ in }), step: tick))
             arms["playhead, layers", default: []].append(try await cost(LayerPlayhead(clock: clock, scale: scale), step: tick))
             let blocks = Blocks()
             arms["one of 60 blocks dragged", default: []].append(try await cost(Lane(blocks: blocks, scale: scale), step: { index in

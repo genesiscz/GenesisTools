@@ -8,6 +8,7 @@ struct AudioInspector: View {
     @AppStorage(EditorModel.soundLanesShownKey) private var soundsShown = true
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.audioInspector")
         let audio = model.project.audio
         if model.waveform.loaded && !model.waveform.hasAudio && model.soundRows.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
@@ -46,17 +47,12 @@ struct VolumeSection: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.volumeSection")
         let audio = model.project.audio
         VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(text: "Volume", value: volumeLabel(audio.volume))
-            // 0 dB (100%) snaps, so the original level is easy to find again.
-            EditorSlider(value: Binding(get: { audio.volume }, set: { value in
-                let stepped = (value * 20).rounded() / 20
-                model.setAudio { $0.volume = abs(stepped - 1) < 0.06 ? 1 : stepped }
-            }), in: 0...2)
-                .accessibilityLabel("Volume")
-                .accessibilityValue(volumeLabel(audio.volume))
-                .accessibilityIdentifier("recorder.audio.volume")
+            InspectorSlider("Volume", words: NumberWords.percent, value: audio.volume, in: 0...2, step: 0.01, aside: decibels(audio.volume), id: "recorder.audio.volume") { value in
+                model.setAudio { $0.volume = value }
+            }
             HStack {
                 Text("Mute").font(.system(size: 10.5)).foregroundStyle(RecorderPalette.dim)
                 Spacer()
@@ -74,6 +70,7 @@ struct NormalizeButton: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.normalizeButton")
         WideButton(title: model.isNormalizing ? "Measuring the Loudness…" : "Normalize Loudness", systemImage: "waveform.badge.magnifyingglass") {
             model.normalizeLoudness()
         }
@@ -93,15 +90,18 @@ struct NoiseReductionSection: View {
     @Bindable var model: EditorModel
     /// The cleaned preview: whether one is being made, and whether it plays.
     @State private var preview = AudioPreviewPlayer()
+    @GenReduceMotion private var reduceMotion
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.noiseReductionSection")
         let denoise = model.project.audio.denoise
         let tracks = max(1, model.audioTrackCount)
         VStack(alignment: .leading, spacing: 8) {
-            SwitchRow("Reduce noise", isOn: Binding(get: { denoise != nil }, set: { on in model.setDenoise(enabled: on) }))
+            SwitchRow("Reduce noise", isOn: Binding(get: { denoise != nil }, set: { on in model.setDenoise(enabled: on) }).disclosing(reduceMotion: reduceMotion))
                 .instantTooltip("Turns fan and room hum down in the export; the preview plays the sound as recorded, Preview plays it cleaned")
                 .accessibilityIdentifier("recorder.audio.denoise")
             if let denoise {
+                VStack(alignment: .leading, spacing: 8) {
                 ForEach(0..<tracks, id: \.self) { index in
                     VStack(alignment: .leading, spacing: 4) {
                         if tracks > 1 {
@@ -110,10 +110,9 @@ struct NoiseReductionSection: View {
                                 .accessibilityIdentifier("recorder.audio.denoise.track\(index)")
                         }
                         if denoise.cleans(track: index) {
-                            InspectorSlider(tracks > 1 ? "Track \(index + 1) strength" : "Strength", shows: Self.strengthLabel(denoise.strength(ofTrack: index)), value: denoise.strength(ofTrack: index), in: 1...40,
+                            InspectorSlider(tracks > 1 ? "Track \(index + 1) strength" : "Strength", words: Self.strengthLabel, value: denoise.strength(ofTrack: index), in: 1...40,
                                             id: "recorder.audio.denoise.strength\(index)",
-                                            spoken: tracks > 1 ? "Track \(index + 1) noise reduction" : "Noise reduction",
-                                            spokenValue: Self.strengthLabel(denoise.strength(ofTrack: index))) { value in
+                                            spoken: tracks > 1 ? "Track \(index + 1) noise reduction" : "Noise reduction") { value in
                                 model.setDenoiseStrength(index, reductionDb: value)
                             }
                         }
@@ -137,8 +136,11 @@ struct NoiseReductionSection: View {
                 Text("12 dB takes hum away; above 25 dB words start to blur. Only the export and Preview are cleaned.")
                     .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                     .fixedSize(horizontal: false, vertical: true)
+                }
+                .transition(.genReveal)
             }
         }
+        .clipped()
     }
 
     static func strengthLabel(_ db: Double) -> String { "\(Int(db.rounded())) dB" }
@@ -178,14 +180,15 @@ struct NoiseReductionSection: View {
 /// renderer's drop (`MusicMix.Duck.of`), under the transcript's lines unless the ducking object turns that off, and
 /// under the voiceovers unless it turns those off. nil when something ducks it or it asks for no drop.
 enum MusicDuckHint {
-    static func text(_ project: EditProject, hasTranscript: Bool) -> String? {
+    /// `way`: where the words are written down in the window that shows this edit.
+    static func text(_ project: EditProject, hasTranscript: Bool, way: String = "Captions tab → Transcribe") -> String? {
         let ducking = project.audio.ducking
         let underVoiceovers = (ducking?.voiceovers ?? true) && !(project.audio.voiceovers ?? []).isEmpty
         guard project.audio.music != nil, MusicMix.Duck.of(project).drop > 0, !underVoiceovers else { return nil }
         guard ducking?.transcript ?? true else {
             return "Nothing ducks: the music drops only under voiceovers here (Under the transcript's lines is off), and the edit has none."
         }
-        return hasTranscript ? nil : "Nothing ducks yet: the movie has no transcript (Captions tab → Transcribe)."
+        return hasTranscript ? nil : "Nothing ducks yet: the movie has no transcript (\(way))."
     }
 }
 
@@ -198,6 +201,7 @@ struct MusicSection: View {
     @State private var musicMissing = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.musicSection")
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Music")
             if let music = model.project.audio.music {
@@ -205,11 +209,17 @@ struct MusicSection: View {
                 HStack(spacing: 8) {
                     Image(systemName: missing ? "exclamationmark.triangle.fill" : "music.note")
                         .foregroundStyle(missing ? Color.red : RecorderPalette.dim)
-                    Text(verbatim: missing ? "Missing: \(URL(fileURLWithPath: music.file).lastPathComponent)" : URL(fileURLWithPath: music.file).lastPathComponent)
-                        .foregroundStyle(missing ? Color.red : Color.primary)
-                        .lineLimit(1).truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .instantTooltip(missing ? "\(music.file) is gone; the export plays without music. Choose the file again below." : music.file)
+                    Group {
+                        if missing {
+                            Text(verbatim: "Missing: \(URL(fileURLWithPath: music.file).lastPathComponent)")
+                                .foregroundStyle(Color.red)
+                                .lineLimit(1).truncationMode(.middle)
+                                .instantTooltip("\(music.file) is gone; the export plays without music. Choose the file again below.")
+                        } else {
+                            PathLabel(path: music.file, font: .body, showIcons: false, title: URL(fileURLWithPath: music.file).lastPathComponent, color: Color.primary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if !missing {
                         IconButton(systemName: preview.isPlaying ? "stop.fill" : "play.fill",
                                    tooltip: preview.isPlaying ? "Stop the preview" : "Play the music alone from where it starts") {
@@ -228,18 +238,20 @@ struct MusicSection: View {
                 .task(id: "\(music.file)\n\(musicMissing)") {
                     fileSeconds = nil
                     stopPreview()
-                    guard !musicMissing, let duration = try? await AVURLAsset(url: URL(fileURLWithPath: music.file)).load(.duration) else { return }
+                    guard !musicMissing else { return }
+                    let span = HubPerf.begin("recorder.musicLength", URL(fileURLWithPath: music.file).lastPathComponent, awaits: true)
+                    defer { span.end() }
+                    guard let duration = try? await AVURLAsset(url: URL(fileURLWithPath: music.file)).load(.duration) else { return }
                     fileSeconds = duration.seconds.isFinite ? duration.seconds : nil
                 }
                 if let fileSeconds, fileSeconds > 1 {
                     let start = Double(music.startMs ?? 0) / 1000
-                    SectionLabel(text: "Starts at", value: formatClock(Int64(start * 1_000_000), tenths: true) + " of " + formatClock(Int64((fileSeconds * 1_000_000).rounded()), tenths: true))
                     let latest: Double = max(0.5, fileSeconds - 0.5)
-                    EditorSlider(value: Binding(get: { min(start, fileSeconds - 0.5) }, set: { value in
+                    InspectorSlider("Starts at", words: NumberWords.seconds, value: min(start, fileSeconds - 0.5), in: 0...latest, step: 0.5,
+                                    aside: "of \(formatClock(Int64((fileSeconds * 1_000_000).rounded())))", spoken: "Where in the music file it starts",
+                                    help: "Skip an intro: the movie's music begins this far into the file") { value in
                         model.setMusic { $0.startMs = value < 0.25 ? nil : Int((value * 2).rounded() * 500) }
-                    }), in: 0...latest)
-                        .accessibilityLabel("Where in the music file it starts")
-                        .instantTooltip("Skip an intro: the movie's music begins this far into the file")
+                    }
                 }
                 SwitchRow("Loop to the movie's length", isOn: Binding(get: { music.loop != false }, set: { on in
                     model.setMusic { $0.loop = on ? nil : false }
@@ -251,12 +263,12 @@ struct MusicSection: View {
                                  selection: Binding(get: { [0, 500, 1500, 3000].min { abs($0 - music.fadeMs) < abs($1 - music.fadeMs) } ?? 1500 },
                                                     set: { value in model.setMusic { $0.fadeMs = value } }),
                                  minSegmentWidth: 50, identifier: "recorder.audio.music.fade", fillsWidth: true)
-                InspectorSlider("Music volume", shows: "\(Int((music.volume * 100).rounded()))%", value: music.volume, in: 0...1, step: 1.0 / 20) { value in
+                InspectorSlider("Music volume", words: NumberWords.percent, value: music.volume, in: 0...1, step: 1.0 / 20) { value in
                     model.setMusic { $0.volume = value }
                 }
                 // R4 8 music ducking: with the dB setting on (DuckingSection) this older share does nothing.
                 if model.project.audio.ducking == nil {
-                InspectorSlider("Quieter under speech", shows: music.duck == 0 ? "Off" : "\(Int((music.duck * 100).rounded()))%", value: music.duck, in: 0...1, step: 1.0 / 20,
+                InspectorSlider("Quieter under speech", words: { $0 == 0 ? "Off" : "\(Int(($0 * 100).rounded()))%" }, value: music.duck, in: 0...1, step: 1.0 / 20,
                                 spoken: "Music quieter under speech",
                                 help: "While a transcript line or a voiceover plays the music drops by this much, so speech stays clear") { value in
                     model.setMusic { $0.duck = value }
@@ -285,7 +297,7 @@ struct MusicSection: View {
         }
 
         do {
-            try preview.play(URL(fileURLWithPath: music.file), volume: Float(max(0.2, music.volume)),
+            try preview.play(URL(fileURLWithPath: music.file), volume: AudioPreviewPlayer.volume(of: music),
                              from: Double(music.startMs ?? 0) / 1000)
         } catch {
             HubPerf.log("recorder.music.preview failed for \(music.file): \(error.localizedDescription)")
@@ -300,10 +312,10 @@ struct MusicSection: View {
 }
 
 /// "100% (0 dB)", "50% (−6.0 dB)", "Muted".
-func volumeLabel(_ volume: Double) -> String {
+func decibels(_ volume: Double) -> String {
     guard volume > 0.001 else { return "Muted" }
     let db = 20 * log10(volume)
-    return abs(db) < 0.05 ? "100% (0 dB)" : String(format: "%d%% (%@%.1f dB)", Int((volume * 100).rounded()), db > 0 ? "+" : "−", abs(db))
+    return abs(db) < 0.05 ? "0 dB" : String(format: "%@%.1f dB", db > 0 ? "+" : "−", abs(db))
 }
 
 /// A sound preview of the Audio tab (the music alone, the cleaned noise reduction sample): the request in flight and
@@ -319,6 +331,9 @@ final class AudioPreviewPlayer {
 
     private(set) var isPlaying = false
     private(set) var making = false
+
+    /// The music alone sounds as loud as the edit sets it, a very quiet one too.
+    nonisolated static func volume(of music: EditProject.Music) -> Float { Float(music.volume) }
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var request = 0
     /// The player's delegate, kept here because AVAudioPlayer holds its delegate weakly.

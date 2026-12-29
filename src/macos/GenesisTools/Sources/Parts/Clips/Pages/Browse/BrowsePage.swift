@@ -7,6 +7,7 @@ struct BrowsePage: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browsePage")
         if !model.isHere {
             PageFailed(failure: .newerService("Browse")) { Task { await model.read() } }
         } else {
@@ -48,6 +49,7 @@ private struct BrowseField: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseField")
         HStack(spacing: 8) {
             if model.face != .start {
                 Button { model.home() } label: { Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold)) }

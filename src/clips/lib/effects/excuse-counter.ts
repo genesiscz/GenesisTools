@@ -1,4 +1,4 @@
-import { type ArchiveEntry, loadEntries, sentencesOf } from "../archive";
+import { type ArchiveEntry, loadEntries } from "../archive";
 import { sameRecording } from "../archive-opposite";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { type Condition, defineFact, type FactCondition, type Moment, type Scene } from "../conditions";
@@ -11,7 +11,7 @@ import { decimal, label, plainWord, wordsOf } from "./words-of";
 const EXCUSES = ["kamo", "lag", "laguje", "bug", "nahoda", "ping"];
 
 const PARAMS = defineParams([
-    { ...WORDS, label: "What is counted" },
+    { ...WORDS, label: "Name on the counter" },
     ...TEXT_LOOK,
     { id: "hours", label: "Say in how many hours", kind: "switch", default: true },
     {
@@ -51,12 +51,37 @@ function recordingOf(context: ClipContext): { entry: ArchiveEntry; fromSec: numb
     return entry ? { entry, fromSec: source.fromSec } : null;
 }
 
-/** How often the word stands in the sentences of the recording before this second of it. */
+/**
+ * How often the word stands in the captions of the recording before this second of it. A caption that runs over that
+ * second is split: each of its words has its own share of its time.
+ */
 export function saidUpTo(entry: ArchiveEntry, word: string, beforeSec: number): number {
-    return sentencesOf(entry)
-        .filter((said) => said.sec !== null && said.sec < beforeSec)
-        .flatMap((said) => said.text.split(/\s+/))
-        .filter((token) => plainWord(token) === word).length;
+    return saidOfList(entry, [word], beforeSec).get(word) ?? 0;
+}
+
+/** The same for every word of a list, with one walk over the captions. */
+function saidOfList(entry: ArchiveEntry, list: readonly string[], beforeSec: number): Map<string, number> {
+    const count = new Map(list.map((word) => [word, 0]));
+
+    for (const { start, end, text } of entry.segments) {
+        // No word of a caption is said before its start.
+        if (end <= 0 || (start >= beforeSec && end >= start)) {
+            continue;
+        }
+
+        const words = text.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token));
+
+        for (const [index, token] of words.entries()) {
+            const word = start + ((end - start) * index) / words.length < beforeSec ? plainWord(token) : null;
+            const before = word === null ? undefined : count.get(word);
+
+            if (word !== null && before !== undefined) {
+                count.set(word, before + 1);
+            }
+        }
+    }
+
+    return count;
 }
 
 export class ExcuseCounter extends ClipEffect<typeof PARAMS> {
@@ -107,17 +132,24 @@ export class ExcuseCounter extends ClipEffect<typeof PARAMS> {
 
                 const list = [...EXCUSES, ...(context.streamer?.words.excuse ?? []).map(plainWord)];
                 const words = wordsOf(facts);
-                const found = [...new Set(list)].flatMap((word): Counted[] => {
+                const here = [...new Set(list)].flatMap((word) => {
                     const said = words.filter((fact) => plainWord(fact.text) === word);
-
-                    if (said.length === 0) {
-                        return [];
-                    }
-
+                    return said.length > 0 ? [{ word, said }] : [];
+                });
+                // One walk over the recording for all of them, and none when no word of the list is said here.
+                const counts =
+                    here.length > 0
+                        ? saidOfList(
+                              source.entry,
+                              here.map(({ word }) => word),
+                              source.fromSec
+                          )
+                        : null;
+                const found = here.map(({ word, said }): Counted => {
                     const shown = said[0].text.replace(/[^\p{L}]+/gu, "").toLocaleLowerCase(context.language ?? "cs");
                     // What was said before the clip is counted in the recording, what is said in it from its own words.
-                    const before = saidUpTo(source.entry, word, source.fromSec);
-                    return [{ word, shown, before, at: said.map((fact) => fact.fromSec), fromSec: source.fromSec }];
+                    const before = counts?.get(word) ?? 0;
+                    return { word, shown, before, at: said.map((fact) => fact.fromSec), fromSec: source.fromSec };
                 });
                 const total = ({ before, at }: Counted) => before + at.length;
                 return found

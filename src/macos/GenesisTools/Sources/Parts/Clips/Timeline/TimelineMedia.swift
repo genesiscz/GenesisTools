@@ -28,6 +28,8 @@ final class TimelineMedia {
         guard sound.loaded, !isHillMade else { return }
         isHillMade = true
         guard sound.hasAudio, sound.durationUs > 0 else { return hill = [] }
+        let span = HubPerf.begin("clips.timeline.hill", "\(Int(seconds)) s")
+        defer { span.end() }
         let count = min(160, max(24, Int(seconds * 2))), tracks = IndexSet(integersIn: 0..<sound.trackCount), whole = Double(sound.durationUs)
         hill = Hill.smooth((0..<count).map { index in
             Double(sound.peak(fromUs: Int64(Double(index) / Double(count) * whole), toUs: Int64(Double(index + 1) / Double(count) * whole), durationUs: sound.durationUs, tracks: tracks))
@@ -130,6 +132,7 @@ final class TimelineMediaView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        RenderProbe.hit("clips.timelineMediaDraw")
         guard let context = NSGraphicsContext.current?.cgContext, let media, scale.width > 1 else { return }
         // The row is as long as the clip at this zoom, and only the part on screen is drawn.
         for stretch in stretches(media.seconds) where stretch.frame.maxX > 0 && stretch.frame.minX < scale.width {
@@ -190,13 +193,13 @@ final class TimelineMediaView: NSView {
         guard !cuts.isEmpty, !media.strip.tiles.isEmpty else {
             return media.strip.places(of: Int64(sec: from)..<Int64(sec: to), size: size, window: window).map { ($0.image, $0.frame) }
         }
-        let width = max(12, (size.height * 9 / 16).rounded()), tiles = media.strip.tiles, spacing = max(1, media.strip.spacingUs)
+        let width = max(12, (size.height * (cuts.first?.canvas ?? 9 / 16)).rounded())
         let first = max(0, Int(window.lowerBound / width)), last = min(Int((size.width / width).rounded(.up)), Int(window.upperBound / width) + 1)
         guard first < last else { return [] }
         return (first..<last).flatMap { index -> [(image: CGImage, frame: CGRect)] in
             let x = CGFloat(index) * width, second = from + Double(min(size.width, x + width / 2) / size.width) * (to - from), at = Int64(sec: second)
-            let tile = tiles[min(tiles.count - 1, Int(at / spacing))]
-            guard let cut = cuts.last(where: { $0.from <= second }) ?? cuts.first else { return [] }
+            // By its time: the strip can lack a tile, so a position in the list is not the slot.
+            guard let tile = media.strip.tile(atSource: at), let cut = cuts.last(where: { $0.from <= second }) ?? cuts.first else { return [] }
             return cut.parts.compactMap { part in
                 let whole = CGSize(width: tile.image.width, height: tile.image.height)
                 let place = CGRect(x: x + part.place.minX * width, y: part.place.minY * size.height, width: part.place.width * width, height: part.place.height * size.height)

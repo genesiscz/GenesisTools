@@ -1,6 +1,7 @@
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
@@ -59,7 +60,7 @@ async function watch(streamer: string | undefined, flags: WatchFlags): Promise<v
         const change = { after: after ?? (count === undefined ? undefined : ("prepare" as const)), count };
         await watchStreamer(await slugNamed(streamer), { ...change, watched: !flags.off }, LIVE_TICK);
     } else if (after || flags.count || flags.off) {
-        throw new Error("Name the streamer: tools clips watch <streamer> --after prepare --count 5");
+        throw new Error(`Name the streamer: ${toolCommand("clips watch")} <streamer> --after prepare --count 5`);
     }
 
     const all = watchedStreamers();
@@ -70,7 +71,9 @@ async function watch(streamer: string | undefined, flags: WatchFlags): Promise<v
     }
 
     if (all.length === 0) {
-        out.println("You watch nobody. Watch somebody: tools clips watch <streamer> --after prepare --count 5");
+        out.println(
+            `You watch nobody. Watch somebody: ${toolCommand("clips watch")} <streamer> --after prepare --count 5`
+        );
         return;
     }
 
@@ -126,7 +129,9 @@ export function registerWatchCommands(program: Command): void {
 
     program
         .command("tick")
-        .description("look for new recordings and go on with waiting work; tools daemon runs it every 15 minutes")
+        .description(
+            `look for new recordings and go on with waiting work; ${toolCommand("daemon")} runs it every 15 minutes`
+        )
         .option("--dry", "only show what would happen with each recording, and change nothing")
         .option("--json", "print as JSON")
         .action(runTick);

@@ -32,6 +32,7 @@
     "events": [
         {
             "id": "wasted",
+            "ends": true,
             "title": "Deaths",
             "noun": "death of the game",
             "phrase": "the game writes wasted",
@@ -54,6 +55,7 @@
         },
         {
             "id": "busted",
+            "ends": true,
             "title": "Arrests",
             "noun": "arrest",
             "phrase": "the police catch him",
@@ -75,6 +77,7 @@
         },
         {
             "id": "mission-passed",
+            "ends": true,
             "title": "Missions done",
             "noun": "finished mission",
             "phrase": "a mission is done",
@@ -96,6 +99,7 @@
         },
         {
             "id": "failed",
+            "ends": true,
             "title": "Failed jobs",
             "noun": "failed job",
             "phrase": "the game writes failed",
@@ -120,6 +124,7 @@
         },
         {
             "id": "died",
+            "ends": true,
             "title": "Somebody died",
             "noun": "death in the story",
             "phrase": "the game writes that somebody died",

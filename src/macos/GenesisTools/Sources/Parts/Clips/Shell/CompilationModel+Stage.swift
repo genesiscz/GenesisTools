@@ -11,6 +11,8 @@ extension CompilationModel {
         let seconds: Double
         /// It is the video itself, with its notes and joins.
         let isWhole: Bool
+        /// It is the chosen clip in the shape of the video.
+        var isShaped = false
     }
 
     var shownVideo: ClipsCompilations.Row? { list.value?.compilations.first { $0.id == chosenVideo } }
@@ -28,6 +30,8 @@ extension CompilationModel {
         // A card is a picture until it is drawn into the movie, and its page shows the picture.
         guard let open, chosenCard == nil else { return nil }
         guard let entry else { return movie(of: open).map { Shot(path: $0, from: 0, seconds: open.durationSec, isWhole: true) } }
+        // In the shape of the video once it is drawn; its seconds are those of the clip as it plays.
+        if entry.face != "own", let path = shapes[entry.id] { return Shot(path: path, from: 0, seconds: entry.clip.durationSec, isWhole: false, isShaped: true) }
         guard let card = card(entry.clipId) else { return nil }
         // Without a cut inside the clip its wide movie has the same seconds, and a wide video shows that one.
         let isWhole = card.playsSec.map { abs($0 - card.durationSec) < 0.2 } ?? true, wide = (format(open.compilation.format)?.ratio ?? 1) > 1
@@ -46,6 +50,7 @@ extension CompilationModel {
     /// The player gets another movie when another thing is chosen, and never while it plays the same one.
     func followStage() {
         guard isInFront() else { return }
+        askShape()
         guard let shot else {
             if onStage != nil || player.status != .empty { player.clear() }
             onStage = nil
@@ -54,12 +59,31 @@ extension CompilationModel {
         let start = entry?.played.fromSec ?? 0, own = "\(shot.path) \(chosen ?? "")"
         if !shot.isWhole { strip.load(shot.path, seconds: shot.seconds) }
         guard onStage != own else { return }
+        // The same clip in another picture stays at its second.
+        let stays = chosen != nil && onStage?.hasSuffix(" \(chosen ?? "")") == true && player.status == .ready
         onStage = own
-        player.load(URL(fileURLWithPath: shot.path), page: nil, start: wished ?? (shot.isWhole ? 0 : start))
+        player.load(URL(fileURLWithPath: shot.path), page: nil, start: wished ?? (stays ? player.second : shot.isWhole ? 0 : start))
+    }
+
+    /// The clip that is chosen is drawn in the shape of the video, so that what plays is what the video shows. The service
+    /// draws each one once.
+    func askShape() {
+        guard can(ClipsAPI.CompilationMovie.name), let video = openId, let entry, entry.face != "own", entry.clip.gone == nil else { return }
+        let asked = "\(video) \(entry.id) \(reading)"
+        guard askedShape != asked else { return }
+        askedShape = asked
+        Task { [weak self] in
+            let span = HubPerf.begin("clips.videos.shapeMovie", entry.id, awaits: true)
+            defer { span.end() }
+            guard let answer = try? await self?.backend.call(ClipsAPI.CompilationMovie.self, .init(id: video, entry: entry.id)), let self, self.openId == video, self.shapes[entry.id] != answer.path else { return }
+            self.shapes[entry.id] = answer.path
+            if self.chosen == entry.id { self.followStage() }
+        }
     }
 
     /// Space. A chosen clip plays from its start to its end, as it does in the video.
     func play() {
+        HubMainBusy.measure("clips.videos.play")
         if let entry, let shot, !shot.isWhole, !player.isPlaying, player.second < entry.played.fromSec - 0.1 || player.second >= entry.played.toSec - 0.1 { player.seek(entry.played.fromSec) }
         player.toggle()
     }
@@ -69,7 +93,7 @@ extension CompilationModel {
         guard let open else { return player.seek(second) }
         if shot?.isWhole == true { return player.seek(second) }
         guard let entry = open.entries.last(where: { $0.startsSec <= second + 0.01 }) ?? open.entries.first else { return }
-        choose(entry.id)
+        choose(entry.id, byHand: false)
         player.seek(entry.played.fromSec + max(0, second - entry.startsSec))
     }
 
@@ -82,12 +106,23 @@ extension CompilationModel {
 
     func title(ofJoin look: String) -> String { joinStyles.first { $0.id == look }?.title ?? look.replacingOccurrences(of: "-", with: " ").capitalized }
 
-    /// The clip in its editor. Until the editor of a clip can open another shape of it, this is the clip in its own shape.
+    /// The clip in its editor, as it stands in this video: its shape, its layout there, its captions there.
     func edit(_ id: String) {
-        guard let entry = open?.entries.first(where: { $0.id == id }) else { return }
-        choose(id)
+        guard let open, let entry = open.entries.first(where: { $0.id == id }) else { return }
+        HubMainBusy.measure("clips.videos.editClip")
+        choose(id, byHand: false)
         guard entry.clip.gone == nil else { return tell(.init(text: "The movie of \u{201C}\(entry.clip.title)\u{201D} is gone, so it cannot be opened.", isError: true)) }
-        showClip(entry.clipId)
+        guard let format = format(open.compilation.format) else { return showClip(entry.clipId) }
+        showInVideo(entry.clipId, ClipShape(id, in: open, format))
+    }
+
+    /// The shape of a video that is not open here yet, for a clip that a launch names.
+    func shape(of entry: String, in video: String) async -> ClipShape? {
+        let span = HubPerf.begin("clips.videos.shape", video, awaits: true)
+        defer { span.end() }
+        guard let formats = try? await backend.call(ClipsAPI.CompilationList.self, .init()).formats, let found = try? await backend.call(ClipsAPI.CompilationGet.self, .init(id: video)),
+              let format = formats.first(where: { $0.id == found.compilation.format }) else { return nil }
+        return ClipShape(entry, in: found, format)
     }
 
     /// The start of the clip before or after the second on screen.
@@ -123,13 +158,16 @@ extension CompilationModel {
     }
 
     /// The part of a page that a picture names: "new", "open:best-of-the-week", "open:best-of-the-week:e-boss",
-    /// "carry:best-of-the-week:e-cat:0.6:0.4" (held at that share of the board), "best:6".
+    /// "carry:best-of-the-week:e-cat:0.6:0.4" (held at that share of the board), "best:6", "post:best-of-the-week".
     /// "@66" at the end is the second on screen.
     func show(face name: String) {
         let ends = name.split(separator: "@").map(String.init), parts = (ends.first ?? "").split(separator: ":").map(String.init)
         wished = ends.count > 1 ? Double(ends[1]) : nil
         switch parts.first {
         case "new": startNew()
+        case "post" where parts.count > 1:
+            open(parts[1])
+            openPost()
         case "open" where parts.count > 1: open(parts[1], entry: parts.count > 2 ? parts[2] : nil)
         case "carry" where parts.count > 4:
             open(parts[1])

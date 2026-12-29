@@ -6,6 +6,8 @@ export interface LetterWay {
     title: string;
     /** How the word "word" looks with it, for a key. */
     example: string;
+    /** Controls that say something only with it. */
+    uses?: readonly string[];
     write(word: string, wish: LetterWish): string;
 }
 
@@ -51,15 +53,20 @@ export const LETTER_WAYS: readonly LetterWay[] = [
     },
     {
         id: "bar",
-        title: "Black bar",
+        title: "Bar",
         example: "████",
-        write: (word) => word.replace(LETTERS, (letters) => "█".repeat(Math.max(3, marks(letters, 6)))),
+        // A block is as wide as two letters, and a longer bar would run over the word beside it.
+        write: (word) => word.replace(LETTERS, (letters) => "█".repeat(Math.max(3, marks(letters)))),
     },
-    { id: "emoji", title: "Emoji", example: "🤬", write: (word, { instead }) => replaced(word, instead ?? "🤬") },
+    {
+        ...{ id: "emoji", title: "Emoji", example: "🤬", uses: ["instead"] },
+        write: (word, { instead }) => replaced(word, instead ?? "🤬"),
+    },
     {
         id: "word",
         title: "Another word",
         example: "beep",
+        uses: ["instead"],
         write: (word, { instead, language }) =>
             replaced(word, instead ?? (language === "cs" || language === "sk" ? "píp" : "beep")),
     },

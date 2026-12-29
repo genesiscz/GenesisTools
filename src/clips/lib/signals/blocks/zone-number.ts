@@ -14,14 +14,17 @@ export interface NumberReading {
 
 /** The first number of a line: "$46,809" is 46809, "1.2k" is 1200, "5/2/7" is 5. */
 export function firstNumber(line: string): number | null {
-    const found = /(\d{1,3}(?:[ ,.\u00a0]\d{3})+|\d+(?:[.,]\d{1,2})?)\s*([km])?(?![\p{L}\d])/iu.exec(line);
+    const found =
+        /(\d{1,3}(?:[ ,.\u00a0]\d{3})+(?:[.,]\d{1,2}(?!\d))?|\d+(?:[.,]\d{1,2})?)\s*([km])?(?![\p{L}\d])/iu.exec(line);
 
     if (!found) {
         return null;
     }
 
-    const isGrouped = /[ ,.\u00a0]\d{3}/.test(found[1]);
-    const value = Number(isGrouped ? found[1].replace(/[ ,.\u00a0]/g, "") : found[1].replace(",", "."));
+    // One or two digits behind the last comma or period are the cents; three of them are a group.
+    const cents = /[.,](\d{1,2})$/.exec(found[1]);
+    const whole = (cents ? found[1].slice(0, cents.index) : found[1]).replace(/\D/g, "");
+    const value = Number(cents ? `${whole}.${cents[1]}` : whole);
     const times = found[2] ? (found[2].toLowerCase() === "k" ? 1000 : 1_000_000) : 1;
     return Number.isFinite(value) ? value * times : null;
 }

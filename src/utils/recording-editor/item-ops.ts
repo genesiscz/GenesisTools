@@ -1,10 +1,11 @@
 import { namingMatte, textSizeMax } from "./behind";
 import { cameraHiddenId } from "./camera";
 import { denoiseSchema } from "./denoise";
+import { laterKeys } from "./keys";
 import { textAnimateOf } from "./overlays";
 import { CLIP_SPEED, timeToUs } from "./plan";
 import type { CursorSample, EditOp, EditProject } from "./project";
-import { CANVAS_ZOOM_HOLDS_FOCUS, MINIMUM_CLIP_US, newId, placeZoom, TEXT_MAX_CHARS } from "./project";
+import { CANVAS_ZOOM_HOLDS_FOCUS, MINIMUM_CLIP_US, newId, placeZoom, TEXT_MAX_CHARS, zoomKeys } from "./project";
 import { splitAround } from "./split-text";
 import { movedText, relook } from "./text-look-ops";
 
@@ -88,10 +89,13 @@ export function setZoom(project: EditProject, op: Op<"setZoom">): EditProject {
     // canvas zoom saved with follow before the rule renders at its focus, so a change to it stores that manual mode.
     const mode = canvas ? "manual" : (op.mode ?? (op.focus ? "manual" : zoom.mode));
     // A tuned auto zoom becomes the user's: dropping origin keeps it through a later autoZoom.
-    const { origin: _origin, ...own } = zoom;
+    // Another strength or aim without keys ends its movement, as a new place does for a layer and a text.
+    const { origin: _origin, track: old, ...own } = zoom;
+    const track = op.track ? zoomKeys(op.track) : op.scale === undefined && !op.focus ? old : undefined;
     const next = {
         ...own,
         mode,
+        ...(track && track.length > 0 ? { track } : {}),
         ...(op.scale === undefined ? {} : { scale: clamp(op.scale, 1, 4) }),
         ...(op.focus ? { focusX: clamp(op.focus.x, 0, 1), focusY: clamp(op.focus.y, 0, 1) } : {}),
         ...(op.easeInMs === undefined ? {} : { easeInMs: Math.round(clamp(op.easeInMs, 0, 5000)) }),
@@ -198,7 +202,7 @@ export function setText(project: EditProject, op: Op<"setText">): EditProject {
         text,
         ...(op.x === undefined ? {} : { x: clamp(op.x, 0, 1) }),
         ...(op.y === undefined ? {} : { y: clamp(op.y, 0, 1) }),
-        size: clamp(op.size ?? item.size, 0.02, textSizeMax(behind)),
+        size: clamp(op.size ?? item.size, 0.02, textSizeMax({ text, behind })),
         ...(op.style ? { style: op.style } : {}),
         // R5 10 multi-line texts
         ...(block && Object.keys(block).length > 0 ? { block } : {}),
@@ -249,6 +253,13 @@ export function splitText(project: EditProject, op: Op<"splitText">): EditProjec
 
     if (!pieces) {
         return project;
+    }
+
+    // Two things of one id are one thing to every later op, and the second one is overwritten.
+    const taken = [list, project.layers?.media ?? [], project.zooms].flat();
+
+    if (pieces.length > 1 && taken.some((thing) => thing.id === op.into)) {
+        throw new RangeError(`${op.into} is the id of something else; give the second piece an unused one`);
     }
 
     const made = pieces.map((piece, index) => {
@@ -378,7 +389,10 @@ export function duplicateItem(project: EditProject, id: string): EditProject {
 
         // A copy is the user's own zoom, so a later autoZoom keeps it.
         const { origin: _origin, ...own } = zoom;
-        const zooms = [...project.zooms, { ...own, id: newId("z"), ...span }].sort((a, b) => a.startUs - b.startUs);
+        const track = own.track ? { track: laterKeys(own.track, span.startUs - zoom.startUs) } : {};
+        const zooms = [...project.zooms, { ...own, ...track, id: newId("z"), ...span }].sort(
+            (a, b) => a.startUs - b.startUs
+        );
         return { ...project, zooms };
     }
 

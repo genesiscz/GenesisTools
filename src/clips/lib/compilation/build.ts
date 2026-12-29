@@ -11,6 +11,7 @@ import {
 } from "@genesiscz/utils/recording-editor/project";
 import { retimeRecord } from "@genesiscz/utils/recording-editor/retime-source";
 import { LockTimeoutError, withFileLock } from "@genesiscz/utils/storage/file-lock";
+import type { Audience } from "../audience/levels";
 import { type Clip, changeClip, knownClip, saveClip } from "../clip";
 import { onClip } from "../clip-line";
 import { writeMovedWork } from "../moved-work";
@@ -19,11 +20,13 @@ import { madeFile } from "../studio/made-files";
 import { questionOf, WorkAsks, type WorkQuestion } from "./ask";
 import { joinParts } from "./join";
 import { topLooks } from "./looks";
+import { type BuildMeasured, type Stopwatch, stopwatch } from "./measure";
 import { partPath, placeParts, readPart } from "./part-files";
 import { withWords } from "./part-words";
 import { type PartPlan, planParts, planWhole } from "./parts";
 import { planTop, type TopAnswer } from "./plan-top";
 import { makePart, type RenderMovie } from "./render-part";
+import { writeWholeWords } from "./sound";
 import { compilationDir, noteBuilt, readCompilation } from "./store";
 import { stretchesOf } from "./top-moves";
 import type { PlacedPart } from "./top-write";
@@ -38,6 +41,10 @@ export interface BuildRequest {
     quality: Quality;
     /** A person read what is lost. */
     confirmed?: boolean;
+    /** What that person read. Without it, what would be lost when the build starts. */
+    approved?: Pick<WorkQuestion, "lost" | "touched">;
+    /** The level of the account that this movie is for. A clip that is stricter already stays so. */
+    atLeast?: Audience;
     deps: { renderExport: RenderMovie };
     signal: AbortSignal;
     progress?(share: number, say: string): void;
@@ -51,6 +58,7 @@ export interface BuildAnswer {
     /** The entries whose part was rendered now, and the ones whose part was there. */
     rendered: string[];
     reused: string[];
+    measured: BuildMeasured;
 }
 
 const stampOf = (path: string): string | null => {
@@ -175,14 +183,39 @@ const bare = ({ title: _title, lines: _lines, ...part }: PlacedPart): BuiltPart 
 const sameEdit = (a: EditProject, b: EditProject): boolean =>
     Bun.deepEquals({ ...a, revision: 0, updatedBy: undefined }, { ...b, revision: 0, updatedBy: undefined });
 
+/** A yes counts for what the person saw: everything that would go now was in it. */
+function isCovered(ask: WorkQuestion, seen: Pick<WorkQuestion, "lost" | "touched">): boolean {
+    const within = (now: readonly string[], then: readonly string[]) => {
+        const left = [...then];
+        return now.every((item) => {
+            const at = left.indexOf(item);
+            return at >= 0 && left.splice(at, 1).length > 0;
+        });
+    };
+    return within(ask.lost, seen.lost) && within(ask.touched, seen.touched);
+}
+
+/** The revision of the edit over the whole, so a change of it during a render is noticed. */
+const masterRevision = (compilation: Compilation): number | null => {
+    const master = masterOf(compilation);
+    return master ? readProject(master.path).revision : null;
+};
+
 /** Joins the parts and lays the edit over the whole. */
 async function writeWhole({
-    request: { id, quality, signal, confirmed = false },
+    request: { id, quality, signal },
+    yes,
+    seenRevision,
     format,
     parts,
     plans,
+    clock,
 }: {
     request: BuildRequest;
+    clock: Stopwatch;
+    /** What a person said yes to; null when nobody did. */
+    yes: Pick<WorkQuestion, "lost" | "touched"> | null;
+    seenRevision: number | null;
     /** The shape that the parts were rendered in. */
     format: string;
     parts: PlacedPart[];
@@ -200,7 +233,7 @@ async function writeWhole({
             frames: Math.round((toSec - fromSec) * fps),
             hasSound: readPart(id, quality, key)?.hasSound ?? false,
         }));
-        await joinParts({ parts: files, fps, path: fresh, signal });
+        await clock.time("join", () => joinParts({ parts: files, fps, path: fresh, signal }));
     }
 
     const write = async () => {
@@ -210,7 +243,7 @@ async function writeWhole({
         const top = topFor({ ...now, format }, { quality, parts: withWords(now, parts) });
         const ask = questionOf(top);
 
-        if (ask && !confirmed) {
+        if (ask && !(yes && masterRevision(now) === seenRevision && isCovered(ask, yes))) {
             throw new WorkAsks(ask);
         }
 
@@ -238,6 +271,7 @@ async function writeWhole({
         }
 
         noteBuilt(id, ({ built }) => ({ writing: null, built: { ...built, [quality]: record } }));
+        writeWholeWords(movie, parts, plans);
         const shown = isCopy
             ? { quality: master.quality, edit: readProject(master.path) }
             : { quality, edit: top.edit };
@@ -245,7 +279,7 @@ async function writeWhole({
     };
 
     try {
-        return await onClip(movie, write);
+        return await clock.time("write", () => onClip(movie, write));
     } finally {
         // A question stops the build after the join.
         if (fresh && existsSync(fresh)) {
@@ -271,20 +305,23 @@ const BUILD_WAIT_MS = 5_000;
  * order, a note and a transition render nothing.
  */
 export function buildCompilation(request: BuildRequest): Promise<BuildAnswer> {
-    const { id, quality, confirmed = false, deps, signal, progress } = request;
+    const { id, quality, confirmed = false, approved, atLeast, deps, signal, progress } = request;
     const work = async (): Promise<BuildAnswer> => {
         const compilation = settled(id);
-        const clips = await planParts(compilation);
+        const clips = await planParts(compilation, atLeast);
         refuseGone(clips);
         const plans = planWhole(compilation, clips);
         const format = formatNamed(compilation.format);
+        const seenRevision = masterRevision(compilation);
         const ask = questionOf(topFor(compilation, { quality, parts: placeParts(id, quality, plans, format.fps) }));
+        const yes = confirmed ? (approved ?? ask ?? { lost: [], touched: [] }) : null;
 
         // Before the first picture is rendered, so that nobody waits for a question.
-        if (ask && !confirmed) {
+        if (ask && !(yes && isCovered(ask, yes))) {
             throw new WorkAsks(ask);
         }
 
+        const clock = stopwatch();
         const rendered: string[] = [];
 
         for (const [index, plan] of plans.entries()) {
@@ -293,10 +330,13 @@ export function buildCompilation(request: BuildRequest): Promise<BuildAnswer> {
                 ? `Drawing the card "${plan.title}"`
                 : `Clip ${place} of ${clips.length}: ${plan.title}`;
             progress?.(index / (plans.length + 1), what);
-            const { isNew } = await makePart({
-                ...{ id, quality, format: format.id, lufs: compilation.loudness.lufs, plan, signal },
-                render: deps.renderExport,
-            });
+            const make = () =>
+                makePart({
+                    ...{ id, quality, format: format.id, lufs: compilation.loudness.lufs, plan, signal },
+                    render: deps.renderExport,
+                });
+            const isThere = readPart(id, quality, plan.key) !== null;
+            const { isNew } = isThere ? await make() : await clock.time("parts", make);
 
             if (isNew && !plan.card) {
                 rendered.push(plan.entry.id);
@@ -305,10 +345,12 @@ export function buildCompilation(request: BuildRequest): Promise<BuildAnswer> {
 
         progress?.(plans.length / (plans.length + 1), "Joining the clips");
         const parts = placeParts(id, quality, plans, format.fps);
-        const clip = await writeWhole({ request, format: format.id, parts, plans });
+        const clip = await writeWhole({ request, yes, seenRevision, format: format.id, parts, plans, clock });
+        const movie = movieOf(id, quality);
         return {
-            ...{ clipId: clip.id, movie: movieOf(id, quality), seconds: parts.at(-1)?.toSec ?? 0, rendered },
+            ...{ clipId: clip.id, movie, seconds: parts.at(-1)?.toSec ?? 0, rendered },
             reused: clips.map(({ entry }) => entry.id).filter((entry) => !rendered.includes(entry)),
+            measured: clock.measured({ parts: parts.map(({ key }) => partPath(id, quality, key)), movie }),
         };
     };
     return withFileLock(`${compilationDir(id, "build")}.lock`, work, { timeoutMs: BUILD_WAIT_MS, signal }).catch(

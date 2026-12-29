@@ -25,6 +25,8 @@ const stepSchema = z.object({
     shape: faceRecordSchema.optional(),
     /** Only there: the step changed the clip itself. The marks of the clip's own edit before and after it. */
     clip: z.object({ before: z.string(), after: z.string() }).optional(),
+    /** Only there: the app made it because of the step before, so one undo takes both back, and the menu names that one. */
+    along: z.literal(true).optional(),
 });
 const stepsSchema = z.object({
     version: z.literal(1),
@@ -72,6 +74,20 @@ export function standingStep(movie: string, edit: EditProject): { index: number;
     return { index, last: index >= 0 ? index : steps[at] ? at : steps.length - 1, steps };
 }
 
+/** The steps after the one that left the edit like `since` belong to it. */
+export function stepsGoAlong(movie: string, since: string): void {
+    const { steps, at } = readStepsFile(movie);
+    const first = steps.findLastIndex((step) => step.edit === since);
+
+    if (first >= 0) {
+        saveSteps(
+            movie,
+            steps.map((step, index) => (index > first ? { ...step, along: true } : step)),
+            at
+        );
+    }
+}
+
 /** What an undo would take back and a redo would do again, in words, or null. */
 export function stepNames(movie: string, edit: EditProject): { undo: string | null; redo: string | null } {
     if (!existsSync(stepsPathFor(movie))) {
@@ -79,5 +95,6 @@ export function stepNames(movie: string, edit: EditProject): { undo: string | nu
     }
 
     const { index, steps } = standingStep(movie, edit);
-    return { undo: steps[index]?.say || null, redo: index >= 0 ? steps[index + 1]?.say || null : null };
+    const led = steps.slice(0, index + 1).findLast((step) => !step.along);
+    return { undo: led?.say || null, redo: index >= 0 ? steps[index + 1]?.say || null : null };
 }

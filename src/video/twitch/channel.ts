@@ -86,7 +86,8 @@ export async function readTwitchChannel(name: string, signal?: AbortSignal): Pro
         lastStreamAt: user.lastBroadcast?.startedAt ?? null,
         lastTitle: user.lastBroadcast?.title ?? null,
         avgViewers30d: tracker?.avg_viewers ?? null,
-        hoursStreamed30d: tracker?.minutes_streamed ? Math.round(tracker.minutes_streamed / 60) : null,
+        hoursStreamed30d:
+            typeof tracker?.minutes_streamed === "number" ? Math.round(tracker.minutes_streamed / 60) : null,
         links: uniqueLinks([...socials, ...panels.flatMap(panelLinks)]),
         panels: panels
             .filter((panel) => panel.title || panel.text)

@@ -18,14 +18,15 @@ export function faceSpans(
     }
 ): SignalSpan[] {
     return events.map(({ fromSec, toSec, peakSec, top, frames, isClose }) => {
-        const lengthSec = toSec - fromSec;
+        const endSec = Math.max(toSec, fromSec + 0.5);
+        const lengthSec = endSec - fromSec;
         return {
             fromSec,
-            toSec: Math.max(toSec, fromSec + 0.5),
+            toSec: endSec,
             peakSec,
             score: round(clamp(0.65 * clamp(top / fullZ) + 0.35 * (isClose ? clamp(lengthSec / fullSec) : 0.3))),
             sure: isClose ? round(clamp(0.6 + 0.04 * frames, 0, 0.9)) : 0.45,
-            say: say(isClose ? ` for ${round(Math.max(0.5, lengthSec), 10)} s` : ""),
+            say: say(isClose ? ` for ${round(lengthSec, 10)} s` : ""),
         };
     });
 }

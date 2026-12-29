@@ -1,5 +1,5 @@
 ---
-status: Accepted
+status: Accepted (points 3 and 4 replaced by ADR 0155)
 date: 2026-12-28 20:39
 ---
 

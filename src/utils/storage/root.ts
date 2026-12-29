@@ -27,21 +27,25 @@ export function toolDataDir(tool: string, ...segments: string[]): string {
     return genesisToolsDir(tool, ...segments);
 }
 
-const ROOT_IN_PATH = "/.genesis-tools/";
+const ROOT_IN_PATH = /[\\/]\.genesis-tools[\\/]/gu;
+/** `/x`, `C:\x`, `C:/x` or `\\server\share`. */
+const ABSOLUTE = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/u;
 
 /**
  * A path that was saved below another home (a copied or a moved one, a new Mac) as the same path below this one. It
  * stays as it is when only the old one is there.
  */
 export function inThisHome(path: string): string {
-    // A command line ("/bin/tool --out /home/.genesis-tools/x") also starts with "/", and it is no path.
-    const isPath = path.startsWith("/") && !/\s\//u.test(path);
-    const at = isPath ? path.lastIndexOf(ROOT_IN_PATH) : -1;
+    // A command line ("/bin/tool --out /home/.genesis-tools/x") also starts like a path, and it is none.
+    const isPath = ABSOLUTE.test(path) && !/\s(?:\/|[A-Za-z]:[\\/]|\\\\)/u.test(path);
+    const marker = isPath ? [...path.matchAll(ROOT_IN_PATH)].at(-1) : undefined;
 
-    if (at < 0) {
+    if (!marker) {
         return path;
     }
 
-    const here = genesisToolsDir(path.slice(at + ROOT_IN_PATH.length));
+    // A backslash is a separator in a Windows path only; in any other it is part of a name.
+    const separator = path.startsWith("/") ? "/" : /[\\/]/u;
+    const here = genesisToolsDir(...path.slice(marker.index + marker[0].length).split(separator));
     return here === path || existsSync(here) || !existsSync(path) ? here : path;
 }

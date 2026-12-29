@@ -1,13 +1,17 @@
-import { afterAll, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import * as genesisApp from "@genesiscz/utils/macos/genesis-app";
+import { listBatches } from "@genesiscz/utils/rm";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import * as locks from "@genesiscz/utils/storage/under-lock";
 import { applyOp, type EditProject, editProjectSchema, wholeProject } from "../project";
 import { textLookSchema } from "../text-look";
-import { stylePictures } from "./pictures";
+import { styleHandlers } from "./methods";
+import { drawPictures, picturePathOf, type Render, stylePictures } from "./pictures";
 import {
     adoptLegacy,
     copyStyle,
@@ -69,6 +73,17 @@ describe("style library", () => {
             const saved = editProjectSchema.parse(project).transitions?.looks ?? {};
             expect(Object.values(saved).find((look) => look.from?.style === style.id)?.ms).toBe(900);
         }
+    });
+
+    it("keeps both of two titles that make the same id, and replaces only the same title", () => {
+        const first = saveStyle({ kind: "text", title: "Green!", look: look("#00FF00") });
+        const second = saveStyle({ kind: "text", title: "green", look: look("#FF0000") });
+        expect([first.id, second.id]).toEqual(["my-green", "my-green-2"]);
+        expect(colorOf(first.id)).toBe("#00FF00");
+
+        const again = saveStyle({ kind: "text", title: "green", look: look("#0000FF") });
+        expect([again.id, again.revision]).toEqual(["my-green-2", 2]);
+        expect(own().map((style) => style.title)).toEqual(["Green!", "green"]);
     });
 
     it("raises the revision at each save and brings an old look back as a new one", () => {
@@ -138,6 +153,10 @@ describe("style library", () => {
         expect([fixed.candy, own.candy].map((path) => existsSync(path))).toEqual([true, true]);
     });
 
+    it('gives no style the name "none", which is what takes a look away', () => {
+        expect(() => saveStyle({ id: "none", kind: "text", title: "Green", look: look("#00FF00") })).toThrow(/none/);
+    });
+
     it("takes over the rows of the older library once, and not a forgotten one again", () => {
         const legacy = [
             { id: "my-old", title: "Old", look: textLookSchema.parse({ ...look("#123456"), title: "Old" }) },
@@ -168,5 +187,119 @@ describe("style library", () => {
         expect(importStyle(file).id).toBe("my-green-2");
         writeFileSync(file, "{}");
         expect(() => importStyle(file)).toThrow();
+    });
+
+    /** Writes each picture that an order asks for, as the app does. */
+    const writes: Render = async (path) => {
+        const order: { items: Array<{ out: string }> } = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true });
+
+        for (const { out } of order.items) {
+            writeFileSync(out, "");
+        }
+    };
+    const never = () => new AbortController().signal;
+
+    it("ends the drawing of pictures when the request is cancelled, and keeps no half picture", async () => {
+        const started: AbortSignal[] = [];
+        const handlers = styleHandlers({
+            render: async (path, signal) => {
+                await writes(path, signal);
+                started.push(signal);
+                await new Promise((_done, fail) => signal.addEventListener("abort", () => fail(signal.reason)));
+            },
+            signalOf: (context: { signal: AbortSignal }) => context.signal,
+        });
+
+        for (const ask of [
+            (context: { signal: AbortSignal }) => handlers["styles.pictures"]({ ids: ["candy"] }, context),
+            (context: { signal: AbortSignal }) => handlers["styles.preview"]({ id: "candy", text: "Alice" }, context),
+        ]) {
+            const request = new AbortController();
+            const asked = ask({ signal: request.signal });
+            await Bun.sleep(10);
+            request.abort(new Error("cancelled"));
+            await expect(asked).rejects.toThrow("cancelled");
+        }
+
+        expect(started.map((signal) => signal.aborted)).toEqual([true, true]);
+        expect(readdirSync(toolDataDir("styles", "pictures")).filter((name) => name !== "words")).toEqual([]);
+    });
+
+    it("returns only pictures that are there, also when the request asks for more words than are kept", async () => {
+        const drawings = Array.from({ length: 302 }, (_, n) => ({
+            look: textLookSchema.parse({ ...look("#000000"), title: `Look ${n}` }),
+            word: "zítra",
+        }));
+        const order: string[] = [];
+        await drawPictures(
+            drawings,
+            async (path, signal) => {
+                await writes(path, signal);
+                order.push(path);
+            },
+            never()
+        );
+
+        expect(readdirSync(toolDataDir("styles", "pictures", "words"))).toHaveLength(302);
+        expect(order).toHaveLength(1);
+    });
+
+    it("names the pictures after the app that the request began with", async () => {
+        let mark = "old";
+        const drawing = spyOn(genesisApp, "installedAppDrawing").mockImplementation(() => mark);
+
+        try {
+            const pictures = await stylePictures({
+                ids: ["candy"],
+                render: async (path, signal) => {
+                    await writes(path, signal);
+                    mark = "new";
+                },
+                signal: never(),
+            });
+
+            expect(pictures.candy).toEndWith("-old.png");
+            expect(existsSync(pictures.candy ?? "")).toBe(true);
+        } finally {
+            drawing.mockRestore();
+        }
+    });
+
+    it("moves the pictures of looks that are gone to the trash", async () => {
+        const gone = { look: textLookSchema.parse({ ...look("#010101"), title: "Gone" }) };
+        const drawNext = (color: string) =>
+            drawPictures([{ look: textLookSchema.parse({ ...look(color), title: "Next" }) }], writes, never());
+        const moved = () => listBatches().flatMap((batch) => batch.items.map((item) => item.rule));
+        await drawPictures([gone], writes, never());
+        await drawNext("#020202");
+        // Another request may have answered with it a moment ago, so a new picture stays a while.
+        expect(existsSync(picturePathOf(gone))).toBe(true);
+        expect(moved()).not.toContain("style-pictures");
+
+        const longAgo = new Date(Date.now() - 3_600_000);
+        utimesSync(picturePathOf(gone), longAgo, longAgo);
+        await drawNext("#030303");
+        expect(existsSync(picturePathOf(gone))).toBe(false);
+        expect(moved()).toContain("style-pictures");
+    });
+
+    it("gives an import its own id when another process takes one just before the write", () => {
+        saveStyle({ kind: "text", title: "Green", look: look("#00FF00") });
+        const path = join(home(), "green.json");
+        exportStyle("my-green", path);
+        forgetStyle("my-green");
+
+        const lock = locks.underLock;
+        const other = spyOn(locks, "underLock").mockImplementationOnce((file, work) => {
+            saveStyle({ kind: "text", title: "Green", look: look("#FF0000") });
+            return lock(file, work);
+        });
+
+        try {
+            expect(importStyle(path).id).toBe("my-green-2");
+            expect(colorOf("my-green")).toBe("#FF0000");
+        } finally {
+            other.mockRestore();
+        }
     });
 });

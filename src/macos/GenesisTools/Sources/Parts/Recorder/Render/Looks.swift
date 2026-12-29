@@ -407,7 +407,7 @@ enum Looks {
         }
 
         /// This map, then the canvas zoom `view` (Looks.zoomCanvas): folded into the scale and the offset, or after the tilt.
-        fileprivate func zoomedCanvas(_ view: ZoomCurve.View) -> SourceToCanvas {
+        func zoomedCanvas(_ view: ZoomCurve.View) -> SourceToCanvas {
             let zoom = Looks.zoomCanvasMap(view)
             guard perspective == nil else { return followed(by: zoom) }
             var map = self
@@ -650,7 +650,8 @@ enum Looks {
     /// `#RRGGBB`; anything else is white, so a bad value shows instead of vanishing.
     static func color(_ hex: String) -> CIColor {
         let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
-        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return .white }
+        // `UInt32(_:radix:)` alone takes a leading "+" too.
+        guard digits.count == 6, digits.allSatisfy({ $0.isASCII && $0.isHexDigit }), let value = UInt32(digits, radix: 16) else { return .white }
         return CIColor(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255,
                        blue: Double(value & 0xFF) / 255)
     }

@@ -58,6 +58,8 @@ struct ClipsScene: Decodable, Equatable, Identifiable {
     let chosen: Bool
     /// Where each part stands in the source; nil inside: it is not in the picture.
     var boxes: [String: ClipsBox?]
+    /// What a person set in the layout.
+    var values: [String: ClipsValue]?
     let found: [String: ClipsBox?]
     let byHand: [String]
     let sure: Double
@@ -77,7 +79,7 @@ struct ClipsScene: Decodable, Equatable, Identifiable {
 
 extension ClipsLayout {
     /// The layout with what a hand moves now, drawn before the service has worked it out.
-    func following(boxes: [String: ClipsBox], values new: [String: ClipsValue], in all: [String: ClipsBox?], source shape: Double) -> ClipsLayout {
+    func following(boxes: [String: ClipsBox], values new: [String: ClipsValue], in all: [String: ClipsBox?], source shape: Double, canvas ratio: Double = SourceParts.canvas) -> ClipsLayout {
         guard !boxes.isEmpty || !new.isEmpty else { return self }
         var next = self
         for (id, value) in new { next.values[id] = value }
@@ -89,13 +91,13 @@ extension ClipsLayout {
         }
         for part in parts where part.anyShape && !part.soft {
             guard let box = boxes[part.id] else { continue }
-            next.setRow(of: part.id, height: part.canvas.width * box.height / max(0.001, box.width * shape) * SourceParts.canvas)
+            next.setRow(of: part.id, height: part.canvas.width * box.height / max(0.001, box.width * shape) * ratio)
         }
         for (index, before) in parts.enumerated() where !before.soft {
             let box = boxes[before.id], canvas = next.parts[index].canvas
             guard box != nil || canvas != before.canvas else { continue }
             let bounds = box ?? (all[before.id] ?? nil).flatMap { $0.holds(before.source) ? $0 : nil } ?? SourceParts.whole
-            let aspect = canvas.width / max(0.001, canvas.height) * SourceParts.canvas / shape
+            let aspect = canvas.width / max(0.001, canvas.height) * ratio / shape
             // A box that is drawn is shown whole; one that only gets another place keeps how close it is.
             next.parts[index].source = SourceParts.fitted(shape: aspect, in: bounds, zoom: box == nil ? SourceParts.zoom(before.source, in: bounds) : 1,
                                                           around: box == nil ? before.source.middle : bounds.middle)

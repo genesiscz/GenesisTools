@@ -11,6 +11,7 @@ public struct LookQuickFont<Style: ButtonStyle>: View {
     public init(_ shelf: any StyleShelf, style: Style) { (self.shelf, self.style) = (shelf, style) }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.lookQuickFont")
         let hand = LookHand(shelf: shelf), id = hand.value("type.font")?.text ?? "inter", weight = Int(hand.value("type.weight")?.number ?? 800), isLeaning = hand.value("type.italic")?.flag ?? false
         Button { isOpen.toggle() } label: {
             HStack(spacing: 5) {
@@ -40,6 +41,7 @@ public struct LookQuickMove<Style: ButtonStyle>: View {
     public init(_ shelf: any StyleShelf, style: Style) { (self.shelf, self.style) = (shelf, style) }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.lookQuickMove")
         if case .choice(let ways)? = LookField["come.how"]?.kind {
             let hand = LookHand(shelf: shelf), now = hand.value("come.how")?.text
             MenuButton(style: style, items: { ways.map { way in .action(way.title, checked: way.id == now) { hand.set("come.how", to: .text(way.id)) } } }) {

@@ -30,6 +30,7 @@ import { instantReplay } from "./instant-replay";
 import { lookThere } from "./look-there";
 import { mailWarning } from "./mail-warning";
 import { moodLine } from "./mood-line";
+import { mouthSticker } from "./mouth-sticker";
 import { musicOut } from "./music-out";
 import { musicWarning } from "./music-warning";
 import { otherFaces } from "./other-faces";
@@ -48,8 +49,10 @@ import { seriesCard } from "./series-card";
 import { silenceMeter } from "./silence-meter";
 import { slowPush } from "./slow-push";
 import { smallThing } from "./small-thing";
+import { softerScream } from "./softer-scream";
 import { speechBubble } from "./speech-bubble";
 import { sponsorWarning } from "./sponsor-warning";
+import { squareLayout } from "./square-layout";
 import { tellItShort } from "./tell-it-short";
 import { threeHooks } from "./three-hooks";
 import { trackedMark } from "./tracked-mark";
@@ -64,6 +67,7 @@ import { wordBehind } from "./word-behind";
 export const EFFECTS: readonly ClipEffect[] = [
     faceOverGame,
     wideLayout,
+    squareLayout,
     goodPart,
     tellItShort,
     headCenter,
@@ -87,6 +91,8 @@ export const EFFECTS: readonly ClipEffect[] = [
     saidBefore,
     musicOut,
     bleep,
+    softerScream,
+    mouthSticker,
     dramaticStop,
     rewind,
     beatCut,

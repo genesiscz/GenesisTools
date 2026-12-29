@@ -12,10 +12,16 @@ const lineSchema = z.object({
 /** One sub or one gifted sub; a gift of five is five lines, and the announcement of the five is not counted again. */
 const TWITCH_SUB = /^(\S+) (?:subscribed (?:at Tier \d|with Prime)|gifted a Tier \d sub to )/;
 const TWITCH_ANONYMOUS = /^An anonymous user gifted a Tier \d sub to /;
+/** The account that Twitch sends an anonymous gift from. */
+const ANONYMOUS_SENDER = "ananonymousgifter";
 
 function isTwitchSub(text: string, sender: string): boolean {
-    // The name must be the sender's own, so a viewer who only writes the sentence does not count.
-    return TWITCH_ANONYMOUS.test(text) || TWITCH_SUB.exec(text)?.[1].toLowerCase() === sender.toLowerCase();
+    // The name must be the sender's own, so a viewer who only writes the sentence does not count. A saved chat keeps no
+    // kind of event, so the sender is all that tells a notice from a sentence.
+    const from = sender.toLowerCase();
+    return (
+        (from === ANONYMOUS_SENDER && TWITCH_ANONYMOUS.test(text)) || TWITCH_SUB.exec(text)?.[1].toLowerCase() === from
+    );
 }
 
 /** What each site's chat replay says about subs: a test of a line, or why there is none. */

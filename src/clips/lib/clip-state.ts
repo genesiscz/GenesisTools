@@ -1,8 +1,9 @@
-import { editPathOf, openProject, readUndoJournal } from "@app/recorder/lib/edit";
+import { computeEdit, editPathOf, openProject, readUndoJournal } from "@app/recorder/lib/edit";
 import { applyEdit, redoLastEdit, undoLastEdit } from "@app/recorder/lib/movie-client";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { EditOp, EditProject } from "@genesiscz/utils/recording-editor/project";
 import { soundsHidden } from "./audience/hidden-spans";
+import { isBleep } from "./audience/rude-words";
 import { ensureTakes } from "./audience/voice-takes";
 import { LAYOUT_LAYERS } from "./claims";
 import { type Clip, clipOfMovie, movieBehind } from "./clip";
@@ -41,7 +42,7 @@ export interface Trust {
 }
 
 /** What a shape starts with until somebody chooses something else there. */
-type HomeChoices = Pick<ProposalsFile, "scenes" | "look" | "when">;
+type HomeChoices = Pick<ProposalsFile, "scenes" | "look" | "when" | "proposals" | "made" | "audience">;
 
 export interface ClipState {
     movie: string;
@@ -191,7 +192,12 @@ function stateWith(parts: {
         own: home,
         input: {
             facts,
-            context: { ...context, ...soundsHidden(context, file), ...(start ? { likes: start.likes } : {}) },
+            // What is hidden in the voice is the clip's, also in another shape.
+            context: {
+                ...context,
+                ...soundsHidden(context, home ?? file, facts),
+                ...(start ? { likes: start.likes } : {}),
+            },
             off: effectsOff(EFFECTS),
             always: effectsAlways(),
             previous: file.proposals,
@@ -204,6 +210,7 @@ function stateWith(parts: {
                 const known = own.get(effect) ?? [
                     ...chosenFor(effect, streamer),
                     file.when?.[effect] ?? home?.when?.[effect] ?? {},
+                    ...(isBleep({ effect }) ? [(home ?? file).audience?.how ?? {}] : []),
                 ];
                 own.set(effect, known);
                 return known;
@@ -246,6 +253,8 @@ export interface Plan {
     say: string;
     /** Operations of the same step that belong to no proposal, such as a correction of a word. Written first. */
     before?: readonly EditOp[];
+    /** What did not change with it, in a sentence for a person. */
+    warnings?: readonly string[];
 }
 
 export function planOps({ edit, file }: ClipState, { remove, add, before = [] }: Plan): EditOp[] {
@@ -263,34 +272,63 @@ export function planOps({ edit, file }: ClipState, { remove, add, before = [] }:
     ];
 }
 
+/** The operations of a plan, with the sounds that they play on the disk. */
+async function readyOps(state: ClipState, plan: Plan): Promise<{ ops: EditOp[]; splits: EditOp[] }> {
+    const planned = planOps(state, plan);
+    const splits = await seamOps(state.edit, planned);
+    const ops = [...planned, ...splits];
+    ensureSounds(ops);
+    await ensureTakes(ops, state.movie);
+    return { ops, splits };
+}
+
+/** The list that belongs to the edit after a plan: which item of it each effect made. */
+function listAfter(
+    { edit, file }: ClipState,
+    plan: Plan,
+    splits: readonly EditOp[],
+    after: EditProject
+): ProposalsFile {
+    const gone = new Set(plan.remove.map((proposal) => proposal.id));
+    const kept = Object.entries(plan.file.made ?? file.made ?? {}).filter(([id]) => !gone.has(id));
+    const made = madeAfterSplits(
+        { ...Object.fromEntries(kept), ...Object.fromEntries(madeItems(plan.add, edit, after)) },
+        splits,
+        after
+    );
+    return { ...plan.file, made, clock: clockAfter({ steps: file.clock ?? [], ...plan, edit }) };
+}
+
+/** The clip as `commit` would leave it. Nothing is saved. */
+export async function afterPlan(state: ClipState, plan: Plan): Promise<ClipState> {
+    const { movie, edit, input } = state;
+    const { ops, splits } = await readyOps(state, plan);
+
+    if (ops.length === 0) {
+        return withFile(state, plan.file);
+    }
+
+    const { project } = await computeEdit({ project: edit, ops, fresh: true });
+    return stateOf({ movie, edit: project, file: listAfter(state, plan, splits, project), facts: input.facts });
+}
+
 /** Writes a plan into the edit as one change, so that one undo takes it back, and saves the list that belongs to it. */
 export async function commit(state: ClipState, plan: Plan): Promise<{ file: ProposalsFile; warnings: string[] }> {
     const { movie, edit } = state;
     mustHoldClip(movie);
-    const planned = planOps(state, plan);
-    const splits = await seamOps(edit, planned);
-    const ops = [...planned, ...splits];
-    ensureSounds(ops);
-    await ensureTakes(ops, movie);
+    const { ops, splits } = await readyOps(state, plan);
 
     if (ops.length === 0) {
         const file = isSameList(state.file, plan.file)
             ? saveList(state, plan.file)
             : addStep(state, { edit, list: plan.file, say: plan.say });
-        return { file, warnings: [] };
+        return { file, warnings: [...(plan.warnings ?? [])] };
     }
 
     const answer = await applyEdit(movie, ops);
-    const gone = new Set(plan.remove.map((proposal) => proposal.id));
-    const kept = Object.entries(plan.file.made ?? state.file.made ?? {}).filter(([id]) => !gone.has(id));
-    const made = madeAfterSplits(
-        { ...Object.fromEntries(kept), ...Object.fromEntries(madeItems(plan.add, edit, answer.project)) },
-        splits,
-        answer.project
-    );
-    const clock = clockAfter({ steps: state.file.clock ?? [], remove: plan.remove, add: plan.add, edit });
-    const file = addStep(state, { edit: answer.project, list: { ...plan.file, made, clock }, say: plan.say });
-    return { file, warnings: answer.warnings ?? [] };
+    const list = listAfter(state, plan, splits, answer.project);
+    const file = addStep(state, { edit: answer.project, list, say: plan.say });
+    return { file, warnings: [...(answer.warnings ?? []), ...(plan.warnings ?? [])] };
 }
 
 /** Operations that belong to no proposal, such as other ends of the clip, as one step with a name. */
@@ -414,25 +452,42 @@ function saveList(state: ClipState, list: ProposalsFile): ProposalsFile {
 }
 
 /** Takes the last change of the clip back, also one that left the edit as it was. */
-export const undoStep = (movie: string): Promise<void> => onClip(movie, () => goStep(movie, -1, undoLastEdit));
+export const undoStep = (movie: string): Promise<void> => onClip(movie, () => goSteps(movie, -1, undoLastEdit));
 /** Makes the change again that the last undo took back. */
-export const redoStep = (movie: string): Promise<void> => onClip(movie, () => goStep(movie, 1, redoLastEdit));
+export const redoStep = (movie: string): Promise<void> => onClip(movie, () => goSteps(movie, 1, redoLastEdit));
 
-async function goStep(movie: string, by: -1 | 1, inEditor: typeof undoLastEdit): Promise<void> {
+/** One step, with the ones that the app made because of it. */
+async function goSteps(movie: string, by: -1 | 1, inEditor: typeof undoLastEdit): Promise<void> {
+    let isAlong = true;
+
+    for (let left = MOST_STEPS; isAlong && left > 0; left--) {
+        isAlong = await goStep(movie, by, inEditor);
+    }
+}
+
+/** Answers whether the next step in this direction belongs to the one that was just made or taken back. */
+async function goStep(movie: string, by: -1 | 1, inEditor: typeof undoLastEdit): Promise<boolean> {
     const { project: now } = await openProject(movie);
     const { index, steps } = standingStep(movie, now);
     const next = index >= 0 ? steps[index + by] : undefined;
+    const isAlong = index >= 0 && (by < 0 ? steps[index] : steps[index + 2])?.along === true;
 
     if (next && editMarks(now).includes(next.edit)) {
         const saved = readProposals(movie);
         saveProposals(saved ? keepAnswers(next.file, saved) : next.file);
         saveSteps(movie, steps, index + by);
-        return;
+        return isAlong;
     }
 
     const { project } = await inEditor(movie);
 
     if (next && editMarks(project).includes(next.edit)) {
+        const saved = readProposals(movie);
+        // Without the list of that step a change that follows in the editor is read against the one from before the undo:
+        // its texts are not in the edit, so the captions counted as gone (29 December 2026).
+        saveProposals(saved ? keepAnswers(next.file, saved) : next.file);
         saveSteps(movie, steps, index + by);
     }
+
+    return isAlong;
 }

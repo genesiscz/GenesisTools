@@ -138,14 +138,19 @@ export function changePost(
     change: (now: PostRecord | undefined) => z.input<typeof postRecordSchema>
 ): PostRecord {
     const same = (item: Publication) => item.clipId === clipId && item.platform === platform;
-    const old = readChannels().publications.find(same);
+    const channels = readChannels();
+    const old = channels.publications.find(same);
     const saved = changeJsonFile(recordPath(clipId, platform), postRecordSchema, (now) => {
-        const out = now?.state === "published" ? now : null;
-        const next = { ...change(now), updatedAt: new Date().toISOString() };
+        // A publication that he recorded by hand counts for this writer as it does for every reader.
+        const current = now && withPublication(now, { ...channels, publications: old ? [old] : [] });
+        const byHand = current !== now && now?.state !== "published";
+        const out = current?.state === "published" ? current : null;
+        const next = { ...change(current), updatedAt: new Date().toISOString() };
         const state = out ? out.state : next.state;
         return {
             ...next,
             state,
+            ...(byHand ? { message: null, afterwards: [] } : {}),
             url: next.url ?? out?.url ?? (state === "published" ? (old?.url ?? null) : null),
             out: out ? (out.out ?? next.out) : next.out,
             submittedAt: next.submittedAt ?? now?.submittedAt ?? old?.submittedAt ?? null,
@@ -164,10 +169,20 @@ export function changePost(
 /** Writes a whole record, for a new try or for what no run holds. */
 export const savePost = (record: z.input<typeof postRecordSchema>): PostRecord => changePost(record, () => record);
 
+/** The holder that a lock file names. Its owner can remove it at any moment, so it is read without a look before. */
+function lockRecord(path: string): ReturnType<typeof parsePidRecord> {
+    try {
+        return parsePidRecord(readFileSync(path, "utf8"));
+    } catch (error) {
+        logger.debug({ error, path }, "[clips] no lock file of a post to read");
+        return null;
+    }
+}
+
 /** A run of some process holds this post now. Only reads: the lock file names its holder. */
 export function postHeld(clipId: string, platform: Platform): boolean {
     const path = postLockPath(clipId, platform);
-    const holder = existsSync(path) ? parsePidRecord(readFileSync(path, "utf8")) : null;
+    const holder = lockRecord(path);
     // A recycled pid must not look like a run that still sends.
     return (
         holder !== null && classifyPidRecord(holder).status !== "dead" && classifyPidRecord(holder).status !== "foreign"

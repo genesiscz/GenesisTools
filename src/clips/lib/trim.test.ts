@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { editPathOf, readUndoJournal, writeUndoJournal } from "@app/recorder/lib/edit";
@@ -63,6 +63,38 @@ describe("the ends of a clip inside its movie", () => {
         const longer = applyOps(shorter, trimOps(shorter, { fromSec: 0, toSec: 30 }));
         const again = clockAfterTrim(trimmed, shorter, longer);
         expect(kept(applyOps(longer, withoutClock([speed as Proposal], again, longer)))).toEqual([[0, 30]]);
+    });
+
+    test("a very short first part stays beside the next one when the start moves earlier", () => {
+        const parts = [
+            { fromUs: 10_000_000, toUs: 10_020_000, speed: 1 },
+            { fromUs: 10_030_000, toUs: 20_000_000, speed: 2 },
+        ];
+        const edited = applyOps(whole(30), [{ op: "reset", clips: parts }]);
+        const longer = applyOps(whole(30), [
+            { op: "reset", clips: [{ fromUs: 5_000_000, toUs: 20_000_000, speed: 1 }] },
+        ]);
+        const [step] = clockAfterTrim([{ id: "a", ops: [], before: parts, after: parts }], edited, longer);
+        expect(step.before.map(({ fromUs, toUs }) => [fromUs, toUs])).toEqual([
+            [5_000_000, 10_020_000],
+            [10_030_000, 20_000_000],
+        ]);
+    });
+
+    test("a very short last part stays beside the one before it when the end moves later", () => {
+        const parts = [
+            { fromUs: 10_000_000, toUs: 19_970_000, speed: 2 },
+            { fromUs: 19_980_000, toUs: 20_000_000, speed: 1 },
+        ];
+        const edited = applyOps(whole(30), [{ op: "reset", clips: parts }]);
+        const longer = applyOps(whole(30), [
+            { op: "reset", clips: [{ fromUs: 10_000_000, toUs: 25_000_000, speed: 1 }] },
+        ]);
+        const [step] = clockAfterTrim([{ id: "a", ops: [], before: parts, after: parts }], edited, longer);
+        expect(step.before.map(({ fromUs, toUs }) => [fromUs, toUs])).toEqual([
+            [10_000_000, 19_970_000],
+            [19_980_000, 25_000_000],
+        ]);
     });
 
     test("a hook that plays first is not taken for the start", () => {
@@ -309,6 +341,19 @@ describe("more of the recording", () => {
         expect(readClip("a-clip").source.fromSec).toBe(88);
     });
 
+    test("a write that fails puts the movie and every record back on the old clock", async () => {
+        const clip = made();
+        const files = [clip.movie, editPathOf(clip.movie), transcriptPathFor(clip.movie)];
+        const before = files.map((path) => readFileSync(path, "utf8"));
+        // A folder where the next transcript is written first, so that write fails after the edit was replaced.
+        mkdirSync(`${transcriptPathFor(clip.movie)}.next`);
+
+        await expect(moveInto(clip, longer(12, 42))).rejects.toThrow();
+        expect(files.map((path) => readFileSync(path, "utf8"))).toEqual(before);
+        expect(readClip(clip.id).source).toEqual(clip.source);
+        expect(existsSync(`${clip.movie}.before`)).toBe(false);
+    });
+
     test("the clip in another shape moves with it, and what somebody did there stays", async () => {
         const wide = formatNamed("16x9");
         const clip = made();
@@ -387,7 +432,7 @@ describe("more of the recording", () => {
         expect(trimClip("a-clip", { fromSec: -9, toSec: 30 })).rejects.toThrow("the recording is gone");
     });
 
-    test("a cut of his while more of the clip is loaded stays", async () => {
+    test.skipIf(!Bun.which("ffmpeg"))("a cut of his while more of the clip is loaded stays", async () => {
         const clip = made();
         // The size of the new part is taken from the movie that is there.
         const picture = ["-f", "lavfi", "-i", "color=gray:s=64x36:r=10:d=1", "-c:v", "libx264", "-y", clip.movie];

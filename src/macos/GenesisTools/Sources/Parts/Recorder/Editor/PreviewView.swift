@@ -8,7 +8,32 @@ struct PreviewView: View {
     var clickNothing: (() -> Void)?
     @State private var pictureSize: CGSize = .zero
 
+    /// Opinionated, so a setting: a click on the paused picture chooses what stands there. Off, a click plays.
+    nonisolated static let clickSelectsKey = "recorder.editor.previewClickSelects"
+
+    /// Whether this click chose something on the picture. A window with its own `clickNothing` has no play on a click,
+    /// so there a click always chooses.
+    static func clickTakes(_ model: EditorModel, at point: CGPoint, size: CGSize, alwaysChooses: Bool, defaults: UserDefaults = .standard) -> Bool {
+        // While it plays a click is for the movie: a thing that goes by cannot be meant.
+        guard alwaysChooses || defaults.flag(clickSelectsKey, true), !model.isPlaying, size.width > 0, size.height > 0 else { return false }
+        return model.clickPicture(at: CGPoint(x: point.x / size.width, y: point.y / size.height), size: size)
+    }
+
+    /// What is drawn over the paused picture for the open tool.
+    enum Handles: Equatable { case hidden, media(EditProject.MediaLayer), camera, marks, screenBoxes, none }
+
+    static func handles(_ model: EditorModel) -> Handles {
+        if model.isPlaying { return .none }
+        if model.shows(.hide) { return .hidden }
+        if let row = model.inspectedLayer { return row.media.map { .media($0) } ?? .camera }
+        if model.shows(.picture) && model.project.camera != nil { return .camera }
+        // The new look has a tool of its own for notes, and a note is a text with the same handles.
+        if model.shows(.text) || model.shows(.notes) || model.shows(.mark) { return .marks }
+        return model.shows(.find) ? .screenBoxes : .none
+    }
+
     var body: some View {
+        let _ = RenderProbe.hit("recorder.previewView")
         // The canvas the export draws: the movie's own shape, or the frame's aspect.
         let canvas = EditRenderer.outputSizes(source: CGSize(width: model.project.source.width, height: model.project.source.height),
                                               maxHeight: 0, aspect: model.project.frame?.aspect).canvas
@@ -41,29 +66,33 @@ struct PreviewView: View {
             }
             .aspectRatio(aspect, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: RecorderSkin.isCutout ? 20 : 10, style: .continuous))
-            .onTapGesture { if let clickNothing { clickNothing() } else { model.togglePlay() } }
+            .gesture(SpatialTapGesture().onEnded { tap in
+                if Self.clickTakes(model, at: tap.location, size: pictureSize, alwaysChooses: clickNothing != nil) { return }
+                if let clickNothing { clickNothing() } else { model.togglePlay() }
+            })
             .overlay {
-                if model.shows(.hide) && !model.isPlaying {
+                switch Self.handles(model) {
+                case .hidden:
                     HiddenPartHandles(model: model, clock: model.clock)
-                } else if !model.isPlaying, let row = model.inspectedLayer {
-                    if let media = row.media {
-                        MediaLayerHandle(model: model, layer: media, clock: model.clock).id(media.id)
-                    } else {
-                        CameraBubbleHandle(model: model, clock: model.clock)
-                    }
-                } else if model.shows(.picture) && !model.isPlaying && model.project.camera != nil {
+                case let .media(media):
+                    MediaLayerHandle(model: model, layer: media, clock: model.clock).id(media.id)
+                case .camera:
                     CameraBubbleHandle(model: model, clock: model.clock)
-                } else if model.shows(.text) || model.shows(.mark), !model.isPlaying {
+                case .marks:
                     ZStack {
                         // The window of another part draws the frames of the texts itself.
                         if !model.isQuiet { TextHandles(model: model, clock: model.clock, canvas: canvas) }
                         ShapeHandles(model: model, clock: model.clock)
                     }
-                } else if model.shows(.find) && !model.isPlaying {
+                case .screenBoxes:
                     ScreenBoxOverlay(model: model, clock: model.clock)
+                case .none:
+                    EmptyView()
                 }
             }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { pictureSize = $0 }
+            // A click has to know the shape of every picture on top, also before one was chosen.
+            .task(id: model.project.layers?.media.map(\.file)) { for layer in model.project.layers?.media ?? [] { await model.readShape(of: layer) } }
             .dropDestination(for: URL.self) { urls, point in
                 guard urls.count == 1, let url = urls.first else { return false }
                 let pointer = CGPoint(x: min(1, max(0, point.x / max(1, pictureSize.width))),
@@ -75,6 +104,13 @@ struct PreviewView: View {
     }
 }
 
+extension PreviewView: Equatable {
+    /// The click closure is left out, closures never compare equal: it holds only the model, so the first one serves.
+    static func == (left: PreviewView, right: PreviewView) -> Bool {
+        left.model === right.model && left.still === right.still && (left.clickNothing == nil) == (right.clickNothing == nil)
+    }
+}
+
 /// The preview's failure in place of the picture: what happened, what to do, Try Again and Show in Finder, and the
 /// system's own words behind Details.
 private struct PreviewProblemView: View {
@@ -83,6 +119,7 @@ private struct PreviewProblemView: View {
     @State private var details = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.previewProblemView")
         VStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 26, weight: .medium))

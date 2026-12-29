@@ -105,7 +105,16 @@ export const proposalsFileSchema = z.object({
     audience: z
         .object({
             /** By the second at which a word begins: he turned it over, and no level turns it back. */
-            hand: z.array(z.object({ atSec: z.number().nonnegative(), hidden: z.boolean() })),
+            hand: z.array(
+                z.object({
+                    atSec: z.number().nonnegative(),
+                    hidden: z.boolean(),
+                    /** Absent: a word. A scream is made softer, and the same second can have both. */
+                    kind: z.literal("scream").optional(),
+                })
+            ),
+            /** How words are hidden in this clip, where nobody chose something else for one of them. */
+            how: paramValuesSchema.optional(),
         })
         .optional(),
 });
@@ -128,6 +137,8 @@ export interface HiddenSpan {
     toSec: number;
     /** When the word begins that it is about. The time around it can reach into a word that nobody wants to hide. */
     wordSec: number;
+    /** The word itself; empty when nobody knows it. */
+    text: string;
     /** A person drew the time himself, so every word in it is hidden. */
     isWhole: boolean;
     letters: string;

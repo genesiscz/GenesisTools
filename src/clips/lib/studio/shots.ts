@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hashOf } from "@genesiscz/utils/ai/media/order";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import type { Canvas, Image, SKRSContext2D } from "@napi-rs/canvas";
 import type { DrawnFrame } from "./drawing";
@@ -74,6 +75,13 @@ export function shotKey({ see, frames, colors, language, found, made, sources, w
 /** The picture larger than the frame by this much, so that it can move without an empty edge. */
 const ROOM = 1.18;
 
+/** How large a picture stands while it pans. */
+const PAN_ZOOM = 0.95;
+
+/** How far a picture pans to each side: never past what is left of it at the size in which it pans. */
+export const panSideOf = (scaledWidth: number, width: number): number =>
+    Math.max(0, Math.min((scaledWidth * PAN_ZOOM - width) / 2, width * 0.3));
+
 /** A still picture that travels: fast at first and then calm, as a hand moves a camera. */
 function moving(image: Image, move: Move, seconds: number): Paint {
     const { width, height } = PICTURE;
@@ -85,13 +93,14 @@ function moving(image: Image, move: Move, seconds: number): Paint {
     scaled
         .getContext("2d")
         .drawImage(image, (image.width - cut) / 2, 0, cut, image.height, 0, 0, scaled.width, scaled.height);
-    const side = Math.min((scaled.width - width) / 2, width * 0.3);
+    const side = panSideOf(scaled.width, width);
     return (context, at) => {
         const share = 1 - (1 - Math.min(1, at / seconds)) ** 1.6;
         const enter = mixed(0.06, 0, spring(at + 0.05, { hz: 1.8, damp: 0.6 }));
         const zoom =
-            { in: mixed(0.86, 1, share), out: mixed(1, 0.86, share), left: 0.95, right: 0.95, still: 0.93 }[move] +
-            enter;
+            { in: mixed(0.86, 1, share), out: mixed(1, 0.86, share), left: PAN_ZOOM, right: PAN_ZOOM, still: 0.93 }[
+                move
+            ] + enter;
         const x = { left: mixed(side, -side, share), right: mixed(-side, side, share), in: 0, out: 0, still: 0 }[move];
         const y = mixed(14, -14, share);
         context.drawImage(
@@ -112,7 +121,9 @@ async function painterOf(plan: ShotPlan): Promise<Paint> {
         const item = found.find((picture) => picture.id === id);
 
         if (!item) {
-            throw new Error(`The video has no found picture ${id}. Take one in with: tools clips studio find`);
+            throw new Error(
+                `The video has no found picture ${id}. Take one in with: ${toolCommand("clips studio find")}`
+            );
         }
 
         return loadImage(item.file.path);

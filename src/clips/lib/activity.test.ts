@@ -85,6 +85,16 @@ describe("computeActivity", () => {
         expect(activity.spikes[0].summary).toBe("chat +600 %, 14 people laughed, 1 clip");
     });
 
+    it("does not count the step after the last message of a chat that stops early", () => {
+        const last: ChatEvent = { atSec: 505, who: "alice", text: "x", kinds: [] };
+        const events = [...chatOfSeconds(0).filter(({ atSec }) => atSec < 500), last];
+        const chat = { events, fromSec: 0, toSec: 3600 };
+        const values = laneOf(computeActivity(input({ chat })), "chat")?.values;
+
+        expect(values?.[50]).toBe(1);
+        expect(values?.[51]).toBeNull();
+    });
+
     it("shows a skipped moment with its own number, so that a person can take it back", () => {
         const [low, top] = input().candidates;
         const decided = [
@@ -135,6 +145,15 @@ describe("computeActivity", () => {
         }
     });
 
+    it("knows no sub before the saved chat begins", () => {
+        const activity = computeActivity(
+            input({ chat: { events: [], fromSec: 600, toSec: 1200 }, subs: { atSec: [700] } })
+        );
+
+        expect(laneOf(activity, "subs")?.values?.[10]).toBeNull();
+        expect(laneOf(activity, "subs")?.values?.[70]).toBe(1);
+    });
+
     it("leaves the seconds outside the saved chat unknown, not zero", () => {
         const activity = computeActivity(input({ chat: { events: [], fromSec: 600, toSec: 1200 } }));
 
@@ -167,6 +186,15 @@ describe("readSubEvents", () => {
         ]);
 
         expect(readSubEvents("twitch", path)).toEqual({ atSec: [5, 6, 7] });
+    });
+
+    it("does not take a viewer's sentence about an anonymous gift for a gift", () => {
+        const path = write([
+            [4, "erin", "An anonymous user gifted a Tier 1 sub to erin! "],
+            [7, "AnAnonymousGifter", "An anonymous user gifted a Tier 1 sub to dan! "],
+        ]);
+
+        expect(readSubEvents("twitch", path)).toEqual({ atSec: [7] });
     });
 
     it("says why there are none", () => {

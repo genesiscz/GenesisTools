@@ -150,17 +150,25 @@ function holdsOf(track: readonly TrackPoint[], shown: number, isCut: (index: num
         place = back[index][place];
     }
 
-    return withoutShort(holds, track).map((hold) => ({ ...hold, cut: isCut(hold.from) }));
+    return withoutShort(holds, track, isCut).map((hold) => ({ ...hold, cut: isCut(hold.from) }));
 }
 
-/** Two moves right after each other look nervous, so a short hold goes to the neighbour that stands nearer. */
-function withoutShort(holds: readonly Hold[], track: readonly TrackPoint[]): Hold[] {
+/**
+ * Two moves right after each other look nervous, so a short hold goes to the neighbour that stands nearer. A cut of the
+ * source is no move: a hold never goes to a neighbour over one, or a short shot would lose its head.
+ */
+function withoutShort(holds: readonly Hold[], track: readonly TrackPoint[], isCut: (index: number) => boolean): Hold[] {
     const list = holds.map((hold) => ({ ...hold }));
     const secondsOf = ({ from, to }: Hold) => track[to].atSec - track[from].atSec;
 
     for (;;) {
+        const neighbours = (hold: Hold) => {
+            const index = list.indexOf(hold);
+            const after = list[index + 1];
+            return [isCut(hold.from) ? undefined : list[index - 1], after && !isCut(after.from) ? after : undefined];
+        };
         const short = list
-            .filter((hold) => list.length > 1 && secondsOf(hold) < HOLD_SEC)
+            .filter((hold) => secondsOf(hold) < HOLD_SEC && neighbours(hold).some(Boolean))
             .sort((a, b) => secondsOf(a) - secondsOf(b))[0];
 
         if (!short) {
@@ -168,9 +176,13 @@ function withoutShort(holds: readonly Hold[], track: readonly TrackPoint[]): Hol
         }
 
         const index = list.indexOf(short);
-        const [before, after] = [list[index - 1], list[index + 1]];
+        const [before, after] = neighbours(short);
         const taker =
             !after || (before && Math.abs(before.x - short.x) <= Math.abs(after.x - short.x)) ? before : after;
+        if (!taker) {
+            return list;
+        }
+
         taker.from = Math.min(taker.from, short.from);
         taker.to = Math.max(taker.to, short.to);
         list.splice(index, 1);

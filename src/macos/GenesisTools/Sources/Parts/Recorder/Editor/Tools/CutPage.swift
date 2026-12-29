@@ -6,6 +6,7 @@ struct CutPage: View {
     let context: ToolContext
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.cutPage")
         let placed = TimelineMap.placed(model.project), chosen = context.chosen("piece").flatMap { id in placed.first { $0.clip.id == id } }
         WithWordCuts(model: model) { cuts in
             ToolPage(.cut, says: chosen.map { "Piece \($0.index + 1) of \(placed.count)" } ?? Plural.count(placed.count, "piece")) {
@@ -50,6 +51,7 @@ private struct PieceValues: View {
     private static let speeds: [Double] = [0.5, 1, 1.5, 2, 4, 8]
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.pieceValues")
         let clip = placed.clip, id = clip.id, end = Double(model.project.source.durationUs) / 1_000_000, from = Double(clip.fromUs) / 1_000_000, to = Double(clip.toUs) / 1_000_000
         ToolSection("This piece", value: shownRange(placed.outStartUs, placed.outEndUs)) {
             FittedNumbers([

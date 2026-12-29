@@ -16,6 +16,7 @@ struct DragTimeTag: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.dragTimeTag")
         TimelineTag(Self.label(project: project, startUs: startUs, endUs: endUs))
     }
 }
@@ -43,6 +44,12 @@ func editRange(_ project: EditProject, fromUs: Int64, toUs: Int64) -> (edit: Str
     guard let first = spans.first, let last = spans.last else { return ("Cut from the edit", "\(source) in the recording") }
     let edit = formatClockRange(first.fromUs, last.toUs)
     return (edit, edit == source ? nil : "\(source) in the recording")
+}
+
+/// How long a part of the recording plays, where that is not its own length: "plays 1.5 s".
+func editLengthAside(_ project: EditProject, fromUs: Int64, toUs: Int64) -> String? {
+    let played = TimelineMap.playedUs(fromUs: fromUs, toUs: toUs, in: project)
+    return abs(played - (toUs - fromUs)) < 50_000 ? nil : "plays \(NumberWords.plain(Double(played) / 1_000_000, 1)) s"
 }
 
 /// How long a source range plays in the edit ("1.5 s"), and its length in the recording beside it when a clip speed or

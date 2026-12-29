@@ -22,15 +22,13 @@ export class SmileSignal extends ClipSignal {
 
         return faceSpans(
             // A hand on the cheek pulls the corner of the mouth up.
-            seenEvents(
+            seenEvents({
                 picture,
-                ({ frame, seen }) => (seen && (frame.handOnFace ?? 0) < TOUCHES ? smileOf(picture, seen) : null),
-                {
-                    open: 2,
-                    keep: 1.2,
-                    leastSec: 0.6,
-                }
-            ),
+                value: ({ frame, seen }) => (seen && (frame.handOnFace ?? 0) < TOUCHES ? smileOf(picture, seen) : null),
+                open: 2,
+                keep: 1.2,
+                leastSec: 0.6,
+            }),
             { fullZ: 6, fullSec: 6, say: (seconds) => `he smiles${seconds}` }
         );
     }

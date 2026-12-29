@@ -3,7 +3,7 @@ import { MEDIA_KINDS, type MediaOffer, type MediaPrice } from "@genesiscz/utils/
 import { openOrders } from "@genesiscz/utils/ai/media/drive";
 import { limitNow } from "@genesiscz/utils/ai/media/gate";
 import { finishOrder } from "@genesiscz/utils/ai/media/make";
-import { heldUsd, type MediaOrder, ORDER_STATES } from "@genesiscz/utils/ai/media/order";
+import { heldUsd, type MediaOrder, ORDER_STATES, usdText } from "@genesiscz/utils/ai/media/order";
 import { setLimit, settleOrder, stopOrder } from "@genesiscz/utils/ai/media/person";
 import { listOrders, readOrder } from "@genesiscz/utils/ai/media/store";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
@@ -19,11 +19,10 @@ import pc from "picocolors";
 
 const TOOL = "tools ai";
 const ANSWERS = ["paid", "not-paid"] as const;
-const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 const printJson = (value: unknown) => out.result(SafeJSON.stringify(value, null, 2));
 
 const limitLine = ({ usd, heldUsd: held, leftUsd }: ReturnType<typeof limitNow>) =>
-    `Spending limit ${dollars(usd)}: ${dollars(held)} used or held, ${dollars(leftUsd)} left.`;
+    `Spending limit ${usdText(usd)}: ${usdText(held)} used or held, ${usdText(leftUsd)} left.`;
 
 function priceText(price: readonly MediaPrice[] | null): string {
     if (!price) {
@@ -76,12 +75,12 @@ function moneyText(order: MediaOrder): string {
     const held = heldUsd(order);
 
     if (order.cost) {
-        return `${dollars(order.cost.usd)} paid`;
+        return `${usdText(order.cost.usd)} paid`;
     }
 
     return held > 0
-        ? `${dollars(held)} held`
-        : `up to ${order.quote.maxUsd === null ? "?" : dollars(order.quote.maxUsd)}`;
+        ? `${usdText(held)} held`
+        : `up to ${order.quote.maxUsd === null ? "?" : usdText(order.quote.maxUsd)}`;
 }
 
 function printOrders(orders: readonly MediaOrder[]): void {
@@ -248,7 +247,7 @@ export function registerMediaCommands(program: Command): void {
 
                 const waits = openOrders().filter((order) => order.costs === "money" && order.state === "queued");
                 const waiting = waits.length > 0 ? ` ${waits.length} orders wait for it.` : "";
-                const message = `Let the services cost up to ${dollars(usd)} from now on?${waiting}`;
+                const message = `Let the services cost up to ${usdText(usd)} from now on?${waiting}`;
 
                 if (!(await p.confirm({ message, initialValue: false }))) {
                     out.println("Nothing changed.");

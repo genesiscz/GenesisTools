@@ -1,5 +1,6 @@
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { movieOf, proposeForMovie } from "../lib/clip-proposals";
@@ -43,7 +44,7 @@ export function registerPairCommand(program: Command): void {
                 ? []
                 : scanned
                   ? await whyNothing(movie)
-                  : [`Nobody looked at this clip yet. Run: tools clips scan ${value}`];
+                  : [`Nobody looked at this clip yet. Run: ${toolCommand("clips scan")} ${value}`];
 
             if (flags.json || isQuietOutput("text")) {
                 out.result({ pair, proposal: proposal ?? null, why });

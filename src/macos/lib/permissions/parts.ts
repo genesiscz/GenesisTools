@@ -13,6 +13,7 @@
  * launcher (`tools hub`) adds its part when the installed app lacks it.
  */
 
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 
 /** A bundle step that only some parts need; the host build skips all of them. */
@@ -124,8 +125,7 @@ const PARTS = [
         ],
         // Its list of fonts shows each name in its own letters.
         bundleSteps: ["text-fonts"],
-        summary:
-            "the Clips window, and the sensors of tools clips: webcam box, heads, text, sounds and beats of a clip",
+        summary: `the Clips window, and the sensors of ${toolCommand("clips")}: webcam box, heads, text, sounds and beats of a clip`,
     },
 ] as const satisfies readonly AppPart[];
 

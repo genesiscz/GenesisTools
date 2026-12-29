@@ -12,6 +12,7 @@ struct SideList: View {
     ]
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sideList")
         VStack(alignment: .leading, spacing: 0) {
             ForEach(ShellModel.Place.fixed, id: \.self) { place in
                 let sign = Self.signs[place] ?? ("circle", .quiet)
@@ -102,6 +103,7 @@ private struct SideRow<Sign: View>: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sideRow")
         // lint-rules-ignore: short list (the places and the watched streamers)
         Button(action: act) {
             HStack(spacing: 9) {
@@ -137,6 +139,7 @@ struct StreamerFace: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.streamerFace")
         ZStack {
             Circle().fill(skin(.chosenRow))
             Text(verbatim: String(row.name.prefix(1)).uppercased()).font(.system(size: size * 0.48, weight: .semibold, design: .rounded)).foregroundStyle(skin(.second))
@@ -170,6 +173,7 @@ private struct WorkLine: View {
     private var line: String { isAsking ? "\(Plural.count(work.needsYou, "question")) \(work.needsYou == 1 ? "waits" : "wait") for you" : work.say }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.workLine")
         Button { shell.showsWork.toggle() } label: {
             VStack(alignment: .leading, spacing: 4) {
                 if isNarrow {
@@ -210,6 +214,7 @@ struct CutLine: View {
     @ClipsMoves private var moves
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.cutLine")
         GeometryReader { place in
             let way = place.size.width - size, at = way * min(1, max(0, share ?? (mood == .works ? 0.41 : 0)))
             ZStack(alignment: .topLeading) {

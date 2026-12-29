@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
@@ -329,7 +330,7 @@ async function refreshViews(clipId: string | undefined): Promise<void> {
 
         if (count === null) {
             out.log.warn(
-                `No view count for ${target.clipId} on ${target.platform}; type it: tools clips views ${target.clipId} --platform ${target.platform} --count <n>`
+                `No view count for ${target.clipId} on ${target.platform}; type it: ${toolCommand("clips views")} ${target.clipId} --platform ${target.platform} --count <n>`
             );
             continue;
         }
@@ -353,7 +354,7 @@ function registerViews(program: Command): void {
                 const platform = platformFlag(flags.platform);
 
                 if (!clipId || !platform || !Number.isInteger(count) || count < 0) {
-                    throw new Error("Use: tools clips views <clip> --platform <platform> --count <n>");
+                    throw new Error(`Use: ${toolCommand("clips views")} <clip> --platform <platform> --count <n>`);
                 }
 
                 addViews({ clipId, platform }, count, new Date().toISOString());
@@ -414,15 +415,20 @@ function registerConfig(program: Command): void {
         )
         .option("--json", "print as JSON")
         .action(async (flags: ConfigFlags) => {
+            // Every value is checked before the first one is saved.
+            if (flags.cleanChat !== undefined && flags.cleanChat !== "on" && flags.cleanChat !== "off") {
+                throw new Error("--clean-chat takes on or off");
+            }
+
+            if (flags.reader !== undefined && flags.reader !== "on" && flags.reader !== "off") {
+                throw new Error("--reader takes on or off");
+            }
+
             if (flags.profilesDir) {
                 await setProfilesDir(flags.profilesDir);
             }
 
             if (flags.cleanChat !== undefined) {
-                if (flags.cleanChat !== "on" && flags.cleanChat !== "off") {
-                    throw new Error("--clean-chat takes on or off");
-                }
-
                 await setCleanChat(flags.cleanChat === "on");
             }
 
@@ -431,10 +437,6 @@ function registerConfig(program: Command): void {
             }
 
             if (flags.reader !== undefined) {
-                if (flags.reader !== "on" && flags.reader !== "off") {
-                    throw new Error("--reader takes on or off");
-                }
-
                 await setReadsByItself(flags.reader === "on");
             }
 
@@ -452,7 +454,7 @@ function registerConfig(program: Command): void {
 
             out.println(`profilesDir: ${settings.profilesDir ?? "not set (no programme rules are known)"}`);
             out.println(
-                `reader: ${settings.reader ? "on (Claude reads the words of each recording that clips are prepared from)" : "off (tools clips read <recording> starts it)"}`
+                `reader: ${settings.reader ? "on (Claude reads the words of each recording that clips are prepared from)" : `off (${toolCommand("clips read")} <recording> starts it)`}`
             );
             out.println(`cleanChat: ${settings.cleanChat ? "on (no swearing from chat on screen)" : "off"}`);
             out.println(

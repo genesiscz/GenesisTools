@@ -77,6 +77,7 @@ extension StudioModel {
 
     /// Reads the bill. The free parts begin with the same call, and nothing that costs is sent.
     func readBill() {
+        HubMainBusy.measure("clips.studio.bill")
         guard blocked == nil, !isAsking, let id = openId else { return }
         start(ClipsAPI.StudioMake.name) { [self] in
             let answer = try await backend.call(ClipsAPI.StudioMake.self, .init(videoId: id))
@@ -89,6 +90,7 @@ extension StudioModel {
     func payBill() {
         guard let bill, let id = openId, !isAsking else { return }
         self.bill = nil
+        HubMainBusy.measure("clips.studio.pay")
         start(ClipsAPI.StudioYes.name) { [self] in try await backend.call(ClipsAPI.StudioYes.self, .init(videoId: id, fingerprint: bill.fingerprint)).jobs }
     }
 
@@ -113,6 +115,7 @@ extension StudioModel {
         guard let id = openId, !isWorking else { return }
         guard can(ClipsAPI.StudioBuild.name), can(ClipsAPI.StudioMake.name) else { return tell("Making the video needs the next update of GenesisTools.", true) }
         (question, wantsMovie) = (nil, true)
+        HubMainBusy.measure("clips.studio.make")
         start(ClipsAPI.StudioMake.name) { [self] in
             guard studio?.needs.contains(where: { !$0.isThere }) == true else { return [] }
             return try await backend.call(ClipsAPI.StudioMake.self, .init(videoId: id)).jobs
@@ -126,6 +129,8 @@ extension StudioModel {
         Task {
             do {
                 await settled()
+                let span = HubPerf.begin("clips.studio.start", method, awaits: true)
+                defer { span.end() }
                 wait(for: try await jobs())
                 isAsking = false
                 if waiting.isEmpty { await goOn() }
@@ -149,6 +154,8 @@ extension StudioModel {
     }
 
     private func build(confirmed: Bool = false) async {
+        let span = HubPerf.begin("clips.studio.build", awaits: true)
+        defer { span.end() }
         guard let id = openId else { return }
         do {
             let answer = try await backend.call(ClipsAPI.StudioBuild.self, .init(videoId: id, confirmed: confirmed ? true : nil))
@@ -160,11 +167,13 @@ extension StudioModel {
 
     /// The person read what moves in the clip that he changed by hand.
     func buildAnyway() {
+        HubMainBusy.measure("clips.studio.buildAnyway")
         (question, wantsMovie) = (nil, true)
         Task { await build(confirmed: true) }
     }
 
     func again(_ id: String) {
+        HubMainBusy.measure("clips.studio.again")
         guard let video = openId, let trouble = rows.first(where: { $0.id == id })?.trouble, trouble.canRepeat else { return }
         start(ClipsAPI.StudioAgain.name) { [self] in [try await backend.call(ClipsAPI.StudioAgain.self, .init(videoId: video, scene: id, part: trouble.part)).jobId] }
     }
@@ -208,6 +217,8 @@ extension StudioModel {
     /// The clip as its last build left it. It is loaded once for each build.
     func readMovie() async {
         guard let built = studio?.video.built, movie?.key != built.key else { return }
+        let span = HubPerf.begin("clips.studio.movie", awaits: true)
+        defer { span.end() }
         guard let clip = try? await backend.call(ClipsAPI.GetClip.self, .init(clipId: built.clipId)).clip, studio?.video.built?.key == built.key, movie?.key != built.key else { return }
         movie = (built.key, clip.movie, clip.durationSec)
         sound.load(video: URL(fileURLWithPath: clip.movie), buckets: 960)

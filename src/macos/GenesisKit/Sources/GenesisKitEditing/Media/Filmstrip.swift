@@ -33,7 +33,7 @@ public final class Filmstrip {
     public convenience init(images: [CGImage], spacingUs: Int64) {
         self.init()
         self.spacingUs = max(1, spacingUs)
-        tiles = images.enumerated().map { Tile(id: $0.offset, sourceUs: Int64($0.offset) * spacingUs, image: $0.element) }
+        tiles = images.enumerated().map { Tile(id: $0.offset, sourceUs: Int64($0.offset) * self.spacingUs, image: $0.element) }
         loaded = true
     }
 
@@ -43,7 +43,8 @@ public final class Filmstrip {
         if video != movie { tiles = [] }
         movie = video
         let spacing = max(100_000, durationUs / Int64(max(1, count)))
-        spacingUs = spacing
+        // The tiles on screen keep their own spacing until tiles of the new one replace them.
+        if tiles.isEmpty { spacingUs = spacing }
         let label = span
         task = Task.detached(priority: .utility) { [weak self] in
             let span = PerfSpans.begin(label, "\(video.lastPathComponent) every \(spacing / 1000) ms")
@@ -69,7 +70,7 @@ public final class Filmstrip {
                     let partial = made.sorted { $0.sourceUs < $1.sourceUs }
                     await MainActor.run {
                         guard !Task.isCancelled else { return }
-                        self?.tiles = partial
+                        self?.publish(partial, every: spacing)
                     }
                 }
             }
@@ -80,10 +81,15 @@ public final class Filmstrip {
             // to the newer load. The check runs on the main actor, where `load` cancels, so no publish slips past it.
             await MainActor.run {
                 guard !Task.isCancelled else { return }
-                self?.tiles = tiles
+                self?.publish(tiles, every: spacing)
                 self?.loaded = true
             }
         }
+    }
+
+    /// A slot is counted in the spacing of its tiles, so the two change together.
+    private func publish(_ made: [Tile], every spacing: Int64) {
+        (tiles, spacingUs) = (made, spacing)
     }
 
     /// The tile at or before a source time, by its slot: the list can lack slots (a frame that did not decode, or a

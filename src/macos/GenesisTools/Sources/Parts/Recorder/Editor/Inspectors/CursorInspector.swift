@@ -4,6 +4,7 @@ struct CursorInspector: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.cursorInspector")
         Text("Cursor and Clicks").font(RecorderSkin.title)
         ClicksSection(model: model)
         CursorSection(model: model)
@@ -17,6 +18,7 @@ struct ClicksSection: View {
     private static let clickColorNames = ["#FFD60A": "yellow", "#FF453A": "red", "#0A84FF": "blue", "#FFFFFF": "white"]
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.clicksSection")
         let clicks = model.project.clicks
         VStack(alignment: .leading, spacing: 10) {
             // Without a cursor track there are no clicks to ring: the note below says so, and no switch pretends.
@@ -53,7 +55,7 @@ struct ClicksSection: View {
                         .accessibilityLabel("Click color \(Self.clickColorNames[hex] ?? hex)")
                     }
                 }
-                InspectorSlider("Size", shows: sizeLabel(clicks.radius, model, .pictureHeight), value: clicks.radius, in: EditLimits.clicksRadius, step: 1.0 / 1000,
+                InspectorSlider("Size", words: NumberWords.share, value: clicks.radius, in: EditLimits.clicksRadius, step: 1.0 / 1000, aside: sizePixels(clicks.radius, model, .pictureHeight),
                                 id: "recorder.style.clickSize", spoken: "Click size") { value in
                     model.setLooks { $0.clicks?.radius = value }
                 }
@@ -67,6 +69,7 @@ struct CursorSection: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.cursorSection")
         VStack(alignment: .leading, spacing: 10) {
             let cursor = model.project.cursor ?? EditProject.Cursor()
             if model.cursor?.drawsCursor == true {
@@ -75,11 +78,11 @@ struct CursorSection: View {
                 }))
                 .accessibilityIdentifier("recorder.style.cursor")
                 if cursor.show {
-                    InspectorSlider("Cursor size", shows: String(format: "%.1f×", cursor.size), value: cursor.size, in: 0.5...3, step: 1.0 / 10,
+                    InspectorSlider("Cursor size", words: { String(format: "%.1f×", $0) }, value: cursor.size, in: 0.5...3, step: 1.0 / 10,
                                     id: "recorder.style.cursorSize") { value in model.setCursor { $0.size = value } }
                     // fx B (round 4): the smooth cursor, when on, replaces these two.
                     if model.project.cursorSmooth == nil {
-                        InspectorSlider("Smoothing", shows: "\(Int((cursor.smoothing * 100).rounded()))%", value: cursor.smoothing, in: 0...1, step: 1.0 / 20,
+                        InspectorSlider("Smoothing", words: NumberWords.percent, value: cursor.smoothing, in: 0...1, step: 1.0 / 20,
                                         id: "recorder.style.cursorSmoothing", spoken: "Cursor smoothing") { value in
                             model.setCursor { $0.smoothing = value }
                         }
@@ -88,7 +91,7 @@ struct CursorSection: View {
                         }))
                         .accessibilityIdentifier("recorder.style.cursorHide")
                         if let hide = cursor.hideAfterMs, hide > 0 {
-                            InspectorSlider("Hide after", shows: String(format: "%.1f s", Double(hide) / 1000), value: Double(hide), in: 250...EditLimits.cursorHideAfterMs.upperBound,
+                            InspectorSlider("Hide after", words: { String(format: "%.1f s", $0 / 1000) }, value: Double(hide), in: 250...EditLimits.cursorHideAfterMs.upperBound,
                                             id: "recorder.style.cursorHideAfter", spoken: "Hide the cursor after") { value in
                                 model.setCursor { $0.hideAfterMs = Int((value / 250).rounded() * 250) }
                             }

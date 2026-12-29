@@ -113,6 +113,50 @@ final class RecorderLayersRenderTests: XCTestCase {
         return data
     }
 
+    /// A clip's layout covers the canvas with layers that show parts of the movie; an arrow, a box or a circle of the movie
+    /// shows wherever its part of the movie shows (it was drawn only under the layers, so a clip never showed one).
+    func testAMarkShowsOnTheLayersThatShowTheMovie() async throws {
+        let dir = try folder()
+        var edit = try await source(in: dir)
+        var layer = EditProject.MediaLayer(id: "whole", kind: .video, file: URL(fileURLWithPath: edit.source.video).lastPathComponent, startUs: 0, endUs: durationUs)
+        layer.source = .movie
+        layer.crop = .init(x: 0, y: 0, width: 1, height: 1)
+        layer.width = 1
+        edit.layers = .init(order: ["whole"], media: [layer])
+        edit.shapes = [.init(id: "s", startUs: 0, endUs: durationUs, kind: .box, x1: 0.2, y1: 0.2, x2: 0.8, y2: 0.8, color: "#FF0000", width: 0.08)]
+        let rendered = try await render(edit)
+        let data = try await pixels(rendered, atUs: 600_000)
+        let red = stride(from: 0, to: data.count, by: 4).contains { data[$0] > 150 && data[$0 + 1] < 80 && data[$0 + 2] < 80 }
+        XCTAssertTrue(red, "the box is nowhere on the picture")
+    }
+
+    /// The frame of a clip with a layout was drawn under the layers that cover the canvas, so its room and background were
+    /// never seen, in the editor or in the file.
+    func testAFrameGoesRoundTheFinishedLayout() async throws {
+        let dir = try folder()
+        var edit = try await source(in: dir)
+        var layer = EditProject.MediaLayer(id: "whole", kind: .video, file: URL(fileURLWithPath: edit.source.video).lastPathComponent, startUs: 0, endUs: durationUs)
+        layer.source = .movie
+        layer.crop = .init(x: 0, y: 0, width: 1, height: 1)
+        layer.width = 1
+        edit.layers = .init(order: ["whole"], media: [layer])
+        var frame = EditProject.Frame(padding: 0.2, cornerRadius: 0, shadow: false)
+        frame.fit = .cover
+        frame.background = .init(kind: .color, colors: ["#FF0000"])
+        edit.frame = frame
+        let rendered = try await render(edit)
+        let data = try await pixels(rendered, atUs: 600_000)
+        XCTAssertGreaterThan(data[0], 150, "the corner is the background of the frame")
+        XCTAssertLessThan(data[1], 80)
+        let middle = (side * (side / 2) + side / 2) * 4
+        XCTAssertLessThan(data[middle], 80, "the layout stays in the middle")
+        // The grips of a hidden part stand on the layout where the frame put it.
+        for place in Looks.moviePlaces(project: edit, cursor: nil, atOutput: 600_000) {
+            XCTAssertEqual(place.shown.minX, 0.2, accuracy: 0.01)
+            XCTAssertEqual(place.shown.width, 0.6, accuracy: 0.01)
+        }
+    }
+
     private func whiteImage(in dir: URL) throws -> EditProject.MediaLayer {
         let url = dir.appendingPathComponent("logo.png")
         let image = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 16, height: 8))

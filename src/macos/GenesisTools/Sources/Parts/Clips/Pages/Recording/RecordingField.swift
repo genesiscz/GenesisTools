@@ -17,6 +17,7 @@ struct RecordingField: View {
     private func second(_ x: CGFloat) -> Double { min(1, max(0, x / max(1, size.width))) * activity.vod.durationSec }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.recordingField")
         let chat = activity.lane("chat").map { Hill.smooth($0, 2) }, sound = activity.lane("loudness").map { Hill.smooth($0, 3) }, heard = activity.lanes.first { $0.id == "loudness" }?.values ?? []
         let items = shell.items + shell.skipped, ground = size.height - Self.foot - hill * 0.72
         let places = RecordingLayout.places(items.map { item in (item.id, { if case .clip = item.thing { true } else { false } }(), x(item.atSec), item.weight) }, in: size.width, top: 40, ground: ground)
@@ -58,10 +59,12 @@ struct RecordingField: View {
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0).onChanged { move in
             guard abs(move.translation.width) > 5 else { return }
+            StepPace.step("clips.field.drag")
             drawn = move.startLocation.x
             let ends = [second(move.startLocation.x), second(move.location.x)].sorted()
             shell.mark(ends[0]...max(ends[0] + 2, ends[1]))
         }.onEnded { move in
+            StepPace.end("clips.field.drag")
             if drawn == nil { shell.go(toSecond: second(move.location.x)) } else { model.take() }
             drawn = nil
         })
@@ -168,6 +171,7 @@ private struct MomentTile: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.momentTile")
         let shape = RoundedRectangle(cornerRadius: 11 * size.width / RecordingLayout.tile.width, style: .continuous)
         Button { shell.choose(item: RecordingItem(thing: .moment(moment), atSec: moment.fromSec, weight: moment.score)) } label: {
             ZStack {

@@ -105,12 +105,12 @@ function tokensOf(text: string, language: NumberLanguage): Token[] {
 }
 
 const MORE: Record<NumberLanguage, RegExp> = {
-    en: /(more than|over|at least|above|no less than|greater than|exceeding|upwards of)\s$/,
+    en: /(?<!\p{L})(more than|over|at least|above|no less than|greater than|exceeding|upwards of)\s$/u,
     cs: /(?<!\p{L})(víc(e)? (než|jak)|přes|nad|aspoň|alespoň|nejméně|nejmíň|minimálně)\s$/u,
     sk: /(?<!\p{L})(viac (ako|než)|vyše|cez|nad|aspoň|najmenej|minimálne)\s$/u,
 };
 const LESS: Record<NumberLanguage, RegExp> = {
-    en: /(less than|fewer than|under|at most|up to|below|no more than)\s$/,
+    en: /(?<!\p{L})(less than|fewer than|under|at most|up to|below|no more than)\s$/u,
     cs: /(?<!\p{L})((méně|míň) než|pod|nejvýše?|nejvíce?|maximálně|až|do)\s$/u,
     sk: /(?<!\p{L})(menej (ako|než)|pod|najviac|maximálne|až|do)\s$/u,
 };
@@ -133,22 +133,22 @@ interface Found {
     length: number;
 }
 
-function numberAt(phrase: readonly Token[], after: string, language: NumberLanguage): Found | null {
-    const [first] = phrase;
-    const share = shareAt(phrase, 0, language);
+function numberAt(words: readonly Token[], at: number, after: string, language: NumberLanguage): Found | null {
+    const first = words[at];
+    const share = shareAt(words, at, language);
 
     if (share) {
         return { ...share, others: [], mantissa: share.value, isPlace: false, isShare: true };
     }
 
-    const place = first?.digits === null ? placeAt(phrase, 0, language) : null;
+    const place = first?.digits === null ? placeAt(words, at, language) : null;
 
     // "first", "second" and "third" are words like others in most sentences.
     if (place && (place.value > 3 || place.length > 1)) {
         return { ...place, others: [], mantissa: place.value, isPlace: true, isShare: false };
     }
 
-    const run = readNumber(phrase, 0, language);
+    const run = readNumber(words, at, language);
 
     if (!run) {
         return null;
@@ -167,28 +167,38 @@ function halfMoreAt(text: string, language: NumberLanguage): { unit: Unit; lengt
     return found && more ? { unit: found.unit, length: found.length + more[0].length } : null;
 }
 
+/** More than any word of a bound, a sign or "below zero" takes, so no text is copied from its start for each number. */
+const BESIDE = 48;
+
 const JOINS = /^ ?(-|to|až|or|nebo|alebo|and|a) ?$/u;
 
 /** Every amount of a text, in its order. */
 export function quantitiesIn(text: string, language: NumberLanguage): Quantity[] {
-    const tokens = tokensOf(text, language);
+    // A hyphen joins two words of a number, "twenty-five", so it is not one of them. Every other sign stays a token that
+    // no reader of numbers takes, so it ends a number by itself: "five, six".
+    const words = tokensOf(text, language).filter(({ word }) => word !== "-");
+    /** The first token from `at` on that begins at or behind a place in the text. */
+    const firstFrom = (at: number, place: number) => {
+        let next = at;
+
+        while (next < words.length && words[next].from < place) {
+            next++;
+        }
+
+        return next;
+    };
     const found: Array<Quantity & { joinsNext: boolean }> = [];
 
-    for (let at = 0; at >= 0 && at < tokens.length; ) {
-        // A sign between two words ends a number: "five, six". A hyphen joins it: "twenty-five".
-        const stop = tokens.findIndex(
-            ({ word, digits }, index) => index > at && digits === null && !/[\p{L}-]/u.test(word)
-        );
-        const phrase = tokens.slice(at, stop < 0 ? undefined : stop).filter(({ word }) => word !== "-");
-        const [first] = phrase;
-        const run = first ? numberAt(phrase, text.slice(first.to), language) : null;
-        const last = phrase[(run?.length ?? 1) - 1];
+    for (let at = 0; at < words.length; ) {
+        const first = words[at];
+        const run = numberAt(words, at, text.slice(first.to), language);
+        const last = words[at + (run?.length ?? 1) - 1];
 
-        if (!first || !last) {
+        if (!last) {
             break;
         }
 
-        const lead = text.slice(0, first.from).toLowerCase();
+        const lead = text.slice(Math.max(0, first.from - BESIDE), first.from).toLowerCase();
         const bound = LESS[language].test(lead) ? -1 : MORE[language].test(lead) ? 1 : 0;
 
         if (!run) {
@@ -201,7 +211,7 @@ export function quantitiesIn(text: string, language: NumberLanguage): Quantity[]
                 const isNegative = false;
                 const place = { isPlace: false, text: text.slice(first.from, end), from: first.from };
                 found.push({ ...amount, bound, isNegative, ...place, joinsNext: false });
-                at = tokens.findIndex(({ from }) => from >= end);
+                at = firstFrom(at, end);
             } else {
                 at++;
             }
@@ -210,7 +220,8 @@ export function quantitiesIn(text: string, language: NumberLanguage): Quantity[]
         }
 
         const after = text.slice(last.to);
-        const sign = MONEY[text.at(first.from - 1) ?? ""];
+        // Nothing stands before the first letter, and `at(-1)` would read the last one.
+        const sign = first.from > 0 ? MONEY[text[first.from - 1]] : undefined;
         // "a hundredth of a millimetre"
         const of = run.isShare ? (/^ of (?:an? |the )?/u.exec(after)?.[0].length ?? 0) : 0;
         const behind = run.isPlace ? null : unitAt(of > 0 ? ` ${after.slice(of)}` : after, language);
@@ -222,7 +233,15 @@ export function quantitiesIn(text: string, language: NumberLanguage): Quantity[]
         const ending =
             run.isPlace && first.digits !== null ? (PLACE_BEHIND[language].exec(after)?.[0].trim().length ?? 0) : 0;
         const end = last.to + (unit?.length ?? 0) + more + ending;
-        const next = tokens.find(({ from, digits }) => from >= last.to && digits !== null)?.from ?? last.to;
+        let ahead = firstFrom(at, last.to);
+
+        while (ahead < words.length && words[ahead].digits === null) {
+            ahead++;
+        }
+
+        const next = words[ahead]?.from ?? last.to;
+        // "-" or "or" between two numbers is short.
+        const between = next - last.to > BESIDE ? null : text.slice(last.to, next).toLowerCase();
         found.push({
             value: run.value + (more > 0 ? 0.5 : 0),
             others: run.others,
@@ -232,14 +251,14 @@ export function quantitiesIn(text: string, language: NumberLanguage): Quantity[]
             bound,
             isNegative:
                 /(^|[^\p{L}\d])-$|(minus|mínus) $/u.test(lead) ||
-                BELOW_ZERO.test(after.toLowerCase()) ||
-                BELOW_ZERO.test(rest.toLowerCase()),
+                BELOW_ZERO.test(after.slice(0, BESIDE).toLowerCase()) ||
+                BELOW_ZERO.test(rest.slice(0, BESIDE).toLowerCase()),
             isPlace: run.isPlace,
             text: text.slice(first.from, end),
             from: first.from,
-            joinsNext: !unit && JOINS.test(text.slice(last.to, next).toLowerCase()),
+            joinsNext: !unit && between !== null && JOINS.test(between),
         });
-        at = tokens.findIndex(({ from }) => from >= (more > 0 ? end : last.to));
+        at = firstFrom(at, more > 0 ? end : last.to);
     }
 
     // "240 to 300 cm": the unit behind the second one is the one of both.
@@ -315,6 +334,19 @@ function compareValues(a: Quantity, b: Quantity, [one, two]: readonly [number, n
  * known here, one of them says "more than", or its digits can be read in two ways.
  */
 export function compareQuantities(a: Quantity, b: Quantity): "same" | "other" | "unsure" {
+    // Two scales of temperature have different zeros, so the sign has to be in the number before it is converted.
+    if (a.unit && b.unit && (a.unit.shift ?? 0) !== (b.unit.shift ?? 0)) {
+        const signed = (quantity: Quantity): Quantity => {
+            const sign = quantity.isNegative ? -1 : 1;
+            const others = quantity.others.map((other) => sign * other);
+            return { ...quantity, value: sign * quantity.value, others, isNegative: false };
+        };
+
+        if (a.isNegative || b.isNegative) {
+            return compareQuantities(signed(a), signed(b));
+        }
+    }
+
     const first = compareValues(a, b, [a.value, b.value]);
     const isOneWriting = a.digits !== null && a.digits === b.digits && a.value === b.value;
     const isClear = isOneWriting || (a.others.length === 0 && b.others.length === 0);

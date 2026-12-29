@@ -37,6 +37,7 @@ struct ClipsKeyStyle: ButtonStyle {
         @State private var isPointed = false
 
         var body: some View {
+            let _ = RenderProbe.hit("clips.keyFace")
             let isDown = configuration.isPressed
             let sinks = isDown && moves != .none
             configuration.label
@@ -144,6 +145,7 @@ struct ChoiceBar<Value: Hashable>: View {
     @Namespace private var space
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.choiceBar")
         HStack(spacing: 0) {
             ForEach(choices) { choice in
                 let isOn = choice.value == chosen

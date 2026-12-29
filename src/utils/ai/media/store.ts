@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { FileRef } from "@genesiscz/utils/ai/catalog/media/types";
 import { aiDataDir } from "@genesiscz/utils/ai/config/paths";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { atomicWriteFileSync, atomicWriteIo } from "@genesiscz/utils/storage/atomic-file";
 import { LockTimeoutError, withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { readJsonFile } from "@genesiscz/utils/storage/json-file";
 import { z } from "zod";
-import { type MediaOrder, mediaOrderSchema, servedBy, type Wish, type YesItem, yesItemSchema } from "./order";
+import { covers, type MediaOrder, mediaOrderSchema, servedBy, type Wish, type YesItem, yesItemSchema } from "./order";
 
 /** The orders on the disk: one file for each, so a crash loses at most the one that was being written. */
 
@@ -26,7 +26,11 @@ export const withLedger = <T>(work: () => Promise<T>): Promise<T> =>
  * The owner of an order. It belongs to a process and not to a time, because a laptop sleeps: a sleeping owner is still
  * the owner, and a dead one is known at once. Null: another process has it.
  */
-export async function withOrder<T>(id: string, work: () => Promise<T>, timeoutMs = 200): Promise<T | null> {
+export async function withOrder<T>(
+    id: string,
+    work: () => Promise<T>,
+    { timeoutMs = 200 }: { timeoutMs?: number } = {}
+): Promise<T | null> {
     let owned = false;
 
     try {
@@ -51,12 +55,16 @@ export async function withOrder<T>(id: string, work: () => Promise<T>, timeoutMs
 function writeDurable<S extends z.ZodType>(path: string, schema: S, value: z.input<S>): z.infer<S> {
     const checked = schema.parse(value);
     atomicWriteFileSync(path, `${SafeJSON.stringify(checked, null, 2)}\n`);
-    const folder = openSync(dirname(path), "r");
 
-    try {
-        fsyncSync(folder);
-    } finally {
-        closeSync(folder);
+    // Windows refuses to sync a folder (EPERM). The content of the file is synced already.
+    if (process.platform !== "win32") {
+        const folder = openSync(dirname(path), "r");
+
+        try {
+            atomicWriteIo.fsyncSync(folder);
+        } finally {
+            closeSync(folder);
+        }
     }
 
     return checked;
@@ -147,20 +155,45 @@ async function refreshed(order: MediaOrder, wish: Wish): Promise<MediaOrder> {
             const next = now.state === "queued" ? { ...again, ...newest } : again;
             return next === now ? now : saveOrder(next);
         },
-        0
+        { timeoutMs: 0 }
     );
 
     // Null: somebody drives it right now and has read it already, so it stays as it is.
     return renewed ?? order;
 }
 
+/**
+ * The seconds are not in the recipe, so an order on its way can be shorter than a wish that names no take. It would hand
+ * out a shorter clip than the bill named, and a second take beside it would be paid without anybody asking for it.
+ */
+function refuseShort(order: MediaOrder, wish: Wish, orders: readonly MediaOrder[]): void {
+    const { id, state, ask, recipe } = order;
+
+    if (wish.take !== undefined || state === "ready" || state === "failed" || covers(order, wish.ask.seconds)) {
+        return;
+    }
+
+    const next = Math.max(...orders.filter((item) => item.recipe === recipe).map((item) => item.take)) + 1;
+    const then =
+        state === "unsure"
+            ? "Say how it ended first."
+            : `Wait for it, or order another one, which is paid again, as take ${next}.`;
+    throw new Error(
+        `Order ${id} of this ask is ${state} with ${ask.seconds ?? "an unknown number of"} s, and this needs ${wish.ask.seconds} s. ${then}`
+    );
+}
+
 /** Finds the order of a wish or writes a new one, under one lock, so two windows get the same. Nothing is paid here. */
 export function placeOrder(wish: Wish): Promise<{ order: MediaOrder; isNew: boolean }> {
     return withLedger(async () => {
-        const { order: known, take, recipe } = servedBy(listOrders(), wish);
+        const orders = listOrders();
+        const { order: known, take, recipe } = servedBy(orders, wish);
 
         if (known) {
-            return { order: await refreshed(known, wish), isNew: false };
+            const order = await refreshed(known, wish);
+            // Takes do not change under this lock, so the list of before the refresh names the same next one.
+            refuseShort(order, wish, orders);
+            return { order, isNew: false };
         }
 
         const order = saveOrder({

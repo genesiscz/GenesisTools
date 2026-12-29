@@ -306,8 +306,8 @@ describe("every effect", () => {
     });
 
     test("comes by itself in its made-up clip", () => {
-        // The archive of a streamer is a folder of files, which archive.test.ts makes.
+        // The archive of a streamer is a folder of files, which archive.test.ts makes. The sticker comes with a hidden word.
         const waiting = shown.filter((effect) => !maker(effect.id).first).map((effect) => effect.id);
-        expect(waiting).toEqual(["said-before"]);
+        expect(waiting).toEqual(["said-before", "mouth-sticker"]);
     });
 });

@@ -25,14 +25,16 @@ export class LookAwaySignal extends ClipSignal {
         }
 
         return faceSpans(
-            seenEvents(
+            seenEvents({
                 picture,
-                ({ seen }) =>
+                value: ({ seen }) =>
                     seen?.face.yaw === undefined
                         ? null
                         : Math.abs(seen.face.yaw - picture.usual("yaw", seen.home).usual),
-                { open: TURNED, keep: HOLDS, leastSec: 1.5 }
-            ),
+                open: TURNED,
+                keep: HOLDS,
+                leastSec: 1.5,
+            }),
             { fullZ: 60, fullSec: 5, say: (seconds) => `he looks away${seconds}` }
         );
     }

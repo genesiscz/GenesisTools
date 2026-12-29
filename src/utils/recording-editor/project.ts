@@ -51,6 +51,8 @@ import {
     splitText,
     trimClip,
 } from "./item-ops";
+import { keyOps, moveKey, removeKey, setKey } from "./key-ops";
+import { keyEaseSchema, laterKeys } from "./keys";
 import {
     addedItemIds,
     addLane,
@@ -102,7 +104,7 @@ import {
     privacySchema,
     redactionBoxAt,
 } from "./private-data";
-import { lookIdSchema, textLookFields, textLookSchema } from "./text-look";
+import { lookIdSchema, newLookIdSchema, textLookFields, textLookSchema } from "./text-look";
 import {
     applyCaptionsStyle,
     defineLook,
@@ -111,7 +113,7 @@ import {
     movedText,
     relook,
     setLookOpFields,
-    withoutUnusedLooks,
+    withoutSpareCopies,
 } from "./text-look-ops";
 import {
     cutRanges,
@@ -172,6 +174,15 @@ const clipSchema = z.object({
     speed: z.number().min(CLIP_SPEED.min).max(CLIP_SPEED.max).default(1),
 });
 
+const ZOOM_TRACK_MAX = 200;
+const zoomKeySchema = z.object({
+    scale: z.number().min(1).max(4),
+    /** The focus, as focusX and focusY. */
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    ease: keyEaseSchema.optional(),
+});
+
 const zoomSchema = z.object({
     id: z.string(),
     startUs: wholeUs(z.number().int().nonnegative()),
@@ -182,6 +193,15 @@ const zoomSchema = z.object({
     focusY: z.number().min(0).max(1).default(0.5),
     easeInMs: z.number().int().nonnegative().default(450),
     easeOutMs: z.number().int().nonnegative().default(450),
+    /**
+     * How close and where over time, in time order, each reached as its `ease` says, and the ends hold. It wins over scale
+     * and focus (a zoom that follows the cursor takes only the scale), and the ways in and out stay as they are.
+     */
+    track: z
+        .array(zoomKeySchema.extend({ atUs: z.number().int().nonnegative() }))
+        .min(1)
+        .max(ZOOM_TRACK_MAX)
+        .optional(),
     /** The effect lane it sits on (lanes.ts); absent is the first lane that holds its kind. */
     lane: z.string().optional(),
     // R5 4 canvas zoom
@@ -985,7 +1005,7 @@ export function parseProject(text: string, path: string): EditProject {
 /** Writes atomically with the next revision, so the open window reloads it and knows who changed it. */
 export function writeProject(path: string, project: EditProject, by = "agent"): EditProject {
     const saved = {
-        ...layersForSave(withoutUnusedLooks(project)),
+        ...layersForSave(withoutSpareCopies(project)),
         version: EDIT_PROJECT_VERSION,
         revision: project.revision + 1,
         updatedBy: by,
@@ -1783,14 +1803,17 @@ function partAudioOf(project: EditProject, firstSourceUs: number, fromOutUs: num
     };
 }
 
-/** Plays a source range at `speed` (0.02 to 16); the clips are split at its edges. */
-export function speedRange(project: EditProject, fromUs: number, toUs: number, speed: number): EditProject {
-    checkRange(project, fromUs, toUs);
-
+/** An op that was never parsed reaches here too, and a speed of 0 is an output of no end. */
+function assertClipSpeed(speed: number): void {
     if (!(speed >= CLIP_SPEED.min && speed <= CLIP_SPEED.max)) {
         throw new RangeError(`speed takes ${CLIP_SPEED.min} to ${CLIP_SPEED.max} (got ${speed})`);
     }
+}
 
+/** Plays a source range at `speed` (0.02 to 16); the clips are split at its edges. */
+export function speedRange(project: EditProject, fromUs: number, toUs: number, speed: number): EditProject {
+    checkRange(project, fromUs, toUs);
+    assertClipSpeed(speed);
     const split = splitAt(splitAt(project, fromUs), toUs);
     return {
         ...split,
@@ -1803,7 +1826,8 @@ export function speedRange(project: EditProject, fromUs: number, toUs: number, s
  * alone is played again: a second replay of the same moment does not repeat the first replay too.
  */
 /** A part of the movie as a clip of its own, inside the movie. */
-function playedPart(project: EditProject, { fromUs, toUs, speed }: Omit<EditClip, "id">): EditClip {
+function playedPart(project: EditProject, { fromUs, toUs, speed = 1 }: Omit<EditClip, "id">): EditClip {
+    assertClipSpeed(speed);
     const end = Math.min(toUs, project.source.durationUs);
 
     if (end - fromUs < MINIMUM_CLIP_US) {
@@ -1813,33 +1837,80 @@ function playedPart(project: EditProject, { fromUs, toUs, speed }: Omit<EditClip
     return { id: newId("c"), fromUs, toUs: end, speed };
 }
 
+/**
+ * The parts so that no second of the source is in two of them, in their order. An excerpt that an earlier replay put in
+ * front goes, because the footage it was taken from holds it; the rest of that footage is never lost with it.
+ */
+function onceEach(parts: readonly EditClip[]): EditClip[] {
+    const isHeld = (part: EditClip, others: readonly EditClip[]) => {
+        let reached = part.fromUs;
+
+        for (const other of [...others].sort((a, b) => a.fromUs - b.fromUs)) {
+            reached = other.fromUs <= reached ? Math.max(reached, other.toUs) : reached;
+        }
+
+        return reached >= part.toUs;
+    };
+    let kept = [...parts];
+
+    // The shortest first, and of two that are equal the later one.
+    for (const part of [...parts].reverse().sort((a, b) => a.toUs - a.fromUs - (b.toUs - b.fromUs))) {
+        const others = kept.filter((other) => other !== part);
+        kept = isHeld(part, others) ? others : kept;
+    }
+
+    const taken: EditClip[] = [];
+
+    for (const part of kept) {
+        let free = [{ fromUs: part.fromUs, toUs: part.toUs }];
+
+        for (const { fromUs, toUs } of taken) {
+            free = free.flatMap((span) => [
+                { fromUs: span.fromUs, toUs: Math.min(span.toUs, fromUs) },
+                { fromUs: Math.max(span.fromUs, toUs), toUs: span.toUs },
+            ]);
+            free = free.filter((span) => span.toUs > span.fromUs);
+        }
+
+        taken.push(
+            ...free.filter((span) => span.toUs - span.fromUs >= MINIMUM_CLIP_US).map((span) => ({ ...part, ...span }))
+        );
+    }
+
+    return taken;
+}
+
 export function replayRange(
     project: EditProject,
     { fromUs, toUs, atUs, speed }: { fromUs: number; toUs: number; atUs: number; speed: number }
 ): EditProject {
     checkRange(project, fromUs, toUs);
+    assertClipSpeed(speed);
 
     if (atUs > fromUs && atUs < toUs) {
         throw new RangeError("a range cannot play again inside itself: replayAt must not be between from and to");
     }
 
     const split = splitAt(project, atUs);
-    const again: EditClip[] = [];
-
-    for (const clip of split.clips) {
-        const from = Math.max(clip.fromUs, fromUs);
-        const to = Math.min(clip.toUs, toUs);
-
-        if (to - from >= MINIMUM_CLIP_US && !again.some((part) => part.fromUs < to && part.toUs > from)) {
-            again.push({ ...clip, id: newId("c"), fromUs: from, toUs: to, speed });
-        }
-    }
+    const again = onceEach(
+        split.clips
+            .map((clip) => ({ ...clip, fromUs: Math.max(clip.fromUs, fromUs), toUs: Math.min(clip.toUs, toUs) }))
+            .filter((clip) => clip.toUs - clip.fromUs >= MINIMUM_CLIP_US)
+    ).map((clip) => ({ ...clip, id: newId("c"), speed }));
 
     if (again.length === 0) {
         throw new RangeError("the range to replay was cut out of the movie");
     }
 
-    const before = split.clips.findLastIndex((clip) => clip.toUs <= atUs) + 1;
+    // The movie plays in the order of the clips, which is not always the order of the source. The replay goes in front
+    // of the clip that reaches `atUs`; where no clip holds it, behind the one that ends closest before it.
+    const holds = split.clips.findIndex((clip) => clip.fromUs <= atUs && atUs < clip.toUs);
+    const nearest = split.clips.reduce(
+        (best, clip, index) =>
+            clip.toUs <= atUs && (best < 0 || clip.toUs >= (split.clips[best]?.toUs ?? 0)) ? index : best,
+        -1
+    );
+    const before = holds >= 0 ? holds : nearest + 1;
     return { ...split, clips: [...split.clips.slice(0, before), ...again, ...split.clips.slice(before)] };
 }
 
@@ -1854,6 +1925,13 @@ export interface ZoomOptions {
     // R5 4 canvas zoom
     /** "canvas" zooms the whole framed export; absent zooms inside the picture. A canvas zoom refuses `follow`. */
     target?: "picture" | "canvas";
+    /** Its keys at times of the source as they were asked for; a zoom that is placed later takes them along. */
+    track?: NonNullable<EditZoom["track"]>;
+}
+
+/** The keys of a zoom from an op, in time order. */
+export function zoomKeys(track: NonNullable<Extract<EditOp, { op: "zoom" }>["track"]>): NonNullable<EditZoom["track"]> {
+    return track.map(({ at, ...key }) => ({ ...key, atUs: timeToUs(at) })).sort((a, b) => a.atUs - b.atUs);
 }
 
 /**
@@ -1931,6 +2009,7 @@ export function addZoom(
         easeInMs: options.easeInMs,
         easeOutMs: options.easeOutMs,
         ...(options.target === "canvas" ? { target: "canvas" } : {}),
+        ...(options.track ? { track: laterKeys(options.track, Math.round(span.startUs) - fromUs) } : {}),
     });
     const zooms = [...project.zooms, zoom].sort((a, b) => a.startUs - b.startUs);
     return { project: { ...project, zooms }, zoom };
@@ -2422,6 +2501,8 @@ const REDACT_STYLE_OPTIONS = [
     ["cell", "pixelate"],
 ] as const satisfies ReadonlyArray<readonly [string, EditRedaction["style"]]>;
 
+/** The keys of a zoom as an op names them: `at` in source seconds. */
+const zoomTrackOp = z.array(zoomKeySchema.extend({ at: sourceTimeSchema }).strict()).max(ZOOM_TRACK_MAX);
 const layerFields = mediaLayerSchema.shape;
 const layerPlacement = {
     startUs: layerFields.startUs.optional(),
@@ -2466,6 +2547,8 @@ export const editOpSchema = z.discriminatedUnion("op", [
              * zoom holds its focus, so it refuses follow.
              */
             target: z.enum(["picture", "canvas"]).optional(),
+            /** How close and where over time (`at`, source seconds), inside its ways in and out. */
+            track: zoomTrackOp.min(1).optional(),
         })
         .strict(),
     z.object({ op: z.literal("unzoom"), id: z.string() }).strict(),
@@ -2567,7 +2650,7 @@ export const editOpSchema = z.discriminatedUnion("op", [
         })
         .strict(),
     /** The edit's own version of a look, for every text and caption that names it (text-look.ts). */
-    z.object({ op: z.literal("look"), id: lookIdSchema, look: textLookSchema }).strict(),
+    z.object({ op: z.literal("look"), id: newLookIdSchema, look: textLookSchema }).strict(),
     z.object({ op: z.literal("untext"), id: z.string() }).strict(),
     z
         .object({
@@ -2905,8 +2988,11 @@ export const editOpSchema = z.discriminatedUnion("op", [
             focus: loosePoint.optional(),
             easeInMs: z.number().optional(),
             easeOutMs: z.number().optional(),
+            /** New keys in place of its own; [] ends the movement, and so does a new scale or focus without keys. */
+            track: zoomTrackOp.optional(),
         })
         .strict(),
+    ...keyOps,
     /**
      * Changes a hidden part or spotlight that exists; the rectangle stays inside the picture, at least 1 % wide. The
      * renderers place a part with keyframes (hideText, hidePrivate, verifyHidden's fixOps, redact with track) by its
@@ -3271,6 +3357,8 @@ export const editOpSchema = z.discriminatedUnion("op", [
             corner: layerFields.corner,
             soft: layerFields.soft,
             shadow: layerFields.shadow,
+            opacity: layerFields.opacity.unwrap().optional(),
+            turn: layerFields.turn,
             track: layerFields.track,
             ...layerPlacement,
         })
@@ -3287,6 +3375,8 @@ export const editOpSchema = z.discriminatedUnion("op", [
             // The camera width is measured against the canvas, so a small bubble on a wide canvas can be below 0.05.
             width: z.number().positive().max(1).optional(),
             opacity: layerFields.opacity.unwrap().optional(),
+            /** Degrees, clockwise; 0 is straight. */
+            turn: layerFields.turn,
             shape: layerFields.shape.unwrap().nullable().optional(),
             corner: layerFields.corner,
             soft: layerFields.soft,
@@ -3602,7 +3692,11 @@ function retimeItem(project: EditProject, op: Extract<EditOp, { op: "retime" }>)
             span = { startUs, endUs: Math.min(upper, Math.max(asked.endUs, startUs + MINIMUM_ZOOM_US)) };
         }
 
-        return { ...project, zooms: project.zooms.map((item) => (item.id === op.id ? { ...item, ...span } : item)) };
+        const track = keepsLength && zoom.track ? { track: laterKeys(zoom.track, span.startUs - zoom.startUs) } : {};
+        return {
+            ...project,
+            zooms: project.zooms.map((item) => (item.id === op.id ? { ...item, ...track, ...span } : item)),
+        };
     }
 
     if (project.redactions?.some((item) => item.id === op.id)) {
@@ -3645,14 +3739,23 @@ function retimeItem(project: EditProject, op: Extract<EditOp, { op: "retime" }>)
         return { ...project, camera: { ...project.camera, hidden: hidden.sort((a, b) => a.startUs - b.startUs) } };
     }
 
+    const layer = project.layers?.media.find((item) => item.id === op.id);
+
+    if (layer) {
+        return editMediaLayer(project, { op: "layer", id: op.id, ...place(layer.startUs, layer.endUs) });
+    }
+
     const ids = [
         ...project.zooms.map((item) => item.id),
         ...(project.redactions ?? []).map((item) => item.id),
         ...(project.texts ?? []).map((item) => item.id),
         ...(project.shapes ?? []).map((item) => item.id),
+        ...(project.layers?.media ?? []).map((item) => item.id),
         ...(project.camera?.hidden ?? []).map((item) => item.id),
     ];
-    throw new Error(`no zoom, hidden part, text, shape or camera part ${op.id}; ids: ${ids.join(", ") || "none"}`);
+    throw new Error(
+        `no zoom, hidden part, text, shape, layer or camera part ${op.id}; ids: ${ids.join(", ") || "none"}`
+    );
 }
 
 /** The start (seconds) of the transcript line spoken at `atUs` (source time); a time between lines is refused. */
@@ -3821,6 +3924,12 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
             return applyRange(project, op);
         case "setZoom":
             return setZoom(project, op);
+        case "key":
+            return setKey(project, op);
+        case "unkey":
+            return removeKey(project, op);
+        case "moveKey":
+            return moveKey(project, op);
         case "setRedaction":
             return setRedaction(project, op);
         case "setText":
@@ -3939,6 +4048,7 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
                 easeInMs: op.easeInMs,
                 easeOutMs: op.easeOutMs,
                 target: op.target,
+                track: op.track && zoomKeys(op.track),
             }).project;
         case "unzoom":
             return removeZoom(project, op.id);
@@ -4032,9 +4142,9 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
             const toUs = timeToUs(op.to);
             checkRange(project, fromUs, toUs);
 
-            if ((op.size ?? 0) > textSizeMax(op.behind)) {
+            if ((op.size ?? 0) > textSizeMax(op)) {
                 throw new RangeError(
-                    `a text in front takes a size up to ${TEXT_SIZE_MAX}; larger is for behind: "person"`
+                    `a text in front takes a size up to ${TEXT_SIZE_MAX}; larger is for a text of only emoji and for behind: "person"`
                 );
             }
 
@@ -4625,6 +4735,7 @@ export function describeProject(project: EditProject, path: string) {
             scale: zoom.scale,
             mode: zoom.mode,
             focus: { x: zoom.focusX, y: zoom.focusY },
+            ...(zoom.track ? { trackKeys: zoom.track.length } : {}),
             // R5 4 canvas zoom
             ...(zoom.target === "canvas" ? { target: "canvas" as const } : {}),
         })),
@@ -4728,6 +4839,8 @@ export function describeProject(project: EditProject, path: string) {
             ...(note.voice ? { voice: note.voice } : {}),
             ...(note.speaker === undefined ? {} : { speaker: note.speaker }),
             ...(note.words ? { timedWords: note.words.length } : {}),
+            ...(note.opacity === undefined ? {} : { opacity: note.opacity }),
+            ...(note.turn === undefined ? {} : { turn: note.turn }),
             ...(note.track ? { trackKeys: note.track.length } : {}),
         })),
         ...(project.matte ? { matte: project.matte } : {}),

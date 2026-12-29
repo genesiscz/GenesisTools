@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { editPathOf, openProject, readUndoJournal, writeUndoJournal } from "@app/recorder/lib/edit";
 import { applyEdit } from "@app/recorder/lib/movie-client";
@@ -24,7 +24,7 @@ import { pauseCuts, sentenceCuts } from "./cut-edges";
 import { factsOf, readFacts, readSavedFacts, saveFacts } from "./facts";
 import { forgetAhead, type LoadedPart, type LoadLonger, longerPiece, readAhead, saveGone } from "./longer-movie";
 import { MovieChangedError } from "./movie-mark";
-import { proposalsPathFor, stepsPathFor, transcriptPathFor } from "./paths";
+import { clipDir, proposalsPathFor, stepsPathFor, transcriptPathFor } from "./paths";
 import { type ClipCuts, clipCuts, mainParts, type Piece, piecesOf } from "./pieces";
 import { readProposals, saveProposals } from "./proposals";
 import { type Shift, shiftedId, shiftList, shiftTimes, withNames } from "./shift-times";
@@ -328,52 +328,146 @@ export async function moveInto(clip: Clip, part: LoadedPart, signal?: AbortSigna
 
     const faces = movedFaces(clip, { shift, longer });
 
-    // Everything is read and ready, so what follows are renames that take a few milliseconds.
-    renameSync(part.path, movie);
+    // Everything is read and ready, so what follows takes a few milliseconds. A write that fails puts all of it back:
+    // a longer movie beside an edit on the old clock would show every cut and text at another moment.
+    const change = beginChange([dirname(movie), clipDir(clip.id)], [{ path: movie, from: part.path }, ...beside]);
 
-    for (const { path, later } of beside) {
-        renameSync(later, path);
+    try {
+        writeMoved();
+        const moved = changeClip(clip.id, () => ({
+            durationSec: part.durationSec,
+            source: { ...clip.source, ...movedSource() },
+        }));
+        change.keep();
+        return moved;
+    } catch (error) {
+        change.undo();
+        throw error;
     }
 
-    if (project) {
-        put(editPath, projectFileText(longer(project)));
-        writeUndoJournal(editPath, {
-            steps: journal.steps.map((step) => ({ ...step, before: longer(step.before) })),
-            redo: [],
-        });
+    function movedSource() {
+        const fromSec = Math.max(0, tidy(clip.source.fromSec - part.clipStartsAtSec));
+        return { fromSec, toSec: tidy(fromSec + part.durationSec) };
     }
 
-    if (transcript) {
-        put(transcriptPathFor(movie), json(laterTranscript(transcript, shift)));
+    function writeMoved(): void {
+        if (project) {
+            put(editPath, projectFileText(longer(project)));
+            writeUndoJournal(editPath, {
+                steps: journal.steps.map((step) => ({ ...step, before: longer(step.before) })),
+                redo: [],
+            });
+        }
+
+        if (transcript) {
+            put(transcriptPathFor(movie), json(laterTranscript(transcript, shift)));
+        }
+
+        if (facts) {
+            // The next scan looks at the new seconds too; until then the old ones are known.
+            saveFacts({ ...shiftTimes(facts, shift), durationSec: shift.afterSec, sensors: [] });
+        }
+
+        if (proposals) {
+            saveProposals(withNames(shiftList(proposals, shift), names));
+        }
+
+        if (steps.length > 0) {
+            const moved = steps.map((step) => ({ ...step, file: shiftList(step.file, shift) }));
+            saveSteps(movie, withNames(moved, names));
+        }
+
+        for (const { path, text } of others) {
+            put(path, text);
+        }
+
+        for (const write of faces) {
+            write();
+        }
+    }
+}
+
+/** Every file of the records in these folders and below them: what is written about a clip and its shapes. */
+function recordsIn(folders: readonly string[]): Map<string, Buffer> {
+    const found = new Map<string, Buffer>();
+
+    for (const folder of folders.filter((item) => existsSync(item))) {
+        for (const name of readdirSync(folder, { recursive: true, encoding: "utf8" })) {
+            if (/\.jsonl?$/u.test(name)) {
+                const path = join(folder, name);
+                found.set(path, readFileSync(path));
+            }
+        }
     }
 
-    if (facts) {
-        // The next scan looks at the new seconds too; until then the old ones are known.
-        saveFacts({ ...shiftTimes(facts, shift), durationSec: shift.afterSec, sensors: [] });
+    return found;
+}
+
+/**
+ * Puts new media in the place of old, and can take that back together with every record that was written after it. The
+ * old media keep a second name until the change is kept, and the new ones go back to where they came from.
+ */
+function beginChange(
+    folders: readonly string[],
+    media: ReadonlyArray<{ path: string; from?: string; later?: string }>
+) {
+    const before = recordsIn(folders);
+    const swaps = media.map(({ path, from, later }) => ({ path, next: from ?? later ?? path, old: `${path}.before` }));
+    const done: typeof swaps = [];
+    const undoMedia = () => {
+        for (const { path, next, old } of done.splice(0)) {
+            renameSync(path, next);
+            renameSync(old, path);
+        }
+    };
+
+    try {
+        for (const swap of swaps) {
+            rmSync(swap.old, { force: true });
+            linkSync(swap.path, swap.old);
+
+            try {
+                renameSync(swap.next, swap.path);
+            } catch (error) {
+                rmSync(swap.old, { force: true });
+                throw error;
+            }
+
+            done.push(swap);
+        }
+    } catch (error) {
+        undoMedia();
+        throw error;
     }
 
-    if (proposals) {
-        saveProposals(withNames(shiftList(proposals, shift), names));
-    }
+    return {
+        keep(): void {
+            for (const { old } of done) {
+                rmSync(old, { force: true });
+            }
+        },
+        undo(): void {
+            undoMedia();
 
-    if (steps.length > 0) {
-        const moved = steps.map((step) => ({ ...step, file: shiftList(step.file, shift) }));
-        saveSteps(movie, withNames(moved, names));
-    }
+            for (const path of recordsIn(folders).keys()) {
+                // Only what a move can write for the first time; a record that somebody else added stays.
+                if (!before.has(path) && /\.(?:undo|steps|proposals)\.json$/u.test(path)) {
+                    rmSync(path, { force: true });
+                }
+            }
 
-    for (const { path, text } of others) {
-        put(path, text);
-    }
-
-    for (const write of faces) {
-        write();
-    }
-
-    const fromSec = Math.max(0, tidy(clip.source.fromSec - part.clipStartsAtSec));
-    return changeClip(clip.id, () => ({
-        durationSec: part.durationSec,
-        source: { ...clip.source, fromSec, toSec: tidy(fromSec + part.durationSec) },
-    }));
+            for (const [path, bytes] of before) {
+                try {
+                    if (!existsSync(path) || !readFileSync(path).equals(bytes)) {
+                        writeFileSync(`${path}.back`, bytes);
+                        renameSync(`${path}.back`, path);
+                    }
+                } catch (error) {
+                    logger.error({ error, path }, "[clips] a record could not be put back after a failed change");
+                }
+            }
+        },
+    };
 }
 
 export interface Trimmed {

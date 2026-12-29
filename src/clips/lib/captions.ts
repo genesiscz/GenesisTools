@@ -89,7 +89,9 @@ export function parseJson3(content: string): Line[] {
 
     for (const event of parseJson3Events(content)) {
         const raw = (event.segs ?? []).filter((seg) => seg.utf8.trim().length > 0);
-        const segs = raw.map((seg) => ({ ...seg, utf8: spoken(seg.utf8) })).filter((seg) => seg.utf8.length > 0);
+        const segs = raw
+            .map((seg, at) => ({ ...seg, at, utf8: spoken(seg.utf8) }))
+            .filter((seg) => seg.utf8.length > 0);
 
         const startSec = event.tStartMs / 1000;
         const endSec = (event.tStartMs + event.dDurationMs) / 1000;
@@ -113,10 +115,11 @@ export function parseJson3(content: string): Line[] {
         // Judged on the track's own pieces: a line that keeps one word after the cleaning still has its time.
         const timed = raw.length > 1 && raw.slice(1).every((seg) => seg.tOffsetMs !== undefined);
         const words = timed
-            ? segs.map((seg, i) => ({
+            ? segs.map((seg) => ({
                   word: seg.utf8.trim(),
                   start: (event.tStartMs + (seg.tOffsetMs ?? 0)) / 1000,
-                  end: i + 1 < segs.length ? (event.tStartMs + (segs[i + 1].tOffsetMs ?? 0)) / 1000 : endSec,
+                  // A marker that was taken out still ends the word before it.
+                  end: startOfPiece(seg.at + 1),
               }))
             : null;
         lines.push({ startSec, endSec, text, words, censored });
@@ -127,14 +130,10 @@ export function parseJson3(content: string): Line[] {
         const next = lines[i + 1].startSec;
 
         if (lines[i].endSec > next) {
-            lines[i].endSec = next;
-            const last = lines[i].words?.at(-1);
+            lines[i].endSec = Math.max(lines[i].startSec, next);
 
-            if (last) {
-                last.end = Math.min(last.end, next);
-            }
-
-            for (const word of lines[i].censored) {
+            // No word ends before it starts, also when the next line starts before this word or this line.
+            for (const word of [...(lines[i].words ?? []), ...lines[i].censored]) {
                 word.end = Math.max(word.start, Math.min(word.end, next));
             }
         }

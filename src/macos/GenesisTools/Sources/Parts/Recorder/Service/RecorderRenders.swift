@@ -13,12 +13,20 @@ enum RecorderRenders {
     static func still(source: String, atSeconds: Double, out: String?, full: Bool) async throws -> [String: Any] {
         let project = try await openProject(source)
         let zoom = ZoomState(project: project, cursor: CursorTrack.load(project.source.cursor))
-        let at = Int64((atSeconds * 1_000_000).rounded())
+        let at = try microseconds(atSeconds)
         let image = try await stillFrame(project: project, atOutput: at, zoom: zoom, maxHeight: full ? project.export.maxHeight : 1080,
                                          size: full ? project.export.size : nil)
         let url = URL(fileURLWithPath: out ?? NSTemporaryDirectory() + "recorder-still-\(UUID().uuidString.prefix(8)).png")
         try writePicture(image, to: url, what: "the frame")
         return ["ok": true, "path": url.path, "width": image.width, "height": image.height, "atSeconds": atSeconds]
+    }
+
+    /// A time that a caller gave; one that no movie can have is an error and not a crash.
+    static func microseconds(_ seconds: Double) throws -> Int64 {
+        guard let us = RecorderRequest.microseconds(seconds) else {
+            throw NSError(domain: "recorder", code: 64, userInfo: [NSLocalizedDescriptionKey: "\(seconds) is no time of a movie"])
+        }
+        return us
     }
 
     /// `--sheet`: those frames of the edit on one picture, each with its output time.
@@ -28,7 +36,7 @@ enum RecorderRenders {
         }
         let project = try await openProject(source)
         let zoom = ZoomState(project: project, cursor: CursorTrack.load(project.source.cursor))
-        let frames = try await stillFrames(project: project, atOutput: times.map { Int64(($0 * 1_000_000).rounded()) }, zoom: zoom)
+        let frames = try await stillFrames(project: project, atOutput: times.map { try microseconds($0) }, zoom: zoom)
         let sheet = ContactSheet.draw(frames: zip(times, frames).map { ($0, $1) }, columns: columns, cut: cut)
         let url = URL(fileURLWithPath: out ?? NSTemporaryDirectory() + "recorder-sheet-\(UUID().uuidString.prefix(8)).png")
         try writePicture(sheet, to: url, what: "the sheet")
@@ -103,7 +111,7 @@ enum RecorderRenders {
             model.timelineRange = TimelineRange(fromUs: Int64(range.from * 1_000_000), toUs: Int64(range.to * 1_000_000))
         }
         if let n = request.comment, model.reviewComments.indices.contains(n) { model.openComment = model.reviewComments[n].id }
-        let at = Int64(((request.atSeconds ?? 0) * 1_000_000).rounded())
+        let at = try microseconds(request.atSeconds ?? 0)
         // The filmstrip and the waveform load in the background; give them up to 8 s.
         for _ in 0..<80 where model.filmstrip.tiles.isEmpty || model.soundRows.contains(where: { !$0.waveform.loaded }) {
             try await Task.sleep(for: .milliseconds(100))

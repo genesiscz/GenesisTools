@@ -8,6 +8,7 @@ private struct FindingPage: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.findingPage")
         VStack(spacing: 0) {
             Snip(size: 74, mood: isHeld ? .sleeps : .works)
             Text(isHeld ? "You stopped all work" : "Finding the moments").font(ClipsFont.page(32)).tracking(-0.8).foregroundStyle(skin(.text)).padding(.top, 26).accessibilityAddTraits(.isHeader)
@@ -41,6 +42,7 @@ struct RecordingPage: View {
     private static let leastField: CGFloat = 240
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.recordingPage")
         VStack(alignment: .leading, spacing: 0) {
             top
             switch model.activity {
@@ -150,6 +152,7 @@ struct RecordingLines: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.recordingLines")
         VStack(spacing: 0) {
             ForEach(lines) { line in
                 ZStack(alignment: .leading) {
@@ -207,6 +210,7 @@ struct RecordingPanel: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.recordingPanel")
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 7) {

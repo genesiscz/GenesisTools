@@ -1,3 +1,4 @@
+import GenesisKitBase
 import SwiftUI
 
 /// A sound as bars, over the pieces of it that play. It asks for each bar's level, so it draws one track, a mix or a
@@ -66,6 +67,7 @@ public struct WaveformBars: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.waveformBars")
         Canvas { context, size in
             if skin.look == .cutout {
                 for (index, piece) in pieces.enumerated() {

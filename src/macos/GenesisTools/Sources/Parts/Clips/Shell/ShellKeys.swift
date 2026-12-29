@@ -105,7 +105,9 @@ enum ShellKey: CaseIterable {
     @MainActor
     func play(_ player: ClipsPlayer) {
         switch self {
-        case .playPause: player.toggle()
+        case .playPause:
+            HubMainBusy.measure("clips.stage.play")
+            player.toggle()
         case .slower: player.slower()
         case .pause: player.pause()
         case .faster: player.faster()

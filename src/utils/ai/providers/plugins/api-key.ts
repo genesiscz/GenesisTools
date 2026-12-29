@@ -59,7 +59,8 @@ const SPECS: ApiKeyProviderSpec[] = [
     {
         id: "openai",
         envKeys: ["OPENAI_API_KEY"],
-        capabilities: ["chat", "summarize", "translate", "embed", "transcribe", "tts", "image"],
+        // No "image": `ai.image` asks no limit and no yes. Its pictures are media orders, see `media/gate.ts`.
+        capabilities: ["chat", "summarize", "translate", "embed", "transcribe", "tts"],
         create: createOpenAI,
         media: { offers: OPENAI_MEDIA, repeat: { how: "ask" } },
     },
@@ -87,13 +88,14 @@ const SPECS: ApiKeyProviderSpec[] = [
     {
         id: "xai",
         envKeys: ["XAI_API_KEY", "X_AI_API_KEY"],
-        capabilities: ["chat", "summarize", "translate", "tts", "transcribe", "image", "video"],
+        // No "image", for the same reason as OpenAI. A video is always a media order.
+        capabilities: ["chat", "summarize", "translate", "tts", "transcribe", "video"],
         baseURL: XAI_BASE_URL,
         create: createOpenAI,
         media: xaiMedia,
         own: ({ apiKey, baseURL = XAI_BASE_URL, transport }) => ({
             image: (modelId) => xaiImageModel({ apiKey, baseUrl: baseURL, modelId, transport }),
-            video: (modelId) => restVideoModel(xaiVideo(apiKey, baseURL, transport), modelId),
+            video: (modelId) => restVideoModel(xaiVideo({ apiKey, baseUrl: baseURL, transport }), modelId),
         }),
     },
     {

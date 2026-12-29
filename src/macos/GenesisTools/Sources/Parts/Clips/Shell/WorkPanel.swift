@@ -9,6 +9,7 @@ struct WorkPanel: View {
     private var model: WorkModel { shell.panel }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.workPanel")
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 PartTitle("At work", size: 23)
@@ -134,6 +135,7 @@ private struct WorkHero: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.workHero")
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 14) {
                 WorkFace(shell: shell, clip: row.job.target.clipId, kind: row.job.kind)
@@ -166,6 +168,7 @@ private struct WorkRow<Keys: View>: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.workRow")
         HStack(spacing: 14) {
             WorkFace(shell: shell, clip: clip, kind: kind)
             VStack(alignment: .leading, spacing: 3) {
@@ -189,6 +192,7 @@ private struct WorkFace: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.workFace")
         if let card = shell.card(clip), card.isShown {
             ClipCover(card: card, size: CGSize(width: 42, height: 42), head: 7, gameHeight: 13, headWidth: 30)
         } else {

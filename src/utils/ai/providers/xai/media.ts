@@ -4,7 +4,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { APICallError } from "ai";
 import { z } from "zod";
 import type { MediaFeatures } from "../plugin-types";
-import { dataUrl, framesOf, NotSentError, ownOptions, type RestVideo, restJson } from "../rest-video-model";
+import { dataUrl, framesOf, LOAD_MS, NotSentError, ownOptions, type RestVideo, restJson } from "../rest-video-model";
 
 /**
  * Pictures and videos of xAI. The shapes are read from its documents of 2026-12-28 and tried only against a fake
@@ -19,7 +19,15 @@ const videoSchema = z.looseObject({
     error: z.looseObject({ code: z.string().optional(), message: z.string().optional() }).nullish(),
 });
 
-export const xaiVideo = (apiKey: string, baseUrl: string, transport?: typeof fetch): RestVideo => ({
+export const xaiVideo = ({
+    apiKey,
+    baseUrl,
+    transport,
+}: {
+    apiKey: string;
+    baseUrl: string;
+    transport?: typeof fetch;
+}): RestVideo => ({
     provider: PROVIDER,
     startUrl: () => `${baseUrl}/videos/generations`,
     statusUrl: (id) => `${baseUrl}/videos/${encodeURIComponent(id)}`,
@@ -53,6 +61,10 @@ export const xaiVideo = (apiKey: string, baseUrl: string, transport?: typeof fet
             return { status: "completed", url: video.url };
         }
 
+        if (status === "done") {
+            return { status: "error", error: "done: no video came" };
+        }
+
         return status === "failed" || status === "expired"
             ? { status: "error", error: `${error?.code ?? status}: ${error?.message ?? "no reason given"}` }
             : { status: "pending" };
@@ -84,30 +96,39 @@ export function xaiImageModel(settings: {
                 throw new NotSentError("xAI takes no mask");
             }
 
-            const { resolution, options } = ownOptions({ providerOptions }, PROVIDER);
-            const images = (files ?? []).map((file) => ({ url: dataUrl(file), type: "image_url" }));
-            const [only] = images;
-            const body = {
-                ...options,
-                model: modelId,
-                prompt,
-                n: 1,
-                aspect_ratio: aspectRatio,
-                resolution,
-                response_format: "b64_json",
-                ...(images.length > 1 ? { images } : only ? { image: only } : {}),
-            };
-            const url = `${baseUrl}/images/${only ? "edits" : "generations"}`;
-            const sent = new Headers({ "content-type": "application/json" });
+            const url = `${baseUrl}/images/${files?.length ? "edits" : "generations"}`;
+            let init: RequestInit;
 
-            for (const [name, value] of Object.entries({ ...headers, authorization: `Bearer ${apiKey}` })) {
-                if (value !== undefined) {
-                    sent.set(name, value);
+            // A fault while the request is built was never paid.
+            try {
+                const { resolution, options } = ownOptions({ providerOptions }, PROVIDER);
+                const images = (files ?? []).map((file) => ({ url: dataUrl(file), type: "image_url" }));
+                const [only] = images;
+                const body = {
+                    ...options,
+                    model: modelId,
+                    prompt,
+                    n: 1,
+                    aspect_ratio: aspectRatio,
+                    resolution,
+                    response_format: "b64_json",
+                    ...(images.length > 1 ? { images } : only ? { image: only } : {}),
+                };
+                const sent = new Headers({ "content-type": "application/json" });
+
+                for (const [name, value] of Object.entries({ ...headers, authorization: `Bearer ${apiKey}` })) {
+                    if (value !== undefined) {
+                        sent.set(name, value);
+                    }
                 }
+
+                init = { method: "POST", headers: sent, body: SafeJSON.stringify(body), signal: abortSignal };
+            } catch (error) {
+                throw new NotSentError(error instanceof Error ? error.message : String(error), { cause: error });
             }
 
-            const init = { method: "POST", headers: sent, body: SafeJSON.stringify(body), signal: abortSignal };
-            const [picture] = pictureSchema.parse(await restJson(url, init, transport)).data;
+            const answer = await restJson({ url, init, transport, timeoutMs: LOAD_MS });
+            const [picture] = pictureSchema.parse(answer).data;
 
             if (picture?.respect_moderation === false) {
                 throw new APICallError({ message: FILTERED, url, requestBodyValues: {}, statusCode: 400 });

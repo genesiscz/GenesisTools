@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { usdText } from "@genesiscz/utils/ai/media/order";
 import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
@@ -323,7 +324,7 @@ function registerMaking(studio: Command): void {
             const { needs, made, bill } = answer;
             const waits =
                 bill.wishes.length > 0
-                    ? `\n${bill.wishes.length} parts cost up to $${bill.maxUsd.toFixed(2)} and wait for a person.`
+                    ? `\n${bill.wishes.length} parts cost up to ${usdText(bill.maxUsd)} and wait for a person.`
                     : "";
             show(
                 flags,

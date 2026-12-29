@@ -10,6 +10,7 @@ import type { EditProject } from "@genesiscz/utils/recording-editor/project";
 import { RpcError } from "@genesiscz/utils/rpc/errors";
 import { readActivity, withDecisions } from "../activity";
 import { addClip } from "../add";
+import { levelNamed } from "../audience/levels";
 import { shownAudience } from "../audience/shown";
 import { BrowseSources } from "../browse/sources";
 import { type CandidatesFile, readCandidates } from "../candidates";
@@ -84,6 +85,7 @@ import { recordingHandlers } from "./areas/recording/handlers";
 import { settingsHandlers } from "./areas/settings/handlers";
 import { shapeHandlers } from "./areas/shape/handlers";
 import { todayHandlers } from "./areas/today/handlers";
+import { videoPostHandlers } from "./areas/video-post/handlers";
 import { watchHandlers } from "./areas/watch/handlers";
 import { wordsHandlers } from "./areas/words/handlers";
 import { captionHandlers } from "./captions-handlers";
@@ -189,7 +191,7 @@ export const LIVE_DEPS: HandlerDeps = {
 
 const NO_CURVES = "The moments of this recording could not be found.";
 const SOUND_ASKS = "This Mac can write them down from the sound, and that takes a while.";
-const SET_PROPOSALS = { accepted: acceptProposals, dropped: dropProposals, proposed: reopenProposals } as const;
+const SET_PROPOSALS = { dropped: dropProposals, proposed: reopenProposals } as const;
 
 export interface HandlerContext {
     signal: AbortSignal;
@@ -511,8 +513,10 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
                 }),
             };
         },
-        "proposal.set": async ({ clipId, format, ids, state }) => {
-            const answer = await doors.answerIdeas({ clipId, format }, ids, SET_PROPOSALS[state]);
+        "proposal.set": async ({ clipId, format, ids, state, replace }) => {
+            const answer = await doors.answerIdeas({ clipId, format }, ids, (movie, names) =>
+                state === "accepted" ? acceptProposals(movie, names, { replace }) : SET_PROPOSALS[state](movie, names)
+            );
             changed({ what: "clip", id: clipId });
             return {
                 ...(await clipDetail(clipId, format)),
@@ -669,15 +673,15 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
 
             return { streamer, box: memory.webcamBox, rescan };
         },
-        "clip.export": ({ clipId, variant }, { by }) => {
+        "clip.export": ({ clipId, variant, audience }, { by }) => {
             const clip = clipOf(clipId);
             deps.requireExporter();
             return {
                 job: jobs.add({
                     kind: "clip.export",
-                    label: `Exporting ${nameOf(clip)}`,
-                    target: { clipId, url: variant },
-                    params: { clipId, variant },
+                    label: `Exporting ${nameOf(clip)}${audience ? ` for “${levelNamed(audience).title}”` : ""}`,
+                    target: { clipId, url: variant ?? audience },
+                    params: { clipId, variant, audience },
                     by: by(),
                 }),
             };
@@ -781,7 +785,7 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
         ...exportHandlers(),
         ...clipStyleHandlers(deps),
         ...wordsHandlers({ clipOf, detail: clipDetail, changed }),
-        ...audienceHandlers({ clipOf, detail: clipDetail, changed }),
+        ...audienceHandlers({ clipOf, detail: clipDetail, changed, jobs, deps }),
         ...shapeHandlers({ clipOf, detail: clipDetail, changed }),
         ...measureHandlers({ jobs, changed, measuring: deps.measuring }),
         ...readHandlers({ jobs, changed, reading: deps.reading }),
@@ -794,6 +798,7 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
         ...studioHandlers({ jobs, changed, deps: deps.studio }),
         ...studioWriterHandlers({ jobs, changed, deps: deps.writer }),
         ...compilationHandlers({ jobs, changed, renderMovie: deps.renderExport, renderStill: deps.renderStill }),
+        ...videoPostHandlers(),
         "effects.list": ({ streamer }) => effectList(streamer),
         "effects.set": ({ effect, comes, on, streamer, reset }) =>
             answered(async () => {

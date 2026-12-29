@@ -7,7 +7,7 @@ import { transitionLookSchema } from "../transitions/types";
 export const STYLE_USES = LOOK_USES;
 export type StyleUse = LookUse;
 
-export const STYLE_KINDS = ["text", "transition"] as const;
+export const STYLE_KINDS = ["text", "transition", "values"] as const;
 export type StyleKind = (typeof STYLE_KINDS)[number];
 
 export const styleTitleSchema = z.string().trim().min(1).max(60);
@@ -39,15 +39,29 @@ export const transitionStyleSchema = z.object({
     transition: transitionLookSchema,
 });
 
-export const styleSchema = z.discriminatedUnion("kind", [textStyleSchema, transitionStyleSchema]);
+/**
+ * A set of values that a tool of an app gives to its things at once. The library keeps it with its revisions like every
+ * style, and only that tool knows what the values mean.
+ */
+export const valuesStyleSchema = z.object({
+    ...common,
+    kind: z.literal("values"),
+    /** What the values are for, named by the tool. */
+    of: z.string().regex(/^[a-z0-9-]+$/),
+    values: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
+});
+
+export const styleSchema = z.discriminatedUnion("kind", [textStyleSchema, transitionStyleSchema, valuesStyleSchema]);
 export type Style = z.infer<typeof styleSchema>;
 export type TextStyle = z.infer<typeof textStyleSchema>;
 export type TransitionStyle = z.infer<typeof transitionStyleSchema>;
+export type ValuesStyle = z.infer<typeof valuesStyleSchema>;
 
 /** What a person says when he saves a style: the parts of a kind that are the style itself. */
 export type StyleBody =
     | { kind: "text"; uses?: StyleUse[]; look: z.input<typeof textLookSchema> }
-    | { kind: "transition"; transition: z.input<typeof transitionLookSchema> };
+    | { kind: "transition"; transition: z.input<typeof transitionLookSchema> }
+    | { kind: "values"; of: string; values: ValuesStyle["values"] };
 
 export type StyleSave = { id?: string; title: string; basedOn?: string } & StyleBody;
 

@@ -1,15 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import { formatNamed } from "@genesiscz/utils/recording-editor/formats";
-import { gameCut } from "../crop";
+import { gameCut, sharedArea } from "../crop";
 import type { Box, Fact, FactOf } from "../facts";
-import { gameIn } from "../game-view";
+import { gameIn, stillIn } from "../game-view";
+import { meantAt } from "../heads";
+import { motionBeside } from "../motion";
 import type { ParamValues } from "../params";
 import { factsWith, HEAD, heads, SOURCE, WEBCAM } from "../test-facts";
 import { arrange, partsOf } from "./arrange";
 import { bannersIn } from "./banners";
+import { beatsOf } from "./beats";
 import { cutOutPerson } from "./cut-out-person";
 import { scenesIn, withoutGuesses } from "./find-scenes";
+import { withOwn } from "./for-format";
 import { blockedBy, LAYOUTS, type PartBoxes } from "./layouts";
+import { panelsIn } from "./panels";
+import { roomLikeness } from "./people";
 import { type Picture, type Pictures, SIZE } from "./pictures";
 import { type KnownScene, sceneSpans } from "./spans";
 import type { View } from "./views";
@@ -136,6 +142,21 @@ describe("a camera that is only a guess", () => {
         const left: Box = { x: 0.3, y: 0.6, width: 0.2, height: 0.3 };
         expect(withoutGuesses(stretches(0.41), [...facesAt(BELOW, 0, 26), ...facesAt(left, 26, 48)])).toHaveLength(2);
         expect(withoutGuesses(stretches(0.41), facesAt(BELOW, 0, 26))).toHaveLength(2);
+    });
+});
+
+describe("the room behind two cameras", () => {
+    const box: Box = { x: 0.2, y: 0.1, width: 0.5, height: 0.4 };
+    const view = (usual: Picture, seen: Box = box): View => ({
+        ...{ kind: "window", box: seen, usual, sure: 0.8, own: 0.5, seconds: 20 },
+        room: { points: new Uint32Array(0), values: new Float32Array(0), still: 0 },
+    });
+
+    test("a smaller part of it is a part with the same shape, inside the camera box", () => {
+        const picture = pictureOf(0, [{ box, seed: 1 }]);
+        // Four fifths of the camera, around its middle.
+        const part: Box = { x: 0.25, y: 0.14, width: 0.4, height: 0.32 };
+        expect(roomLikeness(view(picture, part), view(picture))).toBeCloseTo(1, 5);
     });
 });
 
@@ -452,5 +473,95 @@ describe("the layouts", () => {
             ...["two-halves", "two-windows"],
         ]);
         expect(blocked.every(([, why]) => why.endsWith("."))).toBe(true);
+    });
+});
+
+describe("what the scenes of a clip are worked out from", () => {
+    test("two boxes without any area share nothing, and no threshold meets a NaN", () => {
+        expect(sharedArea({ x: 0.1, y: 0.1, width: 0, height: 0.2 }, { x: 0.1, y: 0.1, width: 0, height: 0.2 })).toBe(
+            0
+        );
+    });
+
+    test("a text that stays on the stream counts only in the stretches in which it is read", () => {
+        const line: Fact = {
+            kind: "screen-text",
+            atSec: 15,
+            toSec: 29,
+            readings: 15,
+            box: { x: 0.02, y: 0.02, width: 0.2, height: 0.03 },
+            text: "alice 500",
+        };
+        expect(stillIn(factsWith([line]), { fromSec: 0, toSec: 10 }, [])).toEqual([]);
+        expect(stillIn(factsWith([line]), { fromSec: 10, toSec: 20 }, [])).toHaveLength(1);
+    });
+
+    test("a cell of motion that lies under two windows is hidden once", () => {
+        const motion: Fact = { kind: "motion", atSec: 1, columns: 2, cells: "ff00" };
+        const left = { x: 0, y: 0, width: 0.5, height: 1 };
+        const span = { fromSec: 0, toSec: 2 };
+        expect(motionBeside(factsWith([motion]), span, [left, { ...left, width: 0.6 }])).toBe(0);
+    });
+
+    const board = (atSec: number, x: number, ys: number[], width = 0.3): Fact[] =>
+        ys.map((y) => ({
+            kind: "screen-text",
+            atSec,
+            toSec: atSec + 2,
+            readings: 3,
+            box: { x, y, width, height: 0.03 },
+            text: "result",
+        }));
+    const panelsOf = (facts: Fact[]) => panelsIn(factsWith(facts), { fromSec: 0, toSec: 30 }, [], () => false);
+
+    test("a board that closes and opens again later is two, not one that stands in between", () => {
+        const rows = [0.2, 0.26, 0.32, 0.38];
+        const panels = panelsOf([...board(1, 0.2, rows), ...board(21, 0.2, rows)]);
+        expect(panels.map(({ fromSec, toSec }) => [fromSec, toSec])).toEqual([
+            [0, 4],
+            [20, 24],
+        ]);
+    });
+
+    test("a board that together with the one before would fill the picture is kept as its own", () => {
+        const panels = panelsOf([
+            ...board(1, 0.035, [0.03, 0.25, 0.47, 0.74], 0.68),
+            ...board(4, 0.285, [0.23, 0.45, 0.67, 0.94], 0.68),
+        ]);
+        expect(panels).toHaveLength(2);
+    });
+
+    test("a change between two stretches that are too short together stays where it was", () => {
+        const facts = factsWith([scene(0, 0.1, WEBCAM, "camera-moved"), scene(0.1, 0.2, BELOW, "clip-ended")], 0.2);
+        const spans = sceneSpans({ facts, changes: [{ kind: "move", atSec: 0.1, toSec: 0.1 }] });
+        expect(spans.map(({ fromSec, toSec }) => [fromSec, toSec])).toEqual([
+            [0, 0.1],
+            [0.1, 0.2],
+        ]);
+    });
+
+    test("an inherited camera goes on around the stretch that a choice of this shape takes", () => {
+        const inherited = { fromSec: 0, toSec: 60, boxes: { camera: WEBCAM } };
+        const own = { fromSec: 20, toSec: 30, layout: "half" as const };
+        const { choices } = withOwn({ choices: [inherited], changes: [] }, { choices: [own], changes: [] });
+        expect(choices.map(({ fromSec, toSec, boxes }) => [fromSec, toSec, boxes?.camera])).toEqual([
+            [20, 30, WEBCAM],
+            [0, 20, WEBCAM],
+            [30, 60, WEBCAM],
+        ]);
+    });
+
+    test("of two who both do nothing nobody is clearly meant", () => {
+        // Four readings a second add up exactly, so both do exactly nothing.
+        const still = (box: Box): Fact[] =>
+            Array.from({ length: 8 }, (_, index) => ({ kind: "head", atSec: index / 4, box, mouthOpen: null }));
+        const facts = factsWith([...still(HEAD), ...still({ ...HEAD, x: 0.2 })], 2);
+        expect(meantAt(facts, 1)?.isClear).toBe(false);
+    });
+
+    test("a beat ends where he leaves the camera for the rest of the scene", () => {
+        const facts = factsWith([scene(0, 20, WEBCAM, "clip-ended"), ...heads(0, 10, () => HEAD)], 20);
+        const beats = beatsOf({ facts, scenes: sceneSpans({ facts }), kept: [{ fromSec: 0, toSec: 20 }] });
+        expect(beats.map(({ seen }) => seen)).toEqual([1, 0]);
     });
 });

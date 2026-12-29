@@ -6,6 +6,7 @@ struct BrowseStreams: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseStreams")
         switch model.streams {
         case .idle, .loading: PageWaits(title: "Reading the streams")
         case .failed(let failure): PageFailed(failure: failure) { Task { await model.readStreams() } }

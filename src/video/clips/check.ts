@@ -32,6 +32,45 @@ export interface CheckedClipFile {
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** The quality one file was saved with; a record written before `files` knows it for its primary file only. */
+function recordedQuality(clip: ManifestClip, file: string): string | null {
+    return clip.files[file]?.quality ?? (file === clip.file ? clip.quality : null) ?? null;
+}
+
+/** True when the manifest names another size for the file, as after a repair that stopped before its record. */
+function isStale(clip: ManifestClip, file: string, bytes: number): boolean {
+    const primary = file === clip.file;
+    const recorded = clip.files[file]?.bytes ?? (primary ? clip.bytes : undefined);
+    return recorded !== bytes || (primary && clip.bytes !== bytes);
+}
+
+/** One record at a time, so a stopped run leaves a manifest that the next repair can bring up to date. */
+async function recordFile({
+    provider,
+    dir,
+    clipId,
+    file,
+}: {
+    provider: ClipProvider;
+    dir: string;
+    clipId: string;
+    file: string;
+}): Promise<void> {
+    await updateManifestFile({
+        dir,
+        change: (manifest) => {
+            const record = providerSection(manifest, provider.id).clips[clipId];
+
+            if (record) {
+                const bytes = regularFileBytes(join(dir, file));
+                const quality = recordedQuality(record, file);
+                record.files[file] = { bytes, quality, recordedAt: new Date().toISOString() };
+                record.bytes = record.file === file ? bytes : record.bytes;
+            }
+        },
+    });
+}
+
 /** Loads the clip again beside the old file, which it replaces only when the new one is whole and not shorter. */
 async function loadAgain({
     provider,
@@ -46,17 +85,14 @@ async function loadAgain({
     path: string;
     signal?: AbortSignal;
 }): Promise<void> {
-    const known = provider.clipQualities ? (clip.files[file]?.quality ?? undefined) : undefined;
-    const media = await provider.clipMedia({
-        clip: await provider.fetchClip(clip.id, signal),
-        quality: known,
-        signal,
-    });
+    const known = provider.clipQualities ? (recordedQuality(clip, file) ?? undefined) : undefined;
+    const page = await provider.fetchClip(clip.id, signal);
+    const media = await provider.clipMedia({ clip: page, quality: known, signal });
     await writeThenPublish({
         output: path,
         force: true,
         write: async (part) => {
-            await writeWholeClip({ provider, url: media.url, output: part, signal });
+            await writeWholeClip({ provider, url: media.url, output: part, lengthSec: page.durationSec, signal });
             const [before, after] = await Promise.all(
                 [path, part].map(async (input) => (await readMediaFacts({ input, signal })).durationSec ?? 0)
             );
@@ -93,7 +129,8 @@ async function checkFile({
     }
 
     try {
-        row.holes = await holesOf(path, { signal });
+        // The site's length, because a file that stops early holds no packet that would show it.
+        row.holes = await holesOf(path, { lengthSec: clip.durationSec, signal });
     } catch (error) {
         signal?.throwIfAborted();
         logger.warn({ error, file }, "A saved clip cannot be read");
@@ -101,6 +138,10 @@ async function checkFile({
     }
 
     if (row.holes.length === 0) {
+        if (repair && isStale(clip, file, regularFileBytes(path))) {
+            await recordFile({ provider, dir, clipId: clip.id, file });
+        }
+
         return { ...row, state: "whole" };
     }
 
@@ -116,42 +157,31 @@ async function checkFile({
         return { ...row, state: "kept", error: reasonOf(error) };
     }
 
-    // One record at a time, so a stopped run leaves a manifest that fits the files.
-    await updateManifestFile({
-        dir,
-        change: (manifest) => {
-            const record = providerSection(manifest, provider.id).clips[clip.id];
-            const bytes = regularFileBytes(path);
-            const quality = record?.files[file]?.quality ?? clip.quality ?? null;
-
-            if (record) {
-                record.files[file] = { bytes, quality, recordedAt: new Date().toISOString() };
-                record.bytes = record.file === file ? bytes : record.bytes;
-            }
-        },
-    });
+    await recordFile({ provider, dir, clipId: clip.id, file });
     return { ...row, state: "repaired" };
 }
 
-/**
- * Reads every clip file that the folder's manifest names and says which ones miss a part of their picture or sound.
- * With `repair` those are loaded again; without it nothing changes.
- */
-export async function checkClipFiles({
+interface ClipFilesRun {
+    provider: ClipProvider;
+    dir: string;
+    jobs: number;
+    signal?: AbortSignal;
+    onFile?: (row: CheckedClipFile, done: number, total: number) => void;
+}
+
+interface ClipFilesRead {
+    files: CheckedClipFile[];
+    unrecorded: string[];
+}
+
+async function readClipFiles({
     provider,
     dir,
     repair,
     jobs,
     signal,
     onFile,
-}: {
-    provider: ClipProvider;
-    dir: string;
-    repair: boolean;
-    jobs: number;
-    signal?: AbortSignal;
-    onFile?: (row: CheckedClipFile, done: number, total: number) => void;
-}): Promise<{ files: CheckedClipFile[]; unrecorded: string[] }> {
+}: ClipFilesRun & { repair: boolean }): Promise<ClipFilesRead> {
     const clips = Object.values(providerSection(readManifest(dir), provider.id).clips);
     const items = clips.flatMap((clip) =>
         [...new Set([...(clip.file ? [clip.file] : []), ...Object.keys(clip.files)])].map((file) => ({ clip, file }))
@@ -174,6 +204,16 @@ export async function checkClipFiles({
     });
     signal?.throwIfAborted();
     return { files, unrecorded };
+}
+
+/** Reads every clip file that the folder's manifest names and says which ones miss a part. It changes nothing. */
+export function checkClipFiles(run: ClipFilesRun): Promise<ClipFilesRead> {
+    return readClipFiles({ ...run, repair: false });
+}
+
+/** The same read; it loads the files with holes again and brings the records of the whole ones up to date. */
+export function repairClipFiles(run: ClipFilesRun): Promise<ClipFilesRead> {
+    return readClipFiles({ ...run, repair: true });
 }
 
 /** What a person reads beside the file. */

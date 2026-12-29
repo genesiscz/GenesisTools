@@ -9,6 +9,7 @@ struct BrowseChannel: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseChannel")
         VStack(alignment: .leading, spacing: 12) {
             if showsHead { head } else { sides.padding(.horizontal, ClipsMeasure.edge) }
             filters
@@ -81,6 +82,7 @@ private struct BrowseFilter: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseFilter")
         HStack(spacing: 2) {
             ForEach(choices, id: \.value) { choice in
                 let isOn = choice.value == chosen
@@ -113,6 +115,7 @@ struct BrowseWall: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseWall")
         switch model.clips {
         case .idle, .loading: PageWaits(title: "Reading the clips of viewers")
         case .failed(let failure): PageFailed(failure: failure) { Task { await model.readClips() } }

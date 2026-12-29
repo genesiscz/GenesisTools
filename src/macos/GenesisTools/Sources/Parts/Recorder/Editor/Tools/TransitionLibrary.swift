@@ -48,6 +48,8 @@ final class TransitionLibrary {
     /// Why there is none, in words; the page shows it with a way to ask again.
     private(set) var problem: String?
     @ObservationIgnored private var isLoading = false
+    /// Saves and forgets so far. A list that was asked for before one of them is older than what is shown, so it is asked again.
+    @ObservationIgnored private var changes = 0
     @ObservationIgnored private let commands: RecorderCommands
 
     init(commands: RecorderCommands? = nil) { self.commands = commands ?? RecorderCommands() }
@@ -56,10 +58,14 @@ final class TransitionLibrary {
     func load() {
         guard !isLoading else { return }
         isLoading = true
+        let asked = changes
         commands.run("styles.list", params: ["kind": "transition"], argv: ["recorder", "styles", "list", "--kind", "transition", "--json"], json: true) { [self] result in
             isLoading = false
+            guard asked == changes else { return load() }
             do {
-                let answer = try JSONDecoder().decode(Answer.self, from: JSONSerialization.data(withJSONObject: try result.get() ?? [:]))
+                let answer = try HubPerf.measure("recorder.transitions.decode") {
+                    try JSONDecoder().decode(Answer.self, from: JSONSerialization.data(withJSONObject: try result.get() ?? [:]))
+                }
                 if answer.styles != rows { rows = answer.styles }
                 problem = nil
             } catch {
@@ -87,6 +93,7 @@ final class TransitionLibrary {
     func forget(_ row: Row) async -> Bool {
         do {
             _ = try await commands.ask("styles.forget", ["id": .text(row.id)])
+            changes += 1
             rows.removeAll { $0.id == row.id }
             problem = nil
             load()
@@ -105,6 +112,7 @@ final class TransitionLibrary {
             let answer = try await commands.ask("styles.save", params)
             guard let style = answer["style"] else { throw EditorModel.ApplyFailure(reason: "The library did not answer with a style.") }
             let row = try JSONDecoder().decode(Row.self, from: JSONEncoder().encode(style))
+            changes += 1
             rows = rows.filter { $0.id != row.id } + [row]
             problem = nil
             return row

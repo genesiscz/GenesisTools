@@ -1,3 +1,4 @@
+import keyCases from "@genesiscz/utils/recording-editor/keys.cases.json";
 import {
     applyOp,
     type EditProject,
@@ -180,6 +181,44 @@ const EXAMPLE_OPS: readonly unknown[] = [
     { op: "layer", id: "l1", crop: { x: 0, y: 0, width: 0.5, height: 0.5 } },
     { op: "layer", id: "l1", crop: null },
     { op: "layer", id: "l1", track: null },
+    { op: "layer", id: "l1", turn: -12, opacity: 0.4 },
+    {
+        op: "layer",
+        id: "l1",
+        track: [
+            { atUs: 0, x: 0.5, y: 0.5, width: 0.4, opacity: 0, turn: 0 },
+            { atUs: 1_000_000, x: 0.5, y: 0.5, width: 0.4, opacity: 1, turn: 10, ease: "smooth" },
+        ],
+    },
+    { op: "layerAdd", kind: "image", file: "logo.png", opacity: 0.8, turn: 15 },
+    // Keys over time: one of a text, a layer or a zoom.
+    { op: "key", id: "t1", at: 1.5, x: 0.4, size: 0.08, opacity: 0.5, turn: 10, ease: "linear" },
+    { op: "key", id: "l1", at: 2, y: 0.3, width: 0.5 },
+    { op: "key", id: "z1", at: 2, scale: 2.2 },
+    { op: "unkey", id: "t1", at: 1.5 },
+    { op: "unkey", id: "t1" },
+    { op: "moveKey", id: "t1", at: 1.5, to: 2 },
+    { op: "setText", id: "t1", opacity: 0.6, turn: -8 },
+    {
+        op: "text",
+        from: 1,
+        to: 2,
+        text: "Tilted",
+        opacity: 0.6,
+        turn: -8,
+        track: [{ at: 1, x: 0.5, y: 0.5, size: 0.1, turn: 5, ease: "cut" }],
+    },
+    {
+        op: "zoom",
+        from: 1,
+        to: 3,
+        target: "canvas",
+        track: [
+            { at: 1, scale: 1.2, x: 0.5, y: 0.5 },
+            { at: 2, scale: 2, x: 0.3, y: 0.4, ease: "linear" },
+        ],
+    },
+    { op: "setZoom", id: "z1", track: [] },
     {
         op: "layerAdd",
         kind: "video",
@@ -700,6 +739,15 @@ function goldenProjects(): Array<{ name: string; project: EditProject }> {
                 { op: "frame", preset: "phone-left", layout: { scale: 1.1 } },
                 { op: "zoom", from: 1, to: 3, scale: 2, focus: { x: 0.2, y: 0.5 }, target: "canvas" },
             ]),
+        },
+        {
+            name: "keys over time: a text, a layer and a zoom that move, fade and turn",
+            project: editProjectSchema.parse({
+                ...apply([{ op: "text", from: 1, to: 4, text: "Tilted", x: 0.4, y: 0.3, opacity: 0.9, turn: 5 }]),
+                texts: keyCases.texts.map(({ item }) => item),
+                layers: { media: keyCases.layers.map(({ item }) => item) },
+                zooms: keyCases.zooms.map(({ item }) => item),
+            }),
         },
         {
             name: "a vertical clip: a part of the movie above a picture with a camera path",

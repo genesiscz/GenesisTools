@@ -1,6 +1,7 @@
 import { isInteractive } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatDuration, formatTimecode, parseTimecode } from "@genesiscz/utils/format";
 import { logger, out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -94,7 +95,7 @@ function printRun(run: PrepareRun, flags: PrepareFlags): void {
         out.println(run.message);
     }
 
-    out.println("Look at them: tools clips open   (or: tools clips pick <clip>)");
+    out.println(`Look at them: ${toolCommand("clips open")}   (or: ${toolCommand("clips pick")} <clip>)`);
 }
 
 /** One question for all clips. Outside a terminal it names the command and goes on without words. */
@@ -150,7 +151,7 @@ function savedRun(source: string): PrepareRun {
     const file = readPrepareFile(source) ?? listPrepareFiles().find((item) => item.source.from === source);
 
     if (!file) {
-        throw new Error(`Nothing is prepared under ${source}. Run first: tools clips prepare ${source}`);
+        throw new Error(`Nothing is prepared under ${source}. Run first: ${toolCommand("clips prepare")} ${source}`);
     }
 
     return runOf(file);
@@ -159,7 +160,9 @@ function savedRun(source: string): PrepareRun {
 /** The old run of each day. Its task in tools daemon still calls this once, and the tick takes over what it did. */
 async function daily(): Promise<void> {
     await withInterrupt((signal) => tick({ deps: LIVE_TICK, signal }), { handleTermination: true });
-    out.println("This is a watch for each streamer now: tools clips watch <streamer> --after prepare --count 5");
+    out.println(
+        `This is a watch for each streamer now: ${toolCommand("clips watch")} <streamer> --after prepare --count 5`
+    );
 }
 
 export function registerPrepareCommands(program: Command): void {

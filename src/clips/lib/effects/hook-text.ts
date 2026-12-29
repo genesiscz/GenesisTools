@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { type LayoutSpan, layoutAt } from "../layout";
@@ -60,7 +61,8 @@ const hooks = defineFact<Hook[]>({
 export class HookText extends ClipEffect<typeof TEXT> {
     readonly id = "hook-text";
     readonly title = "Hook text";
-    readonly about = "Writes one of the saved hooks over the first seconds. Make the hooks first: tools clips titles.";
+    readonly about =
+        `Writes one of the saved hooks over the first seconds. Make the hooks first: ${toolCommand("clips titles")}.`;
     readonly group = "words";
     readonly worth = 0.8;
     readonly stands = "start";

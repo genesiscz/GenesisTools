@@ -34,7 +34,11 @@ async function agreed(wishes: readonly Wish[]): Promise<string> {
     const id = `yes_${randomUUID().slice(0, 8)}`;
     const orders = await withLedger(async () => {
         const all = listOrders();
-        const items = wishes.map((wish) => ({ ...billItem(wish), order: servedBy(all, wish).order?.id ?? null }));
+        // A wish may leave its take open. The yes names the one that placeOrder gives it, or it would cover nothing.
+        const items = wishes.map((wish) => {
+            const { order, take } = servedBy(all, wish);
+            return { ...billItem(wish), take, order: order?.id ?? null };
+        });
         writeYes({ id, at: new Date().toISOString(), items });
         return all;
     });
@@ -94,7 +98,7 @@ export async function stopOrder(
             const why = now.state === "queued" ? { code: "stopped", text } : now.why;
             return isOpen(now) ? saveOrder({ ...now, stoppedAt: new Date().toISOString(), why }) : now;
         },
-        waitMs
+        { timeoutMs: waitMs }
     );
     return stopped ?? readOrder(id);
 }

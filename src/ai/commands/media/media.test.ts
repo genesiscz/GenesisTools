@@ -11,6 +11,7 @@ import { agentHere } from "@genesiscz/utils/cli/person";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
+import * as p from "@genesiscz/utils/prompts/p";
 import { Command } from "commander";
 import { registerVideoCommand } from "../video";
 import { registerMediaCommands } from "./index";
@@ -116,6 +117,26 @@ describe("tools ai media and tools ai video without a person", () => {
         }
 
         expect(existsSync(join(home, ".genesis-tools", "security"))).toBe(false);
+        expect(requests).toBe(0);
+    });
+
+    test("a video at a redirected stream draws no spinner", async () => {
+        expect(await run(...SHORT)).toBe(1);
+        const [order] = listOrders();
+        saveOrder({ ...(order ?? readOrder("")), state: "failed" });
+        const spinner = spyOn(p, "spinner");
+        const terminal = process.stdout.isTTY;
+        process.stdout.isTTY = false;
+
+        try {
+            expect(await run(...SHORT.filter((arg) => arg !== "--json"))).toBe(1);
+            expect(printed.join()).toContain("failed");
+            expect(spinner).not.toHaveBeenCalled();
+        } finally {
+            process.stdout.isTTY = terminal;
+            spinner.mockRestore();
+        }
+
         expect(requests).toBe(0);
     });
 

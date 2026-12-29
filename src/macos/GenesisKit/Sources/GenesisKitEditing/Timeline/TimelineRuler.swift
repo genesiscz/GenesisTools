@@ -1,3 +1,4 @@
+import GenesisKitBase
 import SwiftUI
 
 /// The times over the lanes: a tick and a label every half second to six hours, whichever keeps labels apart.
@@ -22,6 +23,7 @@ public struct TimelineRuler: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.timelineRuler")
         Canvas { context, size in
             let tenths = scale.labelStep() < 1
             for tick in scale.ticks(durationUs: durationUs, window: window, parts: parts) {

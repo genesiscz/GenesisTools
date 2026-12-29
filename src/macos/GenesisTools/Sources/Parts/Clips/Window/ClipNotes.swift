@@ -11,6 +11,7 @@ struct ClipNotes: View {
     ]
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.clipNotes")
         VStack(alignment: .leading, spacing: 10) {
             PartTitle("What else is in it", size: 17)
             HStack(spacing: 8) {
@@ -54,6 +55,7 @@ private struct ClaimRow: View {
     private var address: String? { AddressSheet.address(in: source)?.absoluteString }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.claimRow")
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 // lint-rules-ignore: short list (at most 5 rows: notes-ask.ts takes no more claims)

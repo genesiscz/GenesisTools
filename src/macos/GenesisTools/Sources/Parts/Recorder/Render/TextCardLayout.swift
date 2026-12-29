@@ -29,6 +29,8 @@ struct TextCardLayout: Equatable {
         var top = 0.0
         var right = 0.0
         var bottom = 0.0
+
+        func scaled(_ by: Double) -> Box { Box(left: left * by, top: top * by, right: right * by, bottom: bottom * by) }
     }
 
     var px: Double
@@ -65,10 +67,10 @@ struct TextCardLayout: Equatable {
         let words = paragraphs.flatMap { $0 }
         let rows = paragraphs.indices.map { (font: fonts.font(look.letters(row: $0)), size: look.row($0)?.size ?? 1) }
         let rowAt = paragraphs.indices.flatMap { row in paragraphs[row].map { _ in row } }
-        let boxPad = max(look.box?.padX ?? 0, look.said?.box?.padX ?? 0, look.accent?.box?.padX ?? 0)
         let px = asked * look.type.size * (shouts ? look.shout?.size ?? 1 : 1)
         let bar = { (side: TextLook.BarSide) -> Double in Self.barRoom(look, side) }
-        let wrap = max(px, wrapPx - (2 * boxPad + bar(.left) + bar(.right)) * px)
+        let side = Self.reach(look).x
+        let wrap = max(px, wrapPx - (2 * side + bar(.left) + bar(.right)) * px)
         // Boxes of two lines touch at most, and rows stand on each other.
         let boxed = look.box.map { $0.around != .text } ?? false
         let boxedPad: Double = boxed ? 2 * (look.box?.padY ?? 0) + bar(.top) + bar(.bottom) : 0
@@ -231,15 +233,19 @@ struct TextCardLayout: Equatable {
         return lines
     }
 
-    private static func covered(_ look: TextLook, px: Double, lines: [Line]) -> Box {
+    /// How far the outline, or a box with its edge, reaches beyond the letters, in shares of the letter size.
+    private static func reach(_ look: TextLook) -> (x: Double, y: Double) {
         let outline: Double = look.outline.reduce(0) { $0 + $1.width }
-        var padX = outline
-        var padY = outline
+        var reach = (x: outline, y: outline)
         for box in [look.box, look.said?.box, look.accent?.box].compactMap({ $0 }) {
             let edge = box.edge?.width ?? 0
-            padX = max(padX, box.padX + edge)
-            padY = max(padY, box.padY + edge)
+            reach = (max(reach.x, box.padX + edge), max(reach.y, box.padY + edge))
         }
+        return reach
+    }
+
+    private static func covered(_ look: TextLook, px: Double, lines: [Line]) -> Box {
+        let (padX, padY) = reach(look)
         var flat = Box()
         for line in lines {
             flat.left = min(flat.left, line.left)

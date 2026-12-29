@@ -82,11 +82,12 @@ const tokensOf = (text: string) =>
         .split(/[^\p{L}\d]+/u)
         .filter(Boolean);
 
-/** Where these words are said one after the other, or null. */
+/** Where these words are said one after the other, or null. `isKept` passes over the places that do not count. */
 export function findQuote(
     words: readonly TrackWord[],
     quote: string,
-    { fromSec, toSec }: { fromSec: number; toSec: number }
+    { fromSec, toSec }: { fromSec: number; toSec: number },
+    isKept: (said: { fromSec: number; toSec: number }) => boolean = () => true
 ): { fromSec: number; toSec: number } | null {
     const wanted = tokensOf(quote);
     const near = words
@@ -99,7 +100,11 @@ export function findQuote(
 
     for (let at = 0; at + wanted.length <= near.length; at++) {
         if (wanted.every((token, index) => near[at + index].token === token)) {
-            return { fromSec: near[at].fromSec, toSec: near[at + wanted.length - 1].toSec };
+            const said = { fromSec: near[at].fromSec, toSec: near[at + wanted.length - 1].toSec };
+
+            if (isKept(said)) {
+                return said;
+            }
         }
     }
 
@@ -199,17 +204,20 @@ function checkOne(asked: Asked, words: readonly TrackWord[], context: ReadContex
         return "its quote is too short to prove anything";
     }
 
-    const said = findQuote(words, quote, { fromSec: asked.from, toSec: asked.to });
+    const range = { fromSec: asked.from, toSec: asked.to };
 
-    if (!said) {
+    if (!findQuote(words, quote, range)) {
         return "nobody says its quote there";
     }
 
-    if (
-        asked.parts.length > 0 &&
-        !asked.parts.some((part) => said.fromSec >= part.from - 1 && said.toSec <= part.to + 1)
-    ) {
-        return "its quote is cut out of the short version";
+    // The quote has to be heard in the clip: in one of its parts, or between its ends when it plays whole.
+    const heard = asked.parts.length > 0 ? asked.parts : [asked];
+    const said = findQuote(words, quote, range, (place) =>
+        heard.some((part) => place.fromSec >= part.from - 1 && place.toSec <= part.to + 1)
+    );
+
+    if (!said) {
+        return asked.parts.length > 0 ? "its quote is cut out of the short version" : "its quote is said outside of it";
     }
 
     const why = tidy(asked.why);

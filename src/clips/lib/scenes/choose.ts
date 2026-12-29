@@ -115,14 +115,17 @@ export function planWish(state: ClipState, wish: SceneWish): Plan {
             throw new Error(`"${layoutRow(wish.layout ?? "split").title}" cannot be here. ${blocked}`);
         }
 
-        const values = wish.values
-            ? mergeValues(before?.values, checkValues(layoutRow(id ?? "split").params, wish.values))
-            : before?.values;
+        const values =
+            wish.values && !blocked
+                ? mergeValues(before?.values, checkValues(layoutRow(id ?? "split").params, wish.values))
+                : before?.values;
+        // A stretch that cannot have the layout keeps the one that a person gave it, with its settings.
+        const keeps = blocked ? before?.layout : layout;
         return {
             fromSec: wish.fromSec !== undefined && wish.span !== "all" ? wish.fromSec : span.fromSec,
             toSec: wish.toSec !== undefined && wish.span !== "all" ? wish.toSec : span.toSec,
             ...(before?.boxes || boxes ? { boxes: { ...before?.boxes, ...boxes } } : {}),
-            ...(blocked || layout === undefined ? {} : { layout }),
+            ...(keeps === undefined ? {} : { layout: keeps }),
             ...(values && Object.keys(values).length > 0 ? { values } : {}),
         };
     });
@@ -151,7 +154,11 @@ export function planWish(state: ClipState, wish: SceneWish): Plan {
 }
 
 /** A change that was missed, or one that is none. */
-export function planBorder(state: ClipState, change: Extract<SceneChange, { kind: "add" | "remove" }>): Plan {
+export function planBorder(
+    state: ClipState,
+    change: Extract<SceneChange, { kind: "add" | "remove" }>,
+    { replace }: { replace?: boolean } = {}
+): Plan {
     const { choices, changes } = scenesOf(state);
     const at = change.atSec;
     // Both halves of a stretch start as the whole one was; a joined one follows its longer half.
@@ -169,7 +176,7 @@ export function planBorder(state: ClipState, change: Extract<SceneChange, { kind
     return planScenes(
         state,
         { choices: next, changes: [...changes, change] },
-        { say: change.kind === "add" ? "New stretch" : "Joined stretches" }
+        { say: change.kind === "add" ? "New stretch" : "Joined stretches", replace }
     );
 }
 

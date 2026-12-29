@@ -13,8 +13,10 @@ import {
     savedProjectSchema,
     wholeProject,
 } from "./project";
+import { keptLooks, lookOf } from "./transition-data";
 import { sidesAt, transitionCases } from "./transition-sides";
 import { TRANSITIONS, type TransitionLook, transitionRow } from "./transitions";
+import { transitionLookSchema } from "./transitions/types";
 
 const source = { video: "/movies/demo.mp4", durationUs: 20_000_000, width: 1920, height: 1080 };
 
@@ -131,6 +133,23 @@ describe("transitions", () => {
         expect(() => applyOp(cutProject(), { op: "transition", look: "swirl" })).toThrow(/looks: cut, crossfade/);
     });
 
+    test("a copy that switches a library look off stays", () => {
+        const from = { style: "crossfade", revision: 1 };
+        const off = { ...transitionRow("crossfade")?.look, ms: 0, from } as TransitionLook;
+        const edit = applyOp(cutProject(), { op: "transition", look: off });
+        expect(Object.values(edit.transitions?.looks ?? {}).map((look) => look.ms)).toEqual([0]);
+        const kept = keptLooks({ default: { look: "crossfade", ms: 300 }, looks: { crossfade: off } });
+        expect(kept.looks?.crossfade?.ms).toBe(0);
+    });
+
+    test("a look named like a member of every object is no look", () => {
+        const transitions = { default: { look: "constructor", ms: 300 }, looks: {} };
+        expect(lookOf(transitions, "constructor")).toBeUndefined();
+        expect(keptLooks(transitions).looks).toBeUndefined();
+        const withLooks = applyOp(cutProject(), { op: "transition", look: "whip" });
+        expect(() => applyOp(withLooks, { op: "transition", look: "constructor" })).toThrow(/no transition look/);
+    });
+
     test("a whole look of its own is kept beside a library look of the same name", () => {
         const slide = libraryLook("slide");
         const own = { ...slide, ms: 800, from: { style: "slide", revision: 3 } };
@@ -206,6 +225,29 @@ describe("what the two sides of a transition draw", () => {
             strict: true,
         });
         expect(stored).toEqual(SafeJSON.parse(SafeJSON.stringify(transitionCases()), { strict: true }));
+    });
+
+    test("a bell never swings past what its number can be", () => {
+        const look = transitionLookSchema.parse({
+            ms: 600,
+            out: { blur: [0, 0, 0.3], opacity: [1, 1, 0], scale: [0.05, 0.05, 4] },
+        });
+        const { out } = sidesAt(look, 0.25);
+
+        expect(out.blur).toBe(0);
+        expect(out.opacity).toBe(1);
+        expect(out.scale).toBe(0.05);
+    });
+
+    test("a colour stays at most four fifths of the look's length", () => {
+        const look = transitionLookSchema.parse({
+            ms: 1000,
+            ease: "linear",
+            out: { opacity: [1, 0] },
+            through: { color: "#000000", holdMs: 900 },
+        });
+
+        expect(sidesAt(look, 0.05).out.opacity).toBeCloseTo(0.5, 6);
     });
 
     test("no row leaves a part of the frame empty, unless it goes through a colour", () => {

@@ -20,6 +20,9 @@ struct ZoomPreset: Identifiable, Equatable {
              : ZoomPreset(id: "nudge", title: "A nudge", scale: 1.15, inMs: 100, outMs: 300, seconds: 0.8)]
     }
 
+    /// A zoom of the whole canvas holds its place, so it gets no preset that follows the cursor.
+    static func offered(for zoom: EditProject.Zoom?, hasCursor: Bool) -> [ZoomPreset] { all(hasCursor: hasCursor && zoom?.offersFollowCursor != false) }
+
     static func lengthMs(_ zoom: EditProject.Zoom) -> Int { Int((zoom.endUs - zoom.startUs) / 1000) }
 
     /// Whether a zoom moves like this one, however close it goes.
@@ -73,6 +76,7 @@ struct ZoomPresetPicture: View {
     let preset: ZoomPreset
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.zoomPresetPicture")
         Canvas { context, size in
             let rect = CGRect(origin: .zero, size: size), look = StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round), color = GraphicsContext.Shading.color(ToolNames[.zoom].color)
             guard !preset.follows else {
@@ -119,7 +123,7 @@ extension EditorModel {
     func setZoomTarget(_ id: String, _ target: EditProject.ZoomTarget) {
         guard let zoom = project.zooms.first(where: { $0.id == id }), (zoom.target ?? .picture) != target else { return }
         let op = EditOp.Zoom(from: EditOpDiff.seconds(zoom.startUs), to: EditOpDiff.seconds(zoom.endUs), scale: zoom.scale, focus: EditOp.Point(x: zoom.focusX, y: zoom.focusY), lane: zoom.lane, target: target,
-                             easeInMs: zoom.easeInMs, easeOutMs: zoom.easeOutMs)
+                             easeInMs: zoom.easeInMs, easeOutMs: zoom.easeOutMs, track: zoom.track?.map { EditOp.ZoomKey(at: EditOpDiff.seconds($0.atUs), scale: $0.scale, x: $0.x, y: $0.y, ease: $0.ease) })
         edit([.unzoom(EditOp.Unzoom(id: id)), .zoom(op)]) { [weak self] before, after in
             guard let id = Self.addedID(before, after, { $0.zooms.map(\.id) }) else { return }
             self?.selection = .zoom(id)

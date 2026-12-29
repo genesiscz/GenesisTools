@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { all, defineFact, type Moment, rule, type Scene } from "../conditions";
 import type { FactOf, FactsFile } from "../facts";
@@ -156,7 +157,7 @@ export class WordBehind extends ClipEffect<typeof PARAMS> {
     readonly id = "word-behind";
     readonly title = "The word behind the head";
     readonly about =
-        "The loudest word stands huge behind the person for about a second. It needs the cut-out: tools clips scan --matte.";
+        `The loudest word stands huge behind the person for about a second. It needs the cut-out: ${toolCommand("clips scan")} --matte.`;
     readonly group = "words";
     readonly size = "large";
     readonly worth = 0.85;

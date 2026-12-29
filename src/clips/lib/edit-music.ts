@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import {
     clipOutputUs,
     type EditProject,
@@ -9,8 +10,9 @@ import {
 } from "@genesiscz/utils/recording-editor/project";
 import { audioFileDurationUs } from "@genesiscz/utils/recording-editor/voiceovers";
 import { z } from "zod";
+import { fileMemory } from "./file-memory";
 import { readJsonFile, writeJsonFile } from "./json-file";
-import { runNativeScan } from "./native-scan";
+import { assertRan, runNativeScan } from "./native-scan";
 
 /** The beats of the music that a person put under the clip: `<movie>.music.json`, read once per file. */
 const musicFileSchema = z.object({
@@ -52,6 +54,27 @@ function trackOf(movie: string, edit: EditProject): string | undefined {
     return path && existsSync(path) ? path : undefined;
 }
 
+const lengths = fileMemory<Promise<number | undefined>>(50);
+
+/** How long music that plays once is heard. Undefined: it plays on to the end of the clip, or its file cannot be read. */
+export async function playedOnceUs(movie: string, edit: EditProject): Promise<number | undefined> {
+    const { music } = edit.audio;
+    const track = trackOf(movie, edit);
+
+    if (music?.loop !== false || !track) {
+        return undefined;
+    }
+
+    const lengthUs = await lengths(track, () =>
+        audioFileDurationUs(track).catch((error) => {
+            logger.warn({ error, track }, "the length of the music could not be read");
+            return undefined;
+        })
+    );
+    // As the app lays it (MusicMix.add): it starts half a second before the end of the file at the latest.
+    return lengthUs ? lengthUs - Math.min((music.startMs ?? 0) * 1000, Math.max(0, lengthUs - 500_000)) : undefined;
+}
+
 function readBeats(movie: string, track: string): MusicFile | undefined {
     const saved = readJsonFile(musicPathFor(movie), musicFileSchema);
     const { size, mtimeMs } = statSync(track);
@@ -62,7 +85,8 @@ function readBeats(movie: string, track: string): MusicFile | undefined {
 export async function scanEditMusic(
     movie: string,
     edit: EditProject,
-    options: { maxLoad: number; signal?: AbortSignal }
+    options: { maxLoad: number; signal?: AbortSignal },
+    runScan: typeof runNativeScan = runNativeScan
 ): Promise<MusicFile | null> {
     const track = trackOf(movie, edit);
 
@@ -77,7 +101,9 @@ export async function scanEditMusic(
     }
 
     const { size, mtimeMs } = statSync(track);
-    const scan = await runNativeScan({ ...options, movie: track, sensors: ["beat"], webcamBox: null });
+    const scan = await runScan({ ...options, movie: track, sensors: ["beat"], webcamBox: null });
+    // A saved file is never read again, so an empty list from a failed sensor would stay for good.
+    assertRan(scan, "beat", "The list of the beats");
     return writeJsonFile(musicPathFor(movie), musicFileSchema, {
         version: 1,
         file: track,
@@ -112,6 +138,22 @@ export function playedBeats(
     }
 
     return played;
+}
+
+/** Every second of the output that shows this second of the source: a replayed range shows it again. */
+function outputSecsOf(edit: EditProject, sourceUs: number): number[] {
+    const times = new Set<number>();
+    let start = 0;
+
+    for (const clip of edit.clips) {
+        if (sourceUs >= clip.fromUs && sourceUs <= clip.toUs) {
+            times.add(start + Math.round((sourceUs - clip.fromUs) / clip.speed));
+        }
+
+        start += clipOutputUs(clip);
+    }
+
+    return [...times].map((us) => us / 1e6);
 }
 
 function median(values: number[]): number | null {
@@ -151,7 +193,7 @@ export function editMusic(movie: string, edit: EditProject): EditMusic | null {
         startSec: (music.startMs ?? 0) / 1000,
         beatSec: median(gaps),
         lengthSec,
-        hits: [...cuts, ...edit.zooms.flatMap((zoom) => toOutput(zoom.startUs / 1e6) ?? [])].sort((a, b) => a - b),
+        hits: [...cuts, ...edit.zooms.flatMap((zoom) => outputSecsOf(edit, zoom.startUs))].sort((a, b) => a - b),
         beats: (startSec) =>
             (known ? playedBeats(known, { startSec, lengthSec, loop: music.loop !== false }) : []).map((beat) => ({
                 ...beat,

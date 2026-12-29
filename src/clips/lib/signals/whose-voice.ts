@@ -24,15 +24,25 @@ export function whoseVoice(
     fromSec: number,
     toSec: number
 ): Whose {
-    const face = faceEvidence(picture, fromSec - 0.4, toSec + 0.4);
+    const face = faceEvidence({ picture, fromSec: fromSec - 0.4, toSec: toSec + 0.4 });
     const isFilm = of("watching").some((span) => span.fromSec <= toSec && span.toSec >= fromSec);
 
     if (face.count < LEAST_FRAMES) {
         return isFilm ? "film" : "unseen";
     }
 
-    const isCalm = face.mouth < CALM.mouth && face.smile < CALM.smile && face.talks < CALM.talks;
-    return isCalm ? (isFilm ? "film" : "another") : "his";
+    const moves = (face.mouth ?? 0) >= CALM.mouth || (face.smile ?? 0) >= CALM.smile || (face.talks ?? 0) >= CALM.talks;
+
+    if (moves) {
+        return "his";
+    }
+
+    // A face that nobody could compare with his usual is not a calm one.
+    if (face.mouth === null || face.smile === null || face.talks === null) {
+        return isFilm ? "film" : "unseen";
+    }
+
+    return isFilm ? "film" : "another";
 }
 
 /** "he screams", "somebody screams, but his face stays calm": `does` is what the voice does. */

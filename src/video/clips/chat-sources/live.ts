@@ -1,5 +1,6 @@
 import { abortableSleep } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
+import { stopSignal } from "@genesiscz/utils/process/child-scope";
 import type { ChatMessage, ChatRecording, ChatSource, ChatSourceId, ClipProviderId } from "../types";
 import { perRecording } from "./per-recording";
 
@@ -30,7 +31,8 @@ export type ConnectChat = (input: {
 interface Session {
     messages: Map<string, ChatMessage>;
     /** Stretches of the recording, in seconds, during which the socket was open. */
-    covered: Array<{ from: number; to: number | null }>;
+    covered: Array<{ from: number; end: () => number }>;
+    socket: ChatSocket | null;
     ended: boolean;
 }
 
@@ -46,7 +48,8 @@ export function uncovered(
     for (const stretch of [...covered].sort((a, b) => a.from - b.from)) {
         const end = stretch.to ?? Number.POSITIVE_INFINITY;
 
-        if (end <= at || stretch.from >= to) {
+        // A stretch that ends before it starts (a socket that heard nothing yet) covers nothing.
+        if (end <= stretch.from || end <= at || stretch.from >= to) {
             continue;
         }
 
@@ -76,6 +79,7 @@ export function liveChatSource({
     fill,
     originOf,
     isLive,
+    lookLiveMs = LOOK_LIVE_MS,
 }: {
     id: ChatSourceId;
     title: string;
@@ -84,41 +88,57 @@ export function liveChatSource({
     fill: ChatSource;
     originOf: (recording: ChatRecording, signal?: AbortSignal) => Promise<number>;
     isLive: (recording: ChatRecording, signal?: AbortSignal) => Promise<boolean>;
+    /** How often it is asked whether the stream still runs. */
+    lookLiveMs?: number;
 }): ChatSource {
     const start = perRecording(async (recording, signal) => {
         const originMs = await originOf(recording, signal);
-        const session: Session = { messages: new Map(), covered: [], ended: false };
+        const stop = stopSignal(signal);
+        const session: Session = { messages: new Map(), covered: [], socket: null, ended: false };
         const run = async () => {
             let attempt = 0;
 
-            while (!session.ended && !signal?.aborted) {
+            while (!session.ended && !stop?.aborted) {
                 try {
                     const socket = await connect({
                         recording,
                         originMs,
-                        signal,
+                        signal: stop,
                         onMessage: (message) => session.messages.set(message.id, message),
                     });
-                    const open = { from: (Date.now() - originMs) / 1000 + EDGE_SEC, to: null as number | null };
+
+                    // A stop or the end of the stream can come while the connection is made.
+                    if (stop?.aborted || session.ended) {
+                        socket.close();
+                        break;
+                    }
+
+                    // An open socket saw nothing after the last thing it heard: it can be dead without saying so.
+                    const heardSec = () => (socket.heardAt() - originMs) / 1000 - EDGE_SEC;
+                    const open = { from: (Date.now() - originMs) / 1000 + EDGE_SEC, end: heardSec };
                     session.covered.push(open);
+                    session.socket = socket;
                     attempt = 0;
-                    signal?.addEventListener("abort", socket.close, { once: true });
+                    stop?.addEventListener("abort", socket.close, { once: true });
                     await socket.closed;
-                    open.to = (socket.heardAt() - originMs) / 1000 - EDGE_SEC;
+                    stop?.removeEventListener("abort", socket.close);
+                    session.socket = null;
+                    const lastSec = heardSec();
+                    open.end = () => lastSec;
                     logger.info({ vod: recording.vod.id }, "[video] the live chat connection ended; joining again");
                 } catch (error) {
-                    signal?.throwIfAborted();
+                    stop?.throwIfAborted();
                     logger.warn({ error, vod: recording.vod.id }, "[video] the live chat cannot be joined");
                 }
 
                 if (!session.ended) {
-                    await abortableSleep(RETRY_MS[Math.min(attempt++, RETRY_MS.length - 1)], signal);
+                    await abortableSleep(RETRY_MS[Math.min(attempt++, RETRY_MS.length - 1)], stop);
                 }
             }
         };
         const watch = async () => {
-            while (!signal?.aborted) {
-                await abortableSleep(LOOK_LIVE_MS, signal);
+            while (!stop?.aborted) {
+                await abortableSleep(lookLiveMs, stop);
                 const live = await isLive(recording, signal).catch((error) => {
                     logger.warn({ error }, "[video] could not ask whether the stream runs");
                     return true;
@@ -126,6 +146,7 @@ export function liveChatSource({
 
                 if (!live) {
                     session.ended = true;
+                    session.socket?.close();
                     return;
                 }
             }
@@ -158,14 +179,17 @@ export function liveChatSource({
         },
         async read({ recording, fromSec, toSec, signal }) {
             const { session, originMs } = await start(recording, signal);
+            const stop = stopSignal(signal);
 
-            while (!session.ended && Date.now() < originMs + toSec * 1000 + LATE_MS) {
-                await abortableSleep(1000, signal);
+            while (!session.ended && Date.now() < originMs + (toSec + EDGE_SEC) * 1000 + LATE_MS) {
+                await abortableSleep(1000, stop);
             }
 
             const result = new Map<string, ChatMessage>();
 
-            for (const gap of uncovered(session.covered, fromSec, toSec)) {
+            const covered = session.covered.map(({ from, end }) => ({ from, to: end() }));
+
+            for (const gap of uncovered(covered, fromSec, toSec)) {
                 for (const message of await fill.read({ recording, fromSec: gap.from, toSec: gap.to, signal })) {
                     result.set(message.id, message);
                 }

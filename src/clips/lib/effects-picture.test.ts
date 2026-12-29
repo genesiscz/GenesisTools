@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyOp, wholeProject } from "@genesiscz/utils/recording-editor/project";
-import { breathingBeats } from "./breathing";
+import { BREATHING, breathingBeats } from "./breathing";
 import { fights } from "./claims";
 import { propose, withinBudget } from "./director";
 import { breathingLayout } from "./effects/breathing-layout";
@@ -118,6 +118,27 @@ describe("the layout that breathes", () => {
         );
         expect(beats.map(({ large }) => large)).toEqual(["game", "face", "game"]);
         expect(beats[1].fromSec).toBe(12.4);
+    });
+
+    test("a sentence edge never leaves a size for less than the least time", () => {
+        const scene = { fromSec: 0, toSec: 30 };
+        const game = { x: 0, y: 0, width: 1, height: 1 };
+        const short = factsWith([webcam, ...talking(12, 17), ...moving(() => 5)]);
+        const plain = breathingBeats(short, scene, { game });
+        const face = plain[1];
+        const leastSec = face.toSec - face.fromSec - 0.1;
+        // Words that start after a pause, inside the large face at both of its ends.
+        const said = [...speech(face.fromSec + 0.8, "tak"), ...speech(face.toSec - 0.8, "teda")];
+        const beats = breathingBeats(factsWith([...short.facts, ...said]), scene, {
+            game,
+            values: { ...BREATHING, leastSec },
+        });
+
+        for (const { fromSec, toSec } of beats) {
+            expect(toSec - fromSec).toBeGreaterThanOrEqual(leastSec);
+        }
+
+        expect(beats.map(({ large }) => large)).toEqual(["game", "face", "game"]);
     });
 
     test("a dropped one gives the steady layout, and an accepted steady one stays", () => {
@@ -285,6 +306,19 @@ describe("reaction first", () => {
         expect(takenBy(teaser.ops).some((text) => overlap(text.box, { ...PERSON, x: 0.3, width: 0.4 }))).toBe(false);
     });
 
+    test("a teaser that was moved is judged by the layout where it stands now", () => {
+        const [whole] = WHOLE_CLIP;
+        const layout = [
+            { ...whole, fromSec: 0, toSec: 12 },
+            { ...whole, fromSec: 12, toSec: 30 },
+        ];
+        const facts = factsWith([...face, laugh, loud]);
+        const scene = contextWith({ layout });
+        const moment = { fromSec: 18, toSec: 20, peakSec: 18.2, score: 1, sure: 1, say: "", parts: [] };
+        const own = { ...scene.values(reactionFirst.id, reactionFirst.params), when: { fromSec: 6, toSec: 8 } };
+        expect(reactionFirst.build(moment, own, { facts, context: scene })).toMatchObject({ fromSec: 0, toSec: 2 });
+    });
+
     test("a loud voice alone, a reaction at the start and a hidden face give none", () => {
         expect(reactionFirst.propose(factsWith([...face, loud]), context)).toEqual([]);
         const early = { ...laugh, fromSec: 2, toSec: 4 };
@@ -343,6 +377,23 @@ describe("it happened here", () => {
         );
         const again: Fact = { kind: "sound", label: "laugh", fromSec: 24, toSec: 26, score: 0.9 };
         expect(cuts(...silent, again)).toContainEqual({ op: "cut", from: 20.3, to: 22.7 });
+    });
+
+    test("a silent hole is never cut out of the best moment", () => {
+        const silent = Array.from(
+            { length: 13 },
+            (_, index): Fact => ({ kind: "loudness", atSec: 15 + index / 4, z: -4 })
+        );
+        const laugh: Fact = { kind: "sound", label: "laugh", fromSec: 18, toSec: 20, score: 0.8 };
+        const others = crash.filter(
+            (fact) => fact.kind !== "sound" && !(fact.kind === "loudness" && fact.atSec >= 15 && fact.atSec <= 18)
+        );
+        const [part] = goodPart.propose(
+            factsWith([...others, ...silent, laugh], 60),
+            contextWith({ kept: [{ fromSec: 0, toSec: 60 }] })
+        );
+
+        expect(part.ops.filter((op) => op.op === "cut")).toHaveLength(2);
     });
 
     test("the quiet ride before it goes, a story does not, and nothing that happens later is lost", () => {

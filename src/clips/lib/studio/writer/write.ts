@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { checkVideo } from "../check";
 import { TRY_VOICES } from "../science";
@@ -186,7 +187,7 @@ async function findPages(
 
     if (video.sources.length < PAGES.least || sitesOf(video).size < 2) {
         throw new Error(
-            `Only ${video.sources.length} page(s) from ${sitesOf(video).size} site(s) could be read; a script needs ${PAGES.least} from 2 sites. Add some yourself: tools clips studio source ${videoId} <url>`
+            `Only ${video.sources.length} page(s) from ${sitesOf(video).size} site(s) could be read; a script needs ${PAGES.least} from 2 sites. Add some yourself: ${toolCommand("clips studio source")} ${videoId} <url>`
         );
     }
 

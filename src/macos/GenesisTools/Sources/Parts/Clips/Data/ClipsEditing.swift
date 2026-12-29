@@ -1,4 +1,5 @@
 import Foundation
+import GenesisKitEditing
 
 // What a person can change in a clip, as data: the Swift mirror of the editing part of src/clips/lib/service/protocol.ts.
 // Every field is optional in the detail of a clip, so a window still opens the clips of an older service.
@@ -24,6 +25,8 @@ struct ClipsLine: Codable, Equatable {
 /// The value of one control. Its JSON has no tag: the control's kind says what it is.
 enum ClipsValue: Codable, Equatable {
     case flag(Bool), number(Double), text(String), box(ClipsBox), place(ClipsPoint), times(ClipsTimes), lines([ClipsLine])
+    /// A shape of a newer service. No control draws it, and it goes back as it came.
+    case other(LookValue)
 
     init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer()
@@ -39,8 +42,10 @@ enum ClipsValue: Codable, Equatable {
             self = .place(place)
         } else if let lines = try? value.decode([ClipsLine].self) {
             self = .lines(lines)
+        } else if let times = try? value.decode(ClipsTimes.self) {
+            self = .times(times)
         } else {
-            self = .times(try value.decode(ClipsTimes.self))
+            self = .other(try value.decode(LookValue.self))
         }
     }
 
@@ -54,6 +59,7 @@ enum ClipsValue: Codable, Equatable {
         case .place(let place): try value.encode(place)
         case .times(let times): try value.encode(times)
         case .lines(let lines): try value.encode(lines)
+        case .other(let other): try value.encode(other)
         }
     }
 

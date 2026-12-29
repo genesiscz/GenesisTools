@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -13,9 +13,9 @@ import { splitAround } from "@genesiscz/utils/recording-editor/split-text";
 import { heardListFor, listedForm } from "./heard-list";
 import { looseWords } from "./loose-words";
 import { alignWords, correctedWords, currentFacts, type SaidWord, saidLines } from "./said";
-import { replaceInLines, replaceWords } from "./said-pairs";
+import { changedPairs, replaceInLines, replaceWords, vanished } from "./said-pairs";
 import { learnWords } from "./streamer-memory";
-import { factsWith, SOURCE } from "./test-facts";
+import { factsWith, SOURCE, speech } from "./test-facts";
 
 const word = (text: string, fromSec: number, toSec: number): SaidWord => ({ text, fromSec, toSec, estimated: false });
 const LINE = [
@@ -168,18 +168,32 @@ describe("the words of a clip as they are now", () => {
         expect(saidLines(movie)?.[0].fixed).toBe(false);
     });
 
-    it("never replace an English word that nobody asked to with always, and a correction back forgets", () => {
-        const transcriptPath = join(movie, "..", "movie.transcript.json");
+    it("replaces nothing by itself where there is no dictionary to ask", () => {
         const before = new Date(Date.now() - 60_000);
-        learnWords("streamer-words", [{ was: "house", now: "mouse" }], { now: before });
-        learnWords("streamer-words", [{ was: "house", now: "mouse" }], { now: before });
-        expect(heardListFor("streamer-words", transcriptPath)).toEqual([]);
-        learnWords("streamer-words", [{ was: "house", now: "mouse" }], { now: before, always: true });
-        const list = heardListFor("streamer-words", transcriptPath);
-        expect(listedForm(list, "House,")).toBe("Mouse,");
-        learnWords("streamer-words", [{ was: "mouse", now: "house" }]);
-        expect(heardListFor("streamer-words", transcriptPath)).toEqual([]);
+        const transcriptPath = join(movie, "..", "movie.transcript.json");
+        learnWords("streamer-nodict", [{ was: "quer", now: "kver" }], { now: before });
+        learnWords("streamer-nodict", [{ was: "quer", now: "kver" }], { now: before });
+        expect(heardListFor("streamer-nodict", transcriptPath, "/nowhere/words")).toEqual([]);
+        learnWords("streamer-nodict", [{ was: "quer", now: "kver" }], { now: before, always: true });
+        expect(heardListFor("streamer-nodict", transcriptPath, "/nowhere/words")).toHaveLength(1);
     });
+
+    // The list of English words is a file of macOS.
+    it.skipIf(!existsSync("/usr/share/dict/words"))(
+        "never replace an English word that nobody asked to with always, and a correction back forgets",
+        () => {
+            const transcriptPath = join(movie, "..", "movie.transcript.json");
+            const before = new Date(Date.now() - 60_000);
+            learnWords("streamer-words", [{ was: "house", now: "mouse" }], { now: before });
+            learnWords("streamer-words", [{ was: "house", now: "mouse" }], { now: before });
+            expect(heardListFor("streamer-words", transcriptPath)).toEqual([]);
+            learnWords("streamer-words", [{ was: "house", now: "mouse" }], { now: before, always: true });
+            const list = heardListFor("streamer-words", transcriptPath);
+            expect(listedForm(list, "House,")).toBe("Mouse,");
+            learnWords("streamer-words", [{ was: "mouse", now: "house" }]);
+            expect(heardListFor("streamer-words", transcriptPath)).toEqual([]);
+        }
+    );
 });
 
 it("lets a clip lose its pauses and fillers, and only what plays counts", () => {
@@ -201,4 +215,66 @@ it("lets a clip lose its pauses and fillers, and only what plays counts", () => 
     expect(loose.sounds.map((span) => span.text)).toEqual(["ehm"]);
     expect(loose.fillers).toEqual([{ fromSec: 0.4, toSec: 1, text: "jako Jako," }]);
     expect(looseWords(words, { plays, language: "xx", pauseSec: 5 })).toMatchObject({ pauses: [], fillers: [] });
+});
+
+describe("fillers that follow each other", () => {
+    it("stay two spans when a pause or a cut stands between them", () => {
+        const sounds = (words: SaidWord[], plays: Array<{ fromSec: number; toSec: number }>) =>
+            looseWords(words, { plays, language: "cs" }).sounds.map(({ fromSec, toSec }) => [fromSec, toSec]);
+        const whole = [{ fromSec: 0, toSec: 10 }];
+        expect(sounds([word("ehm", 1, 1.4), word("ehm", 5, 5.4)], whole)).toEqual([
+            [1, 1.4],
+            [5, 5.4],
+        ]);
+        const cut = [
+            { fromSec: 0, toSec: 1.5 },
+            { fromSec: 1.7, toSec: 10 },
+        ];
+        expect(sounds([word("ehm", 1, 1.4), word("ehm", 1.8, 2.2)], cut)).toEqual([
+            [1, 1.4],
+            [1.8, 2.2],
+        ]);
+        expect(sounds([word("ehm", 1, 1.4), word("ehm", 1.6, 2)], whole)).toEqual([[1, 2]]);
+    });
+});
+
+describe("which words a correction replaced", () => {
+    const timed = (text: string, fromSec: number, toSec: number) => ({ text, fromSec, toSec });
+
+    it("a word that became two, or two that became one, replace nothing elsewhere", () => {
+        const split = changedPairs(
+            [timed("alot", 1, 2), timed("end", 2, 3)],
+            [timed("a", 1, 1.3), timed("lot", 1.3, 2), timed("end", 2, 3)]
+        );
+        const joined = changedPairs([timed("na", 1, 1.4), timed("víc", 1.4, 2)], [timed("navíc", 1, 2)]);
+        expect([split, joined]).toEqual([[], []]);
+    });
+
+    it("a word that was corrected in two ways is not replaced anywhere", () => {
+        const pair = (fromSec: number, was: string, now: string) => ({ fromSec, toSec: fromSec + 1, was, now });
+        const found = vanished([pair(1, "tam", "tan"), pair(3, "tam", "sám"), pair(5, "quér", "kvér")], []);
+        expect([...found]).toEqual([["quér", "kvér"]]);
+    });
+});
+
+it("does not put the saved times on the words of a transcript that was written again", () => {
+    const movie = join(mkdtempSync(join(tmpdir(), "clips-again-")), "movie.mp4");
+    writeFileSync(movie, "");
+    const words = [
+        { word: "nový", start: 5, end: 5.5 },
+        { word: "text", start: 5.5, end: 6 },
+    ];
+    const transcript = { segments: [{ start: 5, end: 6, text: "nový text", words }] };
+    writeFileSync(movie.replace(".mp4", ".transcript.json"), SafeJSON.stringify(transcript, { strict: true }));
+    const stale = factsWith(speech(1, "starý přepis"));
+    expect(saidLines(movie, { fixes: {}, facts: stale })?.[0].words.map(({ fromSec }) => fromSec)).toEqual([5, 5.5]);
+});
+
+it("takes no pause out that is all air", () => {
+    const words = [
+        { fromSec: 0, toSec: 0.4, text: "a" },
+        { fromSec: 0.6, toSec: 0.8, text: "b" },
+    ];
+    const loose = looseWords(words, { plays: [{ fromSec: 0, toSec: 1 }], language: "cs", pauseSec: 0.1 });
+    expect(loose.pauses).toEqual([]);
 });

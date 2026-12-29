@@ -2,6 +2,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { testChildEnv } from "@genesiscz/utils/test/child-env";
 import { postDue } from "../hand-over";
 import type { PostRecord } from "../post-record";
 import { fakePosting, type SharedWorld, saveTestClip, type TestPosting, testHome } from "../test-posting";
@@ -42,7 +43,7 @@ export function openWorld(): DangerWorld {
         const child = Bun.spawn([process.execPath, "run", join(import.meta.dir, script), ...args], {
             stdout: "pipe",
             stderr: "inherit",
-            env: { ...process.env, DANGER_WORLD: SafeJSON.stringify(world) },
+            env: testChildEnv({ DANGER_WORLD: SafeJSON.stringify(world) }),
         });
         children.push(child);
         return child;

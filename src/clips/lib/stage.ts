@@ -12,6 +12,7 @@ import { faceOverGame, stackWishes } from "./effects/face-over-game";
 import { headCenter, headWishes } from "./effects/head-center";
 import { ownCaptions } from "./effects/own-captions";
 import { safeZones } from "./effects/safe-zones";
+import { squareLayout, squareWishes } from "./effects/square-layout";
 import { wideLayout, wideWishes } from "./effects/wide-layout";
 import type { FactsFile } from "./facts";
 import { habit } from "./habit";
@@ -24,6 +25,7 @@ import { OPEN_ZONE, SAFE_ZONE } from "./safe-zone";
 import { asAccepted } from "./scenes/accepted";
 import { knownFor, standsFree } from "./scenes/for-format";
 import { type ClipScenes, type SceneSpan, sceneSpans } from "./scenes/spans";
+import { planSquare, SQUARE } from "./scenes/square-plan";
 import { planWide } from "./scenes/wide-plan";
 
 export interface ProposeInput {
@@ -199,10 +201,24 @@ export function setStage(input: ProposeInput): Stage {
             wishes: wideWishes(valueReader(general)),
             may: may(wideLayout),
         });
+    const square = () =>
+        planSquare({
+            facts,
+            source: context.source,
+            canvas: context.canvas,
+            scenes,
+            likes: context.likes,
+            may: may(squareLayout),
+            wishes: squareWishes(valueReader(general)),
+        });
     const stream = (): LayoutSpan[] => [{ kind: "source", fromSec: 0, toSec: facts.durationSec }];
-    const planned = (
-        format === CLIP_FORMAT ? upright : wideLayout.formats.some((id) => id === format) ? wide : stream
-    )();
+    /** A shape without a planner shows the whole picture of the stream. */
+    const planners: Readonly<Record<string, () => LayoutSpan[]>> = {
+        [CLIP_FORMAT]: upright,
+        "16x9": wide,
+        [SQUARE]: square,
+    };
+    const planned = (planners[format] ?? stream)();
     const layout = asAccepted({
         planned,
         format,

@@ -20,6 +20,7 @@ struct PrepareSheet: View {
     private var url: URL? { AddressSheet.address(in: address) }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.prepareSheet")
         ClipsSheet(title: "Make clips from what?", about: "The app finds the best moments, cuts them to whole sentences and edits them. Each clip shows as soon as it is ready. Nothing is posted.") {
             ChoiceBar(name: "From", choices: [.init(Source.streamer, "His newest stream", blocked: streamers.isEmpty ? "You have no streamer yet" : nil), .init(.address, "One stream"), .init(.folder, "A folder of clips")], chosen: source) { source = $0 }
             Group {
@@ -33,7 +34,11 @@ struct PrepareSheet: View {
                 case .folder:
                     HStack(spacing: 12) {
                         Button("Choose a folder", action: chooseFolder).buttonStyle(.clipsKey(.plain, .panel))
-                        Text(verbatim: folder?.lastPathComponent ?? "None yet").font(ClipsFont.read(13.5)).foregroundStyle(skin(.second)).lineLimit(1).truncationMode(.middle).modifier(TooltipWhen(text: folder?.path))
+                        if let folder {
+                            PathLabel(path: folder.path, font: ClipsFont.read(13.5), showIcons: false, title: folder.lastPathComponent, color: skin(.second))
+                        } else {
+                            Text("None yet").font(ClipsFont.read(13.5)).foregroundStyle(skin(.second))
+                        }
                     }
                 }
             }
@@ -69,7 +74,10 @@ struct PrepareSheet: View {
     private var canStart: Bool { asked != nil }
 
     private func submit() {
-        if let asked { model.prepare(asked, count: count) }
+        if let asked {
+            HubMainBusy.measure("clips.prepare.start")
+            model.prepare(asked, count: count)
+        }
     }
 
     private func chooseFolder() {

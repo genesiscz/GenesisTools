@@ -8,6 +8,7 @@ struct LayoutsTab: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.layoutsTab")
         switch model.look {
         case .idle, .loading: PageWaits(title: "Reading the layouts")
         case .failed(let failure): PageFailed(failure: failure) { Task { await model.read(shell.looked?.id) } }
@@ -75,6 +76,7 @@ private struct LayoutChoice: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.layoutChoice")
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         Button(action: choose) {
             VStack(spacing: 10) {

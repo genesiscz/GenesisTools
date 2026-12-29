@@ -5,6 +5,7 @@ struct ShellSheets: ViewModifier {
     @Bindable var model: ClipsWindowModel
 
     func body(content: Content) -> some View {
+        let _ = RenderProbe.hit("clips.shellSheets")
         content
             .sheet(isPresented: $model.asksForAddress) { AddressSheet(finding: model.finding, find: model.find) { model.stopFinding() } }
             .sheet(isPresented: $model.asksToPrepare) { PrepareSheet(model: model) { model.asksToPrepare = false } }

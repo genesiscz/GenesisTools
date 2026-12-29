@@ -113,6 +113,8 @@ final class StudioModel {
     }
 
     private func readList() async {
+        let span = HubPerf.begin("clips.studio.list", awaits: true)
+        defer { span.end() }
         guard can(ClipsAPI.StudioList.name) else { return }
         if list.value == nil { list = .loading }
         do { list = .loaded(try await backend.call(ClipsAPI.StudioList.self, .init())) } catch {
@@ -122,6 +124,8 @@ final class StudioModel {
     }
 
     func readVideo() async {
+        let span = HubPerf.begin("clips.studio.video", openId ?? "", awaits: true)
+        defer { span.end() }
         guard let id = openId else { return }
         turn += 1
         let own = turn
@@ -134,6 +138,7 @@ final class StudioModel {
     }
 
     func open(_ id: String) {
+        HubMainBusy.measure("clips.studio.open")
         close()
         openId = id
         chosenVideo = id
@@ -145,6 +150,8 @@ final class StudioModel {
     func drawCover(_ video: ClipsStudioList.Row) async {
         guard covers[video.id] == nil, video.sentences > 0, can(ClipsAPI.StudioStill.name), let read = try? await backend.call(ClipsAPI.StudioGet.self, .init(videoId: video.id)),
               let first = read.video.scenes.first else { return }
+        let span = HubPerf.begin("clips.studio.cover", video.id, awaits: true)
+        defer { span.end() }
         covers[video.id] = try? await backend.call(ClipsAPI.StudioStill.self, .init(videoId: video.id, scene: first.id, width: Self.small)).path
     }
 
@@ -195,10 +202,13 @@ final class StudioModel {
         let words = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, !isStarting, can(ClipsAPI.StudioNew.name) else { return }
         isStarting = true
+        HubMainBusy.measure("clips.studio.new")
         let known = ["en", "cs", "sk"].contains(language), voice = known ? nil : StudioVoices.installed(for: language).first?.name
         Task {
             defer { isStarting = false }
             do {
+                let span = HubPerf.begin("clips.studio.new", language, awaits: true)
+                defer { span.end() }
                 let made = try await backend.call(ClipsAPI.StudioNew.self, .init(question: words, language: language, voice: voice))
                 close()
                 openId = made.video.id
@@ -240,6 +250,8 @@ final class StudioModel {
     }
 
     private func show() {
+        let span = HubPerf.begin("clips.studio.rows", "\(saved?.video.scenes.count ?? 0)")
+        defer { span.end() }
         guard let saved else { return }
         let scenes = unsaved.reduce(saved.video.scenes) { $1.edit($0) ?? $0 }, shown = saved.with(scenes)
         let next = scenes.enumerated().map { index, scene in StudioRow(scene, number: index + 1, of: shown, isNew: changed[key(scene)] == scene.say) }
@@ -280,6 +292,7 @@ final class StudioModel {
     func change(_ title: String, _ edit: @escaping Edit) {
         guard can(ClipsAPI.StudioSet.name) else { return tell("Changing a sentence needs the next update of GenesisTools.", true) }
         guard let before = studio?.video.scenes, let after = edit(before), after != before else { return }
+        HubMainBusy.measure("clips.studio.change")
         steps.append(Step(title: title, before: before, after: after))
         undone = []
         takenOut = nil
@@ -305,6 +318,8 @@ final class StudioModel {
         for isSecond in [false, true] {
             guard let id = openId, let now = saved, let scenes = edit(now.video.scenes) else { return }
             do {
+                let span = HubPerf.begin("clips.studio.save", id, awaits: true)
+                defer { span.end() }
                 let answer = try await backend.call(ClipsAPI.StudioSet.self, .init(videoId: id, revision: now.video.revision, change: .init(scenes: scenes.map(\.input))))
                 unsaved.removeAll { $0.id == own }
                 return take(answer)
@@ -327,12 +342,14 @@ final class StudioModel {
 
     func undo() {
         guard let step = steps.popLast() else { return }
+        HubMainBusy.measure("clips.studio.undo")
         undone.append(step)
         go(from: step.after, to: step.before)
     }
 
     func redo() {
         guard let step = undone.popLast() else { return }
+        HubMainBusy.measure("clips.studio.redo")
         steps.append(step)
         go(from: step.before, to: step.after)
     }
@@ -359,6 +376,8 @@ final class StudioModel {
             while !Task.isCancelled, let video = openId, let next = nextPicture() {
                 let name = "\(next.scene)-\(next.width)"
                 marks[name] = next.mark
+                let span = HubPerf.begin("clips.studio.still", next.scene, awaits: true)
+                defer { span.end() }
                 guard let path = try? await backend.call(ClipsAPI.StudioStill.self, .init(videoId: video, scene: next.scene, width: next.width)).path, video == openId else { continue }
                 if next.width == Self.small { stills[next.scene] = path } else { large[next.scene] = path }
             }

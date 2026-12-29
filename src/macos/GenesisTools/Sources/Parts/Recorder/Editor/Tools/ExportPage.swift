@@ -6,8 +6,9 @@ struct ExportPage: View {
     let context: ToolContext
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.exportPage")
         ToolPage(.export, says: Self.says(model)) { ExportPresets(model: model) } chosen: {
-            if !model.issues.isEmpty { ToolSection { ExportIssues(model: model) } }
+            if !model.issues.isEmpty || model.checkFailure != nil { ToolSection { ExportIssues(model: model) } }
             ToolSection { ExportFormatValues(model: model) }
             ToolSection { ExportPartValues(model: model) }
             ToolSection { ExportRun(model: model) }

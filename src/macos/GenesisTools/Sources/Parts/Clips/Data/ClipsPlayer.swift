@@ -311,7 +311,10 @@ final class ClipsPlayer {
         desk?.pause()
         av.pause()
     }
-    func toggle() { isPlaying ? pause() : play() }
+    func toggle() {
+        HubMainBusy.measure("clips.player.toggle")
+        isPlaying ? pause() : play()
+    }
     func skip(_ seconds: Double) { seek(second + seconds) }
 
     /// The key L: plays, then each press goes one speed up.

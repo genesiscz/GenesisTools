@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
+import { AUDIENCES } from "../audience/levels";
+import { planVersion } from "../audience/versions";
 import { CLIP_PLATFORMS, readChannels } from "../channels";
 import { type Clip, readClip } from "../clip";
 import { exportsOf, lastChangeOf } from "../clip-exports";
 import { clipName, nameOf } from "../clip-name";
+import { postOfVideoClip } from "../compilation/post";
 import { postCaption } from "../post-caption";
 import { readProfile } from "../profiles";
 import { findChannel } from "../publishing";
@@ -53,6 +57,17 @@ export const postPreviewSchema = z.object({
     /** False: the tool only prepares it, and a person posts it on the site. */
     posts: z.boolean(),
     movie: z.string(),
+    /** The version of the clip that this account gets, because its level is stricter. Null: the clip's own movie. */
+    version: z
+        .object({
+            level: z.enum(AUDIENCES),
+            title: z.string(),
+            /** What is hidden in it and not in the clip. */
+            say: z.string(),
+            /** False: `clip.export` with `audience` makes it. */
+            isMade: z.boolean(),
+        })
+        .nullable(),
     durationSec: z.number().nullable(),
     bytes: z.number(),
     /** The frame that stands for the clip. */
@@ -174,7 +189,10 @@ export async function previewPost(
     const clip = readClip(clipId);
     const channel = findChannel(readChannels(), channelId);
     const publisher = publisherFor(deps.publishers, { channel, platform, publisher: request.publisher });
-    const [movie] = exportsOf(clipId);
+    const [newest] = exportsOf(clipId);
+    const { audience } = channel.accounts.find((item) => item.platform === platform) ?? {};
+    const version = audience ? await planVersion(clip, audience) : null;
+    const movie = version?.isMade ? version.path : newest;
 
     if (!movie) {
         throw new Error(`${nameOf(clip)} has no finished movie yet. Export it first.`);
@@ -183,8 +201,10 @@ export async function previewPost(
     const needsMade = request.caption === undefined || request.title === undefined;
     const made = needsMade ? await postCaption({ clip, channel, platform }) : null;
     const studio = await studioPost(clip, platform, movie);
-    const caption = request.caption ?? [made?.caption, ...(studio?.lines ?? [])].filter(Boolean).join("\n");
-    const title = request.title ?? made?.title ?? titleOf(clip);
+    const video = needsMade ? await postOfVideoClip(clip, audience) : null;
+    const caption =
+        request.caption ?? video?.text ?? [made?.caption, ...(studio?.lines ?? [])].filter(Boolean).join("\n");
+    const title = request.title ?? video?.title ?? made?.title ?? titleOf(clip);
     const tags = request.tags ?? hashtagsOf(caption).map((tag) => tag.slice(1));
     const schedules = publisher.capabilities.schedules;
     const dir = await profilesDir();
@@ -240,6 +260,14 @@ export async function previewPost(
     const elsewhere = listPosts(clipId).find((post) => post.channelId !== channelId && post.state !== "failed");
     const findings: PostFinding[] = [
         ...earlier.findings,
+        ...(version && !version.isMade
+            ? [
+                  missing(
+                      "audience",
+                      `this account is for “${version.title}”, and the version of the clip for it is not made yet. ${version.say}`
+                  ),
+              ]
+            : []),
         ...(elsewhere
             ? [
                   missing(
@@ -273,7 +301,9 @@ export async function previewPost(
         findings.push(check("caption", "the caption is empty"));
     }
 
-    findings.push(...(request.caption === undefined ? (made?.notes ?? []) : []).map((note) => check("caption", note)));
+    // A video of many clips has its own title, and its text names every streamer. The notes of one clip say nothing about it.
+    const clipNotes = request.caption === undefined && !video ? (made?.notes ?? []) : [];
+    findings.push(...clipNotes.map((note) => check("caption", note)));
 
     if (at !== null && !due) {
         const ahead = Date.parse(at) - deps.host.now();
@@ -282,13 +312,13 @@ export async function previewPost(
             findings.push(missing("time", `${when(at)} is past, too close or more than a year away`));
         } else if (!schedules) {
             const note = publisher.capabilities.posts
-                ? `this Mac posts it on ${when(at)}: it must be awake and tools daemon must run`
+                ? `this Mac posts it on ${when(at)}: it must be awake and ${toolCommand("daemon")} must run`
                 : `this Mac reminds you on ${when(at)} to post it by hand`;
             findings.push(check("time", note));
         }
     }
 
-    if (lastChangeOf(clip) > statSync(movie).mtimeMs) {
+    if (!version && lastChangeOf(clip) > statSync(movie).mtimeMs) {
         findings.push(check("export", "the clip was changed after this movie was exported"));
     }
 
@@ -317,6 +347,9 @@ export async function previewPost(
             publisherTitle: publisher.title,
             posts: publisher.capabilities.posts,
             movie,
+            version: version && {
+                ...{ level: version.level, title: version.title, say: version.say, isMade: version.isMade },
+            },
             durationSec: file.durationSec,
             bytes: file.bytes,
             picture: await deps.picture({ clipId, movie, atSec: coverSec < seconds ? coverSec : 0, signal }),

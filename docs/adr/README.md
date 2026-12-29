@@ -246,6 +246,8 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0148 | [A compilation is a plan, rendered parts and a joined movie under a normal edit](0148-a-compilation-is-a-plan-parts-and-a-joined-movie.md) | Accepted | 2026-12-28 | A full video from many clips, whose clips and whose whole a person changes by hand afterwards |
 | 0149 | [The frame format is an axis of a clip's edit](0149-the-frame-format-is-an-axis-of-a-clips-edit.md) | Accepted | 2026-12-28 | The same clip stands in an upright and in a wide video with the same words and cuts |
 | 0153 | [The director works out each shape of a clip anew](0153-the-director-works-out-each-shape-anew.md) | Accepted | 2026-12-28 | In the first wide video the clips stood as the raw picture of the stream, with a small face and the names of donors |
+| 0156 | [A level for the viewers is worked out from single words, and a hand is saved](0156-a-level-is-worked-out-and-a-hand-is-saved.md) | Accepted | 2026-12-28 | The owner saw words that were hidden by themselves and wanted each of them on the timeline, and one setting for who may watch |
+| 0155 | [One Undo over a clip and its shapes](0155-one-undo-over-a-clip-and-its-shapes.md) | Accepted | 2026-12-28 | A clip opened from a wide video was edited upright, and a cut there had no step in the wide editor |
 | 0151 | [Notes and transitions are data in the edit](0151-notes-and-transitions-are-data-in-the-edit.md) | Accepted | 2026-12-28 | The owner showed the note he likes, and the editor could draw neither its bar nor its two sizes of letters |
 
 ## Agent hooks

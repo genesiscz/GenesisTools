@@ -1,5 +1,6 @@
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatTimecode, parseTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { createBoxTable } from "@genesiscz/utils/table";
@@ -16,7 +17,7 @@ export const NOTE_ENDS = ["start", "end"] as const;
 
 /** A flag with a known list of values. Null: it said what is possible, and there is nothing to do. */
 export const oneOf = <T extends string>(subcommand: string, flag: string, given: unknown, values: readonly T[]) =>
-    pickEnumFlag({ tool: "tools clips", subcommand: ["compilation", subcommand], flag, given, values });
+    pickEnumFlag({ tool: toolCommand("clips"), subcommand: ["compilation", subcommand], flag, given, values });
 export const quiet = (flags: JsonFlag) => Boolean(flags.json) || isQuietOutput("text");
 export const show = (flags: JsonFlag, value: unknown, text: string) =>
     quiet(flags) ? out.result(value) : out.println(text);

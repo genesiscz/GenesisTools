@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { all, itIsHim, type Moment, rule, type Scene } from "../conditions";
@@ -45,7 +46,7 @@ export class CutOut extends ClipEffect<typeof PARAMS> {
     readonly id = "cut-out";
     readonly title = "The person cut out";
     readonly about =
-        "The picture stops on a reaction, the background goes grey and the person stays in colour. It needs the cut-out: tools clips scan --matte.";
+        `The picture stops on a reaction, the background goes grey and the person stays in colour. It needs the cut-out: ${toolCommand("clips scan")} --matte.`;
     readonly group = "picture";
     readonly size = "large";
     readonly worth = 0.9;

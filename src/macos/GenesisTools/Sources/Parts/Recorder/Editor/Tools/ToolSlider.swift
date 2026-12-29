@@ -23,6 +23,7 @@ struct ToolSlider: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.toolSlider")
         if let help { line.instantTooltip(help) } else { line }
     }
 
@@ -34,6 +35,7 @@ struct ToolSlider: View {
                 let next = number.fitted(value)
                 if next != number.value { number.move(next) }
             }), in: number.range)
+                .environment(\.sliderNumber, .typed)
                 .accessibilityLabel(spoken ?? title)
                 .accessibilityValue(number.words(number.value))
                 .accessibilityIdentifier(id)
@@ -55,6 +57,7 @@ struct FittedLine<Controls: View>: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.fittedLine")
         ViewThatFits(in: .horizontal) {
             ToolLine(title) { controls }
             controls.frame(maxWidth: .infinity, minHeight: 29, alignment: .trailing)
@@ -70,6 +73,7 @@ struct FittedNumbers: View {
     init(_ rows: [InspectorRow]) { self.rows = rows }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.fittedNumbers")
         ToolNumbers(rows, columns: isNarrow ? 2 : 3).onGeometryChange(for: Bool.self) { $0.size.width < 320 } action: { isNarrow = $0 }
     }
 }
@@ -78,6 +82,8 @@ struct FittedNumbers: View {
 enum NumberWords {
     static func ms(_ value: Double) -> String { "\(whole(value)) ms" }
     static func percent(_ value: Double) -> String { "\(whole(value * 100)) %" }
+    /// Per cent to a tenth, for sizes and places: "2.2 %".
+    static func share(_ value: Double) -> String { "\(plain(value * 100, 1)) %" }
     static func times(_ value: Double) -> String { "\(plain(value, 2))×" }
     static func degrees(_ value: Double) -> String { "\(whole(value))°" }
     static func seconds(_ value: Double) -> String { "\(plain(value, 2)) s" }

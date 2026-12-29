@@ -6,6 +6,7 @@ struct UnmadeNotice: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.unmadeNotice")
         VStack(spacing: 0) {
             Snip(size: 96, mood: card.making == nil ? .sleeps : .works)
             Text(card.making == nil ? "Not ready yet" : "Being made now").font(ClipsFont.page(25)).foregroundStyle(skin(.text)).multilineTextAlignment(.center).padding(.top, 28)
@@ -27,6 +28,7 @@ struct UnmadeKeys: View {
     let card: ClipCard
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.unmadeKeys")
         let isDropped = shell.stage(of: card) == .dropped
         HStack(spacing: 10) {
             Button { shell.decide(card.id, isDropped ? .new : .dropped) } label: { KeyLabel(title: isDropped ? "Back" : "Drop", letter: "D") }.buttonStyle(.clipsKey(.room, .large, fills: true))

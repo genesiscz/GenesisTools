@@ -12,6 +12,7 @@ struct TextPage: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.textPage")
         LookPage(shelf) {
             EmptyView()
         } more: {

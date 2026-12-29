@@ -9,6 +9,7 @@ struct VideoListPage: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.videoListPage")
         let width = size.width - ClipsMeasure.edge * 2, front = model.inWork, others = list.compilations.filter { $0.state != .ready && $0.id != front?.id }, made = list.compilations.filter { $0.state == .ready }
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
@@ -57,6 +58,7 @@ private struct InWork: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.inWork")
         let video = model.looks[row.id], entries = video?.entries ?? [], inner = width - 40, gap: CGFloat = 11, wide = min(107, max(64, (inner - gap * CGFloat(max(5, min(entries.count, 9) - 1))) / CGFloat(max(6, min(entries.count, 9)))))
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
@@ -70,7 +72,7 @@ private struct InWork: View {
             if !entries.isEmpty {
                 HStack(spacing: gap) {
                     ForEach(Array(entries.prefix(9).enumerated()), id: \.element.id) { index, entry in
-                        WidePoster(face: ClipFace(model.card(entry.clipId), entry: entry.clip, id: entry.id), size: CGSize(width: wide, height: 74), corner: 14).equatable()
+                        WidePoster(face: model.face(of: entry), size: CGSize(width: wide, height: 74), corner: 14).equatable()
                             .overlay { if entry.part.draft != .have { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(skin(.field).opacity(0.55)) } }
                             .overlay(alignment: .topLeading) { NumberTag(number: index + 1, size: 24).offset(x: -6, y: -8) }
                     }
@@ -115,6 +117,7 @@ private struct MadeVideo: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.madeVideo")
         let isChosen = model.chosenVideo == row.id, card = model.card(row.clipId), shape = RoundedRectangle(cornerRadius: 20, style: .continuous), video = model.looks[row.id]
         let first = video?.entries.first, face = ClipFace(model.card(first?.clipId), entry: first?.clip, id: row.id)
         Button { model.choose(video: row.id) } label: {
@@ -127,7 +130,7 @@ private struct MadeVideo: View {
                 .overlay { if isChosen { RoundedRectangle(cornerRadius: 25, style: .continuous).inset(by: -5).strokeBorder(skin(.text), lineWidth: 3) } }
                 .scaleEffect(isPointed && moves.isFull ? 1.02 : 1)
                 Text(verbatim: row.title).font(ClipsFont.name(15)).foregroundStyle(skin(.text)).lineLimit(2).multilineTextAlignment(.leading).padding(.top, 8)
-                Text(verbatim: "\(NumberWords.of(row.entries).capitalized) \(row.entries == 1 ? "clip" : "clips"), \(ClipsTime.clock(video?.durationSec ?? row.durationSec))\n\(Self.place(card, row))").font(ClipsFont.label(12.5)).foregroundStyle(skin(.second)).lineSpacing(2).multilineTextAlignment(.leading)
+                Text(verbatim: "\(NumberWords.of(row.entries).capitalized) \(row.entries == 1 ? "clip" : "clips"), \(ClipsTime.clock(video?.durationSec ?? row.durationSec))\n\(Self.place(card, row, video?.made))").font(ClipsFont.label(12.5)).foregroundStyle(skin(.second)).lineSpacing(2).multilineTextAlignment(.leading)
             }
             .frame(width: size.width, alignment: .leading)
             .contentShape(Rectangle())
@@ -142,14 +145,18 @@ private struct MadeVideo: View {
         }
         .confirmationDialog("Delete \u{201C}\(row.title)\u{201D}?", isPresented: $asksToForget) { Button("Delete the Video", role: .destructive) { model.forget(row.id) } } message: { Text("The clips in it stay. The video, what was drawn for it and what you changed on it in the editor go.") }
         .task { if model.looks[row.id] == nil { await model.look(at: row.id) } }
-        .accessibilityLabel("\(row.title), \(Plural.count(row.entries, "clip")), \(ClipsTime.length(row.durationSec)), \(Self.place(card, row))")
+        .accessibilityLabel("\(row.title), \(Plural.count(row.entries, "clip")), \(ClipsTime.length(row.durationSec)), \(Self.place(card, row, video?.made))")
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
-    static func place(_ card: ClipCard?, _ row: ClipsCompilations.Row) -> String {
+    /// What is there and not what could be: a draft is no finished file, and a changed clip makes a finished one old.
+    static func place(_ card: ClipCard?, _ row: ClipsCompilations.Row, _ made: ClipsCompilation.Made?) -> String {
         if let out = card?.out, !out.isEmpty { return "On " + out.prefix(2).map { SiteSign.name($0.platform) }.joined(separator: " and ") }
         if card?.stage == .planned { return "Has its time" }
-        return row.state == .ready ? "Ready, not posted" : row.state == .failed ? "The last try did not work" : row.entries == 0 ? "Empty" : "Not drawn yet"
+        if row.state == .failed { return "The last try did not work" }
+        if row.entries == 0 { return "Empty" }
+        if let made { return made.kind == .finished ? "Finished, not posted" : made.words }
+        return row.state == .ready ? "Ready, not posted" : "Not drawn yet"
     }
 }
 

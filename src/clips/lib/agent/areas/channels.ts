@@ -1,8 +1,9 @@
 import { defineMethod } from "@genesiscz/utils/api-descriptor";
 import { z } from "zod";
+import { AUDIENCES, type Audience } from "../../audience/levels";
 import { CLIP_PLATFORMS, type ClipChannel, changeChannels, readChannels } from "../../channels";
 import { listPublications } from "../../publishers/publications";
-import { addChannel, editChannel, parseAccount } from "../../publishing";
+import { addChannel, editChannel, parseAccount, setAccountAudience } from "../../publishing";
 import type { AgentArea } from "../area";
 
 const accounts = z.partialRecord(z.enum(CLIP_PLATFORMS), z.string().url());
@@ -13,33 +14,54 @@ export interface ChannelRow {
     /** Whose clips it takes. */
     takes: string;
     accounts: Record<string, string>;
+    /** Who watches an account, when somebody said it. */
+    watchedBy: Record<string, string>;
     /** The accounts that a publisher is signed in to. */
     signedIn: string[];
     published: number;
 }
 
-function rowOf(channel: ClipChannel): ChannelRow {
+/** How many clips went out to each channel, from one read of the publications. */
+export function publishedByChannel(
+    publications: ReadonlyArray<{ channelId: string }> = listPublications()
+): ReadonlyMap<string, number> {
+    const counts = new Map<string, number>();
+
+    for (const { channelId } of publications) {
+        counts.set(channelId, (counts.get(channelId) ?? 0) + 1);
+    }
+
+    return counts;
+}
+
+function rowOf(channel: ClipChannel, published: ReadonlyMap<string, number>): ChannelRow {
     const { scope } = channel;
     return {
         id: channel.id,
         name: channel.name,
         takes: scope.kind === "mixed" ? "clips of anybody" : `only ${scope.kind} ${scope.slug}`,
         accounts: Object.fromEntries(channel.accounts.map((account) => [account.platform, account.url])),
+        watchedBy: Object.fromEntries(
+            channel.accounts.flatMap(({ platform, audience }) => (audience ? [[platform, audience]] : []))
+        ),
         signedIn: channel.accounts.filter((account) => account.connection).map((account) => account.platform),
-        published: listPublications().filter((item) => item.channelId === channel.id).length,
+        published: published.get(channel.id) ?? 0,
     };
 }
 
-const rows = () => readChannels().channels.map(rowOf);
+function rows(): ChannelRow[] {
+    const published = publishedByChannel();
+    return readChannels().channels.map((channel) => rowOf(channel, published));
+}
 
 function rowNamed(id: string): ChannelRow {
-    const row = rows().find((item) => item.id === id);
+    const channel = readChannels().channels.find((item) => item.id === id);
 
-    if (!row) {
+    if (!channel) {
         throw new Error(`The channel ${id} was not saved`);
     }
 
-    return row;
+    return rowOf(channel, publishedByChannel());
 }
 
 const accountsOf = (urls: Record<string, string> = {}) =>
@@ -82,7 +104,7 @@ export const channelsArea: AgentArea = {
             name: "list",
             params: z.object({}).strict(),
             result: z.unknown(),
-            resultName: "{ id, name, takes, accounts, signedIn, published }[]",
+            resultName: "{ id, name, takes, accounts, watchedBy, signedIn, published }[]",
             doc: "The channels: whose clips each one takes, its accounts, which of them a publisher is signed in to, and how many clips went out.",
             effect: "read",
         }),
@@ -118,6 +140,7 @@ export const channelsArea: AgentArea = {
                             name: z.string().min(1).optional(),
                             accounts: accounts.optional(),
                             remove: z.array(z.enum(CLIP_PLATFORMS)).optional(),
+                            watchedBy: z.partialRecord(z.enum(CLIP_PLATFORMS), z.enum(AUDIENCES).nullable()).optional(),
                         })
                         .strict(),
                 })
@@ -125,7 +148,7 @@ export const channelsArea: AgentArea = {
             positional: ["id", "change"],
             result: z.unknown(),
             resultName: "the row of list()",
-            doc: "Changes the name of a channel, sets accounts, or removes some of them.",
+            doc: 'Changes the name of a channel, sets accounts, or removes some of them. watchedBy says who watches an account: { youtube: "every-app" }. A clip on a more open level goes there in a stricter version, and the clip does not change; null takes it back.',
             effect: "reversible",
         }),
     ],
@@ -136,8 +159,16 @@ export const channelsArea: AgentArea = {
             changeChannels((file) => addChannel(file, channel));
             return rowNamed(id);
         },
-        edit: (id: string, change: { name?: string; accounts?: Record<string, string>; remove?: string[] }) => {
-            const { name, remove } = change;
+        edit: (
+            id: string,
+            change: {
+                name?: string;
+                accounts?: Record<string, string>;
+                remove?: string[];
+                watchedBy?: Record<string, Audience | null>;
+            }
+        ) => {
+            const { name, remove, watchedBy = {} } = change;
             changeChannels((file) =>
                 editChannel(file, id, {
                     name,
@@ -145,6 +176,11 @@ export const channelsArea: AgentArea = {
                     removeAccounts: remove,
                 })
             );
+
+            for (const [platform, level] of Object.entries(watchedBy)) {
+                changeChannels((file) => setAccountAudience(file, { channelId: id, platform, level }));
+            }
+
             return rowNamed(id);
         },
     }),

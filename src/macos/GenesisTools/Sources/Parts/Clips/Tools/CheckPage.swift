@@ -9,6 +9,7 @@ struct CheckPage: View {
     private var channels: [ClipsChannel] { model.overview.value?.channels ?? [] }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.checkPage")
         ToolPage(.check, says: model.warned.isEmpty ? "Nothing to look at" : Plural.count(model.warned.count, "warning")) {
             if channels.isEmpty {
                 Text("An account says whose rules count. Make one beside the clip.").font(ClipsFont.strong(13)).foregroundStyle(skin(.ink)).fixedSize(horizontal: false, vertical: true)

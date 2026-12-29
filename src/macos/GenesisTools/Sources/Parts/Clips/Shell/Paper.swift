@@ -36,6 +36,7 @@ struct Paper: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.paper")
         if !isOver {
             TimelineView(.animation) { frame in
                 let share = min(1, max(0, start.map { frame.date.timeIntervalSince($0) / Self.seconds } ?? 0))

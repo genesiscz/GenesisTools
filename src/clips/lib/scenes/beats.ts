@@ -101,7 +101,8 @@ function sentenceEnds(facts: FactsFile): number[] {
 
 /** Where he leaves his camera, and where he is back. */
 function comesAndGoes(facts: FactsFile, scene: SceneSpan): number[] {
-    const times = looksAt(facts, scene, scene.boxes.camera);
+    // With the ends of the scene: he can come late, or leave and stay away.
+    const times = [scene.fromSec, ...looksAt(facts, scene, scene.boxes.camera), scene.toSec];
     return times.flatMap((atSec, index) => {
         const next = times[index + 1];
         return next !== undefined && next - atSec > AWAY_SEC ? [atSec + STEP_SEC, next] : [];

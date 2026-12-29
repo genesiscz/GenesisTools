@@ -16,7 +16,9 @@ export function sharedArea(a: Box, b: Box): number {
     const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
     const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
     const both = Math.max(0, width) * Math.max(0, height);
-    return both / (a.width * a.height + b.width * b.height - both);
+    const together = a.width * a.height + b.width * b.height - both;
+    // Two boxes without any area share nothing: 0 / 0 would fail every threshold without saying why.
+    return together > 0 ? both / together : 0;
 }
 
 export const place = (value: number) => Math.round(value * 10_000) / 10_000;

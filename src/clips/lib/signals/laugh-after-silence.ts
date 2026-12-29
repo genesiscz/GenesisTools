@@ -50,7 +50,9 @@ export class LaughAfterSilenceSignal extends ClipSignal {
                 from--;
             }
 
-            const lengthSec = (to - from) * STEP_SEC;
+            // The walk back stops on the last silent sample, which is a part of the silence too.
+            const end = isSilent(to) ? to + 1 : to;
+            const lengthSec = (end - from) * STEP_SEC;
             return lengthSec >= LEAST_SEC
                 ? [
                       {

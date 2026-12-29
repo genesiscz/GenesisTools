@@ -44,7 +44,7 @@ const PARAMS = defineParams([
     },
     {
         id: "loud",
-        label: "How loud the sound is",
+        label: "How loud",
         kind: "number",
         min: 0,
         max: 1,
@@ -82,6 +82,7 @@ const PARAMS = defineParams([
         default: null,
         after: "letters",
     },
+    { id: "sticker", label: "The emoji on the mouth", kind: "text", maxChars: 8, default: null, after: "picture" },
     // The name of a sound that he brought (audience/your-sounds.ts).
     { id: "file", label: "Your sound", kind: "text", maxChars: 90, default: null, after: "sound" },
     { id: "span", label: "When it is hidden", kind: "span", minSec: 0.05, maxSec: 60, default: null },

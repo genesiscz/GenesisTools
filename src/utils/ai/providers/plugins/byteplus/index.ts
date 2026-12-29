@@ -23,7 +23,7 @@ export const byteplusPlugin: ProviderPlugin = {
             providerId: BYTEPLUS,
             billed: true,
             language: noChat(BYTEPLUS, "videos"),
-            video: (modelId) => restVideoModel(byteplusVideo(apiKey, ctx.fetch), modelId),
+            video: (modelId) => restVideoModel(byteplusVideo({ apiKey, transport: ctx.fetch }), modelId),
         };
     },
 };

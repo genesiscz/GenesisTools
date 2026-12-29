@@ -112,3 +112,47 @@ describe("only the face, with a camera for each of two people", () => {
         expect(isSeenAt(facts, boxes, 20)).toBe(false);
     });
 });
+
+describe("a face alone that cannot be laid out", () => {
+    const camera: Box = { x: 0, y: 0.15, width: 0.47, height: 0.74 };
+    const face: Box = { x: 0.15, y: 0.4, width: 0.14, height: 0.25 };
+
+    test("falls back to the picture of the camera when nobody is read often enough in any beat", () => {
+        const sparse = person(face, { there: (sec) => Math.round(sec * 5) % 15 === 0 });
+        const spans = layOut({
+            row: layoutRow("camera-full"),
+            boxes: { camera },
+            byHand: new Set(),
+            values: {},
+            facts: factsWith(sparse),
+            span: { fromSec: 0, toSec: 30 },
+            source: SOURCE,
+            canvas: CANVAS,
+        });
+        expect(spans.length).toBeGreaterThan(0);
+    });
+
+    test("a clip in which every stretch of that window is a pause of the game is laid out", () => {
+        const window: Box = { x: 0.739, y: 0, width: 0.261, height: 0.314 };
+        const head: Box = { x: 0.83, y: 0.1, width: 0.07, height: 0.13 };
+        const paused: Fact = {
+            kind: "scene",
+            fromSec: 0,
+            toSec: 30,
+            camera: window,
+            overlays: [],
+            sure: 0.95,
+            ended: "clip-ended",
+            paused: true,
+        };
+        const facts = factsWith([paused, ...heads(0, 30, () => head)]);
+        const spans = planLayout({
+            facts,
+            source: SOURCE,
+            canvas: CANVAS,
+            wishes: { ...wishes, facePart: head },
+            may: { stack: () => true, head: () => true },
+        });
+        expect(spans.length).toBeGreaterThan(0);
+    });
+});

@@ -54,9 +54,11 @@ export class MeetingSignal extends ClipSignal {
             }
 
             const mean = best.reduce((sum, part) => sum + part.score * part.sure, 0) / best.length;
+            // A stronger span of the same sense can stand in for the lead, and the peak is still the lead's.
+            const spanned = [lead, ...best];
             found.push({
-                fromSec: Math.min(...best.map((part) => part.fromSec)),
-                toSec: Math.max(...best.map((part) => part.toSec)),
+                fromSec: Math.min(...spanned.map((part) => part.fromSec)),
+                toSec: Math.max(...spanned.map((part) => part.toSec)),
                 peakSec: lead.peakSec,
                 score: round(clamp(mean + 0.15 * (best.length - 2))),
                 sure: round(Math.max(...best.map((part) => part.sure))),

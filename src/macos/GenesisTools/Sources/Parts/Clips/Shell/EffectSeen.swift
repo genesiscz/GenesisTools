@@ -70,6 +70,8 @@ final class EffectSeen {
             guard !Task.isCancelled else { return }
             picture = .drawing
             do {
+                let span = HubPerf.begin("clips.looks.effectStill", asked.clip, awaits: true)
+                defer { span.end() }
                 let answer = try await backend.call(ClipsAPI.Still.self, .init(clipId: asked.clip, effect: asked.effect, atSec: asked.second, width: 720))
                 guard question == asked, !Task.isCancelled else { return }
                 picture = .shown(path: answer.path, atSec: answer.atSec ?? asked.second)
@@ -86,6 +88,8 @@ final class EffectSeen {
         guard counted != effect, backend.methods.contains(ClipsAPI.EffectFit.name) else { return }
         (counted, fit) = (effect, nil)
         Task {
+            let span = HubPerf.begin("clips.looks.effectFit", effect, awaits: true)
+            defer { span.end() }
             let answer = try? await backend.call(ClipsAPI.EffectFit.self, .init(effect: effect))
             if counted == effect { fit = answer }
         }

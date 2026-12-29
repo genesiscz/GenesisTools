@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { ChatMessage, ChatRecording, ChatSource } from "../types";
 import { twitchTagMessage } from "./irc";
 import { perRecording } from "./per-recording";
-import { twitchReplayPage } from "./twitch-replay";
+import { type TwitchPacing, twitchReplayPage } from "./twitch-replay";
 
 /** Public log services that Chatterino users know, each with a rustlog API; only listed channels are kept there. */
 export const LOG_HOSTS = ["logs.ivr.fi", "logs.spanix.team", "logs.zonian.dev"] as const;
@@ -18,12 +18,16 @@ const NEEDED_SHARE = 0.98;
 const HOLE_SEC = 600;
 const BUSY_PER_SEC = 0.2;
 const TIMEOUT_MS = 120_000;
-const DAY_BYTES = 256 * 1024 * 1024;
+/** One request asks for this much time: a day of a large channel is 70 MB. */
+const STRETCH_MS = 6 * 3_600_000;
+const STRETCH_BYTES = 256 * 1024 * 1024;
+/** Read around the asked stretch: a recording's start is known to some seconds, and a page of the replay reaches on. */
+const EDGE_MS = 120_000;
 
 const listSchema = z.object({
     availableLogs: z.array(z.object({ year: z.string(), month: z.string(), day: z.string() })),
 });
-const daySchema = z.object({
+const logSchema = z.object({
     messages: z.array(
         z.object({
             text: z.string(),
@@ -47,7 +51,7 @@ async function readLog<T>(url: string, schema: z.ZodType<T>, signal?: AbortSigna
         return null;
     }
 
-    const text = await readResponseTextBounded({ response, maxBytes: DAY_BYTES });
+    const text = await readResponseTextBounded({ response, maxBytes: STRETCH_BYTES });
 
     if (!response.ok) {
         throw new Error(`${new URL(url).host} answered HTTP ${response.status}`);
@@ -61,7 +65,7 @@ export function daysOf(startedAt: string, durationSec: number): LogDay[] {
     const days: LogDay[] = [];
     const end = Date.parse(startedAt) + durationSec * 1000;
 
-    for (let at = Date.parse(`${startedAt.slice(0, 10)}T00:00:00Z`); at <= end; at += 86_400_000) {
+    for (let at = Date.parse(`${startedAt.slice(0, 10)}T00:00:00Z`); at < end; at += 86_400_000) {
         const date = new Date(at);
         days.push({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() });
     }
@@ -84,8 +88,18 @@ export function longestSilence(offsets: readonly number[], durationSec: number):
 
 type Loaded = { ok: true; why: string; messages: ChatMessage[] } | { ok: false; why: string };
 
-async function loadFrom(host: string, recording: ChatRecording, signal?: AbortSignal): Promise<Loaded> {
+async function loadFrom(
+    host: string,
+    recording: ChatRecording,
+    { signal, ...pacing }: TwitchPacing & { signal?: AbortSignal }
+): Promise<Loaded> {
     const { vod } = recording;
+    // Only the messages of the asked stretch are loaded and checked.
+    const { fromSec, toSec } = recording.span ?? { fromSec: 0, toSec: vod.durationSec };
+    const lengthSec = toSec - fromSec;
+    const startMs = Date.parse(vod.startedAt);
+    const fromMs = startMs + fromSec * 1000 - EDGE_MS;
+    const toMs = startMs + toSec * 1000 + EDGE_MS;
     const channel = vod.channel.toLowerCase();
     const list = await readLog(`https://${host}/list?channel=${encodeURIComponent(channel)}`, listSchema, signal);
 
@@ -96,18 +110,21 @@ async function loadFrom(host: string, recording: ChatRecording, signal?: AbortSi
     const kept = new Set(
         list.availableLogs.map((day) => `${Number(day.year)}-${Number(day.month)}-${Number(day.day)}`)
     );
-    const days = daysOf(vod.startedAt, vod.durationSec);
+    const days = daysOf(new Date(startMs + fromSec * 1000).toISOString(), lengthSec);
     const missing = days.filter(({ year, month, day }) => !kept.has(`${year}-${month}-${day}`));
 
     if (missing.length > 0) {
-        return { ok: false, why: `${host} has no log of ${channel} for ${missing.length} of the recording's days` };
+        return { ok: false, why: `${host} has no log of ${channel} for ${missing.length} of the days asked for` };
     }
 
-    const samples: ChatMessage[] = [];
+    const pages: ChatMessage[] = [];
 
     for (const place of SAMPLE_PLACES) {
-        samples.push(...(await twitchReplayPage(vod.id, vod.durationSec * place, { signal })));
+        pages.push(...(await twitchReplayPage(vod.id, fromSec + lengthSec * place, { ...pacing, signal })));
     }
+
+    // A page near the end of a short stretch can reach further than what is loaded.
+    const samples = pages.filter(({ sentAt }) => Date.parse(sentAt) >= fromMs && Date.parse(sentAt) <= toMs);
 
     if (samples.length === 0) {
         return { ok: false, why: "Twitch gives no message to compare a log with" };
@@ -119,22 +136,36 @@ async function loadFrom(host: string, recording: ChatRecording, signal?: AbortSi
         .sort((a, b) => a - b);
     const originMs = origins[Math.floor(origins.length / 2)];
     const messages = new Map<string, ChatMessage>();
+    const wanted = new Set(samples.map((message) => message.id));
+    const seen = new Set<string>();
 
-    for (const { year, month, day } of days) {
-        const url = `https://${host}/channel/${encodeURIComponent(channel)}/${year}/${month}/${day}?jsonBasic=true`;
-        const log = await readLog(url, daySchema, signal);
+    for (let at = fromMs; at < toMs; at += STRETCH_MS) {
+        const url = new URL(`https://${host}/channel/${encodeURIComponent(channel)}`);
+        url.searchParams.set("from", new Date(at).toISOString());
+        url.searchParams.set("to", new Date(Math.min(at + STRETCH_MS, toMs)).toISOString());
+        url.searchParams.set("jsonBasic", "true");
+        // It answers 404 for a stretch in which nobody wrote.
+        const log = await readLog(url.href, logSchema, signal);
 
         for (const line of log?.messages ?? []) {
             const sentAtMs = Date.parse(line.timestamp);
             const message = twitchTagMessage({ tags: line.tags, text: line.text, sentAtMs, originMs });
 
-            if (message && message.offsetSec >= 0 && message.offsetSec <= vod.durationSec) {
+            if (!message) {
+                continue;
+            }
+
+            if (wanted.has(message.id)) {
+                seen.add(message.id);
+            }
+
+            if (message.offsetSec >= fromSec && message.offsetSec <= toSec) {
                 messages.set(message.id, message);
             }
         }
     }
 
-    const found = samples.filter((message) => messages.has(message.id)).length;
+    const found = samples.filter((message) => seen.has(message.id)).length;
     const share = found / samples.length;
 
     if (share < NEEDED_SHARE) {
@@ -143,11 +174,11 @@ async function loadFrom(host: string, recording: ChatRecording, signal?: AbortSi
 
     const sorted = [...messages.values()].sort((a, b) => a.offsetSec - b.offsetSec);
     const silence = longestSilence(
-        sorted.map((message) => message.offsetSec),
-        vod.durationSec
+        sorted.map((message) => message.offsetSec - fromSec),
+        lengthSec
     );
 
-    if (silence > HOLE_SEC && sorted.length / vod.durationSec > BUSY_PER_SEC) {
+    if (silence > HOLE_SEC && sorted.length / lengthSec > BUSY_PER_SEC) {
         return { ok: false, why: `${host} has nothing for ${Math.round(silence / 60)} min of a busy chat` };
     }
 
@@ -158,12 +189,12 @@ async function loadFrom(host: string, recording: ChatRecording, signal?: AbortSi
     };
 }
 
-const load = perRecording(async (recording, signal): Promise<Loaded> => {
+async function loadFromAny(recording: ChatRecording, pacing: TwitchPacing, signal?: AbortSignal): Promise<Loaded> {
     const refusals: string[] = [];
 
     for (const host of LOG_HOSTS) {
         try {
-            const loaded = await loadFrom(host, recording, signal);
+            const loaded = await loadFrom(host, recording, { ...pacing, signal });
 
             if (loaded.ok) {
                 return loaded;
@@ -178,35 +209,42 @@ const load = perRecording(async (recording, signal): Promise<Loaded> => {
     }
 
     return { ok: false, why: refusals.join("; ") };
-});
+}
 
-export const twitchLogSource: ChatSource = {
-    id: "twitch-log",
-    title: "Public chat log",
-    kind: "log",
-    version: 1,
-    speed: 60,
-    stretchSec: 3600,
-    jobs: 4,
-    async can(recording, signal) {
-        if (recording.vod.provider !== "twitch") {
-            return { ok: false, why: "The log services keep Twitch chat only" };
-        }
+/** `pacing`: what a test replaces in the replay requests that the log is compared with. */
+export function twitchLogReader(pacing: TwitchPacing = {}): ChatSource {
+    const load = perRecording((recording, signal) => loadFromAny(recording, pacing, signal));
 
-        if (recording.vod.live) {
-            return { ok: false, why: "The stream still runs, so no log of it is complete" };
-        }
+    return {
+        id: "twitch-log",
+        title: "Public chat log",
+        kind: "log",
+        version: 1,
+        speed: 60,
+        stretchSec: 3600,
+        jobs: 4,
+        async can(recording, signal) {
+            if (recording.vod.provider !== "twitch") {
+                return { ok: false, why: "The log services keep Twitch chat only" };
+            }
 
-        const { ok, why } = await load(recording, signal);
-        return { ok, why };
-    },
-    async read({ recording, fromSec, toSec, signal }) {
-        const loaded = await load(recording, signal);
+            if (recording.vod.live) {
+                return { ok: false, why: "The stream still runs, so no log of it is complete" };
+            }
 
-        if (!loaded.ok) {
-            throw new Error(loaded.why);
-        }
+            const { ok, why } = await load(recording, signal);
+            return { ok, why };
+        },
+        async read({ recording, fromSec, toSec, signal }) {
+            const loaded = await load(recording, signal);
 
-        return loaded.messages.filter((message) => message.offsetSec >= fromSec && message.offsetSec < toSec);
-    },
-};
+            if (!loaded.ok) {
+                throw new Error(loaded.why);
+            }
+
+            return loaded.messages.filter((message) => message.offsetSec >= fromSec && message.offsetSec < toSec);
+        },
+    };
+}
+
+export const twitchLogSource = twitchLogReader();

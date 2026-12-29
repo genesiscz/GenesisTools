@@ -1,10 +1,10 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { UPRIGHT_ONLY } from "../clip-format";
 import { defineFact, type Moment, type Scene } from "../conditions";
-import { cameraIn } from "../layout";
 import type { Paired } from "../pair";
 import { defineParams, type ValuesOf } from "../params";
-import { bandsOps, CLOSER, coveredBy, LIPS, ownFace } from "./call-faces";
+import { bandsOps, CLOSER, coveredBy, LIPS, ownFace, theirFace } from "./call-faces";
 import { portraitFrame } from "./portrait";
 import { spanOf } from "./text-parts";
 
@@ -71,7 +71,7 @@ export class CallSplit extends ClipEffect<typeof PARAMS> {
     readonly id = "call-split";
     readonly title = "Call split";
     readonly about =
-        "Two faces above each other, the one who speaks larger. It needs a second clip: tools clips pair <clip> <other clip>.";
+        `Two faces above each other, the one who speaks larger. It needs a second clip: ${toolCommand("clips pair")} <clip> <other clip>.`;
     readonly group = "two-streams";
     readonly size = "star";
     readonly worth = 0.85;
@@ -89,7 +89,7 @@ export class CallSplit extends ClipEffect<typeof PARAMS> {
             return refuse("no clip of another streamer is paired with it");
         }
 
-        const covered = coveredBy(pair, facts.durationSec);
+        const covered = coveredBy(pair, facts.durationSec, own.lips);
         const asked = spanOf(own.when, covered);
         const whole = {
             fromSec: Math.max(covered.fromSec, asked.fromSec),
@@ -114,7 +114,6 @@ export class CallSplit extends ClipEffect<typeof PARAMS> {
 
         marks.push(whole.toSec);
         const mine = ownFace(facts, context, whole.fromSec, whole.toSec);
-        const stacked = context.layout.some((span) => cameraIn(span) !== null);
         const parts = marks.slice(0, -1).map((fromSec, index) => ({ fromSec, toSec: marks[index + 1] }));
         const theyLead = ({ fromSec, toSec }: (typeof parts)[number]) =>
             turns.reduce(
@@ -124,9 +123,9 @@ export class CallSplit extends ClipEffect<typeof PARAMS> {
             (toSec - fromSec) / 2;
         const ops = parts.flatMap((part) => {
             const theirs = theyLead(part) ? own.speaker : 1 - own.speaker;
-            const face = turns.find((turn) => turn.face)?.face ?? null;
+            const face = theirFace(pair.turns, part.fromSec, part.toSec);
             const bands = [
-                { name: "Call split: me", share: 1 - theirs, face: mine, window: stacked },
+                { name: "Call split: me", share: 1 - theirs, face: mine.box, window: mine.isWindow },
                 {
                     name: "Call split: other",
                     share: theirs,

@@ -3,6 +3,7 @@ import { suggestEnumFlag } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
@@ -66,10 +67,13 @@ export function settingsFor(platform: Platform, given: readonly string[]): Recor
 
     for (const item of given) {
         const at = item.indexOf("=");
-        const [name, only] = item.slice(0, at).split(".").reverse();
+        const parts = item.slice(0, Math.max(0, at)).split(".");
+        const [name, only] = [...parts].reverse();
 
-        if (at < 1 || !name) {
-            throw new Error(`--set "${item}" is not <choice>=<value> or <platform>.<choice>=<value>`);
+        if (!name || parts.length > 2 || (only !== undefined && !CLIP_PLATFORMS.some((known) => known === only))) {
+            throw new Error(
+                `--set "${item}" is not <choice>=<value> or <platform>.<choice>=<value>, with a platform of ${CLIP_PLATFORMS.join(", ")}`
+            );
         }
 
         if (!only || only === platform) {
@@ -193,7 +197,7 @@ async function postOne(deps: PostingDeps, request: PostRequest): Promise<void> {
 
     if (record.state === "planned") {
         out.println(
-            "Nothing was sent. tools daemon must run at that time: tools daemon status. See: tools clips plans"
+            `Nothing was sent. ${toolCommand("daemon")} must run at that time: ${toolCommand("daemon status")}. See: ${toolCommand("clips plans")}`
         );
         return;
     }
@@ -274,7 +278,7 @@ function registerPost(program: Command): void {
             if (!flags.channel) {
                 const known = readChannels().channels.map((channel) => channel.id);
                 throw new Error(
-                    `--channel is missing. Channels: ${known.join(", ") || "none yet (tools clips channels add)"}`
+                    `--channel is missing. Channels: ${known.join(", ") || `none yet (${toolCommand("clips channels add")})`}`
                 );
             }
 
@@ -356,7 +360,7 @@ function registerPosts(program: Command): void {
         .action(async (clipId: string | undefined, flags: PostsFlags) => {
             if (flags.link !== undefined || flags.forget) {
                 if (!clipId) {
-                    throw new Error("Name the clip: tools clips posts <clip> --link <url>");
+                    throw new Error(`Name the clip: ${toolCommand("clips posts")} <clip> --link <url>`);
                 }
 
                 const platform = onePlatform(clipId, flags.platform);

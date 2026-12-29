@@ -5,7 +5,7 @@ import { APICallError } from "ai";
 import { z } from "zod";
 import { resolveCredential } from "../../credentials";
 import type { BindContext, CredentialSpec, FailureCode, MediaFeatures } from "../../plugin-types";
-import { framesOf, NotSentError, ownOptions, type RestVideo, restJson } from "../../rest-video-model";
+import { framesOf, LOAD_MS, NotSentError, ownOptions, type RestVideo, restJson } from "../../rest-video-model";
 
 /**
  * The API of Higgsfield, paid in dollars. The web plan and its credits are another wallet: see ../higgsfield-cli. The
@@ -56,11 +56,13 @@ async function upload({
     const transport = context.fetch ?? fetch;
     const headers = { ...keyHeader(await higgsfieldKey(context)), "content-type": "application/json" };
     const body = SafeJSON.stringify({ content_type: mediaType });
-    const asked = await restJson(`${BASE_URL}/files/generate-upload-url`, { method: "POST", headers, body }, transport);
+    const init = { method: "POST", headers, body };
+    const asked = await restJson({ url: `${BASE_URL}/files/generate-upload-url`, init, transport });
     const { public_url, upload_url, upload_headers } = uploadSchema.parse(asked);
     // The storage gets the picture and never the key.
     const picture = Buffer.from(bytes);
-    const stored = await transport(upload_url, { method: "PUT", headers: upload_headers, body: picture });
+    const signal = AbortSignal.timeout(LOAD_MS);
+    const stored = await transport(upload_url, { method: "PUT", headers: upload_headers, body: picture, signal });
 
     if (!stored.ok) {
         throw new Error(`The picture could not be uploaded: HTTP ${stored.status}`);
@@ -78,7 +80,13 @@ function addressOf(file: VideoModelV4File): string {
     return file.url;
 }
 
-export function higgsfieldVideo(credentials: string, transport: typeof fetch = fetch): RestVideo {
+export function higgsfieldVideo({
+    credentials,
+    transport = fetch,
+}: {
+    credentials: string;
+    transport?: typeof fetch;
+}): RestVideo {
     const headers = keyHeader(credentials);
 
     return {
@@ -133,7 +141,8 @@ export const higgsfieldMedia: MediaFeatures = {
             const code: FailureCode = error.startsWith("nsfw") ? "refused" : "failed";
             const text =
                 code === "refused" ? "Higgsfield refused the content." : `Higgsfield could not make it (${error}).`;
-            return { code, text, chargedUsd: 0 };
+            // Only these two are named as free. A finished job without a video may be billed.
+            return { code, text, chargedUsd: /^(failed|nsfw)\b/.test(error) ? 0 : undefined };
         }
 
         const status = APICallError.isInstance(error) ? error.statusCode : undefined;

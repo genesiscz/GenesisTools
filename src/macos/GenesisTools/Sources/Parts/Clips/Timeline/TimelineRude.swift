@@ -9,6 +9,8 @@ extension TimelineContent {
         let from: Double
         let to: Double
         let isHidden: Bool
+        /// No word: hidden says that it is softer.
+        var isScream = false
         /// He turned it over himself, so the level leaves it alone.
         var isByHand = false
         /// The dial in his hand would turn it over: it shows how it would be.
@@ -47,6 +49,21 @@ struct RudeBars {
             let width = max(least, min(wanted, next - air - x))
             bars.append(Bar(word: word, frame: CGRect(x: x, y: row.minY, width: width, height: row.height), text: fitted(text, font, width - sides)))
             left = x + width
+        }
+        // At the end of the clip there is no room behind the last word, so the bars before it move over. A bar that is too
+        // narrow for its letters takes the free place before it.
+        var right = scale.width
+        for index in bars.indices.reversed() {
+            let bar = bars[index], text = bar.word.text.isEmpty ? "•••" : bar.word.text, free = index > 0 ? bars[index - 1].frame.maxX + air : 0
+            var frame = bar.frame
+            if bar.text.isEmpty, frame.minX > free {
+                let wanted = max(least, self.width(text, font) + 2 * sides), start = max(free, frame.maxX - wanted)
+                frame = CGRect(x: start, y: frame.minY, width: frame.maxX - start, height: frame.height)
+            }
+            if frame.maxX > right { frame.origin.x = right - frame.width }
+            if frame != bar.frame { bars[index] = Bar(word: bar.word, frame: frame, text: fitted(text, font, frame.width - sides)) }
+            guard frame.minX < bar.frame.minX || bar.frame.maxX > right else { continue }
+            right = frame.minX - air
         }
         return bars.filter { $0.frame.maxX > 0 && $0.frame.minX < scale.width }
     }
@@ -107,7 +124,9 @@ extension TimelinePainter {
 
     /// What the line above the timeline says about a word under the pointer.
     static func says(_ word: TimelineContent.Rude) -> String {
-        let name = word.text.isEmpty ? "A word" : "“\(word.text)”", hand = word.isByHand ? ", by your hand" : ""
+        let hand = word.isByHand ? ", by your hand" : ""
+        if word.isScream { return "A scream at \(ClipsTime.fine(word.from)) is \(word.isHidden ? "softer" : "loud")\(hand). Click makes it \(word.isHidden ? "loud again" : "softer")" }
+        let name = word.text.isEmpty ? "A word" : "“\(word.text)”"
         return "\(name) at \(ClipsTime.fine(word.from)) is \(word.isHidden ? "hidden" : "heard")\(hand). Click \(word.isHidden ? "lets it be heard" : "hides it")"
     }
 }

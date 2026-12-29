@@ -8,6 +8,7 @@ extension ShellModel {
         let before = stage(of: card)
         // A clip that is planned or out has posts, and only its posts can change that.
         guard next != before, before != .out, before != .planned else { return }
+        if !isUndo { HubMainBusy.measure("clips.clip.decide") }
         decided[id] = next
         if !isUndo, next != .new { sound(next == .kept ? .stamp : .snip) }
         if !isUndo {
@@ -32,6 +33,8 @@ extension ShellModel {
     }
 
     func save(_ next: ClipCard.Stage, of id: String) async throws {
+        let span = HubPerf.begin("clips.clip.save", id, awaits: true)
+        defer { span.end() }
         guard can(ClipsAPI.Decide.name) else {
             _ = try await backend.call(ClipsAPI.SetDraft.self, .init(clipId: id, state: next == .kept ? .picked : next == .dropped ? .dropped : .draft))
             return
@@ -92,6 +95,7 @@ extension ShellModel {
         if isInVideos { return compilations.undo() }
         guard !isEditing else { return work.undo() }
         guard let step = steps.popLast() else { return }
+        HubMainBusy.measure("clips.shell.undo")
         undone.append(step)
         back(to: step.before, step)
     }
@@ -101,6 +105,7 @@ extension ShellModel {
         if isInVideos { return compilations.redo() }
         guard !isEditing else { return work.redo() }
         guard let step = undone.popLast() else { return }
+        HubMainBusy.measure("clips.shell.redo")
         steps.append(step)
         back(to: step.after, step)
     }
@@ -126,6 +131,7 @@ extension ShellModel {
 
     /// The answer names the method of the thing that owns the question. The question goes at once and comes back when it failed.
     func answer(_ ask: ClipsAsk, _ answer: ClipsAsk.Answer) {
+        HubMainBusy.measure("clips.today.answer")
         // A post goes out only from the page where he sees it, so its keys open that page and the question stays.
         if answer.method == ClipsAPI.StartPost.name, let clip = ask.about?.clipId { return open(text: clip) }
         guard var shown = today.value, let index = shown.asks.firstIndex(of: ask) else { return }
@@ -133,6 +139,8 @@ extension ShellModel {
         today = .loaded(shown)
         Task {
             do {
+                let span = HubPerf.begin("clips.today.answer", answer.method, awaits: true)
+                defer { span.end() }
                 try await backend.run(answer.method, answer.params)
                 if answer.undo != nil {
                     steps.append(Step(id: ask.key, answer: answer))
@@ -156,6 +164,8 @@ extension ShellModel {
     func run(_ method: String, _ params: [String: ClipsJSON], then told: @escaping () -> Void = {}) {
         Task {
             do {
+                let span = HubPerf.begin("clips.service.run", method, awaits: true)
+                defer { span.end() }
                 try await backend.run(method, params)
                 told()
                 await readAll()
@@ -167,8 +177,11 @@ extension ShellModel {
 
     /// "Not this face", and "Use his cut-out anyway" for one that the check held back.
     func cutOut(_ id: String, _ shows: Bool) {
+        HubMainBusy.measure("clips.clip.cover")
         Task {
             do {
+                let span = HubPerf.begin("clips.clip.cover", id, awaits: true)
+                defer { span.end() }
                 take(try await backend.call(ClipsAPI.Cover.self, .init(clipId: id, poster: !shows)).clip)
             } catch {
                 work.notice = .init(ClipsService.failure(error, of: "clip.cover"))

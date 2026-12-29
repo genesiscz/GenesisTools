@@ -104,8 +104,12 @@ final class EditorSession {
             done(.failure(LiveRecordingRPCClient.Failure.notConnected))
             return nil
         }
+        let span = HubPerf.begin("recorder.service.call", method, awaits: true)
         return host.call(method, params: params, timeout: timeout, onProgress: onProgress) { result in
-            MainActor.assumeIsolated { done(result) }
+            MainActor.assumeIsolated {
+                span.end()
+                done(result)
+            }
         }
     }
 

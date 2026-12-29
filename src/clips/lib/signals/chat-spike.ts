@@ -28,7 +28,7 @@ export class ChatSpikeSignal extends ClipSignal {
     override readonly after = ["scream", "shout", "laugh"];
 
     measure({ chat, durationSec, of }: SignalInput): SignalSpan[] {
-        if (!chat) {
+        if (!chat?.length) {
             return [];
         }
 
@@ -60,6 +60,11 @@ export class ChatSpikeSignal extends ClipSignal {
             const kind = Object.keys(PHRASES).sort(
                 (a, b) => kinds.filter((item) => item === b).length - kinds.filter((item) => item === a).length
             )[0];
+            const ofKind = kinds.filter((item) => item === kind).length;
+            const say =
+                ofKind === kinds.length
+                    ? `${kinds.length} people in chat ${PHRASES[kind]}`
+                    : `${kinds.length} people in chat reacted, ${ofKind} of them ${PHRASES[kind]}`;
             return {
                 fromSec: from,
                 toSec: Math.min(length, to + WINDOW_SEC),
@@ -67,7 +72,7 @@ export class ChatSpikeSignal extends ClipSignal {
                 score: round(scoreOfZ(top)),
                 sure: round(Math.min(0.95, 0.5 + counts[peak] * 0.05)),
                 count: counts[peak],
-                say: `${counts[peak]} people in chat ${PHRASES[kind]}`,
+                say,
             };
         });
     }

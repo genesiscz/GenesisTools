@@ -30,6 +30,8 @@ final class StageDrawing {
     }
 
     private func draw(_ id: String) async {
+        let span = HubPerf.begin("clips.stage.draw", id, awaits: true)
+        defer { span.end() }
         clip = id
         do {
             let answer = try await backend.call(ClipsAPI.Preview.self, .init(clipId: id))

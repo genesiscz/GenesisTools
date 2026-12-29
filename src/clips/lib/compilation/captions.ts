@@ -2,7 +2,7 @@ import { hashOf } from "@genesiscz/utils/ai/media/order";
 import { projectPathFor, textNoteSchema } from "@genesiscz/utils/recording-editor/project";
 import { CAPTIONS, captionTaste, planCaptions, styleNamed } from "../caption-choice";
 import type { Clip } from "../clip";
-import { openClip } from "../clip-state";
+import { type ClipState, openClip } from "../clip-state";
 import { editWith } from "../clip-still";
 import { factsOf } from "../facts";
 import { fileMemory } from "../file-memory";
@@ -59,9 +59,9 @@ export const withoutCaptions = ({ edit, captions }: HomeEdit): HomeEdit => ({
 });
 
 /** The clip's own edit with its words in this style. The clip itself never changes. */
-async function restyled(clip: Clip, home: HomeEdit, style: string, isForced: boolean): Promise<Captioned> {
+async function restyled(clip: Clip, home: Dressable, style: string, isForced: boolean): Promise<Captioned> {
     const own: Captioned = { home, state: home.captions.size > 0 ? "own" : "none" };
-    const state = await openClip(clip.movie);
+    const state = home.at ?? (await openClip(clip.movie));
     const theirs = state.file.proposals.find(
         (item) => item.state === "accepted" && CAPTION_EFFECTS.has(item.effect) && (item.apart || item.changedInEditor)
     );
@@ -105,8 +105,15 @@ const MOST_CLIPS = 300;
 /** One memory for each style, because the clips of a page are asked for again after every change. */
 const memories = new Map<string, ReturnType<typeof fileMemory<Promise<Captioned>>>>();
 
+/** `at`: the clip on another level than its own, where other words are hidden. */
+type Dressable = HomeEdit & { at?: ClipState };
+
 /** A clip with the captions that the video wants from it. */
-export async function captioned(clip: Clip, home: HomeEdit, plan: Plan, entry: Entry): Promise<Captioned> {
+export async function captioned(
+    clip: Clip,
+    home: Dressable,
+    { plan, entry, level }: { plan: Plan; entry: Entry; level: string }
+): Promise<Captioned> {
     const { style } = captionsOf(plan, entry);
 
     if (style === OWN_CAPTIONS) {
@@ -119,7 +126,7 @@ export async function captioned(clip: Clip, home: HomeEdit, plan: Plan, entry: E
 
     const isForced = entry.captions !== null;
     const look = hasCaptionStyle(style) ? hashOf(styleNamed(style).look) : null;
-    const name = `${style} ${look} ${isForced}`;
+    const name = `${style} ${look} ${isForced} ${level}`;
     const memory = memories.get(name) ?? fileMemory<Promise<Captioned>>(MOST_CLIPS);
     memories.set(name, memory);
     const { movie } = clip;

@@ -1,4 +1,5 @@
-import { planAudience, withCaptions } from "./audience/plan";
+import { withFollowers } from "./audience/follow";
+import { planAudience } from "./audience/plan";
 import { isBleep } from "./audience/rude-words";
 import type { ClipEffect } from "./clip-effect";
 import { onClip } from "./clip-line";
@@ -132,7 +133,7 @@ export function planTune(
 
     const tunedFile = { ...changed.file, proposals: mergeById(proposals, decided) };
     // Other letters for a hidden word stand in the captions.
-    const after = isBleep(proposal) ? withCaptions(withFile(changed, tunedFile)) : tunedFile;
+    const after = isBleep(proposal) ? withFollowers(state, withFile(changed, tunedFile)) : tunedFile;
     return planBetween(state, after, `${effect.title}${reset ? ", as it was" : ""}`);
 }
 
@@ -192,6 +193,8 @@ export function planSeen(
     return { plan, proposal: added };
 }
 
+const hasOwnList = (id: string) => EFFECTS.some((effect) => effect.id === id && effect.hasOwnList);
+
 /** Which effects a part of the look decides about. The mode decides about everything that is no layout. */
 const GOVERNS: Record<Exclude<keyof ClipLook, "audience">, (effect: string) => boolean> = {
     layout: isLayout,
@@ -199,7 +202,7 @@ const GOVERNS: Record<Exclude<keyof ClipLook, "audience">, (effect: string) => b
     chat: (effect) => CHAT_EFFECTS.has(effect),
     captions: (effect) => CAPTION_EFFECTS.has(effect),
     // Which words are hidden is a question of who may watch, and never of how freely the director works.
-    mode: (effect) => !isLayout(effect) && !isBleep({ effect }),
+    mode: (effect) => !isLayout(effect) && !hasOwnList(effect),
 };
 
 /** How many of what it governs a switch puts into the clip by itself. */
@@ -272,7 +275,8 @@ export function noHeadAt({ input }: ClipState, atSec: number): string | null {
 
 /**
  * One or more of the big switches. The one of the captions says "off", so none may stay, also not the ones that a person
- * gave a style: they rest as an idea with all of his values. Lines that he wrote over by hand go only with `replace`.
+ * gave a style: they rest as an idea with all of his values. Lines that he wrote over by hand, and a layout whose parts he
+ * moved in the editor, go only with `replace`. A zoom or a message that he made his own stays, and a sentence says so.
  */
 export function planLook(state: ClipState, { audience, ...change }: Partial<ClipLook>, { replace = false } = {}): Plan {
     if (audience) {
@@ -294,7 +298,9 @@ export function planLook(state: ClipState, { audience, ...change }: Partial<Clip
     }
 
     const isResting = (item: Proposal) =>
-        change.captions === false && item.state === "accepted" && CAPTION_EFFECTS.has(item.effect);
+        item.state === "accepted" &&
+        ((change.captions === false && CAPTION_EFFECTS.has(item.effect)) ||
+            (change.layout !== undefined && isLayout(item.effect) && item.changedInEditor === true));
     const resting = state.file.proposals.filter(isResting);
     const partedCaptions = resting.find((item) => item.apart);
     const written = resting.find((item) => item.changedInEditor);
@@ -344,7 +350,16 @@ export function planLook(state: ClipState, { audience, ...change }: Partial<Clip
         throw new Error(NO_CAMERA);
     }
 
-    return plan;
+    const stays = plan.file.proposals.filter(
+        (item) =>
+            item.state === "accepted" &&
+            !untouched(item) &&
+            (["zooms", "chat"] as const).some((part) => change[part] === "none" && GOVERNS[part](item.effect))
+    );
+    const titles = [...new Set(stays.map((item) => `"${effectOf(item.effect).title}"`))].join(", ");
+    return stays.length > 0
+        ? { ...plan, warnings: [`${titles} ${stays.length === 1 ? "stays" : "stay"}, because you made it your own.`] }
+        : plan;
 }
 
 /**

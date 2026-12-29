@@ -60,7 +60,9 @@ export const layoutMethods = <S extends z.ZodRawShape, J extends z.ZodType>(deta
         }),
         defineMethod({
             name: "layout.border",
-            params: z.object({ clipId: id, format, atSec: sec, there: z.boolean() }).strict(),
+            params: z
+                .object({ clipId: id, format, atSec: sec, there: z.boolean(), replace: z.literal(true).optional() })
+                .strict(),
             result: changed,
             doc: "Adds a change of the scene that was missed at a second, or takes the one next to it away (there: false), as one change.",
             effect: "reversible",

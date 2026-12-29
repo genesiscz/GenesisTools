@@ -2,7 +2,8 @@ import GenesisKit
 import SwiftUI
 
 /// The signs of all tools in one column. The open one is a field in its colour, as the head of its page beside it. They
-/// stand closer in a low window, and scroll when even that is not enough.
+/// stand closer in a low window, and scroll when even that is not enough. Every sign keeps its word there, at a size that a
+/// person can read who sees the rail for the first time: the room comes from the gaps and from the signs.
 public struct ToolRail: View {
     let table: ToolTable
     let open: EditorToolID?
@@ -22,18 +23,20 @@ public struct ToolRail: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.toolRail")
         let tools = Self.tools(table, open: open, context: context), groups = ToolGroups.of(tools)
         VStack(spacing: 0) {
             GeometryReader { place in
-                let pitch = ToolGroups.pitch(room: place.size.height, tools: tools.count, groups: groups.count, between: 41...66)
+                let row = ToolGroups.row(room: place.size.height, tools: tools.count, groups: groups.count)
                 ScrollViewReader { reader in
                     ScrollView(.vertical) {
                         VStack(spacing: 0) {
                             ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
-                                if index > 0 { skin.colors.hairline.frame(width: 34, height: 1).frame(height: ToolGroups.gap) }
+                                if index > 0 { skin.colors.hairline.frame(width: 34, height: 1).frame(height: row.gap) }
                                 ForEach(group, id: \.id) { tool in
-                                    ToolSign(tool: tool, isOn: tool.id == open, badge: tool.badge(context), height: pitch - 3) { context.open(tool.id == open ? nil : tool.id) }
-                                        .frame(height: pitch)
+                                    ToolSign(id: tool.id, name: tool.name, key: tool.key, isOn: tool.id == open, badge: tool.badge(context), height: row.pitch - 3) { context.open(tool.id == open ? nil : tool.id) }
+                                        .equatable()
+                                        .frame(height: row.pitch)
                                         .id(tool.id)
                                 }
                             }
@@ -59,8 +62,11 @@ public struct ToolRail: View {
     }
 }
 
-private struct ToolSign: View {
-    let tool: EditorTool
+/// Equal signs are not drawn again. The press is left out of the comparison: it only says which tool this sign opens.
+private struct ToolSign: View, Equatable {
+    let id: EditorToolID
+    let name: ToolName
+    let key: String?
     let isOn: Bool
     let badge: String?
     let height: CGFloat
@@ -68,28 +74,34 @@ private struct ToolSign: View {
     @Environment(\.editorSkin) private var skin
     @State private var isPointed = false
 
+    static func == (a: ToolSign, b: ToolSign) -> Bool { a.name == b.name && a.key == b.key && a.isOn == b.isOn && a.badge == b.badge && a.height == b.height }
+
     var body: some View {
-        let name = tool.name, isRoomy = height > 47
+        let _ = RenderProbe.hit("kit.toolSign")
+        let isRoomy = height > 47, isLow = height < 38
+        let letters: CGFloat = name.word.count > 9 ? 10.2 : isRoomy ? 11.5 : 10.5
         // lint-rules-ignore: short list (at most 18 tools)
         Button(action: act) {
-            VStack(spacing: isRoomy ? 5 : 2) {
-                Image(systemName: name.symbol).font(.system(size: isRoomy ? 16 : 14, weight: .bold)).frame(height: isRoomy ? 18 : 15)
+            VStack(spacing: isRoomy ? 5 : isLow ? 1 : 2) {
+                Image(systemName: name.symbol).font(.system(size: isRoomy ? 16 : isLow ? 12 : 14, weight: .bold)).frame(height: isRoomy ? 18 : isLow ? 13 : 15)
                     .foregroundStyle(isOn ? ToolInk.ink : name.signColor)
                     .overlay(alignment: .topTrailing) { if let badge { ToolBadge(badge).offset(x: 17, y: -7) } }
-                Text(verbatim: name.word).font(.system(size: name.word.count > 9 ? 10.2 : isRoomy ? 11.5 : 10.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(isOn ? ToolInk.ink : skin.colors.dim).lineLimit(1).minimumScaleFactor(0.85)
+                Text(verbatim: name.word).font(.system(size: letters, weight: .bold, design: .rounded))
+                    .foregroundStyle(isOn ? ToolInk.ink : skin.colors.dim).lineLimit(1).minimumScaleFactor(10 / letters)
             }
             .frame(width: 68, height: height)
+            // The open tool closes at a click, so it answers the pointer too.
             .background(isOn ? name.color : skin.colors.text.opacity(isPointed ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .brightness(isOn && isPointed ? 0.07 : 0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { isPointed = $0 }
-        .instantTooltip([name.title, tool.key.map { "(\($0))" }].compactMap { $0 }.joined(separator: " "))
+        .instantTooltip([name.title, key.map { "(\($0))" }].compactMap { $0 }.joined(separator: " "))
         .accessibilityLabel(name.title)
         .accessibilityValue(badge ?? "")
         .accessibilityAddTraits(isOn ? .isSelected : [])
-        .accessibilityIdentifier("tool.\(tool.id.rawValue)")
+        .accessibilityIdentifier("tool.\(id.rawValue)")
     }
 }
 

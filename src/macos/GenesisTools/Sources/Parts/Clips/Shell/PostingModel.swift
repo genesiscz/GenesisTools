@@ -10,7 +10,13 @@ final class PostingModel {
     private let backend: ClipsBackend
     private(set) var plan: ClipsLoad<ClipsPlan> = .idle
     private(set) var publishers: ClipsLoad<[ClipsPublisher]> = .idle
-    var face = Face.week { didSet { if face != oldValue { Task { await readWalked() } } } }
+    var face = Face.week {
+        didSet {
+            guard face != oldValue else { return }
+            HubMainBusy.measure("clips.posting.face")
+            Task { await readWalked() }
+        }
+    }
     /// The first day that the week shows: today, until a person walks on. And the month that is in front.
     private(set) var start = Calendar.current.startOfDay(for: .now)
     private(set) var month = PostingModel.first(ofMonth: .now)
@@ -50,6 +56,7 @@ final class PostingModel {
     }
 
     func walk(_ by: Int) {
+        HubMainBusy.measure("clips.posting.walk")
         if face == .month { month = Calendar.current.date(byAdding: .month, value: by, to: month) ?? month } else { start = Calendar.current.date(byAdding: .day, value: by * 7, to: start) ?? start }
         Task { await readWalked() }
     }
@@ -68,6 +75,8 @@ final class PostingModel {
     }
 
     func readWalked() async {
+        let span = HubPerf.begin("clips.posting.walked", awaits: true)
+        defer { span.end() }
         let days: (from: Date, to: Date)
         switch face {
         case .accounts: return
@@ -99,6 +108,8 @@ final class PostingModel {
     }
 
     func read() async {
+        let span = HubPerf.begin("clips.posting.read", awaits: true)
+        defer { span.end() }
         turn += 1
         let own = turn
         if plan.value == nil { plan = .loading }
@@ -136,6 +147,7 @@ final class PostingModel {
     private(set) var door: PublishModel?
 
     func connect(_ platform: String, of account: ClipsChannel) {
+        HubMainBusy.measure("clips.posting.connect")
         let next = PublishModel(backend: backend, clip: "", title: "", poster: nil, streamer: account.scope.slug, channels: [account])
         door = next
         Task {
@@ -160,13 +172,32 @@ final class PostingModel {
     }
 
     func disconnect(_ platform: String, of account: ClipsChannel) {
+        HubMainBusy.measure("clips.posting.disconnect")
         Task {
-            do { _ = try await backend.call(ClipsAPI.Disconnect.self, .init(channelId: account.id, platform: platform)) } catch { tell(ClipsService.failure(error, of: ClipsAPI.Disconnect.name)) }
+            do {
+                let span = HubPerf.begin("clips.posting.disconnect", account.id, awaits: true)
+                defer { span.end() }
+                _ = try await backend.call(ClipsAPI.Disconnect.self, .init(channelId: account.id, platform: platform))
+            } catch { tell(ClipsService.failure(error, of: ClipsAPI.Disconnect.name)) }
             await readAccounts()
         }
     }
 
+    /// Who watches there. The channels come with the signal of the service.
+    func setWatched(_ platform: String, of account: ClipsChannel, by level: String?) {
+        HubMainBusy.measure("clips.posting.watchedBy")
+        Task {
+            do {
+                let span = HubPerf.begin("clips.posting.watchedBy", account.id, awaits: true)
+                defer { span.end() }
+                _ = try await backend.call(ClipsAPI.WatchedBy.self, .init(channelId: account.id, platform: platform, level: level))
+            } catch { tell(ClipsService.failure(error, of: ClipsAPI.WatchedBy.name)) }
+        }
+    }
+
     func readAccounts() async {
+        let span = HubPerf.begin("clips.posting.accounts", awaits: true)
+        defer { span.end() }
         do { publishers = .loaded(try await backend.call(ClipsAPI.Publishers.self, .init()).publishers) } catch {
             if publishers.value == nil { publishers = .failed(ClipsService.failure(error, of: ClipsAPI.Publishers.name)) }
         }
@@ -179,6 +210,7 @@ final class PostingModel {
     }
 
     func act(_ act: ClipsPostAct, on card: ClipsPlan.Card) {
+        HubMainBusy.measure("clips.posting.act")
         if act == .signin, let row = card.rows.first(where: { $0.acts.contains(act.rawValue) }), let account = accounts().first(where: { $0.id == row.channelId }) {
             cameFrom = face
             face = .accounts
@@ -191,6 +223,8 @@ final class PostingModel {
         }
         Task {
             do {
+                let span = HubPerf.begin("clips.posting.act", "\(card.rows.count)", awaits: true)
+                defer { span.end() }
                 for row in card.rows {
                     switch act {
                     case .cancel, .letgo: _ = try await backend.call(ClipsAPI.CancelPost.self, .init(clipId: row.clipId, platform: row.platform))

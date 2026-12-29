@@ -31,6 +31,36 @@ export function chunk<T>(items: T[], size: number): T[][] {
     return chunks;
 }
 
+/**
+ * For each place the first value behind it that is greater than its own, in one pass from the back. A null has none and
+ * is never one.
+ */
+export function nextGreater(values: ReadonlyArray<number | null>): Array<number | undefined> {
+    const found = new Array<number | undefined>(values.length);
+    // The values behind the current place that nothing nearer covers: the smallest on top.
+    const ahead: number[] = [];
+
+    for (let at = values.length - 1; at >= 0; at--) {
+        const value = values[at];
+
+        if (value === null || value === undefined) {
+            continue;
+        }
+
+        let top = ahead.at(-1);
+
+        while (top !== undefined && top <= value) {
+            ahead.pop();
+            top = ahead.at(-1);
+        }
+
+        found[at] = top;
+        ahead.push(value);
+    }
+
+    return found;
+}
+
 /** Immutable index move. Invalid indexes return an unchanged copy. */
 export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
     if (

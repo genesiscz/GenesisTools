@@ -6,6 +6,7 @@ struct FindPage: View {
     let context: ToolContext
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.findPage")
         ToolPage(.find) { ScreenFindBox(model: model) } chosen: {
             if model.screenTextKnown != false { ToolSection { ScreenFindResults(model: model) } }
         }

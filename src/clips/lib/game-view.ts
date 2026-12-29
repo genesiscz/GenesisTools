@@ -34,6 +34,10 @@ const holds = (outer: Box, box: Box) => {
 export const isAlways = (facts: FactsFile, { readings = 1 }: FactOf<"screen-text">) =>
     readings >= ALWAYS * facts.durationSec;
 
+/** Whether a line can stand in this stretch, with the second that the reader may miss before and after it. */
+const isReadIn = ({ atSec, toSec = atSec }: FactOf<"screen-text">, span: Span) =>
+    shared({ fromSec: atSec - READ_EVERY_SEC, toSec: toSec + READ_EVERY_SEC }, span) > 0;
+
 /** The part of the source that shows the game, when it stands between two bars for a while of this scene. */
 export function pictureIn(facts: FactsFile, scene: Span): Box {
     const bars = factsOf(facts, "bars").filter((fact) => shared(fact, scene) >= MIN_BARS_SEC);
@@ -72,7 +76,7 @@ export function stillIn(facts: FactsFile, scene: Span, windows: readonly Box[]):
     const things = factsOf(facts, "still").filter((fact) => shared(fact, scene) > 0);
     // The reader names lines whose edges are too weak for the other sensor. What both found counts once.
     const texts = factsOf(facts, "screen-text").filter(
-        (line) => isAlways(facts, line) && !things.some((thing) => holds(thing.box, line.box))
+        (line) => isAlways(facts, line) && isReadIn(line, scene) && !things.some((thing) => holds(thing.box, line.box))
     );
     return asOne([...things, ...texts].map(({ box }) => box)).filter(
         (box) => !windows.some((window) => holds(window, box)) && box.width * box.height <= MAX_STILL

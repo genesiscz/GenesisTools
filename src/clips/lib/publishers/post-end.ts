@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import type { PostingDeps } from "./deps";
 import { dropSecrets, vaultOf, withPostLock } from "./post-ask";
@@ -132,7 +133,7 @@ export async function finishByHand(clipId: string, platform: Platform, url: stri
         changePost({ clipId, platform }, (record) => {
             if (!record) {
                 throw new Error(
-                    `${clipId} was not posted to ${platform} from here. Use: tools clips publish ${clipId}`
+                    `${clipId} was not posted to ${platform} from here. Use: ${toolCommand("clips publish")} ${clipId}`
                 );
             }
 

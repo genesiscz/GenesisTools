@@ -28,7 +28,15 @@ function rowLines(row: PublisherRow): string[] {
     ];
 }
 
-async function pickMethod(methods: readonly ConnectMethod[], wanted: string | undefined): Promise<ConnectMethod> {
+export async function pickMethod(
+    methods: readonly ConnectMethod[],
+    wanted: string | undefined
+): Promise<ConnectMethod> {
+    // A name that no method has never picks another one, also when there is only one.
+    if (wanted !== undefined && !methods.some((method) => method.id === wanted)) {
+        throw new Error(`No login method "${wanted}". Use one of: ${methods.map((method) => method.id).join(", ")}`);
+    }
+
     const named = methods.find((method) => method.id === wanted) ?? (methods.length === 1 ? methods[0] : undefined);
 
     if (named) {

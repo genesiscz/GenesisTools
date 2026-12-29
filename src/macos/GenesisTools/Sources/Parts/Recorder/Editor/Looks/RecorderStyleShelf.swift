@@ -84,15 +84,15 @@ final class RecorderStyleShelf: StyleShelf {
         return tree.setting("from", to: ["style": .text(id), "revision": .number(Double(style.revision))])
     }
 
-    func change(_ change: LookChange) { write(change.look, isHeld: change.isHeld) }
+    func change(_ change: LookChange) { write(change.look, for: target, isHeld: change.isHeld) }
 
     func choose(_ style: LookStyle) {
         if use != .caption, target == nil { return model.addText(in: style) }
-        write(style.copyForAnEdit, isHeld: false)
+        write(style.copyForAnEdit, for: target, isHeld: false)
     }
 
-    private func write(_ tree: LookValue, isHeld: Bool) {
-        guard let target = target ?? (use == .caption ? .captions : nil) else { return }
+    private func write(_ tree: LookValue, for chosen: LookTarget?, isHeld: Bool) {
+        guard let target = chosen ?? (use == .caption ? .captions : nil) else { return }
         do {
             let look: TextLook = try tree.decoded()
             model.setLook(look, for: target, isHeld: isHeld)
@@ -101,14 +101,37 @@ final class RecorderStyleShelf: StyleShelf {
 
     // MARK: The library
 
-    func save(as title: String, over: LookStyle?) {
-        guard let look else { return }
-        Task { take(await library.save(look, as: title, over: over), "Saved \(title)") }
+    /// What the library was asked for: the element and how it looked at that moment.
+    private struct Asked: Equatable {
+        let target: LookTarget?
+        let look: TextLook?
+        /// A text of before looks were data has no look. Its own fields say how it is drawn.
+        let style: EditProject.TextStyle?
+        let color: String?
+        let accent: EditProject.TextAccent?
+        let animate: EditProject.TextAnimate?
     }
 
-    func copy(_ style: LookStyle, as title: String) { Task { take(await library.copy(style, as: title), "Copied to \(title)") } }
+    private func state(of target: LookTarget?) -> Asked {
+        let note = model.note(target)
+        return Asked(target: target, look: target.flatMap(model.look(of:)), style: note?.style, color: note?.color, accent: note?.accent, animate: note?.animate)
+    }
+
+    func save(as title: String, over: LookStyle?) {
+        guard let look else { return }
+        let asked = state(of: target)
+        Task { take(await library.save(look, as: title, over: over), asked, "Saved \(title)") }
+    }
+
+    func copy(_ style: LookStyle, as title: String) {
+        let asked = state(of: target)
+        Task { take(await library.copy(style, as: title), asked, "Copied to \(title)") }
+    }
     func rename(_ style: LookStyle, as title: String) { Task { _ = await library.rename(style, as: title); tell("Renamed to \(title)") } }
-    func restore(_ style: LookStyle, revision: Int) { Task { take(await library.restore(style, revision: revision), "\(style.title) is version \(revision) again") } }
+    func restore(_ style: LookStyle, revision: Int) {
+        let asked = state(of: target)
+        Task { take(await library.restore(style, revision: revision), asked, "\(style.title) is version \(revision) again") }
+    }
 
     func forget(_ style: LookStyle) {
         Task {
@@ -117,9 +140,16 @@ final class RecorderStyleShelf: StyleShelf {
         }
     }
 
-    /// The element is of the saved style from now on.
-    private func take(_ style: LookStyle?, _ words: String) {
-        if let style { choose(style) }
+    /// The element that was asked about is of the saved style from now on, also when another one is chosen by now. One
+    /// that got another look meanwhile keeps it.
+    private func take(_ style: LookStyle?, _ asked: Asked, _ words: String) {
+        if let style {
+            if let target = asked.target {
+                if self.state(of: target) == asked { write(style.copyForAnEdit, for: target, isHeld: false) }
+            } else if target == nil {
+                choose(style)
+            }
+        }
         tell(words)
     }
 
@@ -147,10 +177,15 @@ final class RecorderStyleShelf: StyleShelf {
 
     func rows(_ place: LookPlace) -> [InspectorRow] {
         switch target {
-        case .text(let id)?: model.note(target).map { TextRows(model: model, id: id, note: $0, isNote: use == .note).rows(place) } ?? []
+        case .text(let id)?: model.note(target).map { TextRows(model: model, id: id, note: model.shown($0), isNote: use == .note).rows(place) } ?? []
         case .captions?: captionRows(place)
         case nil: place == .words && use != .caption ? [InspectorRow("recorder.text.none", Self.start(use), .note)] : []
         }
+    }
+
+    var keys: KeyHand? {
+        guard case .text(let id)? = target, let note = model.note(target) else { return nil }
+        return model.keyHand(note) { [model] change in model.updateText(id, change) }
     }
 
     private static func start(_ use: LookUse) -> String {
@@ -196,10 +231,11 @@ private struct TextRows {
                  set { $0.block = .init(width: $0.block?.width, align: EditProject.TextAlign(rawValue: raw)) }
              }))]
         case .word: [InspectorRow("recorder.text.word", "Marked word", .choice(.init(note.accent.map { String($0.word) } ?? "", words) { mark(Int($0)) }))]
-        case .time: [seconds("from", "From", note.startUs, 0...max(0, model.project.source.durationUs - 200_000)) { start, note in (note.startUs, note.endUs) = (start, start + note.endUs - note.startUs) },
-                     seconds("lasts", "Lasts", note.endUs - note.startUs, 200_000...max(300_000, model.project.source.durationUs - note.startUs)) { long, note in note.endUs = note.startUs + long }]
+        case .time: [seconds("from", "From", times.fromUs, 0...max(0, PlayedTimes.us(times.whole) - 200_000)) { [times] start, note in (note.startUs, note.endUs) = times.moved(toUs: start) },
+                     seconds("lasts", "Lasts", times.lastsUs, 200_000...max(300_000, PlayedTimes.us(times.whole) - times.fromUs)) { [times] long, note in note.endUs = times.end(afterUs: long) }]
         case .place: standing
-        case .end: [InspectorRow("recorder.text.delete", "Delete", .button(symbol: "trash", role: .destructive) { model.deleteText(id) })]
+        case .end: [InspectorRow("recorder.text.copyLook", "", .own(AnyView(ElementCopyLook(model: model, ref: ItemRef(kind: isNote ? "note" : "text", id: id), word: isNote ? "note" : "text")))),
+                    InspectorRow("recorder.text.delete", "Delete", .button(symbol: "trash", role: .destructive) { model.deleteText(id) })]
         }
     }
 
@@ -218,19 +254,29 @@ private struct TextRows {
 
     private func keep(_ words: String) {
         if let refusal = EditLimits.text.refusal(words) { return model.show(refusal, error: true) }
-        if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { set { $0.text = words } }
+        if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { set { $0.say(words) } }
     }
 
     private var standing: [InspectorRow] {
         let numbers = [InspectorRow("recorder.text.x", "X", .number(percent(note.x, 0...1) { value in set { $0.x = value } }), spoken: "Across"),
-                       InspectorRow("recorder.text.y", "Y", .number(percent(note.y, 0...1) { value in set { $0.y = value } }), spoken: "Down")]
+                       InspectorRow("recorder.text.y", "Y", .number(percent(note.y, 0...1) { value in set { $0.y = value } }), spoken: "Down"),
+                       InspectorRow("recorder.text.opacity", "Seen", .number(percent(note.opacity ?? 1, 0...1) { value in set { $0.opacity = value == 1 ? nil : value } }), spoken: "How strongly it is seen", help: "How strongly all of it is seen"),
+                       InspectorRow("recorder.text.turn", "Turned", .number(degrees), spoken: "Turned by", help: "Degrees, to the right. The style can turn its card on top of that")]
         guard model.project.matte != nil || note.behind != nil else { return numbers }
         return numbers + [InspectorRow("recorder.text.behind", "Depth", .choice(.init(note.behind == nil ? "front" : "person", [.init("front", "In front"), .init("person", "Behind the person")]) { raw in
             set {
                 $0.behind = raw == "person" ? .person : nil
-                $0.size = min($0.size, EditProject.textSizeMax($0.behind))
+                $0.size = min($0.size, $0.sizeMax)
             }
         }))]
+    }
+
+    private var times: PlayedTimes { PlayedTimes(model.project, startUs: note.startUs, endUs: note.endUs) }
+
+    private var degrees: InspectorRow.Number {
+        var number = InspectorRow.Number(note.turn ?? 0, in: -360...360, step: 1, words: NumberWords.degrees, move: { value in set { $0.turn = value == 0 ? nil : value } })
+        number.isTyped = true
+        return number
     }
 
     private var words: [InspectorRow.Choice.Option] {
@@ -238,7 +284,7 @@ private struct TextRows {
     }
 
     private var size: InspectorRow.Number {
-        var size = InspectorRow.Number(note.size, in: 0.02...EditProject.textSizeMax(note.behind), step: 0.001, words: { String(format: "%.1f %%", $0 * 100) }, move: { value in set { $0.size = value } })
+        var size = InspectorRow.Number(note.size, in: 0.02...note.sizeMax, step: 0.001, words: { String(format: "%.1f %%", $0 * 100) }, move: { value in set { $0.size = value } })
         size.shownTimes = 100
         return size
     }

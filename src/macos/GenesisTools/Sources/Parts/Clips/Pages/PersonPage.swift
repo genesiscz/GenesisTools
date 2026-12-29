@@ -8,6 +8,7 @@ struct PersonPage: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.personPage")
         switch model.page {
         case .idle, .loading: PageWaits(title: "Looking him up")
         case .failed(let failure): PageFailed(failure: failure) { Task { await shell.readPage() } }
@@ -74,6 +75,7 @@ private struct PersonBanner: View {
     @State private var showsMay = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.personBanner")
         let own = page.face ?? shell.order.compactMap(\.cover).best
         let hasFace = own != nil && page.neverCutOut != true && skin.look == .cutouts
         ZStack(alignment: .topLeading) {
@@ -166,6 +168,7 @@ private struct OtherName: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.otherName")
         // lint-rules-ignore: short list (one or two names of a streamer)
         MenuButton(items: { [.action("Make \(name) a streamer of its own") { shell.run("streamer.separate", ["streamer": .text(name)]) }] }) {
             HStack(spacing: 7) {
@@ -187,6 +190,7 @@ struct MayIClipHim: View {
     private static let question = "Hi! I like your streams. May I cut short clips from them and post them on TikTok, YouTube Shorts and Instagram, with your name and a link to your channel?"
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.mayIClipHim")
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: "May I clip \(page.row.name)?").font(ClipsFont.part(17)).foregroundStyle(skin(.text))
             Text(verbatim: page.may.say).font(ClipsFont.read(13.5)).lineSpacing(3).foregroundStyle(skin(.text)).fixedSize(horizontal: false, vertical: true)
@@ -204,7 +208,7 @@ struct MayIClipHim: View {
                 if let address = page.may.url.flatMap(URL.init) { PagePicture(page: address).frame(height: 150) }
             }
             HStack(spacing: 8) {
-                if let address = page.may.url.flatMap(URL.init) { Button("Open the page") { NSWorkspace.shared.open(address) }.buttonStyle(.clipsKey()).instantTooltip("In your browser") }
+                if let address = page.may.url.flatMap(URL.init) { Button("Open the page") { ExternalOpener.open(address) }.buttonStyle(.clipsKey()).instantTooltip("In your browser") }
                 Button(isCopied ? "Copied" : "Copy a question to him") {
                     Clipboard.copy(Self.question)
                     isCopied = true
@@ -228,6 +232,7 @@ private struct PersonWindow: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.personWindow")
         ZStack(alignment: .bottom) {
             UnevenRoundedRectangle(topLeadingRadius: 63, topTrailingRadius: 63, style: .continuous).fill(skin(.ink).opacity(0.2)).frame(width: Self.size.width, height: Self.hole)
             HeadPicture(path: cover.person, head: cover.head, width: 126, middle: Self.size.width / 2, top: 6, foot: Self.size.height)
@@ -257,6 +262,7 @@ private struct WhenItEnds: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.whenItEnds")
         ViewThatFits(in: .horizontal) {
             bar("When a stream ends")
             bar("After a stream")

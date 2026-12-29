@@ -37,7 +37,13 @@ extension ClipsWindowModel {
 
     private func show(_ lines: [ClipsSaidLine], of id: String) {
         said = (id, lines)
+        tellWords()
         if let detail = clip.value, detail.clip.id == id { clip = .loaded(filled(detail)) }
+    }
+
+    /// The shared page of the words shows them as this clip has them, also where only the list of the streamer changed one.
+    func tellWords() {
+        desk?.heard = Dictionary((saidLines ?? []).map { (Int(($0.fromSec * 1000).rounded()), $0.words.map(\.text)) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Opens the block of a word on the timeline, with the picture at its second.
@@ -101,7 +107,7 @@ extension ClipsWindowModel {
         }
     }
 
-    private func took(_ answer: ClipsAPI.WordsAnswer, of id: String) {
+    func took(_ answer: ClipsAPI.WordsAnswer, of id: String) {
         if clipID == id { show(answer.lines, of: id) }
     }
 

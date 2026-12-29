@@ -7,6 +7,7 @@ struct HookPart: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.hookPart")
         VStack(alignment: .leading, spacing: 9) {
             WrappingField(title: "The first words on the picture", prompt: "What makes a stranger stay?", text: .init(get: { model.hookWords }, set: { model.type(hook: $0) }), font: .system(size: 16, weight: .heavy, design: .rounded), done: { model.saveHook() }, wanted: .init(get: { model.typesHook }, set: { model.typesHook = $0 }))
                 .environment(\.clipsSkin, skin)
@@ -42,6 +43,7 @@ struct HookIdeas: View {
     private var isWriting: Bool { model.jobs.contains { $0.kind == "clip.titles" && $0.target.clipId == detail.clip.id } }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.hookIdeas")
         ToolSection("Ideas from Claude") {
             if let titles = detail.titles { doubts(titles) }
             ideas
@@ -96,6 +98,7 @@ private struct HookRow: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.hookRow")
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         // lint-rules-ignore: short list (at most six ideas for the hook of one clip)
         Button(action: choose) {
@@ -123,6 +126,7 @@ struct StoryPart: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.storyPart")
         VStack(alignment: .leading, spacing: 10) {
             PartTitle("The story in it", size: 17)
             Button { model.show(told.quoteSec) } label: {
@@ -156,6 +160,7 @@ struct TitlePart: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.titlePart")
         VStack(alignment: .leading, spacing: 10) {
             WrappingField(title: "Title", prompt: "What people read first", text: text)
             HStack(spacing: 8) {

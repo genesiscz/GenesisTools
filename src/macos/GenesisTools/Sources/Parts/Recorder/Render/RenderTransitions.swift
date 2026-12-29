@@ -168,18 +168,32 @@ enum TransitionLook {
         }
     }
 
-    private static func value(_ range: [Double]?, _ t: Double, _ share: Double, missing: Double) -> Double {
+    /// What each number of a side can be; SIDE_LIMITS in transitions/types.ts.
+    private enum Limits {
+        static let opacity = 0.0...1.0
+        static let scale = 0.05...4.0
+        static let blur = 0.0...0.3
+        static let shift = -2.0...2.0
+        static let turn = -180.0...180.0
+    }
+
+    private static func value(_ range: [Double]?, _ t: Double, _ share: Double, missing: Double, in limits: ClosedRange<Double>) -> Double {
         guard let range, range.count >= 2 else { return missing }
         let from = range[0], to = range[range.count - 1]
         let line = from + (to - from) * share
-        return range.count == 3 ? line + (range[1] - (from + to) / 2) * sin(.pi * t) : line
+        guard range.count == 3 else { return line }
+        // The bell can swing past what the number can be: a blur that only rises late would first fall below zero.
+        return min(limits.upperBound, max(limits.lowerBound, line + (range[1] - (from + to) / 2) * sin(.pi * t)))
     }
 
     private static func values(of side: EditProject.TransitionSide, at t: Double, ease: String) -> Values {
         let share = eased(t, ease)
-        return Values(opacity: value(side.opacity, t, share, missing: 1), scale: value(side.scale, t, share, missing: 1),
-                      blur: value(side.blur, t, share, missing: 0), shiftX: value(side.shiftX, t, share, missing: 0),
-                      shiftY: value(side.shiftY, t, share, missing: 0), turn: value(side.turn, t, share, missing: 0),
+        return Values(opacity: value(side.opacity, t, share, missing: 1, in: Limits.opacity),
+                      scale: value(side.scale, t, share, missing: 1, in: Limits.scale),
+                      blur: value(side.blur, t, share, missing: 0, in: Limits.blur),
+                      shiftX: value(side.shiftX, t, share, missing: 0, in: Limits.shift),
+                      shiftY: value(side.shiftY, t, share, missing: 0, in: Limits.shift),
+                      turn: value(side.turn, t, share, missing: 0, in: Limits.turn),
                       wipe: side.wipe.map { share * (1 + 2 * $0.soft) - $0.soft })
     }
 
@@ -190,6 +204,7 @@ enum TransitionLook {
         guard let through = shape.through else {
             return (values(of: shape.out, at: p, ease: shape.ease), values(of: shape.`in`, at: p, ease: shape.ease))
         }
+        // At most four fifths, as MAX_HOLD_SHARE in transitions/types.ts says.
         let hold = min(0.8, Double(through.holdMs) / Double(max(1, shape.ms)))
         let half = (1 - hold) / 2
         let clamped = { (t: Double) in min(1, max(0, t)) }

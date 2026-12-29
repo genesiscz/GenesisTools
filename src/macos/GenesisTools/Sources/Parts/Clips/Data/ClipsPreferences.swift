@@ -7,7 +7,7 @@ enum ClipsPreferences {
         let standard: Bool
         let title: String
 
-        func value(_ defaults: UserDefaults) -> Bool { defaults.object(forKey: key) as? Bool ?? standard }
+        func value(_ defaults: UserDefaults) -> Bool { defaults.flag(key, standard) }
     }
 
     static let playOnSelect = Switch(key: "clips.spikes.playOnSelect", standard: true, title: "Play a Row When It Is Selected")

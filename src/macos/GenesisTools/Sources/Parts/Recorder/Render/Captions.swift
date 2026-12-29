@@ -228,7 +228,7 @@ extension Looks {
     /// fades in (TextMotion in Overlays.swift). Before 2026-11-09 the typed letters were set as a text of their own, so a
     /// centred or right-aligned line slid sideways while a later line typed and then jumped into place.
     static func drawText(_ note: EditProject.TextNote, opacity: Double, plates: TextPlates, on image: CIImage, size: CGSize,
-                         sinceUs: Int64? = nil) -> CIImage {
+                         sinceUs: Int64? = nil, pose: TextCardPose = .init()) -> CIImage {
         // R4 6 animated texts
         let motion = TextMotion.at(sinceUs: sinceUs, note: note)
         let style = textPlateStyle(note, size: size)
@@ -242,7 +242,7 @@ extension Looks {
             else { return image }
             plate = typed
         }
-        let shown = opacity * motion.opacity
+        let shown = opacity * motion.opacity * pose.opacity
         if shown < 0.999 {
             plate = plate.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(shown))])
         }
@@ -250,7 +250,15 @@ extension Looks {
         // of the full one and its extent keeps that part's place, and a risen one lands where it rests.
         let rest = textPlateRect(note, plate: full.extent.size, size: size)
         let top = rest.maxY - full.extent.height - motion.drop * rest.height
-        return plate.transformed(by: CGAffineTransform(translationX: rest.minX, y: top.rounded())).composited(over: image)
+        plate = plate.transformed(by: CGAffineTransform(translationX: rest.minX, y: top.rounded()))
+        guard pose.scale != 1 || pose.turn != 0 else { return plate.composited(over: image) }
+        // It grows from the side that its lines stand at. The pose counts y down.
+        let side: CGFloat = switch note.block?.align ?? .center {
+        case .left: rest.minX
+        case .center: rest.midX
+        case .right: rest.maxX
+        }
+        return plate.transformed(by: pose.transform(about: CGPoint(x: side, y: -rest.midY))).composited(over: image)
     }
 
     /// The font size, wrap width and line alignment a text's plate is made with on a canvas of `size`.

@@ -9,12 +9,17 @@ export function usualAndSpread(values: readonly number[]): { usual: number; spre
 
 /** How far above the usual a value stands, in robust units: median and MAD of the baseline, with a floor for a flat one. */
 export function robustZ(value: number, baseline: readonly number[], floor: number): { z: number; usual: number } {
+    return scaleOf(baseline, floor)(value);
+}
+
+/** `robustZ` for many values of one baseline, which is measured once and not once for each value. */
+export function scaleOf(baseline: readonly number[], floor: number): (value: number) => { z: number; usual: number } {
     if (baseline.length === 0) {
-        return { z: 0, usual: value };
+        return (value) => ({ z: 0, usual: value });
     }
 
     const { usual, spread } = usualAndSpread(baseline);
-    return { z: (value - usual) / Math.max(spread, floor), usual };
+    return (value) => ({ z: (value - usual) / Math.max(spread, floor), usual });
 }
 
 /**

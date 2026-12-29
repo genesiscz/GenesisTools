@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { voicesHeardIn } from "@genesiscz/utils/ai/media/voice-prints";
+import { readResponseBytesBounded } from "@genesiscz/utils/http/checked-response";
 import { loadSignal } from "@genesiscz/utils/process/child-scope";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { changeVideo, readVideo, studioDir } from "./store";
@@ -34,13 +36,27 @@ export interface NewFound {
     licenceText: string;
 }
 
+function assertSize(from: string, size: number): void {
+    if (size === 0 || size > MOST_BYTES) {
+        throw new Error(`${from} has ${size} bytes. A file up to 60 MB can be taken.`);
+    }
+}
+
 async function bytesOf(from: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; ending: string }> {
     if (!/^https?:\/\//.test(from)) {
         if (!existsSync(from)) {
             throw new Error(`There is no file ${from}`);
         }
 
-        return { bytes: readFileSync(from), ending: extname(from).toLowerCase() };
+        const about = statSync(from);
+
+        // A pipe or a device never ends, and a huge file is refused before a byte of it is held.
+        if (!about.isFile()) {
+            throw new Error(`${from} is no file that can be taken in`);
+        }
+
+        assertSize(from, about.size);
+        return { bytes: await readFile(from, { signal }), ending: extname(from).toLowerCase() };
     }
 
     const answer = await fetch(from, {
@@ -54,7 +70,9 @@ async function bytesOf(from: string, signal?: AbortSignal): Promise<{ bytes: Uin
 
     const type = (answer.headers.get("content-type") ?? "").split(";")[0] ?? "";
     return {
-        bytes: new Uint8Array(await answer.arrayBuffer()),
+        bytes: await readResponseBytesBounded({ response: answer, maxBytes: MOST_BYTES }).catch((error) => {
+            throw new Error(`${from} could not be taken in. A file up to 60 MB can be taken. ${error.message}`);
+        }),
         ending: ENDINGS[type] ?? extname(new URL(from).pathname).toLowerCase(),
     };
 }
@@ -75,9 +93,7 @@ export async function addFound({ videoId, from, ...item }: NewFound, signal?: Ab
 
     const { bytes, ending } = await bytesOf(from, signal);
 
-    if (bytes.length === 0 || bytes.length > MOST_BYTES) {
-        throw new Error(`${from} has ${bytes.length} bytes. A file up to 60 MB can be taken.`);
-    }
+    assertSize(from, bytes.length);
 
     const sha = createHash("sha256").update(bytes).digest("hex");
     const path = studioDir(videoId, "found", `${sha.slice(0, 24)}${ending}`);

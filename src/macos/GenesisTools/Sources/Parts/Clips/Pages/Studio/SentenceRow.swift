@@ -12,6 +12,7 @@ struct SentenceRow: View {
     private var isTyped: Bool { model.draft?.scene == row.id }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sentenceRow")
         HStack(alignment: .top, spacing: 15) {
             StudioCard(path: model.stills[row.id], tint: row.tint)
             VStack(alignment: .leading, spacing: 0) {
@@ -82,6 +83,7 @@ struct SentenceMenu: View {
     let row: StudioRow
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sentenceMenu")
         Button("Change the Words") { model.edit(row.id) }
         Button("Show the Source") { model.choose(row.id, source: true) }
         if !model.photos.isEmpty {
@@ -103,6 +105,7 @@ struct SentenceEditor: View {
     @FocusState private var focus: Field?
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sentenceEditor")
         VStack(alignment: .leading, spacing: 9) {
             TextField("What is said", text: Binding(get: { model.draft?.say ?? "" }, set: { model.type($0) }), axis: .vertical)
                 .font(.system(size: 16.5, weight: .bold, design: .rounded)).tracking(-0.13)

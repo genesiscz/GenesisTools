@@ -46,6 +46,17 @@ final class RecorderTextLookTests: XCTestCase {
         try JSONDecoder().decode(type, from: Data(contentsOf: Self.folder.appendingPathComponent("__fixtures__/\(name).json")))
     }
 
+    /// An emoji has to cover a mouth that is near, and a line of words has to leave room for the picture.
+    func testATextOfOnlyEmojiMayBeAsLargeAsABackdrop() {
+        var note = EditProject.TextNote(id: "t1", startUs: 0, endUs: 1, text: "🤐")
+        XCTAssertEqual(note.sizeMax, 0.4)
+        note.size = 0.3
+        note.say("Shh 🤐")
+        XCTAssertEqual(note.size, 0.15)
+        XCTAssertTrue(["❤️ 👨‍👩‍👧", "🇨🇿", "1️⃣"].allSatisfy(TextSize.isSticker))
+        XCTAssertFalse(["100", "", "©", "Hi"].contains(where: TextSize.isSticker))
+    }
+
     func testTheLayoutIsTheOneThatTypeScriptWorksOut() throws {
         let fixture = try fixture("text-layout", Fixture.self)
         XCTAssertGreaterThan(fixture.cases.count, 40)
@@ -159,10 +170,10 @@ final class RecorderTextLookTests: XCTestCase {
     func testATrackMovesTheCentreEvenly() {
         var note = EditProject.TextNote(id: "t1", startUs: 0, endUs: 4_000_000, text: "hej")
         note.track = [EditProject.TextKey(atUs: 1_000_000, x: 0.2, y: 0.4), EditProject.TextKey(atUs: 2_000_000, x: 0.6, y: 0.8)]
-        XCTAssertEqual(TextCardScene.place(note, atSourceUs: 0).0, 0.2)
-        XCTAssertEqual(TextCardScene.place(note, atSourceUs: 1_500_000).0, 0.4, accuracy: 1e-9)
-        XCTAssertEqual(TextCardScene.place(note, atSourceUs: 1_500_000).1, 0.6, accuracy: 1e-9)
-        XCTAssertEqual(TextCardScene.place(note, atSourceUs: 3_000_000).1, 0.8)
+        XCTAssertEqual(MotionKeys.placed(note, atSourceUs: 0).x, 0.2)
+        XCTAssertEqual(MotionKeys.placed(note, atSourceUs: 1_500_000).x, 0.4, accuracy: 1e-9)
+        XCTAssertEqual(MotionKeys.placed(note, atSourceUs: 1_500_000).y, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(MotionKeys.placed(note, atSourceUs: 3_000_000).y, 0.8)
     }
 
     func testALongLineOfATranscriptBecomesCards() {
@@ -190,6 +201,15 @@ final class RecorderTextLookTests: XCTestCase {
             if let look { XCTAssertTrue(look.isOldKaraoke) }
             XCTAssertEqual(loaded.captionsStyle.map(\.color), item.color)
         }
+        // A "karaoke" that the file already has keeps its own colour.
+        let project = EditProject.whole(video: "/x/clip.mp4", durationUs: 1_000_000, width: 1920, height: 1080, cursor: nil, recording: nil)
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: project.encoded()) as? [String: Any])
+        let own = try JSONSerialization.jsonObject(with: JSONEncoder().encode(TextLook.karaoke(color: "#00FF00")))
+        root["looks"] = [TextLook.karaokeID: own]
+        root["captionsStyle"] = ["kind": "karaoke", "color": "#FF9F0A"]
+        let kept = try EditProject.decode(JSONSerialization.data(withJSONObject: root))
+        XCTAssertEqual(kept.captionsLook, TextLook.karaokeID)
+        XCTAssertEqual(kept.looks?[TextLook.karaokeID]?.said?.fill?.color, "#00FF00")
         // The look that TypeScript writes for the same edit is the same one.
         let library = try XCTUnwrap(try fixture("text-layout", Fixture.self).looks["karaoke"])
         XCTAssertTrue(library.isOldKaraoke)

@@ -79,6 +79,25 @@ function describe(progress: DownloadProgress): string {
     return `${share}% (${progress.done}/${progress.total} ${progress.unit}), ${formatBytes(progress.bytes)} at ${formatBytes(progress.bytesPerSec)}/s${eta}`;
 }
 
+/** The same for the recording of a running stream, which has no total. */
+export function liveProgressReporter({ title, json, progress }: { title: string; json: boolean; progress: boolean }) {
+    const spinner = json ? null : out.spinner();
+    spinner?.start(title);
+    return {
+        report(event: { doneToSec: number; messages: number }): void {
+            if (spinner) {
+                const upTo = formatDuration(event.doneToSec, "s");
+                spinner.message(`${title}: ${event.messages} messages up to ${upTo}`);
+            } else if (progress) {
+                process.stderr.write(`${SafeJSON.stringify({ type: "progress", ...event })}\n`);
+            }
+        },
+        stop(message: string): void {
+            spinner?.stop(message);
+        },
+    };
+}
+
 /**
  * How a long download reports while it runs: a spinner line for a person; with `--json --progress` one JSON line per
  * step on stderr, so stdout stays one document; nothing with `--json` alone.

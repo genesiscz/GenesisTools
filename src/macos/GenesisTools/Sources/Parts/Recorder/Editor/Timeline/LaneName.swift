@@ -8,6 +8,7 @@ struct LaneName<Key: View>: View {
     @ViewBuilder let key: Key
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.laneName")
         HStack(spacing: 2) {
             Text(verbatim: word)
                 .font(.system(size: 11.5, weight: isStrong ? .semibold : .medium))
@@ -44,6 +45,7 @@ struct DrawnLaneNames: View {
     let layout: TimelineLayout
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.drawnLaneNames")
         ZStack(alignment: .topLeading) {
             LaneName("Clips", height: TimelineView.clipLaneHeight, isStrong: true).offset(y: layout.clipTop)
             if layout.marks { LaneName("Marks", height: TimelineView.marksLaneHeight).offset(y: layout.marksTop) }

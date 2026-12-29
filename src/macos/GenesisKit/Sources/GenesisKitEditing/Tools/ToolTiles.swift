@@ -26,6 +26,7 @@ public struct ToolTiles<Choice: Identifiable, Picture: View>: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.toolTiles")
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: isNamed ? 8 : 9) {
             ForEach(choices) { choice in
                 ToolTile(title: title(choice), isOn: choice.id == chosen, height: height, isNamed: isNamed, act: { pick(choice) }) { picture(choice) }.rowLive(true)
@@ -46,6 +47,7 @@ private struct ToolTile<Picture: View>: View {
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.toolTile")
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         LiveButton(tooltip: isNamed ? nil : title, action: act) {
             VStack(spacing: 8) {

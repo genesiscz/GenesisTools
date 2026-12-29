@@ -6,6 +6,8 @@ import SwiftUI
 //   The recorder part: a menu bar item (record, recent recordings, open an edit), the live recordings' item and
 //   floating controls, and the editor windows. One per login session: a later launch hands its request to the
 //   running one and exits.
+// GenesisTools --recorder --edit <movie> --bench <out.json> [--only tools,scrub,drag,slider,zoom,play,idle]
+//   Measures what each act costs in the editor, off screen, on a copy of the movie, and exits.
 // GenesisTools --recorder --export <edit.json | movie> [--out <file>] [--json] [--size <w>x<h>] [--fps <most>]
 //   Renders an edit headlessly with the editor's own renderer, prints the result, exits.
 // GenesisTools --recorder --edit <path> --snapshot <png> [--width <pt>] [--height <pt>] [--at <seconds>] [--light | --dark] [--tab zoom|clip|hide|style|audio|export] [--select-zoom <n>|--select-clip <n>] [--part <from>-<to>] [--range <from>-<to>] [--comment <n>]
@@ -30,6 +32,9 @@ struct RecorderRequest {
     /// library goes behind too, and the picker comes to the front without the keyboard.
     var focus = true
     var snapshot: String?
+    /// `--bench <out.json>` with `--edit`: a scripted run that measures the editor (RecorderBench.swift), `--only` its scenarios.
+    var bench: String?
+    var only: String?
     var width: CGFloat = 1440 { didSet { hasSnapshotDimensions = true } }
     var height: CGFloat = 920 { didSet { hasSnapshotDimensions = true } }
     var atSeconds: Double?
@@ -101,6 +106,8 @@ struct RecorderRequest {
             case "--json": request.json = true
             case "--no-focus", "--no-activate": request.focus = false
             case "--snapshot": request.snapshot = value().map(absolute)
+            case "--bench": request.bench = value().map(absolute)
+            case "--only": request.only = value()
             case "--width": request.width = value().flatMap(Double.init).map { CGFloat($0) } ?? request.width
             case "--height": request.height = value().flatMap(Double.init).map { CGFloat($0) } ?? request.height
             case "--at": request.atSeconds = value().flatMap(Double.init)
@@ -176,6 +183,9 @@ package func runRecorder(_ args: [String]) -> Never {
     }
     if let snapshot = request.snapshot {
         runSnapshot(request, to: snapshot)
+    }
+    if let bench = request.bench {
+        runRecorderBench(request, to: bench)
     }
     HubPerf.log("recorder: launch edit=\(request.edit ?? "-")")
     if !recorderInstance.claim() {
@@ -643,10 +653,10 @@ private func runHeadlessJSON(_ render: @escaping () async throws -> [String: Any
         NSApp.setActivationPolicy(.prohibited)
         Task {
             do {
-                FileHandle.standardOutput.write(Data(jsonLine(try await render()).utf8))
+                AnswerPipe.write(Data(jsonLine(try await render()).utf8))
                 exit(0)
             } catch {
-                FileHandle.standardOutput.write(Data(jsonLine(["ok": false, "error": explained(error)]).utf8))
+                AnswerPipe.write(Data(jsonLine(["ok": false, "error": explained(error)]).utf8))
                 exit(1)
             }
         }
@@ -741,12 +751,12 @@ private func runHeadlessExport(source: String, out: String?, size: EditProject.O
                 let line = json
                     ? jsonLine(RecorderRenders.exportAnswer(result))
                     : "\(result.url.path) (\(ByteFormat.file(result.bytes)), \(String(format: "%.1f", result.seconds)) s)\n"
-                FileHandle.standardOutput.write(Data(line.utf8))
+                AnswerPipe.write(Data(line.utf8))
                 exit(0)
             } catch {
                 let message = explained(error)
                 HubPerf.log("recorder.export failed: \(message)")
-                FileHandle.standardOutput.write(Data((json ? jsonLine(["ok": false, "error": message]) : "error: \(message)\n").utf8))
+                AnswerPipe.write(Data((json ? jsonLine(["ok": false, "error": message]) : "error: \(message)\n").utf8))
                 exit(1)
             }
         }

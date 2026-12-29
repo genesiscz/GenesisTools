@@ -6,6 +6,7 @@ struct WordsBanner: View {
     let confirm: () -> Void
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.wordsBanner")
         VStack(alignment: .leading, spacing: 8) {
             Text("This clip has no words").font(ClipsFont.name(15))
             Text(verbatim: "\(question.reason) Captions and effects with text need them.").font(ClipsFont.read()).foregroundStyle(.secondary)
@@ -27,6 +28,7 @@ struct VersionPicker: View {
     let pick: (String) -> Void
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.versionPicker")
         VStack(alignment: .leading, spacing: 2) {
             ForEach(versions) { version in
                 Button { pick(version.id) } label: {

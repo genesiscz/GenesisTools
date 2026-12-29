@@ -1,4 +1,5 @@
 import Foundation
+import GenesisKitEditing
 
 /// One typed change to an edit, the `EditOp` union of src/utils/recording-editor/project.ts (`editOpSchema`), as the
 /// window sends it to the recorder service (`edit.apply`, `gesture.preview`). The TypeScript side owns every rule; this
@@ -62,6 +63,9 @@ enum EditOp: Equatable {
     case moveToLane(MoveToLane)
     case range(RangeAction)
     case setZoom(SetZoom)
+    case key(Key)
+    case unkey(Unkey)
+    case moveKey(MoveKey)
     case setRedaction(SetRedaction)
     case setText(SetText)
     case splitText(SplitText)
@@ -114,7 +118,7 @@ enum EditOp: Equatable {
         ExportSettings.self, Reset.self, Clicks.self, Keys.self, Captions.self, Motion.self, Cursor.self, Frame.self,
         Camera.self, CameraHide.self, CameraShow.self, RemoveIdle.self, CutWords.self, CutFillers.self, Denoise.self,
         Normalize.self, Lanes.self, AddLane.self, RemoveLane.self, MoveLane.self, MoveToLane.self, RangeAction.self,
-        SetZoom.self, SetRedaction.self, SetText.self, SplitText.self, SetShape.self, Trim.self, DeleteClip.self,
+        SetZoom.self, Key.self, Unkey.self, MoveKey.self, SetRedaction.self, SetText.self, SplitText.self, SetShape.self, Trim.self, DeleteClip.self,
         MoveClip.self, ClipSpeed.self, Duplicate.self, RemoveClickCircles.self, RenameLane.self,
         // R4 voiceover clips, 8 music ducking
         Voiceover.self, Unvoiceover.self, Ducking.self, CaptionsStyle.self, ProgressBar.self,
@@ -189,6 +193,9 @@ enum EditOp: Equatable {
         case let .moveToLane(op): op
         case let .range(op): op
         case let .setZoom(op): op
+        case let .key(op): op
+        case let .unkey(op): op
+        case let .moveKey(op): op
         case let .setRedaction(op): op
         case let .setText(op): op
         case let .splitText(op): op
@@ -315,6 +322,8 @@ extension EditOp {
         var corner: Double?
         var soft: Double?
         var shadow: Double?
+        var opacity: Double?
+        var turn: Double?
         var track: [EditProject.MediaLayer.Key]?
         var startUs: Int64?
         var endUs: Int64?
@@ -331,6 +340,8 @@ extension EditOp {
         var y: Double?
         var width: Double?
         var opacity: Double?
+        /// Degrees, clockwise; 0 is straight.
+        var turn: Double?
         /// Omitted leaves the shape alone. JSON null restores the file's own rectangle.
         var shape: EditProject.CameraShape??
         var corner: Double?
@@ -432,6 +443,7 @@ extension EditOp {
         var target: EditProject.ZoomTarget?
         var easeInMs: Int?
         var easeOutMs: Int?
+        var track: [ZoomKey]?
         var op: EditOp { .zoom(self) }
     }
 
@@ -512,6 +524,8 @@ extension EditOp {
         var words: [Word]?
         var voice: EditProject.TextVoice?
         var speaker: Int?
+        var opacity: Double?
+        var turn: Double?
         var track: [Key]?
         var op: EditOp { .text(self) }
 
@@ -524,6 +538,10 @@ extension EditOp {
             var at: Double
             var x: Double
             var y: Double
+            var size: Double?
+            var opacity: Double?
+            var turn: Double?
+            var ease: MotionEase?
         }
     }
 
@@ -911,7 +929,50 @@ extension EditOp {
         var focus: Point?
         var easeInMs: Int?
         var easeOutMs: Int?
+        /// New keys in place of its own; an empty list ends the movement.
+        var track: [ZoomKey]?
         var op: EditOp { .setZoom(self) }
+    }
+
+    /// A key of a zoom at source seconds.
+    struct ZoomKey: Codable, Equatable {
+        var at: Double
+        var scale: Double
+        var x: Double
+        var y: Double
+        var ease: MotionEase?
+    }
+
+    /// One key of a text (size), a layer (width) or a zoom (scale); what is left out is what it has at that second.
+    struct Key: EditOpPayload {
+        static let tag = "key"
+        var id: String
+        var at: Double
+        var x: Double?
+        var y: Double?
+        var width: Double?
+        var size: Double?
+        var scale: Double?
+        var opacity: Double?
+        var turn: Double?
+        var ease: MotionEase?
+        var op: EditOp { .key(self) }
+    }
+
+    /// Without `at` all keys go.
+    struct Unkey: EditOpPayload {
+        static let tag = "unkey"
+        var id: String
+        var at: Double?
+        var op: EditOp { .unkey(self) }
+    }
+
+    struct MoveKey: EditOpPayload {
+        static let tag = "moveKey"
+        var id: String
+        var at: Double
+        var to: Double
+        var op: EditOp { .moveKey(self) }
     }
 
     struct SetRedaction: EditOpPayload {
@@ -954,6 +1015,9 @@ extension EditOp {
         var words: OrNone<[Text.Word]>?
         var voice: String?
         var speaker: OrNone<Int>?
+        /// 1 and 0 take these away.
+        var opacity: Double?
+        var turn: Double?
         var track: OrNone<[Text.Key]>?
         var op: EditOp { .setText(self) }
     }
@@ -1224,6 +1288,10 @@ extension EditOp.Layer {
         y = try c.decodeIfPresent(Double.self, forKey: .y)
         width = try c.decodeIfPresent(Double.self, forKey: .width)
         opacity = try c.decodeIfPresent(Double.self, forKey: .opacity)
+        turn = try c.decodeIfPresent(Double.self, forKey: .turn)
+        corner = try c.decodeIfPresent(Double.self, forKey: .corner)
+        soft = try c.decodeIfPresent(Double.self, forKey: .soft)
+        shadow = try c.decodeIfPresent(Double.self, forKey: .shadow)
         if c.contains(.shape) { shape = .some(try c.decodeIfPresent(EditProject.CameraShape.self, forKey: .shape)) }
         if c.contains(.crop) { crop = .some(try c.decodeIfPresent(EditProject.MediaLayer.Crop.self, forKey: .crop)) }
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden)

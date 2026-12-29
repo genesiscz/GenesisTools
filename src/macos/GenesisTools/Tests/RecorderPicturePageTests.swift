@@ -33,8 +33,26 @@ final class RecorderPicturePageTests: XCTestCase {
         }
     }
 
+    /// "Corner" was pressed first and a square file chosen after it: it stood partly above a wide movie.
+    func testAPlaceThatIsTakenFirstFitsTheFileThatIsChosenAfterIt() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("place-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("from"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let square = try XCTUnwrap(CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+        let file = folder.appendingPathComponent("from/square.png")
+        try XCTUnwrap(NSBitmapImageRep(cgImage: square).representation(using: .png, properties: [:])).write(to: file)
+        let (model, link) = link { $0.source.video = folder.appendingPathComponent("movie.mp4").path }
+        let place = try XCTUnwrap(LayerPlace.all.first { $0.id == "corner" })
+        XCTAssertTrue(model.acceptLayerFile(file, in: place))
+        for _ in 0..<300 where !link.sentTags.contains("layerAdd") { try await Task.sleep(for: .milliseconds(10)) }
+        let op = try XCTUnwrap(link.sentOps.last), y = try XCTUnwrap(op["y"] as? Double), height = 0.3 * 16 / 9
+        XCTAssertEqual(op["width"] as? Double, 0.3)
+        XCTAssertEqual(y - height / 2, 0.04, accuracy: 0.001, "its room over it, and nothing above the movie")
+    }
+
     func testANumberUnderTheHandIsOneOpAndEndsAMovement() throws {
-        let (model, link) = link { $0.layers?.media[0].track = [.init(atUs: 0, x: 0.1, y: 0.1, width: 0.2)] }
+        // Measured in the movie: many places, and none says how it is reached.
+        let (model, link) = link { $0.layers?.media[0].track = (0..<20).map { .init(atUs: Int64($0) * 100_000, x: 0.1, y: 0.1, width: 0.2) } }
         model.changeLayer("l") { $0.shadow = 0.3 }
         model.changeLayer("l") { $0.shadow = 0.6 }
         XCTAssertNotNil(try layer(model).track, "a shadow leaves it moving")
@@ -108,4 +126,66 @@ final class RecorderPicturePageTests: XCTestCase {
         before.cards = after.cards
         XCTAssertEqual(PicturePage.tool(link { $0.cards = after.cards }.0).says(link().0.toolContext)?.contains("an intro"), true)
     }
+
+    // MARK: The preview
+
+    func testANoteKeepsItsHandlesInTheToolOfTheNotes() throws {
+        try XCTSkipUnless(RecorderSkin.isCutout, "the classic look has no tool of its own for notes")
+        let (model, _) = link()
+        model.tool = .notes
+        XCTAssertEqual(PreviewView.handles(model), .marks)
+    }
+
+    func testAClickChoosesUnlessTheSettingSaysItOnlyPlays() throws {
+        let (model, _) = link(), suite = "preview-click-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var clicks = 0
+        model.onClick = { _, _ in clicks += 1; return true }
+        let size = CGSize(width: 200, height: 100), at = CGPoint(x: 50, y: 50)
+        XCTAssertTrue(PreviewView.clickTakes(model, at: at, size: size, alwaysChooses: false, defaults: defaults))
+        defaults.set(false, forKey: PreviewView.clickSelectsKey)
+        XCTAssertFalse(PreviewView.clickTakes(model, at: at, size: size, alwaysChooses: false, defaults: defaults))
+        XCTAssertEqual(clicks, 1, "the picture was not asked, so the click goes on to play")
+        XCTAssertTrue(PreviewView.clickTakes(model, at: at, size: size, alwaysChooses: true, defaults: defaults), "a window with no play on a click")
+    }
+
+    func testThePreviewIsComparedByWhatItShows() {
+        let (model, _) = link(), (other, _) = link()
+        XCTAssertTrue(PreviewView(model: model, still: nil, clickNothing: {}) == PreviewView(model: model, still: nil, clickNothing: {}))
+        XCTAssertFalse(PreviewView(model: model, still: nil) == PreviewView(model: model, still: nil, clickNothing: {}))
+        XCTAssertFalse(PreviewView(model: model, still: nil) == PreviewView(model: other, still: nil))
+    }
+
+    func testAPictureIsNeverShownForAnotherKeyAndAnOvertakenReadIsDropped() async {
+        let pictures = LatestPicture<String, String>()
+        await pictures.read("a") { "first" }
+        XCTAssertEqual(pictures.picture(for: "a"), "first")
+        XCTAssertNil(pictures.picture(for: "b"), "the read of b has not started: a's picture is not b's")
+        var release: CheckedContinuation<Void, Never>?
+        let slow = Task { await pictures.read("b") { await withCheckedContinuation { release = $0 }; return "late" } }
+        while release == nil { await Task.yield() }
+        XCTAssertNil(pictures.picture(for: "a"), "nothing of the old key stays while the new one is read")
+        await pictures.read("c") { "third" }
+        release?.resume()
+        await slow.value
+        XCTAssertEqual(pictures.picture(for: "c"), "third", "the read that was overtaken changes nothing")
+        XCTAssertNil(pictures.picture(for: "b"))
+    }
+
+    // MARK: The rows of the classic lists
+
+    func testARowComparesByWhatItShowsAndItsClickReadsTheElementAsItIsNow() throws {
+        XCTAssertTrue(TextNoteLine(words: "Hi", range: "0:01", selected: false, choose: {}, delete: {})
+            == TextNoteLine(words: "Hi", range: "0:01", selected: false, choose: {}, delete: {}))
+        XCTAssertFalse(TextNoteLine(words: "Hi", range: "0:01", selected: false, choose: {}, delete: {})
+            == TextNoteLine(words: "Hi", range: "0:01", selected: true, choose: {}, delete: {}))
+        let (model, _) = link { $0.redactions = [.init(id: "r", startUs: 3_000_000, endUs: 4_000_000, x: 0.1, y: 0.1, width: 0.2, height: 0.2)] }
+        model.toggleRedaction("r")
+        XCTAssertEqual(model.selectedRedaction, "r")
+        XCTAssertEqual(model.clock.outUs, 3_000_000, accuracy: 50_000)
+        model.toggleRedaction("r")
+        XCTAssertNil(model.selectedRedaction)
+    }
+
 }

@@ -1,5 +1,5 @@
 import { faceSpans } from "./face-spans";
-import { looksOf, seenEvents } from "./seen-events";
+import { handOnFaceOf, looksOf, seenEvents } from "./seen-events";
 import { round } from "./series";
 import { ClipSignal, type SignalInput, type SignalSpan } from "./types";
 
@@ -31,20 +31,24 @@ export class HandFaceSignal extends ClipSignal {
             return [];
         }
 
-        const events = seenEvents(picture, ({ frame }) => frame.handOnFace ?? null, {
+        const events = seenEvents({
+            picture,
+            value: ({ frame }) => frame.handOnFace ?? null,
             open: TOUCHES,
             keep: HOLDS,
             leastSec: 0.6,
         });
-        const alone = looksOf(picture).filter((look) => look.length === 1);
-        const usual =
-            alone.filter(([{ frame }]) => (frame.handOnFace ?? 0) >= TOUCHES).length / Math.max(1, alone.length);
+        const alone = looksOf(picture)
+            .filter((look) => look.length === 1)
+            .flatMap(([{ frame }]) => handOnFaceOf(frame) ?? []);
+        const usual = alone.filter((hand) => hand >= TOUCHES).length / Math.max(1, alone.length);
         const spans = faceSpans(events, {
             fullZ: 1,
             fullSec: 3,
             say: (seconds) => `he has a hand on his face${seconds}`,
         });
-        const free = picture.frames.filter((frame) => !frame.movesOnly && (frame.handOnFace ?? 0) < HOLDS);
+        // A frame in which nobody looked for a hand does not show a free one.
+        const free = picture.frames.filter((frame) => !frame.movesOnly && (handOnFaceOf(frame) ?? HOLDS) < HOLDS);
         const comesUp = (span: SignalSpan) =>
             span.toSec - span.fromSec < RESTS_SEC &&
             free.filter(({ atSec }) => atSec < span.fromSec && atSec >= span.fromSec - COMES_WITHIN_SEC).length >=

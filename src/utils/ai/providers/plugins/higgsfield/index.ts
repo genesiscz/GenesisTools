@@ -18,7 +18,7 @@ export const higgsfieldPlugin: ProviderPlugin = {
             providerId: HIGGSFIELD,
             billed: true,
             language: noChat(HIGGSFIELD, "videos"),
-            video: (modelId) => restVideoModel(higgsfieldVideo(apiKey, ctx.fetch), modelId),
+            video: (modelId) => restVideoModel(higgsfieldVideo({ credentials: apiKey, transport: ctx.fetch }), modelId),
         };
     },
 };

@@ -81,6 +81,7 @@ extension EditorModel {
 
     func export() {
         guard exportProgress == nil, !exportWaiting else { return }
+        HubMainBusy.measure("recorder.export.start")
         exportWaiting = true
         afterGesturesSaved { [weak self] saved in
             guard let self else { return }
@@ -96,6 +97,7 @@ extension EditorModel {
             return
         }
         let part = exportPart
+        let hasMarkers = !markers.isEmpty
         let rendered = Self.exportedProject(project, part: part)
         let facts = sourceAudioFacts
         // A part takes its own `-part-<from>-<to>` name, so it never lands on the whole edit's file name.
@@ -127,7 +129,7 @@ extension EditorModel {
                 self?.exportProgress = nil
                 self?.showExport("Exported \(result.url.lastPathComponent) (\(ByteFormat.file(result.bytes)), \(String(format: "%.1f", result.seconds)) s).",
                                  warnings: result.warnings)
-                self?.finishExport(result.url, part: part)
+                self?.finishExport(result.url, part: part, of: project, hasMarkers: hasMarkers)
                 self?.reveal(result.url)
             } catch is CancellationError {
                 self?.exportProgress = nil
@@ -144,13 +146,25 @@ extension EditorModel {
     /// After the window's export: the subtitle file and the markers as chapters, by `tools recorder finish` (the same
     /// step the CLI and the REPL run); an export through `tools recorder export` (a GIF, a WebM, an MP4 with cleaned
     /// sound) gets it from that command itself.
-    private func finishExport(_ movie: URL, part: (fromUs: Int64, toUs: Int64)?) {
-        guard project.export.subtitles != nil || (project.export.chapters != false && !markers.isEmpty) else { return }
-        var argv = ["recorder", "finish", store.url.path, movie.path]
+    /// Both are made from `exported`, the edit that the movie was rendered from: the file may have moved on since.
+    func finishExport(_ movie: URL, part: (fromUs: Int64, toUs: Int64)?, of exported: EditProject, hasMarkers: Bool) {
+        guard exported.export.subtitles != nil || (exported.export.chapters != false && hasMarkers) else { return }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("recorder-finish-\(UUID().uuidString)")
+        let snapshot = scratch.appendingPathComponent("export.edit.json")
+        do {
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            try exported.encoded().write(to: snapshot)
+        } catch {
+            HubPerf.log("recorder.export: the exported edit could not be written: \(error.localizedDescription)")
+            show("Exported, but without subtitles and chapters: \(error.localizedDescription)", error: true)
+            return
+        }
+        var argv = ["recorder", "finish", snapshot.path, movie.path]
         if let part {
             argv += ["--from", String(format: "%.3f", Double(part.fromUs) / 1_000_000), "--to", String(format: "%.3f", Double(part.toUs) / 1_000_000)]
         }
-        ToolsRunner.run(argv) { [weak self] status, stdout, stderr in
+        runToolsCommand(argv) { [weak self] status, stdout, stderr in
+            try? FileManager.default.removeItem(at: scratch)
             let warning = stderr.split(separator: "\n").last.map(String.init)
             HubPerf.log("recorder.export: finish exit \(status) \(stdout.split(separator: "\n").last.map(String.init) ?? "")")
             if status != 0 || warning != nil {
@@ -264,6 +278,7 @@ extension EditorModel {
         let revision = project.revision
         guard checkedRevision != revision else { return }
         checkedRevision = revision
+        checkFailure = nil
         movie("check", argv: ["recorder", "check", store.url.path], timeout: 60) { [weak self] result, stdout in
             guard let self, self.project.revision == revision else { return }
             let data: Data? = switch result {
@@ -272,7 +287,12 @@ extension EditorModel {
             case .failure: nil
             }
             guard let data, let issues = Self.issues(fromCheck: data) else {
-                if case let .failure(failure) = result { HubPerf.log("recorder.check failed: \(failure.reason)") }
+                let reason = if case let .failure(failure) = result { failure.reason } else { "The check gave no answer that can be read." }
+                HubPerf.log("recorder.check failed: \(reason)")
+                // An old list would describe an earlier edit.
+                self.issues = []
+                self.issuesRevision = revision
+                self.checkFailure = reason
                 self.checkedRevision = nil
                 return
             }
@@ -284,6 +304,8 @@ extension EditorModel {
     /// The issues of a `tools recorder check` answer. Each action's ops go back to `tools recorder apply` as they
     /// came, so they are kept as raw JSON beside the decoded issue.
     nonisolated static func issues(fromCheck data: Data) -> [EditIssue]? {
+        let span = HubPerf.begin("recorder.export.issues", "\(data.count) bytes")
+        defer { span.end() }
         guard let answer = try? JSONDecoder().decode(CheckAnswer.self, from: data) else { return nil }
         let raw = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["issues"] as? [[String: Any]]
         return answer.issues.enumerated().map { index, issue in
@@ -303,12 +325,12 @@ extension EditorModel {
     static let copyAfterExportKey = "recorder.export.copyToClipboard"
 
     private func reveal(_ url: URL) {
-        if UserDefaults.standard.object(forKey: Self.copyAfterExportKey) as? Bool ?? false {
+        if UserDefaults.standard.flag(Self.copyAfterExportKey, false) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.writeObjects([url as NSURL])
             HubPerf.log("recorder.export: copied \(url.lastPathComponent) to the clipboard")
         }
-        let reveal = UserDefaults.standard.object(forKey: Self.revealAfterExportKey) as? Bool ?? true
+        let reveal = UserDefaults.standard.flag(Self.revealAfterExportKey, true)
         if reveal { PathOpener.reveal(url.path) }
     }
 

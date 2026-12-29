@@ -9,6 +9,7 @@ struct FirstStart: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.firstStart")
         let wide = size.width >= 900
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {

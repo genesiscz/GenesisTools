@@ -11,11 +11,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { applyEdit } from "@app/recorder/lib/movie-client";
 import { CLIP_PROVIDERS } from "@app/video/clips/providers";
 import type { ClipProvider } from "@app/video/clips/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { jsonItems, jsonMembers, skipJsonSpace } from "@genesiscz/utils/json-spans";
-import { projectPathFor, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
+import { formatOfAspect } from "@genesiscz/utils/recording-editor/formats";
+import { projectPathFor, readProject, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
 import { VaultKeyDeniedError } from "@genesiscz/utils/security/keyring/app-gate";
 import { z } from "zod";
@@ -665,6 +667,10 @@ describe("the clips service on its socket", () => {
         expect(existsSync(ground.path)).toBe(true);
         expect(ground.note).toBeNull();
         await expect(call("proposal.still", { clipId: clip.id })).rejects.toThrow("Name the second");
+        // The page of a video counts what the clip plays, and two seconds are out before its fourth one.
+        await call("piece.cut", { clipId: clip.id, fromSec: 1, toSec: 3 });
+        expect((await call("proposal.still", { clipId: clip.id, playsAtSec: 2 })).atSec).toBe(4);
+        await call("clip.undo", { clipId: clip.id });
         const hooked = await call("clip.hook.set", { clipId: clip.id, text: "Nobody saw it" });
         expect(hooked.hook?.text).toBe("Nobody saw it");
         const other = await call("proposal.still", { clipId: clip.id, hook: "Somebody saw it", atSec: 1 });
@@ -814,7 +820,13 @@ describe("the clips service on its socket", () => {
                 values: { text: "Hello" },
             });
             expect(second.items.find((item) => item.id === second.made)?.toSec).toBe(12);
-            await call("item.copyLook", { clipId: clip.id, from: added.made ?? "", to: "same-kind" });
+            // A note and a text are two kinds for a person, so "same-kind" of a note does not reach a text.
+            await expect(
+                call("item.copyLook", { clipId: clip.id, from: added.made ?? "", to: "same-kind" })
+            ).rejects.toThrow("no other element of this kind");
+            await call("item.copyLook", { clipId: clip.id, from: added.made ?? "", to: [second.made ?? ""] });
+            const takers = await call("item.takers", { clipId: clip.id, from: added.made ?? "" });
+            expect(takers.clips.every((other) => other.clipId !== clip.id)).toBe(true);
             const dressed = await call("item.get", { clipId: clip.id, id: second.made ?? "" });
             expect(dressed.values).toMatchObject({ look: "bar-plate", text: "Hello" });
             const closer = await call("item.add", {
@@ -943,6 +955,39 @@ describe("the clips service on its socket", () => {
         expect(seen.look.layout.value).toBe("whole");
         expect(seen.facts.faceSec).not.toBeNull();
 
+        // The frame tool gives the clip another shape: its layout is laid out again for it, so nothing is cut through.
+        const reach = () =>
+            (readProject(projectPathFor(fresh.movie)).layers?.media ?? [])
+                .filter((layer) => layer.source === "movie")
+                .map(({ y, width, crop = { width: 1, height: 1 } }) => {
+                    const { source, frame } = readProject(projectPathFor(fresh.movie));
+                    const canvas = formatOfAspect(frame?.aspect)?.full ?? { width: 9, height: 16 };
+                    const tall = (width * canvas.width * crop.height * source.height) / (crop.width * source.width);
+                    const half = tall / canvas.height / 2;
+                    return { top: y - half, bottom: y + half };
+                });
+        await call("clip.look", { clipId: fresh.id, look: { layout: "steady" } });
+        expect(reach().length).toBeGreaterThan(0);
+        await applyEdit(fresh.movie, [{ op: "frame", aspect: "1:1" }]);
+        await call("clip.settle", { clipId: fresh.id });
+        expect(reach().length).toBeGreaterThan(0);
+        expect(Math.min(...reach().map(({ top }) => top))).toBeGreaterThan(-0.01);
+        expect(Math.max(...reach().map(({ bottom }) => bottom))).toBeLessThan(1.01);
+        // The shape and its layout are one wish: one undo takes both back, and one redo makes both again.
+        const aspectNow = () => readProject(projectPathFor(fresh.movie)).frame?.aspect ?? "9:16";
+        const squareLayers = readProject(projectPathFor(fresh.movie)).layers;
+        const unshaped = await call("clip.undo", { clipId: fresh.id });
+        expect(aspectNow()).not.toBe("1:1");
+        expect(unshaped.redo).not.toContain("Laid out");
+        const shaped = await call("clip.redo", { clipId: fresh.id });
+        expect(aspectNow()).toBe("1:1");
+        expect(shaped.undo).not.toContain("Laid out");
+        expect(readProject(projectPathFor(fresh.movie)).layers).toEqual(squareLayers);
+        await applyEdit(fresh.movie, [{ op: "frame", aspect: "9:16" }]);
+        await call("clip.settle", { clipId: fresh.id });
+        expect(reach().length).toBeGreaterThan(0);
+        expect(Math.max(...reach().map(({ bottom }) => bottom))).toBeLessThan(1.01);
+
         // The same clip in a wide video: every tool names the shape, and the clip itself stays as it is.
         const wide = { clipId: fresh.id, format: "16x9" };
         const uprightClip = await call("clip.get", { clipId: fresh.id });
@@ -954,6 +999,15 @@ describe("the clips service on its socket", () => {
         );
         const written = await call("item.add", { ...wide, kind: "text", atSec: 2, values: { text: "By hand" } });
         expect(written.items.some(({ id, title }) => id === written.made && title.includes("By hand"))).toBe(true);
+        // A key and a copied look are steps of the shape that is on the screen.
+        const wideText = written.made ?? "";
+        const keyedWide = await call("item.set", { ...wide, id: wideText, values: { key: { at: 3, size: 0.08 } } });
+        expect(keyedWide.items.find(({ id }) => id === wideText)?.keys).toMatchObject([{ at: 3, size: 0.08 }]);
+        const lookedWide = await call("item.copyLook", { ...wide, from: wideText, to: "same-kind" });
+        expect(lookedWide.undo).toBe("Look of By hand for one more");
+        await call("clip.undo", wide);
+        await call("clip.undo", wide);
+        expect((await call("item.list", wide)).items.every(({ keys }) => !keys)).toBe(true);
         expect((await call("proposal.still", { ...wide, atSec: 3 })).path).toContain("16x9-still");
         expect(await call("clip.get", { clipId: fresh.id })).toEqual(uprightClip);
         // A cut is one thing in every shape, and one Undo goes over all of it.
@@ -1086,6 +1140,10 @@ describe("the clips service on its socket", () => {
         expect((await call("publisher.disconnect", site)).removed).toBe(true);
         const ownPage = { platform: "tiktok" as const, url: "https://www.tiktok.com/@alice-clips" };
         const made = await call("channel.add", { name: "Alice Clips", accounts: [ownPage] });
+        const seenBy = { channelId: made.channel.id, platform: made.channel.accounts[0].platform };
+        const strict = await call("audience.account", { ...seenBy, level: "every-app" });
+        expect(strict.channel.accounts[0].audience).toBe("every-app");
+        await call("audience.account", { ...seenBy, level: null });
         expect(made.channel).toMatchObject({ id: "alice-clips", scope: { kind: "mixed" }, accounts: [ownPage] });
         expect((await call("channel.add", { name: "Alice Clips", accounts: [ownPage] })).channel.id).toBe(
             "alice-clips-2"
@@ -1187,10 +1245,22 @@ describe("the clips service on its socket", () => {
             expect((await call("compilation.redo", { id })).entries[0].id).toBe(second);
             expect((await call("compilation.reset", { id, items: ["plan-intro"] })).byHand).toEqual([]);
             expect((await call("compilation.get", { id })).toRender.draft.parts).toBe(1);
+            expect((await call("audience.video", { id })).level).toBeNull();
+            await call("compilation.set", { id, change: { op: "audience", audience: "every-app" } });
+            expect((await call("audience.video", { id })).level).toBe("every-app");
+            await call("compilation.undo", { id });
             expect((await call("compilation.chapters", { id })).why).toContain("this video has 2 clips");
+            const post = await call("compilation.post", { id });
+            expect(post.source).toContain("No model is asked");
+            // The movie of this clip is invented, so no picture can be taken of it, and the page hears why.
+            expect([post.thumbnail.proposals, post.thumbnail.why !== null]).toEqual([[], true]);
+            const choice = { entry: first, atSec: 0, text: "Two of them", look: "split" };
+            await expect(call("compilation.thumbnail", { id, choice })).rejects.toThrow();
             expect((await call("compilation.face", { id, entry: first })).format).toBe("16x9");
             expect((await call("compilation.clippers", { streamer: "streamer-a" })).shown).toBe(true);
             await expect(call("compilation.still", { id, atSec: 1 })).rejects.toThrow("Build it first");
+            // The movie of this clip is invented, so nothing can be drawn of it either.
+            await expect(call("compilation.movie", { id, entry: first })).rejects.toThrow();
             await expect(call("compilation.card", { id, card: "intro" })).rejects.toThrow("no intro");
 
             for (const answer of [
@@ -1263,6 +1333,23 @@ describe("the clips service on its socket", () => {
         ]);
         // Nothing was turned over yet, so nothing goes back.
         expect((await call("audience.turn", { clipId: clip.id, hidden: null })).audience?.byHand).toBe(0);
+        await expect(call("audience.turn", { clipId: clip.id, hidden: true })).rejects.toThrow("Name the words");
+        const mixed = await call("audience.how", { clipId: clip.id, set: "duck", values: { loud: 0.3 } });
+        expect(mixed.audience).toMatchObject({ set: null, mix: { sound: "duck", loud: 0.3 } });
+        await expect(call("audience.how", { clipId: clip.id, set: "nobody" })).rejects.toThrow("nobody");
+        const honk = { sound: "horn", letters: "word", instead: "honk" };
+        const { set } = await call("audience.save", { title: "Goose", values: honk });
+        const { sets, ways } = await call("audience.sets", { clipId: clip.id });
+        expect(sets.at(-1)).toMatchObject({ id: set.id, title: "Goose", own: true });
+        expect(ways.sounds.map(({ id }) => id)).toContain("backwards");
+        expect(await call("audience.forget", { set: set.id })).toEqual({ removed: true });
+        const learned = { clipId: clip.id, text: "zoinks", rude: true, scope: "streamer" } as const;
+        expect((await call("audience.learn", learned)).audience?.level).toBe("grown-ups");
+        // The movie of this test has no sound to hide a word in; audience.test.ts draws one from a real movie.
+        await expect(call("audience.preview", { clipId: clip.id, set: "duck" })).rejects.toThrow(
+            /no video|ffmpeg is missing/u
+        );
+        await call("clip.undo", { clipId: clip.id });
         const lineOne = inWords.lines[0];
         const rewritten = await call("clip.words.set", { clipId: clip.id, n: lineOne.n, text: `${lineOne.text} hele` });
         expect(rewritten.lines[0].text).toBe(`${lineOne.text} hele`);

@@ -42,6 +42,19 @@ final class RecorderCaptionBlocksTests: XCTestCase {
         XCTAssertEqual(ids([caption("a", 0, 3), caption("b", 3, 4)], 50), [["a"], ["b"]])
     }
 
+    func testASettingKeepsEveryCaptionOnItsOwn() throws {
+        let name = "captions-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(false, forKey: CaptionBlocks.joinKey)
+        let captions = (0..<3).map { caption("\($0)", Double($0), Double($0) + 1) }
+        XCTAssertEqual(CaptionBlocks.joined(captions, chosen: nil, defaults: defaults) { _ in 10 }.map { $0.map(\.item.id) }, [["0"], ["1"], ["2"]])
+    }
+
+    func testTheRoomForANameEndsAtTheNextFlag() {
+        XCTAssertEqual(TimelineView.markRoom(100, [100, 180, 400]), 68)
+        XCTAssertEqual(TimelineView.markRoom(400, [100, 180, 400]), .infinity)
+    }
+
     func testANameOfAChapterEndsBeforeTheNextOne() throws {
         let name = "Alice: the longest run of the evening"
         XCTAssertEqual(TimelineView.markLabel(name, room: .infinity), name)

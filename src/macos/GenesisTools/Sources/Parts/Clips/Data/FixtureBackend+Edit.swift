@@ -22,6 +22,7 @@ extension FixtureBackend {
                         choice["value"] = value
                         look[part] = choice
                     }
+                    if part == "audience", let level = value as? String { Self.level(level, in: &clip) }
                     let isOn = (value as? String).map { $0 != "none" } ?? (value as? Bool ?? false)
                     if let row = ["captions": "p2", "zooms": "p3", "chat": "p4"][part] { Self.edit(&clip, row) { $0["state"] = isOn ? "accepted" : "proposed" } }
                 }
@@ -88,6 +89,7 @@ extension FixtureBackend {
             put(whole: next, clip: id)
             return detail(id)
         case "clip.words", "clip.words.set", "clip.words.replace": return words(method, asked, clip: id)
+        case _ where method.hasPrefix("audience."): return audience(method, asked, clip: id)
         case "proposal.still": return still(asked, clip: id)
         default: return method.hasPrefix("layout.") ? layouts(method, asked, clip: id) : elements(method, asked, clip: id) ?? captions(method, asked, clip: id)
         }

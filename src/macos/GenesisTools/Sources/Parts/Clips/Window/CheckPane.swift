@@ -6,7 +6,10 @@ struct CheckResult: View {
     @Binding var caption: String
     @Environment(\.clipsSkin) private var skin
 
-    var body: some View { result }
+    var body: some View {
+        let _ = RenderProbe.hit("clips.checkResult")
+        result
+    }
 
     @ViewBuilder private var result: some View {
         switch model.check {
@@ -69,6 +72,7 @@ struct PublishedDesk: View {
     private var clipID: String? { model.clipID }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.publishedDesk")
         VStack(alignment: .leading, spacing: 12) {
             if channels.isEmpty {
                 NewAccountForm(model: model) { _ in model.runCheck(caption: nil) }
@@ -122,6 +126,7 @@ struct PublicationRow: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.publicationRow")
         HStack(spacing: 10) {
             SiteSign(platform: item.platform, size: 24)
             Text(verbatim: title).font(ClipsFont.name(14)).foregroundStyle(skin(.text)).lineLimit(1)

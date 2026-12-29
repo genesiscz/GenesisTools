@@ -50,7 +50,7 @@ extension EditorModel {
     /// A name for the change from `a` to `b`, and the tool that shows it. An add or a delete says so; several kinds of
     /// change at once are "Changes".
     nonisolated static func changeName(from a: EditProject, to b: EditProject) -> (name: String, tool: EditorToolID?) {
-        if let change = lookChange(from: a, to: b) { return change }
+        if let change = lookChange(from: a, to: b) ?? keyChange(from: a, to: b) { return change }
         let parts = changedParts(a, b).filter { $0 != "count" }
         if let change = EditOpDiff.laneOrLayerUndoName(from: a, to: b, parts: parts) { return change }
         // A lane change pins items to their lanes too, so it touches several parts at once.
@@ -59,7 +59,14 @@ extension EditorModel {
         guard let count = part.count else { return (part.name, part.tool) }
         let counts = (count(a), count(b))
         let named = (part.name, part.tool)
-        if part.key == "clips" { return (counts.1 > counts.0 ? "Split" : counts.1 < counts.0 ? "Delete Clip" : "Clip Change", .cut) }
+        // A cut inside a clip leaves two clips behind as a split does, and the movie is shorter.
+        // Fewer clips and a longer movie: a cut was put back, and its two sides are one clip again.
+        if part.key == "clips" {
+            let longer = b.outputDurationUs - a.outputDurationUs
+            if counts.1 > counts.0 { return (longer < 0 ? "Cut" : "Split", .cut) }
+            if counts.1 < counts.0 { return (longer > 0 ? "Put Back" : longer == 0 ? "Join" : "Delete Clip", .cut) }
+            return ("Clip Change", .cut)
+        }
         if counts.1 > counts.0 { return ("Add \(named.0)", named.1) }
         if counts.1 < counts.0 { return ("Delete \(named.0)", named.1) }
         return ("\(named.0) Change", named.1)

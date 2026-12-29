@@ -6,8 +6,11 @@ struct WholeClipPage: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.wholeClipPage")
         ToolPage(.clip, says: model.playsWords) {
-            if let look = model.look {
+            if model.shape != nil {
+                LayoutChoices(model: model, showsAll: true)
+            } else if let look = model.look {
                 LayoutsOfClip(model: model, look: look)
             }
         } chosen: {
@@ -17,7 +20,7 @@ struct WholeClipPage: View {
             Warnings(model: model)
             Ideas(model: model)
             InThePicture(model: model)
-            if let detail = model.clip.value { ToolSection("The post") { TitlePart(model: model, detail: detail) } }
+            if model.shape == nil, let detail = model.clip.value { ToolSection("The post") { TitlePart(model: model, detail: detail) } }
             if let told = model.clip.value?.told { ToolSection("Why this moment") { StoryPart(model: model, told: told) } }
         }
         .keys { Button("All tools") { model.tool = nil }.buttonStyle(.clipsKey(.paper)).instantTooltip("Every tool, with what the clip has of it") }
@@ -30,10 +33,11 @@ private struct LayoutsOfClip: View {
     let look: ClipsLook
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.layoutsOfClip")
         ToolTiles(tiles, chosen: chosen, columns: 3, height: 142, title: { model.title(of: $0) }, pick: choose) { option in
             LayoutTile(option: option, picture: model.edit.tiles[shown(option)], note: option.blocked ?? model.edit.tileNotes[shown(option)])
         }
-        .task(id: Rest(second: (model.tileSecond * 5).rounded() / 5, isPlaying: model.player.isPlaying, look: look)) {
+        .clockTask({ Rest(second: model.player.isPlaying ? -1 : (model.tileSecond * 5).rounded() / 5, isPlaying: model.player.isPlaying, look: look) }) {
             // The small pictures show the moment that the large one shows, so they follow it where it rests.
             guard !model.player.isPlaying else { return }
             if model.edit.tiles.isEmpty { await model.pictures(andLayouts: false, within: .seconds(3)) } else { try? await Task.sleep(for: .milliseconds(400)) }
@@ -66,6 +70,7 @@ private struct LayoutTile: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.layoutTile")
         ZStack(alignment: .bottom) {
             Color.black
             if let picture { Color.clear.overlay { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fit) } } else { Snip(size: 20, mood: .works).padding(.bottom, 60) }
@@ -83,6 +88,7 @@ private struct WholeLook: View {
     let look: ClipsLook
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.wholeLook")
         ToolSection("The whole clip") {
             ToolLine("Captions") {
                 MenuButton(style: .clipsKey(.quiet), items: styles) { KeyLabel(title: styleName, symbol: "chevron.down") }.disabled(isOff)
@@ -91,14 +97,16 @@ private struct WholeLook: View {
             amount(.zooms, "Zooms")
             amount(.chat, "Chat")
             ToolLine("Effects") { choice(.mode) }.instantTooltip("How many effects the app puts in by itself")
-            ToolLine("New clips") {
-                MenuButton(style: .clipsKey(.quiet), items: starts) { KeyLabel(title: "Start like this one", symbol: "chevron.down") }
+            if model.shape == nil {
+                ToolLine("New clips") {
+                    MenuButton(style: .clipsKey(.quiet), items: starts) { KeyLabel(title: "Start like this one", symbol: "chevron.down") }
+                }
             }
         }
     }
 
     private var isOff: Bool { look.captions.value == "off" }
-    private var styleName: String { model.gallery.chosen?.title ?? look.captions.title }
+    private var styleName: String { model.captionStyleTitle ?? look.captions.title }
 
     private func styles() -> [MenuButtonItem] {
         model.captionLooks.map { style in .action(style.title, checked: style.id == look.captions.value) { model.set(.captions, to: style.id) } } + [.divider, .action("Every style…") { model.tool = .captions }]
@@ -131,6 +139,7 @@ private struct Warnings: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.warnings")
         if !model.warned.isEmpty {
             ToolSection("Look at \(model.warned.count == 1 ? "this" : "these \(model.warned.count)")") {
                 // lint-rules-ignore: short list (at most one row for each of the eight warnings)
@@ -155,6 +164,7 @@ struct Ideas: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.ideas")
         let open = model.blocks.filter { !model.isIn($0) }
         ToolSection("Ideas of the director") {
             if let job = model.jobs.first(where: { $0.target.clipId == model.clipID && ["clip.scan", "clip.propose"].contains($0.kind) }) {
@@ -188,6 +198,7 @@ private struct IdeaRow: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.ideaRow")
         HStack(spacing: 11) {
             Button { model.pick(proposal: idea.id) } label: {
                 HStack(spacing: 11) {
@@ -195,7 +206,7 @@ private struct IdeaRow: View {
                         Color.black
                         if let picture { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fill) }
                     }
-                    .frame(width: 34, height: 60).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: model.isWide ? 80 : 34, height: model.isWide ? 45 : 60).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 7) {
                             Text(verbatim: model.title(ofEffect: idea.effect)).font(ClipsFont.name(14)).foregroundStyle(skin(.text)).lineLimit(1)
@@ -228,14 +239,22 @@ private struct InThePicture: View {
     let model: ClipsWindowModel
     @Environment(\.clipsSkin) private var skin
 
-    private struct Thing: Identifiable { let ref: ItemRef; let title: String; let symbol: String; let tool: EditorToolID; var id: ItemRef { ref } }
+    private struct Thing: Identifiable, Equatable { let ref: ItemRef; let title: String; let symbol: String; let tool: EditorToolID; var id: ItemRef { ref } }
+    private struct Shown: Equatable { let at: String; let things: [Thing] }
 
     var body: some View {
-        let things = things(at: model.restSecond)
-        if !things.isEmpty {
-            ToolSection("In the picture at \(ClipsTime.clock(model.restSecond))") {
+        // The second moves with a playing clip and with the stream beside it. The list changes only when a thing comes or goes.
+        ClockReader({ Shown(at: ClipsTime.clock(model.restSecond), things: things(at: model.restSecond)) }) { shown in
+            list(shown)
+        }
+    }
+
+    @ViewBuilder private func list(_ shown: Shown) -> some View {
+        let _ = RenderProbe.hit("clips.inThePicture")
+        if !shown.things.isEmpty {
+            ToolSection("In the picture at \(shown.at)") {
                 VStack(spacing: 0) {
-                    ForEach(things) { thing in
+                    ForEach(shown.things) { thing in
                         Button { model.choose(thing.ref) } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: thing.symbol).font(.system(size: 11.5, weight: .bold)).foregroundStyle(skin(.ink)).frame(width: 24, height: 24)
@@ -274,7 +293,10 @@ private struct InThePicture: View {
 
 extension ClipsWindowModel {
     /// The second on screen while the clip stands. A page that read the running one would draw again ten times a second.
-    var restSecond: Double { layout.isOpen ? layout.second : player.isPlaying ? 0 : player.second }
+    var restSecond: Double { layout.isOpen && showsStream ? layout.second : player.isPlaying ? 0 : player.second }
+
+    /// The stream stands beside every page of an upright clip. A wide one takes that room, and has it only on the pages that ask for it.
+    private var showsStream: Bool { !isWide || tool == .clip || tool == .layout }
 
     /// "Face on top" is only true while the face is on top.
     func title(of option: ClipsLook.Option) -> String {
@@ -289,6 +311,7 @@ struct ClipGlance: View {
     let model: ClipsWindowModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.clipGlance")
         HStack(spacing: 4) {
             ForEach(Array(model.layout.moments.prefix(3).enumerated()), id: \.offset) { _, moment in
                 if let image = moment.image { Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fill).frame(width: 34, height: 24).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous)) }

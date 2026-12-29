@@ -8,6 +8,7 @@ import type { FileRef, MediaAsk } from "@genesiscz/utils/ai/catalog/media/types"
 import type { FailureCode, MediaFailure, MediaFeatures } from "@genesiscz/utils/ai/providers/plugin-types";
 import { NotSentError } from "@genesiscz/utils/ai/providers/rest-video-model";
 import type { TTSOptions, TTSResult } from "@genesiscz/utils/ai/types";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { APICallError, experimental_getVideoStatus, experimental_startVideo, generateImage, RetryError } from "ai";
 import type { Maker, Piece, Started } from "./drive";
@@ -214,7 +215,9 @@ export function videoMaker({
                         headers: { "idempotency-key": key },
                         maxRetries: ONCE,
                     });
-                    return { is: "running", operation };
+                    // Stored as JSON before it is checked, so an odd value never loses the name of a paid job.
+                    const plain = SafeJSON.parse(SafeJSON.stringify(operation), { strict: true });
+                    return { is: "running", operation: plain };
                 } catch (error) {
                     return notStarted(error, features);
                 }

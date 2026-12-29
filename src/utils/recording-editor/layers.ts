@@ -3,6 +3,7 @@ import { z } from "zod";
 import { LAYER_DEPTHS, namingMatte } from "./behind";
 import { CAMERA_SHAPES } from "./camera";
 import { recordingItemId } from "./item-ids";
+import { keyLookFields, keysWithout, laterKeys, turnSchema } from "./keys";
 import type { EditOp, EditProject, OpFacts } from "./project";
 
 export const MEDIA_LAYER_KINDS = ["image", "video"] as const;
@@ -25,6 +26,7 @@ export const layerKeySchema = z.object({
     y: z.number().min(0).max(1),
     width: z.number().min(0.05).max(1),
     crop: layerCropSchema.optional(),
+    ...keyLookFields,
 });
 export type LayerKey = z.infer<typeof layerKeySchema>;
 export const LAYER_TRACK_MAX = 600;
@@ -47,6 +49,8 @@ export const mediaLayerSchema = z.object({
     y: z.number().min(0).max(1).default(0.5),
     width: z.number().min(0.05).max(1).default(0.35),
     opacity: z.number().min(0).max(1).default(1),
+    /** Degrees, clockwise, about its middle. Absent: it stands straight. */
+    turn: turnSchema.optional(),
     shape: z.enum(CAMERA_SHAPES).optional(),
     hidden: z.boolean().default(false),
     name: z.string().max(40).optional(),
@@ -75,8 +79,8 @@ export const mediaLayerSchema = z.object({
     /** 0..1: how dark the soft shadow under it is. It has the shape of what is seen, also of a cut-out PNG. */
     shadow: z.number().min(0).max(1).optional(),
     /**
-     * Its places over time, in time order: it moves evenly from one to the next, and the ends hold. It wins over x, y,
-     * width and crop. A person who places the layer by hand ends the movement.
+     * Its places over time, in time order, each reached as its `ease` says, and the ends hold. It wins over x, y, width
+     * and crop, and over opacity and turn where the keys say them. A person who places the layer by hand ends it.
      */
     track: z.array(layerKeySchema).min(1).max(LAYER_TRACK_MAX).optional(),
 });
@@ -144,6 +148,24 @@ export function moveLayer(
 }
 
 const sortedKeys = (keys: readonly LayerKey[]) => [...keys].sort((a, b) => a.atUs - b.atUs);
+
+/** What becomes of the movement of a layer that gets other values, and no movement with them. */
+function keysAfter(layer: MediaLayer, op: Extract<EditOp, { op: "layer" }>): LayerKey[] | undefined {
+    if (!layer.track || [op.x, op.y, op.width, op.crop].some((value) => value !== undefined)) {
+        return undefined;
+    }
+
+    const byUs = (op.startUs ?? layer.startUs) - layer.startUs;
+    const keepsLength = byUs !== 0 && (op.endUs ?? layer.endUs) - layer.endUs === byUs;
+    // A part of the movie follows something in the picture, and that stays at its second.
+    const track = keepsLength && layer.source !== "movie" ? laterKeys(layer.track, byUs) : layer.track;
+    const kept = keysWithout(
+        track,
+        (["opacity", "turn"] as const).filter((word) => op[word] !== undefined)
+    );
+    // A file takes the place of a part of the movie: what the keys cut out of the movie is not in that file.
+    return layer.source === "movie" && op.file !== undefined ? kept.map(({ crop: _crop, ...key }) => key) : kept;
+}
 
 function layerEndUs(startUs: number, endUs: number, durationUs: number): number {
     const end = Math.min(endUs, durationUs);
@@ -239,7 +261,8 @@ export function editMediaLayer(
         crop: oldCrop,
         behind: oldBehind,
         look: oldLook,
-        track: oldTrack,
+        turn: oldTurn,
+        track: _track,
         ...old
     } = layer;
     const source = op.file === undefined ? oldSource : undefined;
@@ -253,9 +276,8 @@ export function editMediaLayer(
         }
     }
 
-    const { op: _op, shape, crop, behind, track, ...change } = op;
-    const placedByHand = [op.x, op.y, op.width, crop].some((value) => value !== undefined);
-    const nextTrack = track === undefined ? (placedByHand ? undefined : oldTrack) : (track ?? undefined);
+    const { op: _op, shape, crop, behind, track, turn = oldTurn, ...change } = op;
+    const nextTrack = track === undefined ? keysAfter(layer, op) : (track ?? undefined);
     const nextCrop = crop === undefined && source === oldSource ? oldCrop : crop;
     const nextBehind = behind === undefined ? oldBehind : behind === "none" ? undefined : behind;
 
@@ -276,6 +298,7 @@ export function editMediaLayer(
         ...change,
         endUs,
         ...(nextShape ? { shape: nextShape } : {}),
+        ...(turn ? { turn } : {}),
         ...(source ? { source } : {}),
         ...(nextCrop ? { crop: nextCrop } : {}),
         ...(nextBehind ? { behind: nextBehind } : {}),

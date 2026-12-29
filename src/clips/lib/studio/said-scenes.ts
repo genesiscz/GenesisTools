@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import type { MediaOrder } from "@genesiscz/utils/ai/media/order";
 import { readRef } from "@genesiscz/utils/ai/media/store";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { CaptionSegment, CaptionTranscript } from "../captions";
 import { sourceNames } from "./cited";
 import { FPS, type PlacedScene, placeScenes } from "./layout";
@@ -38,7 +39,7 @@ function voiceOf(scene: StudioScene, needs: readonly Need[]) {
     if (!order?.file) {
         const why = needs.find((need) => need.scene === scene.id && need.part === "voice")?.why;
         throw new Error(
-            `The sentence ${scene.id} has no voice yet${why ? `: ${why}` : ""}. Make it first: tools clips studio make`
+            `The sentence ${scene.id} has no voice yet${why ? `: ${why}` : ""}. Make it first: ${toolCommand("clips studio make")}`
         );
     }
 

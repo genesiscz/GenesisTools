@@ -26,6 +26,7 @@ struct PageEmpty: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pageEmpty")
         VStack(spacing: 0) {
             Snip(size: 74, mood: mood)
             Text(verbatim: title).font(ClipsFont.page(32)).tracking(-0.8).foregroundStyle(skin(.text)).padding(.top, 26).accessibilityAddTraits(.isHeader)
@@ -36,26 +37,69 @@ struct PageEmpty: View {
     }
 }
 
+extension EnvironmentValues {
+    /// There while all work is stopped: it starts the work again.
+    var clipsGoOn: (@MainActor () -> Void)? {
+        get { self[GoOnKey.self] }
+        set { self[GoOnKey.self] = newValue }
+    }
+}
+
+/// While all work is stopped, every page that could not be read gets the key that starts it again.
+struct OffersGoOn: ViewModifier {
+    let shell: ShellModel
+
+    func body(content: Content) -> some View {
+        content.environment(\.clipsGoOn, goOn)
+    }
+
+    private var goOn: (@MainActor () -> Void)? {
+        guard shell.activity.paused else { return nil }
+        return { shell.panel.pause(false) }
+    }
+}
+
+private struct GoOnKey: EnvironmentKey {
+    static let defaultValue: (@MainActor () -> Void)? = nil
+}
+
 /// A page that could not be read says three things: what failed, that nothing is lost, and what to do.
 struct PageFailed: View {
     let failure: ClipsFailure
     let retry: () -> Void
     @Environment(\.clipsSkin) private var skin
+    @Environment(\.clipsGoOn) private var goOn
     @State private var showsDetail = false
 
+    /// The service words a refusal for a command or an agent. In this window he himself reads it, so while he has stopped
+    /// all work it says what he can press here.
+    static func title(of failure: ClipsFailure, isHeld: Bool) -> String {
+        isHeld && failure.code == -32002 ? "You stopped all work. Press Go on, and this works again." : failure.sentence
+    }
+
     var body: some View {
+        let _ = RenderProbe.hit("clips.pageFailed")
         if failure.isUnknownMethod { PageEmpty(title: failure.sentence, fact: failure.detail, mood: .sleeps) } else { failed }
+    }
+
+    private var keys: some View {
+        HStack(spacing: 10) {
+            startKey.buttonStyle(.clipsKey(.main, .large))
+            if !failure.detail.isEmpty { Button("What happened") { showsDetail.toggle() }.buttonStyle(.clipsKey(.plain, .large)) }
+        }
+    }
+
+    private var startKey: Button<Text> {
+        if let goOn { return Button("Go on") { goOn() } }
+        return Button("Try again") { retry() }
     }
 
     private var failed: some View {
         VStack(spacing: 0) {
             Snip(size: 74, mood: .oops)
-            Text(verbatim: failure.sentence).font(ClipsFont.page(28)).tracking(-0.7).foregroundStyle(skin(.text)).multilineTextAlignment(.center).padding(.top, 26).accessibilityAddTraits(.isHeader)
+            Text(verbatim: Self.title(of: failure, isHeld: goOn != nil)).font(ClipsFont.page(28)).tracking(-0.7).foregroundStyle(skin(.text)).multilineTextAlignment(.center).padding(.top, 26).accessibilityAddTraits(.isHeader)
             Text("Your clips are safe on this Mac. Nothing was changed.").font(ClipsFont.read(15)).foregroundStyle(skin(.second)).padding(.top, 10)
-            HStack(spacing: 10) {
-                Button("Try again", action: retry).buttonStyle(.clipsKey(.main, .large))
-                if !failure.detail.isEmpty { Button("What happened") { showsDetail.toggle() }.buttonStyle(.clipsKey(.plain, .large)) }
-            }
+            keys
             .padding(.top, 26)
             if showsDetail {
                 Text(verbatim: failure.detail).font(.system(size: 12, design: .monospaced)).foregroundStyle(skin(.second)).textSelection(.enabled).padding(.top, 18)
@@ -64,6 +108,8 @@ struct PageFailed: View {
         .frame(maxWidth: 560)
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The work goes again, so the page reads again by itself.
+        .onChange(of: goOn == nil) { _, isFree in if isFree { retry() } }
     }
 }
 
@@ -73,6 +119,7 @@ struct PageWaits: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pageWaits")
         VStack(spacing: 18) {
             Snip(size: 54, mood: .works)
             Text(verbatim: title).font(ClipsFont.part(18)).foregroundStyle(skin(.second))
@@ -87,6 +134,7 @@ struct TodayEmpty: View {
     let today: ClipsToday
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.todayEmpty")
         // Who streams now is the best news of a quiet evening.
         let live = shell.streamers.first { $0.live }
         if let held = shell.heldWords {

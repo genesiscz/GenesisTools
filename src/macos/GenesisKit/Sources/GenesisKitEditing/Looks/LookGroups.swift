@@ -34,6 +34,14 @@ enum LookPart: Equatable {
         case .speakers: (look["speakers"]?.list ?? []).indices.map { "speakers.\($0)" }
         }
     }
+
+    func part(of look: LookValue, unlike style: LookValue) -> String? {
+        switch self {
+        case .onOff(let path): (look[path] == nil) != (style[path] == nil) ? path : nil
+        case .count(let path, _, _): (look[path]?.list?.count ?? 0) != (style[path]?.list?.count ?? 0) ? path : nil
+        default: nil
+        }
+    }
 }
 
 /// One line of the page: its name, its controls, and the finer values behind its name.
@@ -51,6 +59,11 @@ struct LookLine: Identifiable, Equatable {
     var id: String { "\(title)|\(about)" }
 
     func fields(_ look: LookValue) -> [String] { parts.flatMap { $0.fields(look) } + more.flatMap { $0.fields(look) } }
+
+    /// The parts that only one of the two has, or has another number of. No field of the look says it.
+    func parts(of look: LookValue, unlike style: LookValue) -> [String] {
+        parts.compactMap { $0.part(of: look, unlike: style) } + more.flatMap { $0.parts(of: look, unlike: style) }
+    }
 }
 
 struct LookGroup: Identifiable, Equatable {

@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import {
     all,
@@ -22,7 +23,7 @@ export class DictionaryCard extends ClipEffect<typeof TEXT> {
     readonly id = "dictionary-card";
     readonly title = "Dictionary card";
     readonly about =
-        "A rare word gets a card with its meaning. Ask for the words with `tools clips notes <movie> --cards`.";
+        `A rare word gets a card with its meaning. Ask for the words with \`${toolCommand("clips notes")} <movie> --cards\`.`;
     readonly group = "words";
     readonly worth = 0.6;
     readonly needs = ["words"] as const;
@@ -33,30 +34,31 @@ export class DictionaryCard extends ClipEffect<typeof TEXT> {
 
     constructor(cardsOf: (movie: string) => readonly Card[] = (movie) => readNotes(movie).cards) {
         super();
+        // Nobody reads a definition while somebody laughs.
+        const calm = not(reaction());
         this.cards = defineFact<Card>({
             id: "cards",
             phrase: "a rare word is said whose meaning was written down",
             none: "no meaning of a rare word was written for this clip",
-            find: ({ facts }) =>
-                cardsOf(facts.movie).flatMap((card) => {
-                    const spoken = wordsOf(facts).find((word) => plainWord(word.text) === plainWord(card.word));
-                    return spoken
-                        ? [
-                              {
-                                  fromSec: spoken.fromSec,
-                                  toSec: spoken.toSec,
-                                  peakSec: spoken.fromSec,
-                                  score: 1,
-                                  sure: spoken.estimated ? 0.7 : 1,
-                                  say: `few people know the word "${card.word}"`,
-                                  data: card,
-                              },
-                          ]
-                        : [];
+            find: (scene, read) =>
+                cardsOf(scene.facts.movie).flatMap((card) => {
+                    // One card for each word: at the first time that it is said with nobody laughing over it.
+                    const said = wordsOf(scene.facts)
+                        .filter((word) => plainWord(word.text) === plainWord(card.word))
+                        .map((spoken) => ({
+                            fromSec: spoken.fromSec,
+                            toSec: spoken.toSec,
+                            peakSec: spoken.fromSec,
+                            score: 1,
+                            sure: spoken.estimated ? 0.7 : 1,
+                            say: `few people know the word "${card.word}"`,
+                            data: card,
+                        }));
+                    const quiet = said.find((moment) => calm.check({ ...moment, parts: [] }, scene, read).ok);
+                    return (quiet ?? said[0]) ? [quiet ?? said[0]] : [];
                 }),
         });
-        // Nobody reads a definition while somebody laughs.
-        this.when = all(this.cards, not(reaction()));
+        this.when = all(this.cards, calm);
     }
 
     build(moment: Moment, own: ValuesOf<typeof TEXT>, scene: Scene): Built | Refused {

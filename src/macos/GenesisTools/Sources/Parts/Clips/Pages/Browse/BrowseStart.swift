@@ -6,6 +6,7 @@ struct BrowseStart: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseStart")
         if model.known.isEmpty {
             PageEmpty(title: "Look up a channel", fact: "Type a name, and Twitch and Kick say whom they have. An address of a channel, a clip or a stream works too.", mood: .looks)
         } else {
@@ -48,6 +49,7 @@ struct BrowseFoundList: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseFoundList")
         let found = model.found
         if found?.found.isEmpty != false {
             PageEmpty(title: "Nobody of this name", fact: found?.missing.map(\.why).joined(separator: " ") ?? "Neither site has a channel of this name.", mood: .oops)
@@ -90,6 +92,7 @@ struct BrowseAddresses: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.browseAddresses")
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(model.found?.addresses ?? []) { address in row(address) }

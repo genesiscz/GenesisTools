@@ -177,7 +177,9 @@ export function writeText(wish: TextWish): { op: TextOp; values: ParamValues } |
     }
 
     const op = opOf(tries.at(-1) ?? tries[0]);
-    return found(op, room.put(op, BELOW_CHIN));
+    // It covers him now, and two texts over each other are the one thing that nobody can read.
+    const place = room.offTexts(op, [BELOW_CHIN, ...downThenUp(wanted)], during) ?? BELOW_CHIN;
+    return found(op, room.put(op, place));
 }
 
 /** The text at the largest size up to its own at which it lies inside the picture: a person may write a lot. */

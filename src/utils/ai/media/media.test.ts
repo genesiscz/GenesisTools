@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, fstatSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Experimental_VideoModelV4 as VideoModelV4 } from "@ai-sdk/provider";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { vaultPurpose } from "@genesiscz/utils/security/vault-purpose";
+import { atomicWriteIo } from "@genesiscz/utils/storage/atomic-file";
 import { APICallError } from "ai";
 import { mediaOffers } from "../catalog/media";
 import type { MediaAsk, MediaOffer } from "../catalog/media/types";
@@ -17,12 +18,12 @@ import { _resetBuiltInPluginsForTest, registerBuiltInPlugins } from "../provider
 import { _resetPluginsForTest, providerPlugin, registerPlugin } from "../providers/registry";
 import { queryUsage } from "../usage";
 import { type Checked, type DriveDeps, driveOrder, type Maker, type Started } from "./drive";
-import { admit, admitNow, nextStep, type Repeat, refusedStart } from "./gate";
+import { admit, admitNow, nextStep, type Repeat, refusedStart, reserve } from "./gate";
 import { costsOf, madeOf, makeMedia, vaultReason, wishFor } from "./make";
 import { videoMaker } from "./makers";
-import { fingerprintOf, heldUsd, type MediaOrder, servedBy, type Wish, type YesItem } from "./order";
+import { fingerprintOf, heldUsd, type MediaOrder, servedBy, usdText, type Wish, type YesItem } from "./order";
 import { giveYes, setLimit, settleOrder } from "./person";
-import { fileRefOf, listOrders, placeOrder, readOrder, readRef, saveOrder } from "./store";
+import { fileRefOf, listOrders, placeOrder, readOrder, readRef, saveOrder, writeLimit } from "./store";
 
 /** What a paid order may and may not do, without a process of its own. The crashes are in crash.test.ts. */
 
@@ -121,6 +122,7 @@ describe("the gate", () => {
         ["a price below 0 frees no room", { order: order({ quote: quoted(-1) }) }, "price"],
         ["no yes", { yeses: [] }, "yes"],
         ["the yes was for the first take", { order: order({ take: 2 }) }, "yes"],
+        ["a yes does not lift a stop", { order: order({ stoppedAt: ISO }) }, "yes"],
         ["the yes was for another account", { yeses: yes({ accountId: "acc_b" }) }, "yes"],
         ["the yes was for other words", { order: order({ recipe: "r9" }) }, "yes"],
         ["the price rose after the yes", { order: order({ quote: quoted(0.2) }) }, "yes"],
@@ -301,6 +303,46 @@ describe("a wish, its order and its yes", () => {
         expect((await placeOrder(dearer)).order).toMatchObject({ accountId: "acc_a", quote: { maxUsd: 0.5 } });
     });
 
+    test("a shorter order on its way does not serve a longer wish, and no second take is written by itself", async () => {
+        const seconds = (value: number) => ({ ask: { ...wish().ask, seconds: value } });
+        const { order: made } = await placeOrder(wish());
+
+        for (const state of ["running", "sending", "unsure"] as const) {
+            saveOrder({ ...made, state, keySentAt: ISO, operation: state === "running" ? { id: "x" } : null });
+            await expect(placeOrder(wish("a", seconds(8)))).rejects.toThrow(`is ${state} with 5 s, and this needs 8 s`);
+            expect((await placeOrder(wish("a", seconds(4)))).order.id).toBe(made.id);
+        }
+
+        expect(listOrders()).toHaveLength(1);
+        expect((await placeOrder(wish("a", { ...seconds(8), take: 2 }))).order.take).toBe(2);
+    });
+
+    test("a yes to a longer shot is for the take that it really gets", async () => {
+        const seconds = (value: number) => ({ ask: { ...wish().ask, seconds: value } });
+        const { order: short } = await placeOrder(wish());
+        saveOrder({ ...short, state: "ready" });
+        await setLimit(5);
+        await yesTo(wish("a", seconds(8)));
+        const { order: long } = await placeOrder(wish("a", seconds(8)));
+        expect(long.take).toBe(2);
+        expect(admitNow(long)).toMatchObject({ ok: true });
+    });
+
+    test("an amount that a person agrees to is never shown lower than it is", () => {
+        expect([1.1132, 1.1, 0, 2.5, 0.00001, 1.11321].map(usdText)).toEqual([
+            "$1.1132",
+            "$1.10",
+            "$0.00",
+            "$2.50",
+            "$0.0001",
+            "$1.1133",
+        ]);
+        const quote = { usd: 1.1132, maxUsd: 1.1132, credits: null };
+        const limit = { version: 1 as const, usd: 5, since: "" };
+        const asked = admit({ order: order({ quote }), orders: [], limit, yeses: [] });
+        expect(asked).toMatchObject({ text: expect.stringContaining("at $1.1132 yet") });
+    });
+
     test("a yes is only for the bill that was shown, whatever the order of its parts", async () => {
         const dearer = wish("a", { quote: { ...quote, maxUsd: 0.7 } });
         expect(fingerprintOf([wish("a"), wish("b")])).toBe(fingerprintOf([wish("b"), wish("a")]));
@@ -374,6 +416,33 @@ const failure = (code: MediaFailure["code"], more: Partial<MediaFailure> = {}) =
     ({ is: "failed", failure: { code, text: code, ...more } }) as const;
 const soon = () => new Date(Date.now() + 5).toISOString();
 
+describe("what goes to the disk", () => {
+    test("Windows, which refuses to sync a folder, writes all the same", () => {
+        const platform = process.platform;
+        const realSync = atomicWriteIo.fsyncSync;
+        atomicWriteIo.fsyncSync = (fd) => {
+            if (fstatSync(fd).isDirectory()) {
+                throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+            }
+
+            realSync(fd);
+        };
+        Object.defineProperty(process, "platform", { value: "win32" });
+
+        try {
+            expect(writeLimit(3).usd).toBe(3);
+        } finally {
+            Object.defineProperty(process, "platform", { value: platform });
+            atomicWriteIo.fsyncSync = realSync;
+        }
+    });
+
+    test("an account whose pictures are ordered declares no picture for ai.image, which asks nobody", () => {
+        registerBuiltInPlugins();
+        expect(["openai", "xai"].filter((id) => providerPlugin(id).capabilities.has("image"))).toEqual([]);
+    });
+});
+
 describe("driving an order", () => {
     let placed: MediaOrder;
 
@@ -400,6 +469,36 @@ describe("driving an order", () => {
         });
         expect(readRef({ path: done?.file?.path ?? "", sha: done?.file?.sha ?? "" })).toHaveLength(2);
         expect(usage()).toMatchObject([{ costUsd: 0.5, costSource: "catalog", meta: { orderId: placed.id } }]);
+    });
+
+    test("an order that may have been sent is not held for less when the price fell since", async () => {
+        const now = new Date().toISOString();
+        const cheaper = { usd: 0.3, maxUsd: 0.3, credits: null };
+        const repeat: Repeat = { how: "same-key", hours: 24 };
+        const sent = () => saveOrder({ ...placed, state: "sending", keySentAt: now, sentAt: now });
+
+        sent();
+        const gone: DriveDeps["made"] = async () => ({
+            repeat,
+            quote: cheaper,
+            problem: "The model ended.",
+            bind: async () => maker([]),
+        });
+        await driveOrder(placed.id, deps(maker([]), repeat, { made: gone }));
+        expect(readOrder(placed.id)).toMatchObject({ state: "unsure", quote: { usd: 0.5, maxUsd: 0.5 } });
+
+        sent();
+        await setLimit(0);
+        await reserve(placed.id, { repeat, quote: cheaper });
+        expect(readOrder(placed.id)).toMatchObject({ state: "unsure", quote: { usd: 0.5, maxUsd: 0.5 } });
+        expect((await settleOrder(placed.id, "paid")).cost).toMatchObject({ usd: 0.5 });
+    });
+
+    test("a stopped order that a yes still covers is asked about again", async () => {
+        saveOrder({ ...placed, stoppedAt: ISO });
+        expect(admitNow(readOrder(placed.id))).toMatchObject({ ok: false, code: "yes" });
+        await yesTo(wish());
+        expect(admitNow(readOrder(placed.id))).toMatchObject({ ok: true });
     });
 
     test("a clock that was set back takes no order out of the limit", async () => {

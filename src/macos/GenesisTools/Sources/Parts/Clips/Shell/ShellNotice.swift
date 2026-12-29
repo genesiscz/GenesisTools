@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What just happened, in a strip of its own under the page, so that it never lies over a key. It leaves by itself after six
-/// seconds; an error stays until a click.
+/// seconds; an error and a question stay until a click.
 struct ShellNotice: View {
     static let height: CGFloat = 68
     static let stays = Duration.seconds(6)
@@ -12,6 +12,7 @@ struct ShellNotice: View {
     @State private var showsDetail = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.shellNotice")
         let notice = shell.work.notice
         ZStack {
             if let notice {
@@ -41,7 +42,7 @@ struct ShellNotice: View {
         .clipped()
         .animation(moves.animation(ClipsMotion.fade), value: notice?.id)
         .task(id: notice?.id) {
-            guard let notice, !notice.isError else { return }
+            guard let notice, notice.leavesByItself else { return }
             try? await Task.sleep(for: Self.stays)
             if !Task.isCancelled, shell.work.notice?.id == notice.id, !showsDetail { shell.work.notice = nil }
         }
@@ -85,6 +86,7 @@ struct UndoKey: View {
     let shell: ShellModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.undoKey")
         if let title = shell.undoTitle { Button(title) { shell.undo() }.buttonStyle(.clipsKey()).fixedSize().instantTooltip("⌘Z") }
     }
 }

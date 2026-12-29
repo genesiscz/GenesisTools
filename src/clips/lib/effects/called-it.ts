@@ -57,32 +57,64 @@ interface Foretold {
     leadSec: number;
 }
 
-/** The messages that say what is going to happen, written some time before this second. */
-function foretold(atSec: number, { facts, context }: Scene): Foretold[] {
-    return factsOf(facts, "chat-line")
-        .sort((a, b) => writtenAt(a) - writtenAt(b))
-        .flatMap((line) => {
-            const leadSec = atSec - writtenAt(line);
-            const text = withoutNames(line.text, context.viewers);
-            return text &&
-                text.length <= MAX_CHARS &&
-                leadSec >= MIN_LEAD_SEC &&
-                leadSec <= MAX_LEAD_SEC &&
-                FORETELLS.test(foldChat(text))
-                ? [{ id: Bun.hash(`${text} ${writtenAt(line).toFixed(1)}`).toString(36), text, leadSec }]
-                : [];
-        });
+/**
+ * The messages that say what is going to happen, written some time before a second. The chat is sorted once, and each
+ * second looks only at the messages of its own lead window.
+ */
+function foretelling({ facts, context }: Scene): (atSec: number) => Foretold[] {
+    const lines = factsOf(facts, "chat-line").sort((a, b) => writtenAt(a) - writtenAt(b));
+    const read = new Map<number, string | null>();
+    const textAt = (index: number): string | null => {
+        let text = read.get(index);
+
+        if (text === undefined) {
+            const plain = withoutNames(lines[index].text, context.viewers);
+            text = plain && plain.length <= MAX_CHARS && FORETELLS.test(foldChat(plain)) ? plain : null;
+            read.set(index, text);
+        }
+
+        return text;
+    };
+
+    return (atSec) => {
+        let [low, high] = [0, lines.length];
+
+        while (low < high) {
+            const middle = (low + high) >> 1;
+
+            if (atSec - writtenAt(lines[middle]) > MAX_LEAD_SEC) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        const found: Foretold[] = [];
+
+        for (let index = low; index < lines.length && atSec - writtenAt(lines[index]) >= MIN_LEAD_SEC; index++) {
+            const text = textAt(index);
+
+            if (text) {
+                const written = writtenAt(lines[index]);
+                const id = Bun.hash(`${text} ${written.toFixed(1)}`).toString(36);
+                found.push({ id, text, leadSec: atSec - written });
+            }
+        }
+
+        return found;
+    };
 }
 
 const saw = defineFact<Foretold[]>({
     id: "foretold",
     phrase: "a message says what is going to happen, and 8 to 45 s later something does",
     none: "no message says what is going to happen before something does",
-    find: (scene) =>
-        payoffs(scene.facts)
+    find: (scene) => {
+        const foretold = foretelling(scene);
+        return payoffs(scene.facts)
             .filter((atSec) => atSec > START_SEC + 1)
             .flatMap((atSec) => {
-                const messages = foretold(atSec, scene);
+                const messages = foretold(atSec);
                 return messages.length > 0
                     ? [
                           {
@@ -96,7 +128,8 @@ const saw = defineFact<Foretold[]>({
                           },
                       ]
                     : [];
-            }),
+            });
+    },
 });
 
 export class CalledIt extends ClipEffect<typeof PARAMS> {
@@ -117,7 +150,7 @@ export class CalledIt extends ClipEffect<typeof PARAMS> {
 
     build(moment: Moment, own: ValuesOf<typeof PARAMS>, scene: Scene): Built | Refused {
         const { facts, context } = scene;
-        const messages = saw.of(moment) ?? foretold(moment.peakSec, scene);
+        const messages = saw.of(moment) ?? foretelling(scene)(moment.peakSec);
         const message = messages.find((item) => item.id === own.message) ?? messages[0];
         const text = own.text ?? message?.text;
 
@@ -125,7 +158,9 @@ export class CalledIt extends ClipEffect<typeof PARAMS> {
             return refuse("no message says before that second what is going to happen");
         }
 
-        const lead = message && own["says-when"] ? Math.round(message.leadSec) : null;
+        // Words that a person typed instead are not what was written then, so no time is claimed for them.
+        const quoted = message && text === message.text ? message : undefined;
+        const lead = quoted && own["says-when"] ? Math.round(quoted.leadSec) : null;
         const shown = `💬 „${text}“`;
         const again = lead === null ? shown : `${shown}\n${label(context.language, "writtenBefore", { n: lead })}`;
         const written = [
@@ -155,8 +190,8 @@ export class CalledIt extends ClipEffect<typeof PARAMS> {
         return {
             ops: made.map((item) => item.op),
             does: "",
-            reason: message
-                ? `"${text}" was written ${Math.round(message.leadSec)} s before the moment at ${moment.peakSec.toFixed(1)} s. Check that it means this moment.`
+            reason: quoted
+                ? `"${text}" was written ${Math.round(quoted.leadSec)} s before the moment at ${moment.peakSec.toFixed(1)} s. Check that it means this moment.`
                 : `Show "${text}" at ${moment.peakSec.toFixed(1)} s.`,
             fromSec: own["at-start"] ? 0.2 : moment.peakSec,
             toSec: Math.min(facts.durationSec, moment.peakSec + own.stay),

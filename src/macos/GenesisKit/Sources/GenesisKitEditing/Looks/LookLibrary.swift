@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKitBase
 import Observation
 
 /// The style library for one use, as the two services answer it with the same methods (`styles.*`). An editor makes one with
@@ -14,31 +15,59 @@ public final class LookLibrary {
     public private(set) var styles: [LookStyle]?
     /// Why the last call failed, for the window to show in its own way.
     public private(set) var problem: Error?
-    private var pictures: [String: CGImage] = [:]
+    private var pictures: [Picture: CGImage] = [:]
     @ObservationIgnored private let ask: Ask
     /// The word of the pictures that `seen` asked for last.
     private var word: String?
     /// What to draw next, the ids by the word ("" is the fixed one).
     @ObservationIgnored private var wanted: [String: Set<String>] = [:]
     /// What was asked for already, so that a picture that cannot be drawn is not asked for at each step of a hand.
-    @ObservationIgnored private var asked: Set<String> = []
+    @ObservationIgnored private var asked: Set<Picture> = []
+    /// The words that have pictures, the one that was wanted last at the end. The fixed one ("") is not in it: it stays.
+    @ObservationIgnored private var recent: [String] = []
+    /// Enough for every window that shares a library; the pictures of a word that was wanted longer ago go.
+    nonisolated static let mostWords = 8
+
+    private struct Picture: Hashable {
+        let id: String
+        let revision: Int
+        let word: String
+
+        init(_ style: LookStyle, _ word: String) { (id, revision, self.word) = (style.id, style.revision, word) }
+    }
+
+    var pictureCount: Int { pictures.count }
     @ObservationIgnored private var drawing: Task<Void, Never>?
+    /// Changes of the library so far. A list that was asked for before one of them is older than it, so it is asked again.
+    @ObservationIgnored private var changes = 0
 
     public init(_ use: LookUse, ask: @escaping Ask) { (self.use, self.ask) = (use, ask) }
 
     public func load() async {
         await run {
-            let answer = try await self.ask("styles.list", ["kind": "text", "use": .text(self.use.rawValue)])
+            var seen = 0, answer: LookValue
+            repeat {
+                seen = self.changes
+                answer = try await self.ask("styles.list", ["kind": "text", "use": .text(self.use.rawValue)])
+            } while seen != self.changes
             self.styles = (answer["styles"]?.list ?? []).compactMap(LookStyle.init(row:))
+            // A style that is gone, or was saved over, is never shown with these pictures again.
+            let live = Set((self.styles ?? []).map { Picture($0, "") })
+            let isLive = { (picture: Picture) in live.contains { $0.id == picture.id && $0.revision == picture.revision } }
+            self.pictures = self.pictures.filter { isLive($0.key) }
+            self.asked = self.asked.filter(isLive)
         }
     }
 
     /// The picture of a style: with the word of `seen` when it is drawn, else with the fixed one. A missing one is asked for
     /// together with all the others that the page wants now. `word` is for a library that several windows share.
     public func picture(of style: LookStyle, word: String? = nil) -> CGImage? {
-        if let word = word ?? self.word, let picture = pictures[Self.key(style, word)] { return picture }
+        if let word = word ?? self.word, let picture = pictures[Picture(style, word)] {
+            use(word)
+            return picture
+        }
         want(style, "")
-        return pictures[Self.key(style, "")]
+        return pictures[Picture(style, "")]
     }
 
     /// These styles are on the screen and stand still: one call asks for all their pictures with this word. A note keeps its
@@ -50,9 +79,26 @@ public final class LookLibrary {
     }
 
     private func want(_ style: LookStyle, _ word: String) {
-        guard asked.insert(Self.key(style, word)).inserted else { return }
+        use(word)
+        guard asked.insert(Picture(style, word)).inserted else { return }
         wanted[word, default: []].insert(style.id)
         if drawing == nil { drawing = Task { [weak self] in await self?.draw() } }
+    }
+
+    private func use(_ word: String) {
+        guard !word.isEmpty, recent.last != word else { return }
+        recent.removeAll { $0 == word }
+        recent.append(word)
+    }
+
+    /// Not while a view is drawn, so only after new pictures arrived.
+    private func drop() {
+        while recent.count > Self.mostWords {
+            let old = recent.removeFirst()
+            pictures = pictures.filter { $0.key.word != old }
+            asked = asked.filter { $0.word != old }
+            wanted[old] = nil
+        }
     }
 
     /// Saves a look as his own style and answers it. `over` is the own style that it replaces.
@@ -70,14 +116,21 @@ public final class LookLibrary {
     public func restore(_ style: LookStyle, revision: Int) async -> LookStyle? { await one("styles.restore", ["id": .text(style.id), "revision": .number(Double(revision))]) }
 
     public func forget(_ style: LookStyle) async {
-        await run { _ = try await self.ask("styles.forget", ["id": .text(style.id)]) }
-        await load()
+        await run {
+            _ = try await self.ask("styles.forget", ["id": .text(style.id)])
+            self.changes += 1
+        }
+        // A new read would take the failure away before a window showed it.
+        if problem == nil { await load() }
     }
 
     private func one(_ method: String, _ params: LookValue) async -> LookStyle? {
         var style: LookStyle?
         await run { style = try await self.ask(method, params)["style"].flatMap(LookStyle.init(row:)) }
-        if style != nil { await load() }
+        if style != nil {
+            changes += 1
+            await load()
+        }
         return style
     }
 
@@ -93,19 +146,23 @@ public final class LookLibrary {
         try? await Task.sleep(for: .milliseconds(30))
         // The fixed word first: it is there at once, also when nothing of this clip was drawn yet.
         guard let word = wanted.keys.min(), let ids = wanted.removeValue(forKey: word)?.sorted() else { return drawing = nil }
-        await run {
+        // Not through `run`: `problem` says how the last thing that a person did went.
+        // What was asked for: a style that is saved while its picture is drawn has another revision, and no picture yet.
+        let before = Dictionary((styles ?? []).map { ($0.id, $0.revision) }, uniquingKeysWith: { first, _ in first })
+        do {
             var params: LookValue = ["ids": .list(ids.map(LookValue.text))]
             if !word.isEmpty { params = params.setting("word", to: .text(word)) }
-            let answer = try await self.ask("styles.pictures", params)
+            let answer = try await ask("styles.pictures", params)
             let paths = (answer["pictures"]?.group ?? [:]).compactMapValues(\.text)
+            let span = PerfSpans.begin("kit.looks.pictures", "\(paths.count) pictures", awaits: true)
             let images = await Task.detached { paths.compactMapValues { NSImage(contentsOfFile: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil) } }.value
-            for style in self.styles ?? [] { if let image = images[style.id] { self.pictures[Self.key(style, word)] = image } }
-        }
+            span.end()
+            for style in styles ?? [] where before[style.id] == style.revision { if let image = images[style.id] { pictures[Picture(style, word)] = image } }
+            drop()
+        } catch { PerfLog.mark("editing.looks.pictures \(error.localizedDescription)") }
         drawing = nil
         if !wanted.isEmpty { drawing = Task { [weak self] in await self?.draw() } }
     }
-
-    private static func key(_ style: LookStyle, _ word: String) -> String { "\(style.id) \(style.revision) \(word)" }
 }
 
 public extension LookStyle {

@@ -33,7 +33,9 @@ export function readOwnStyles(): OwnStyle[] {
 /** A style with the same title is replaced. */
 export function saveOwnStyle(title: string, look: OwnStyle["look"]): OwnStyle {
     adoptLegacy(legacyStyles());
-    const style = saveStyle({ kind: "text", title, look });
+    // One of the old file has another id than its title would give now.
+    const id = readOwnStyles().find((style) => style.title === title.trim())?.id;
+    const style = saveStyle({ kind: "text", id, title, look });
 
     if (style.kind !== "text") {
         throw new Error(`"${style.id}" is not a text style.`);

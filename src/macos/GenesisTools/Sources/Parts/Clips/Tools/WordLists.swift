@@ -5,19 +5,23 @@ import SwiftUI
 /// What a person looks through once in a clip: words that may be wrong, and what was taken out.
 struct WordLists: View {
     let model: ClipsWindowModel
+    /// The page of the recording editor has the cuts and says itself what a click on a word does.
+    var isAlone = true
     @State private var doubts: [WordDoubts.Doubt]?
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.wordLists")
         let out = model.takenOut
-        Group {
+        // No Group: while all three parts are empty it holds no view, and then its task never ran, so the doubts were never read.
+        VStack(alignment: .leading, spacing: 0) {
             if let doubts, !doubts.isEmpty {
                 ToolSection("Right words?") {
                     // lint-rules-ignore: short list (at most six words)
                     ForEach(doubts) { DoubtRow(model: model, doubt: $0) { read() } }
                 }
             }
-            if !out.isEmpty {
+            if isAlone, !out.isEmpty {
                 ToolSection("Taken out") {
                     // lint-rules-ignore: short list (the cuts of one clip)
                     ForEach(out, id: \.join.id) { cut in
@@ -28,7 +32,7 @@ struct WordLists: View {
                     }
                 }
             }
-            if doubts?.isEmpty ?? true, model.audience?.words.isEmpty ?? true, out.isEmpty, model.chosenWord == nil, model.clip.value?.words?.isEmpty == false {
+            if isAlone, doubts?.isEmpty ?? true, model.audience?.words.isEmpty ?? true, out.isEmpty, model.chosenWord == nil, model.clip.value?.words?.isEmpty == false {
                 ToolSection { Text("Click a word beside the clip to correct it, to cut it or to beep it. With ⇧ you choose all words up to the next one.").font(ClipsFont.read()).lineSpacing(1.5).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true) }
             }
         }
@@ -38,6 +42,8 @@ struct WordLists: View {
     private struct Seen: Equatable { let words: [ClipsSpoken]?; let played: Double? }
 
     private func read() {
+        let span = HubPerf.begin("clips.words.doubts", "\(model.clip.value?.words?.count ?? 0) words")
+        defer { span.end() }
         let words = (model.clip.value?.words ?? []).filter { model.plays(($0.fromSec + $0.toSec) / 2) }
         doubts = WordDoubts.find(in: words, language: model.clip.value?.clip.language, defaults: model.defaults)
     }
@@ -53,6 +59,7 @@ private struct WordRow<Keys: View>: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.wordRow")
         HStack(spacing: 8) {
             // lint-rules-ignore: short list (the doubtful and the taken out words of one clip)
             Button { model.show(at) } label: {
@@ -81,6 +88,7 @@ private struct DoubtRow: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.doubtRow")
         let isChanged = typed.trimmingCharacters(in: .whitespaces) != doubt.text && !typed.trimmingCharacters(in: .whitespaces).isEmpty
         HStack(spacing: 8) {
             Button { model.choose(ItemRef(kind: ClipsKind.word, id: String(doubt.word.index))) } label: {

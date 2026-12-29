@@ -8,6 +8,7 @@ struct CompilationPage: View {
     private var model: CompilationModel { shell.compilations }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.compilationPage")
         Group {
             if model.isMissing {
                 PageEmpty(title: "Not here yet", fact: "Videos of many clips come with the next update of GenesisTools.", mood: .follows)
@@ -28,7 +29,8 @@ struct CompilationPage: View {
         case .failed(let failure):
             PageFailed(failure: failure) { Task { await model.readVideo() } }
                 .overlay(alignment: .topTrailing) { Button("All videos", action: model.leave).buttonStyle(.clipsKey()).padding(24) }
-        case .loaded(let video): BoardPage(shell: shell, model: model, video: video, size: size)
+        case .loaded(let video):
+            if let post = model.post { PostPage(model: model, page: post, size: size) } else { BoardPage(shell: shell, model: model, video: video, size: size) }
         }
     }
 
@@ -60,6 +62,7 @@ private struct BoardPage: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.boardPage")
         let width = size.width - ClipsMeasure.edge * 2, isSmall = size.width < 680, head: CGFloat = isSmall ? 76 : 116, foot: CGFloat = isSmall ? 62 + 12 : 62 + 28
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
@@ -110,6 +113,7 @@ private struct ShapeMenu: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.shapeMenu")
         let format = model.format(video.compilation.format)
         MenuButton(style: .genHoverPlain(), items: {
             model.formats.map { one in .action("\(one.title), \(one.id.replacingOccurrences(of: "x", with: ":"))", checked: one.id == video.compilation.format) { model.change(.format(one.id)) } } + [.divider, .note("The cuts, the words and the sound of each clip stay")]
@@ -137,6 +141,7 @@ private struct VideoTitle: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.videoTitle")
         if let draft {
             TextField("Name of the video", text: Binding(get: { draft }, set: { self.draft = $0 })).textFieldStyle(.plain).font(ClipsFont.page(size)).foregroundStyle(skin(.text)).focused($isTyping).frame(height: size * 1.15)
                 .onSubmit(keep).onExitCommand { self.draft = nil }.onChange(of: isTyping) { if !isTyping { keep() } }.onAppear { isTyping = true }

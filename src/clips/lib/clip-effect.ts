@@ -1,9 +1,10 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
+import { cleanOps } from "./audience/clean-texts";
 import type { Condition, Moment, ReadNumber, Scene } from "./conditions";
 import type { EffectGroup } from "./effect-groups";
 import { proposalOf } from "./effects/make";
 import type { FactsFile } from "./facts";
-import { limitsOf } from "./look";
+import { CAPTION_EFFECTS, limitsOf } from "./look";
 import { BUDGET, type ByMode, inMode } from "./modes";
 import { NEEDS, type Need } from "./needs";
 import type { EffectParam, ParamOption, ParamValues, ValuesOf } from "./params";
@@ -264,6 +265,11 @@ export abstract class ClipEffect<P extends readonly EffectParam[] = readonly Eff
         );
     }
 
+    /** No text of an effect shows a word that is hidden. The captions write word by word and do it themselves. */
+    private clean(ops: EditOp[], context: ClipContext): EditOp[] {
+        return CAPTION_EFFECTS.has(this.id) && this.id !== "speech-bubble" ? ops : cleanOps(ops, context);
+    }
+
     private at(moment: Moment, scene: Scene): Proposal | Refused {
         const { facts, context } = scene;
         const built = this.build(moment, context.values(this.id, this.params), scene);
@@ -273,7 +279,11 @@ export abstract class ClipEffect<P extends readonly EffectParam[] = readonly Eff
         }
 
         const atSec = Math.max(0, built.fromSec ?? moment.fromSec);
-        const plays = context.kept.some((part) => part.fromSec < facts.durationSec && part.toSec > atSec);
+        const toSec = Math.max(built.toSec ?? moment.toSec, atSec + 0.05);
+        // Some of its own seconds have to play: a part that is kept later does not show what stands in a cut. A guard may
+        // have cut these seconds itself, and it has to stay in the list so that a person can take that back.
+        const until = this.guard ? facts.durationSec : Math.min(toSec, facts.durationSec);
+        const plays = context.kept.some((part) => part.fromSec < until && part.toSec > atSec);
 
         if (!plays) {
             return refuse("that part is cut away");
@@ -283,16 +293,21 @@ export abstract class ClipEffect<P extends readonly EffectParam[] = readonly Eff
             effect: this.id,
             momentSec: moment.peakSec,
             atSec,
-            toSec: Math.max(built.toSec ?? moment.toSec, atSec + 0.05),
+            toSec,
             size: this.size,
             score: this.worth * (0.4 + 0.6 * moment.score) * (0.6 + 0.4 * moment.sure) * (built.quality ?? 1),
             reason: `${built.reason ?? `${built.does}, because ${moment.say}.`}${built.note ? ` ${built.note}` : ""}`,
-            ops: built.ops,
+            ops: this.clean(built.ops, context),
             ...(built.values ? { values: built.values } : {}),
             ...(built.options
                 ? { options: Object.fromEntries(Object.entries(built.options).map(([id, list]) => [id, [...list]])) }
                 : {}),
-            ...(built.variants ? { variants: built.variants, variant: built.variant ?? built.variants[0]?.id } : {}),
+            ...(built.variants
+                ? {
+                      variants: built.variants.map((item) => ({ ...item, ops: this.clean(item.ops, context) })),
+                      variant: built.variant ?? built.variants[0]?.id,
+                  }
+                : {}),
         });
     }
 }

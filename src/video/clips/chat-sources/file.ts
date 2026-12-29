@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import type { ChatMessage, ChatRecording, ChatSource } from "../types";
 import { perRecording } from "./per-recording";
@@ -33,11 +34,53 @@ const savedSchema = z.object({
     emotes: z.array(z.object({ id: z.string(), name: z.string() })),
 });
 
-export function readChatFile(content: string): ChatMessage[] {
-    const whole = content.trimStart();
+/** How much of a file is looked at to tell whether it is a chat. */
+const SAMPLE_BYTES = 64 * 1024;
 
-    if (whole.startsWith("{") && whole.includes('"comments"')) {
-        const parsed = downloaderSchema.safeParse(SafeJSON.parse(content, { strict: true }));
+/** The JSON value of a text, or null when it is not one whole value. */
+function parseDocument(text: string): unknown {
+    try {
+        return SafeJSON.parse(text, { strict: true });
+    } catch (error) {
+        logger.debug({ error }, "[video] not one JSON document");
+        return null;
+    }
+}
+
+function sampleOf(path: string): string {
+    const fd = openSync(path, "r");
+
+    try {
+        const buffer = Buffer.alloc(SAMPLE_BYTES);
+        return buffer.toString("utf8", 0, readSync(fd, buffer, 0, SAMPLE_BYTES, 0));
+    } finally {
+        closeSync(fd);
+    }
+}
+
+/**
+ * Whether the start of a file can be a chat. A first line that is no whole JSON value is the start of a long or
+ * pretty-printed document, which only the full read can judge.
+ */
+function mayBeChat(sample: string): boolean {
+    const text = sample.trimStart();
+
+    if (!text) {
+        return true;
+    }
+
+    if (!text.startsWith("{")) {
+        return false;
+    }
+
+    const first = parseDocument(text.split("\n", 1)[0]);
+    return first === null || savedSchema.safeParse(first).success || (typeof first === "object" && "comments" in first);
+}
+
+export function readChatFile(content: string): ChatMessage[] {
+    // A saved chat of several lines is not one document, so it falls through to the lines.
+    if (content.trimStart().startsWith("{")) {
+        const parsed = downloaderSchema.safeParse(parseDocument(content));
 
         if (parsed.success) {
             return parsed.data.comments.map((comment) => ({
@@ -76,7 +119,10 @@ const load = perRecording(async (recording: ChatRecording) => {
         throw new Error("No chat file is named");
     }
 
-    return readChatFile(readFileSync(path, "utf8")).sort((a, b) => a.offsetSec - b.offsetSec);
+    const { span } = recording;
+    return readChatFile(readFileSync(path, "utf8"))
+        .filter(({ offsetSec }) => !span || (offsetSec >= span.fromSec && offsetSec <= span.toSec))
+        .sort((a, b) => a.offsetSec - b.offsetSec);
 });
 
 export const fileChatSource: ChatSource = {
@@ -92,8 +138,9 @@ export const fileChatSource: ChatSource = {
             return { ok: false, why: "No chat file is named" };
         }
 
-        const messages = await load(recording);
-        return { ok: true, why: `The file holds ${messages.length} messages` };
+        return mayBeChat(sampleOf(recording.file))
+            ? { ok: true, why: "The named file reads as a chat" }
+            : { ok: false, why: "The named file is no saved chat and no TwitchDownloader JSON file" };
     },
     async read({ recording, fromSec, toSec }) {
         const messages = await load(recording);

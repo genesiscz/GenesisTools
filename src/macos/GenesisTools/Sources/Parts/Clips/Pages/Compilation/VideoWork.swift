@@ -10,6 +10,7 @@ struct VideoWork: View {
     @Environment(\.colorScheme) private var face
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.videoWork")
         VStack(alignment: .leading, spacing: isTight ? 4 : 9) {
             if let question = model.question { asks(question) } else {
                 if !video.byHand.isEmpty { byHand }
@@ -38,10 +39,13 @@ struct VideoWork: View {
     /// "Two of the six clips are still to draw.", and which ones, with how much video that is.
     private var words: (first: String, more: String?) { Self.words(video, job: model.job, isAsking: model.isAsking) }
 
+    /// No picture of this clip is there, neither for the draft nor for the finished file. A finished video needs no draft first.
+    private static func isOpen(_ entry: ClipsCompilation.Entry) -> Bool { entry.part.draft != .have && entry.part.full != .have }
+
     static func words(_ video: ClipsCompilation, job: ClipsJob?, isAsking: Bool) -> (first: String, more: String?) {
         if let job { return (job.message ?? (job.kind == ClipsAPI.CompilationExport.name ? "Finishing the video" : "Drawing the video"), nil) }
         if isAsking { return ("Starting", nil) }
-        let all = video.entries.count, open = video.entries.filter { $0.part.draft != .have }, seconds = Int(video.toRender.draft.seconds.rounded())
+        let all = video.entries.count, open = video.entries.filter(isOpen), seconds = Int(video.toRender.draft.seconds.rounded())
         guard all > 0 else { return ("There is no clip yet.", nil) }
         if video.state == .failed, open.isEmpty { return ("The last try did not work.", "The clips are drawn, and they were not put together.") }
         guard !open.isEmpty else { return video.state == .ready ? ("Everything is drawn.", nil) : ("Every clip is drawn.", "What you changed is not in the draft yet. That is quick.") }
@@ -52,7 +56,7 @@ struct VideoWork: View {
     /// “The boss” (2) and “The cat” (4). The number is the one on the wagon, and a clip that comes twice is named once: “The cat” (4 and 9).
     private static func names(_ video: ClipsCompilation) -> String {
         var places: [(title: String, numbers: [Int])] = []
-        for (index, entry) in video.entries.enumerated() where entry.part.draft != .have {
+        for (index, entry) in video.entries.enumerated() where isOpen(entry) {
             if let same = places.firstIndex(where: { $0.title == entry.clip.title }) { places[same].numbers.append(index + 1) } else { places.append((entry.clip.title, [index + 1])) }
         }
         return places.map { "\u{201C}\($0.title)\u{201D} (\($0.numbers.map(String.init).joined(separator: " and ")))" }.joined(separator: " and ")

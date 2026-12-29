@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { CLIP_PROVIDERS } from "@app/video/clips/providers";
 import { downloadVodPart } from "@app/video/clips/vod";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { readMediaFacts } from "@genesiscz/utils/video/media-facts";
@@ -34,7 +35,7 @@ export function locateCandidate(id: string): LocatedCandidate {
     const candidate = file?.candidates.find((entry) => entry.id === id);
 
     if (!file || !candidate) {
-        throw new Error(`No candidate ${id}; \`tools clips find <recording url>\` lists them`);
+        throw new Error(`No candidate ${id}; \`${toolCommand("clips find")} <recording url>\` lists them`);
     }
 
     return { file, candidate };

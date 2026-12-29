@@ -26,7 +26,7 @@ extension ClipsWindowModel {
     /// Any layout with the boxes that a hand moves now, so that every small picture moves with it.
     func follow(_ base: ClipsLayout) -> ClipsLayout {
         let isShown = base.id == layout.hand.layout ?? scene?.layout
-        return base.following(boxes: layout.hand.boxes, values: isShown ? layout.hand.values : [:], in: scene?.boxes ?? [:], source: sourceShape)
+        return base.following(boxes: layout.hand.boxes, values: isShown ? layout.hand.values : [:], in: scene?.boxes ?? [:], source: sourceShape, canvas: Double(stageShape))
     }
 
     /// Width over height of the streamer's picture.
@@ -103,7 +103,8 @@ extension ClipsWindowModel {
     /// Every layout for the scene of now, while a person chooses one. Else nobody looks at them, and the service rests.
     func readLayouts() {
         guard layout.isOpen, let detail = clip.value, let scene else { return }
-        guard tool == .layout else { return layout.forget(unless: scenes) }
+        // The first page of a clip in a video has them, too: the few looks of an upright clip mean nothing there.
+        guard tool == .layout || shape != nil && tool == .clip else { return layout.forget(unless: scenes) }
         layout.readMoments(scenes)
         layout.read(detail.clip.id, scene.id, of: scenes)
     }

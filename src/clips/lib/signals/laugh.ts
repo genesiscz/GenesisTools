@@ -27,9 +27,10 @@ export class LaughSignal extends ClipSignal {
         return heard(tracks, "laughter").map(({ from, to, peak, top, lengthSec }) => {
             const [fromSec, toSec] = [from * STEP_SEC, to * STEP_SEC];
             const effort = effortIn(tracks, from, to);
-            const face = faceEvidence(picture, fromSec - 0.5, toSec + 0.5);
-            const isSeen = face.count >= 3;
-            const laughs = isSeen && (face.smile >= 1.2 || face.mouth >= 2);
+            const face = faceEvidence({ picture, fromSec: fromSec - 0.5, toSec: toSec + 0.5 });
+            const laughs = face.count >= 3 && ((face.smile ?? 0) >= 1.2 || (face.mouth ?? 0) >= 2);
+            // Calm is what both comparisons say; without them this laugh is one that nobody saw.
+            const isSeen = laughs || (face.count >= 3 && face.smile !== null && face.mouth !== null);
             const isFilm = !laughs && whoseVoice(input, fromSec, toSec) === "film";
             const score = clamp(0.5 * top + 0.3 * clamp(lengthSec / 5) + 0.2 * Math.max(effort.loud, effort.pitch));
             const seconds = `for ${round(lengthSec, 10)} s`;

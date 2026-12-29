@@ -20,7 +20,10 @@ export interface TextBlockTimes {
 /** A piece shorter than this is a flash that nobody reads. */
 export const SHORTEST_PIECE_SEC = 0.25;
 
-/** The two pieces, or the one that is left of the block, or null when the cut does not go through it. */
+/**
+ * The two pieces, or the one that is left of the block, or none when both are too short to read. Null only when the cut
+ * does not go through the block, which then stays as it is.
+ */
 export function splitAround(block: TextBlockTimes, cut: TextSpan, least = SHORTEST_PIECE_SEC): TextBlockTimes[] | null {
     if (!(block.from < cut.from && block.to > cut.to)) {
         return null;
@@ -44,7 +47,7 @@ export function splitAround(block: TextBlockTimes, cut: TextSpan, least = SHORTE
         pieceOf(block.from, cut.from, (middle) => middle < cut.from),
         pieceOf(cut.to, block.to, (middle) => middle >= cut.to),
     ].filter((piece) => piece.text !== "" && piece.to - piece.from >= least);
-    return pieces.length > 0 ? pieces : null;
+    return pieces;
 }
 
 /** The stretches that stand between the kept parts of a movie. */

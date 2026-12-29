@@ -1,3 +1,5 @@
+import GenesisKit
+import GenesisKitBase
 import SwiftUI
 
 /// How one piece goes over into the next, at one join or at all of them.
@@ -8,10 +10,13 @@ struct TransitionsPage: View {
     @State private var pictures = TransitionPictures()
     /// The join in the pictures while none is chosen: the nearest one when the page opened.
     @State private var nearest: String?
-    @AppStorage("recorder.transitions.showsAll") private var showsAll = false
+    // Its own state: a change through @AppStorage is not animated.
+    @State private var showsAll = UserDefaults.standard.bool(forKey: "recorder.transitions.showsAll")
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let library = TransitionLibrary.shared
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.transitionsPage")
         let joins = model.joins, seen = joins.filter { !$0.isSplit }, chosen = context.chosen("join").flatMap { id in joins.first { $0.id == id } }
         let shown = chosen ?? joins.first { $0.id == nearest } ?? seen.first ?? joins.first
         let scope = chosen.map { JoinScope.one($0.id) } ?? .all, transition = chosen?.transition ?? Self.common(seen, model.project)
@@ -32,7 +37,7 @@ struct TransitionsPage: View {
         .keys {
             HStack(spacing: 4) {
                 if library.rows.count > 4 {
-                    Button(showsAll ? "Less" : "All \(library.rows.count)") { showsAll.toggle() }.buttonStyle(EditorKeyStyle(height: 27))
+                    Button(showsAll ? "Less" : "All \(library.rows.count)") { toggleAll() }.buttonStyle(EditorKeyStyle(height: 27))
                         .instantTooltip(showsAll ? "Show one row of transitions" : "Show every transition of the library").accessibilityIdentifier("recorder.transitions.all")
                 }
                 TransitionStyleKeys(model: model, library: library, scope: scope, transition: transition, shape: shape)
@@ -46,6 +51,14 @@ struct TransitionsPage: View {
         .task(id: PictureOrder(subject: shown.map { TransitionPictures.Subject($0, in: model.project) }, rows: library.rows)) {
             await pictures.show(shown, project: model.project, cursor: model.cursor, rows: library.rows)
         }
+    }
+
+    /// The rows below move with the library. A very long one appears at once.
+    private func toggleAll() {
+        let next = !showsAll
+        UserDefaults.standard.set(next, forKey: "recorder.transitions.showsAll")
+        guard library.rows.count - 4 <= GenMotion.maxAnimatedRows else { return showsAll = next }
+        GenMotion.perform(expanding: next, reduceMotion: reduceMotion) { showsAll = next }
     }
 
     private struct PictureOrder: Equatable {
@@ -110,28 +123,32 @@ struct TransitionTiles: View {
     let showsAll: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.transitionTiles")
         let chosen = transition.flatMap { library.row(of: $0, shape)?.id }
         if library.rows.isEmpty {
             if let problem = library.problem {
-                VStack(alignment: .leading, spacing: 8) {
-                    InspectorNote("The transitions did not come: \(problem)")
-                    Button("Ask again") { library.load() }.buttonStyle(EditorKeyStyle(height: 27))
-                }
+                FailureInline(message: problem, outcome: "The transitions did not load", action: "Load the library of transitions", area: "recorder",
+                              identifier: "recorder.transitions.failure") { library.load() }
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 76)
             }
         } else {
             let own = library.rows.filter(\.isOwn)
-            if showsAll, !own.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    title("Yours")
-                    tiles(own, chosen)
-                    title("Ready ones")
-                    tiles(library.rows.filter { !$0.isOwn }, chosen)
+            Group {
+                if showsAll, !own.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        title("Yours")
+                        tiles(own, chosen)
+                        title("Ready ones")
+                        tiles(library.rows.filter { !$0.isOwn }, chosen)
+                    }
+                    .transition(.genReveal)
+                } else {
+                    tiles(Self.shown(library.ordered, chosen: chosen, all: showsAll), chosen)
+                        .transition(.genReveal)
                 }
-            } else {
-                tiles(Self.shown(library.ordered, chosen: chosen, all: showsAll), chosen)
             }
+            .clipped()
         }
     }
 
@@ -158,6 +175,7 @@ private struct JoinPictures: View {
     let pictures: TransitionPictures
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.joinPictures")
         HStack(spacing: 10) {
             picture(pictures.leaves, model.pieceName(join.before) ?? "The clip that leaves")
             Button { model.play(join) } label: { Image(systemName: "play.fill").font(.system(size: 12, weight: .bold)) }.buttonStyle(EditorKeyStyle(height: 30))
@@ -170,8 +188,13 @@ private struct JoinPictures: View {
     private func picture(_ picture: CGImage?, _ name: String) -> some View {
         let canvas = model.layerCanvasSize
         return ZStack {
-            Color.black
-            if let picture { TransitionPicture.fill(picture) } else if pictures.hasFailed { Image(systemName: "photo").foregroundStyle(.white.opacity(0.4)) }
+            // A dark plate and never plain black: that looks like a clip that ends in the dark.
+            Color(red: 0.13, green: 0.13, blue: 0.15)
+            if let picture { TransitionPicture.fill(picture) } else if pictures.hasFailed {
+                Image(systemName: "photo").foregroundStyle(.white.opacity(0.5)).instantTooltip("This moment could not be drawn")
+            } else {
+                Image(systemName: "scissors").font(.system(size: 17, weight: .bold)).foregroundStyle(ToolNames[.transitions].color)
+            }
         }
         .aspectRatio(canvas.width / max(1, canvas.height), contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -189,8 +212,10 @@ private struct TransitionValues: View {
     let shape: EditProject.TransitionShape
     let row: TransitionLibrary.Row?
     let join: EditJoin?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.transitionValues")
         ToolSection(scope == .all ? "At every join" : "This transition") {
             ToolSlider("Lasts", Double(transition.ms), in: 50...2000, step: 10, id: "recorder.transitions.length", spoken: "Length of the transition", words: NumberWords.ms) { value in
                 model.changeTransition(scope) { transition, _ in transition.ms = Int(value) }
@@ -207,11 +232,14 @@ private struct TransitionValues: View {
             if let through = shape.through {
                 ToolSlider("Colour stays", Double(through.holdMs), in: 0...1000, step: 10, id: "recorder.transitions.hold", words: NumberWords.ms) { value in change { $0.through?.holdMs = Int(value) } }
             }
-            InspectorSwitch("Behind a soft edge", isOn: Binding(get: { shape.softness != nil }, set: { on in change { $0.softness = on ? 0.2 : nil } }))
+            InspectorSwitch("Behind a soft edge", isOn: Binding(get: { shape.softness != nil }, set: { on in
+                GenMotion.perform(expanding: on, reduceMotion: reduceMotion) { change { $0.softness = on ? 0.2 : nil } }
+            }))
                 .font(.system(size: 12.5, weight: .medium)).foregroundStyle(RecorderPalette.dim).frame(minHeight: 29)
                 .instantTooltip("The next clip appears behind an edge that runs across the picture").accessibilityIdentifier("recorder.transitions.edge")
             if let softness = shape.softness {
                 ToolSlider("How soft", softness, in: 0...1, step: 0.01, id: "recorder.transitions.softness", shownTimes: 100, words: NumberWords.percent) { value in change { $0.softness = value } }
+                    .transition(.genReveal)
             }
         } trailing: {
             if let row, !row.has(shape) {
@@ -236,6 +264,7 @@ private struct ThroughKeys: View {
     private static let usual = [("#000000", "Black"), ("#FFFFFF", "White")]
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.throughKeys")
         HStack(spacing: 8) {
             MenuButton(items: {
                 [.action("Nothing", checked: color == nil, run: { set(nil) })] + Self.usual.map { hex, name in .action(name, checked: color?.uppercased() == hex, run: { set(hex) }) }
@@ -265,6 +294,7 @@ private struct TransitionSide: View {
     let shape: EditProject.TransitionShape
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.transitionSide")
         let isLeaving = part == .leaves
         ToolSection(isLeaving ? "The clip that leaves" : "The clip that comes") {
             FittedNumbers([

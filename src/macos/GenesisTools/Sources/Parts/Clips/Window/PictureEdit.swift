@@ -7,8 +7,9 @@ struct PictureEdit: View {
     private var edit: ClipEdit { model.edit }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pictureEdit")
         GeometryReader { proxy in
-            let picture = WebcamFrame.picture(CGSize(width: 9, height: 16), in: proxy.size)
+            let picture = WebcamFrame.picture(model.canvasSize, in: proxy.size)
             ZStack(alignment: .topLeading) {
                 if model.showsStill, let still = edit.picture {
                     Color.black
@@ -16,13 +17,15 @@ struct PictureEdit: View {
                         .position(x: picture.midX, y: picture.midY)
                 }
                 // The two halves lie over everything else that a hand could take, so they are here only with their tool.
-                if model.tool == .layout, let layout = model.layoutInHand, model.hasTwoParts { LayoutHands(model: model, layout: layout, picture: picture) }
+                if model.tool == .layout, let layout = model.layoutInHand {
+                    ClockReader({ model.hasTwoParts }) { has in if has { LayoutHands(model: model, layout: layout, picture: picture) } }
+                }
                 MarkHands(model: model, picture: picture)
                 ElementHands(model: model, picture: picture)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .task(id: Rest(second: (model.player.second * 20).rounded() / 20, isPlaying: model.player.isPlaying)) {
+        .clockTask({ Rest(second: model.player.isPlaying ? -1 : (model.player.second * 20).rounded() / 20, isPlaying: model.player.isPlaying) }) {
             // The picture stands: a still says what can be taken on it, and shows the edit when the movie is older.
             guard !model.player.isPlaying, edit.isAhead || !model.preview.isResult && !model.isLive else { return }
             try? await Task.sleep(for: .milliseconds(120))
@@ -38,7 +41,7 @@ extension ClipsWindowModel {
     var isFirstPictureDue: Bool { !isLive && edit.picture == nil && !preview.isResult && !player.isPlaying }
 
     /// The movie on screen is older than the edit, or is not there yet.
-    var showsStill: Bool { !player.isPlaying && edit.picture != nil && (edit.isAhead || !preview.isResult && !isLive) }
+    var showsStill: Bool { !player.isPlaying && edit.picture != nil && (edit.isAhead || edit.idea != nil || !preview.isResult && !isLive) }
 
     /// The layout whose parts the hands on the picture move, unless another effect is in work.
     var layoutInHand: ClipsProposal? {
@@ -66,6 +69,7 @@ extension ClipsWindowModel {
         }
         edit.holdsMark = true
         if player.isPlaying { player.pause() }
+        HubMainBusy.measure("clips.editor.element")
     }
 
     /// The arrow keys on a taken thing: small steps, and one change when they stop.
@@ -117,6 +121,7 @@ private struct MarkHands: View {
 
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.markHands")
         ZStack(alignment: .topLeading) {
             if held != nil { SafeZone(picture: picture, guides: guides) }
             if !model.player.isPlaying {
@@ -189,6 +194,7 @@ private struct MarkHands: View {
             model.grab(proposal.id)
             held = Held(mark: mark, start: mark.box, box: mark.box)
         }
+        StepPace.step("clips.mark.drag")
         guard let start = held?.start else { return }
         let free = start.around(.init(x: start.middle.x + by.width / picture.width, y: start.middle.y + by.height / picture.height))
         let (box, lines) = MarkSnap.snapped(free, in: picture.size, isFree: NSEvent.modifierFlags.contains(.command))
@@ -204,6 +210,7 @@ private struct MarkHands: View {
             held = Held(mark: mark, start: mark.box, box: mark.box, size: size)
         }
         guard let held else { return }
+        StepPace.step("clips.mark.drag")
         if let size = held.size {
             // Away from the middle is larger, whichever corner the hand has.
             let half = CGSize(width: held.start.width * picture.width / 2 + 5, height: held.start.height * picture.height / 2 + 4)
@@ -224,6 +231,8 @@ private struct MarkHands: View {
         guard let taken = held else { return }
         guides = HandleSnap.Guides()
         held = nil
+        StepPace.end("clips.mark.drag")
+        HubMainBusy.measure("clips.editor.markDrop")
         guard let param = taken.size?.param ?? param(taken.mark, proposal), let value = edit.value(param, of: proposal) else { return }
         let saved = proposal.values?[param.id] ?? nil
         if param.part == .size, let old = saved?.number, let new = value.number {
@@ -263,6 +272,7 @@ struct SafeZone: View {
     let guides: HandleSnap.Guides
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.safeZone")
         let safe = WebcamFrame.rect(.safeZone, in: picture)
         ZStack(alignment: .topLeading) {
             Path { path in

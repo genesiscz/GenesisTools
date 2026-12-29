@@ -1,6 +1,7 @@
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatDuration, formatTimecode, parseTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { createBoxTable } from "@genesiscz/utils/table";
@@ -108,7 +109,9 @@ function printCandidates(file: CandidatesFile): void {
         out.println(file.words.say);
     }
 
-    out.println(`Keep or cut one: tools clips cut <candidate>   (tools clips skip <candidate...> drops it)`);
+    out.println(
+        `Keep or cut one: ${toolCommand("clips cut")} <candidate>   (${toolCommand("clips skip")} <candidate...> drops it)`
+    );
 }
 
 function printCut({ clip, words }: CutResult, json: boolean | undefined): void {
@@ -152,7 +155,7 @@ export function registerMomentCommands(program: Command): void {
             }
 
             const by = await pickEnumFlag({
-                tool: "tools clips",
+                tool: toolCommand("clips"),
                 subcommand: ["find", url],
                 flag: "--by",
                 given: flags.by,

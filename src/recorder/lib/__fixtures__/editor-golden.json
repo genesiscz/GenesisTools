@@ -44,6 +44,9 @@
     "movie.speed",
     "movie.zoom",
     "movie.unzoom",
+    "movie.key",
+    "movie.unkey",
+    "movie.moveKey",
     "movie.redact",
     "movie.unredact",
     "movie.text",
@@ -68,6 +71,8 @@
     "movie.addLayer",
     "movie.layer",
     "movie.moveLayer",
+    "movie.moveClip",
+    "movie.splitText",
     "movie.removeLayer",
     "movie.apply",
     "movie.undo",
@@ -211,6 +216,9 @@
     "moveLane",
     "moveToLane",
     "setZoom",
+    "key",
+    "unkey",
+    "moveKey",
     "setRedaction",
     "setText",
     "splitText",
@@ -606,6 +614,130 @@
       "op": "layer",
       "id": "l1",
       "track": null
+    },
+    {
+      "op": "layer",
+      "id": "l1",
+      "opacity": 0.4,
+      "turn": -12
+    },
+    {
+      "op": "layer",
+      "id": "l1",
+      "track": [
+        {
+          "atUs": 0,
+          "x": 0.5,
+          "y": 0.5,
+          "width": 0.4,
+          "opacity": 0,
+          "turn": 0
+        },
+        {
+          "atUs": 1000000,
+          "x": 0.5,
+          "y": 0.5,
+          "width": 0.4,
+          "opacity": 1,
+          "turn": 10,
+          "ease": "smooth"
+        }
+      ]
+    },
+    {
+      "op": "layerAdd",
+      "kind": "image",
+      "file": "logo.png",
+      "opacity": 0.8,
+      "turn": 15
+    },
+    {
+      "op": "key",
+      "id": "t1",
+      "at": 1.5,
+      "x": 0.4,
+      "size": 0.08,
+      "opacity": 0.5,
+      "turn": 10,
+      "ease": "linear"
+    },
+    {
+      "op": "key",
+      "id": "l1",
+      "at": 2,
+      "y": 0.3,
+      "width": 0.5
+    },
+    {
+      "op": "key",
+      "id": "z1",
+      "at": 2,
+      "scale": 2.2
+    },
+    {
+      "op": "unkey",
+      "id": "t1",
+      "at": 1.5
+    },
+    {
+      "op": "unkey",
+      "id": "t1"
+    },
+    {
+      "op": "moveKey",
+      "id": "t1",
+      "at": 1.5,
+      "to": 2
+    },
+    {
+      "op": "setText",
+      "id": "t1",
+      "opacity": 0.6,
+      "turn": -8
+    },
+    {
+      "op": "text",
+      "from": 1,
+      "to": 2,
+      "text": "Tilted",
+      "opacity": 0.6,
+      "turn": -8,
+      "track": [
+        {
+          "at": 1,
+          "x": 0.5,
+          "y": 0.5,
+          "size": 0.1,
+          "turn": 5,
+          "ease": "cut"
+        }
+      ]
+    },
+    {
+      "op": "zoom",
+      "from": 1,
+      "to": 3,
+      "target": "canvas",
+      "track": [
+        {
+          "scale": 1.2,
+          "x": 0.5,
+          "y": 0.5,
+          "at": 1
+        },
+        {
+          "scale": 2,
+          "x": 0.3,
+          "y": 0.4,
+          "ease": "linear",
+          "at": 2
+        }
+      ]
+    },
+    {
+      "op": "setZoom",
+      "id": "z1",
+      "track": []
     },
     {
       "op": "layerAdd",
@@ -2609,6 +2741,217 @@
           },
           "aspect": "16:9"
         }
+      }
+    },
+    {
+      "name": "keys over time: a text, a layer and a zoom that move, fade and turn",
+      "project": {
+        "version": 1,
+        "source": {
+          "video": "/movies/screen.mp4",
+          "durationUs": 10000000,
+          "width": 1920,
+          "height": 1080
+        },
+        "clips": [
+          {
+            "id": "c1",
+            "fromUs": 0,
+            "toUs": 10000000,
+            "speed": 1
+          }
+        ],
+        "zooms": [
+          {
+            "id": "z1",
+            "startUs": 0,
+            "endUs": 4000000,
+            "scale": 1.5,
+            "mode": "manual",
+            "focusX": 0.5,
+            "focusY": 0.5,
+            "easeInMs": 450,
+            "easeOutMs": 450,
+            "track": [
+              {
+                "scale": 1.2,
+                "x": 0.5,
+                "y": 0.5,
+                "atUs": 0
+              },
+              {
+                "scale": 2,
+                "x": 0.3,
+                "y": 0.4,
+                "ease": "smooth",
+                "atUs": 2000000
+              },
+              {
+                "scale": 2,
+                "x": 0.7,
+                "y": 0.4,
+                "ease": "linear",
+                "atUs": 3000000
+              }
+            ],
+            "target": "canvas"
+          }
+        ],
+        "audio": {
+          "include": true,
+          "volume": 1,
+          "mutedTracks": []
+        },
+        "export": {
+          "codec": "h264",
+          "maxHeight": 0,
+          "output": ""
+        },
+        "texts": [
+          {
+            "id": "t1",
+            "startUs": 1000000,
+            "endUs": 6000000,
+            "text": "Title",
+            "x": 0.5,
+            "y": 0.2,
+            "size": 0.05,
+            "style": "plate",
+            "track": [
+              {
+                "atUs": 1000000,
+                "x": 0.2,
+                "y": 0.2,
+                "size": 0.04,
+                "opacity": 0,
+                "turn": 0
+              },
+              {
+                "atUs": 2000000,
+                "x": 0.6,
+                "y": 0.4,
+                "size": 0.08,
+                "opacity": 1,
+                "turn": 10,
+                "ease": "smooth"
+              },
+              {
+                "atUs": 4000000,
+                "x": 0.2,
+                "y": 0.4,
+                "size": 0.04,
+                "opacity": 1,
+                "turn": -10,
+                "ease": "linear"
+              },
+              {
+                "atUs": 5000000,
+                "x": 0.9,
+                "y": 0.9,
+                "size": 0.05,
+                "opacity": 0.5,
+                "turn": 90,
+                "ease": "cut"
+              }
+            ]
+          },
+          {
+            "id": "t2",
+            "startUs": 0,
+            "endUs": 4000000,
+            "text": "Old",
+            "x": 0.5,
+            "y": 0.5,
+            "size": 0.05,
+            "style": "plate",
+            "opacity": 0.8,
+            "turn": 4,
+            "track": [
+              {
+                "atUs": 0,
+                "x": 0,
+                "y": 0
+              },
+              {
+                "atUs": 4000000,
+                "x": 1,
+                "y": 0.4
+              }
+            ]
+          }
+        ],
+        "layers": {
+          "order": [],
+          "media": [
+            {
+              "id": "l1",
+              "kind": "image",
+              "file": "logo.png",
+              "startUs": 0,
+              "endUs": 3000000,
+              "x": 0.5,
+              "y": 0.5,
+              "width": 0.4,
+              "opacity": 1,
+              "hidden": false,
+              "videoStartMs": 0,
+              "videoSound": false,
+              "loop": false,
+              "track": [
+                {
+                  "atUs": 0,
+                  "x": 0.5,
+                  "y": 0.5,
+                  "width": 0.4,
+                  "opacity": 0,
+                  "turn": 0,
+                  "ease": "smooth"
+                },
+                {
+                  "atUs": 1000000,
+                  "x": 0.5,
+                  "y": 0.5,
+                  "width": 0.4,
+                  "opacity": 1,
+                  "turn": 10,
+                  "ease": "smooth"
+                }
+              ]
+            },
+            {
+              "id": "l2",
+              "kind": "image",
+              "file": "logo.png",
+              "startUs": 0,
+              "endUs": 3000000,
+              "x": 0.5,
+              "y": 0.5,
+              "width": 0.4,
+              "opacity": 0.6,
+              "turn": 20,
+              "hidden": false,
+              "videoStartMs": 0,
+              "videoSound": false,
+              "loop": false,
+              "track": [
+                {
+                  "atUs": 0,
+                  "x": 0.2,
+                  "y": 0.5,
+                  "width": 0.2
+                },
+                {
+                  "atUs": 2000000,
+                  "x": 0.6,
+                  "y": 0.5,
+                  "width": 0.4,
+                  "opacity": 1
+                }
+              ]
+            }
+          ]
+        },
+        "revision": 0
       }
     },
     {

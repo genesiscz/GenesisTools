@@ -4,6 +4,7 @@ struct CaptionsInspector: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.captionsInspector")
         Text("Captions and Shortcuts").font(RecorderSkin.title)
         ShortcutsSection(model: model)
         VStack(alignment: .leading, spacing: 10) {
@@ -31,6 +32,7 @@ struct ShortcutsSection: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.shortcutsSection")
         if let track = model.cursor, !track.keys.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 let keys = model.project.keys
@@ -47,7 +49,7 @@ struct ShortcutsSection: View {
                     GenSegmentedTabs("Shortcuts position", items: EditProject.CaptionPosition.allCases.map { .init($0, $0.rawValue.capitalized) },
                                      selection: Binding(get: { keys.position }, set: { value in model.setLooks { $0.keys?.position = value } }),
                                      minSegmentWidth: 60, identifier: "recorder.style.keysPosition", fillsWidth: true)
-                    InspectorSlider("Shortcut size", shows: sizeLabel(keys.size, model, .canvasShort, atLeast: 8), value: keys.size, in: EditLimits.keysSize, step: 1.0 / 1000,
+                    InspectorSlider("Shortcut size", words: NumberWords.share, value: keys.size, in: EditLimits.keysSize, step: 1.0 / 1000, aside: sizePixels(keys.size, model, .canvasShort, atLeast: 8),
                                     id: "recorder.style.keysSize") { value in model.setLooks { $0.keys?.size = value } }
                 }
             }
@@ -68,6 +70,7 @@ struct CaptionsSwitch: View {
     var title = "Captions"
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.captionsSwitch")
         SwitchRow(title, isOn: Binding(get: { model.project.captions?.show == true }, set: { on in
             model.setLooks { project in
                 var next = project.captions ?? EditProject.Captions()
@@ -85,11 +88,12 @@ struct CaptionsPlace: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.captionsPlace")
         if let captions = model.project.captions {
             GenSegmentedTabs("Captions position", items: EditProject.CaptionPosition.allCases.map { .init($0, $0.rawValue.capitalized) },
                              selection: Binding(get: { captions.position }, set: { value in model.setLooks { $0.captions?.position = value } }),
                              minSegmentWidth: 60, identifier: "recorder.style.captionsPosition", fillsWidth: true)
-            InspectorSlider("Text size", shows: sizeLabel(captions.size, model, .canvasShort, atLeast: 8), value: captions.size, in: EditLimits.captionsSize, step: 1.0 / 1000,
+            InspectorSlider("Text size", words: NumberWords.share, value: captions.size, in: EditLimits.captionsSize, step: 1.0 / 1000, aside: sizePixels(captions.size, model, .canvasShort, atLeast: 8),
                             id: "recorder.style.captionsSize", spoken: "Caption text size") { value in
                 model.setLooks { $0.captions?.size = value }
             }
@@ -102,6 +106,7 @@ struct TranscribeRow: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.transcribeRow")
         HStack {
             Text("Captions").font(.system(size: 13))
             Spacer()
@@ -121,6 +126,7 @@ struct CaptionLinesList: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.captionLinesList")
         VStack(alignment: .leading, spacing: 6) {
             ReplaceWordsRow(model: model)
             FillerCutRow(model: model)
@@ -142,6 +148,7 @@ struct ReplaceWordsRow: View {
     @State private var replacement = ""
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.replaceWordsRow")
         // A name the transcriber got wrong is wrong in every line: one replace fixes them all (one ⌘Z).
         SectionLabel(text: "Replace in every line")
         // AppKit fields: an agent's accessibility write reaches `find`, so Replace All enables for it too.
@@ -172,6 +179,7 @@ struct CaptionLineRows: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.captionLineRows")
         let fixes = model.project.transcript?.fixes ?? [:]
         LazyVStack(alignment: .leading, spacing: 4) {
             ForEach(Array(model.zoom.captionLines.enumerated()), id: \.offset) { _, line in
@@ -184,9 +192,10 @@ struct CaptionLineRows: View {
 
     /// A fix without words hides the line, and the row shows what was heard.
     private func shown(_ line: CaptionTrack.Line, fix: String?) -> CaptionLine {
-        .init(time: TimelineMap.outputTime(ofSource: line.fromUs, in: model.project).map { shownClock($0) },
+        let plays = TimelineMap.outputTime(ofSource: line.fromUs, in: model.project)
+        return .init(time: plays.map { shownClock($0) },
               words: fix == "" ? line.text : fix ?? line.text, heard: fix == nil ? nil : line.text, isHidden: fix == "",
-              name: "Caption line at \(formatClock(line.fromUs))")
+              name: "Caption line at \(plays.map { formatClock($0) } ?? "a part that is cut out")")
     }
 
     private func actions(_ line: CaptionTrack.Line) -> CaptionLineActions {
@@ -194,6 +203,6 @@ struct CaptionLineRows: View {
             if let at = TimelineMap.outputTime(ofSource: line.fromUs, in: model.project) { model.seek(at) }
         }, write: { model.typeCaption(line, text: $0) }, restore: { model.fixCaption(line, text: nil) },
               hide: { model.fixCaption(line, text: $0 ? "" : nil) }, refusal: { EditLimits.captionFix.refusal($0) },
-              refuse: { model.show($0, error: true) })
+              refuse: { model.show($0, error: true) }, writesLater: model.writesWords != nil)
     }
 }

@@ -19,6 +19,7 @@ extension StudioModel {
     func choose(_ id: String, source: Bool? = nil) {
         if draft != nil, draft?.scene != id { save() }
         if chosen != id {
+            HubMainBusy.measure("clips.studio.choose")
             chosen = id
             (showsSource, sourceFailure) = (false, nil)
             seek()
@@ -43,7 +44,10 @@ extension StudioModel {
 
     func edit(_ id: String?) {
         guard can(ClipsAPI.StudioSet.name) else { return tell("Changing a sentence needs the next update of GenesisTools.", true) }
-        guard let id else { return draft = Draft(scene: nil, say: "") }
+        guard let id else {
+            HubMainBusy.measure("clips.studio.newSentence")
+            return draft = Draft(scene: nil, say: "")
+        }
         guard let scene = studio?.video.scenes.first(where: { $0.id == id }) else { return }
         choose(id)
         draft = Draft(scene: id, say: scene.say, spoken: scene.sayAs ?? StudioNumbers.spoken(scene.say, language), isSpokenOwn: scene.sayAs != nil)
@@ -156,6 +160,7 @@ extension StudioModel {
     var canListen: Bool { studio?.video.series.voice.isOfThisMac == true || spokenFile != nil }
 
     func listen() {
+        HubMainBusy.measure("clips.studio.listen")
         guard let studio else { return }
         player.pause()
         if !studio.video.series.voice.isOfThisMac, let spokenFile { return voices.play(spokenFile) }
@@ -169,7 +174,11 @@ extension StudioModel {
         Task {
             // The words that are on screen are the ones that the answer is about.
             await settled()
-            do { take(try await backend.call(method, params(id))) } catch { say(error, of: M.name) }
+            do {
+                let span = HubPerf.begin("clips.studio.call", M.name, awaits: true)
+                defer { span.end() }
+                take(try await backend.call(method, params(id)))
+            } catch { say(error, of: M.name) }
         }
     }
 
@@ -177,11 +186,14 @@ extension StudioModel {
     func prove(_ id: String, url: String, quote: String) {
         guard let video = openId, !isReadingSource, let say = rows.first(where: { $0.id == id })?.say else { return }
         let address = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        HubMainBusy.measure("clips.studio.prove")
         (isReadingSource, sourceFailure) = (true, nil)
         Task {
             defer { isReadingSource = false }
             do {
                 await settled()
+                let span = HubPerf.begin("clips.studio.source", video, awaits: true)
+                defer { span.end() }
                 var now = try await backend.call(ClipsAPI.StudioSource.self, .init(videoId: video, url: address))
                 guard let source = now.video.sources.last(where: { $0.url == address }) ?? now.video.sources.last else { return }
                 let known = Set(now.video.facts.map(\.id))

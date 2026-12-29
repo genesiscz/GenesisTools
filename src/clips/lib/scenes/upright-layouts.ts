@@ -3,6 +3,8 @@ import { card, HEIGHT, ROOM, SWAP } from "./layout-params";
 import type { LayoutRow } from "./layouts";
 
 const UPRIGHT = ["9x16"] as const;
+/** What a square picture can have too: none of them needs the height of an upright one. */
+const UPRIGHT_AND_SQUARE = ["9x16", "1x1"] as const;
 
 /**
  * Below the row of tabs of every app, left of the buttons and above the captions of a post (safe-zone.ts). The middle
@@ -14,7 +16,7 @@ const CARD_PLACE = { x: 0.44, y: 0.25 };
 export const UPRIGHT_LAYOUTS: readonly LayoutRow[] = [
     {
         id: "split",
-        formats: UPRIGHT,
+        formats: UPRIGHT_AND_SQUARE,
         title: "Face on top",
         about: "The camera above, the game below.",
         bands: [
@@ -40,7 +42,7 @@ export const UPRIGHT_LAYOUTS: readonly LayoutRow[] = [
     },
     {
         id: "half",
-        formats: UPRIGHT,
+        formats: UPRIGHT_AND_SQUARE,
         title: "Half and half",
         about: "The camera and the game get half of the picture each.",
         bands: [
@@ -53,7 +55,7 @@ export const UPRIGHT_LAYOUTS: readonly LayoutRow[] = [
     },
     {
         id: "camera-full",
-        formats: UPRIGHT,
+        formats: UPRIGHT_AND_SQUARE,
         elsewhere: { "16x9": "face-fills" },
         title: "Only the face",
         about: "The camera fills the picture, and the head stays in the middle.",
@@ -78,7 +80,7 @@ export const UPRIGHT_LAYOUTS: readonly LayoutRow[] = [
     },
     {
         id: "game-full",
-        formats: ["9x16", "16x9"],
+        formats: ["9x16", "16x9", "1x1"],
         title: "Only the game",
         about: "The game fills the picture. The camera does not show.",
         bands: [{ parts: ["game"], height: 1 }],

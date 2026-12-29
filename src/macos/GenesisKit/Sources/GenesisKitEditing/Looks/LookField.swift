@@ -83,6 +83,7 @@ public extension LookField {
     /// What a look has and no control changes, with the reason.
     static let named: [String: String] = [
         "title": "the name of the style, given when it is saved", "from.style": "written when a style is chosen", "from.revision": "written when a style is chosen",
+        "type.loud": "chosen as the capitals of a clip's captions: whether its loud words are put into capitals",
     ]
 
     /// A number without its name says with a sign which way it goes.

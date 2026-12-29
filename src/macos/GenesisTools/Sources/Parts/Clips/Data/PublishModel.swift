@@ -81,6 +81,10 @@ final class PublishModel: Identifiable {
     /// Connect was pressed on this site while there is no account: its name comes first.
     var wantsAccount: String?
     @ObservationIgnored private var exportJob: String?
+    /// The versions for stricter accounts that are being made, by their level.
+    private(set) var versions: [String: ClipsJob] = [:]
+    /// A version that could not be made is not tried again by itself.
+    @ObservationIgnored private var triedVersions: Set<String> = []
     /// Jobs that ended before the call that started them was answered, by their id.
     @ObservationIgnored private var ended: [String: ClipsJob] = [:]
 
@@ -159,6 +163,19 @@ final class PublishModel: Identifiable {
         }
     }
 
+    /// The version of the clip for a stricter account. It is only a file, so a missing one is made without a question.
+    func make(version level: String) async {
+        guard versions[level] == nil else { return }
+        triedVersions.insert(level)
+        do {
+            let job = try await backend.call(ClipsAPI.Export.self, .init(clipId: clip, audience: level)).job
+            versions[level] = job
+            hear(job)
+        } catch {
+            failure = ClipsService.failure(error, of: "clip.export")
+        }
+    }
+
     private func readRecords() async {
         guard let posts = try? await backend.call(ClipsAPI.PostStatus.self, .init(clipId: clip)).posts else { return }
         for post in posts where post.channelId == channel { change(post.platform) { $0.record = post } }
@@ -204,6 +221,7 @@ final class PublishModel: Identifiable {
     // MARK: Choices
 
     func set(_ platform: String, on: Bool) {
+        HubMainBusy.measure("clips.post.site")
         change(platform) { $0.isOn = on }
         look([platform])
     }
@@ -222,6 +240,7 @@ final class PublishModel: Identifiable {
     }
 
     func set(time next: Date?) {
+        HubMainBusy.measure("clips.post.time")
         time = next
         look()
     }
@@ -343,6 +362,7 @@ final class PublishModel: Identifiable {
                 $0.preview = .loaded(preview)
                 $0.isStale = false
             }
+            if let version = preview.version, !version.isMade, !triedVersions.contains(version.level) { await make(version: version.level) }
         } catch {
             guard turn == turns[platform] else { return }
             change(platform) { $0.preview = .failed(ClipsService.failure(error, of: "post.preview")) }
@@ -358,6 +378,7 @@ final class PublishModel: Identifiable {
     /// Sends exactly the posts on screen. The service refuses one that is not the shown one.
     func post() {
         guard canPost else { return }
+        HubMainBusy.measure("clips.post.send")
         isSent = true
         for site in active {
             guard var request = request(site), let shown = site.preview.value else { continue }
@@ -483,6 +504,11 @@ final class PublishModel: Identifiable {
                 look()
             case .failed, .cancelled: movie = .failed(job.message ?? "The movie was not made.")
             }
+        case "clip.export" where versions.values.contains { $0.id == job.id }:
+            guard let level = versions.first(where: { $0.value.id == job.id })?.key else { return false }
+            versions[level] = job.isOpen ? job : nil
+            if job.state == .failed { failure = ClipsFailure(sentence: job.message ?? "The version for this account was not made.") }
+            if !job.isOpen { look() }
         case "publisher.connect" where signIn != nil:
             guard !job.isOpen else {
                 signIn?.job = job

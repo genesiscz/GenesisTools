@@ -215,4 +215,126 @@ final class RecorderTransitionsPageTests: XCTestCase {
         XCTAssertEqual(frames, frames.sorted())
         XCTAssertEqual(Set(frames).count, 14, "every step is shown at its real speed")
     }
+
+    // MARK: A way that was changed by hand
+
+    func testASoftEdgeOnAMovingClipTurnsWithIt() {
+        var shape = whip
+        shape.softness = 0.2
+        XCTAssertEqual(shape.in.wipe?.edge, "right")
+        shape.turn(to: .down)
+        XCTAssertEqual(shape.way, .down)
+        XCTAssertEqual(shape.in.wipe?.edge, "top", "the edge runs the way the clips go")
+    }
+
+    func testTwoClipsThatGoAgainstEachOtherStillSayTheirWayAndTheirNumbers() {
+        var shape = whip
+        shape.turn(to: .up)
+        shape[.moves, .leaves] = 1
+        XCTAssertEqual(shape.way, .up, "the clip that comes still goes up")
+        XCTAssertEqual(shape[.moves, .leaves], 1)
+        XCTAssertEqual(shape[.moves, .comes], 1)
+        shape[.moves, .leaves] = 0.5
+        XCTAssertEqual(shape.out.shiftY, [0, 0.5], "the next number goes to the same axis")
+        XCTAssertNil(shape.out.shiftX)
+    }
+
+    // MARK: The library and the pictures
+
+    private func row(_ id: String, title: String = "Whip", ms: Int = 420) throws -> TransitionLibrary.Row {
+        try JSONDecoder().decode(TransitionLibrary.Row.self, from: Data(#"{"id":"\#(id)","title":"\#(title)","owner":"own","revision":1,"transition":{"ms":\#(ms),"ease":"smooth","out":{},"in":{}}}"#.utf8))
+    }
+
+    private static func style(_ id: String) -> [String: Any] {
+        ["id": id, "title": "Mine", "owner": "own", "revision": 1, "transition": ["ms": 300, "ease": "smooth", "out": [String: Any](), "in": [String: Any]()]]
+    }
+
+    private func styleService() -> FakeServiceLink {
+        let link = FakeServiceLink(project: project())
+        link.serviceMethods += ["styles.save"]
+        link.movieAnswer = { name, _ in name == "styles.save" ? ["style": Self.style("mine")] : nil }
+        return link
+    }
+
+    func testAListThatWasAskedForBeforeASaveDoesNotTakeTheSavedRowAway() async throws {
+        var old: [@MainActor (Int32, String, String) -> Void] = []
+        var service: FakeServiceLink?
+        let commands = RecorderCommands()
+        commands.link = { service }
+        commands.runTools = { _, done in old.append(done) }
+        let library = TransitionLibrary(commands: commands)
+        library.load()
+        XCTAssertEqual(old.count, 1)
+        service = styleService()
+        let saved = await library.save(whip, ms: 420, as: "Mine")
+        XCTAssertEqual(saved?.id, "mine")
+        old[0](0, #"{"styles":[]}"#, "")
+        XCTAssertEqual(library.rows.map(\.id), ["mine"])
+        XCTAssertEqual(old.count, 2, "the list is asked again")
+    }
+
+    func testASavedTransitionDoesNotCoverWhatTheJoinGotMeanwhile() async throws {
+        let (model, link) = model(project())
+        link.serviceMethods += ["styles.save"]
+        link.movieAnswer = { name, _ in name == "styles.save" ? ["style": Self.style("mine")] : nil }
+        link.rules = { project, op in
+            var next = project
+            guard let clip = op["clip"] as? String, let ms = op["ms"] as? Int else { return next }
+            var joins = next.transitions?.joins ?? [:]
+            joins[clip] = .init(kind: .crossfade, look: "crossfade", ms: ms)
+            next.transitions?.joins = joins
+            return next
+        }
+        let commands = RecorderCommands()
+        commands.link = { link }
+        let library = TransitionLibrary(commands: commands)
+        let shown = try XCTUnwrap(model.joins.first { $0.id == "b" })
+        let keys = TransitionStyleKeys(model: model, library: library, scope: .one("b"), transition: shown.transition, shape: model.shape(of: shown))
+        link.holdAnswers = true
+        let saving = Task { await keys.keep(as: "Mine", over: nil) }
+        try await until("the save is asked for") { link.count("styles.save") == 1 }
+        link.holdAnswers = false
+        model.changeTransition(.one("b")) { transition, _ in transition.ms = 900 }
+        model.finishGesture()
+        link.deliver()
+        await saving.value
+        XCTAssertEqual(model.project.transitions?.joins?["b"]?.ms, 900)
+        XCTAssertEqual(link.sentOps.count, 1, "only what the hand did")
+    }
+
+    private final class Asked: @unchecked Sendable { var times: [[Int64]] = [] }
+
+    private func pictures(_ asked: Asked) -> TransitionPictures {
+        TransitionPictures { _, times, _ in
+            asked.times.append(times)
+            let context = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            return [context.makeImage()!, context.makeImage()!]
+        }
+    }
+
+    func testARowWithOtherNumbersIsDrawnAgainAndOneWithAnotherNameIsNot() async throws {
+        let edit = project(), pictures = pictures(Asked()), join = EditJoin.all(edit)[0]
+        await pictures.show(join, project: edit, cursor: nil, rows: [try row("mine")])
+        let first = try XCTUnwrap(pictures.stills["mine"])
+        await pictures.show(join, project: edit, cursor: nil, rows: [try row("mine", title: "Other name")])
+        XCTAssertTrue(pictures.stills["mine"] === first)
+        await pictures.film("mine", try row("mine").transition)
+        XCTAssertNotNil(pictures.films["mine"])
+        await pictures.show(join, project: edit, cursor: nil, rows: [try row("mine", ms: 900)])
+        XCTAssertFalse(pictures.stills["mine"] === first)
+        let film = try XCTUnwrap(pictures.films["mine"])
+        await pictures.film("mine", try row("mine", ms: 900).transition)
+        XCTAssertFalse(pictures.films["mine"]?.first === film.first, "the film of the old numbers is not played")
+    }
+
+    func testThePictureOfAVeryShortPieceThatLeavesIsOneOfItsOwn() async throws {
+        var edit = project()
+        edit.clips = [.init(id: "a", fromUs: 0, toUs: 1_000_000), .init(id: "b", fromUs: 2_000_000, toUs: 2_020_000), .init(id: "c", fromUs: 3_000_000, toUs: 4_000_000)]
+        let joins = EditJoin.all(edit)
+        XCTAssertEqual(TransitionPictures.leavingMoment(joins[0]), 960_000)
+        let asked = Asked()
+        await pictures(asked).show(joins[1], project: edit, cursor: nil, rows: [])
+        XCTAssertEqual(asked.times, [[1_000_000, 1_021_000]])
+    }
+
 }

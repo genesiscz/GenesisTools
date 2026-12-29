@@ -1,5 +1,6 @@
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { GO_ON_IS_HIS, goOnWithWork, stopAllWork, stopOneJob, type WorkItem, workNow } from "../lib/work-desk";
@@ -55,12 +56,12 @@ export function registerWorkCommands(program: Command): void {
         .option("--json", "print as JSON")
         .action(async (flags: Flags) => {
             const answer = await stopAllWork();
-            quiet(flags) ? out.result(answer) : out.println(`${answer.say} Go on with: tools clips go-on`);
+            quiet(flags) ? out.result(answer) : out.println(`${answer.say} Go on with: ${toolCommand("clips go-on")}`);
         });
 
     program
         .command("stop <job>")
-        .description('stop one job, by its id from "tools clips work"')
+        .description(`stop one job, by its id from "${toolCommand("clips work")}"`)
         .option("--json", "print as JSON")
         .action(async (id: string, flags: Flags) => {
             const item = await stopOneJob(id);

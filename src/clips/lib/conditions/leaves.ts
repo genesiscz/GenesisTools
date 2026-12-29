@@ -1,6 +1,7 @@
 import { factsOf } from "../facts";
 import { type LayoutSpan, layoutAt } from "../layout";
 import { type ByMode, inMode, STRONG, SURE } from "../modes";
+import { saidTogether } from "../phrases";
 import { foldChat } from "../words";
 import { type SignalId, type SignalSource, type SignalSpan, signalSource } from "./signal-adapters";
 import {
@@ -183,11 +184,18 @@ export class WordCondition extends Condition {
     }
 
     find({ facts }: Scene): FoundMoments {
-        const wanted = this.words.map((text) => foldChat(text).split(/\s+/));
+        // Both sides lose their punctuation: "can't" is heard as "cant".
+        const bareOf = (text: string) => foldChat(text).replace(/[^\p{L}\p{N}]/gu, "");
+        const wanted = this.words
+            .map((text) => text.split(/\s+/).map(bareOf).filter(Boolean))
+            .filter((parts) => parts.length > 0);
         const heard = factsOf(facts, "word").sort((a, b) => a.fromSec - b.fromSec);
-        const plain = heard.map((word) => foldChat(word.text).replace(/[^\p{L}\p{N}]/gu, ""));
+        const plain = heard.map((word) => bareOf(word.text));
         const moments = heard.flatMap((word, index): Moment[] => {
-            const found = wanted.find((text) => text.every((part, step) => plain[index + step] === part));
+            const found = wanted.find(
+                (text) =>
+                    text.every((part, step) => plain[index + step] === part) && saidTogether(heard, index, text.length)
+            );
             const last = found && heard[index + found.length - 1];
             return last
                 ? [

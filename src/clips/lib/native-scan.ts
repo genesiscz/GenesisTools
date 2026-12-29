@@ -175,6 +175,18 @@ export function requireScanner(): string {
     return launcher;
 }
 
+/**
+ * Throws when a sensor gave up, for a caller that asked for it alone: what it keeps then counts as done and is never made
+ * again, so a pass that failed must not be kept.
+ */
+export function assertRan({ failed }: Pick<NativeScan, "failed">, sensor: NativeSensor, what: string): void {
+    const gaveUp = failed.find((one) => one.sensor === sensor);
+
+    if (gaveUp) {
+        throw new Error(`${what} could not be made: ${gaveUp.error}`);
+    }
+}
+
 /** Runs the on-device sensors of GenesisTools.app over one movie. */
 export function runNativeScan(input: NativeScanInput): Promise<NativeScan> {
     return heavyTurn("Clips looks at a movie", () => scanNow(input), { signal: input.signal });
@@ -215,19 +227,38 @@ async function scanNow(input: NativeScanInput): Promise<NativeScan> {
               ]
             : []),
     ];
-    const reader = scanReader(input.onProgress);
+    return readScan({ command, onProgress: input.onProgress, signal: input.signal });
+}
+
+/** Runs one scan command and reads what it prints. A line that makes the result unusable also ends the command. */
+export async function readScan({
+    command,
+    onProgress,
+    signal,
+}: {
+    command: string[];
+    onProgress?: (percent: number) => void;
+    signal?: AbortSignal;
+}): Promise<NativeScan> {
+    const reader = scanReader(onProgress);
+    const doomed = new AbortController();
     let refusal: unknown;
 
     try {
         await runVideoCommand({
             command,
-            signal: input.signal,
+            signal: signal ? AbortSignal.any([signal, doomed.signal]) : doomed.signal,
             timeoutMs: 60 * 60_000,
             onStdout: (chunk) => {
+                if (doomed.signal.aborted) {
+                    return;
+                }
+
                 try {
                     reader.push(chunk);
                 } catch (error) {
-                    refusal ??= error;
+                    refusal = error;
+                    doomed.abort();
                 }
             },
         });

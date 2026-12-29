@@ -8,6 +8,8 @@ const STEP_SEC = 0.4;
 /** A laugh shakes the shoulders four to six times a second; leaning and nodding are slower. */
 const SHAKE_HZ = { from: 3, to: 7 };
 const LOWEST_HZ = 0.7;
+/** With fewer readings a second a slow sway looks like a shake: each frequency needs two readings a period. */
+const LEAST_RATE = 2 * SHAKE_HZ.to;
 const OPEN_SHARE = 0.55;
 /** Less movement than this is the noise of the camera, in thousandths of the height of his window. */
 const LEAST_SWING = 0.8;
@@ -40,6 +42,13 @@ export function shakeOf(moves: readonly Move[]): { share: number; swing: number 
     return { share: all > 0 ? inside / all : 0, swing };
 }
 
+/** The usual distance of the readings, so a frame that was lost does not count against a fast look. */
+function isFastEnough(moves: readonly Move[]): boolean {
+    const gaps = moves.slice(1).map((move, i) => move.atSec - moves[i].atSec);
+    gaps.sort((a, b) => a - b);
+    return gaps.length > 0 && gaps[Math.floor(gaps.length / 2)] <= 1 / LEAST_RATE;
+}
+
 /** His shoulders shake from a laugh, also from one without a sound. */
 export class ShoulderShakeSignal extends ClipSignal {
     readonly id = "shoulder-shake";
@@ -68,7 +77,7 @@ export class ShoulderShakeSignal extends ClipSignal {
                 const moves = look.filter((move) => move.atSec >= from && move.atSec < from + WINDOW_SEC);
                 const { share, swing } = shakeOf(moves);
 
-                if (share < OPEN_SHARE || swing < LEAST_SWING) {
+                if (!isFastEnough(moves) || share < OPEN_SHARE || swing < LEAST_SWING) {
                     continue;
                 }
 
@@ -98,7 +107,7 @@ export class ShoulderShakeSignal extends ClipSignal {
         const heard = tracks?.column("laughter");
         return found.filter(({ fromSec, toSec }) => {
             const laughs = heard && tracks ? (highestIn(heard, tracks.step(fromSec), tracks.step(toSec)) ?? 0) : 0;
-            return laughs >= LAUGHS || faceEvidence(picture, fromSec, toSec).smile >= SMILES;
+            return laughs >= LAUGHS || (faceEvidence({ picture, fromSec, toSec }).smile ?? 0) >= SMILES;
         });
     }
 }

@@ -8,6 +8,7 @@ struct MeasureSheet: View {
     private var measure: MeasureModel { model.measure }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.measureSheet")
         VStack(alignment: .leading, spacing: 0) {
             PageTitle("What shall I look for?", size: 26)
             HStack(spacing: 14) {
@@ -53,6 +54,7 @@ private struct GroupTile: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.groupTile")
         Button(action: toggle) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {

@@ -28,7 +28,15 @@ export function wordMatcher(extra: Record<string, string[]> = {}, never: readonl
     const tokens = REACTION_KINDS.map((kind) => {
         const own = (extra[kind] ?? []).map((word) => foldChat(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
         const sources = [...lists.flatMap((list) => list[kind]).map(foldChat), ...own];
-        return { kind, pattern: new RegExp(`^(?:${sources.join("|")})$`, "u") };
+        return {
+            kind,
+            pattern: new RegExp(`^(?:${sources.join("|")})$`, "u"),
+            // A reaction of several words, such as "ty vole", is in no single one of them.
+            phrase: new RegExp(
+                `(?:^| )(?:${sources.filter((source) => source.includes(" ") && !off.has(source)).join("|") || "(?!)"})(?= |$)`,
+                "u"
+            ),
+        };
     });
     const phrases = lists
         .flatMap((list) => list.clipPhrases)
@@ -41,15 +49,15 @@ export function wordMatcher(extra: Record<string, string[]> = {}, never: readonl
         isBot: (name) => bots.has(name.replace(/^@/, "").toLowerCase()),
         kindsOf(text, emotes) {
             const folded = foldChat(text);
-            const parts = [...folded.split(/\s+/), ...emotes.map(foldChat)]
-                .map((part) =>
-                    part.replace(/^[^\p{L}\p{N}\p{Emoji_Presentation}]+|[^\p{L}\p{N}\p{Emoji_Presentation}]+$/gu, "")
-                )
-                .filter((part) => part !== "" && !off.has(part));
+            const bare = (part: string) =>
+                part.replace(/^[^\p{L}\p{N}\p{Emoji_Presentation}]+|[^\p{L}\p{N}\p{Emoji_Presentation}]+$/gu, "");
+            const said = folded.split(/\s+/).map(bare).filter(Boolean);
+            const parts = [...said, ...emotes.map(foldChat).map(bare)].filter((part) => part !== "" && !off.has(part));
+            const sentence = said.join(" ");
             const found = new Set<ReactionKind>();
 
-            for (const { kind, pattern } of tokens) {
-                if (parts.some((part) => pattern.test(part))) {
+            for (const { kind, pattern, phrase } of tokens) {
+                if (parts.some((part) => pattern.test(part)) || phrase.test(sentence)) {
                     found.add(kind);
                 }
             }

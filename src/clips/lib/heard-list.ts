@@ -31,23 +31,29 @@ const TIMES_TO_USE = 2;
 /** macOS ships an English list only. There is no Czech or Slovak one to ask. */
 const DICTIONARY = "/usr/share/dict/words";
 
-let english: Set<string> | null = null;
+/** By path; null where there is none to read. */
+const english = new Map<string, ReadonlySet<string> | null>();
 
-function isEnglish(word: string): boolean {
-    if (!english) {
+/** True too where there is no dictionary: a word that cannot be looked up is not replaced without `always`. */
+function mayBeEnglish(word: string, dictionary: string): boolean {
+    let words = english.get(dictionary);
+
+    if (words === undefined) {
         try {
-            english = new Set(readFileSync(DICTIONARY, "utf8").toLowerCase().split("\n"));
+            words = new Set(readFileSync(dictionary, "utf8").toLowerCase().split("\n"));
         } catch (error) {
-            logger.debug({ error }, "[clips] no dictionary of English words here");
-            english = new Set();
+            logger.debug({ error, dictionary }, "[clips] no dictionary of English words here");
+            words = null;
         }
+
+        english.set(dictionary, words);
     }
 
-    return english.has(word);
+    return words === null || words.has(word);
 }
 
 /** The entries that apply to a transcript: learned before it was written. */
-export function heardListFor(streamer: string | null, transcript: string): HeardWord[] {
+export function heardListFor(streamer: string | null, transcript: string, dictionary = DICTIONARY): HeardWord[] {
     const known = streamer ? (readJsonFile(streamerPath(streamer), listSchema)?.heard ?? []) : [];
 
     if (known.length === 0) {
@@ -58,7 +64,7 @@ export function heardListFor(streamer: string | null, transcript: string): Heard
     return known.filter(
         (item) =>
             written > Date.parse(item.at) &&
-            (item.always || (item.times >= TIMES_TO_USE && !isEnglish(foldWord(item.wrong))))
+            (item.always || (item.times >= TIMES_TO_USE && !mayBeEnglish(foldWord(item.wrong), dictionary)))
     );
 }
 

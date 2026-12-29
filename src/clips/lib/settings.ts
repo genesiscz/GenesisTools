@@ -9,7 +9,7 @@ const storage = new Storage("clips");
 
 /** The folder of streamer profiles (`<slug>.json`), or null when none is set: then no programme rules are known. */
 export async function profilesDir(): Promise<string | null> {
-    return (await storage.getConfigValue<string>("profilesDir")) ?? null;
+    return profilesDirNow();
 }
 
 /** The same without waiting, for a list that names some hundred clips. */

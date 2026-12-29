@@ -307,9 +307,9 @@ tools recorder window close [recording] [--window N]  # close its editor window 
 tools recorder serve [--detach] [--status] [--no-idle]  # the recorder service
 ```
 
-`edit --at` puts the playhead at an OUTPUT time; `--tab` opens a tool: `cut`, `frame`, `zoom`, `words`,
-`captions`, `text`, `notes`, `picture`, `mark`, `hide`, `sound`, `cursor`, `find` or `export` (`clip`, `style` and `audio`, the names
-of the classic look, still work). `edit` with no recording shows a list in a terminal and
+`edit --at` puts the playhead at an OUTPUT time; `--tab` opens a tool: `cut`, `transitions`, `frame`, `zoom`, `words`,
+`captions`, `text`, `notes`, `picture`, `mark`, `hide`, `colour`, `sound`, `cursor`, `find` or `export` (`clip`, `style`
+and `audio`, the names of the classic look, still work). `edit` with no recording shows a list in a terminal and
 opens the library window otherwise. `opened --wait` blocks until a recording comes to the front and prints its folder
 (bare: up to 600 s). `window close` takes a recording or a window number from `opened --json`; it is refused (1021)
 while the window has a drag not saved yet or an export runs. `serve --detach` starts the service in the background
@@ -766,7 +766,11 @@ Use `help("movies")` in the REPL for the fields of each op.
   cutting them; otherwise it cuts what is still AND silent: ffmpeg's
   freezedetect, frame gaps and silencedetect), `speedUpWaits {ids?, minSeconds?, maxArea?, speed?}`,
   `reset`.
-- Zoom and motion: `zoom {from,to,scale?,focus?,follow?}`, `unzoom {id}`, `setZoom`, `autoZoom {scale?}` (one zoom
+- Keys over time: `key {id, at, x?, y?, width?|size?|scale?, opacity?, turn?, ease?}` puts a key on a text (size), a
+  layer (width) or a zoom (scale); what is left out is what the thing has at that second, and `ease` is "smooth" (default),
+  "linear" or "cut". `unkey {id, at?}` takes one key or all of them, `moveKey {id, at, to}` moves one. A new place without
+  keys (`setText`, `layer`, `setZoom`) ends the movement; a new size, opacity or turn takes that value out of the keys.
+- Zoom and motion: `zoom {from,to,scale?,focus?,follow?,track?}`, `unzoom {id}`, `setZoom`, `autoZoom {scale?}` (one zoom
   per group of clicks under 3 s apart; a later run replaces only its own zooms, origin "auto", and a canvas zoom does
   not block one), `motion {blur?}`, `lens`, `setLens`, `unlens`, `tilt`,
   `transition`.
@@ -775,7 +779,7 @@ Use `help("movies")` in the REPL for the fields of each op.
 - Texts, shapes and marks: `text`, `untext`, `setText`, `shape`, `unshape`, `setShape`, `marker`, `unmarker`,
   `range {from,to,action}` (what the editor's range popover does: cut, keep, speed, zoom, hide, spotlight, text, marker),
   `introCard`, `endCard`, `progress`, `annotateClicks` (circles at the recorded clicks), `removeClickCircles`.
-- Items and lanes: `retime {id, at? | by? | from?, to?}` (moves a zoom, hidden part, text or shape to start `at` or
+- Items and lanes: `retime {id, at? | by? | from?, to?}` (moves a zoom, hidden part, text, shape or layer to start `at` or
   `by` seconds with its length kept, or sets its start or end, which changes the length; a zoom may not meet another
   zoom), `duplicate` (a copy of an item right after it), `lanes`, `addLane`, `removeLane`, `moveLane`, `moveToLane`,
   `renameLane`.
@@ -840,6 +844,8 @@ Use the path to your image for `logo.png`. Replace `l12345678` with its ID from 
 | Move a part of the movie over time | `{"op":"layerAdd","kind":"video","source":"movie","width":1,"track":[{"atUs":0,"x":0.5,"y":0.5,"width":1,"crop":{"x":0.1,"y":0,"width":0.3,"height":1}},{"atUs":500000,"x":0.5,"y":0.5,"width":1,"crop":{"x":0.6,"y":0,"width":0.3,"height":1}}]}` | `await m.apply([{ op: "layerAdd", kind: "video", source: "movie", width: 1, track }])` |
 | Let a circle follow a thing | `{"op":"shape","kind":"circle","from":1,"to":2,"start":{"x":0.2,"y":0.2},"end":{"x":0.3,"y":0.4},"track":[{"at":1,"x":0.2,"y":0.2,"width":0.1,"height":0.2},{"at":2,"x":0.5,"y":0.2,"width":0.1,"height":0.2}]}` | `await m.shape({ kind: "circle", from: 1, to: 2, start, end, track })` |
 | Hide the camera | `{"op":"layer","id":"camera","hidden":true}` | `await m.layer("camera", { hidden: true })` |
+| Play a clip at another place in the order (0 is first) | `{"op":"moveClip","clip":"c2","to":0}` | `await m.moveClip("c2", 0)` |
+| Split a text where a cut goes through it | `{"op":"splitText","id":"t1","at":2,"resume":3.5}` | `await m.splitText("t1", 2, 3.5)` |
 | Move the image below the other layers | `{"op":"layerMove","id":"l12345678","to":"bottom"}` | `await m.moveLayer(id, "bottom")` |
 | Remove the image | `{"op":"layerRemove","id":"l12345678"}` | `await m.removeLayer(id)` |
 
@@ -880,7 +886,8 @@ capture picker. Headless: `--export P [--out F] [--size WxH] --json`, `--still P
 and `--snapshot PNG` with `--edit P [--tab T] [--at S]`, `--library [--filter TEXT]` or `--picker [--shortcuts]`
 (the panel over made-up targets).
 
-The editor: a column of tools (Cut, Frame, Zoom, Words, Captions, Text, Picture, Mark, Hide, Sound, Cursor, Find) with one
+The editor: a column of tools (Cut, Transitions, Frame, Zoom, Words, Captions, Text, Notes, Picture, Mark, Hide, Colour,
+Sound, Cursor, Find, Export) with one
 page, or with no tool open a list of what the edit has of each, the preview, the transport, and a timeline with the zoom lane, a filmstrip, the waveform, the effect lanes and the
 playhead's split button. Texts and shapes are segments on the marks lane: a drag moves one in time, an edge trims it.
 A dragged zoom, hidden part or clip edge snaps to the playhead, clip edges, markers and other items within 7 pt, with

@@ -73,7 +73,18 @@ function withAccount(file: ChannelsFile, channelId: string, platform: Platform, 
         ...file,
         channels: file.channels.map((channel) =>
             channel.id === channelId
-                ? { ...channel, accounts: [...channel.accounts.filter((a) => a.platform !== platform), account] }
+                ? {
+                      ...channel,
+                      accounts: [
+                          ...channel.accounts.filter((a) => a.platform !== platform),
+                          // Another login changes nothing about who watches there.
+                          {
+                              ...channel.accounts.find((a) => a.platform === platform),
+                              connection: undefined,
+                              ...account,
+                          },
+                      ],
+                  }
                 : channel
         ),
     };
@@ -152,6 +163,17 @@ export async function connectAccount(
             `${publisher.title} did not tell the handle of ${name}. Add the account's address to the channel first.`,
             "stop",
             "no-handle"
+        );
+    }
+
+    // Without a handle the site's own id is what tells two accounts apart. A new one needs a disconnect first.
+    const before = current?.connection;
+
+    if (!handle && before?.publisher === publisher.id && before.accountId !== result.account.accountId) {
+        throw new PublisherError(
+            `You signed in as ${name}, which is not the account that is connected to ${channel.name} for ${platform}. Nothing was saved. To change the account, disconnect it first.`,
+            "stop",
+            "other-account"
         );
     }
 

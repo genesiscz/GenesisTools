@@ -87,7 +87,33 @@ export function denoisedSourceArgv(options: {
     ];
 }
 
+/** The number of sound tracks of a file that was asked before, until the file changes. A page asks for sixty at once. */
+const trackCounts = new Map<string, { stamp: string; count: number }>();
+const MOST_COUNTS = 500;
+
 export async function audioTrackCount(source: string): Promise<number> {
+    const file = statSync(source, { throwIfNoEntry: false });
+    const stamp = file ? `${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}` : null;
+    const known = trackCounts.get(source);
+
+    if (stamp && known?.stamp === stamp) {
+        return known.count;
+    }
+
+    const count = await probeTrackCount(source);
+
+    if (stamp) {
+        if (trackCounts.size >= MOST_COUNTS) {
+            trackCounts.clear();
+        }
+
+        trackCounts.set(source, { stamp, count });
+    }
+
+    return count;
+}
+
+async function probeTrackCount(source: string): Promise<number> {
     const stdout = await runVideoCommand({
         command: [
             "ffprobe",

@@ -286,7 +286,10 @@ export async function startRecorderService(options: RecorderServiceOptions = {})
     const version = protocolVersion(allMethods);
 
     const serviceHandlers = toRpcTable<typeof serviceApi, HandlerContext>(serviceApi, {
-        ...styleHandlers({ render: renderLooks(options.headless?.runFace ?? runFaceProcess) }),
+        ...styleHandlers({
+            render: renderLooks(options.headless?.runFace ?? runFaceProcess),
+            signalOf: ({ context }: HandlerContext) => context.signal,
+        }),
         hello: (params, { connection }: HandlerContext) => {
             if (params.protocol !== SERVICE_PROTOCOL) {
                 throw new RpcError(

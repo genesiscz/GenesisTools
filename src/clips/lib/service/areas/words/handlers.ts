@@ -1,9 +1,7 @@
 import { openProject } from "@app/recorder/lib/edit";
 import type { RpcHandlers } from "@genesiscz/utils/api-descriptor";
-import { formatNamed } from "@genesiscz/utils/recording-editor/formats";
 import { spokenLines } from "../../../agent/spoken";
 import { onClip } from "../../../clip-line";
-import { renewWords } from "../../../compilation/face-words";
 import { looseWords } from "../../../loose-words";
 import { piecesOf } from "../../../pieces";
 import { correctWords, lineFix, replaceFix } from "../../../recorrect";
@@ -31,11 +29,6 @@ export function wordsHandlers(parts: DoorParts): Pick<RpcHandlers<typeof clipsAp
         const { movie } = clipOf(clipId);
         return onClip(movie, async () => {
             const answer = await doors.inClip({ clipId, format }, work);
-
-            if (format) {
-                await renewWords(clipOf(clipId), formatNamed(format));
-            }
-
             changed({ what: "clip", id: clipId });
             return { ...answer, warnings: plainWarnings(answer.warnings), ...(await linesOf(movie)) };
         });

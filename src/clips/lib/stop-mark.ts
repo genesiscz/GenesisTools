@@ -13,13 +13,23 @@ type Mark = keyof typeof MARKS;
 
 const markPath = () => clipsDir("stopped.json");
 
+/** The service looks twice a second, so one kind of failure is logged once. */
+let toldFailure: string | null = null;
+
 /** What he pressed last and what the settings could not keep, or null. */
 export function markedPause(): boolean | null {
     try {
         const mark = readFileSync(markPath(), "utf8").charAt(0);
         return mark === MARKS.stopped ? true : mark === MARKS.goesOn ? false : null;
-    } catch {
+    } catch (error) {
         // Before the first service there is no such file.
+        const code = error instanceof Error && "code" in error ? String(error.code) : String(error);
+
+        if (code !== "ENOENT" && code !== toldFailure) {
+            toldFailure = code;
+            logger.warn({ error, path: markPath() }, "[clips] the mark of a stop could not be read");
+        }
+
         return null;
     }
 }

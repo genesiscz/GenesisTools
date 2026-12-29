@@ -20,6 +20,7 @@ struct CardRoom: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.cardRoom")
         let ratio = model.format(video.compilation.format)?.ratio ?? 16 / 9, picture = RoomPicture.size(ratio, in: size)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
@@ -116,6 +117,7 @@ private struct HeadsBox: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.headsBox")
         let heads = card.look.heads, clips = Self.clips(video) { model.card($0) }
         RoomBox(title: "Who stands on it") {
             ChoiceBar(name: "Whose heads", choices: [.init(true, "One of each"), .init(false, "Nobody")], chosen: heads == nil ? true : heads?.isEmpty == true ? false : nil) { usual in set { $0.look.heads = usual ? nil : [] } }
@@ -150,13 +152,14 @@ private struct HeadsBox: View {
     }
 }
 
-private struct HeadTile: View {
+struct HeadTile: View {
     let clip: ClipCard
     let number: Int?
     @Environment(\.clipsSkin) private var skin
     private static let size: CGFloat = 50
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.headTile")
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         ZStack {
             shape.fill(skin(clip.reason))

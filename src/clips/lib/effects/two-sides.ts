@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { defineFact, type Moment, type Scene } from "../conditions";
@@ -91,7 +92,7 @@ export class TwoSides extends ClipEffect<typeof PARAMS> {
     readonly id = "two-sides";
     readonly title = "Two sides of one moment";
     readonly about =
-        "Cuts to the other streamer while they speak. It needs a second clip: tools clips pair <clip> <other clip>.";
+        `Cuts to the other streamer while they speak. It needs a second clip: ${toolCommand("clips pair")} <clip> <other clip>.`;
     readonly group = "two-streams";
     readonly size = "star";
     readonly worth = 0.9;

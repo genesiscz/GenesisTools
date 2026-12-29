@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { TEXT_SIZE_MAX_BEHIND } from "./behind";
 import { hexColor } from "./hex-color";
+import { keyLookFields, turnSchema } from "./keys";
 
 /**
  * How the letters of a text look and how its words come, light up and go: one look for the captions and for every text
@@ -15,6 +17,12 @@ export const lookIdSchema = z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "a look's id has small letters, digits and -");
 
+/** An id for a new look. "none" is what takes a look away, so a look of that name could never be chosen. */
+export const newLookIdSchema = lookIdSchema.refine(
+    (id) => id !== "none",
+    '"none" takes a look away, so no look has it'
+);
+
 /** `to` makes it a gradient that runs along `angle`: 90 from top to bottom, 0 from left to right. */
 const paint = { color: hexColor, to: hexColor.optional(), angle: z.number().min(0).max(360).default(90) };
 export const paintSchema = z.object(paint).strict();
@@ -29,6 +37,8 @@ const typeSchema = z
         /** Times the size of the text. */
         size: z.number().min(0.4).max(3).default(1),
         case: z.enum(LOOK_CASES).default("typed"),
+        /** false: no loud word of the captions is put into capitals. Absent: the captions decide. */
+        loud: z.boolean().optional(),
         spacing: em(-0.1, 0.5).default(0),
         /** The height of a line. Accents above capitals always get their room. */
         line: em(0.7, 2).default(1.12),
@@ -241,6 +251,8 @@ export function rowOf(look: Pick<TextLook, "rows">, line: number): TextRow | und
 export const textAccentSchema = z.object({ word: z.number().int().nonnegative(), color: hexColor.optional() }).strict();
 export const TEXT_VOICES = ["shout"] as const;
 export const TEXT_TRACK_MAX = 600;
+/** The height of a text as a share of the canvas's short side; only behind the person, or as nothing but emoji, may it be over 0.15 (textSizeMax). */
+export const textSizeSchema = z.number().min(0.02).max(TEXT_SIZE_MAX_BEHIND);
 const wholeUs = z.number().int().nonnegative();
 
 /** What a text of the edit says about its look (textNoteSchema in project.ts). */
@@ -258,9 +270,18 @@ export const textLookFields = {
     voice: z.enum(TEXT_VOICES).optional(),
     /** Who says it, from 0: the look's `speakers` have a colour for each. */
     speaker: z.number().int().min(0).max(5).optional(),
-    /** Its centre over time, in time order: it moves evenly from one to the next, and the ends hold. It wins over x and y. */
+    /** How strongly the whole text is seen, over what its look says. Absent: fully. */
+    opacity: share.optional(),
+    /** Degrees, clockwise, about its middle, over the turn of its look. Absent: none. */
+    turn: turnSchema.optional(),
+    /**
+     * Its centre over time, in time order, each reached as its `ease` says, and the ends hold. It wins over x and y, and
+     * over size, opacity and turn where the keys say them.
+     */
     track: z
-        .array(z.object({ atUs: wholeUs, x: share, y: share }).strict())
+        .array(
+            z.object({ atUs: wholeUs, x: share, y: share, size: textSizeSchema.optional(), ...keyLookFields }).strict()
+        )
         .min(1)
         .max(TEXT_TRACK_MAX)
         .optional(),

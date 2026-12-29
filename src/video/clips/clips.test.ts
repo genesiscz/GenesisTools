@@ -5,12 +5,14 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
 import { fetchWithCheckedRedirects, readResponseTextBounded } from "@genesiscz/utils/http/checked-response";
+import { withScope } from "@genesiscz/utils/process/child-scope";
 import { chooseQuality } from "@genesiscz/utils/video/choose-quality";
 import { redactUrlQueries } from "@genesiscz/utils/video/process";
 import { fetchKickText, fetchKickVod, kickTimeSchema, parseKickTarget, retryAfterMs, siteOffset } from "../kick/api";
 import { firstStampSec, vodStartFromStamp } from "../kick/clock";
 import { fitVodStart, kickProvider, placeBySpan } from "../kick/provider";
 import { listTwitchVods, parseTwitchTarget } from "../twitch/api";
+import { liveChatSource } from "./chat-sources/live";
 import { rowsFromFiles, unresolvedLine } from "./command";
 import { clipFileName, downloadClip } from "./download";
 import { requireProviderMediaUrl, requireRemoteHttpsUrl, validateProviderPlaylist, writeThenPublish } from "./files";
@@ -24,7 +26,7 @@ import {
     recordVods,
 } from "./manifest";
 import { CLIP_PROVIDERS } from "./providers";
-import type { Clip, ClipSource, Vod } from "./types";
+import type { ChatSource, Clip, ClipSource, Vod } from "./types";
 import { vodPartFileName } from "./vod";
 
 const CLIP = "clip_01M7RY9637GFHTX1SEQE9EWJ88";
@@ -378,6 +380,105 @@ describe("Twitch clip pages", () => {
 
         try {
             await expect(list()).rejects.toThrow("failed integrity check");
+        } finally {
+            fake.mockRestore();
+        }
+    });
+});
+
+describe("clip pages whose cursor leads nowhere new", () => {
+    const node = {
+        id: "a",
+        slug: "a",
+        title: "a",
+        url: "https://www.twitch.tv/desk/clip/a",
+        viewCount: 1,
+        durationSeconds: 20,
+        createdAt: "2026-01-01T00:00:00Z",
+    };
+
+    async function answering<T>(data: unknown, run: () => Promise<T>): Promise<T> {
+        const fake = spyOn(globalThis, "fetch").mockImplementation(stubFetch(async () => Response.json({ data })));
+
+        try {
+            return await run();
+        } finally {
+            fake.mockRestore();
+        }
+    }
+
+    const twitch = (edges: unknown[]) => ({ user: { clips: { edges, pageInfo: { hasNextPage: true } } } });
+    const page = (sort: "views" | "newest", cursor: string | null) =>
+        CLIP_PROVIDERS.twitch.clipPage({ channel: "desk", sort, range: "all", cursor });
+
+    it("says that a newest Twitch list is cut when the cursor is missing or comes again", async () => {
+        expect((await answering(twitch([{ node }]), () => page("newest", null))).partial).toBe(1);
+        expect((await answering(twitch([{ cursor: "c1", node }]), () => page("newest", null))).partial).toBe(1);
+    });
+
+    it("refuses a Twitch page that hands out the cursor it was asked with", async () => {
+        await expect(answering(twitch([{ cursor: "c1", node }]), () => page("views", "c1"))).rejects.toThrow(
+            "no new cursor"
+        );
+    });
+
+    it("refuses a Twitch VOD page that is empty and says that more follow", async () => {
+        const videos = { user: { videos: { edges: [], pageInfo: { hasNextPage: true } } } };
+        await expect(answering(videos, () => listTwitchVods("desk"))).rejects.toThrow("omit the next cursor");
+    });
+
+    it("says that a Kick list is cut when Kick repeats the cursor", async () => {
+        const answered = await answering({ clips: [], cursor: "a" }, () =>
+            kickProvider.clipPage({ channel: "desk", sort: "views", range: "all", cursor: "7:a" })
+        );
+
+        expect(answered).toEqual({ clips: [], next: null, partial: 0 });
+    });
+});
+
+describe("Kick clip details", () => {
+    it("reads the detail of a clip once, although both placing steps need it", async () => {
+        const stream = "a1c8e6f0-a768-4ef9-b7bb-c0de5c52d30e";
+        let details = 0;
+        const fake = spyOn(globalThis, "fetch").mockImplementation(
+            stubFetch(async (input) => {
+                if (!new URL(String(input)).pathname.includes("/clips/")) {
+                    return new Response("unavailable", { status: 404 });
+                }
+
+                details++;
+                return Response.json({
+                    data: {
+                        id: CLIP,
+                        title: "a clip",
+                        playback_url: "https://clips.kick.com/a/playlist.m3u8",
+                        duration: 30,
+                        views_count: 1,
+                        created_at: "2026-12-24T17:01:00Z",
+                        started_at: "2026-12-24T17:00:00Z",
+                        channel: { username: "Desk", slug: "desk" },
+                        video: { id: stream },
+                    },
+                });
+            })
+        );
+
+        try {
+            await kickProvider.placeClips({
+                clips: [{ ...kickClip(), streamId: null }],
+                jobs: 1,
+                vod: {
+                    vod: { ...knownVod(), streamId: stream },
+                    playback: {
+                        variantUrl: "https://cdn.example.com/v.m3u8",
+                        variantName: "source",
+                        startAt: null,
+                        bandwidth: 1000,
+                        durationSec: 100,
+                    },
+                },
+            });
+            expect(details).toBe(1);
         } finally {
             fake.mockRestore();
         }
@@ -1093,6 +1194,21 @@ describe("placeBySpan (Kick)", () => {
     });
 });
 
+function knownVod(): Vod {
+    return {
+        provider: "kick",
+        id: "a1c8e6f0-a768-4ef9-b7bb-c0de5c52d30e",
+        title: "a stream",
+        durationSec: 100,
+        startedAt: "2026-12-24T16:30:00Z",
+        channel: "somechannel",
+        streamId: "100",
+        access: "public",
+        live: false,
+        pageUrl: null,
+    };
+}
+
 function kickClip(): Clip {
     return {
         provider: "kick",
@@ -1135,6 +1251,71 @@ describe("downloadClip", () => {
             media.mockRestore();
             rmSync(dir, { recursive: true, force: true });
         }
+    });
+});
+
+describe("a clip download inside a scope that ends", () => {
+    it("stops the run, and does not count the clip as failed", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "clips-stop-"));
+        const scope = new AbortController();
+        const media = spyOn(CLIP_PROVIDERS.twitch, "clipMedia").mockImplementation(async () => {
+            scope.abort();
+            throw new Error("the load ended");
+        });
+
+        try {
+            await expect(
+                withScope({ onStart: () => undefined, signal: scope.signal }, () =>
+                    downloadClip({
+                        provider: CLIP_PROVIDERS.twitch,
+                        clip: { ...kickClip(), provider: "twitch" },
+                        outDir: dir,
+                        force: false,
+                    })
+                )
+            ).rejects.toThrow("the load ended");
+        } finally {
+            media.mockRestore();
+        }
+    });
+});
+
+describe("a live chat inside a scope that ends", () => {
+    it("closes its connection", async () => {
+        const scope = new AbortController();
+        let closed = 0;
+        const source = liveChatSource({
+            id: "twitch-live",
+            title: "chat",
+            provider: "twitch",
+            fill: {
+                version: 1,
+                read: async () => [],
+            } as unknown as ChatSource,
+            originOf: async () => Date.now(),
+            isLive: async () => true,
+            connect: async () => {
+                const over = Promise.withResolvers<void>();
+                return {
+                    closed: over.promise,
+                    heardAt: () => Date.now(),
+                    close: () => {
+                        closed++;
+                        over.resolve();
+                    },
+                };
+            },
+        });
+        const recording = { vod: knownVod() } as Parameters<typeof source.read>[0]["recording"];
+
+        await withScope({ onStart: () => undefined, signal: scope.signal }, () =>
+            source.read({ recording, fromSec: -200, toSec: -100 })
+        );
+        await Bun.sleep(10);
+        scope.abort();
+        await Bun.sleep(10);
+
+        expect(closed).toBe(1);
     });
 });
 

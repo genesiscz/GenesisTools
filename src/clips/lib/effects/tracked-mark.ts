@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { focusAt } from "@genesiscz/utils/recording-editor/focus-track";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { planCamera } from "../camera-path";
@@ -243,7 +244,7 @@ export class TrackedMark extends ClipEffect<typeof PARAMS> {
     readonly id = "tracked-mark";
     readonly title = "Arrow or circle that follows";
     readonly about =
-        "A circle or an arrow goes with the thing that you pointed at: tools clips point <clip> --at x,y,sec.";
+        `A circle or an arrow goes with the thing that you pointed at: ${toolCommand("clips point")} <clip> --at x,y,sec.`;
     readonly group = "picture";
     readonly worth = 1;
     // Each click is a wish of its own, and two marks may stand at one time.

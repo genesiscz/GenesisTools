@@ -7,13 +7,16 @@ import { clipSchema, saveClip } from "../clip";
 import type { Fact } from "../facts";
 import { proposalSchema } from "../proposals";
 import { AREAS, clipsApi, clipsCalls } from "./api";
+import { publishedByChannel } from "./areas/channels";
 import { postCommand } from "./areas/publishing";
 import { studioArea } from "./areas/studio";
 import { findingsOf } from "./checks";
 import { drawnTexts, type Evidence, type Grey, LOOK } from "./checks/evidence";
 import { cropWithout } from "./checks/layout-repair";
 import { stripAt } from "./checks/strip-rules";
+import { textOverText } from "./checks/text-over-text";
 import { contrastOf } from "./checks/text-rules";
+import { musicSec } from "./checks/time-rules";
 import { clipMethods, effectMethods } from "./clip-methods";
 import { clipSecondAt, playedRange, playsAt, spread } from "./clock";
 import { differenceOf } from "./diff";
@@ -22,8 +25,8 @@ import { clipHandle } from "./handle";
 import { opsHelp, unknownOps } from "./ops-help";
 import { patchPlan } from "./patch";
 import { columnsFor, wrapped } from "./pictures";
-import { barsOf, quietParts } from "./sound";
-import { secondIn } from "./start";
+import { barsOf, loudestSeconds, quietParts, saidBetween } from "./sound";
+import { clipIdOf, secondIn } from "./start";
 import { shownIn, viewsAt } from "./views";
 
 const SECOND = 1_000_000;
@@ -305,6 +308,13 @@ describe("the editor's eye", () => {
         expect(seen(0.1)[0].repair?.ops?.[0].op).toBe("redact");
         expect(seen(0.3)).toEqual([]);
         expect(seen(0)).toEqual([]);
+        // The viewer sees the line for as long as the result shows it: half as long at double speed.
+        const fast = { ...project, clips: [{ id: "c1", fromUs: 0, toUs: 20 * SECOND, speed: 2 }] };
+        const twice = [line(0.1, "Top donation: alice 300"), line(0.1, "Top donation: alice 300")];
+        const sees = (more: Partial<Evidence>) =>
+            findingsOf(evidence(more)).find(({ rule }) => rule === "text-cut")?.sees;
+        expect(sees({ project, facts: { ...facts(twice[0]), facts: twice } })).toContain("for 18 s");
+        expect(sees({ project: fast, facts: facts(twice[0]) })).toContain("for 9 s");
         const blurred = { id: "r1", startUs: 0, endUs: 20 * SECOND, x: 0.09, y: 0.04, width: 0.22, height: 0.05 };
         const hidden = editProjectSchema.parse({ ...project, redactions: [{ ...blurred, style: "blur" }] });
         expect(rules({ project: hidden, facts: facts(line(0.1, "Top donation: alice 300")) })).not.toContain(
@@ -411,6 +421,8 @@ describe("the editor's eye", () => {
         });
         expect(rules({ facts: facts() })).toContain("no-peak");
         expect(rules({ facts: facts(laugh(4)) })).toContain("long-end");
+        // A trim took the end of the laugh at 4 to 6 s; its start still plays.
+        expect(rules({ facts: facts(laugh(4)), project: cutAtFive() })).not.toContain("no-peak");
         const good = rules({ facts: facts(laugh(4), laugh(16)) });
         expect(good).not.toContain("long-end");
         expect(good).not.toContain("no-peak");
@@ -456,10 +468,56 @@ it("knows which parts of the stream the finished picture shows", () => {
     expect(shownIn(views, { x: 0.8, y: 0.15, width: 0.1, height: 0.1 }).map(({ view }) => view.name)).toEqual(["Face"]);
 });
 
+it("a box whose middle is covered still shows above it", () => {
+    const whole = { x: 0, y: 0, width: 1, height: 1 };
+    const views = [
+        { name: "picture", shows: whole, stands: whole },
+        { name: "Band", shows: whole, stands: { x: 0, y: 0.48, width: 1, height: 0.52 } },
+    ];
+    const box = { x: 0.2, y: 0.4, width: 0.2, height: 0.2 };
+    const [picture] = shownIn(views, box).filter(({ view }) => view.name === "picture");
+    expect(picture).toMatchObject({ across: 1, down: expect.closeTo(0.4, 1) });
+});
+
+it("counts the publications of each channel as a look at each channel would", () => {
+    const sent = ["a", "b", "a", "a"].map((channelId) => ({ channelId }));
+    const counts = publishedByChannel(sent);
+
+    for (const id of ["a", "b", "c"]) {
+        expect(counts.get(id) ?? 0).toBe(sent.filter((item) => item.channelId === id).length);
+    }
+});
+
+it("finds the loud seconds as a comparison of each with every louder one would", () => {
+    const samples = Array.from({ length: 400 }, (_, index) => ({ sec: index / 4, db: ((index * 37) % 101) - 60 }));
+    const slow = [...samples]
+        .sort((a, b) => b.db - a.db)
+        .filter(({ sec }, at, sorted) => !sorted.slice(0, at).some((other) => Math.abs(other.sec - sec) < 2))
+        .slice(0, 3)
+        .map(({ sec }) => sec);
+
+    expect(loudestSeconds(samples)).toEqual(slow);
+});
+
 it("the help of the operations names only operations that the editor has", () => {
     expect(unknownOps()).toEqual([]);
     expect(opsHelp("text")).toContain("Example:");
     expect(() => opsHelp("tex")).toThrow("Near it: text");
+});
+
+it("the words of a row of the sound report are those of a full search, in the order they came", () => {
+    const words = [5, 1, 9.5, 5, 0, 4.99, 12, 10].map((fromSec, at) => ({ fromSec, text: `w${at}` }));
+    const between = saidBetween(words);
+
+    for (const [from, to] of [
+        [0, 5],
+        [5, 10],
+        [10, 15],
+        [15, 20],
+    ]) {
+        const slow = words.filter((word) => word.fromSec >= from && word.fromSec < to).map(({ text }) => text);
+        expect(between(from, to)).toEqual(slow);
+    }
 });
 
 it("a strip has as many columns as stay readable, and long words end in dots", () => {
@@ -511,6 +569,25 @@ describe("the doors for an agent", () => {
         await expect(
             entries.clips_publishing.handler({ method: "plan", params: { from: "tomorrow" } })
         ).rejects.toThrow("a day as 2026-12-28");
+    });
+
+    it("the numbers of clips that share words are the ones that pick them", () => {
+        for (const id of ["x-first", "y-second", "z-third"]) {
+            const title = id === "x-first" ? "Something else" : "The same words";
+            saveClip({ ...CLIP, id, title });
+        }
+
+        let message = "";
+
+        try {
+            clipIdOf("same words");
+        } catch (error) {
+            message = error instanceof Error ? error.message : "";
+        }
+
+        const shown = [...message.matchAll(/^(\d+)\. .*: (\S+)$/gmu)];
+        expect(shown.map(([, n]) => n)).toEqual(["1", "2"]);
+        expect(shown.map(([, n, id]) => clipIdOf("same words", Number(n)) === id)).toEqual([true, true]);
     });
 
     it("the command of a preview posts what was shown, with every choice in it", () => {
@@ -588,5 +665,44 @@ describe("the doors for an agent", () => {
         await expect(call("clips_look", { clip: "a-clip", method: "trim" })).rejects.toThrow("in the other tool");
         await expect(call("clips_look", { clip: "a-clip", method: "still" })).rejects.toThrow("Expected still(at");
         await expect(call("clips_look", { clip: "nobody", method: "info" })).rejects.toThrow("A long night");
+    });
+});
+
+describe("two texts over one text of the stream", () => {
+    const line: Fact = {
+        kind: "screen-text",
+        atSec: 1,
+        toSec: 18,
+        readings: 17,
+        box: { x: 0.1, y: 0.3, width: 0.8, height: 0.2 },
+        text: "Top donation: alice 300",
+    };
+    const facts = { version: 1 as const, movie: "m", durationSec: 20, sensors: [], facts: [line] };
+    const text = (id: string, y: number) => ({
+        id,
+        startUs: 2 * SECOND,
+        endUs: 6 * SECOND,
+        text: "look at this",
+        x: 0.5,
+        y,
+        size: 0.06,
+        style: "plate" as const,
+    });
+
+    it("moves each of them, not only the first", () => {
+        const [first, second] = [text("t1", 0.4), text("t2", 0.48)];
+        const both = edit({ texts: editProjectSchema.parse({ ...edit(), texts: [first, second] }).texts });
+        const found = textOverText(evidence({ project: both, texts: drawnTexts(both), facts, faces: [] }));
+        const ids = found.flatMap(({ repair }) => repair?.ops ?? []).map((op) => (op.op === "setText" ? op.id : ""));
+        expect(ids.sort()).toEqual(["t1", "t2"]);
+    });
+});
+
+describe("how long music plays", () => {
+    it("counts a slowed part as long as it plays", () => {
+        const music: Fact = { kind: "sound", fromSec: 0, toSec: 20, label: "music", score: 1 };
+        const facts = { version: 1 as const, movie: "m", durationSec: 20, sensors: [], facts: [music] };
+        const project = edit({ clips: [{ id: "c1", fromUs: 0, toUs: 10 * SECOND, speed: 0.5 }] });
+        expect(musicSec({ facts, project })).toBe(20);
     });
 });

@@ -182,10 +182,9 @@ export function heardPairs(index: SoundIndex, print: SoundPrint): number {
     return best;
 }
 
-/** The sound of a file as one track at PRINT_RATE; empty when the file has no sound. */
-export async function printSamples(path: string, signal?: AbortSignal): Promise<Float32Array> {
-    const chunks: Uint8Array[] = [];
-    const { status, stderr } = await boundedCommand({
+/** Hands on the sound of a file as one track at PRINT_RATE, in the pieces that ffmpeg writes. None: it has no sound. */
+async function decodeSound(path: string, onBytes: (bytes: Uint8Array) => unknown, signal?: AbortSignal): Promise<void> {
+    const { status, stderr, error } = await boundedCommand({
         command: [
             ...["ffmpeg", "-v", "error", "-nostdin", "-threads", "2", "-i", path, "-vn", "-ac", "1"],
             ...["-ar", String(PRINT_RATE), "-f", "f32le", "-"],
@@ -193,19 +192,63 @@ export async function printSamples(path: string, signal?: AbortSignal): Promise<
         signal,
         timeoutMs: 10 * 60_000,
         streamOnly: true,
-        onStdout: (chunk) => {
-            chunks.push(chunk.slice());
-        },
+        onStdout: onBytes,
     });
+    signal?.throwIfAborted();
 
-    if (status !== 0) {
-        if (/does not contain any stream/.test(stderr)) {
-            return new Float32Array();
-        }
-
-        throw new Error(`The sound of ${path} could not be read: ${stderr.slice(-300)}`);
+    // A reader that failed leaves a clean exit behind it, and half a sound is not the sound.
+    if (status === 0 && !error) {
+        return;
     }
 
+    if (status !== 0 && /does not contain any stream/.test(stderr)) {
+        return;
+    }
+
+    throw new Error(`The sound of ${path} could not be read: ${stderr.slice(-300) || error?.message}`);
+}
+
+/** The whole sound of a file in memory, for a short one; empty when the file has no sound. */
+export async function printSamples(path: string, signal?: AbortSignal): Promise<Float32Array> {
+    const chunks: Uint8Array[] = [];
+    await decodeSound(path, (chunk) => chunks.push(chunk.slice()), signal);
     const all = Buffer.concat(chunks);
     return new Float32Array(all.buffer.slice(all.byteOffset, all.byteOffset + all.length - (all.length % 4)));
+}
+
+/**
+ * The sound of a file in windows of `size` samples, one every `step` samples, so a long file never is in memory as a
+ * whole. The last windows are shorter. A window holds only while `onWindow` runs: the next one is written over it.
+ */
+export async function printWindows(
+    path: string,
+    { size, step, signal }: { size: number; step: number; signal?: AbortSignal },
+    onWindow: (samples: Float32Array) => unknown
+): Promise<void> {
+    const window = new Float32Array(size);
+    const bytes = new Uint8Array(window.buffer);
+    let filled = 0;
+
+    await decodeSound(
+        path,
+        async (chunk) => {
+            for (let from = 0; from < chunk.length; ) {
+                const taken = Math.min(chunk.length - from, bytes.length - filled);
+                bytes.set(chunk.subarray(from, from + taken), filled);
+                filled += taken;
+                from += taken;
+
+                if (filled === bytes.length) {
+                    await onWindow(window);
+                    window.copyWithin(0, step);
+                    filled -= step * Float32Array.BYTES_PER_ELEMENT;
+                }
+            }
+        },
+        signal
+    );
+
+    if (filled >= Float32Array.BYTES_PER_ELEMENT) {
+        await onWindow(window.subarray(0, Math.floor(filled / Float32Array.BYTES_PER_ELEMENT)));
+    }
 }

@@ -22,6 +22,7 @@ extension EditorModel {
     }
 
     func togglePlay() {
+        HubMainBusy.measure("recorder.play.toggle")
         if player.rate != 0 {
             player.pause()
             logPlayback()

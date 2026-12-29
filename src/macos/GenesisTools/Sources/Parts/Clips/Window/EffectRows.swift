@@ -7,6 +7,7 @@ struct WhenSection: View {
     private var trial: ClipEdit.Trial? { model.edit.trial.flatMap { $0.effect == chance.effect ? $0 : nil } }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.whenSection")
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Comes when").font(.subheadline.weight(.semibold))
@@ -38,6 +39,7 @@ struct EffectMenu: View {
     let proposal: ClipsProposal
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectMenu")
         if let params = proposal.params, !params.isEmpty {
             if let streamer = model.clip.value?.clip.streamer {
                 Button("Use for All Clips of \(model.streamerName(streamer))") { model.keep(proposal, for: .streamer) }

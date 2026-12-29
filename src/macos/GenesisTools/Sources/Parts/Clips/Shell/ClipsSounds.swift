@@ -10,7 +10,7 @@ final class ClipsSounds {
     private var ready: [Sound: AVAudioPlayer] = [:]
 
     func play(_ sound: Sound) {
-        let player = ready[sound] ?? (try? AVAudioPlayer(data: Self.wave(Self.samples(of: sound))))
+        let player = ready[sound] ?? HubPerf.measure("clips.sounds.make") { try? AVAudioPlayer(data: Self.wave(Self.samples(of: sound))) }
         ready[sound] = player
         player?.volume = 0.5
         player?.currentTime = 0

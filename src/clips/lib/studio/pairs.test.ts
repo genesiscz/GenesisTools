@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { htmlToText } from "@genesiscz/utils/markdown/html-to-text";
 import { CZECH_PAIRS, ENGLISH_PAIRS, type Pair } from "./__fixtures__/sentence-pairs";
 import { checkSentence } from "./evidence";
+import { saysSame } from "./same-words";
 import { SCIENCE } from "./science";
 import type { StudioScene } from "./types";
 
@@ -91,4 +92,17 @@ describe("what is heard", () => {
         expect(name).toEqual({ why: [], differs: true, seen: "nothing" });
         expect(heard("NASA flies above us.", "En ay es ay flies above us.").why).toEqual([]);
     });
+});
+
+test("a page that says a thing is hot does not say that it is too hot", () => {
+    const page = (sentence: string) => ({
+        quote: sentence,
+        sentences: [sentence],
+        before: "",
+        after: "",
+        isWhole: true,
+        around: sentence,
+    });
+    expect(saysSame("The oven is too hot", page("The oven is hot."), "en")).toBe(false);
+    expect(saysSame("The oven is hot too", page("The oven is hot."), "en")).toBe(true);
 });

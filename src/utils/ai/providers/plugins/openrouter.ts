@@ -209,7 +209,8 @@ export const openRouterPlugin: ProviderPlugin = {
             language: (modelId: string) => provider.chat(modelId, settings),
             embedding: (modelId: string) => provider.textEmbeddingModel(modelId),
             image: (modelId: string) => provider.imageModel(modelId),
-            video: (modelId: string) => restVideoModel(openRouterVideo(apiKey, baseURL, ctx.fetch), modelId),
+            video: (modelId: string) =>
+                restVideoModel(openRouterVideo({ apiKey, baseUrl: baseURL, transport: ctx.fetch }), modelId),
             transcription: (modelId: string) => whisper.transcription(modelId),
         };
     },

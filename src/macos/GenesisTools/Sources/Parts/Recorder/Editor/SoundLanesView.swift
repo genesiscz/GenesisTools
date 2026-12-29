@@ -82,6 +82,7 @@ struct SoundLanesView: View {
     @FocusState private var focus: String?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.soundLanesView")
         let area: EditorRowFocus.Area = scale == nil ? .inspectorSound : .timelineSound
         LazyVStack(spacing: 0) {
             ForEach(model.soundRows) { row in
@@ -158,6 +159,7 @@ private struct SoundLaneRow: View, Equatable {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.soundLaneRow")
         if let scale, RecorderSkin.isCutout { lane(scale) } else { list }
     }
 
@@ -264,6 +266,7 @@ private struct LaneWaveform: View {
     let drawnX: ClosedRange<CGFloat>?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.laneWaveform")
         let clips = row.waveform.hasAudio ? placed : []
         WaveformBars(clips.map { .init(x: scale.x($0.outStartUs), width: scale.width($0.clip.outputDurationUs)) }, window: drawnX,
                      color: RecorderSkin.current.colors.trackSound.opacity(row.lane.muted ? 0.25 : 0.8), mutedColor: RecorderSkin.current.colors.trackSound.opacity(0.25)) { index, from, to in

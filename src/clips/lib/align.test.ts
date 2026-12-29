@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ALIGN_WINDOW_SEC, findInRecording } from "./align";
+import { haveSharedTime, placeOther } from "./pair";
 
 const PER_SEC = Math.round(1 / ALIGN_WINDOW_SEC);
 
@@ -66,4 +67,57 @@ describe("where a clip lies in its recording", () => {
         expect(found).toMatchObject({ sure: false });
         expect(found?.score).toBeGreaterThan(0.95);
     });
+});
+
+describe("a fit that is not the whole clip", () => {
+    test("the last seconds of the clip at the start of the recording are not sure", async () => {
+        const clip = talk(20, 11);
+        const recording = [...clip.slice(12 * PER_SEC), ...talk(120, 12)];
+        let looks = 0;
+        const found = await findInRecording({
+            clip,
+            perSecond: perSecond(recording),
+            // The first look hears the start of the recording, the others hear other talk.
+            closeUp: async () => (looks++ === 0 ? recording.slice(0, 23 * PER_SEC) : talk(30, 15)),
+        });
+        expect(found?.score).toBeGreaterThan(0.8);
+        expect(found?.sure).toBe(false);
+    });
+
+    test("two looks that end at one place are no rivals", async () => {
+        const recording = talk(120, 13);
+        const at = 80;
+        const clip = recording.slice(at * PER_SEC, (at + 20) * PER_SEC);
+        // Every look that begins before the clip holds it, so several of them answer the same second.
+        const found = await findInRecording({
+            clip,
+            perSecond: perSecond(recording),
+            closeUp: async (fromSec) => (fromSec <= at ? recording.slice(Math.round(fromSec * PER_SEC)) : talk(30, 14)),
+        });
+        expect(found).toMatchObject({ atSec: at, sure: true });
+    });
+});
+
+describe("the place of the other recording", () => {
+    test("by the clocks it carries how well the two fit there, not at the best place elsewhere", () => {
+        const voice = talk(20, 21);
+        const other = [...talk(2, 22), ...voice, ...talk(2, 23), ...voice, ...talk(10, 24)];
+        const placed = placeOther({ levels: voice, other, guessSec: 12 });
+        expect(placed).toMatchObject({ offsetSec: 12, by: "clock" });
+        expect(placed?.score).toBeLessThan(0.3);
+        expect(placeOther({ levels: talk(20, 25), other, guessSec: null })).toBeNull();
+    });
+});
+
+test("a pair has to share some time, whatever the clocks say", () => {
+    const share = (offsetSec: number) => haveSharedTime({ offsetSec, ownSec: 30, otherSec: 60 });
+    expect([share(0), share(59), share(-29), share(75), share(60), share(-30), share(-45)]).toEqual([
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+    ]);
 });

@@ -90,6 +90,8 @@ enum SourceFrame {
         maker.maximumSize = CGSize(width: width, height: width)
         maker.requestedTimeToleranceBefore = .zero
         maker.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
+        let span = HubPerf.begin("clips.source.frame", URL(fileURLWithPath: movie).lastPathComponent, awaits: true)
+        defer { span.end() }
         do {
             return try await maker.image(at: CMTime(seconds: second, preferredTimescale: 600)).image
         } catch {

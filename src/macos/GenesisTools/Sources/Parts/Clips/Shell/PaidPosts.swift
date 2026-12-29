@@ -38,8 +38,11 @@ extension ShellModel {
     }
 
     func sentLink(of row: ClipsPlanRow) {
+        HubMainBusy.measure("clips.posting.sentLink")
         Task {
             do {
+                let span = HubPerf.begin("clips.posting.sentLink", row.clipId, awaits: true)
+                defer { span.end() }
                 _ = try await backend.call(ClipsAPI.AddPublication.self, .init(clipId: row.clipId, channelId: row.channelId, platform: row.platform, url: row.url, submitted: true))
                 await posting.read()
             } catch { work.notice = .init(ClipsService.failure(error, of: ClipsAPI.AddPublication.name)) }

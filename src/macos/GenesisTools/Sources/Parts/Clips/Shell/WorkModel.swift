@@ -20,6 +20,8 @@ final class WorkModel {
     func can(_ method: String) -> Bool { backend.methods.contains(method) }
 
     func read() async {
+        let span = HubPerf.begin("clips.work.read", awaits: true)
+        defer { span.end() }
         turn += 1
         let own = turn
         if list.value == nil { list = .loading }
@@ -50,8 +52,13 @@ final class WorkModel {
     }
 
     private func act(_ method: String, _ call: @escaping () async throws -> Void) {
+        HubMainBusy.measure("clips.work.act")
         Task {
-            do { try await call() } catch { tell(ClipsService.failure(error, of: method)) }
+            do {
+                let span = HubPerf.begin("clips.work.act", method, awaits: true)
+                defer { span.end() }
+                try await call()
+            } catch { tell(ClipsService.failure(error, of: method)) }
             await read()
             isAsking = false
         }

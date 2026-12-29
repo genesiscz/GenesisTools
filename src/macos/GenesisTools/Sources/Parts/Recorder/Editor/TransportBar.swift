@@ -7,6 +7,7 @@ struct TransportBar: View {
     @State private var dropSettings = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.transportBar")
         HStack(spacing: 16) {
             HStack(spacing: 10) {
                 TransportClock(clock: model.clock, durationUs: model.durationUs, identifier: "recorder.clock")
@@ -52,6 +53,7 @@ struct PartPill: View {
     let part: (fromUs: Int64, toUs: Int64)
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.partPill")
         HStack(spacing: 6) {
             Text(verbatim: "Part \(String(format: "%.1f s", Double(part.toUs - part.fromUs) / 1_000_000))")
                 .font(.system(size: 11.5, weight: .medium).monospacedDigit())

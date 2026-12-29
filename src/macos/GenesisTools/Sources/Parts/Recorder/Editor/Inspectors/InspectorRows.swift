@@ -25,12 +25,11 @@ enum SizeBasis {
     }
 }
 
-/// A size kept as a fraction, in pixels of the export ("6 px · 0.5%"), so a user can picture it; the stored value
-/// stays relative.
+/// A size kept as a fraction, in pixels of the export ("6 px"), so a user can picture it; the stored value and the number that is
+/// typed stay relative.
 @MainActor
-func sizeLabel(_ fraction: Double, _ model: EditorModel, _ basis: SizeBasis, atLeast: Double = 0) -> String {
-    "\(basis.pixels(fraction, in: model.project, nominalFps: model.sourceNominalFps, atLeast: atLeast)) px · "
-        + String(format: "%.1f%%", fraction * 100)
+func sizePixels(_ fraction: Double, _ model: EditorModel, _ basis: SizeBasis, atLeast: Double = 0) -> String {
+    "\(basis.pixels(fraction, in: model.project, nominalFps: model.sourceNominalFps, atLeast: atLeast)) px"
 }
 
 func swiftColor(_ hex: String) -> Color {

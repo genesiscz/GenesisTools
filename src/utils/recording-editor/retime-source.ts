@@ -52,16 +52,14 @@ export function retimeSource(
     const starts = (us: number) => movedUs(stretches, us, "start");
     const span = <T extends Timed>(what: string, items: readonly T[] | undefined): T[] | undefined =>
         items?.flatMap((item) => {
-            const from = starts(item.startUs) ?? starts(nextStart(stretches, item.startUs));
-            const to =
-                movedUs(stretches, item.endUs, "end") ?? movedUs(stretches, previousEnd(stretches, item.endUs), "end");
+            const moved = movedSpan(stretches, item.startUs, item.endUs);
 
-            if (from === null || to === null || to <= from) {
+            if (!moved) {
                 lost.push(what);
                 return [];
             }
 
-            return [{ ...item, startUs: from, endUs: to }];
+            return [{ ...item, startUs: moved[0], endUs: moved[1] }];
         });
     const points = <T extends { atUs: number }>(what: string, items: readonly T[] | undefined): T[] | undefined =>
         items?.flatMap((item) => {
@@ -126,8 +124,8 @@ export function retimeSource(
         edit: editProjectSchema.parse({
             ...edit,
             source,
-            clips: [...kept, ...fresh].sort((a, b) => a.fromUs - b.fromUs),
-            zooms: span("a zoom", edit.zooms),
+            clips: playedOrder(edit.clips, kept, fresh),
+            zooms: tracked("a zoom", edit.zooms),
             redactions: tracked("a hidden part", edit.redactions),
             texts: tracked("a text", edit.texts)?.map(spoken),
             ...(edit.grade
@@ -145,7 +143,7 @@ export function retimeSource(
                 ? {
                       frame: {
                           ...edit.frame,
-                          layout: { ...layout, focusTrack: points("a point of the camera path", layout.focusTrack) },
+                          layout: withPath(layout, points("a point of the camera path", layout.focusTrack)),
                       },
                   }
                 : {}),
@@ -159,6 +157,42 @@ export function retimeSource(
             },
         }),
     };
+}
+
+/** A camera path of no point is none: an empty one is not a valid edit. */
+function withPath<T extends { focusTrack?: P[] }, P>(layout: T, path: P[] | undefined) {
+    const { focusTrack: _track, ...plain } = layout;
+    return path && path.length > 0 ? { ...plain, focusTrack: path } : plain;
+}
+
+/** Where a span of the old movie stands in the new one, cut to what is left of it; null when nothing is. */
+function movedSpan(stretches: readonly Stretch[], startUs: number, endUs: number): [number, number] | null {
+    const from = movedUs(stretches, startUs, "start") ?? movedUs(stretches, nextStart(stretches, startUs), "start");
+    const to = movedUs(stretches, endUs, "end") ?? movedUs(stretches, previousEnd(stretches, endUs), "end");
+    return from === null || to === null || to <= from ? null : [from, to];
+}
+
+type Played = { fromUs: number; toUs: number };
+
+/**
+ * The clips as they play. An edit that played the movie in its own order plays the new movie in the new one's. An
+ * order that a person made stays, and a new stretch comes after what stands before it in the movie.
+ */
+function playedOrder<T extends Played>(before: readonly Played[], kept: readonly T[], fresh: readonly T[]): T[] {
+    if (before.every((clip, index) => index === 0 || before[index - 1].fromUs <= clip.fromUs)) {
+        return [...kept, ...fresh].sort((a, b) => a.fromUs - b.fromUs);
+    }
+
+    const order = [...kept];
+
+    for (const clip of fresh) {
+        const endsBefore = Math.max(...order.map((item) => (item.toUs <= clip.fromUs ? item.toUs : -1)));
+        const previous = order.findIndex((item) => item.toUs === endsBefore);
+        const next = order.findIndex((item) => item.fromUs >= clip.toUs);
+        order.splice(previous >= 0 ? previous + 1 : Math.max(0, next), 0, clip);
+    }
+
+    return order;
 }
 
 const nextStart = (stretches: readonly Stretch[], us: number) =>
@@ -178,6 +212,13 @@ const START_KEYS: ReadonlySet<string> = new Set([
     "replayAt",
 ]);
 const END_KEYS: ReadonlySet<string> = new Set(["endUs", "toUs", "toSec", "to"]);
+const SPANS = [
+    ["startUs", "endUs"],
+    ["fromUs", "toUs"],
+    ["atSec", "toSec"],
+    ["fromSec", "toSec"],
+    ["from", "to"],
+] as const;
 /** "to" is also the second color of a gradient, so only what reads as a time is moved. */
 const isTime = (value: unknown): value is number | string =>
     typeof value === "number" || (typeof value === "string" && /^\d+(:\d+)*(\.\d+)?$/.test(value));
@@ -199,8 +240,37 @@ export function retimeRecord<T>(value: T, stretches: readonly Stretch[]): T | nu
     // A sound on a card counts from the card, not from the movie.
     const onCard = "card" in value && value.card !== undefined;
     const next: Record<string, unknown> = {};
+    const entries = Object.entries(value);
+    const fields = new Map<string, unknown>(entries);
+    // The two ends of a span move together, as retimeSource moves an item: the copy and the edit stay the same.
+    const spanned = new Map<string, number>();
 
-    for (const [key, item] of Object.entries(value)) {
+    for (const [first, last] of onCard ? [] : SPANS) {
+        const [from, to] = [fields.get(first), fields.get(last)];
+
+        if (!isTime(from) || !isTime(to)) {
+            continue;
+        }
+
+        const inUs = first.endsWith("Us");
+        const moved = movedSpan(stretches, inUs ? Number(from) : timeToUs(from), inUs ? Number(to) : timeToUs(to));
+
+        if (!moved) {
+            return null;
+        }
+
+        spanned.set(first, inUs ? moved[0] : moved[0] / 1e6);
+        spanned.set(last, inUs ? moved[1] : moved[1] / 1e6);
+    }
+
+    for (const [key, item] of entries) {
+        const at = spanned.get(key);
+
+        if (at !== undefined) {
+            next[key] = at;
+            continue;
+        }
+
         const edge = START_KEYS.has(key) ? "start" : END_KEYS.has(key) ? "end" : null;
 
         if (edge && !onCard && isTime(item)) {
@@ -217,6 +287,11 @@ export function retimeRecord<T>(value: T, stretches: readonly Stretch[]): T | nu
 
             if (moved === null && item !== null) {
                 return null;
+            }
+
+            // As in the edit: with one word gone, the times of the others do not fit the text any more.
+            if (key === "words" && Array.isArray(item) && Array.isArray(moved) && moved.length < item.length) {
+                continue;
             }
 
             next[key] = moved;

@@ -6,6 +6,7 @@ import { type EditProject, outputTimeOf, wholeProject, writeProject } from "@gen
 import { z } from "zod";
 import { ensureTakes } from "./audience/voice-takes";
 import type { Clip } from "./clip";
+import { CLIP_FORMAT } from "./clip-format";
 import { type ClipState, type Plan, planOps } from "./clip-state";
 import { isLayout } from "./director-rules";
 import { portraitFrame } from "./effects/portrait";
@@ -45,11 +46,23 @@ export async function editWith(state: ClipState, plan: Plan | null): Promise<Edi
     ensureSounds(ops);
     await ensureTakes(ops, state.movie);
     const edit = ops.length > 0 ? (await computeEdit({ project: state.edit, ops, fresh: true })).project : state.edit;
-    return isUpright(edit) ? edit : (await computeEdit({ project: edit, ops: [portraitFrame()], fresh: true })).project;
+    // The clip in another shape has a frame of its own. One that nobody edited yet is upright, as every place shows it.
+    return isUpright(edit) || isOtherShape(state)
+        ? edit
+        : (await computeEdit({ project: edit, ops: [portraitFrame()], fresh: true })).project;
 }
 
+const isOtherShape = ({ input }: ClipState): boolean => (input.context.format ?? CLIP_FORMAT) !== CLIP_FORMAT;
+
 /** The clip in its layout and nothing on it: no caption, no hook, no effect. An example of one is drawn on this. */
-export async function bareEdit({ edit, file }: ClipState): Promise<EditProject> {
+export async function bareEdit(state: ClipState): Promise<EditProject> {
+    const { edit, file } = state;
+
+    if (isOtherShape(state)) {
+        // What the director laid out for this shape, without everything that somebody could read or look at on it.
+        return { ...edit, texts: [] };
+    }
+
     const ops = file.proposals
         .filter(({ effect, state }) => state === "accepted" && isLayout(effect))
         .flatMap((proposal) => proposal.ops);

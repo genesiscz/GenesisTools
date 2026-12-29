@@ -152,6 +152,8 @@ export interface ChatMessage {
 export interface ChatRecording {
     vod: Vod;
     file?: string;
+    /** The stretch that is asked for, when not the whole recording: a source keeps no message outside it. */
+    span?: { fromSec: number; toSec: number };
 }
 
 export const CHAT_SOURCE_IDS = [
@@ -196,7 +198,10 @@ export interface ChatSource {
     stretchSec: number;
     /** How many stretches it reads side by side at most; a caller may ask for fewer. */
     jobs: number;
-    /** Never loads the whole chat, but it proves what it says (it may read a few pages to compare). */
+    /**
+     * Keeps no more of the chat than the asked stretch (`recording.span`), and proves what it says (it may read pages or
+     * a log to compare). A source that needs no data for the proof leaves all of it to `read`.
+     */
     can(recording: ChatRecording, signal?: AbortSignal): Promise<ChatAbility>;
     /** The messages of `fromSec` (included) to `toSec` (not included), in order. Ranges can be read side by side. */
     read(range: ChatRange): Promise<ChatMessage[]>;

@@ -21,9 +21,9 @@ export function amountOf(text: string): number | null {
         return null;
     }
 
-    const cents = /[.,](\d{2})$/.exec(digits);
-    const whole = (cents ? digits.slice(0, -3) : digits).replace(/\D/g, "");
-    return whole ? Number(whole) + (cents ? Number(cents[1]) / 100 : 0) : null;
+    const cents = /[.,](\d{1,2})$/.exec(digits);
+    const whole = (cents ? digits.slice(0, cents.index) : digits).replace(/\D/g, "");
+    return whole ? Number(whole) + (cents ? Number(cents[1]) / 10 ** cents[1].length : 0) : null;
 }
 
 interface Labelled {
@@ -101,15 +101,40 @@ export function bigWins(picture: PictureTrack): Array<{ atSec: number; times: nu
         const isRow = stake !== null && win !== null && Math.abs(stake.y - win.y) <= ONE_ROW;
         return { atSec, stake: stake?.amount, win: isRow ? win.amount : undefined };
     });
-    const wins = read.flatMap(({ atSec, win }) => {
-        const stakes = read.flatMap((other) =>
-            other.stake && Math.abs(other.atSec - atSec) <= STAKE_WITHIN_SEC ? [other.stake] : []
-        );
-        const stake = median(stakes);
-        return win && stake && win >= LEAST_TIMES * stake ? [{ atSec, win, times: Math.round(win / stake) }] : [];
+    // The readings are in the order of time, so the ones near each other are one stretch that only moves forward.
+    let first = 0;
+    let end = 0;
+    const counted = read.flatMap(({ atSec, win }) => {
+        if (win === undefined) {
+            return [];
+        }
+
+        while (read[first].atSec < atSec - STAKE_WITHIN_SEC) {
+            first++;
+        }
+
+        while (end < read.length && read[end].atSec <= atSec + STAKE_WITHIN_SEC) {
+            end++;
+        }
+
+        const stake = median(read.slice(first, end).flatMap((other) => (other.stake ? [other.stake] : [])));
+        const times = stake ? Math.round(win / stake) : 0;
+        return [{ atSec, win, times, isLarge: Boolean(win && stake && win >= LEAST_TIMES * stake) }];
     });
-    // The machine shows the same win until the next turn.
-    return wins.filter(({ win }, i) => wins[i - 1]?.win !== win);
+    // The machine shows the same win until the next turn: it is cleared, or another number stands there. One other
+    // number that is read once and is no large win is a misread digit.
+    let shown: number | undefined;
+    return counted.flatMap(({ atSec, win, times, isLarge }, i) => {
+        if (win === shown) {
+            return [];
+        }
+
+        if (isLarge || win === 0 || counted[i + 1]?.win === win) {
+            shown = win;
+        }
+
+        return isLarge ? [{ atSec, win, times }] : [];
+    });
 }
 
 export class BigWinSignal extends ClipSignal {

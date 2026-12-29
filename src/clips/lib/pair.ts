@@ -87,6 +87,34 @@ export async function pairMovies({
     });
 }
 
+/** Where the other recording lies: by the sound when it is sure, else by the clocks, with the fit at that place. */
+export function placeOther({
+    levels,
+    other,
+    guessSec,
+}: {
+    levels: readonly number[];
+    other: readonly number[];
+    guessSec: number | null;
+}): { offsetSec: number; by: Paired["by"]; score: number } | null {
+    const found = alignLevels({ levels, other, guessSec });
+
+    if (found?.sure) {
+        return { offsetSec: found.offsetSec, by: guessSec === null ? "sound" : "clock and sound", score: found.score };
+    }
+
+    if (guessSec === null) {
+        return null;
+    }
+
+    const there = alignLevels({ levels, other, guessSec, reachSec: 0 });
+    return { offsetSec: guessSec, by: "clock", score: there?.score ?? 0 };
+}
+
+/** `offsetSec` is the time in the other movie at the start of this one. */
+export const haveSharedTime = ({ offsetSec, ownSec, otherSec }: Record<"offsetSec" | "ownSec" | "otherSec", number>) =>
+    offsetSec < otherSec && offsetSec + ownSec > 0;
+
 async function alignOther({
     movie,
     ownSec,
@@ -114,15 +142,23 @@ async function alignOther({
     }
 
     const otherLevels = await soundLevels({ path: other, windowSec: ALIGN_WINDOW_SEC, signal });
-    const found = alignLevels({ levels, other: otherLevels, guessSec });
+    const place = placeOther({ levels, other: otherLevels, guessSec });
 
-    if (!found?.sure && guessSec === null) {
+    if (!place) {
         throw new Error(
             "The two sounds have no clear place in common, and the clips do not both know when their recording started"
         );
     }
 
-    const offsetSec = found?.sure ? found.offsetSec : (guessSec ?? 0);
+    const { offsetSec } = place;
+
+    // The allowance above is for the two clocks. A pair has to have some time in common.
+    if (!haveSharedTime({ offsetSec, ownSec, otherSec })) {
+        throw new Error(
+            `These clips share no time: the second recording lies ${Math.abs(offsetSec).toFixed(0)} s from this one`
+        );
+    }
+
     return {
         other: {
             movie: other,
@@ -131,9 +167,7 @@ async function alignOther({
             width: info.displayWidth || info.width,
             height: info.displayHeight || info.height,
         },
-        offsetSec,
-        by: found?.sure ? (guessSec === null ? "sound" : "clock and sound") : "clock",
-        score: found?.score ?? 0,
+        ...place,
         turns: turnsOfOther({ levels, other: otherLevels, offsetSec }).map((turn) => ({
             ...turn,
             face: faceDuring(other, turn, offsetSec),

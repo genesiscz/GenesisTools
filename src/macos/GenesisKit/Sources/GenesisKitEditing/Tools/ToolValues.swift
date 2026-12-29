@@ -13,6 +13,7 @@ public struct ToolLine<Controls: View>: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.toolLine")
         HStack(spacing: 6) {
             Text(verbatim: title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(skin.colors.dim).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 4)
@@ -33,6 +34,7 @@ public struct ToolNumbers: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.toolNumbers")
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 3) {
             ForEach(rows) { row in if case .number(let number) = row.control { ToolNumberBox(row: row, number: number) } }
         }
@@ -45,6 +47,7 @@ private struct ToolNumberBox: View {
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.toolNumberBox")
         if let help = row.help { box.instantTooltip(help) } else { box }
     }
 

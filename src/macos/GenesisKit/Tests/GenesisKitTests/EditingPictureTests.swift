@@ -71,7 +71,7 @@ final class EditingPictureTests: XCTestCase {
                 WordChips(["this", "word", "goes", "away", "now"], hint: "", picked: .constant(1...3))
             }
             .frame(width: 320).offset(x: 60, y: 250)
-            TimelinePlayhead(clock: Clock(), scale: scale, durationUs: 14_000_000, top: 26, bottom: 116, identifier: "head", seek: { _ in })
+            TimelinePlayhead(clock: Clock(), scale: scale, durationUs: 14_000_000, top: 26, bottom: 116, trailing: 28, identifier: "head", seek: { _ in })
         }
         .frame(width: 760, height: 380, alignment: .topLeading)
     }

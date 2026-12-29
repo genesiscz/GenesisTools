@@ -5,6 +5,7 @@ struct TimelinePane: View {
     let model: ClipsWindowModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.timelinePane")
         if let content = model.content {
             LivePlot(model: model, content: content).overlay { SoundSigns(model: model, content: content) }
         } else if model.clip.failure != nil {
@@ -15,13 +16,14 @@ struct TimelinePane: View {
     }
 }
 
-/// Reads the playing second, so the panes around it do not.
+/// The playing second goes straight to the plot, so no view here reads it.
 private struct LivePlot: View {
     let model: ClipsWindowModel
     let content: TimelineContent
 
     var body: some View {
-        TimelinePlot(content: content, state: model.timeline, selected: model.chosen?.id, second: model.player.second, word: model.edit.word, media: model.media,
+        let _ = RenderProbe.hit("clips.livePlot")
+        TimelinePlot(content: content, state: model.timeline, selected: model.chosen?.id, second: { [model] in model.player.second }, word: model.edit.word, media: model.media,
                      mediaVersion: model.media.version, tint: model.around?.card()?.reason ?? .other, cuts: model.stripCuts, hill: model.sound(of: model.around?.card()), actions: actions)
     }
 
@@ -38,6 +40,7 @@ private struct LivePlot: View {
         actions.moveBar = { [model] ref, from, to, isCopy in
             if ref.kind == ClipsKind.effect { model.place(ref.id, from: from, to: to, copy: isCopy) } else { model.move(element: ref.id, from: from, to: to) }
         }
+        actions.moveKey = { [model] in model.moveKey(of: $0.id, from: $1, to: $2) }
         actions.trim = { [model] in model.trim(start: $0, end: $1) }
         actions.pull = { [model] in model.pull($0, isAfter: $1, to: $2) }
         actions.close = { [model] in model.close($0) }
@@ -62,6 +65,7 @@ private struct SoundSigns: View {
     let content: TimelineContent
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.soundSigns")
         GeometryReader { proxy in
             let row = TimelineLayout(size: proxy.size, content: content).soundFrame
             if row.height > 22, let card = model.around?.card() {

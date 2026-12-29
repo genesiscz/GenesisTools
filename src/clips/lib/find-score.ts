@@ -36,7 +36,7 @@ export interface Moment {
     toSec: number;
     /** The second it is about. */
     peakSec: number;
-    /** The reaction that opened it, "loud", or what another source calls it ("replayed", "clipped"). */
+    /** The reaction that opened it, "chat" for a mix of them, "loud", or what another source calls it ("replayed", "clipped"). */
     kind: string;
     score: number;
     reasons: string[];
@@ -163,7 +163,8 @@ function scoreWindows(
             .filter((kind) => window.byKind[kind] >= (kind === "clip" ? 1 : MIN_REACTING - 1))
             .sort((a, b) => window.byKind[b] - window.byKind[a])[0];
 
-        if (top) {
+        // The requests for a clip have a part of the score of their own, below.
+        if (top && top !== "clip") {
             const usual = Math.round(median(windows.slice(Math.max(0, i - 720), i + 1).map((w) => w.byKind[top])) ?? 0);
             const count = window.byKind[top];
             const weight = PART.reaction;
@@ -179,7 +180,7 @@ function scoreWindows(
             });
         }
 
-        if (window.byKind.clip > 0 && top !== "clip") {
+        if (window.byKind.clip > 0) {
             const count = window.byKind.clip;
             const say = PHRASES.clip(count, 0);
             why.push({
@@ -191,6 +192,15 @@ function scoreWindows(
                 ...span,
                 say,
             });
+        }
+
+        // Enough people reacted, but in no one way, or most of all with requests for a clip: the reaction is still a part.
+        if ((!top || top === "clip") && reacted) {
+            const count = window.reacting;
+            const usual = Math.round(reaction.usual);
+            const say = `${count} people reacted in chat, against ${usual} usually`;
+            const score = share(reaction.z, 12);
+            why.push({ signal: "chat-reaction", reason: "chat", score, weight: PART.reaction, count, ...span, say });
         }
 
         if (volume.z >= MIN_REACTION_Z) {
@@ -213,7 +223,7 @@ function scoreWindows(
             why.push({ signal: "loudness", reason: "sound", score, weight: PART.loud, count: null, ...span, say });
         }
 
-        hits.push({ atSec: window.atSec, kind: top ?? (asked ? "clip" : "loud"), score, why });
+        hits.push({ atSec: window.atSec, kind: top ?? (asked ? "clip" : reacted ? "chat" : "loud"), score, why });
     }
 
     return hits;
@@ -266,7 +276,10 @@ export function findMoments({
     toSec,
     baselineFromSec,
     limit,
+    isLeftOut = () => false,
 }: {
+    /** A second that may not be a moment. It takes no place under the limit and pushes no other moment out. */
+    isLeftOut?: (peakSec: number) => boolean;
     /** Null while no chat is saved: then the sound alone decides. */
     events: readonly ChatEvent[] | null;
     loudness: Loudness | null;
@@ -280,7 +293,9 @@ export function findMoments({
     const moments = mergeHits(scoreWindows(windows, signals), toSec);
     const chosen: Moment[] = [];
 
-    for (const moment of moments.filter((m) => m.toSec > fromSec).sort((a, b) => b.score - a.score)) {
+    const inRange = moments.filter((m) => m.toSec > fromSec && !isLeftOut(m.peakSec));
+
+    for (const moment of inRange.sort((a, b) => b.score - a.score)) {
         if (chosen.length >= limit) {
             break;
         }

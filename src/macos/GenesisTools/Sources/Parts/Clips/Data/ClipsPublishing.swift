@@ -58,9 +58,20 @@ struct ClipsPostPreview: Decodable, Equatable {
         let value: String?
     }
 
+    /// The version of the clip that a stricter account gets.
+    struct Version: Decodable, Equatable {
+        let level: String
+        let title: String
+        /// What is hidden in it and not in the clip.
+        let say: String
+        let isMade: Bool
+    }
+
     let platform: String
     let publisher: String
     let publisherTitle: String
+    /// Nil: the clip's own movie goes out.
+    let version: Version?
     let posts: Bool
     let picture: String
     let account: Account?

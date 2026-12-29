@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { pausedNow } from "./auto";
 import { actorHere } from "./clip-decision";
 import { StoppedError, WorkRegister } from "./work-register";
@@ -9,8 +10,7 @@ import { StoppedError, WorkRegister } from "./work-register";
 const here = new WorkRegister();
 const LOOK_MS = 500;
 
-export const ONLY_HE =
-    "The person stopped all work, so nothing loads and no program starts. Only he can press Go on: in the Clips window, or with tools clips go-on in a terminal of his own.";
+export const ONLY_HE = `The person stopped all work, so nothing loads and no program starts. Only he can press Go on: in the Clips window, or with ${toolCommand("clips go-on")} in a terminal of his own.`;
 
 interface Watch {
     paused: boolean;

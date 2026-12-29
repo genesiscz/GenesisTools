@@ -31,6 +31,10 @@ export type Auto = z.infer<typeof autoSchema>;
 
 const defaults = (): Auto => autoSchema.parse({});
 
+/** What he pressed last and neither the settings nor the mark could keep. It counts in this program until a save works. */
+let unsaved: boolean | null = null;
+const lastPressed = (): boolean | null => unsaved ?? markedPause();
+
 /** A key that does not fit counts as not set, key by key, so one bad value never lifts "Stop all". */
 function parsed(raw: unknown): Auto {
     const fits = autoSchema.safeParse(raw ?? {});
@@ -40,14 +44,23 @@ function parsed(raw: unknown): Auto {
     }
 
     logger.warn({ issues: fits.error.issues }, "[clips] the key auto of config.json does not fit");
-    const paused = typeof raw === "object" && raw !== null && "paused" in raw && raw.paused !== false;
-    return { ...defaults(), paused };
+
+    if (!isObject(raw)) {
+        return defaults();
+    }
+
+    const shape: Record<string, z.ZodType> = autoSchema.shape;
+    const fitting = Object.fromEntries(
+        Object.entries(raw).filter(([key, value]) => Object.hasOwn(shape, key) && shape[key].safeParse(value).success)
+    );
+    const paused = "paused" in raw && raw.paused !== false;
+    return { ...autoSchema.parse(fitting), paused };
 }
 
 export async function readAuto(): Promise<Auto> {
     const auto = parsed(await storage.getConfigValue<unknown>("auto"));
     // On a full disk the settings could not keep what he pressed last (stop-mark.ts).
-    return { ...auto, paused: markedPause() ?? auto.paused };
+    return { ...auto, paused: lastPressed() ?? auto.paused };
 }
 
 /** Changes the limits as one step. A key that this version does not know stays. */
@@ -70,7 +83,7 @@ export async function readPaused(): Promise<boolean> {
 export function pausedNow(): boolean {
     const path = storage.getConfigPath();
     const config: unknown = existsSync(path) ? SafeJSON.parse(readFileSync(path, "utf8")) : {};
-    return markedPause() ?? parsed(isObject(config) ? config.auto : undefined).paused;
+    return lastPressed() ?? parsed(isObject(config) ? config.auto : undefined).paused;
 }
 
 /** Also on a full disk. False: it counts now, and nothing on the disk could keep it for the next start. */
@@ -83,11 +96,22 @@ export async function setPaused(paused: boolean): Promise<boolean> {
         }
 
         logger.warn({ error, paused }, "[clips] the disk is full, so the settings could not keep the stop");
-        return markPause(paused ? "stopped" : "goesOn");
+        const isMarked = markPause(paused ? "stopped" : "goesOn");
+        unsaved = isMarked ? null : paused;
+        return isMarked;
     }
 
+    unsaved = null;
     readyMark();
     markPause("nothing");
+    const left = markedPause();
+
+    if (left !== null && left !== paused) {
+        // An older mark that cannot be written over still says the opposite.
+        unsaved = paused;
+        return false;
+    }
+
     return true;
 }
 

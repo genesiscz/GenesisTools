@@ -9,33 +9,39 @@ export interface SoundWay {
     title: string;
     /** After "with" in the sentence about a word. */
     what: string;
+    /** Controls that say something only with it. */
+    uses?: readonly string[];
     /** The file that plays over the silence; null: only silence. `own` is the name of a sound of the person. */
     file(span: Span, from: { movie: string; own: string | null }): string | null;
 }
 
+const LOUD = ["loud"];
 const lengthOf = ({ fromSec, toSec }: Span) => toSec - fromSec;
 
 export const SOUND_WAYS: readonly SoundWay[] = [
-    { id: "bleep", title: "Tone", what: "a tone", file: (span) => soundPath("bleep", lengthOf(span)) },
-    { id: "duck", title: "Duck", what: "a duck", file: (span) => soundPath("duck", lengthOf(span)) },
-    { id: "horn", title: "Horn", what: "a horn", file: (span) => soundPath("horn", lengthOf(span)) },
+    { id: "bleep", title: "Tone", what: "a tone", uses: LOUD, file: (span) => soundPath("bleep", lengthOf(span)) },
+    { id: "duck", title: "Duck", what: "a duck", uses: LOUD, file: (span) => soundPath("duck", lengthOf(span)) },
+    { id: "horn", title: "Horn", what: "a horn", uses: LOUD, file: (span) => soundPath("horn", lengthOf(span)) },
     { id: "silence", title: "Silence", what: "silence", file: () => null },
     {
         id: "backwards",
         title: "Backwards",
         what: "his own word backwards",
+        uses: LOUD,
         file: (span, { movie }) => takePath({ kind: "backwards", movie, span }),
     },
     {
         id: "underwater",
         title: "Under water",
         what: "his own voice under water",
+        uses: LOUD,
         file: (span, { movie }) => takePath({ kind: "underwater", movie, span }),
     },
     {
         id: "own",
         title: "Your sound",
         what: "a sound of yours",
+        uses: [...LOUD, "file"],
         // Without a file the word is silent all the same: it must not be heard only because a file is missing.
         file: (span, { movie, own }) => (own ? takePath({ kind: "own", movie, span, file: own }) : null),
     },

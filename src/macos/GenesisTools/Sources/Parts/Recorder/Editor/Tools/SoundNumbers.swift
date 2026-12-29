@@ -8,6 +8,9 @@ enum Loudness {
     static func db(_ volume: Double) -> Double { volume <= 0 ? off : max(off, 20 * log10(volume)) }
     static func volume(_ db: Double) -> Double { db <= off ? 0 : pow(10, db / 20) }
 
+    /// The loudness of a whole movie, with its unit: what stands in the field.
+    static func lufsWords(_ lufs: Double) -> String { "\(NumberWords.plain(lufs, 1)) LUFS" }
+
     static func words(_ db: Double) -> String {
         if db <= off { return "off" }
         return "\(db >= 0.5 ? "+" : "")\(NumberWords.whole(db)) dB"

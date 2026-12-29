@@ -115,8 +115,11 @@ export interface MadeZoom {
 
 /** A zoom to the face of a moment: inside the camera's part when there is one, else of the whole picture. */
 export function zoomOn(shot: Shot, own: ZoomValues, { facts, context }: Scene): MadeZoom | Refused {
-    const span = layoutAt(context.layout, shot.atSec);
-    const head = headNear(facts, shot.atSec);
+    // A time that a person moved away from the moment has its own face, its own layout and its own scene end.
+    const moved = own.when && (shot.atSec < own.when.fromSec || shot.atSec > own.when.toSec) ? own.when : null;
+    const atSec = moved ? (moved.fromSec + moved.toSec) / 2 : shot.atSec;
+    const span = layoutAt(context.layout, atSec);
+    const head = headNear(facts, atSec);
 
     if (!head && !own.target) {
         return refuse("no face is there");
@@ -167,8 +170,13 @@ export function zoomOn(shot: Shot, own: ZoomValues, { facts, context }: Scene): 
         );
     }
 
-    const from = own.when ? sec(Math.min(own.when.fromSec, facts.durationSec - SHORTEST_SEC)) : start;
-    const to = own.when ? sec(Math.min(own.when.toSec, facts.durationSec)) : end;
+    const inScene = (atSec: number) => Math.min(Math.max(atSec, span?.fromSec ?? 0), span?.toSec ?? atSec);
+    const from = own.when ? sec(inScene(Math.min(own.when.fromSec, facts.durationSec - SHORTEST_SEC))) : start;
+    const to = own.when ? sec(inScene(Math.min(own.when.toSec, facts.durationSec))) : end;
+
+    if (own.when && to - from < SHORTEST_SEC - 0.001) {
+        return refuse("the picture changes there, and a zoom does not fit before it");
+    }
     const scale = sec(own.strength ?? Math.min(shot.scale, most));
     // Half of a short zoom is the most that its way in can take, or the face is never close.
     const easeInSec = Math.round(Math.min(own.speed, (to - from) / 2) * 1000) / 1000;

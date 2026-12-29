@@ -39,13 +39,14 @@ public struct HandleGrip: Hashable, Sendable {
 }
 
 public enum HandleGeometry {
-    /// The sides that the grip holds move and the other ones stay: at least `least` apart, and inside `room`.
+    /// The sides that the grip holds move and the other ones stay: at least `least` apart, and inside `room`. A thing
+    /// that has less than `least` between its fixed side and the edge of the room gets what there is.
     public static func pulled(_ rect: CGRect, grip: HandleGrip, by delta: CGSize, least: CGSize, in room: CGRect) -> CGRect {
         var (left, top, right, bottom) = (rect.minX, rect.minY, rect.maxX, rect.maxY)
-        if grip.across < 0 { left = min(max(room.minX, left + delta.width), right - least.width) }
-        if grip.across > 0 { right = max(min(room.maxX, right + delta.width), left + least.width) }
-        if grip.down < 0 { top = min(max(room.minY, top + delta.height), bottom - least.height) }
-        if grip.down > 0 { bottom = max(min(room.maxY, bottom + delta.height), top + least.height) }
+        if grip.across < 0 { left = min(max(room.minX, left + delta.width), right - min(least.width, max(0, right - room.minX))) }
+        if grip.across > 0 { right = max(min(room.maxX, right + delta.width), left + min(least.width, max(0, room.maxX - left))) }
+        if grip.down < 0 { top = min(max(room.minY, top + delta.height), bottom - min(least.height, max(0, bottom - room.minY))) }
+        if grip.down > 0 { bottom = max(min(room.maxY, bottom + delta.height), top + min(least.height, max(0, room.maxY - top))) }
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
@@ -67,6 +68,40 @@ public enum HandleGeometry {
         let height = max(least.height, rect.height + (corner.isBottom ? delta.height : -delta.height))
         return CGRect(x: corner.isRight ? rect.minX : rect.maxX - width, y: corner.isBottom ? rect.minY : rect.maxY - height,
                       width: width, height: height)
+    }
+
+    // MARK: A turned thing
+
+    /// A point turned about another one by degrees, clockwise as a viewer sees it (y goes down).
+    public static func turned(_ point: CGPoint, about middle: CGPoint, by degrees: Double) -> CGPoint {
+        let angle = degrees * .pi / 180, x = point.x - middle.x, y = point.y - middle.y
+        return CGPoint(x: middle.x + x * cos(angle) - y * sin(angle), y: middle.y + x * sin(angle) + y * cos(angle))
+    }
+
+    /// How far a hand went along the sides of a turned thing.
+    public static func along(_ delta: CGSize, turn: Double) -> CGSize {
+        guard turn != 0 else { return delta }
+        let point = turned(CGPoint(x: delta.width, y: delta.height), about: .zero, by: -turn)
+        return CGSize(width: point.x, height: point.y)
+    }
+
+    /// Where a turned thing stands after its sides changed from `old` to `new`, both as if it were straight. It turns about its
+    /// own middle, so a new middle moves the side that shall stay; this puts it back.
+    public static func settled(_ new: CGRect, from old: CGRect, turn: Double) -> CGRect {
+        guard turn != 0 else { return new }
+        let middle = turned(CGPoint(x: new.midX, y: new.midY), about: CGPoint(x: old.midX, y: old.midY), by: turn)
+        return CGRect(x: middle.x - new.width / 2, y: middle.y - new.height / 2, width: new.width, height: new.height)
+    }
+
+    /// The turn after a hand went from one point to another round the middle. It holds on to every eighth of a circle, and in
+    /// `steps` (⇧) it goes by 15 degrees. Always between -180 and 180.
+    public static func turn(_ start: Double, from: CGPoint, to: CGPoint, about middle: CGPoint, isFree: Bool = false, inSteps: Bool = false) -> Double {
+        let angle = { (point: CGPoint) in atan2(point.y - middle.y, point.x - middle.x) * 180 / .pi }
+        var next = start + angle(to) - angle(from)
+        next -= (next / 360).rounded() * 360
+        if inSteps { return (next / 15).rounded() * 15 }
+        let near = (next / 45).rounded() * 45
+        return !isFree && abs(near - next) < 3 ? near : (next * 10).rounded() / 10
     }
 
     /// The rect moved as little as needed for its middle to lie in a picture of `size`.
@@ -112,7 +147,11 @@ public enum HandleSnap {
         let (held, guides) = snapped(hand, x: grip.across == 0 ? [] : x.map { Line($0, .low) }, y: grip.down == 0 ? [] : y.map { Line($0, .low) },
                                      reach: reach)
         let by = CGSize(width: held.minX - hand.minX, height: held.minY - hand.minY)
-        return (by == .zero ? rect : HandleGeometry.pulled(rect, grip: grip, by: by, least: least, in: room), guides)
+        let pulled = by == .zero ? rect : HandleGeometry.pulled(rect, grip: grip, by: by, least: least, in: room)
+        // The least size or the room can stop a side short of its line, and then there is nothing to show.
+        let reached = { (line: CGFloat?, side: CGFloat) in line.flatMap { abs($0 - side) < 0.001 ? $0 : nil } }
+        return (pulled, Guides(x: reached(guides.x, grip.across < 0 ? pulled.minX : pulled.maxX),
+                               y: reached(guides.y, grip.down < 0 ? pulled.minY : pulled.maxY)))
     }
 
     private static func pull(_ lines: [Line], low: CGFloat, high: CGFloat, _ reach: CGFloat) -> (by: CGFloat, line: CGFloat)? {

@@ -12,6 +12,7 @@ import { stillOfWhole } from "../../compilation/still";
 import { readCompilation } from "../../compilation/store";
 import { QUALITIES, type Quality } from "../../compilation/types";
 import { chaptersNow, compilationDetail, compilationList, formatsAndFields } from "../../compilation/view";
+import { videoPostAnswer } from "../../service/areas/video-post/handlers";
 import type { AgentArea } from "../area";
 import { within } from "../start";
 
@@ -97,7 +98,7 @@ export const compilationsArea: AgentArea = {
             positional: ["video", "change"],
             result: z.unknown(),
             resultName: "the same as get()",
-            doc: 'One change and one step of undo, such as { op: "move", entry: "3", to: 0 }, { op: "defaults", note: { style: "strip" }, captions: { style: "comic" } } or { op: "transition", entry: "2", transition: { look: "whip" } }. An entry is its place from 1 or its id.',
+            doc: 'One change and one step of undo, such as { op: "move", entry: "3", to: 0 }, { op: "defaults", note: { style: "strip" }, captions: { style: "comic" } } { op: "transition", entry: "2", transition: { look: "whip" } } or { op: "audience", audience: "every-app" }, who may watch all of it. An entry is its place from 1 or its id.',
             effect: "reversible",
         }),
         defineMethod({
@@ -155,6 +156,16 @@ export const compilationsArea: AgentArea = {
             effect: "reversible",
         }),
         defineMethod({
+            name: "post",
+            params: z.object({ video }).strict(),
+            positional: ["video"],
+            result: z.unknown(),
+            resultName:
+                "{ title, titles, text, chapters, credits, thumbnail: { chosen, proposals: { path, choice }[] } }",
+            doc: 'The title and the text for YouTube, made from the hooks and first sentences of the clips (no model), and three proposals of its picture. Save a choice with set: { op: "post", post } or { op: "thumbnail", thumbnail }. Nothing is posted.',
+            effect: "read",
+        }),
+        defineMethod({
             name: "chapters",
             params: z.object({ video }).strict(),
             positional: ["video"],
@@ -165,7 +176,7 @@ export const compilationsArea: AgentArea = {
         }),
     ],
     calls: (eyes) => ({
-        list: () => ({ compilations: compilationList(), ...formatsAndFields() }),
+        list: async () => ({ compilations: await compilationList(), ...formatsAndFields() }),
         new: ({ format, title, clips = [] }: { format: string; title?: string; clips?: string[] }) =>
             compilationDetail(startCompilation({ format, title, clipIds: clips }).id),
         get: (id: string) => compilationDetail(id),
@@ -194,5 +205,6 @@ export const compilationsArea: AgentArea = {
         },
         export: (id: string) => made(eyes, (request) => exportCompilation({ id, ...request })),
         chapters: (id: string) => chaptersNow(id),
+        post: (id: string) => videoPostAnswer(id),
     }),
 };

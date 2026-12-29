@@ -31,7 +31,7 @@ export class PictureChangeSignal extends ClipSignal {
         const dark = tracks.column("dark");
         const flashes = eventsOf(white, { open: FLASH.white, keep: FLASH.white * 0.7, gap: 1 }).flatMap(
             ({ from, to, peak, top }): SignalSpan[] => {
-                const before = highestIn(white, from - 6, from - 1) ?? 1;
+                const before = highestIn(white, from - 6, from) ?? 1;
                 const isShort = (to - from) * STEP_SEC <= FLASH.mostSec;
                 return isShort && top - before >= FLASH.rise
                     ? [

@@ -1,4 +1,5 @@
-import { existsSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
+import { join, parse } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
@@ -60,7 +61,9 @@ export async function evenSound({
     aim?: number;
     signal: AbortSignal;
 }): Promise<ExportSound> {
-    const made = movie.replace(/(\.[^.]+)$/, ".sound$1");
+    const { dir, name, ext } = parse(movie);
+    let scratch: string | null = null;
+    let made: string | null = null;
     let from: number | null = null;
 
     try {
@@ -78,6 +81,9 @@ export async function evenSound({
         }
 
         const limit = (10 ** (LIMIT_DB / 20)).toFixed(4);
+        // A folder of this run alone, so no file that somebody else has beside the movie is written over or removed.
+        scratch = mkdtempSync(join(dir, `.${name}.sound-`));
+        made = join(scratch, `${name}${ext || ".mp4"}`);
         await runVideoCommand({
             command: [
                 ..."ffmpeg -v error -nostdin -y -i".split(" "),
@@ -108,8 +114,12 @@ export async function evenSound({
         const [why] = (error instanceof Error ? error.message : String(error)).split("\n");
         return { from, to: from, note: `The loudness is as it was rendered, because the step for it failed: ${why}` };
     } finally {
-        if (existsSync(made)) {
+        if (made && existsSync(made)) {
             unlinkSync(made);
+        }
+
+        if (scratch) {
+            rmdirSync(scratch);
         }
     }
 }

@@ -1,7 +1,7 @@
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { defineFact, type FactCondition, type Moment, type Scene } from "../conditions";
 import type { FactsFile } from "../facts";
-import { type Heard, heardIn } from "../heard";
+import { type Heard, heardIn, mentionsOf } from "../heard";
 import { defineParams, type ValuesOf } from "../params";
 import type { ClipContext } from "../proposals";
 import { foldChat } from "../words";
@@ -51,7 +51,12 @@ const PARAMS = defineParams([
 ]);
 
 /** A word takes about a second. */
-const untilOf = ({ atSec, toSec }: Heard) => toSec ?? atSec + 1;
+const untilOf = ({ atSec, toSec }: Pick<Heard, "atSec" | "toSec">) => toSec ?? atSec + 1;
+/** One mention with every place of it, so that a cut takes all of them. */
+export interface Mention extends Heard {
+    places: readonly Heard[];
+}
+const endOf = ({ places }: Mention) => Math.max(...places.map(untilOf));
 /** With more than this gone, there is no clip left. */
 const MOST_CUT = 0.85;
 
@@ -92,7 +97,7 @@ export class HeardWarning extends ClipEffect<typeof PARAMS> {
     readonly offAtFirst?: true;
     readonly onlyHere = ["action"];
     readonly params = PARAMS;
-    readonly when: FactCondition<Heard[]>;
+    readonly when: FactCondition<Mention[]>;
 
     constructor(private readonly words: HeardWarningWords) {
         super();
@@ -100,7 +105,7 @@ export class HeardWarning extends ClipEffect<typeof PARAMS> {
         this.title = words.title;
         this.about = words.about;
         this.offAtFirst = words.isOn ? undefined : true;
-        this.when = defineFact<Heard[]>({
+        this.when = defineFact<Mention[]>({
             id: "words-of-it",
             phrase: `${words.phrase}, {times} times or more`,
             none: words.none,
@@ -126,7 +131,7 @@ export class HeardWarning extends ClipEffect<typeof PARAMS> {
                     ? [
                           {
                               fromSec: hits[0].atSec,
-                              toSec: Math.min(scene.facts.durationSec, Math.max(...hits.map(untilOf))),
+                              toSec: Math.min(scene.facts.durationSec, Math.max(...hits.map(endOf))),
                               peakSec: hits[0].atSec,
                               score: 1,
                               sure: 1,
@@ -139,19 +144,35 @@ export class HeardWarning extends ClipEffect<typeof PARAMS> {
         });
     }
 
-    private hits({ facts, context }: Scene, own = context.values(this.id, PARAMS)): Heard[] {
+    private hits({ facts, context }: Scene, own = context.values(this.id, PARAMS)): Mention[] {
         const more = listOf(own.words).map(escaped);
         const never = listOf(own.never);
-        const all = [
-            ...heardIn(facts, this.words.pattern).filter((hit) => !this.words.unless?.test(foldChat(hit.text))),
-            ...(this.words.seen?.(facts) ?? []),
-            ...(more.length > 0 ? heardIn(facts, new RegExp(more.join("|"))) : []),
-        ];
-        return all
-            .filter((hit) => !this.words.where || hit.where === this.words.where)
-            .filter((hit) => !never.some((word) => foldChat(hit.text).includes(word)))
-            .sort((a, b) => a.atSec - b.atSec)
-            .filter((hit, index, list) => index === 0 || hit.atSec - list[index - 1].atSec > 0.01);
+        const keep = (hits: readonly Heard[]) =>
+            hits
+                .filter((hit) => !this.words.where || hit.where === this.words.where)
+                .filter((hit) => !never.some((word) => foldChat(hit.text).includes(word)));
+        const listed = heardIn(facts, this.words.pattern).filter((hit) => !this.words.unless?.test(foldChat(hit.text)));
+        const added = more.length > 0 ? heardIn(facts, new RegExp(more.join("|"))) : [];
+        // A picture that was seen has its own span already, so it is no part of a row of words.
+        const groups = [
+            ...mentionsOf(keep(listed)),
+            ...mentionsOf(keep(added)),
+            ...keep(this.words.seen?.(facts) ?? []).map((hit) => [hit]),
+        ].sort((a, b) => a[0].atSec - b[0].atSec);
+        // The same place found twice is one mention, with the places of both.
+        const mentions: Array<Heard & { places: Heard[] }> = [];
+
+        for (const places of groups) {
+            const last = mentions.at(-1);
+
+            if (last && places[0].atSec - last.atSec <= 0.01) {
+                last.places.push(...places);
+            } else {
+                mentions.push({ ...places[0], places: [...places] });
+            }
+        }
+
+        return mentions;
     }
 
     build(_moment: Moment, own: ValuesOf<typeof PARAMS>, scene: Scene): Built | Refused {
@@ -164,8 +185,18 @@ export class HeardWarning extends ClipEffect<typeof PARAMS> {
         const { durationSec } = scene.facts;
         const parts: Array<{ from: number; to: number }> = [];
 
-        for (const hit of hits) {
-            const part = { from: sec(hit.atSec - own.room), to: sec(Math.min(durationSec, untilOf(hit) + own.room)) };
+        // A thing on the screen stays between two looks at it, so its mention goes whole. Words go one by one.
+        const spoken = hits.flatMap(({ places }) => places.filter(({ where }) => where === "said"));
+        const shown = hits.flatMap((hit) => {
+            const read = hit.places.filter(({ where }) => where === "on screen");
+            return read.length > 0 ? [{ atSec: read[0].atSec, toSec: Math.max(...read.map(untilOf)) }] : [];
+        });
+
+        for (const place of [...spoken, ...shown].sort((a, b) => a.atSec - b.atSec)) {
+            const part = {
+                from: sec(place.atSec - own.room),
+                to: sec(Math.min(durationSec, untilOf(place) + own.room)),
+            };
             const last = parts.at(-1);
 
             if (last && part.from <= last.to) {
@@ -186,7 +217,7 @@ export class HeardWarning extends ClipEffect<typeof PARAMS> {
             does: "",
             reason: this.words.reason(hits, scene.context),
             fromSec: hits[0].atSec,
-            toSec: Math.min(durationSec, Math.max(...hits.map(untilOf))),
+            toSec: Math.min(durationSec, Math.max(...hits.map(endOf))),
         };
     }
 }

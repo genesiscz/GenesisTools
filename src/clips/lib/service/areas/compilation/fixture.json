@@ -632,7 +632,11 @@
                 },
                 "undo": "Move One second left",
                 "redo": null,
-                "jobId": null
+                "jobId": null,
+                "made": {
+                    "kind": "draft",
+                    "changed": 0
+                }
             }
         },
         "compilation.get": {
@@ -1166,7 +1170,11 @@
                 },
                 "undo": "Move One second left",
                 "redo": null,
-                "jobId": null
+                "jobId": null,
+                "made": {
+                    "kind": "draft",
+                    "changed": 0
+                }
             }
         },
         "compilation.set": {
@@ -1705,7 +1713,11 @@
                 },
                 "undo": "Move One second left",
                 "redo": null,
-                "jobId": null
+                "jobId": null,
+                "made": {
+                    "kind": "draft",
+                    "changed": 0
+                }
             }
         },
         "compilation.reset": {
@@ -2236,7 +2248,11 @@
                 },
                 "undo": "Move One second left",
                 "redo": null,
-                "jobId": null
+                "jobId": null,
+                "made": {
+                    "kind": "draft",
+                    "changed": 0
+                }
             }
         },
         "compilation.undo": {
@@ -2770,7 +2786,11 @@
                 },
                 "undo": "All notes",
                 "redo": "Move One second left",
-                "jobId": null
+                "jobId": null,
+                "made": {
+                    "kind": "draft",
+                    "changed": 0
+                }
             }
         },
         "compilation.redo": {
@@ -3304,7 +3324,11 @@
                 },
                 "undo": "Move One second left",
                 "redo": null,
-                "jobId": null
+                "jobId": null,
+                "made": {
+                    "kind": "draft",
+                    "changed": 0
+                }
             }
         },
         "compilation.forget": {
@@ -3421,6 +3445,16 @@
             },
             "result": {
                 "path": "/invented/compilations/best-of-the-week/cards/intro.jpg"
+            }
+        },
+        "compilation.movie": {
+            "params": {
+                "id": "best-of-the-week",
+                "entry": "e-boss"
+            },
+            "result": {
+                "path": "/invented/compilations/best-of-the-week/parts/draft/1f0a.mp4",
+                "seconds": 41.5
             }
         },
         "compilation.face": {

@@ -24,6 +24,7 @@ extension ClipsWindowModel {
             }
             return
         }
+        HubMainBusy.measure("clips.proposal.drop")
         Task {
             do {
                 let answer = try await backend.call(ClipsAPI.SetProposals.self, .init(clipId: clipID, ids: [id], state: .dropped))
@@ -49,11 +50,7 @@ extension ClipsWindowModel {
     var undoTitle: String? { nextBack.map { "Undo \($0.name)" } }
     var redoTitle: String? { nextForth.map { "Redo \($0.name)" } }
 
-    private func isHere(_ step: Step) -> Bool {
-        switch step {
-        case .edit(let clip, _), .dropped(let clip, _, _): clipID == clip
-        }
-    }
+    private func isHere(_ step: Step) -> Bool { clipID == step.clip }
 
     private func known(_ name: String?) -> Step? {
         guard let clipID, let name else { return nil }
@@ -67,6 +64,7 @@ extension ClipsWindowModel {
     /// service refuses, it goes back to where it was.
     private func goBack(_ back: Bool) {
         guard let step = back ? nextBack : nextForth else { return }
+        HubMainBusy.measure(back ? "clips.edit.undo" : "clips.edit.redo")
         move(step, back)
         switch step {
         case .dropped(let clip, let id, let title):
@@ -118,6 +116,12 @@ extension ClipsWindowModel {
 }
 
 extension ClipsWindowModel.Step {
+    var clip: String {
+        switch self {
+        case .edit(let clip, _), .dropped(let clip, _, _): clip
+        }
+    }
+
     var name: String {
         switch self {
         case .edit(_, let name): name

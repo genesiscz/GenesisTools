@@ -40,12 +40,17 @@ enum CompilationChange: Equatable {
     case allCaptions(ClipsCompilation.Captions)
     case music(ClipsCompilation.Music?)
     case loudness(Double)
+    /// One level for all of its clips. Nil: each clip keeps its own.
+    case audience(String?)
+    /// Nil: the title and the text are made from the clips again.
+    case post(VideoPost.Words?)
+    case thumbnail(VideoPost.Choice?)
 
     /// Whether the parts of the movie change, and not only what lies over them.
     var needsMovie: Bool {
         switch self {
-        case .title, .note, .join, .allNotes, .allJoins, .music: false
-        case .format, .add, .remove, .move, .trim, .card, .captions, .allCaptions, .loudness: true
+        case .title, .note, .join, .allNotes, .allJoins, .music, .post, .thumbnail: false
+        case .format, .add, .remove, .move, .trim, .card, .captions, .allCaptions, .loudness, .audience: true
         }
     }
 
@@ -68,6 +73,9 @@ enum CompilationChange: Equatable {
         case .allCaptions(let own): ["op": .text("defaults"), "captions": .fields(["style": .text(own.style)])]
         case .music(let music): ["op": .text("music"), "music": music.map { .fields(["file": .text($0.file), "volume": .number($0.volume)]) } ?? .null]
         case .loudness(let lufs): ["op": .text("loudness"), "lufs": .number(lufs)]
+        case .audience(let level): ["op": .text("audience"), "audience": level.map(ClipsJSON.text) ?? .null]
+        case .post(let words): ["op": .text("post"), "post": words.map { .fields(["title": .text($0.title), "text": .text($0.text)]) } ?? .null]
+        case .thumbnail(let choice): ["op": .text("thumbnail"), "thumbnail": choice?.fields ?? .null]
         }
     }
 }
@@ -137,6 +145,10 @@ extension ClipsCompilation {
                 next.entries[index].part = .init(draft: .toMake, full: .toMake)
             }
         case .music(let music): next.compilation.music = music
+        // Only the service knows in which clips other words are hidden, and it says which parts are drawn again.
+        case .audience(let level): next.compilation.audience = level
+        // Neither shows on the board.
+        case .post, .thumbnail: break
         case .loudness(let lufs):
             next.compilation.loudness = .init(lufs: lufs)
             for index in next.entries.indices { next.entries[index].part = .init(draft: .toMake, full: .toMake) }
@@ -144,6 +156,8 @@ extension ClipsCompilation {
         next.settle(usual: shown(next.compilation.defaults.transition))
         // The movie that is there shows the plan of before. A note, a join or the music lies over it and needs no new one.
         if next.state == .ready, change.needsMovie { next.state = .stale }
+        // The title lies beside the movie; everything else makes the finished file an old one.
+        if case .title = change {} else if next.made?.kind == .finished { next.made?.kind = .changed }
         return next
     }
 

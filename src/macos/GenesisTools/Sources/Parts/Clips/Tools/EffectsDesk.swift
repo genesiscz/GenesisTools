@@ -7,6 +7,7 @@ struct EffectsDesk: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectsDesk")
         VStack(alignment: .leading, spacing: 0) {
             if let proposal = model.effectInHand {
                 DeskHead("What it does")
@@ -66,6 +67,7 @@ private struct PartRow: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.partRow")
         let tool = ToolNames[TimelineContent.tool(item.kind)], shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         HStack(spacing: 12) {
             Image(systemName: tool.symbol).font(.system(size: 13, weight: .bold)).foregroundStyle(skin(.ink)).frame(width: 28, height: 28).background(tool.color, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -101,6 +103,7 @@ private struct EffectMoments: View {
     private struct Asked: Equatable { let id: String; let from: Double; let to: Double; let values: [String: ClipsValue?]?; let variant: String? }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectMoments")
         let seconds = Self.seconds(proposal)
         HStack(alignment: .top, spacing: 12) {
             ForEach(Array(seconds.enumerated()), id: \.offset) { index, second in
@@ -110,7 +113,7 @@ private struct EffectMoments: View {
                             Color.black
                             if let picture = pictures[index] { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fill) } else { Snip(size: 22, mood: .works) }
                         }
-                        .aspectRatio(9 / 16, contentMode: .fit)
+                        .aspectRatio(model.stageShape, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                         Text(verbatim: ClipsTime.fine(second)).font(ClipsFont.label(12.5)).monospacedDigit().foregroundStyle(skin(.second))
                     }
@@ -118,7 +121,8 @@ private struct EffectMoments: View {
                 }
                 .buttonStyle(CardPress())
                 .instantTooltip("Go there")
-                .frame(maxWidth: 140)
+                .accessibilityLabel("Go to \(ClipsTime.clock(second))")
+                .frame(maxWidth: model.isWide ? 220 : 140)
             }
             Spacer(minLength: 0)
         }

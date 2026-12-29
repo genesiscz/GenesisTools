@@ -1,5 +1,7 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { FRAME_FORMATS, formatNamed } from "@genesiscz/utils/recording-editor/formats";
 import { z } from "zod";
+import { AUDIENCES, levelNamed } from "../audience/levels";
 import { checkLines } from "./fields";
 import { newEntry } from "./store";
 import {
@@ -57,6 +59,8 @@ export const planChangeSchema = z.discriminatedUnion("op", [
     op("loudness", { lufs: z.number().min(-30).max(-8) }),
     op("thumbnail", { thumbnail: thumbnailSchema.nullable() }),
     op("post", { post: postSchema.nullable() }),
+    /** One level for all of its clips; what somebody turned over in a clip stays. Null: each clip keeps its own. */
+    op("audience", { audience: z.enum(AUDIENCES).nullable() }),
 ]);
 export type PlanChange = z.infer<typeof planChangeSchema>;
 
@@ -96,7 +100,9 @@ function checkedNote(note: NoteChoice, facts: ChangeFacts): NoteChoice {
     checkLines(note.lines);
 
     if (!facts.hasNoteStyle(note.style)) {
-        throw new Error(`No style ${note.style} for a note. List them with: tools recorder styles list --use note`);
+        throw new Error(
+            `No style ${note.style} for a note. List them with: ${toolCommand("recorder styles list")} --use note`
+        );
     }
 
     return note;
@@ -105,7 +111,7 @@ function checkedNote(note: NoteChoice, facts: ChangeFacts): NoteChoice {
 function checkedTransition<T extends { look: string }>(transition: T, facts: ChangeFacts): T {
     if (!facts.hasTransition(transition.look)) {
         throw new Error(
-            `No transition ${transition.look}. List them with: tools recorder styles list --kind transition`
+            `No transition ${transition.look}. List them with: ${toolCommand("recorder styles list")} --kind transition`
         );
     }
 
@@ -114,7 +120,9 @@ function checkedTransition<T extends { look: string }>(transition: T, facts: Cha
 
 function checkedCaptions(captions: VideoCaptions, facts: ChangeFacts): VideoCaptions {
     if (!facts.hasCaptionStyle(captions.style)) {
-        throw new Error(`No caption style ${captions.style}. List them with: tools recorder styles list --use caption`);
+        throw new Error(
+            `No caption style ${captions.style}. List them with: ${toolCommand("recorder styles list")} --use caption`
+        );
     }
 
     return captions;
@@ -247,6 +255,11 @@ export function applyChange(plan: Plan, change: PlanChange, facts: ChangeFacts):
         }
         case "post":
             return { plan: { ...plan, post: change.post }, say: "Text of the post" };
+        case "audience": {
+            const { audience } = change;
+            const say = audience ? `Who may watch: ${levelNamed(audience).title}` : "Who may watch: as each clip says";
+            return { plan: { ...plan, audience }, say };
+        }
     }
 }
 

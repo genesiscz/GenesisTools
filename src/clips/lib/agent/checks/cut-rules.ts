@@ -1,6 +1,6 @@
 import { canvasShape, type EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Box, factsOf } from "../../facts";
-import { playsAt } from "../clock";
+import { coveredSec, type PlayedRange, playingsOf, playsAt } from "../clock";
 import { shownIn, viewsAt } from "../views";
 import type { Evidence } from "./evidence";
 import type { Finding, Repair } from "./finding";
@@ -33,6 +33,8 @@ interface CutLine {
     playsSec: number;
     /** How long a viewer sees it cut. */
     seconds: number;
+    /** The stretches of the result in which he does. */
+    plays: PlayedRange[];
     box: Box;
     view: string;
     across: number;
@@ -48,6 +50,7 @@ function cutLines({ facts, project }: Evidence): CutLine[] {
     return (facts ? factsOf(facts, "screen-text") : []).flatMap((line): CutLine[] => {
         const toSec = (line.toSec ?? line.atSec) + HOLD_SEC;
         const halves = Math.max(1, Math.round((toSec - line.atSec) * 2));
+        const stretches: PlayedRange[] = [];
         const seen = Array.from({ length: halves }, (_, step) => line.atSec + step / 2).flatMap((sec) => {
             const plays = playsAt(project, sec);
             const isGone = plays === null || isHidden(project, sec, line.box);
@@ -55,7 +58,13 @@ function cutLines({ facts, project }: Evidence): CutLine[] {
             const cut = shown.find(({ across }) => across >= CUT_SHARE.least && across <= CUT_SHARE.most);
             // The same line can stand whole in another part of the picture, as a banner does.
             const whole = shown.some(({ across, down }) => across > CUT_SHARE.most && down > 0.8);
-            return cut && !whole && cut.down > 0.4 && plays !== null ? [{ ...cut, plays }] : [];
+            if (!cut || whole || cut.down <= 0.4 || plays === null) {
+                return [];
+            }
+
+            // Half a second of the source is half as long in the result at double speed.
+            stretches.push(...playingsOf(project, sec, sec + 0.5));
+            return [{ ...cut, plays }];
         });
         const middle = seen[seen.length >> 1];
         const letters = line.text.replace(/[^\p{L}\p{N}]/gu, "").length;
@@ -71,7 +80,8 @@ function cutLines({ facts, project }: Evidence): CutLine[] {
                 fromSec: line.atSec,
                 toSec,
                 playsSec: middle.plays,
-                seconds: seen.length / 2,
+                seconds: coveredSec(stretches),
+                plays: stretches,
                 box: visiblePart(middle.box),
                 view: middle.view.name,
                 across: middle.across,
@@ -202,8 +212,8 @@ function repairOf(evidence: Evidence, group: readonly CutLine[], subtitles: bool
 /** A line of the stream or the game whose start or end the crop cuts off: a donation, a subtitle, a name. */
 export function cutText(evidence: Evidence): Finding[] {
     return groupsOf(cutLines(evidence)).flatMap((group): Finding[] => {
-        const all = group.reduce((sum, line) => sum + line.seconds, 0);
-        const seconds = Math.min(evidence.project.source.durationUs / 1e6, all);
+        // Two readings of one line at one time are one time that a viewer sees it.
+        const seconds = coveredSec(group.flatMap((line) => line.plays));
         const [longest] = [...group].sort((a, b) => b.seconds * b.box.height - a.seconds * a.box.height);
         const words = Math.max(...group.map((line) => line.text.split(/\s+/u).length));
         const texts = new Set(group.map((line) => line.text)).size;

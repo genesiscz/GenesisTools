@@ -6,17 +6,24 @@ struct ZoomPage: View {
     let context: ToolContext
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.zoomPage")
         let zooms = model.project.zooms.sorted { $0.startUs < $1.startUs }, at = context.chosen("zoom").flatMap { id in zooms.firstIndex { $0.id == id } }
-        let presets = ZoomPreset.all(hasCursor: model.cursor != nil), zoom = at.map { zooms[$0] }
+        let zoom = at.map { zooms[$0] }, presets = ZoomPreset.offered(for: zoom, hasCursor: model.cursor != nil)
         ToolPage(.zoom, says: at.map { "\($0 + 1)/\(zooms.count)" } ?? (zooms.isEmpty ? nil : Plural.count(zooms.count, "zoom"))) {
             ToolTiles(presets, chosen: zoom.flatMap { zoom in presets.first { $0.fits(zoom, hasCursor: model.cursor != nil) }?.id }, title: \.title, pick: { model.takeZoom($0, for: zoom?.id) }) { ZoomPresetPicture(preset: $0) }
         } chosen: {
             if let zoom {
                 // Beside an upright picture the aim has the room of the desk.
-                if !Self.aimsAtDesk(model) { ToolSection { ZoomAim(model: model, zoom: zoom) } }
-                ZoomCloseness(model: model, zoom: zoom)
+                if !Self.aimsAtDesk(model) { ToolSection { ZoomAim(model: model, zoom: model.shown(zoom)) } }
+                ZoomCloseness(model: model, zoom: model.shown(zoom))
+                KeySection(model.keyHand(zoom) { change in model.updateZoom(zoom.id, change) }, changes: zoom.mode == .follow ? "how close it is" : "how close it is or where it looks")
                 ZoomTimes(model: model, zoom: zoom)
-                ToolSection { ZoomKeys(model: model, zoom: zoom, alike: zooms.filter { EditorModel.sameTarget($0, zoom) }.count) }
+                ToolSection {
+                    VStack(spacing: 9) {
+                        ElementCopyLook(model: model, ref: ItemRef(kind: "zoom", id: zoom.id), word: "zoom")
+                        ZoomKeys(model: model, zoom: zoom, alike: zooms.filter { EditorModel.sameTarget($0, zoom) }.count)
+                    }
+                }
             } else {
                 ToolSection {
                     InspectorNote(zooms.isEmpty ? "One of these draws a zoom from the playhead. Or draw it on its lane, or press Z." : "Choose a zoom below, on its lane, or take one of these for a new one.")
@@ -49,10 +56,11 @@ private struct ZoomList: View {
     let context: ToolContext
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.zoomList")
         let zooms = model.project.zooms.sorted { $0.startUs < $1.startUs }
         if let id = context.chosen("zoom"), let zoom = zooms.first(where: { $0.id == id }) {
             if ZoomPage.aimsAtDesk(model) {
-                ToolSection(zoom.target == .canvas ? "The whole picture" : "The movie") { ZoomAim(model: model, zoom: zoom).containerRelativeFrame(.vertical) { height, _ in min(350, height * 0.48) }.frame(maxWidth: .infinity) } trailing: { Text("Drag the frame to aim") }
+                ToolSection(zoom.target == .canvas ? "The whole picture" : "The movie") { ZoomAim(model: model, zoom: model.shown(zoom)).containerRelativeFrame(.vertical) { height, _ in min(350, height * 0.48) }.frame(maxWidth: .infinity) } trailing: { Text("Drag the frame to aim") }
             }
             ZoomCurveView(model: model, zoom: zoom)
         }
@@ -67,6 +75,7 @@ private struct ZoomCloseness: View {
     let zoom: EditProject.Zoom
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.zoomCloseness")
         let id = zoom.id
         ToolSection {
             ToolSlider("How close", zoom.scale, in: 1.05...4, step: 0.05, id: "recorder.zoom.level", words: NumberWords.times) { value in model.updateZoom(id) { $0.scale = value } }
@@ -79,6 +88,8 @@ private struct ZoomCloseness: View {
                     GenSegmentedTabs("Follows", items: [.init(EditProject.ZoomMode.manual, "A place"), .init(.follow, "The cursor")], selection: Binding(get: { zoom.mode }, set: { mode in model.updateZoom(id) { $0.mode = mode } }),
                                      minSegmentWidth: 60, identifier: "recorder.zoom.mode")
                 }
+            } else if model.cursor != nil {
+                InspectorNote("A zoom of everything holds its place. Only a zoom of the movie follows the cursor.")
             }
             ToolLine("Comes closer") {
                 GenSegmentedTabs("Comes closer", items: [.init(EditProject.ZoomTarget.picture, "The movie"), .init(.canvas, "Everything")], selection: Binding(get: { zoom.target ?? .picture }, set: { model.setZoomTarget(id, $0) }),
@@ -105,14 +116,16 @@ private struct ZoomTimes: View {
     let zoom: EditProject.Zoom
 
     var body: some View {
-        let id = zoom.id, length = Double(zoom.endUs - zoom.startUs) / 1_000_000, end = Double(model.project.source.durationUs) / 1_000_000, start = Double(zoom.startUs) / 1_000_000
+        let _ = RenderProbe.hit("recorder.zoomTimes")
+        let id = zoom.id, times = PlayedTimes(model.project, startUs: zoom.startUs, endUs: zoom.endUs)
         ToolSection("In and out", value: model.plays(fromUs: zoom.startUs, toUs: zoom.endUs)) {
             ToolNumbers([
-                InspectorRow("recorder.zoom.from", "From", .number(.init(start, in: 0...max(0.01, end - 0.1), step: 0.05, words: NumberWords.seconds) { value in
-                    model.moveZoom(id, startUs: Int64(value * 1_000_000), endUs: Int64(value * 1_000_000) + zoom.endUs - zoom.startUs)
+                InspectorRow("recorder.zoom.from", "From", .number(.init(times.from, in: 0...max(0.01, times.whole - 0.1), step: 0.05, words: NumberWords.seconds) { value in
+                    let moved = times.moved(toUs: PlayedTimes.us(value))
+                    model.moveZoom(id, startUs: moved.startUs, endUs: moved.endUs)
                 }), help: "The second of the movie where it starts"),
-                InspectorRow("recorder.zoom.lasts", "Lasts", .number(.init(length, in: 0.1...max(0.2, end - start), step: 0.05, words: NumberWords.seconds) { value in
-                    model.moveZoom(id, startUs: zoom.startUs, endUs: zoom.startUs + Int64(value * 1_000_000))
+                InspectorRow("recorder.zoom.lasts", "Lasts", .number(.init(times.lasts, in: 0.1...max(0.2, times.whole - times.from), step: 0.05, words: NumberWords.seconds) { value in
+                    model.moveZoom(id, startUs: zoom.startUs, endUs: times.end(afterUs: PlayedTimes.us(value)))
                 }), help: "How long it is, with its ways in and out"),
             ], columns: 2)
             ToolSlider("Grows", Double(zoom.easeInMs), in: 0...5000, step: 10, id: "recorder.zoom.in", spoken: "How long it comes closer", words: NumberWords.ms) { value in model.updateZoom(id) { $0.easeInMs = Int(value) } }
@@ -129,6 +142,7 @@ private struct ZoomKeys: View {
     let alike: Int
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.zoomKeys")
         HStack(spacing: 8) {
             Button("Same for all zooms") { model.useZoomForAll(zoom.id) }.buttonStyle(EditorKeyStyle(.main, height: 36, fills: true)).disabled(alike < 2)
                 .instantTooltip("Every other zoom goes as close and moves as this one. Each keeps its aim and its time").accessibilityIdentifier("recorder.zoom.useForAll")

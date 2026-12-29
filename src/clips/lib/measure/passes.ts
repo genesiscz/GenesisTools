@@ -161,7 +161,7 @@ export async function findPlaces(context: PassContext): Promise<Places> {
         const fps = parts.headsOnly ? 30 : 0.1;
         const watch = { measures: ["face"] as const, windows: [], zones: [], fps, facesPerSec: fps };
         const { frames } = await native({ movie, watch, maxLoad, signal });
-        const homes = findHomes(frames, recording.durationSec);
+        const homes = findHomes({ frames, seenSec: recording.durationSec });
         const height = median(homes.slice(0, 1).map((home) => home.face.height * (first.height ?? FIRST_HEIGHT)));
         const isSmall = height !== null && height !== undefined && height < LEAST_FACE_POINTS;
         const chosen = isSmall ? await recording.picture(BETTER_HEIGHT) : first;

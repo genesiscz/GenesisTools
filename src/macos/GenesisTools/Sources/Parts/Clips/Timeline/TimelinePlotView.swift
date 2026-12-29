@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKitEditing
 import SwiftUI
 
 /// The timeline as one drawn view. The rows are drawn once per change; the playhead, the pointer's line and the range are
@@ -12,6 +13,8 @@ final class TimelinePlotView: NSView {
         var hover: (String?) -> Void = { _ in }
         /// A block was let go at its new place; the last value says that it is a copy.
         var moveBar: (ItemRef, Double, Double, Bool) -> Void = { _, _, _, _ in }
+        /// A key of a block was let go at another second.
+        var moveKey: (ItemRef, Double, Double) -> Void = { _, _, _ in }
         /// The first or the last second that plays was let go.
         var trim: (Double?, Double?) -> Void = { _, _ in }
         /// The picture follows an edge while a hand moves it.
@@ -50,6 +53,9 @@ final class TimelinePlotView: NSView {
     /// The clean cut that the bracket holds on to.
     private var heldEdge: Double?
     private var moved: TimelinePainter.Moved?
+    private var movedKey: TimelinePainter.MovedKey?
+    /// Where the keys stand, to light the one under the playhead.
+    private var keySeconds: [Double] = []
     private var movedBorder: TimelinePainter.MovedBorder?
     private lazy var wordField = TimelineWordField(plot: self)
     private var hoverX: CGFloat?
@@ -76,6 +82,7 @@ final class TimelinePlotView: NSView {
         case range(anchor: Double)
         case scrub
         case bar(BarGrab)
+        case key(KeyGrab)
         case trim(isStart: Bool)
         case border(index: Int)
         case join(ClipsJoin, isAfter: Bool, from: CGFloat)
@@ -88,6 +95,26 @@ final class TimelinePlotView: NSView {
         let from: CGFloat
         let isCopy: Bool
     }
+
+    private struct KeyGrab {
+        let bar: TimelineContent.Bar
+        let place: Int
+        let index: Int
+        let from: CGFloat
+    }
+
+    private let clock = ClockWatch<Double>()
+
+    /// The playhead goes with the clock by itself, so that a playing clip draws no view of the window.
+    func follow(_ second: @escaping @MainActor () -> Double) {
+        clock.took = { [weak self] second in
+            self?.movePlayhead(to: second)
+            self?.placeLayers()
+        }
+        clock.follow(second)
+    }
+
+    var playheadSecond: Double { playhead }
 
     /// How many times the rows were drawn, for the measurement.
     private(set) var redraws = 0
@@ -127,7 +154,7 @@ final class TimelinePlotView: NSView {
     private var painter: TimelinePainter? {
         guard let content, let layoutNow else { return nil }
         return TimelinePainter(content: content, scale: scale, layout: layoutNow, selected: selected, hoveredWord: hoveredWord, hoveredRude: hoveredRude,
-                                hoveredTrim: hoveredTrim, playing: playhead, trim: trimNow, moved: moved, border: movedBorder)
+                                hoveredTrim: hoveredTrim, playing: playhead, trim: trimNow, moved: moved, movedKey: movedKey, border: movedBorder)
     }
 
     // MARK: Input from SwiftUI
@@ -139,6 +166,8 @@ final class TimelinePlotView: NSView {
         fitted.width = plotWidth
         if content != next || scale != fitted || selected != nextSelected {
             content = next
+            // A measured movement shows no signs, so none of them can be lit.
+            keySeconds = next.bars.filter { $0.keys.count < 60 }.flatMap(\.keys)
             scale = fitted
             selected = nextSelected
             needsDisplay = true
@@ -153,6 +182,9 @@ final class TimelinePlotView: NSView {
     }
 
     /// Where the block of a word stands now, in this view, and all its words.
+    /// Where the bar of a rude word stands now, in this view.
+    func bar(ofRude id: String) -> CGRect? { painter?.rudeBars.first { $0.word.id == id }?.frame.offsetBy(dx: labels, dy: 0) }
+
     func block(ofWord index: Int) -> (frame: CGRect, text: String, own: NSRange)? {
         guard let content, let layoutNow, let place = content.words.firstIndex(where: { $0.index == index }), let phrase = content.phrases.first(where: { $0.words.contains(place) }) else { return nil }
         let row = layoutNow.wordsFrame, texts = content.words[phrase.words].map(\.text), before = content.words[phrase.words.lowerBound..<place].map { $0.text + " " }.joined()
@@ -184,10 +216,13 @@ final class TimelinePlotView: NSView {
         }
         let changesWord = content.map { spoken(at: second, in: $0) != lastSpoken } ?? false
         if changesWord { lastSpoken = content.flatMap { spoken(at: second, in: $0) } }
-        if changesWord { needsDisplay = true }
+        let lit = keySeconds.firstIndex { abs($0 - second) < Double(MotionTrack.reachUs) / 1_000_000 }
+        if changesWord || lit != litKey { needsDisplay = true }
+        litKey = lit
     }
 
     private var lastSpoken: Int?
+    private var litKey: Int?
     private func spoken(at second: Double, in content: TimelineContent) -> Int? {
         content.words.first { $0.fromSec <= second && second < $0.toSec }?.index
     }
@@ -209,6 +244,7 @@ final class TimelinePlotView: NSView {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
+        RenderProbe.hit("clips.timelinePlotDraw")
         guard let context = NSGraphicsContext.current?.cgContext, let painter, let content else { return }
         redraws += 1
         drawLabels(content, painter.layout)
@@ -295,7 +331,9 @@ final class TimelinePlotView: NSView {
         return CGPoint(x: point.x - labels, y: point.y)
     }
 
-    private enum Target { case bar(Int), edge(Bool), trim(Bool), word(Int), rude(TimelineContent.Rude), scene(Int), border(Int), join(ClipsJoin, isAfter: Bool), piece(ClipsPiece), ruler, open }
+    private enum Target {
+        case bar(Int), key(bar: Int, Int), edge(Bool), trim(Bool), word(Int), rude(TimelineContent.Rude), scene(Int), border(Int), join(ClipsJoin, isAfter: Bool), piece(ClipsPiece), ruler, open
+    }
 
     private func target(at point: CGPoint) -> Target {
         guard let content, let painter else { return .open }
@@ -318,6 +356,7 @@ final class TimelinePlotView: NSView {
         if let index = painter.layout.border(at: point, content.scenes, scale: scale) { return .border(index) }
         if let index = content.scenes.firstIndex(where: { painter.layout.sceneFrame($0, scale: scale).contains(point) }) { return .scene(index) }
         if let index = content.bars.firstIndex(where: { painter.layout.barFrame($0, scale: scale).insetBy(dx: -2, dy: -2).contains(point) }) {
+            if let key = painter.key(of: content.bars[index], at: point) { return .key(bar: index, key) }
             return .bar(index)
         }
         let strip = painter.layout.pictureFrame, isStrip = strip.contains(CGPoint(x: max(0, point.x), y: point.y))
@@ -348,6 +387,9 @@ final class TimelinePlotView: NSView {
             }
             let hint = bar.moves ? bar.copies ? ". Drag to move it, with ⌥ a copy" : ". Drag to move it" : ""
             actions.hover("\(bar.title), \(ClipsTime.fine(bar.from)) to \(ClipsTime.fine(bar.to))\(hint)")
+        case .key(let index, let key):
+            NSCursor.pointingHand.set()
+            actions.hover("Key of \(content.bars[index].title) at \(ClipsTime.fine(content.bars[index].keys[key])). Drag it to another time")
         case .word(let index):
             hoveredWord = content.words[index].index
             NSCursor.pointingHand.set()
@@ -410,10 +452,14 @@ final class TimelinePlotView: NSView {
 
     /// A second pulled to the nearest edge that means something: the playhead, a word, another block. ⌘ lets go of it.
     private func snapped(_ second: Double, without index: Int, _ event: NSEvent) -> Double {
-        guard let content, !event.modifierFlags.contains(.command) else { return second }
+        target(second, without: index, event) ?? second
+    }
+
+    private func target(_ second: Double, without index: Int, _ event: NSEvent) -> Double? {
+        guard let content, !event.modifierFlags.contains(.command) else { return nil }
         let others = content.bars.enumerated().filter { $0.offset != index }.flatMap { [$0.element.from, $0.element.to] }
         let edges = [playhead, 0, content.duration] + content.joins.flatMap { [$0.from, $0.to] } + others + content.words.flatMap { [$0.fromSec, $0.toSec] }
-        return TimelineSnap.nearest(second, to: edges, within: scale.seconds(5)) ?? second
+        return TimelineSnap.nearest(second, to: edges, within: scale.seconds(5))
     }
 
     private func drag(_ grab: BarGrab, to x: CGFloat, _ event: NSEvent) {
@@ -427,13 +473,25 @@ final class TimelinePlotView: NSView {
         case .end: next.to = max(bar.from + 0.1, min(content.duration, snapped(moved(bar.to), without: grab.index, event)))
         case .middle:
             let from = moved(bar.from)
-            let shift = TimelineSnap.shift(start: Int64(sec: from), end: Int64(sec: from + length)) { Int64(sec: snapped($0.sec, without: grab.index, event)) }
+            let shift = TimelineSnap.shift(start: Int64(sec: from), end: Int64(sec: from + length)) { target($0.sec, without: grab.index, event).map { Int64(sec: $0) } }
             next.from = min(content.duration - length, max(0, from + shift.sec))
             next.to = next.from + length
         }
         self.moved = next
         actions.glance(grab.side == .end ? next.to : next.from)
         actions.hover("\(bar.title), \(ClipsTime.fine(next.from)) to \(ClipsTime.fine(next.to)), \(ClipsWindowModel.seconds(next.to - next.from))")
+        needsDisplay = true
+    }
+
+    /// A key goes between its neighbours, inside the time of its element.
+    private func drag(_ grab: KeyGrab, to x: CGFloat, _ event: NSEvent) {
+        let keys = grab.bar.keys, apart = Double(MotionTrack.reachUs) / 1_000_000
+        let low = grab.index > 0 ? keys[grab.index - 1] + apart : grab.bar.from, high = grab.index + 1 < keys.count ? keys[grab.index + 1] - apart : grab.bar.to
+        guard low <= high else { return }
+        let second = min(high, max(low, snapped(scale.loose(scale.x(keys[grab.index]) + x - grab.from), without: grab.place, event)))
+        movedKey = .init(id: grab.bar.id, index: grab.index, second: second)
+        actions.glance(second)
+        actions.hover("Key of \(grab.bar.title) at \(ClipsTime.fine(second))")
         needsDisplay = true
     }
 
@@ -487,6 +545,11 @@ final class TimelinePlotView: NSView {
             if bar.id != selected { actions.pickBar(bar.ref) }
             let isCopy = event.modifierFlags.contains(.option) && bar.copies
             if side == .middle ? bar.moves || isCopy : bar.stretches { drag = .bar(BarGrab(index: index, side: isCopy ? .middle : side, from: point.x, isCopy: isCopy)) }
+        case .key(let index, let key):
+            let bar = content.bars[index]
+            actions.take(nil)
+            if bar.id != selected { actions.pickBar(bar.ref) }
+            drag = .key(KeyGrab(bar: bar, place: index, index: key, from: point.x))
         case .word(let index):
             // One click goes there, and a second one opens the block to type.
             if event.clickCount == 2 { actions.pickWord(content.words[index].index) } else { actions.pressWord(content.words[index].index) }
@@ -515,6 +578,7 @@ final class TimelinePlotView: NSView {
     override func mouseDragged(with event: NSEvent) {
         let x = min(plotWidth, max(0, plotPoint(event).x))
         if case .pending(let from) = drag, abs(x - from) > 4 { drag = .range(anchor: scale.second(from)) }
+        if let paceLabel { StepPace.step(paceLabel) }
         switch drag {
         case .range(let anchor):
             let second = scale.second(x)
@@ -524,6 +588,8 @@ final class TimelinePlotView: NSView {
         case .bar(let grab):
             // A hand that shakes is still a click.
             if moved != nil || abs(x - grab.from) > 3 { drag(grab, to: x, event) }
+        case .key(let grab):
+            if movedKey != nil || abs(x - grab.from) > 2 { drag(grab, to: x, event) }
         case .trim(let isStart): drag(trim: isStart, to: plotPoint(event).x, event)
         case .join(let join, let isAfter, let from):
             if pulled != nil || abs(x - from) > 3 { drag(join, isAfter: isAfter, by: x - from, event) }
@@ -538,9 +604,26 @@ final class TimelinePlotView: NSView {
         }
     }
 
-    var isDragging: Bool { moved != nil || trimNow != nil || movedBorder != nil || pulled != nil }
+    /// The name of the movement under the hand, for the pace meter.
+    private var paceLabel: String? {
+        switch drag {
+        case .range: "clips.timeline.range.drag"
+        case .scrub: "clips.timeline.scrub.drag"
+        case .bar: "clips.timeline.bar.drag"
+        case .key: "clips.timeline.key.drag"
+        case .trim: "clips.timeline.trim.drag"
+        case .join: "clips.timeline.join.drag"
+        case .border: "clips.timeline.border.drag"
+        case .pending, nil: nil
+        }
+    }
+
+    var isDragging: Bool { moved != nil || movedKey != nil || trimNow != nil || movedBorder != nil || pulled != nil }
 
     override func mouseUp(with event: NSEvent) {
+        if let paceLabel { StepPace.end(paceLabel) }
+        if isDragging { HubMainBusy.measure("clips.timeline.drop") }
+        if case .range = drag { HubMainBusy.measure("clips.timeline.selectRange") }
         if case .pending(let from) = drag {
             actions.setRange(nil)
             actions.take(pressed.map { .piece($0) })
@@ -549,11 +632,15 @@ final class TimelinePlotView: NSView {
         if case .join(let join, let isAfter, _) = drag, let pulled, abs(pulled.by) > 0.02 { actions.pull(join, isAfter, isAfter ? join.to - pulled.by : join.from + pulled.by) }
         if let movedBorder, let scene = content?.scenes[movedBorder.index] { actions.moveBorder(scene.id, movedBorder.second) }
         if let moved, let bar = content?.bars.first(where: { $0.id == moved.id }) { actions.moveBar(bar.ref, moved.from, moved.to, moved.isCopy) }
+        if case .key(let grab) = drag {
+            if let movedKey { actions.moveKey(grab.bar.ref, grab.bar.keys[grab.index], movedKey.second) } else { actions.glance(grab.bar.keys[grab.index]) }
+        }
         if case .trim(let isStart) = drag, let trimNow { isStart ? actions.trim(trimNow.lowerBound, nil) : actions.trim(nil, trimNow.upperBound) }
         drag = nil
         pressed = nil
         pulled = nil
         moved = nil
+        movedKey = nil
         movedBorder = nil
         trimNow = nil
         heldEdge = nil
@@ -561,11 +648,19 @@ final class TimelinePlotView: NSView {
         placeLayers()
     }
 
+    private func endZoomPace(_ event: NSEvent) {
+        guard !event.phase.isDisjoint(with: [.ended, .cancelled]) else { return }
+        StepPace.end("clips.timeline.zoom.drag")
+        StepPace.end("clips.timeline.pan.drag")
+    }
+
     override func magnify(with event: NSEvent) {
+        defer { endZoomPace(event) }
         zoom(by: 1 + Double(event.magnification), at: event)
     }
 
     override func scrollWheel(with event: NSEvent) {
+        defer { endZoomPace(event) }
         let fast: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {
             zoom(by: exp(Double(event.scrollingDeltaY * fast) / 120), at: event)
@@ -575,12 +670,14 @@ final class TimelinePlotView: NSView {
         guard delta != 0, !scale.isFitted else { return }
         var next = scale
         next.pan(by: -delta * fast)
+        StepPace.step("clips.timeline.pan.drag")
         actions.setScale(next)
     }
 
     private func zoom(by factor: Double, at event: NSEvent) {
         var next = scale
         next.zoom(by: factor, around: scale.second(min(plotWidth, max(0, plotPoint(event).x))))
+        StepPace.step("clips.timeline.zoom.drag")
         actions.setScale(next)
     }
 
@@ -588,12 +685,12 @@ final class TimelinePlotView: NSView {
     override func accessibilityPerformDecrement() -> Bool { actions.seek(max(0, playhead - 5)); return true }
 }
 
-/// The plot in SwiftUI. `second` is read here and nowhere above, so a playing clip updates this one view.
+/// The plot in SwiftUI. `second` is read by the view itself, so a playing clip draws no SwiftUI view for it.
 struct TimelinePlot: NSViewRepresentable {
     let content: TimelineContent
     let state: TimelineState
     let selected: String?
-    let second: Double
+    let second: @MainActor () -> Double
     var word: Int?
     var media: TimelineMedia?
     /// The pictures come one after the other, and each time there is more to draw.
@@ -607,11 +704,13 @@ struct TimelinePlot: NSViewRepresentable {
     func makeNSView(context: Context) -> TimelinePlotView { TimelinePlotView() }
 
     func updateNSView(_ view: TimelinePlotView, context: Context) {
+        RenderProbe.hit("clips.timelinePlot")
         view.actions = actions
         view.actions.setScale = { [state] in state.scale = $0 }
         view.actions.setRange = { [state] in state.range = $0 }
         view.actions.hover = { [state] in if state.hover != $0 { state.hover = $0 } }
         view.actions.take = { [state] in if state.taken != $0 { state.taken = $0 } }
-        view.update(content: content, scale: state.scale, selected: selected, taken: state.taken, range: state.range, playhead: second, word: word, media: media, tint: tint, cuts: cuts, hill: hill)
+        view.update(content: content, scale: state.scale, selected: selected, taken: state.taken, range: state.range, playhead: view.playheadSecond, word: word, media: media, tint: tint, cuts: cuts, hill: hill)
+        view.follow(second)
     }
 }

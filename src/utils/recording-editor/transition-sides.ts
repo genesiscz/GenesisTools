@@ -1,5 +1,12 @@
 import { TRANSITIONS } from "./transitions";
-import type { Range, TransitionEase, TransitionLook, TransitionSide } from "./transitions/types";
+import {
+    MAX_HOLD_SHARE,
+    type Range,
+    SIDE_LIMITS,
+    type TransitionEase,
+    type TransitionLook,
+    type TransitionSide,
+} from "./transitions/types";
 
 /**
  * The values of both sides of a transition at one moment. Swift has the same rules (RenderTransitions.swift), and
@@ -28,9 +35,12 @@ export function eased(t: number, ease: TransitionEase): number {
     return t * t * (3 - 2 * t);
 }
 
-function at(range: Range | undefined, t: number, share: number, missing: number): number {
+function at(
+    word: keyof typeof SIDE_LIMITS,
+    { range, t, share }: { range: Range | undefined; t: number; share: number }
+): number {
     if (!range) {
-        return missing;
+        return word === "opacity" || word === "scale" ? 1 : 0;
     }
 
     const from = range[0];
@@ -38,7 +48,9 @@ function at(range: Range | undefined, t: number, share: number, missing: number)
     const line = from + (to - from) * share;
 
     if (range.length === 3) {
-        return line + (range[1] - (from + to) / 2) * Math.sin(Math.PI * t);
+        // The bell can swing past what the number can be: a blur that only rises late would first fall below zero.
+        const [min, max] = SIDE_LIMITS[word];
+        return Math.min(max, Math.max(min, line + (range[1] - (from + to) / 2) * Math.sin(Math.PI * t)));
     }
 
     return line;
@@ -48,12 +60,12 @@ function values(side: TransitionSide, t: number, ease: TransitionEase): SideValu
     const share = eased(t, ease);
     const wipe = side.wipe;
     return {
-        opacity: at(side.opacity, t, share, 1),
-        scale: at(side.scale, t, share, 1),
-        blur: at(side.blur, t, share, 0),
-        shiftX: at(side.shiftX, t, share, 0),
-        shiftY: at(side.shiftY, t, share, 0),
-        turn: at(side.turn, t, share, 0),
+        opacity: at("opacity", { range: side.opacity, t, share }),
+        scale: at("scale", { range: side.scale, t, share }),
+        blur: at("blur", { range: side.blur, t, share }),
+        shiftX: at("shiftX", { range: side.shiftX, t, share }),
+        shiftY: at("shiftY", { range: side.shiftY, t, share }),
+        turn: at("turn", { range: side.turn, t, share }),
         ...(wipe ? { wipe: share * (1 + 2 * wipe.soft) - wipe.soft } : {}),
     };
 }
@@ -69,7 +81,7 @@ export function sidesAt(look: TransitionLook, progress: number): { out: SideValu
         return { out: values(look.out, p, look.ease), in: values(look.in, p, look.ease) };
     }
 
-    const hold = Math.min(0.8, look.through.holdMs / Math.max(1, look.ms));
+    const hold = Math.min(MAX_HOLD_SHARE, look.through.holdMs / Math.max(1, look.ms));
     const half = (1 - hold) / 2;
     const clamp = (t: number) => Math.min(1, Math.max(0, t));
     return {

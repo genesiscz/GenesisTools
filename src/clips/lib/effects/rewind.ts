@@ -98,7 +98,10 @@ function breathAfter(words: readonly FactOf<"word">[], fromSec: number): number 
         .map((word, index) => ({ atSec: word.toSec, gap: (words[index + 1]?.fromSec ?? word.toSec + 1) - word.toSec }))
         .filter(({ atSec, gap }) => atSec + gap > fromSec && atSec <= fromSec + WAIT_SEC);
     const end = ends.find(({ gap }) => gap >= BREATH_SEC) ?? ends.find(({ atSec }) => atSec >= fromSec);
-    return end ? Math.max(fromSec, end.atSec) + (end.gap >= BREATH_SEC ? 0.02 : 0) : undefined;
+    // The turn stays in the gap: the room after the word may not reach into the next one.
+    return end
+        ? Math.min(end.atSec + end.gap, Math.max(fromSec, end.atSec) + (end.gap >= BREATH_SEC ? 0.02 : 0))
+        : undefined;
 }
 
 /** Still frames from `atSec` back to `toSec`, each a short clip, and then the range once more as it was. */

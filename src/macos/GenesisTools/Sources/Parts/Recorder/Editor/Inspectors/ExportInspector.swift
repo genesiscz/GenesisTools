@@ -3,7 +3,7 @@ import SwiftUI
 
 /// One click for a common destination: it sets every choice below (format, codec, size, subtitle file, chapters),
 /// which stay editable; the preset that matches the current choices shows a check mark.
-private struct ExportPreset {
+struct ExportPreset {
     let name: String
     let symbol: String
     let detail: String
@@ -25,7 +25,15 @@ private struct ExportPreset {
     func matches(_ settings: EditProject.ExportSettings, transcript: Bool) -> Bool {
         var expected = settings
         set(&expected, transcript: transcript)
-        return expected == settings
+        return Self.written(expected) == Self.written(settings)
+    }
+
+    /// The export reads "MP4" and "no format", and "chapters" and "not said", as the same; so does the check mark.
+    private static func written(_ settings: EditProject.ExportSettings) -> EditProject.ExportSettings {
+        var settings = settings
+        if settings.format == .mp4 { settings.format = nil }
+        if settings.chapters == true { settings.chapters = nil }
+        return settings
     }
 
     static let all: [ExportPreset] = [
@@ -46,6 +54,16 @@ struct ExportIssues: View {
     let model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.exportIssues")
+        if let failure = model.checkFailure {
+            FailureInline(message: failure, outcome: "The export could not be checked", action: "Check the edit before an export",
+                          area: "recorder", identifier: "recorder.export.check.failure", retry: { model.refreshIssues() })
+        } else {
+            found
+        }
+    }
+
+    @ViewBuilder private var found: some View {
         let fixes = model.issues.filter(\.mustFix).count
         VStack(alignment: .leading, spacing: 6) {
             SectionLabel(text: fixes > 0 ? "Fix before you export" : "Look at before you export",
@@ -102,9 +120,10 @@ struct ExportInspector: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.exportInspector")
         VStack(alignment: .leading, spacing: 12) {
             Text("Export").font(RecorderSkin.title).modifier(ExportCheck(model: model))
-            if !model.issues.isEmpty {
+            if !model.issues.isEmpty || model.checkFailure != nil {
                 ExportIssues(model: model)
             }
             SectionLabel(text: "Presets")
@@ -141,6 +160,7 @@ struct ExportPresets: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.exportPresets")
         let settings = model.project.export
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
             let transcript = !model.zoom.captionLines.isEmpty
@@ -163,6 +183,7 @@ struct ExportFormatValues: View {
     private let heights: [Int] = [0, 2160, 1440, 1080, 720]
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.exportFormatValues")
         let settings = model.project.export, plan = model.plannedExport
         SectionLabel(text: "Format")
         GenSegmentedTabs("Format", items: EditProject.ExportFormat.allCases.map { .init($0, $0.title) },
@@ -231,6 +252,7 @@ struct ExportPartValues: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.exportPartValues")
         let settings = model.project.export, plan = model.plannedExport
         let size = plan.canvas
         let movie = (settings.format ?? .mp4) == .mp4
@@ -288,6 +310,7 @@ struct ExportRun: View {
     @AppStorage(EditorModel.copyAfterExportKey) private var copyAfterExport = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.exportRun")
         let settings = model.project.export
         ExportFileRow(model: model, url: EditExporter.outputURL(for: model.project, format: settings.format ?? .mp4))
         if let progress = model.exportProgress {
@@ -324,12 +347,11 @@ private struct ExportFileRow: View {
     let url: URL
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.exportFileRow")
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: url.lastPathComponent).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
-                Text(verbatim: (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
-                    .font(.system(size: 11)).foregroundStyle(RecorderPalette.dim)
-                    .lineLimit(1).truncationMode(.head)
+                PathLabel(path: url.deletingLastPathComponent().path, font: .system(size: 11), showIcons: false, color: RecorderPalette.dim)
             }
             Spacer(minLength: 4)
             IconButton(systemName: "folder", tooltip: "Show the folder in Finder", size: 12) {

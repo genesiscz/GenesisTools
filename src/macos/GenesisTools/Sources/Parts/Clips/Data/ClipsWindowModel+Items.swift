@@ -39,6 +39,8 @@ extension ClipsWindowModel {
     }
 
     func choose(_ ref: ItemRef?) {
+        // An effect is measured where it is picked.
+        if ref?.kind != ClipsKind.effect { HubMainBusy.measure("clips.element.choose") }
         guard let ref else { return letGo() }
         switch ref.kind {
         case ClipsKind.effect: pick(proposal: ref.id)
@@ -93,6 +95,9 @@ extension ClipsWindowModel {
     private func take(_ ref: ItemRef) {
         edit.word = nil
         selectedProposal = nil
+        // Another text was taken on the timeline while the page showed the hook, and the page stayed there.
+        wantsHook = false
+        passed = nil
         element = ref
         // The live picture shows its grips for the kinds that a shared tool owns.
         desk?.chosen = Self.deskKinds.contains(ref.kind) ? ref : nil
@@ -184,13 +189,6 @@ extension ClipsWindowModel {
 
     func duplicate(_ item: ClipsItem) {
         change("Copy \(item.title)") { [backend] id in try await backend.call(ClipsAPI.DuplicateItem.self, .init(clipId: id, id: item.id)) }
-    }
-
-    /// All texts, or all notes: a note in the look of a text would be a note no more.
-    func copyLook(of item: ClipsItem) {
-        let kind = ref(of: item).kind, others = items.filter { $0.id != item.id && $0.by.who != .effect && ref(of: $0).kind == kind }.map(\.id)
-        guard !others.isEmpty else { return }
-        change("Look of \(item.title) for All") { [backend] id in try await backend.call(ClipsAPI.CopyLook.self, .init(clipId: id, from: item.id, to: others)) }
     }
 
     /// Its parts become elements of their own. The first of them is chosen, so a person sees at once what he has now.

@@ -45,6 +45,17 @@ export interface AppStep extends Common {
     noStage?: boolean;
 }
 
+/** The editor of a recording, on a copy of --recording. Always the wide window. */
+export interface RecorderStep extends Common {
+    recorder: {
+        tool: string;
+        /** Changes of the edit (`tools recorder apply`) that the picture needs. */
+        ops?: Record<string, unknown>[];
+        args?: string[];
+    };
+    light?: boolean;
+}
+
 /** A frame of a finished short (--short). */
 export interface FrameStep extends Common {
     frameAtSec: number;
@@ -60,15 +71,18 @@ export interface CropStep extends Common {
     crop: { of: string; x: number; y: number; width: number; height: number };
 }
 
-export type Step = AppStep | FrameStep | PairStep | CropStep;
+export type Step = AppStep | RecorderStep | FrameStep | PairStep | CropStep;
 
 export const CHAPTERS: readonly Chapter[] = [
     { id: "start", title: "First start" },
     { id: "today", title: "Today" },
+    { id: "browse", title: "Browse" },
     { id: "streamer", title: "A streamer" },
     { id: "recording", title: "A recording" },
     { id: "stage", title: "The clip on its stage" },
     { id: "editor", title: "The editor" },
+    { id: "words", title: "Rude words" },
+    { id: "recording-editor", title: "The recording editor" },
     { id: "videos", title: "A full video" },
     { id: "looks", title: "Looks" },
     { id: "posting", title: "Posting" },
@@ -82,6 +96,17 @@ export const CHAPTERS: readonly Chapter[] = [
 const home = (...args: string[]): Run => ({ from: "home", args });
 const drawing = (pages: string, ...args: string[]): Run => ({ from: "drawing", pages, args });
 const fixture = (...args: string[]): Run => ({ from: "fixture", args });
+
+/** The edits that a picture of the recording editor needs. */
+const split = [
+    { op: "split", at: 20 },
+    { op: "split", at: 38 },
+];
+const keyed = [
+    { op: "zoom", from: 10, to: 24, scale: 1.4 },
+    { op: "key", id: "{zoom}", at: 13, scale: 2.4 },
+    { op: "key", id: "{zoom}", at: 19, scale: 1.2 },
+];
 
 const film = ["--recording", "kick-1", "--movie", "{file:film.mp4}"];
 /** A stage with a real picture on it: the service draws a still, and only a second start of the app finds it. */
@@ -166,6 +191,62 @@ export const STEPS: readonly Step[] = [
         runs: [drawing("making.json")],
     },
     {
+        id: "browse-start",
+        chapter: "browse",
+        title: "Browse",
+        sentence: "A person types the name of a channel or pastes addresses of Twitch and Kick.",
+        runs: [drawing("browse-start.json", "--place", "browse")],
+    },
+    {
+        id: "browse-found",
+        chapter: "browse",
+        title: "The channels of a name",
+        sentence: "A person picks the channel on Twitch or on Kick.",
+        runs: [drawing("browse-found.json", "--browse", "night owl")],
+    },
+    {
+        id: "browse-clips",
+        chapter: "browse",
+        title: "The clips of a channel",
+        sentence: "A person looks through what viewers clipped, by time, order and length.",
+        runs: [drawing("browse-channel.json", "--browse", "nightowl")],
+    },
+    {
+        id: "browse-chosen",
+        chapter: "browse",
+        title: "Several clips chosen",
+        sentence: "A person chooses several clips and takes them all at once.",
+        runs: [drawing("browse-channel.json", "--browse", "nightowl", "--press", "right,shift-right,shift-right")],
+    },
+    {
+        id: "browse-taking",
+        chapter: "browse",
+        title: "Clips being taken",
+        sentence: "A person watches each chosen clip arrive and tries a failed one again.",
+        runs: [drawing("browse-take.json", "--browse", "nightowl")],
+    },
+    {
+        id: "browse-streams",
+        chapter: "browse",
+        title: "The recordings of a channel",
+        sentence: "A person chooses streams and has their moments found.",
+        runs: [drawing("browse-channel.json", "--browse", "nightowl", "--face", "streams", "--press", "down")],
+    },
+    {
+        id: "browse-paste",
+        chapter: "browse",
+        title: "Pasted addresses",
+        sentence: "A person pastes several addresses and takes the chosen ones.",
+        runs: [
+            drawing(
+                "browse-paste.json",
+                "--browse",
+                "https://www.twitch.tv/nightowl/clip/invented-1\nhttps://www.twitch.tv/nightowl/clip/invented-3\nhttps://www.twitch.tv/videos/1000001"
+            ),
+        ],
+    },
+
+    {
         id: "streamer-clips",
         chapter: "streamer",
         title: "A streamer: the clips",
@@ -177,7 +258,10 @@ export const STEPS: readonly Step[] = [
         chapter: "streamer",
         title: "Recordings",
         sentence: "A person picks a stream to work on.",
-        runs: [home("--streamer", "{streamer}", "--face", "recordings")],
+        runs: [
+            home("--streamer", "{streamer}", "--face", "recordings"),
+            fixture("--streamer", "alice-live", "--face", "recordings"),
+        ],
     },
     {
         id: "streamer-moments",
@@ -450,12 +534,213 @@ export const STEPS: readonly Step[] = [
     },
 
     {
+        id: "word-chosen",
+        chapter: "words",
+        ...stage,
+        ...wide,
+        title: "A chosen word",
+        sentence: "Click a word on the timeline and correct it, cut it or hide it.",
+        runs: [drawing("words.json", "--clip", "the-bridge", "--tool", "words", "--word", "5", "--movie", "{movie}")],
+    },
+    {
+        id: "rude-words",
+        chapter: "words",
+        ...stage,
+        ...wide,
+        title: "Rude words on the timeline",
+        sentence: "Each rude word has a bar on the timeline: full is hidden, hollow is heard, and a click turns it.",
+        runs: [drawing("words.json", "--clip", "the-bridge", "--tool", "words", "--at", "15", "--movie", "{movie}")],
+    },
+    {
+        id: "rude-word",
+        chapter: "words",
+        ...stage,
+        ...wide,
+        title: "One hidden word",
+        sentence: "Choose a hidden word and say how it is hidden: a beep, a duck or your own mix.",
+        runs: [
+            drawing(
+                "words.json",
+                "--clip",
+                "the-bridge",
+                "--tool",
+                "words",
+                "--chosen",
+                "rude:word-1510",
+                "--at",
+                "15.2",
+                "--movie",
+                "{movie}"
+            ),
+        ],
+    },
+    {
+        id: "rude-level",
+        chapter: "words",
+        ...stage,
+        ...wide,
+        title: "Who may watch the clip",
+        sentence: "Turn one dial from Raw to With children and see what gets hidden.",
+        runs: [drawing("words.json", "--clip", "the-bridge", "--tool", "clip", "--at", "15", "--movie", "{movie}")],
+    },
+
+    {
+        id: "rec-clips-now",
+        chapter: "recording-editor",
+        title: "Cut",
+        sentence: "Cut pieces out of a recording and bring them back.",
+        recorder: { tool: "cut" },
+    },
+
+    {
+        id: "rec-transitions-all",
+        chapter: "recording-editor",
+        title: "Every transition",
+        sentence: "Choose how one piece turns into the next, from the whole library.",
+        recorder: { tool: "transitions", ops: split, args: ["-recorder.transitions.showsAll", "YES"] },
+    },
+
+    {
+        id: "rec-frame-now",
+        chapter: "recording-editor",
+        title: "Frame",
+        sentence: "Say how the recording sits in the picture.",
+        recorder: { tool: "frame" },
+    },
+
+    {
+        id: "rec-zoom-now",
+        chapter: "recording-editor",
+        title: "Zoom",
+        sentence: "Draw a zoom from the playhead or pick a ready one.",
+        recorder: { tool: "zoom" },
+    },
+
+    {
+        id: "rec-keys",
+        chapter: "recording-editor",
+        title: "Keys over time",
+        sentence: "A zoom changes how close it is between keys that you set on its curve.",
+        recorder: { tool: "zoom", ops: keyed, args: ["--select-zoom", "0"] },
+    },
+
+    {
+        id: "rec-words-now",
+        chapter: "recording-editor",
+        title: "Words",
+        sentence: "Cut and correct the recording by its words.",
+        recorder: { tool: "words" },
+    },
+
+    {
+        id: "rec-captions-now",
+        chapter: "recording-editor",
+        title: "Captions",
+        sentence: "Pick a look for the captions on the one page for looks.",
+        recorder: { tool: "captions" },
+    },
+
+    {
+        id: "rec-text-now",
+        chapter: "recording-editor",
+        title: "Text",
+        sentence: "Put a text on the picture and choose its look.",
+        recorder: { tool: "text" },
+    },
+
+    {
+        id: "rec-notes",
+        chapter: "recording-editor",
+        title: "Notes",
+        sentence: "Add a short note that comes and goes on the picture.",
+        recorder: { tool: "notes" },
+    },
+
+    {
+        id: "rec-hide-now",
+        chapter: "recording-editor",
+        title: "Hide",
+        sentence: "Hide a part of the picture for the time you choose.",
+        recorder: { tool: "hide" },
+    },
+
+    {
+        id: "rec-colour",
+        chapter: "recording-editor",
+        title: "Colour",
+        sentence: "Grade the whole movie or a stretch of it, with ready grades or five numbers.",
+        recorder: { tool: "colour" },
+    },
+
+    {
+        id: "rec-sound-now",
+        chapter: "recording-editor",
+        title: "Sound",
+        sentence: "Set each sound and clean up the noise.",
+        recorder: { tool: "sound" },
+    },
+
+    {
+        id: "rec-mouse-now",
+        chapter: "recording-editor",
+        title: "Mouse",
+        sentence: "Change how the pointer of the recording looks.",
+        recorder: { tool: "cursor" },
+    },
+
+    {
+        id: "rec-find-now",
+        chapter: "recording-editor",
+        title: "Find",
+        sentence: "Find a moment by what was said or shown.",
+        recorder: { tool: "find" },
+    },
+
+    {
+        id: "rec-export-now",
+        chapter: "recording-editor",
+        title: "Export",
+        sentence: "Check the edit and make the finished file.",
+        recorder: { tool: "export" },
+    },
+
+    {
+        id: "rec-zoom-light-now",
+        chapter: "recording-editor",
+        title: "Zoom in light",
+        sentence: "The zoom tool in a light window.",
+        light: true,
+        recorder: { tool: "zoom" },
+    },
+
+    {
+        id: "rec-frame-light-now",
+        chapter: "recording-editor",
+        title: "Frame in light",
+        sentence: "The frame tool in a light window.",
+        light: true,
+        recorder: { tool: "frame" },
+    },
+
+    {
+        id: "rec-export-light-now",
+        chapter: "recording-editor",
+        title: "Export in light",
+        sentence: "The export tool in a light window.",
+        light: true,
+        recorder: { tool: "export" },
+    },
+
+    {
         id: "videos-new",
         chapter: "videos",
         ...wide,
         title: "A new video",
         sentence: "Choose the shape, then take the best clips.",
-        runs: [home("--place", "videos", "--face", "best:6")],
+        runs: [
+            home("--place", "videos", "--face", "best:6"),
+            drawing("videos.json", "--place", "videos", "--face", "new"),
+        ],
     },
     {
         id: "videos-board",
@@ -463,8 +748,11 @@ export const STEPS: readonly Step[] = [
         ...wide,
         ...stage,
         title: "The board of a video",
-        sentence: "Put the clips in order and give each join a transition.",
-        runs: [home("--place", "videos", "--face", "{videoBoard}")],
+        sentence: "Put the clips in order, give each a note and a transition, and set the music and the loudness.",
+        runs: [
+            home("--place", "videos", "--face", "{videoBoard}"),
+            drawing("videos.json", "--place", "videos", "--face", "open:best-of-the-week"),
+        ],
     },
     {
         id: "videos-clip",
@@ -473,7 +761,10 @@ export const STEPS: readonly Step[] = [
         ...stage,
         title: "One clip of the video",
         sentence: "Set the start, the end, the note and the transition of one clip.",
-        runs: [home("--place", "videos", "--face", "{videoClip}")],
+        runs: [
+            home("--place", "videos", "--face", "{videoClip}"),
+            drawing("videos.json", "--place", "videos", "--face", "open:best-of-the-week:e-chat"),
+        ],
     },
     {
         id: "videos-cards",
@@ -482,7 +773,10 @@ export const STEPS: readonly Step[] = [
         ...stage,
         title: "The cards",
         sentence: "Write the card that stands before the video.",
-        runs: [home("--place", "videos", "--face", "{videoCards}")],
+        runs: [
+            home("--place", "videos", "--face", "{videoCards}"),
+            drawing("videos.json", "--place", "videos", "--face", "open:best-of-the-week:card-intro"),
+        ],
     },
     {
         id: "videos-list",
@@ -490,7 +784,31 @@ export const STEPS: readonly Step[] = [
         ...wide,
         title: "Your videos",
         sentence: "See each video you made and go on with it.",
-        runs: [home("--place", "videos")],
+        runs: [home("--place", "videos"), drawing("videos.json", "--place", "videos")],
+    },
+    {
+        id: "videos-post",
+        chapter: "videos",
+        ...wide,
+        title: "Title, text and thumbnail",
+        sentence: "Pick the title, fix the text and choose one of the drawn thumbnails.",
+        runs: [drawing("videos.json", "--place", "videos", "--face", "post:best-of-the-week")],
+    },
+    {
+        id: "videos-square",
+        chapter: "videos",
+        ...wide,
+        title: "The square shape",
+        sentence: "Make the same video square: the cuts, the words and the sound stay.",
+        runs: [drawing("videos-square.json", "--place", "videos", "--face", "open:best-of-the-week")],
+    },
+    {
+        id: "videos-finished",
+        chapter: "videos",
+        ...wide,
+        title: "A finished video",
+        sentence: "The video says Finished, and it can be changed, posted or shown.",
+        runs: [drawing("videos-finished.json", "--place", "videos", "--face", "open:best-of-the-week")],
     },
 
     {
@@ -498,7 +816,11 @@ export const STEPS: readonly Step[] = [
         chapter: "looks",
         title: "Caption styles",
         sentence: "A person sets the caption style that each new clip starts with.",
-        runs: [home("--place", "looks", "--face", "captions"), fixture("--place", "looks", "--face", "captions")],
+        runs: [
+            home("--place", "looks", "--face", "captions"),
+            drawing("pages.json", "--place", "looks", "--face", "captions"),
+            fixture("--place", "looks", "--face", "captions"),
+        ],
     },
     {
         id: "looks-effects",
@@ -512,7 +834,11 @@ export const STEPS: readonly Step[] = [
         chapter: "looks",
         title: "Layouts",
         sentence: "A person sets the layout that new clips start with.",
-        runs: [home("--place", "looks", "--face", "layouts"), fixture("--place", "looks", "--face", "layouts")],
+        runs: [
+            home("--place", "looks", "--face", "layouts"),
+            drawing("pages.json", "--place", "looks", "--face", "layouts"),
+            fixture("--place", "looks", "--face", "layouts"),
+        ],
     },
     {
         id: "looks-sounds",
@@ -573,6 +899,13 @@ export const STEPS: readonly Step[] = [
             drawing("pages.json", "--place", "posting", "--face", "accounts"),
             fixture("--place", "posting", "--face", "accounts"),
         ],
+    },
+    {
+        id: "watched-by",
+        chapter: "posting",
+        title: "Who watches an account",
+        sentence: "A person says who watches each account, and a stricter clip goes there in its own version.",
+        runs: [drawing("accounts.json", "--place", "posting", "--face", "accounts")],
     },
     {
         id: "post-text",

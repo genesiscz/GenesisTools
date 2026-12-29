@@ -15,7 +15,7 @@ final class StreamerModel {
     private(set) var webcam: ClipsLoad<ClipsBox?> = .idle
     /// A picture of his stream, with the camera that the clips found.
     private(set) var cameraSeen: ClipsAPI.GetWebcam.Seen?
-    var tab = Tab.clips
+    var tab = Tab.clips { didSet { if tab != oldValue { HubMainBusy.measure("clips.streamer.tab") } } }
     /// The reason whose words and seconds stand open.
     var reason = ClipsReason.chat
     var word: String?
@@ -41,6 +41,8 @@ final class StreamerModel {
     }
 
     private func readPage(_ overview: ClipsOverview?, _ row: ClipsStreamerRow?) async {
+        let span = HubPerf.begin("clips.streamer.page", slug, awaits: true)
+        defer { span.end() }
         if page.value == nil { page = .loading }
         do {
             if can(ClipsAPI.Streamer.name) { return page = .loaded(try await backend.call(ClipsAPI.Streamer.self, .init(streamer: slug))) }
@@ -58,6 +60,8 @@ final class StreamerModel {
     }
 
     private func readRecordings(_ overview: ClipsOverview?) async {
+        let span = HubPerf.begin("clips.streamer.recordings", slug, awaits: true)
+        defer { span.end() }
         if recordings.value == nil { recordings = .loading }
         do {
             if can(ClipsAPI.StreamerRecordings.name) { return recordings = .loaded(try await backend.call(ClipsAPI.StreamerRecordings.self, .init(streamer: slug)).recordings) }
@@ -71,6 +75,8 @@ final class StreamerModel {
     }
 
     private func readRules() async {
+        let span = HubPerf.begin("clips.streamer.rules", slug, awaits: true)
+        defer { span.end() }
         guard can(ClipsAPI.Moments.name) else { return rules = .failed(.newerService("What counts as a moment")) }
         if rules.value == nil { rules = .loading }
         do { take(try await backend.call(ClipsAPI.Moments.self, .init(streamer: slug))) } catch {
@@ -79,6 +85,8 @@ final class StreamerModel {
     }
 
     private func readWebcam() async {
+        let span = HubPerf.begin("clips.streamer.webcam", slug, awaits: true)
+        defer { span.end() }
         do {
             let read = try await backend.call(ClipsAPI.GetWebcam.self, .init(streamer: slug))
             if cameraSeen != read.seen { cameraSeen = read.seen }
@@ -88,15 +96,25 @@ final class StreamerModel {
 
     /// His yes to the place that the app found.
     func saveCamera(_ box: ClipsBox, on clip: String) {
+        HubMainBusy.measure("clips.streamer.saveCamera")
         Task {
-            do { webcam = .loaded(try await backend.call(ClipsAPI.SetWebcam.self, .init(streamer: slug, box: box, clipId: clip)).box) } catch { tell(ClipsService.failure(error, of: ClipsAPI.SetWebcam.name)) }
+            do {
+                let span = HubPerf.begin("clips.streamer.saveCamera", slug, awaits: true)
+                defer { span.end() }
+                webcam = .loaded(try await backend.call(ClipsAPI.SetWebcam.self, .init(streamer: slug, box: box, clipId: clip)).box)
+            } catch { tell(ClipsService.failure(error, of: ClipsAPI.SetWebcam.name)) }
         }
     }
 
     /// Loads the chat of a stream, so that its words can be counted. The page is read again when the job ends.
     func readChat(at address: String) {
+        HubMainBusy.measure("clips.streamer.readChat")
         Task {
-            do { _ = try await backend.call(ClipsAPI.OpenRecording.self, .init(url: address)) } catch { tell(ClipsService.failure(error, of: ClipsAPI.OpenRecording.name)) }
+            do {
+                let span = HubPerf.begin("clips.streamer.readChat", slug, awaits: true)
+                defer { span.end() }
+                _ = try await backend.call(ClipsAPI.OpenRecording.self, .init(url: address))
+            } catch { tell(ClipsService.failure(error, of: ClipsAPI.OpenRecording.name)) }
         }
     }
 
@@ -113,6 +131,7 @@ final class StreamerModel {
     }
 
     func open(_ next: ClipsReason) {
+        HubMainBusy.measure("clips.streamer.reason")
         reason = next
         word = words(of: next).first?.id
     }
@@ -120,7 +139,10 @@ final class StreamerModel {
     // MARK: Changes. The window shows each one at once; the newest one is saved when the hand rests.
 
     /// A click on the dots: one more, and after three none.
-    func turn(dots rule: ClipsMomentRules.Rule) { change(rule.reason, after: 0.3) { $0.dots = (rule.dots + 1) % 4 } }
+    func turn(dots rule: ClipsMomentRules.Rule) {
+        HubMainBusy.measure("clips.streamer.dots")
+        change(rule.reason, after: 0.3) { $0.dots = (rule.dots + 1) % 4 }
+    }
 
     func set(before: Double? = nil, after: Double? = nil) {
         change(reason, after: 0.4) {
@@ -143,6 +165,7 @@ final class StreamerModel {
 
     /// The same numbers for every streamer.
     func useForAll() {
+        HubMainBusy.measure("clips.streamer.useForAll")
         guard let rule else { return }
         Task {
             await save(rule, for: nil)
@@ -152,6 +175,8 @@ final class StreamerModel {
     }
 
     private func save(_ rule: ClipsMomentRules.Rule, for streamer: String?) async {
+        let span = HubPerf.begin("clips.streamer.saveRule", slug, awaits: true)
+        defer { span.end() }
         turn += 1
         let own = turn
         do {
@@ -164,12 +189,19 @@ final class StreamerModel {
     }
 
     func set(word: String, who: String, on: Bool?) {
+        HubMainBusy.measure("clips.streamer.setWord")
         Task {
-            do { take(try await backend.call(ClipsAPI.SetWord.self, .init(streamer: slug, word: word, who: who, on: on))) } catch { tell(ClipsService.failure(error, of: ClipsAPI.SetWord.name)) }
+            do {
+                let span = HubPerf.begin("clips.streamer.setWord", slug, awaits: true)
+                defer { span.end() }
+                take(try await backend.call(ClipsAPI.SetWord.self, .init(streamer: slug, word: word, who: who, on: on)))
+            } catch { tell(ClipsService.failure(error, of: ClipsAPI.SetWord.name)) }
         }
     }
 
     func watch(_ after: ClipsStreamerRow.After, count: Int? = nil) async -> [ClipsStreamerRow]? {
+        let span = HubPerf.begin("clips.streamer.watch", slug, awaits: true)
+        defer { span.end() }
         do { return try await backend.call(ClipsAPI.Watch.self, .init(streamer: slug, after: after, count: count, watched: true)).streamers } catch {
             tell(ClipsService.failure(error, of: ClipsAPI.Watch.name))
             return nil

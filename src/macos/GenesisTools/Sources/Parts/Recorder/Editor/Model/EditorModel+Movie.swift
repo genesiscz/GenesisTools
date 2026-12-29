@@ -4,10 +4,14 @@ import SwiftUI
 /// The preview's movie, built again after a change.
 extension EditorModel {
     /// How the source picture maps onto the canvas at the playhead, as the preview draws it there (the picture zoom,
-    /// the frame, the tilt and the canvas zoom): the hidden-part, spotlight, shape and screen-find handles use it.
+    /// the frame, the tilt and the canvas zoom): the handles of a shape use it.
     func sourceToCanvas(atOutput outUs: Int64) -> Looks.SourceToCanvas {
         Looks.sourceToCanvas(project: project, cursor: cursor, atOutput: outUs)
     }
+
+    /// The same for every picture of the movie on the canvas, for what belongs to the movie: hidden parts, spotlights and the
+    /// text that was found.
+    func moviePlaces(atOutput outUs: Int64) -> [Looks.SourceToCanvas] { Looks.moviePlaces(project: project, cursor: cursor, atOutput: outUs) }
 
     func rebuild() {
         renderTask?.cancel()
@@ -48,18 +52,41 @@ extension EditorModel {
             } catch {
                 span.end()
                 guard !(error is CancellationError), !Task.isCancelled, let self else { return }
+                // No movie is being built any more; only a newer render (which cancels this one) may hold the position.
+                self.keptUs = nil
                 self.previewFailed(error)
             }
         }
     }
 
-    private func waitForPicture(of item: AVPlayerItem) {
+    func waitForPicture(of item: AVPlayerItem) {
         Task { [weak self] in
-            for _ in 0..<100 where item.status == .unknown { try? await Task.sleep(for: .milliseconds(30)) }
+            // Until the player has read the item, or another one took its place (a later render, which waits for itself).
+            while item.status == .unknown, self?.player.currentItem === item { try? await Task.sleep(for: .milliseconds(30)) }
+            // A failed item draws nothing: the window around keeps its still.
+            guard item.status == .readyToPlay else { return }
             // The seek to the playhead is drawn just after the item is ready.
             try? await Task.sleep(for: .milliseconds(120))
+            guard self?.player.currentItem === item else { return }
             self?.isDrawn = true
         }
+    }
+
+    struct PictureFailure: LocalizedError {
+        let errorDescription: String?
+    }
+
+    /// Returns when the picture shows the edit as it is now: the movie that is being built is on the player and its seek
+    /// is done. Throws when there is no picture of it.
+    func pictureSettled() async throws {
+        // A render that a newer one cancels ends early, so the task is read again until none holds the position.
+        while keptUs != nil, renderID != nil { await renderTask?.value }
+        if let previewProblem { throw PictureFailure(errorDescription: "\(previewProblem.title). \(previewProblem.advice)") }
+        guard let item = player.currentItem else { return }
+        while item.status == .unknown, player.currentItem === item { try await Task.sleep(for: .milliseconds(30)) }
+        if item.status == .failed { throw item.error ?? PictureFailure(errorDescription: "The preview movie could not be read.") }
+        // A seek to the time it shows ends after the seeks asked before it.
+        await player.seek(to: EditRenderer.us(clock.outUs), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     private func reportRenderWarnings(_ warnings: [RenderWarnings.Entry]) {

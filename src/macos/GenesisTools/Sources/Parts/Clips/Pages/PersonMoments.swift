@@ -8,6 +8,7 @@ struct PersonMoments: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.personMoments")
         switch model.rules {
         case .idle, .loading: PageWaits(title: "Reading what counts").frame(height: 300)
         case .failed(let failure): PageFailed(failure: failure) { Task { await model.read(nil, row: nil) } }.frame(height: 380)
@@ -33,6 +34,7 @@ private struct RuleTile: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.ruleTile")
         let isOpen = model.reason == rule.reason, ink = isOpen ? skin(.ink) : skin(.text)
         VStack(spacing: 0) {
             ReasonSign(reason: rule.reason, size: 48).padding(.top, 12)
@@ -68,6 +70,7 @@ private struct RulePanel: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.rulePanel")
         let words = model.words(of: rule.reason), inside = width - 40
         VStack(alignment: .leading, spacing: 0) {
             if rule.reason == .chat || rule.reason == .said {
@@ -211,6 +214,7 @@ private struct AroundPeak: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.aroundPeak")
         GeometryReader { place in
             let from = min(near?.fromSec ?? -34, -rule.beforeSec - 2), to = max(near?.toSec ?? 30, rule.afterSec + 2), width = place.size.width, height = place.size.height
             let x = { (second: Double) in CGFloat((second - from) / (to - from)) * width }
@@ -223,9 +227,9 @@ private struct AroundPeak: View {
                     .mask(alignment: .leading) { Rectangle().frame(width: max(0, right - left)).offset(x: left) }
                 skin(.text).frame(width: 3).offset(x: x(0) - 1.5)
                 handle("Seconds before the peak", rule.beforeSec, at: left) { set($0, nil) }
-                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("around")).onChanged { set(-(from + Double($0.location.x / width) * (to - from)), nil) })
+                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("around")).onChanged { StepPace.step("clips.moments.rule.drag"); set(-(from + Double($0.location.x / width) * (to - from)), nil) }.onEnded { _ in StepPace.end("clips.moments.rule.drag") })
                 handle("Seconds after the peak", rule.afterSec, at: right) { set(nil, $0) }
-                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("around")).onChanged { set(nil, from + Double($0.location.x / width) * (to - from)) })
+                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("around")).onChanged { StepPace.step("clips.moments.rule.drag"); set(nil, from + Double($0.location.x / width) * (to - from)) }.onEnded { _ in StepPace.end("clips.moments.rule.drag") })
             }
             .frame(width: width, height: height, alignment: .topLeading)
             .coordinateSpace(.named("around"))

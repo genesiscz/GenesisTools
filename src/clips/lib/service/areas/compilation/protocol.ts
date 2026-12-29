@@ -117,10 +117,24 @@ const toRenderSchema = z.object({
     say: z.string(),
 });
 
+/**
+ * What stands on the disk of a video. draft: something plays in the window and no file was finished. changed: a file was
+ * finished and the video is another one since. finished: the file is the video as it is.
+ */
+export const MADE_KINDS = ["none", "draft", "changed", "finished"] as const;
+
+export const madeSchema = z.object({
+    kind: z.enum(MADE_KINDS),
+    /** Clips that are not as they were in what was made last. */
+    changed: z.number().int().nonnegative(),
+});
+export type Made = z.infer<typeof madeSchema>;
+
 export const compilationDetailSchema = z.object({
     /** The plan as it is saved, without what was built. */
     compilation: compilationSchema.omit({ built: true, writing: true }),
     state: z.enum(COMPILATION_STATES),
+    made: madeSchema,
     clipId: id.nullable(),
     durationSec: sec,
     entries: z.array(compilationEntrySchema),
@@ -218,7 +232,7 @@ export const compilationMethods = [
         name: "compilation.build",
         params: z.object({ id, quality, confirmed }).strict(),
         result: buildAnswer,
-        doc: "Renders the clips that changed, joins all of them and lays the notes, the transitions, the cards and the music over it. When something that a person did in the editor would be lost, it asks first and does nothing.",
+        doc: "Renders the clips that changed, joins all of them to the film under the edit, and lays the notes, the transitions, the cards and the music into the edit over it. `path` is that film, without them: compilation.export makes the file that has them. When something that a person did in the editor would be lost, it asks first and does nothing.",
         effect: "reversible",
     }),
     defineMethod({
@@ -248,6 +262,13 @@ export const compilationMethods = [
         result: z.object({ path: z.string() }),
         doc: "A picture of the intro or the end as the plan has it now. It needs no build, so a changed word, colour or head can be seen at once.",
         effect: "read",
+    }),
+    defineMethod({
+        name: "compilation.movie",
+        params: z.object({ id, entry: id }).strict(),
+        result: z.object({ path: z.string(), seconds: sec }),
+        doc: "The whole clip of an entry as a movie in the shape of the video, in seconds of the clip as it plays. It is drawn once and used again.",
+        effect: "reversible",
     }),
     defineMethod({
         name: "compilation.face",

@@ -45,6 +45,19 @@ export function playingsOf(project: EditProject, fromSec: number, toSec: number)
     return joined.map((span) => ({ fromSec: span.fromUs / 1e6, toSec: span.toUs / 1e6 }));
 }
 
+/** How many seconds these stretches cover together; where two overlap, the time counts once. */
+export function coveredSec(ranges: readonly PlayedRange[]): number {
+    let end = -Infinity;
+    let sum = 0;
+
+    for (const { fromSec, toSec } of [...ranges].sort((a, b) => a.fromSec - b.fromSec)) {
+        sum += Math.max(0, toSec - Math.max(fromSec, end));
+        end = Math.max(end, toSec);
+    }
+
+    return sum;
+}
+
 /** What plays of a part of the clip. A replay plays a second twice, and the longest stretch is the one that is meant. */
 function playedOf(project: EditProject, fromSec: number, toSec: number): PlayedRange | undefined {
     const [longest] = playingsOf(project, fromSec, toSec).sort((a, b) => b.toSec - b.fromSec - (a.toSec - a.fromSec));

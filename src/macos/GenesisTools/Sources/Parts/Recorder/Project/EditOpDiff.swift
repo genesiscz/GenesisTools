@@ -167,6 +167,7 @@ enum EditOpDiff {
             if a.y != b.y { op.y = b.y }
             if a.width != b.width { op.width = b.width }
             if a.opacity != b.opacity { op.opacity = b.opacity }
+            if a.turn != b.turn { op.turn = b.turn ?? 0 }
             if a.shape != b.shape { op.shape = .some(b.shape) }
             if a.corner != b.corner { op.corner = b.corner ?? 0 }
             if a.soft != b.soft { op.soft = b.soft ?? 0 }
@@ -180,7 +181,9 @@ enum EditOpDiff {
             if a.videoSound != b.videoSound { op.videoSound = b.videoSound }
             if a.loop != b.loop { op.loop = b.loop }
             if a.behind != b.behind { op.behind = b.behind.flatMap { EditOp.LayerDepth(rawValue: $0.rawValue) } ?? EditOp.LayerDepth.none }
-            if a.track != b.track { op.track = .some(b.track) }
+            // A new place alone ends the movement there, and a new opacity or turn takes that out of the keys.
+            let isPlaced = (op.x ?? op.y ?? op.width ?? op.opacity ?? op.turn) != nil || op.crop != nil
+            if a.track != b.track || isPlaced && b.track != nil { op.track = .some(b.track) }
             result.append(.layer(op))
         }
         result += reorderedLayers(from: old, to: new).map(EditOp.layerMove)
@@ -328,6 +331,17 @@ enum EditOpDiff {
         return [.retime(EditOp.Retime(id: id, from: old.0 == new.0 ? nil : seconds(new.0), to: old.1 == new.1 ? nil : seconds(new.1)))]
     }
 
+    /// The keys that a change has to send, an empty list for none any more, or nil when the service has them. A thing that keeps
+    /// its length and moves in time takes its keys along there (`retime`), so they are counted from its old time. `isPlaced`:
+    /// the change also has a number that would end the movement or take that number out of the keys.
+    private static func track<Thing: KeyedThing, Key: MotionTimed & Equatable>(_ old: [Key]?, _ new: [Key]?, from a: Thing, to b: Thing, isPlaced: Bool) -> [Key]?
+        where Key: MotionMovable {
+        let by = b.startUs - a.startUs == b.endUs - a.endUs ? b.startUs - a.startUs : 0
+        let shifted = old?.map { $0.moved(by: by) }
+        guard new != old && new != shifted || isPlaced && new != nil else { return nil }
+        return (new ?? []).map { new == old ? $0 : $0.moved(by: -by) }
+    }
+
     private static func zoom(_ a: EditProject.Zoom, _ b: EditProject.Zoom) -> [EditOp] {
         var op = EditOp.SetZoom(id: b.id)
         if a.scale != b.scale { op.scale = b.scale }
@@ -335,6 +349,10 @@ enum EditOpDiff {
         if a.focusX != b.focusX || a.focusY != b.focusY { op.focus = EditOp.Point(x: b.focusX, y: b.focusY) }
         if a.easeInMs != b.easeInMs { op.easeInMs = b.easeInMs }
         if a.easeOutMs != b.easeOutMs { op.easeOutMs = b.easeOutMs }
+        // A new strength or aim alone ends the movement there, so the keys go with it.
+        if let track = track(a.track, b.track, from: a, to: b, isPlaced: op.scale != nil || op.focus != nil) {
+            op.track = track.map { EditOp.ZoomKey(at: seconds($0.atUs), scale: $0.scale, x: $0.x, y: $0.y, ease: $0.ease) }
+        }
         let set: [EditOp] = op == EditOp.SetZoom(id: b.id) ? [] : [.setZoom(op)]
         return set + retime(b.id, from: (a.startUs, a.endUs), to: (b.startUs, b.endUs))
     }
@@ -376,6 +394,14 @@ enum EditOpDiff {
         // R5 10 multi-line texts: both fields, so a block taken away goes back to the defaults.
         if a.block != b.block { op.block = EditProject.TextBlock(width: b.block?.width ?? 0.8, align: b.block?.align ?? .center) }
         if a.behind != b.behind { op.behind = b.behind == nil ? EditOp.TextDepth.none : .person }
+        if a.opacity != b.opacity { op.opacity = b.opacity ?? 1 }
+        if a.turn != b.turn { op.turn = b.turn ?? 0 }
+        let isPlaced = (op.x ?? op.y ?? op.size ?? op.opacity ?? op.turn) != nil
+        if let track = track(a.track, b.track, from: a, to: b, isPlaced: isPlaced) {
+            op.track = track.isEmpty ? EditOp.OrNone.none : .some(track.map {
+                EditOp.Text.Key(at: seconds($0.atUs), x: $0.x, y: $0.y, size: $0.size, opacity: $0.opacity, turn: $0.turn, ease: $0.ease)
+            })
+        }
         let set: [EditOp] = op == EditOp.SetText(id: b.id) ? [] : [.setText(op)]
         return set + retime(b.id, from: (a.startUs, a.endUs), to: (b.startUs, b.endUs))
     }

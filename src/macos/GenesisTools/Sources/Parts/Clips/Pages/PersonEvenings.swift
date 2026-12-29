@@ -7,6 +7,7 @@ struct PersonEvenings: View {
     let width: CGFloat
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.personEvenings")
         switch model.recordings {
         case .idle, .loading: PageWaits(title: "Reading his streams").frame(height: 300)
         case .failed(let failure): PageFailed(failure: failure) { Task { await shell.readPage() } }.frame(height: 360)
@@ -42,6 +43,7 @@ struct Evening: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.evening")
         let chat = Hill.smooth(row.chat ?? [], 1), when = ClipsTime.date(row.startedAt).map { ClipsTime.night($0, lasting: row.durationSec) }
         let cut = row.durationSec > 0 ? shell.order.filter { $0.recordingId == row.recordingId && $0.isShown && $0.atSec != nil }.sorted { ($0.atSec ?? 0) < ($1.atSec ?? 0) } : []
         let places = NightField.places(cut.map { width * ($0.atSec ?? 0) / max(1, row.durationSec) }, in: width), hasLand = chat.count > 1 || !cut.isEmpty

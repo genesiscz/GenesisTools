@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { opTimeWarnings } from "@genesiscz/utils/recording-editor/project";
 import { plainWarnings } from "./plain-warnings";
 
 test("a person reads no command, and nothing about a part that is cut away", () => {
@@ -15,4 +16,13 @@ test("a person reads no command, and nothing about a part that is cut away", () 
         "The song is shorter than the clip.",
         "The lines that you wrote yourself keep their words, and every other one took the correction.",
     ]);
+});
+
+test("a caption that runs a moment past the end of the clip is cut there, and nobody is told", () => {
+    const engine = [
+        ...opTimeWarnings({ op: "text", text: "alice", from: 1, to: 102.71 }, 102_700_000),
+        ...opTimeWarnings({ op: "layer", id: "l1", endUs: 102_710_000 }, 102_700_000),
+    ];
+    expect(engine).toHaveLength(2);
+    expect(plainWarnings(engine)).toEqual([]);
 });

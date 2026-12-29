@@ -44,6 +44,11 @@
         ]
     },
     {
+        "path": "type.loud",
+        "kind": "flag",
+        "optional": true
+    },
+    {
         "path": "type.spacing",
         "kind": "number",
         "least": -0.1,

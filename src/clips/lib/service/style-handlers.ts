@@ -5,4 +5,8 @@ import { answered } from "./tune-handlers";
 
 /** The style library, as the clips service answers it. */
 export const clipStyleHandlers = ({ renderExport }: Pick<HandlerDeps, "renderExport">) =>
-    styleHandlers({ render: renderLooks(renderExport), guard: answered });
+    styleHandlers({
+        render: renderLooks(renderExport),
+        signalOf: ({ signal }: { signal: AbortSignal }) => signal,
+        guard: answered,
+    });

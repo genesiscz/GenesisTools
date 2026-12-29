@@ -8,6 +8,7 @@ struct SoundPage: View {
     @AppStorage(EditorModel.soundLanesShownKey) private var soundsShown = true
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.soundPage")
         let isSilent = model.waveform.loaded && !model.waveform.hasAudio && model.soundRows.isEmpty, audio = model.project.audio
         let row = context.chosen("sound").flatMap { id in model.soundRows.first { $0.id == id } }
         ToolPage(.sound, says: row?.title ?? Self.says(model)) {
@@ -74,6 +75,7 @@ private struct SoundPresets: View {
     let model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.soundPresets")
         let lane = model.soundRows.first { $0.music != nil }?.lane
         ToolTiles(SoundPreset.all, chosen: SoundPreset.now(model.project.audio)?.id, title: \.title, pick: { model.edit($0.ops(lane)) }) { preset in
             let voice = 0.86, music = preset.music.map { Loudness.height(Loudness.volume($0)) } ?? 0
@@ -97,11 +99,11 @@ private struct LoudnessTarget: View {
     @AppStorage(EditorModel.loudnessTargetKey) private var target = -16.0
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.loudnessTarget")
         ToolLine("Same loudness") {
-            InspectorNumberField("Loudness in LUFS", .init(target, in: -30 ... -8, step: 0.5, words: { NumberWords.plain($0, 1) }) { target = $0 }).fontWeight(.bold).fontDesign(.rounded)
+            InspectorNumberField("Loudness in LUFS", .init(target, in: -30 ... -8, step: 0.5, words: Loudness.lufsWords) { target = $0 }, width: 76).fontWeight(.bold).fontDesign(.rounded)
                 .foregroundStyle(RecorderPalette.text).frame(height: 28).padding(.horizontal, 8).background(RecorderPalette.well, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .instantTooltip("\u{2212}14 is what YouTube and TikTok play at, \u{2212}16 is speech on the web").accessibilityIdentifier("recorder.audio.lufs")
-            Text("LUFS").font(.system(size: 12)).foregroundStyle(RecorderPalette.dim)
             Button(model.isNormalizing ? "Measuring\u{2026}" : "Set it") { model.normalizeLoudness(target: target) }.buttonStyle(EditorKeyStyle(height: 28)).disabled(model.isNormalizing)
                 .instantTooltip("Measures the movie and turns it to this loudness").accessibilityIdentifier("recorder.audio.normalize")
         }
@@ -115,6 +117,7 @@ private struct SoundRowValues: View {
     let row: EditorSoundRow
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.soundRowValues")
         ToolSection(row.title, value: model.says(row)) {
             ToolSlider("Loud", Loudness.db(row.volume), in: Loudness.off...row.loudest, step: 1, id: "recorder.audio.row.level", spoken: "Loudness of \(row.title)", words: Loudness.words) { model.setLoudness(row, db: $0) }
             if EditorModel.lanePartsMute(row.lane) {
@@ -145,11 +148,16 @@ private struct MusicValues: View {
     @State private var preview = AudioPreviewPlayer()
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.musicValues")
         ToolSection("Music") {
             HStack(spacing: 8) {
                 Image(systemName: isMissing ? "exclamationmark.triangle.fill" : "music.note").foregroundStyle(isMissing ? Color.red : ToolNames[.sound].signColor)
-                Text(verbatim: URL(fileURLWithPath: music.file).lastPathComponent).font(.system(size: 13, weight: .semibold)).foregroundStyle(RecorderPalette.text).lineLimit(1).truncationMode(.middle)
-                    .instantTooltip(isMissing ? "The file is gone, so the movie plays without music: \(music.file)" : music.file)
+                if isMissing {
+                    Text(verbatim: URL(fileURLWithPath: music.file).lastPathComponent).font(.system(size: 13, weight: .semibold)).foregroundStyle(RecorderPalette.text).lineLimit(1).truncationMode(.middle)
+                        .instantTooltip("The file is gone, so the movie plays without music: \(music.file)")
+                } else {
+                    PathLabel(path: music.file, font: .system(size: 13, weight: .semibold), showIcons: false, title: URL(fileURLWithPath: music.file).lastPathComponent, color: RecorderPalette.text)
+                }
                 Spacer(minLength: 4)
                 if !isMissing {
                     IconButton(systemName: preview.isPlaying ? "stop.fill" : "play.fill", tooltip: preview.isPlaying ? "Stop" : "Hear the music alone", size: 11) { listen() }.accessibilityIdentifier("recorder.audio.music.preview")
@@ -184,7 +192,7 @@ private struct MusicValues: View {
     private func listen() {
         if preview.isPlaying { return preview.stop() }
         do {
-            try preview.play(URL(fileURLWithPath: music.file), volume: Float(max(0.2, music.volume)), from: Double(music.startMs ?? 0) / 1000)
+            try preview.play(URL(fileURLWithPath: music.file), volume: AudioPreviewPlayer.volume(of: music), from: Double(music.startMs ?? 0) / 1000)
         } catch {
             HubPerf.log("recorder.music.preview failed for \(music.file): \(error.localizedDescription)")
             model.show("The music file could not be played: \(error.localizedDescription)", error: true)
@@ -195,20 +203,27 @@ private struct MusicValues: View {
 /// The music goes down while somebody talks.
 private struct UnderVoiceValues: View {
     let model: EditorModel
+    @GenReduceMotion private var reduceMotion
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.underVoiceValues")
         let audio = model.project.audio, under = audio.underVoiceDb, ducking = audio.ducking
         ToolSection("Under the voice") {
             if under > 0 {
+                VStack(alignment: .leading, spacing: 5) {
                 ToolSlider("Goes down", -under, in: -40...0, step: 1, id: "recorder.audio.ducking.db", spoken: "How far the music goes down", words: { "\(NumberWords.whole($0)) dB" }) { value in model.setUnderVoice { $0.db = -value } }
                 ToolSlider("How fast", Double(ducking?.fadeMs ?? 300), in: 0...2000, step: 10, id: "recorder.audio.ducking.fade", words: NumberWords.ms) { value in model.setUnderVoice { $0.fadeMs = Int(value) } }
                 listens("The words", "recorder.audio.ducking.transcript", \.transcript)
                 listens("Spoken files", "recorder.audio.ducking.voiceovers", \.voiceovers)
-                if let hint = MusicDuckHint.text(model.project, hasTranscript: !model.zoom.captionLines.isEmpty) { InspectorNote(hint) }
+                if let hint = MusicDuckHint.text(model.project, hasTranscript: !model.zoom.captionLines.isEmpty, way: model.writesWords == nil ? "Captions tab → Transcribe" : "the tool Words can write it down") { InspectorNote(hint) }
+                }
+                .clipped()
+                .transition(.genReveal)
             }
         } trailing: {
-            Toggle(isOn: Binding(get: { under > 0 }, set: { on in model.setUnderVoice { $0.db = on ? 12 : 0 } })) { EmptyView() }.toggleStyle(EditorSwitchStyle()).fixedSize()
+            Toggle(isOn: Binding(get: { under > 0 }, set: { on in model.setUnderVoice { $0.db = on ? 12 : 0 } }).disclosing(reduceMotion: reduceMotion)) { EmptyView() }.toggleStyle(EditorSwitchStyle()).fixedSize()
                 .accessibilityLabel("The music goes down under the voice").accessibilityIdentifier("recorder.audio.ducking")
+                .instantTooltip(under > 0 ? "The music keeps its level while somebody talks" : "The music goes down while somebody talks")
         }
     }
 
@@ -223,6 +238,7 @@ private struct SoundPicture: View {
     let peaks: [Float]
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.soundPicture")
         Canvas { context, size in
             guard !peaks.isEmpty else { return }
             let steps = 22, part = max(1, peaks.count / steps)
@@ -238,5 +254,14 @@ private struct SoundPicture: View {
             hill.addLine(to: CGPoint(x: size.width, y: size.height))
             context.fill(hill, with: .color(ToolNames[.sound].color))
         }
+    }
+}
+
+extension Binding where Value == Bool {
+    /// A switch that shows or hides controls: they come and go on the disclosure's curve, at once under Reduce Motion.
+    func disclosing(reduceMotion: Bool) -> Binding<Bool> {
+        Binding(get: { wrappedValue }, set: { on in
+            GenMotion.perform(expanding: on, reduceMotion: reduceMotion) { wrappedValue = on }
+        })
     }
 }

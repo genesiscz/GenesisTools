@@ -4,6 +4,7 @@ import SwiftUI
 extension EditorModel {
     /// Corrects a caption line's words (nil drops the fix, "" hides the line): the `fixLine` op.
     func fixCaption(_ line: CaptionTrack.Line, text: String?) {
+        if let writesWords { return writesWords(.line(atSec: Double(line.fromUs) / 1_000_000, text: (text ?? line.text).trimmingCharacters(in: .whitespacesAndNewlines))) }
         let from = EditOpDiff.seconds(line.fromUs)
         if let text {
             edit([.fixLine(EditOp.FixLine(from: from, text: String(text.prefix(300)).trimmingCharacters(in: .whitespacesAndNewlines)))])
@@ -16,7 +17,27 @@ extension EditorModel {
     /// one "Caption Fix" undo step, and EditOpDiff sends fixLine or unfixLine from the gesture's mark. Empty words keep
     /// the last fix (only the eye button hides a line), and the transcript's own words take the fix back.
     func typeCaption(_ line: CaptionTrack.Line, text: String) {
-        change { $0.transcript = Self.typedCaption($0.transcript, line: line, text: text) }
+        guard writesWords != nil else { return change { $0.transcript = Self.typedCaption($0.transcript, line: line, text: text) } }
+        // The other writer gets a line when the hands rest, and not with every letter.
+        typing?.cancel()
+        // Another line that still waits goes now, or typing here would drop it.
+        if let waiting = typedLine, waiting.line.fromUs != line.fromUs { flushTyping() }
+        typedLine = (line, text)
+        typing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            self?.flushTyping()
+        }
+    }
+
+    /// Hands the typed words that still wait to their writer now: a save and a close must not lose them.
+    func flushTyping() {
+        typing?.cancel()
+        typing = nil
+        guard let waiting = typedLine else { return }
+        typedLine = nil
+        guard !waiting.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        fixCaption(waiting.line, text: waiting.text)
     }
 
     nonisolated static func typedCaption(_ transcript: EditProject.TranscriptSettings?, line: CaptionTrack.Line,
@@ -38,6 +59,7 @@ extension EditorModel {
     /// turns the captions on. The first run may ask for the AI vault key in this app.
     func transcribe() {
         guard !isTranscribing else { return }
+        HubMainBusy.measure("recorder.captions.transcribe")
         isTranscribing = true
         show("Transcribing the movie…", error: false)
         // `tools recorder transcribe` is movie.transcript(): it hears the tracks the export plays, on the movie's clock.
@@ -76,6 +98,7 @@ extension EditorModel {
         let has = zoom.reloadCaptions()
         if has != hasTranscript { hasTranscript = has }
         guard zoom.captionLines != before else { return }
+        awaitedWords = pickedSeconds
         lineWords = nil
         refreshFrame()
         if Self.transcriptAffectsSound(project) { rebuild() }
@@ -86,6 +109,7 @@ extension EditorModel {
     func replaceWords(find: String, replace: String) {
         let find = find.trimmingCharacters(in: .whitespaces)
         guard !find.isEmpty else { return }
+        if let writesWords { return writesWords(.everywhere(find: find, replace: replace)) }
         movie("replaceWords", ["find": find, "replace": replace],
               argv: ["recorder", "replace-words", store.url.path, "--find", find, "--replace", replace]) { [weak self] result, _ in
             guard let self else { return }

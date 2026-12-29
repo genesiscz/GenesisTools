@@ -39,10 +39,12 @@ export const wideWishes = (read: ReadValues): WideWishes => read(wideLayout.id, 
 type Laid = Extract<LayoutSpan, { kind: "parts" }>;
 
 /** The stretches in which something else shows than the stream. */
-const wideParts = defineFact<Laid[]>({
+export const wideParts = defineFact<Laid[]>({
     id: "wide-parts",
     phrase: "the picture is as wide as the stream",
-    none: () => "the stream shows all there is already",
+    none: ({ context }) =>
+        context.layout.flatMap((span) => (span.kind === "source" && span.why ? [span.why] : []))[0] ??
+        "the stream shows all there is already",
     find({ context }) {
         const spans = context.layout.flatMap((span) => (span.kind === "parts" ? [span] : []));
         return spans.length === 0
@@ -54,12 +56,27 @@ const wideParts = defineFact<Laid[]>({
                       peakSec: spans[0].fromSec,
                       score: 1,
                       sure: 1,
-                      say: "in the stream his face is small, and its frames stand over the game",
+                      say: spans.every(({ parts }) => parts.every(({ part }) => part === "picture"))
+                          ? "lists and bars of the stream stand over the picture"
+                          : "in the stream his face is small, and its frames stand over the game",
                       data: spans,
                   },
               ];
     },
 });
+
+/** The layers of the laid stretches, and the sentence that says what was done. */
+export function laidParts(spans: readonly Laid[], context: Scene["context"], picture: string): Built {
+    const named = [...Map.groupBy(spans, ({ layout }) => layout)].map(([layout, own]: [LayoutId, Laid[]]) => {
+        const times = own.map(({ fromSec, toSec }) => `${fromSec.toFixed(1)} to ${toSec.toFixed(1)} s`);
+        return `"${layoutRow(layout).title}" (${listed(times)})`;
+    });
+    return {
+        ops: spans.flatMap((span): EditOp[] => partLayers(span, context)),
+        does: `Lay the ${picture} picture out as ${listed(named)}`,
+        note: "It changes only where a scene or a sentence ends.",
+    };
+}
 
 export class WideLayout extends ClipEffect<typeof PARAMS> {
     readonly id = "wide-layout";
@@ -74,16 +91,7 @@ export class WideLayout extends ClipEffect<typeof PARAMS> {
     readonly when = wideParts;
 
     build(moment: Moment, _values: unknown, { context }: Scene): Built {
-        const spans = wideParts.of(moment) ?? [];
-        const named = [...Map.groupBy(spans, ({ layout }) => layout)].map(([layout, own]: [LayoutId, Laid[]]) => {
-            const times = own.map(({ fromSec, toSec }) => `${fromSec.toFixed(1)} to ${toSec.toFixed(1)} s`);
-            return `"${layoutRow(layout).title}" (${listed(times)})`;
-        });
-        return {
-            ops: spans.flatMap((span): EditOp[] => partLayers(span, context)),
-            does: `Lay the wide picture out as ${listed(named)}`,
-            note: "It changes only where a scene or a sentence ends.",
-        };
+        return laidParts(wideParts.of(moment) ?? [], context, "wide");
     }
 }
 

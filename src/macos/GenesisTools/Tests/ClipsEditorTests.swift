@@ -7,6 +7,16 @@ import XCTest
 /// The page of one clip: its measures, its keys and the small pictures of its timeline.
 @MainActor
 final class ClipsEditorTests: ClipsWindowCase {
+    /// The arrow keys wait for the hands to rest; by then another clip can be open.
+    func testArrowKeysOfOneClipDoNotMoveAnElementOfTheNext() async throws {
+        let backend = try fixture(), model = try await openWindow(backend, clip: "the-bridge")
+        try await until("the elements") { !model.items.isEmpty }
+        model.nudge(text: try XCTUnwrap(model.items.first), 0.01, 0)
+        model.open(clip: "wrong-message")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertFalse(backend.calls.contains("item.get"), "nothing of the other clip is asked for")
+    }
+
     /// The tools of a clip stand between the ones that both editors share, in the one order of ToolNames.
     func testTheRailOfAClipHasItsOwnToolsAndTheSharedOnesInOneOrder() async throws {
         let model = try await openWindow(try fixture(), clip: "the-bridge")
@@ -139,7 +149,7 @@ final class ClipsEditorTests: ClipsWindowCase {
         XCTAssertEqual(texts.count, 2)
         model.set(texts[0], ["look": .text("neon")], named: "Style")
         await model.changing?.value
-        model.copyLook(of: try XCTUnwrap(model.item(texts[0].id)))
+        model.copyLook(of: try XCTUnwrap(model.item(texts[0].id)), to: [texts[1].id])
         await model.changing?.value
         XCTAssertEqual(model.textItems(notes: false).map(\.look), ["neon", "neon"])
         XCTAssertEqual(model.item("note-1")?.look, "bar-plate")
@@ -190,6 +200,24 @@ final class ClipsEditorTests: ClipsWindowCase {
         XCTAssertTrue(state.isFitted)
     }
 
+    /// Music had no block at all, and a voice of 20 s was as wide as one of half a second.
+    func testAddedMusicAndAVoiceStandInFullOverTheSongsOfTheStream() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        let clip = try XCTUnwrap(model.clip.value), you = ClipsItem.Maker(who: .you)
+        let items = [ClipsItem(id: "music", kind: "music", title: "night chase", fromSec: 0, toSec: 30, box: nil, by: you, depth: 0),
+                     ClipsItem(id: "v1", kind: "voiceover", title: "said", fromSec: 8, toSec: 28, box: nil, by: you, depth: 0)]
+        var content = TimelineContent(clip: clip, titles: [:], items: items, tool: .sound)
+        let bars = content.bars.filter { $0.lane == .music }
+        XCTAssertEqual(bars.map(\.id).sorted(), ["music", "v1"])
+        XCTAssertEqual(bars.first { $0.id == "v1" }?.to, 28)
+        XCTAssertEqual(bars.first { $0.id == "music" }?.moves, false, "it lies under the whole clip")
+        XCTAssertEqual(Set(bars.map(\.row)), [0, 1])
+        content.music = [3...9]
+        let layout = TimelineLayout(size: CGSize(width: 900, height: 420), content: content), scale = ClipWindow(duration: content.duration, width: 900)
+        for bar in bars { XCTAssertFalse(layout.barFrame(bar, scale: scale).intersects(layout.musicFrame), bar.id) }
+        XCTAssertGreaterThan(layout.musicFrame.height, 10)
+    }
+
     /// With texts, zooms and music in a clip the film strip went away as soon as the tool Picture was open.
     func testACrowdedTimelineKeepsThePicturesAndTheOpenLane() async throws {
         let model = try await openWindow(try fixture(), clip: "the-bridge")
@@ -202,6 +230,25 @@ final class ClipsEditorTests: ClipsWindowCase {
             XCTAssertGreaterThan(rows.pictureFrame.height, 20, "\(lane) in \(window)")
             XCTAssertNotNil(rows.frames[lane], "\(lane) in \(window)")
             XCTAssertTrue(rows.frames.values.allSatisfy { $0.maxY <= rows.size.height }, "\(lane) in \(window)")
+        }
+    }
+
+    /// The page of the sound adds music and voices, and their row went away first when the clip had something in every lane.
+    func testThePageOfTheSoundKeepsTheRowOfWhatWasAdded() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        var content = try XCTUnwrap(model.content)
+        for added in 1...3 {
+            let lanes: [(TimelineLane, Int)] = [(.text, 3), (.zoom, 2), (.onTop, 1), (.effects, 2), (.music, added)]
+            content.bars = lanes.flatMap { lane, rows in (0..<rows).map { TimelineContent.Bar(id: "\(lane)\($0)", title: "One", from: 1, to: 4, state: .accepted, row: $0, lane: lane) } }
+            content.focus = TimelineLane.of(tool: .sound)
+            for window in [CGFloat(720), 900, 1100] {
+                let rows = TimelineLayout(size: CGSize(width: 900, height: TimelineLayout.height(window: window)), content: content)
+                XCTAssertNotNil(rows.frames[.sound], "\(added) in \(window)")
+                XCTAssertNotNil(rows.frames[.music], "\(added) in \(window)")
+                XCTAssertGreaterThan(rows.blockHeight(.music), 11, "\(added) in \(window)")
+                XCTAssertGreaterThan(rows.pictureFrame.height, 20, "\(added) in \(window)")
+                XCTAssertTrue(rows.frames.values.allSatisfy { $0.maxY <= rows.size.height }, "\(added) in \(window)")
+            }
         }
     }
 
@@ -220,6 +267,48 @@ final class ClipsEditorTests: ClipsWindowCase {
         let rows = CaptionLines.stretches([line("a", 1), line("b", 2), line("c", 3), line("d", 4)]) { $0.fromSec > 2 }
         XCTAssertEqual(rows.map(\.lines.count), [2, 2])
         XCTAssertEqual(rows.map(\.isOut), [true, false])
+    }
+
+    /// The transcript gives a word other seconds than the clip, up to those of its neighbour: the last word of a line has the
+    /// pause after it. A press on it chose nothing, or two words.
+    func testAWordChosenInTheTextComesBackAsThatWord() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        let words = try XCTUnwrap(model.clip.value?.words), desk = DeskFake()
+        XCTAssertGreaterThan(words.count, 10)
+        desk.words = words.indices.map { at in
+            let from = words[at].fromSec + 0.14, next = at + 1 < words.count ? words[at + 1].fromSec + 0.14 : from + 4
+            return DeskWord(text: words[at].text, seconds: from...max(from, next))
+        }
+        model.desk = desk
+        for at in words.indices {
+            model.follow(words: desk.words[at].seconds)
+            XCTAssertEqual(model.chosenWords.map(\.index), [words[at].index])
+            XCTAssertEqual(model.chosenWordSeconds, desk.words[at].seconds)
+        }
+        model.follow(words: desk.words[2].seconds.lowerBound...desk.words[5].seconds.upperBound)
+        XCTAssertEqual(model.chosenWords.map(\.index), words[2...5].map(\.index))
+        desk.words = []
+        XCTAssertNil(model.chosenWordSeconds, "the text is read again")
+    }
+
+    func testTwoListsOfOneSpeechMeetAlsoAfterACorrection() {
+        let heard = ["Tak", "jo,", "je", "to", "tu", "a", "pak", "dál"]
+        XCTAssertEqual(SameWords.places(of: heard, in: heard), heard.indices.map { $0...$0 })
+        XCTAssertEqual(SameWords.places(of: ["tak", "jo", "jetotu", "a", "pak", "dal"], in: heard), [0...0, 1...1, 2...4, 5...5, 6...6, 7...7], "one word for three")
+        XCTAssertEqual(SameWords.places(of: heard, in: ["tak", "jo", "jetotu", "a", "pak", "dal"]), [0...0, 1...1, 2...2, 2...2, 2...2, 3...3, 4...4, 5...5])
+        XCTAssertEqual(SameWords.places(of: heard, in: ["Tak", "jo,", "a", "pak", "dál"]), [0...0, 1...1, nil, nil, nil, 2...2, 3...3, 4...4], "words that nobody reads")
+    }
+
+    /// The list begins empty and reads the words itself. Beside the text of the clip it never began.
+    func testTheDoubtfulWordsAreReadBesideTheText() async throws {
+        try XCTSkipUnless(NSSpellChecker.shared.availableLanguages.contains("cs"), "no dictionary for the words of the fixture")
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        XCTAssertEqual(WordDoubts.find(in: model.clip.value?.words ?? [], language: model.clip.value?.clip.language, defaults: defaults)?.isEmpty, false)
+        // In a stack, as on the page: as the only view of a window even an empty group runs its task.
+        let list = NSHostingView(rootView: VStack(alignment: .leading, spacing: 0) { Text("Words"); WordLists(model: model, isAlone: false) }.environment(\.clipsSkin, .cutouts).frame(width: 320))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 600), styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentView = list
+        try await until("the doubtful words") { list.fittingSize.height > 60 }
     }
 
     func testAWordOfSpeechIsNoMistake() throws {
@@ -298,5 +387,12 @@ final class ClipsEditorTests: ClipsWindowCase {
         let source = StripCut.filled(CGRect(x: 0, y: 0, width: 1, height: 1), aspect: 9.0 / 16, of: CGSize(width: 240, height: 135))
         XCTAssertEqual(source.width / source.height, 9.0 / 16, accuracy: 0.02)
         XCTAssertEqual(source.midX, 120, accuracy: 1)
+    }
+
+    /// A new note goes into the video when nobody changes it, so it says what the clip knows and nothing to replace.
+    func testANewNoteSaysWhatTheClipKnows() {
+        XCTAssertEqual(ClipsDetail.Clip.noteStart(player: "alice", game: "Chess", title: "Night stream"), "alice\nChess")
+        XCTAssertEqual(ClipsDetail.Clip.noteStart(player: "alice", game: nil, title: "Night stream"), "alice")
+        XCTAssertEqual(ClipsDetail.Clip.noteStart(player: nil, game: nil, title: "Night stream"), "Night stream")
     }
 }

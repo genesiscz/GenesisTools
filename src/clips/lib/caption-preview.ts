@@ -134,14 +134,16 @@ export const posterOf = ({ poster }: StylePreview) => (existsSync(poster) ? post
 export async function renderStylePreview(
     plan: StylePreview,
     render: (argv: string[], signal: AbortSignal) => Promise<FaceRun>,
-    signal: AbortSignal
+    signal: AbortSignal,
+    /** The second of the preview that stands for it. */
+    posterSec: number = POSTER_SEC
 ): Promise<void> {
     await renderPreview(plan, render, signal);
 
     try {
         await runVideoCommand({
             command: [
-                ...["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", String(POSTER_SEC), "-i", plan.movie],
+                ...["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", String(posterSec), "-i", plan.movie],
                 ...["-frames:v", "1", "-q:v", "4", plan.poster],
             ],
             signal,

@@ -60,6 +60,7 @@ final class TrainHand {
     /// The finger is here now, in the points of the train.
     func move(to finger: CGPoint, speed: CGFloat = 0, now: Double = ProcessInfo.processInfo.systemUptime) {
         guard let carried, !isLanding else { return }
+        StepPace.step("clips.train.drag")
         at = CGPoint(x: finger.x + (0.5 - carried.grip.x) * carried.size.width, y: finger.y + (0.5 - carried.grip.y) * carried.size.height)
         (self.speed, lastMove) = (speed, now)
         look()
@@ -99,13 +100,16 @@ final class TrainHand {
     /// The finger is up. `move` hears of a clip that has another place now, before the card goes there.
     func drop(_ move: (_ id: String, _ to: Int) -> Void) {
         isLetGo = false
+        StepPace.end("clips.train.drag")
         guard let carried, !isLanding else { return }
+        HubMainBusy.measure("clips.train.drop")
         if to != carried.from { move(carried.id, to) }
         land(landing)
     }
 
     /// Esc: it goes back to where it came from, and the finger that still presses holds nothing.
     func cancel() {
+        StepPace.end("clips.train.drag")
         guard let carried, !isLanding else { return }
         (to, isLetGo) = (carried.from, true)
         land(landing)

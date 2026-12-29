@@ -18,13 +18,20 @@ const annotations = (methods: readonly MethodDescriptor[], openWorld: boolean) =
     openWorldHint: openWorld,
 });
 
+const isRecord = (value: unknown): value is object =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+
 function record(value: unknown): Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : {};
+    return isRecord(value) ? { ...value } : {};
 }
 
 /** `{ from, to, dry }` is what a model writes for `cut(from, to, { dry })`, so the names that are no parameter are options. */
-function withOptions({ positional }: MethodDescriptor, params: Record<string, unknown>): Record<string, unknown> {
-    if (!positional?.includes("options")) {
+export function withOptions(
+    { positional }: MethodDescriptor,
+    params: Record<string, unknown>
+): Record<string, unknown> {
+    // Options that are no object stay as they are, so that the schema refuses them and nothing runs on defaults.
+    if (!positional?.includes("options") || (params.options !== undefined && !isRecord(params.options))) {
         return params;
     }
 
@@ -37,6 +44,10 @@ function withOptions({ positional }: MethodDescriptor, params: Record<string, un
 
 /** Calls a method with its parameters by name, checked against the same schema as in the REPL. */
 async function callMethod(target: object, method: MethodDescriptor, params: unknown): Promise<unknown> {
+    if (params !== undefined && !isRecord(params)) {
+        throw new Error(`params: an object of the parameters by their names. Expected ${signature(method)}`);
+    }
+
     const parsed = method.params.safeParse(withOptions(method, record(params)));
 
     if (!parsed.success) {

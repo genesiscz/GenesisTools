@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
+import { stopSignal } from "@genesiscz/utils/process/child-scope";
 import { slugify } from "@genesiscz/utils/string";
 import { fileNamePart, mp4FileName, regularFileBytes, writeThenPublish } from "./files";
 import type { Clip, ClipMedia, ClipProvider } from "./types";
@@ -91,7 +92,8 @@ export async function downloadClip({
         const status = await writeThenPublish({
             output,
             force,
-            write: (part) => writeWholeClip({ provider, url: chosen.url, output: part, signal }),
+            write: (part) =>
+                writeWholeClip({ provider, url: chosen.url, output: part, lengthSec: clip.durationSec, signal }),
         });
         const bytes = statSync(output).size;
         logger.debug(
@@ -100,7 +102,7 @@ export async function downloadClip({
         );
         return { clip, output, status, bytes, quality: chosen.quality };
     } catch (error) {
-        if (signal?.aborted) {
+        if (stopSignal(signal)?.aborted) {
             throw error;
         }
 

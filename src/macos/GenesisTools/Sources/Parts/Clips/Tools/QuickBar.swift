@@ -6,10 +6,11 @@ struct QuickBar: View {
     let size: CGSize
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.quickBar")
         if !model.player.isPlaying, !model.showsSource, let place = model.quickPlace, model.edit.draft == nil {
-            let box = CGRect(x: place.x * size.width, y: place.y * size.height, width: place.width * size.width, height: place.height * size.height)
+            let box = HandleArea(CGRect(x: place.x * size.width, y: place.y * size.height, width: place.width * size.width, height: place.height * size.height), turn: model.chosenText?.turn(at: model.player.second) ?? 0).bounds
             // Over the thing, and under it where the clip ends.
-            let over = box.minY - 52, y = over > 8 ? over : min(size.height - 48, box.maxY + 14)
+            let over = box.minY - 52, y = Self.isOver(box) ? over : min(size.height - 48, box.maxY + 14)
             // A narrow clip has room for the values that are changed most; the page has the others.
             ViewThatFits(in: .horizontal) {
                 QuickControls(model: model, room: .wide).fixedSize()
@@ -24,6 +25,11 @@ struct QuickBar: View {
     }
 }
 
+extension QuickBar {
+    /// The bar has room over a thing. The dot that turns the thing then stands under it.
+    static func isOver(_ box: CGRect) -> Bool { box.minY - 52 > 8 }
+}
+
 enum QuickRoom: Int { case tight, middle, wide }
 
 private struct QuickControls: View {
@@ -31,6 +37,7 @@ private struct QuickControls: View {
     let room: QuickRoom
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.quickControls")
         if model.chosenLine != nil || model.proposal.map(model.tool) == .captions {
             CaptionBar(model: model, line: model.chosenLine, room: room)
         } else if let item = model.chosenText {
@@ -46,6 +53,7 @@ struct QuickPlate<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.quickPlate")
         HStack(spacing: 1) { content }
             .font(ClipsFont.name(12.5))
             .foregroundStyle(QuickInk.ink)
@@ -94,6 +102,22 @@ private struct QuickSign: View {
     }
 }
 
+/// Who gets the look of a text.
+private struct QuickCopy: View {
+    let model: ClipsWindowModel
+    let item: ClipsItem
+    @State private var isOpen = false
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.quickCopy")
+        QuickSign(symbol: "paintbrush.fill", help: "Copy its look to others") {
+            HubMainBusy.measure("clips.quick.copySheet")
+            isOpen = true
+        }
+            .popover(isPresented: $isOpen, arrowEdge: .bottom) { model.copyPanel(for: item) { isOpen = false } }
+    }
+}
+
 /// Smaller, the value, larger. Each press is one step of Undo.
 struct QuickNumber: View {
     let title: String
@@ -102,6 +126,7 @@ struct QuickNumber: View {
     let by: Double
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.quickNumber")
         HStack(spacing: 0) {
             press("minus", "Smaller", -by)
             Text(verbatim: number.words(number.value)).monospacedDigit().frame(minWidth: 26).accessibilityLabel("\(title), \(number.words(number.value))")
@@ -121,8 +146,12 @@ private struct QuickColor: View {
     @State private var isOpen = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.quickColor")
         let now = shelf.look?["fill.color"]?.text
-        Button { isOpen = true } label: { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(HexColor.color(now ?? "#FFFFFF")).frame(width: 20, height: 20).overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.black.opacity(0.24), lineWidth: 1.5)) }
+        Button {
+            HubMainBusy.measure("clips.quick.colorSheet")
+            isOpen = true
+        } label: { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(HexColor.color(now ?? "#FFFFFF")).frame(width: 20, height: 20).overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.black.opacity(0.24), lineWidth: 1.5)) }
             .buttonStyle(QuickKeyStyle())
             .instantTooltip("Colour of the letters")
             .accessibilityLabel("Colour of the letters")
@@ -149,6 +178,7 @@ private struct CaptionBar: View {
     let room: QuickRoom
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.captionBar")
         let shelf = model.captionShelf, isLine = shelf.scope == CaptionsShelf.line
         QuickPlate {
             if room != .tight {
@@ -179,6 +209,7 @@ private struct QuickMore: View {
     let items: [MenuButtonItem]
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.quickMore")
         MenuButton(style: QuickKeyStyle(), items: { items }) { Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold)) }.instantTooltip("More").accessibilityLabel("More")
     }
 }
@@ -189,6 +220,7 @@ private struct TextBar: View {
     let room: QuickRoom
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.textBar")
         let isNote = model.element?.kind == ClipsKind.note, shelf = isNote ? model.noteShelf : model.textShelf
         QuickPlate {
             if room != .tight {
@@ -199,7 +231,7 @@ private struct TextBar: View {
             QuickLine()
             QuickColor(shelf: shelf)
             if room == .wide { LookQuickMove(shelf, style: QuickKeyStyle()) }
-            QuickSign(symbol: "paintbrush.fill", help: "Copy its look to all \(isNote ? "notes" : "texts")") { model.copyLook(of: item) }.disabled(model.textItems(notes: isNote).count < 2)
+            QuickCopy(model: model, item: item)
             QuickSign(symbol: "trash.fill", help: "Take it out (⌫)") { model.remove(item) }
         }
     }
@@ -211,6 +243,7 @@ private struct EffectBar: View {
     let proposal: ClipsProposal
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.effectBar")
         let params = (proposal.params ?? []).filter { !model.waits($0, in: proposal) }, isLayout = proposal.isLayoutInClip, isIn = model.isIn(proposal)
         QuickPlate {
             Text(verbatim: model.tool(of: proposal) == .text ? "Hook" : model.title(ofEffect: proposal.effect)).lineLimit(1).frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: true, vertical: false).padding(.horizontal, 8)
@@ -241,7 +274,7 @@ extension ClipsWindowModel {
     /// Where the chosen thing stands on the clip at this second; nil when it does not.
     var quickPlace: ClipsBox? {
         let second = player.second
-        if let item = chosenText { return item.holds(second) ? item.box : nil }
+        if let item = chosenText { return item.holds(second) ? item.box(at: second) : nil }
         // The box of a line of captions comes from the effect that writes them.
         if chosenLine != nil { return clip.value?.captions.flatMap { captions in marks.first { $0.proposal == captions.id }?.box } }
         guard let proposal, tool(of: proposal) != .layout else { return nil }

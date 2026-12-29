@@ -42,16 +42,18 @@
                         "about": "Mild words are hidden too, and a scream is softer.",
                         "hides": [
                             "word-300",
+                            "scream-1610",
                             "word-2060",
                             "word-2850"
                         ],
                         "shows": [],
-                        "say": "Hides 3 words. 1 stays, because you said so."
+                        "say": "Hides 3 words and softens 1 scream. 1 stays, because you said so."
                     }
                 ],
                 "words": [
                     {
                         "id": "word-300",
+                        "kind": "word",
                         "fromSec": 3,
                         "toSec": 3.35,
                         "text": "heck",
@@ -63,10 +65,13 @@
                         "cover": null,
                         "wanted": false,
                         "by": "level",
-                        "proposal": null
+                        "proposal": null,
+                        "mix": null,
+                        "ownMix": false
                     },
                     {
                         "id": "word-1510",
+                        "kind": "word",
                         "fromSec": 15.1,
                         "toSec": 15.45,
                         "text": "damn",
@@ -81,10 +86,37 @@
                         },
                         "wanted": true,
                         "by": "level",
-                        "proposal": "bleep-151"
+                        "proposal": "bleep-151",
+                        "mix": {
+                            "sound": "bleep",
+                            "letters": "dots",
+                            "picture": "none",
+                            "loud": 0.5,
+                            "bar": 1
+                        },
+                        "ownMix": false
+                    },
+                    {
+                        "id": "scream-1610",
+                        "kind": "scream",
+                        "fromSec": 16.1,
+                        "toSec": 17.4,
+                        "text": "",
+                        "reads": "",
+                        "level": null,
+                        "estimated": false,
+                        "censored": false,
+                        "hidden": false,
+                        "cover": null,
+                        "wanted": false,
+                        "by": "level",
+                        "proposal": null,
+                        "mix": null,
+                        "ownMix": false
                     },
                     {
                         "id": "word-1800",
+                        "kind": "word",
                         "fromSec": 18,
                         "toSec": 18.4,
                         "text": "damned",
@@ -96,10 +128,13 @@
                         "cover": null,
                         "wanted": true,
                         "by": "hand",
-                        "proposal": null
+                        "proposal": null,
+                        "mix": null,
+                        "ownMix": false
                     },
                     {
                         "id": "word-2060",
+                        "kind": "word",
                         "fromSec": 20.6,
                         "toSec": 20.95,
                         "text": "crap",
@@ -111,10 +146,13 @@
                         "cover": null,
                         "wanted": false,
                         "by": "level",
-                        "proposal": null
+                        "proposal": null,
+                        "mix": null,
+                        "ownMix": false
                     },
                     {
                         "id": "word-2620",
+                        "kind": "word",
                         "fromSec": 26.2,
                         "toSec": 26.6,
                         "text": "",
@@ -129,10 +167,19 @@
                         },
                         "wanted": true,
                         "by": "level",
-                        "proposal": "bleep-262"
+                        "proposal": "bleep-262",
+                        "mix": {
+                            "sound": "bleep",
+                            "letters": "dots",
+                            "picture": "none",
+                            "loud": 0.5,
+                            "bar": 1
+                        },
+                        "ownMix": false
                     },
                     {
                         "id": "word-2850",
+                        "kind": "word",
                         "fromSec": 28.5,
                         "toSec": 28.8,
                         "text": "heck",
@@ -144,19 +191,35 @@
                         "cover": null,
                         "wanted": false,
                         "by": "level",
-                        "proposal": null
+                        "proposal": null,
+                        "mix": null,
+                        "ownMix": false
                     }
                 ],
-                "say": "2 of 6 words hidden.",
+                "say": "6 rude words, 2 of them hidden.",
                 "byHand": 1,
-                "open": []
+                "open": [],
+                "openSay": null,
+                "mix": {
+                    "sound": "bleep",
+                    "letters": "dots",
+                    "picture": "none",
+                    "loud": 0.5,
+                    "bar": 1
+                },
+                "set": "television",
+                "offer": {
+                    "text": "crap",
+                    "rude": false,
+                    "say": "You let “crap” be heard in 3 clips. Let it always be heard?"
+                }
             }
         },
         "audience.turn": {
             "params": {
                 "clipId": "clip-1",
-                "at": [
-                    15.2
+                "ids": [
+                    "word-1510"
                 ],
                 "hidden": false
             },
@@ -1192,16 +1255,18 @@
                             "about": "Mild words are hidden too, and a scream is softer.",
                             "hides": [
                                 "word-300",
+                                "scream-1610",
                                 "word-2060",
                                 "word-2850"
                             ],
                             "shows": [],
-                            "say": "Hides 3 words. 1 stays, because you said so."
+                            "say": "Hides 3 words and softens 1 scream. 1 stays, because you said so."
                         }
                     ],
                     "words": [
                         {
                             "id": "word-300",
+                            "kind": "word",
                             "fromSec": 3,
                             "toSec": 3.35,
                             "text": "heck",
@@ -1213,10 +1278,13 @@
                             "cover": null,
                             "wanted": false,
                             "by": "level",
-                            "proposal": null
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
                         },
                         {
                             "id": "word-1510",
+                            "kind": "word",
                             "fromSec": 15.1,
                             "toSec": 15.45,
                             "text": "damn",
@@ -1231,10 +1299,37 @@
                             },
                             "wanted": true,
                             "by": "level",
-                            "proposal": "bleep-151"
+                            "proposal": "bleep-151",
+                            "mix": {
+                                "sound": "bleep",
+                                "letters": "dots",
+                                "picture": "none",
+                                "loud": 0.5,
+                                "bar": 1
+                            },
+                            "ownMix": false
+                        },
+                        {
+                            "id": "scream-1610",
+                            "kind": "scream",
+                            "fromSec": 16.1,
+                            "toSec": 17.4,
+                            "text": "",
+                            "reads": "",
+                            "level": null,
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": false,
+                            "by": "level",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
                         },
                         {
                             "id": "word-1800",
+                            "kind": "word",
                             "fromSec": 18,
                             "toSec": 18.4,
                             "text": "damned",
@@ -1246,10 +1341,13 @@
                             "cover": null,
                             "wanted": true,
                             "by": "hand",
-                            "proposal": null
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
                         },
                         {
                             "id": "word-2060",
+                            "kind": "word",
                             "fromSec": 20.6,
                             "toSec": 20.95,
                             "text": "crap",
@@ -1261,10 +1359,13 @@
                             "cover": null,
                             "wanted": false,
                             "by": "level",
-                            "proposal": null
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
                         },
                         {
                             "id": "word-2620",
+                            "kind": "word",
                             "fromSec": 26.2,
                             "toSec": 26.6,
                             "text": "",
@@ -1279,10 +1380,19 @@
                             },
                             "wanted": true,
                             "by": "level",
-                            "proposal": "bleep-262"
+                            "proposal": "bleep-262",
+                            "mix": {
+                                "sound": "bleep",
+                                "letters": "dots",
+                                "picture": "none",
+                                "loud": 0.5,
+                                "bar": 1
+                            },
+                            "ownMix": false
                         },
                         {
                             "id": "word-2850",
+                            "kind": "word",
                             "fromSec": 28.5,
                             "toSec": 28.8,
                             "text": "heck",
@@ -1294,14 +1404,2943 @@
                             "cover": null,
                             "wanted": false,
                             "by": "level",
-                            "proposal": null
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
                         }
                     ],
-                    "say": "2 of 6 words hidden.",
+                    "say": "6 rude words, 2 of them hidden.",
                     "byHand": 1,
-                    "open": []
+                    "open": [],
+                    "openSay": null,
+                    "mix": {
+                        "sound": "bleep",
+                        "letters": "dots",
+                        "picture": "none",
+                        "loud": 0.5,
+                        "bar": 1
+                    },
+                    "set": "television",
+                    "offer": {
+                        "text": "crap",
+                        "rude": false,
+                        "say": "You let “crap” be heard in 3 clips. Let it always be heard?"
+                    }
                 },
                 "warnings": []
+            }
+        },
+        "audience.how": {
+            "params": {
+                "clipId": "clip-1",
+                "set": "duck",
+                "values": {
+                    "loud": 0.4
+                }
+            },
+            "result": {
+                "clip": {
+                    "version": 1,
+                    "id": "streamer-a-moment-1",
+                    "title": "A long night",
+                    "streamer": "streamer-a",
+                    "language": "cs",
+                    "movie": "/clips/streamer-a-moment-1/movie.mp4",
+                    "durationSec": 35,
+                    "source": {
+                        "site": "twitch",
+                        "url": "https://www.twitch.tv/videos/1000001",
+                        "fromSec": 3600,
+                        "toSec": 3635,
+                        "startedAt": "2026-01-02T10:00:00.000Z",
+                        "chat": null
+                    },
+                    "candidateId": "twitch-1000001-1",
+                    "createdAt": "2026-01-02T10:00:00.000Z"
+                },
+                "facts": {
+                    "scanned": true,
+                    "sensors": [
+                        {
+                            "id": "webcam",
+                            "version": 1
+                        }
+                    ],
+                    "counts": {
+                        "webcam-box": 2,
+                        "head": 150
+                    },
+                    "webcam": {
+                        "x": 0.74,
+                        "y": 0,
+                        "width": 0.26,
+                        "height": 0.31
+                    }
+                },
+                "proposals": [
+                    {
+                        "effect": "face-over-game",
+                        "momentSec": 0,
+                        "atSec": 0,
+                        "toSec": 30,
+                        "size": "small",
+                        "score": 0.95,
+                        "reason": "Put the face above and the game below (0.0 to 30.0 s), because the webcam is small (25% of the width). A tall crop would show only one of the two.",
+                        "ops": [
+                            {
+                                "op": "frame",
+                                "aspect": "9:16",
+                                "fit": "cover",
+                                "background": {
+                                    "kind": "color",
+                                    "colors": [
+                                        "#000000"
+                                    ]
+                                },
+                                "padding": 0,
+                                "cornerRadius": 0,
+                                "shadow": false
+                            },
+                            {
+                                "op": "layerAdd",
+                                "kind": "video",
+                                "source": "movie",
+                                "crop": {
+                                    "x": 0.2201,
+                                    "y": 0,
+                                    "width": 0.5109,
+                                    "height": 1
+                                },
+                                "name": "Game",
+                                "startUs": 0,
+                                "endUs": 30000000,
+                                "x": 0.5,
+                                "y": 0.688,
+                                "width": 1
+                            },
+                            {
+                                "op": "layerAdd",
+                                "kind": "video",
+                                "source": "movie",
+                                "crop": {
+                                    "x": 0.7429,
+                                    "y": 0.0047,
+                                    "width": 0.2532,
+                                    "height": 0.3046
+                                },
+                                "name": "Face",
+                                "startUs": 0,
+                                "endUs": 30000000,
+                                "x": 0.5,
+                                "y": 0.19,
+                                "width": 1
+                            }
+                        ],
+                        "values": {
+                            "face-height": 0.3807,
+                            "swap": false,
+                            "face-part": {
+                                "x": 0.7429,
+                                "y": 0.0047,
+                                "width": 0.2532,
+                                "height": 0.3046
+                            },
+                            "game-part": {
+                                "x": 0.2201,
+                                "y": 0,
+                                "width": 0.5109,
+                                "height": 1
+                            }
+                        },
+                        "id": "face-over-game-0",
+                        "state": "accepted",
+                        "params": [
+                            {
+                                "id": "face-height",
+                                "label": "Height of the face",
+                                "kind": "number",
+                                "min": 0.2,
+                                "max": 0.7,
+                                "step": 0.01,
+                                "unit": "percent",
+                                "default": null,
+                                "main": true,
+                                "part": "seam"
+                            },
+                            {
+                                "id": "swap",
+                                "label": "Game above, face below",
+                                "kind": "switch",
+                                "default": false,
+                                "main": true
+                            },
+                            {
+                                "id": "face-part",
+                                "label": "Part of the webcam",
+                                "kind": "box",
+                                "of": "source",
+                                "default": null,
+                                "main": true,
+                                "part": "face"
+                            },
+                            {
+                                "id": "game-part",
+                                "label": "Part of the game",
+                                "kind": "box",
+                                "of": "source",
+                                "default": null,
+                                "part": "game"
+                            }
+                        ],
+                        "changed": false,
+                        "may": {
+                            "move": false,
+                            "stretch": false
+                        },
+                        "handles": [],
+                        "seenAtSec": 1,
+                        "nothingToChange": null
+                    },
+                    {
+                        "effect": "acting-captions",
+                        "momentSec": 9,
+                        "atSec": 9,
+                        "toSec": 12.6,
+                        "size": "small",
+                        "score": 0.75,
+                        "reason": "Add captions, 9 words in 3 short groups, because most people watch without sound.",
+                        "ops": [
+                            {
+                                "op": "text",
+                                "from": 9,
+                                "to": 9.8,
+                                "text": "Tohle nejde",
+                                "x": 0.5,
+                                "y": 0.431,
+                                "size": 0.084,
+                                "style": "plain",
+                                "animate": {
+                                    "kind": "fade",
+                                    "ms": 100
+                                },
+                                "block": {
+                                    "width": 0.62,
+                                    "align": "center"
+                                }
+                            },
+                            {
+                                "op": "text",
+                                "from": 9.8,
+                                "to": 11.4,
+                                "text": "To přece nikdo nečekal",
+                                "x": 0.5,
+                                "y": 0.431,
+                                "size": 0.084,
+                                "style": "plain",
+                                "animate": {
+                                    "kind": "fade",
+                                    "ms": 100
+                                },
+                                "block": {
+                                    "width": 0.62,
+                                    "align": "center"
+                                }
+                            }
+                        ],
+                        "values": {
+                            "size": 1,
+                            "place": {
+                                "x": 0.5,
+                                "y": 0.431
+                            },
+                            "words": 4,
+                            "lines": [
+                                {
+                                    "fromSec": 9,
+                                    "toSec": 9.8,
+                                    "text": "Tohle nejde"
+                                },
+                                {
+                                    "fromSec": 9.8,
+                                    "toSec": 11.4,
+                                    "text": "To přece nikdo nečekal"
+                                }
+                            ],
+                            "capitals": "loud",
+                            "loud-larger": true,
+                            "plate": false
+                        },
+                        "id": "acting-captions-90",
+                        "state": "accepted",
+                        "params": [
+                            {
+                                "id": "size",
+                                "label": "Size",
+                                "kind": "number",
+                                "min": 0.5,
+                                "max": 1.6,
+                                "step": 0.05,
+                                "unit": "times",
+                                "default": 1,
+                                "main": true,
+                                "part": "size"
+                            },
+                            {
+                                "id": "place",
+                                "label": "Place",
+                                "kind": "place",
+                                "default": null,
+                                "main": true
+                            },
+                            {
+                                "id": "words",
+                                "label": "Words at a time",
+                                "kind": "number",
+                                "min": 1,
+                                "max": 7,
+                                "step": 1,
+                                "unit": "count",
+                                "default": 4,
+                                "main": true
+                            },
+                            {
+                                "id": "lines",
+                                "label": "The words",
+                                "kind": "lines",
+                                "maxChars": 80,
+                                "default": null
+                            },
+                            {
+                                "id": "capitals",
+                                "label": "Capital letters",
+                                "kind": "choice",
+                                "options": [
+                                    {
+                                        "id": "loud",
+                                        "title": "Loud words"
+                                    },
+                                    {
+                                        "id": "all",
+                                        "title": "Everything"
+                                    },
+                                    {
+                                        "id": "none",
+                                        "title": "Nothing"
+                                    }
+                                ],
+                                "default": "loud"
+                            },
+                            {
+                                "id": "loud-larger",
+                                "label": "Loud words are larger",
+                                "kind": "switch",
+                                "default": true
+                            },
+                            {
+                                "id": "plate",
+                                "label": "On a dark plate",
+                                "kind": "switch",
+                                "default": false
+                            }
+                        ],
+                        "changed": false,
+                        "may": {
+                            "move": false,
+                            "stretch": false
+                        },
+                        "handles": [
+                            {
+                                "kind": "text",
+                                "fromSec": 9,
+                                "toSec": 9.8,
+                                "box": {
+                                    "x": 0.28958000000000006,
+                                    "y": 0.40313541666666663,
+                                    "width": 0.42083999999999994,
+                                    "height": 0.05572916666666667
+                                },
+                                "text": "Tohle nejde",
+                                "place": "place",
+                                "size": "size",
+                                "words": "lines"
+                            },
+                            {
+                                "kind": "text",
+                                "fromSec": 9.8,
+                                "toSec": 11.4,
+                                "box": {
+                                    "x": 0.22459339999999994,
+                                    "y": 0.37527083333333333,
+                                    "width": 0.5508132000000001,
+                                    "height": 0.11145833333333334
+                                },
+                                "text": "To přece nikdo nečekal",
+                                "place": "place",
+                                "size": "size",
+                                "words": "lines"
+                            }
+                        ],
+                        "seenAtSec": 9.4,
+                        "nothingToChange": null
+                    },
+                    {
+                        "effect": "punch-in",
+                        "momentSec": 12,
+                        "atSec": 11.65,
+                        "toSec": 15.2,
+                        "size": "large",
+                        "score": 0.767,
+                        "reason": "Zoom on the face at 11.7 s, because somebody laughs for 1.4 s.",
+                        "ops": [
+                            {
+                                "op": "zoom",
+                                "from": 11.65,
+                                "to": 15.2,
+                                "scale": 1.174,
+                                "focus": {
+                                    "x": 0.482,
+                                    "y": 0.2
+                                },
+                                "easeInMs": 450,
+                                "easeOutMs": 700,
+                                "target": "canvas"
+                            }
+                        ],
+                        "values": {
+                            "strength": 1.174,
+                            "speed": 0.45,
+                            "target": {
+                                "x": 0.482,
+                                "y": 0.2
+                            },
+                            "when": {
+                                "fromSec": 11.65,
+                                "toSec": 15.2
+                            }
+                        },
+                        "id": "punch-in-120",
+                        "state": "accepted",
+                        "params": [
+                            {
+                                "id": "strength",
+                                "label": "How close",
+                                "kind": "number",
+                                "min": 1.05,
+                                "max": 2.2,
+                                "step": 0.05,
+                                "unit": "times",
+                                "default": null,
+                                "main": true,
+                                "help": "Without a choice about 1.15×"
+                            },
+                            {
+                                "id": "speed",
+                                "label": "How long it takes to get there",
+                                "kind": "number",
+                                "min": 0.1,
+                                "max": 2.5,
+                                "step": 0.05,
+                                "unit": "seconds",
+                                "default": 0.45,
+                                "main": true
+                            },
+                            {
+                                "id": "target",
+                                "label": "What it goes to",
+                                "kind": "place",
+                                "default": null
+                            },
+                            {
+                                "id": "when",
+                                "label": "When",
+                                "kind": "span",
+                                "minSec": 0.6,
+                                "maxSec": 12,
+                                "default": null
+                            }
+                        ],
+                        "changed": false,
+                        "may": {
+                            "move": true,
+                            "stretch": true
+                        },
+                        "handles": [],
+                        "seenAtSec": 13.425,
+                        "nothingToChange": null
+                    },
+                    {
+                        "id": "three-hooks-0",
+                        "effect": "three-hooks",
+                        "atSec": 0,
+                        "toSec": 30,
+                        "size": "star",
+                        "reason": "The webcam is small, so it stands above the game.",
+                        "score": 0.8,
+                        "ops": [
+                            {
+                                "op": "frame",
+                                "aspect": "9:16",
+                                "fit": "cover",
+                                "padding": 0
+                            }
+                        ],
+                        "state": "proposed",
+                        "variants": [
+                            {
+                                "id": "laughs",
+                                "title": "Most laughs first",
+                                "reason": "Starts with the moment with most laughs.",
+                                "ops": []
+                            }
+                        ],
+                        "variant": "laughs",
+                        "params": [
+                            {
+                                "id": "when",
+                                "label": "The part that comes first",
+                                "kind": "span",
+                                "minSec": 0.6,
+                                "maxSec": 6,
+                                "default": null,
+                                "main": true,
+                                "help": "Your own choice stands beside the versions that were found"
+                            }
+                        ],
+                        "changed": false,
+                        "may": {
+                            "move": true,
+                            "stretch": true
+                        },
+                        "handles": [],
+                        "nothingToChange": null,
+                        "seenAtSec": 1
+                    }
+                ],
+                "spans": [
+                    {
+                        "id": "s0",
+                        "fromSec": 0,
+                        "toSec": 18.4,
+                        "atSec": 9.2,
+                        "layout": "split",
+                        "chosen": false,
+                        "values": {},
+                        "boxes": {
+                            "camera": {
+                                "x": 0.74,
+                                "y": 0,
+                                "width": 0.26,
+                                "height": 0.31
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "found": {
+                            "camera": {
+                                "x": 0.74,
+                                "y": 0,
+                                "width": 0.26,
+                                "height": 0.31
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "byHand": [],
+                        "head": {
+                            "x": 0.844,
+                            "y": 0.0155,
+                            "width": 0.0572,
+                            "height": 0.2232
+                        },
+                        "overlays": [
+                            {
+                                "x": 0.013,
+                                "y": 0.81,
+                                "width": 0.165,
+                                "height": 0.17
+                            }
+                        ],
+                        "sure": 0.97,
+                        "say": "Camera top right",
+                        "by": "found",
+                        "known": null
+                    },
+                    {
+                        "id": "s184",
+                        "fromSec": 18.4,
+                        "toSec": 35,
+                        "atSec": 26.7,
+                        "layout": "split",
+                        "chosen": false,
+                        "values": {},
+                        "boxes": {
+                            "camera": {
+                                "x": 0.727,
+                                "y": 0.7,
+                                "width": 0.273,
+                                "height": 0.3
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "found": {
+                            "camera": {
+                                "x": 0.727,
+                                "y": 0.7,
+                                "width": 0.273,
+                                "height": 0.3
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "byHand": [],
+                        "head": {
+                            "x": 0.8362,
+                            "y": 0.715,
+                            "width": 0.0601,
+                            "height": 0.216
+                        },
+                        "overlays": [
+                            {
+                                "x": 0,
+                                "y": 0.93,
+                                "width": 0.4,
+                                "height": 0.05
+                            }
+                        ],
+                        "sure": 0.58,
+                        "say": "The camera moves (bottom right)",
+                        "by": "found",
+                        "known": null
+                    }
+                ],
+                "transcript": true,
+                "exports": [],
+                "titles": {
+                    "version": 1,
+                    "movie": "/clips/streamer-a-moment-1/movie.mp4",
+                    "model": "claude-sonnet-5-6",
+                    "provider": "anthropic-sub",
+                    "effort": "low",
+                    "askedAt": "2026-01-02T10:00:00.000Z",
+                    "calls": 1,
+                    "durationMs": 4000,
+                    "costUsd": 0.004,
+                    "hooks": [
+                        {
+                            "text": "To nebude dobré",
+                            "lines": [
+                                1
+                            ],
+                            "fromSec": 0,
+                            "toSec": 3,
+                            "unheardNames": []
+                        }
+                    ],
+                    "title": {
+                        "text": "Tohle se nemělo stát",
+                        "lines": [
+                            1,
+                            2
+                        ],
+                        "fromSec": 0,
+                        "toSec": 6,
+                        "unheardNames": []
+                    },
+                    "leftOut": []
+                },
+                "post": {
+                    "title": "Tohle nikdo nečekal",
+                    "hook": null
+                },
+                "webcam": {
+                    "streamer": "streamer-a",
+                    "box": {
+                        "x": 0.74,
+                        "y": 0,
+                        "width": 0.26,
+                        "height": 0.31
+                    },
+                    "fromSec": 2,
+                    "toSec": 14.5
+                },
+                "notes": {
+                    "cards": [],
+                    "voice": [],
+                    "claims": [
+                        {
+                            "atSec": 12,
+                            "claim": "The bridge is 200 metres long"
+                        },
+                        {
+                            "atSec": 27,
+                            "claim": "This car was built in 1998"
+                        }
+                    ],
+                    "checks": [
+                        {
+                            "atSec": 27,
+                            "claim": "This car was built in 1998",
+                            "verdict": "true",
+                            "source": "https://example.com/cars/1998"
+                        }
+                    ]
+                },
+                "look": {
+                    "layout": {
+                        "value": "steady",
+                        "options": [
+                            {
+                                "id": "steady",
+                                "title": "Face on top",
+                                "blocked": null
+                            },
+                            {
+                                "id": "moving",
+                                "title": "They take turns",
+                                "blocked": null
+                            },
+                            {
+                                "id": "face",
+                                "title": "Only the face",
+                                "blocked": null
+                            },
+                            {
+                                "id": "whole",
+                                "title": "Whole picture",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "zooms": {
+                        "value": "few",
+                        "options": [
+                            {
+                                "id": "none",
+                                "title": "None",
+                                "blocked": null
+                            },
+                            {
+                                "id": "few",
+                                "title": "Few",
+                                "blocked": null
+                            },
+                            {
+                                "id": "many",
+                                "title": "Many",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "chat": {
+                        "value": "few",
+                        "options": [
+                            {
+                                "id": "none",
+                                "title": "None",
+                                "blocked": null
+                            },
+                            {
+                                "id": "few",
+                                "title": "Few",
+                                "blocked": null
+                            },
+                            {
+                                "id": "many",
+                                "title": "Many",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "captions": {
+                        "value": true,
+                        "options": [
+                            {
+                                "id": true,
+                                "title": "On",
+                                "blocked": null
+                            },
+                            {
+                                "id": false,
+                                "title": "Off",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "mode": {
+                        "value": "normal",
+                        "options": [
+                            {
+                                "id": "careful",
+                                "title": "Careful",
+                                "blocked": null
+                            },
+                            {
+                                "id": "normal",
+                                "title": "Normal",
+                                "blocked": null
+                            },
+                            {
+                                "id": "wild",
+                                "title": "Wild",
+                                "blocked": null
+                            }
+                        ]
+                    }
+                },
+                "effects": [
+                    {
+                        "effect": "face-over-game",
+                        "title": "Face over game",
+                        "came": true,
+                        "why": "Put the face above and the game below (0.0 to 30.0 s), because the webcam is small (25% of the width). A tall crop would show only one of the two.",
+                        "when": {
+                            "say": "a small webcam window stands in the picture",
+                            "params": [],
+                            "values": {}
+                        },
+                        "moments": [
+                            {
+                                "fromSec": 0,
+                                "toSec": 30,
+                                "peakSec": 0,
+                                "score": 1,
+                                "say": "the webcam is small (25% of the width)",
+                                "came": true,
+                                "why": null
+                            }
+                        ],
+                        "notByHand": null
+                    },
+                    {
+                        "effect": "punch-in",
+                        "title": "Zoom on the reaction",
+                        "came": true,
+                        "why": "Zoom on the face at 11.7 s, because somebody laughs for 1.4 s.",
+                        "when": {
+                            "say": "somebody laughs, shouts or gets much louder than usual (45% or stronger)",
+                            "params": [
+                                {
+                                    "id": "laugh-over",
+                                    "label": "How strong the laugh must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "shout-over",
+                                    "label": "How strong the shout must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "loud-over",
+                                    "label": "How strong the loud moment must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "chat-over",
+                                    "label": "How strong the chat spike must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                }
+                            ],
+                            "values": {
+                                "laugh-over": 0.45,
+                                "shout-over": 0.45,
+                                "loud-over": 0.45,
+                                "chat-over": 0.2
+                            }
+                        },
+                        "moments": [
+                            {
+                                "fromSec": 12,
+                                "toSec": 13.4,
+                                "peakSec": 12,
+                                "score": 0.9,
+                                "say": "somebody laughs for 1.4 s",
+                                "came": true,
+                                "why": null
+                            }
+                        ],
+                        "notByHand": null
+                    },
+                    {
+                        "effect": "slow-push",
+                        "title": "Slow push in",
+                        "came": false,
+                        "why": "Somebody laughs for 1.4 s, and then it stays away.",
+                        "when": {
+                            "say": "he finishes a sentence and then says nothing for at least 1.8 s (50% or stronger) and not when somebody laughs, shouts or gets much louder than usual (45% or stronger)",
+                            "params": [
+                                {
+                                    "id": "pause-over",
+                                    "label": "How strong the silence after a sentence must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "pause-lasting",
+                                    "label": "How long the silence after a sentence must last",
+                                    "kind": "number",
+                                    "min": 0.2,
+                                    "max": 8,
+                                    "step": 0.1,
+                                    "unit": "seconds",
+                                    "default": null
+                                },
+                                {
+                                    "id": "laugh-over",
+                                    "label": "How strong the laugh must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "shout-over",
+                                    "label": "How strong the shout must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "loud-over",
+                                    "label": "How strong the loud moment must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "chat-over",
+                                    "label": "How strong the chat spike must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                }
+                            ],
+                            "values": {
+                                "pause-over": 0.5,
+                                "pause-lasting": 1.8,
+                                "laugh-over": 0.45,
+                                "shout-over": 0.45,
+                                "loud-over": 0.45,
+                                "chat-over": 0.2
+                            }
+                        },
+                        "moments": [],
+                        "notByHand": null
+                    }
+                ],
+                "undo": "Zoom on the reaction",
+                "redo": null,
+                "trim": {
+                    "fromSec": 0,
+                    "toSec": 30,
+                    "beforeSec": 60,
+                    "afterSec": 60,
+                    "whyBefore": "One drag adds at most a minute.",
+                    "whyAfter": "One drag adds at most a minute.",
+                    "edges": {
+                        "starts": [
+                            8.8
+                        ],
+                        "ends": [
+                            10.3
+                        ]
+                    },
+                    "pieces": [
+                        {
+                            "id": "clip-1",
+                            "fromSec": 0,
+                            "toSec": 30
+                        }
+                    ]
+                },
+                "audience": {
+                    "level": "grown-ups",
+                    "levels": [
+                        {
+                            "id": "raw",
+                            "title": "Raw",
+                            "about": "Nothing is hidden.",
+                            "hides": [],
+                            "shows": [
+                                "word-1510",
+                                "word-2620"
+                            ],
+                            "say": "Lets 2 words be heard. 1 stays, because you said so."
+                        },
+                        {
+                            "id": "grown-ups",
+                            "title": "Grown-ups",
+                            "about": "The worst words are hidden.",
+                            "hides": [],
+                            "shows": [],
+                            "say": "Changes nothing in this clip. 1 stays, because you said so."
+                        },
+                        {
+                            "id": "every-app",
+                            "title": "Every app",
+                            "about": "The worst words are hidden, and in the first 7 seconds, the hook, the title and the chat every rude word.",
+                            "hides": [
+                                "word-300"
+                            ],
+                            "shows": [],
+                            "say": "Hides 1 word. 1 stays, because you said so."
+                        },
+                        {
+                            "id": "with-children",
+                            "title": "With children",
+                            "about": "Mild words are hidden too, and a scream is softer.",
+                            "hides": [
+                                "word-300",
+                                "scream-1610",
+                                "word-2060",
+                                "word-2850"
+                            ],
+                            "shows": [],
+                            "say": "Hides 3 words and softens 1 scream. 1 stays, because you said so."
+                        }
+                    ],
+                    "words": [
+                        {
+                            "id": "word-300",
+                            "kind": "word",
+                            "fromSec": 3,
+                            "toSec": 3.35,
+                            "text": "heck",
+                            "reads": "heck",
+                            "level": "mild",
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": false,
+                            "by": "level",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
+                        },
+                        {
+                            "id": "word-1510",
+                            "kind": "word",
+                            "fromSec": 15.1,
+                            "toSec": 15.45,
+                            "text": "damn",
+                            "reads": "d•••",
+                            "level": "strong",
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": true,
+                            "cover": {
+                                "fromSec": 15.03,
+                                "toSec": 15.52
+                            },
+                            "wanted": true,
+                            "by": "level",
+                            "proposal": "bleep-151",
+                            "mix": {
+                                "sound": "bleep",
+                                "letters": "dots",
+                                "picture": "none",
+                                "loud": 0.5,
+                                "bar": 1
+                            },
+                            "ownMix": false
+                        },
+                        {
+                            "id": "scream-1610",
+                            "kind": "scream",
+                            "fromSec": 16.1,
+                            "toSec": 17.4,
+                            "text": "",
+                            "reads": "",
+                            "level": null,
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": false,
+                            "by": "level",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
+                        },
+                        {
+                            "id": "word-1800",
+                            "kind": "word",
+                            "fromSec": 18,
+                            "toSec": 18.4,
+                            "text": "damned",
+                            "reads": "damned",
+                            "level": "strong",
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": true,
+                            "by": "hand",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
+                        },
+                        {
+                            "id": "word-2060",
+                            "kind": "word",
+                            "fromSec": 20.6,
+                            "toSec": 20.95,
+                            "text": "crap",
+                            "reads": "crap",
+                            "level": "mild",
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": false,
+                            "by": "level",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
+                        },
+                        {
+                            "id": "word-2620",
+                            "kind": "word",
+                            "fromSec": 26.2,
+                            "toSec": 26.6,
+                            "text": "",
+                            "reads": "",
+                            "level": "strong",
+                            "estimated": false,
+                            "censored": true,
+                            "hidden": true,
+                            "cover": {
+                                "fromSec": 26.13,
+                                "toSec": 26.67
+                            },
+                            "wanted": true,
+                            "by": "level",
+                            "proposal": "bleep-262",
+                            "mix": {
+                                "sound": "bleep",
+                                "letters": "dots",
+                                "picture": "none",
+                                "loud": 0.5,
+                                "bar": 1
+                            },
+                            "ownMix": false
+                        },
+                        {
+                            "id": "word-2850",
+                            "kind": "word",
+                            "fromSec": 28.5,
+                            "toSec": 28.8,
+                            "text": "heck",
+                            "reads": "heck",
+                            "level": "mild",
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": false,
+                            "by": "level",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
+                        }
+                    ],
+                    "say": "6 rude words, 2 of them hidden.",
+                    "byHand": 1,
+                    "open": [],
+                    "openSay": null,
+                    "mix": {
+                        "sound": "bleep",
+                        "letters": "dots",
+                        "picture": "none",
+                        "loud": 0.5,
+                        "bar": 1
+                    },
+                    "set": "television",
+                    "offer": {
+                        "text": "crap",
+                        "rude": false,
+                        "say": "You let “crap” be heard in 3 clips. Let it always be heard?"
+                    }
+                },
+                "warnings": []
+            }
+        },
+        "audience.sets": {
+            "params": {
+                "clipId": "clip-1"
+            },
+            "result": {
+                "sets": [
+                    {
+                        "id": "television",
+                        "title": "Television",
+                        "about": "A tone, and dots in the captions, as on television.",
+                        "own": false,
+                        "values": {
+                            "sound": "bleep",
+                            "letters": "dots",
+                            "picture": "none"
+                        }
+                    },
+                    {
+                        "id": "duck",
+                        "title": "Duck",
+                        "about": "A duck says it for him, and a duck stands in the captions.",
+                        "own": false,
+                        "values": {
+                            "sound": "duck",
+                            "letters": "emoji",
+                            "instead": "🦆",
+                            "picture": "none"
+                        }
+                    },
+                    {
+                        "id": "secret",
+                        "title": "Secret",
+                        "about": "Silence, and a bar over the word and over the mouth.",
+                        "own": false,
+                        "values": {
+                            "sound": "silence",
+                            "letters": "bar",
+                            "picture": "bar"
+                        }
+                    },
+                    {
+                        "id": "quiet",
+                        "title": "Quiet",
+                        "about": "Only silence and dots, so that hardly anybody notices it.",
+                        "own": false,
+                        "values": {
+                            "sound": "silence",
+                            "letters": "dots",
+                            "picture": "none"
+                        }
+                    },
+                    {
+                        "id": "cartoon",
+                        "title": "Cartoon",
+                        "about": "A horn, signs as in a comic, and an emoji on the mouth.",
+                        "own": false,
+                        "values": {
+                            "sound": "horn",
+                            "letters": "signs",
+                            "picture": "sticker",
+                            "sticker": "🤐"
+                        }
+                    },
+                    {
+                        "id": "my-goose",
+                        "title": "Goose",
+                        "about": "Your own mix.",
+                        "own": true,
+                        "values": {
+                            "sound": "horn",
+                            "letters": "word",
+                            "instead": "honk"
+                        }
+                    }
+                ],
+                "ways": {
+                    "params": [
+                        {
+                            "id": "sound",
+                            "label": "What is heard",
+                            "kind": "choice",
+                            "options": [
+                                {
+                                    "id": "bleep",
+                                    "title": "Tone"
+                                },
+                                {
+                                    "id": "duck",
+                                    "title": "Duck"
+                                },
+                                {
+                                    "id": "horn",
+                                    "title": "Horn"
+                                },
+                                {
+                                    "id": "silence",
+                                    "title": "Silence"
+                                },
+                                {
+                                    "id": "backwards",
+                                    "title": "Backwards"
+                                },
+                                {
+                                    "id": "underwater",
+                                    "title": "Under water"
+                                },
+                                {
+                                    "id": "own",
+                                    "title": "Your sound"
+                                }
+                            ],
+                            "default": null,
+                            "main": true
+                        },
+                        {
+                            "id": "letters",
+                            "label": "What is read",
+                            "kind": "choice",
+                            "options": [
+                                {
+                                    "id": "dots",
+                                    "title": "Dots"
+                                },
+                                {
+                                    "id": "stars",
+                                    "title": "Stars"
+                                },
+                                {
+                                    "id": "signs",
+                                    "title": "Signs"
+                                },
+                                {
+                                    "id": "bar",
+                                    "title": "Bar"
+                                },
+                                {
+                                    "id": "emoji",
+                                    "title": "Emoji"
+                                },
+                                {
+                                    "id": "word",
+                                    "title": "Another word"
+                                }
+                            ],
+                            "default": "dots",
+                            "main": true
+                        },
+                        {
+                            "id": "picture",
+                            "label": "What is seen",
+                            "kind": "choice",
+                            "options": [
+                                {
+                                    "id": "none",
+                                    "title": "Nothing"
+                                },
+                                {
+                                    "id": "bar",
+                                    "title": "Black bar"
+                                },
+                                {
+                                    "id": "pixels",
+                                    "title": "Pixels"
+                                },
+                                {
+                                    "id": "sticker",
+                                    "title": "Sticker"
+                                }
+                            ],
+                            "default": "none",
+                            "main": true
+                        },
+                        {
+                            "id": "loud",
+                            "label": "How loud",
+                            "kind": "number",
+                            "min": 0,
+                            "max": 1,
+                            "step": 0.05,
+                            "unit": "percent",
+                            "default": 0.5
+                        },
+                        {
+                            "id": "bar",
+                            "label": "Size over the mouth",
+                            "kind": "number",
+                            "min": 0.6,
+                            "max": 2,
+                            "step": 0.05,
+                            "unit": "times",
+                            "default": 1,
+                            "after": "picture"
+                        },
+                        {
+                            "id": "instead",
+                            "label": "The other word, or the emoji",
+                            "kind": "text",
+                            "maxChars": 24,
+                            "default": null,
+                            "after": "letters"
+                        },
+                        {
+                            "id": "sticker",
+                            "label": "The emoji on the mouth",
+                            "kind": "text",
+                            "maxChars": 8,
+                            "default": null,
+                            "after": "picture"
+                        },
+                        {
+                            "id": "file",
+                            "label": "Your sound",
+                            "kind": "text",
+                            "maxChars": 90,
+                            "default": null,
+                            "after": "sound"
+                        }
+                    ],
+                    "sounds": [
+                        {
+                            "id": "bleep",
+                            "title": "Tone",
+                            "uses": [
+                                "loud"
+                            ]
+                        },
+                        {
+                            "id": "duck",
+                            "title": "Duck",
+                            "uses": [
+                                "loud"
+                            ]
+                        },
+                        {
+                            "id": "horn",
+                            "title": "Horn",
+                            "uses": [
+                                "loud"
+                            ]
+                        },
+                        {
+                            "id": "silence",
+                            "title": "Silence",
+                            "uses": []
+                        },
+                        {
+                            "id": "backwards",
+                            "title": "Backwards",
+                            "uses": [
+                                "loud"
+                            ]
+                        },
+                        {
+                            "id": "underwater",
+                            "title": "Under water",
+                            "uses": [
+                                "loud"
+                            ]
+                        },
+                        {
+                            "id": "own",
+                            "title": "Your sound",
+                            "uses": [
+                                "loud",
+                                "file"
+                            ]
+                        }
+                    ],
+                    "letters": [
+                        {
+                            "id": "dots",
+                            "title": "Dots",
+                            "uses": [],
+                            "example": "w•••"
+                        },
+                        {
+                            "id": "stars",
+                            "title": "Stars",
+                            "uses": [],
+                            "example": "w***"
+                        },
+                        {
+                            "id": "signs",
+                            "title": "Signs",
+                            "uses": [],
+                            "example": "#@!%"
+                        },
+                        {
+                            "id": "bar",
+                            "title": "Bar",
+                            "uses": [],
+                            "example": "████"
+                        },
+                        {
+                            "id": "emoji",
+                            "title": "Emoji",
+                            "uses": [
+                                "instead"
+                            ],
+                            "example": "🤬"
+                        },
+                        {
+                            "id": "word",
+                            "title": "Another word",
+                            "uses": [
+                                "instead"
+                            ],
+                            "example": "beep"
+                        }
+                    ],
+                    "pictures": [
+                        {
+                            "id": "none",
+                            "title": "Nothing",
+                            "uses": [],
+                            "blocked": null
+                        },
+                        {
+                            "id": "bar",
+                            "title": "Black bar",
+                            "uses": [
+                                "bar"
+                            ],
+                            "blocked": null
+                        },
+                        {
+                            "id": "pixels",
+                            "title": "Pixels",
+                            "uses": [
+                                "bar"
+                            ],
+                            "blocked": null
+                        },
+                        {
+                            "id": "sticker",
+                            "title": "Sticker",
+                            "uses": [
+                                "bar",
+                                "sticker"
+                            ],
+                            "blocked": null
+                        }
+                    ]
+                }
+            }
+        },
+        "audience.preview": {
+            "params": {
+                "clipId": "clip-1",
+                "set": "duck"
+            },
+            "result": {
+                "movie": null,
+                "poster": null,
+                "durationSec": 2,
+                "job": {
+                    "id": "job-31",
+                    "kind": "audience.preview",
+                    "label": "Duck on Streamer A",
+                    "progress": null,
+                    "state": "queued",
+                    "message": null,
+                    "target": {
+                        "clipId": "clip-1",
+                        "url": "duck"
+                    },
+                    "result": null,
+                    "createdAt": "2026-01-02T10:00:00.000Z",
+                    "finishedAt": null
+                },
+                "middle": 0.55
+            }
+        },
+        "audience.save": {
+            "params": {
+                "title": "Goose",
+                "values": {
+                    "sound": "horn",
+                    "letters": "word",
+                    "instead": "honk"
+                }
+            },
+            "result": {
+                "set": {
+                    "id": "my-goose",
+                    "title": "Goose",
+                    "about": "Your own mix.",
+                    "own": true,
+                    "values": {
+                        "sound": "horn",
+                        "letters": "word",
+                        "instead": "honk"
+                    }
+                }
+            }
+        },
+        "audience.forget": {
+            "params": {
+                "set": "my-goose"
+            },
+            "result": {
+                "removed": true
+            }
+        },
+        "audience.learn": {
+            "params": {
+                "clipId": "clip-1",
+                "text": "crap",
+                "rude": false,
+                "scope": "streamer"
+            },
+            "result": {
+                "clip": {
+                    "version": 1,
+                    "id": "streamer-a-moment-1",
+                    "title": "A long night",
+                    "streamer": "streamer-a",
+                    "language": "cs",
+                    "movie": "/clips/streamer-a-moment-1/movie.mp4",
+                    "durationSec": 35,
+                    "source": {
+                        "site": "twitch",
+                        "url": "https://www.twitch.tv/videos/1000001",
+                        "fromSec": 3600,
+                        "toSec": 3635,
+                        "startedAt": "2026-01-02T10:00:00.000Z",
+                        "chat": null
+                    },
+                    "candidateId": "twitch-1000001-1",
+                    "createdAt": "2026-01-02T10:00:00.000Z"
+                },
+                "facts": {
+                    "scanned": true,
+                    "sensors": [
+                        {
+                            "id": "webcam",
+                            "version": 1
+                        }
+                    ],
+                    "counts": {
+                        "webcam-box": 2,
+                        "head": 150
+                    },
+                    "webcam": {
+                        "x": 0.74,
+                        "y": 0,
+                        "width": 0.26,
+                        "height": 0.31
+                    }
+                },
+                "proposals": [
+                    {
+                        "effect": "face-over-game",
+                        "momentSec": 0,
+                        "atSec": 0,
+                        "toSec": 30,
+                        "size": "small",
+                        "score": 0.95,
+                        "reason": "Put the face above and the game below (0.0 to 30.0 s), because the webcam is small (25% of the width). A tall crop would show only one of the two.",
+                        "ops": [
+                            {
+                                "op": "frame",
+                                "aspect": "9:16",
+                                "fit": "cover",
+                                "background": {
+                                    "kind": "color",
+                                    "colors": [
+                                        "#000000"
+                                    ]
+                                },
+                                "padding": 0,
+                                "cornerRadius": 0,
+                                "shadow": false
+                            },
+                            {
+                                "op": "layerAdd",
+                                "kind": "video",
+                                "source": "movie",
+                                "crop": {
+                                    "x": 0.2201,
+                                    "y": 0,
+                                    "width": 0.5109,
+                                    "height": 1
+                                },
+                                "name": "Game",
+                                "startUs": 0,
+                                "endUs": 30000000,
+                                "x": 0.5,
+                                "y": 0.688,
+                                "width": 1
+                            },
+                            {
+                                "op": "layerAdd",
+                                "kind": "video",
+                                "source": "movie",
+                                "crop": {
+                                    "x": 0.7429,
+                                    "y": 0.0047,
+                                    "width": 0.2532,
+                                    "height": 0.3046
+                                },
+                                "name": "Face",
+                                "startUs": 0,
+                                "endUs": 30000000,
+                                "x": 0.5,
+                                "y": 0.19,
+                                "width": 1
+                            }
+                        ],
+                        "values": {
+                            "face-height": 0.3807,
+                            "swap": false,
+                            "face-part": {
+                                "x": 0.7429,
+                                "y": 0.0047,
+                                "width": 0.2532,
+                                "height": 0.3046
+                            },
+                            "game-part": {
+                                "x": 0.2201,
+                                "y": 0,
+                                "width": 0.5109,
+                                "height": 1
+                            }
+                        },
+                        "id": "face-over-game-0",
+                        "state": "accepted",
+                        "params": [
+                            {
+                                "id": "face-height",
+                                "label": "Height of the face",
+                                "kind": "number",
+                                "min": 0.2,
+                                "max": 0.7,
+                                "step": 0.01,
+                                "unit": "percent",
+                                "default": null,
+                                "main": true,
+                                "part": "seam"
+                            },
+                            {
+                                "id": "swap",
+                                "label": "Game above, face below",
+                                "kind": "switch",
+                                "default": false,
+                                "main": true
+                            },
+                            {
+                                "id": "face-part",
+                                "label": "Part of the webcam",
+                                "kind": "box",
+                                "of": "source",
+                                "default": null,
+                                "main": true,
+                                "part": "face"
+                            },
+                            {
+                                "id": "game-part",
+                                "label": "Part of the game",
+                                "kind": "box",
+                                "of": "source",
+                                "default": null,
+                                "part": "game"
+                            }
+                        ],
+                        "changed": false,
+                        "may": {
+                            "move": false,
+                            "stretch": false
+                        },
+                        "handles": [],
+                        "seenAtSec": 1,
+                        "nothingToChange": null
+                    },
+                    {
+                        "effect": "acting-captions",
+                        "momentSec": 9,
+                        "atSec": 9,
+                        "toSec": 12.6,
+                        "size": "small",
+                        "score": 0.75,
+                        "reason": "Add captions, 9 words in 3 short groups, because most people watch without sound.",
+                        "ops": [
+                            {
+                                "op": "text",
+                                "from": 9,
+                                "to": 9.8,
+                                "text": "Tohle nejde",
+                                "x": 0.5,
+                                "y": 0.431,
+                                "size": 0.084,
+                                "style": "plain",
+                                "animate": {
+                                    "kind": "fade",
+                                    "ms": 100
+                                },
+                                "block": {
+                                    "width": 0.62,
+                                    "align": "center"
+                                }
+                            },
+                            {
+                                "op": "text",
+                                "from": 9.8,
+                                "to": 11.4,
+                                "text": "To přece nikdo nečekal",
+                                "x": 0.5,
+                                "y": 0.431,
+                                "size": 0.084,
+                                "style": "plain",
+                                "animate": {
+                                    "kind": "fade",
+                                    "ms": 100
+                                },
+                                "block": {
+                                    "width": 0.62,
+                                    "align": "center"
+                                }
+                            }
+                        ],
+                        "values": {
+                            "size": 1,
+                            "place": {
+                                "x": 0.5,
+                                "y": 0.431
+                            },
+                            "words": 4,
+                            "lines": [
+                                {
+                                    "fromSec": 9,
+                                    "toSec": 9.8,
+                                    "text": "Tohle nejde"
+                                },
+                                {
+                                    "fromSec": 9.8,
+                                    "toSec": 11.4,
+                                    "text": "To přece nikdo nečekal"
+                                }
+                            ],
+                            "capitals": "loud",
+                            "loud-larger": true,
+                            "plate": false
+                        },
+                        "id": "acting-captions-90",
+                        "state": "accepted",
+                        "params": [
+                            {
+                                "id": "size",
+                                "label": "Size",
+                                "kind": "number",
+                                "min": 0.5,
+                                "max": 1.6,
+                                "step": 0.05,
+                                "unit": "times",
+                                "default": 1,
+                                "main": true,
+                                "part": "size"
+                            },
+                            {
+                                "id": "place",
+                                "label": "Place",
+                                "kind": "place",
+                                "default": null,
+                                "main": true
+                            },
+                            {
+                                "id": "words",
+                                "label": "Words at a time",
+                                "kind": "number",
+                                "min": 1,
+                                "max": 7,
+                                "step": 1,
+                                "unit": "count",
+                                "default": 4,
+                                "main": true
+                            },
+                            {
+                                "id": "lines",
+                                "label": "The words",
+                                "kind": "lines",
+                                "maxChars": 80,
+                                "default": null
+                            },
+                            {
+                                "id": "capitals",
+                                "label": "Capital letters",
+                                "kind": "choice",
+                                "options": [
+                                    {
+                                        "id": "loud",
+                                        "title": "Loud words"
+                                    },
+                                    {
+                                        "id": "all",
+                                        "title": "Everything"
+                                    },
+                                    {
+                                        "id": "none",
+                                        "title": "Nothing"
+                                    }
+                                ],
+                                "default": "loud"
+                            },
+                            {
+                                "id": "loud-larger",
+                                "label": "Loud words are larger",
+                                "kind": "switch",
+                                "default": true
+                            },
+                            {
+                                "id": "plate",
+                                "label": "On a dark plate",
+                                "kind": "switch",
+                                "default": false
+                            }
+                        ],
+                        "changed": false,
+                        "may": {
+                            "move": false,
+                            "stretch": false
+                        },
+                        "handles": [
+                            {
+                                "kind": "text",
+                                "fromSec": 9,
+                                "toSec": 9.8,
+                                "box": {
+                                    "x": 0.28958000000000006,
+                                    "y": 0.40313541666666663,
+                                    "width": 0.42083999999999994,
+                                    "height": 0.05572916666666667
+                                },
+                                "text": "Tohle nejde",
+                                "place": "place",
+                                "size": "size",
+                                "words": "lines"
+                            },
+                            {
+                                "kind": "text",
+                                "fromSec": 9.8,
+                                "toSec": 11.4,
+                                "box": {
+                                    "x": 0.22459339999999994,
+                                    "y": 0.37527083333333333,
+                                    "width": 0.5508132000000001,
+                                    "height": 0.11145833333333334
+                                },
+                                "text": "To přece nikdo nečekal",
+                                "place": "place",
+                                "size": "size",
+                                "words": "lines"
+                            }
+                        ],
+                        "seenAtSec": 9.4,
+                        "nothingToChange": null
+                    },
+                    {
+                        "effect": "punch-in",
+                        "momentSec": 12,
+                        "atSec": 11.65,
+                        "toSec": 15.2,
+                        "size": "large",
+                        "score": 0.767,
+                        "reason": "Zoom on the face at 11.7 s, because somebody laughs for 1.4 s.",
+                        "ops": [
+                            {
+                                "op": "zoom",
+                                "from": 11.65,
+                                "to": 15.2,
+                                "scale": 1.174,
+                                "focus": {
+                                    "x": 0.482,
+                                    "y": 0.2
+                                },
+                                "easeInMs": 450,
+                                "easeOutMs": 700,
+                                "target": "canvas"
+                            }
+                        ],
+                        "values": {
+                            "strength": 1.174,
+                            "speed": 0.45,
+                            "target": {
+                                "x": 0.482,
+                                "y": 0.2
+                            },
+                            "when": {
+                                "fromSec": 11.65,
+                                "toSec": 15.2
+                            }
+                        },
+                        "id": "punch-in-120",
+                        "state": "accepted",
+                        "params": [
+                            {
+                                "id": "strength",
+                                "label": "How close",
+                                "kind": "number",
+                                "min": 1.05,
+                                "max": 2.2,
+                                "step": 0.05,
+                                "unit": "times",
+                                "default": null,
+                                "main": true,
+                                "help": "Without a choice about 1.15×"
+                            },
+                            {
+                                "id": "speed",
+                                "label": "How long it takes to get there",
+                                "kind": "number",
+                                "min": 0.1,
+                                "max": 2.5,
+                                "step": 0.05,
+                                "unit": "seconds",
+                                "default": 0.45,
+                                "main": true
+                            },
+                            {
+                                "id": "target",
+                                "label": "What it goes to",
+                                "kind": "place",
+                                "default": null
+                            },
+                            {
+                                "id": "when",
+                                "label": "When",
+                                "kind": "span",
+                                "minSec": 0.6,
+                                "maxSec": 12,
+                                "default": null
+                            }
+                        ],
+                        "changed": false,
+                        "may": {
+                            "move": true,
+                            "stretch": true
+                        },
+                        "handles": [],
+                        "seenAtSec": 13.425,
+                        "nothingToChange": null
+                    },
+                    {
+                        "id": "three-hooks-0",
+                        "effect": "three-hooks",
+                        "atSec": 0,
+                        "toSec": 30,
+                        "size": "star",
+                        "reason": "The webcam is small, so it stands above the game.",
+                        "score": 0.8,
+                        "ops": [
+                            {
+                                "op": "frame",
+                                "aspect": "9:16",
+                                "fit": "cover",
+                                "padding": 0
+                            }
+                        ],
+                        "state": "proposed",
+                        "variants": [
+                            {
+                                "id": "laughs",
+                                "title": "Most laughs first",
+                                "reason": "Starts with the moment with most laughs.",
+                                "ops": []
+                            }
+                        ],
+                        "variant": "laughs",
+                        "params": [
+                            {
+                                "id": "when",
+                                "label": "The part that comes first",
+                                "kind": "span",
+                                "minSec": 0.6,
+                                "maxSec": 6,
+                                "default": null,
+                                "main": true,
+                                "help": "Your own choice stands beside the versions that were found"
+                            }
+                        ],
+                        "changed": false,
+                        "may": {
+                            "move": true,
+                            "stretch": true
+                        },
+                        "handles": [],
+                        "nothingToChange": null,
+                        "seenAtSec": 1
+                    }
+                ],
+                "spans": [
+                    {
+                        "id": "s0",
+                        "fromSec": 0,
+                        "toSec": 18.4,
+                        "atSec": 9.2,
+                        "layout": "split",
+                        "chosen": false,
+                        "values": {},
+                        "boxes": {
+                            "camera": {
+                                "x": 0.74,
+                                "y": 0,
+                                "width": 0.26,
+                                "height": 0.31
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "found": {
+                            "camera": {
+                                "x": 0.74,
+                                "y": 0,
+                                "width": 0.26,
+                                "height": 0.31
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "byHand": [],
+                        "head": {
+                            "x": 0.844,
+                            "y": 0.0155,
+                            "width": 0.0572,
+                            "height": 0.2232
+                        },
+                        "overlays": [
+                            {
+                                "x": 0.013,
+                                "y": 0.81,
+                                "width": 0.165,
+                                "height": 0.17
+                            }
+                        ],
+                        "sure": 0.97,
+                        "say": "Camera top right",
+                        "by": "found",
+                        "known": null
+                    },
+                    {
+                        "id": "s184",
+                        "fromSec": 18.4,
+                        "toSec": 35,
+                        "atSec": 26.7,
+                        "layout": "split",
+                        "chosen": false,
+                        "values": {},
+                        "boxes": {
+                            "camera": {
+                                "x": 0.727,
+                                "y": 0.7,
+                                "width": 0.273,
+                                "height": 0.3
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "found": {
+                            "camera": {
+                                "x": 0.727,
+                                "y": 0.7,
+                                "width": 0.273,
+                                "height": 0.3
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "byHand": [],
+                        "head": {
+                            "x": 0.8362,
+                            "y": 0.715,
+                            "width": 0.0601,
+                            "height": 0.216
+                        },
+                        "overlays": [
+                            {
+                                "x": 0,
+                                "y": 0.93,
+                                "width": 0.4,
+                                "height": 0.05
+                            }
+                        ],
+                        "sure": 0.58,
+                        "say": "The camera moves (bottom right)",
+                        "by": "found",
+                        "known": null
+                    }
+                ],
+                "transcript": true,
+                "exports": [],
+                "titles": {
+                    "version": 1,
+                    "movie": "/clips/streamer-a-moment-1/movie.mp4",
+                    "model": "claude-sonnet-5-6",
+                    "provider": "anthropic-sub",
+                    "effort": "low",
+                    "askedAt": "2026-01-02T10:00:00.000Z",
+                    "calls": 1,
+                    "durationMs": 4000,
+                    "costUsd": 0.004,
+                    "hooks": [
+                        {
+                            "text": "To nebude dobré",
+                            "lines": [
+                                1
+                            ],
+                            "fromSec": 0,
+                            "toSec": 3,
+                            "unheardNames": []
+                        }
+                    ],
+                    "title": {
+                        "text": "Tohle se nemělo stát",
+                        "lines": [
+                            1,
+                            2
+                        ],
+                        "fromSec": 0,
+                        "toSec": 6,
+                        "unheardNames": []
+                    },
+                    "leftOut": []
+                },
+                "post": {
+                    "title": "Tohle nikdo nečekal",
+                    "hook": null
+                },
+                "webcam": {
+                    "streamer": "streamer-a",
+                    "box": {
+                        "x": 0.74,
+                        "y": 0,
+                        "width": 0.26,
+                        "height": 0.31
+                    },
+                    "fromSec": 2,
+                    "toSec": 14.5
+                },
+                "notes": {
+                    "cards": [],
+                    "voice": [],
+                    "claims": [
+                        {
+                            "atSec": 12,
+                            "claim": "The bridge is 200 metres long"
+                        },
+                        {
+                            "atSec": 27,
+                            "claim": "This car was built in 1998"
+                        }
+                    ],
+                    "checks": [
+                        {
+                            "atSec": 27,
+                            "claim": "This car was built in 1998",
+                            "verdict": "true",
+                            "source": "https://example.com/cars/1998"
+                        }
+                    ]
+                },
+                "look": {
+                    "layout": {
+                        "value": "steady",
+                        "options": [
+                            {
+                                "id": "steady",
+                                "title": "Face on top",
+                                "blocked": null
+                            },
+                            {
+                                "id": "moving",
+                                "title": "They take turns",
+                                "blocked": null
+                            },
+                            {
+                                "id": "face",
+                                "title": "Only the face",
+                                "blocked": null
+                            },
+                            {
+                                "id": "whole",
+                                "title": "Whole picture",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "zooms": {
+                        "value": "few",
+                        "options": [
+                            {
+                                "id": "none",
+                                "title": "None",
+                                "blocked": null
+                            },
+                            {
+                                "id": "few",
+                                "title": "Few",
+                                "blocked": null
+                            },
+                            {
+                                "id": "many",
+                                "title": "Many",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "chat": {
+                        "value": "few",
+                        "options": [
+                            {
+                                "id": "none",
+                                "title": "None",
+                                "blocked": null
+                            },
+                            {
+                                "id": "few",
+                                "title": "Few",
+                                "blocked": null
+                            },
+                            {
+                                "id": "many",
+                                "title": "Many",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "captions": {
+                        "value": true,
+                        "options": [
+                            {
+                                "id": true,
+                                "title": "On",
+                                "blocked": null
+                            },
+                            {
+                                "id": false,
+                                "title": "Off",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "mode": {
+                        "value": "normal",
+                        "options": [
+                            {
+                                "id": "careful",
+                                "title": "Careful",
+                                "blocked": null
+                            },
+                            {
+                                "id": "normal",
+                                "title": "Normal",
+                                "blocked": null
+                            },
+                            {
+                                "id": "wild",
+                                "title": "Wild",
+                                "blocked": null
+                            }
+                        ]
+                    }
+                },
+                "effects": [
+                    {
+                        "effect": "face-over-game",
+                        "title": "Face over game",
+                        "came": true,
+                        "why": "Put the face above and the game below (0.0 to 30.0 s), because the webcam is small (25% of the width). A tall crop would show only one of the two.",
+                        "when": {
+                            "say": "a small webcam window stands in the picture",
+                            "params": [],
+                            "values": {}
+                        },
+                        "moments": [
+                            {
+                                "fromSec": 0,
+                                "toSec": 30,
+                                "peakSec": 0,
+                                "score": 1,
+                                "say": "the webcam is small (25% of the width)",
+                                "came": true,
+                                "why": null
+                            }
+                        ],
+                        "notByHand": null
+                    },
+                    {
+                        "effect": "punch-in",
+                        "title": "Zoom on the reaction",
+                        "came": true,
+                        "why": "Zoom on the face at 11.7 s, because somebody laughs for 1.4 s.",
+                        "when": {
+                            "say": "somebody laughs, shouts or gets much louder than usual (45% or stronger)",
+                            "params": [
+                                {
+                                    "id": "laugh-over",
+                                    "label": "How strong the laugh must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "shout-over",
+                                    "label": "How strong the shout must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "loud-over",
+                                    "label": "How strong the loud moment must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "chat-over",
+                                    "label": "How strong the chat spike must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                }
+                            ],
+                            "values": {
+                                "laugh-over": 0.45,
+                                "shout-over": 0.45,
+                                "loud-over": 0.45,
+                                "chat-over": 0.2
+                            }
+                        },
+                        "moments": [
+                            {
+                                "fromSec": 12,
+                                "toSec": 13.4,
+                                "peakSec": 12,
+                                "score": 0.9,
+                                "say": "somebody laughs for 1.4 s",
+                                "came": true,
+                                "why": null
+                            }
+                        ],
+                        "notByHand": null
+                    },
+                    {
+                        "effect": "slow-push",
+                        "title": "Slow push in",
+                        "came": false,
+                        "why": "Somebody laughs for 1.4 s, and then it stays away.",
+                        "when": {
+                            "say": "he finishes a sentence and then says nothing for at least 1.8 s (50% or stronger) and not when somebody laughs, shouts or gets much louder than usual (45% or stronger)",
+                            "params": [
+                                {
+                                    "id": "pause-over",
+                                    "label": "How strong the silence after a sentence must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "pause-lasting",
+                                    "label": "How long the silence after a sentence must last",
+                                    "kind": "number",
+                                    "min": 0.2,
+                                    "max": 8,
+                                    "step": 0.1,
+                                    "unit": "seconds",
+                                    "default": null
+                                },
+                                {
+                                    "id": "laugh-over",
+                                    "label": "How strong the laugh must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "shout-over",
+                                    "label": "How strong the shout must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "loud-over",
+                                    "label": "How strong the loud moment must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "chat-over",
+                                    "label": "How strong the chat spike must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                }
+                            ],
+                            "values": {
+                                "pause-over": 0.5,
+                                "pause-lasting": 1.8,
+                                "laugh-over": 0.45,
+                                "shout-over": 0.45,
+                                "loud-over": 0.45,
+                                "chat-over": 0.2
+                            }
+                        },
+                        "moments": [],
+                        "notByHand": null
+                    }
+                ],
+                "undo": "Zoom on the reaction",
+                "redo": null,
+                "trim": {
+                    "fromSec": 0,
+                    "toSec": 30,
+                    "beforeSec": 60,
+                    "afterSec": 60,
+                    "whyBefore": "One drag adds at most a minute.",
+                    "whyAfter": "One drag adds at most a minute.",
+                    "edges": {
+                        "starts": [
+                            8.8
+                        ],
+                        "ends": [
+                            10.3
+                        ]
+                    },
+                    "pieces": [
+                        {
+                            "id": "clip-1",
+                            "fromSec": 0,
+                            "toSec": 30
+                        }
+                    ]
+                },
+                "audience": {
+                    "level": "grown-ups",
+                    "levels": [
+                        {
+                            "id": "raw",
+                            "title": "Raw",
+                            "about": "Nothing is hidden.",
+                            "hides": [],
+                            "shows": [
+                                "word-1510",
+                                "word-2620"
+                            ],
+                            "say": "Lets 2 words be heard. 1 stays, because you said so."
+                        },
+                        {
+                            "id": "grown-ups",
+                            "title": "Grown-ups",
+                            "about": "The worst words are hidden.",
+                            "hides": [],
+                            "shows": [],
+                            "say": "Changes nothing in this clip. 1 stays, because you said so."
+                        },
+                        {
+                            "id": "every-app",
+                            "title": "Every app",
+                            "about": "The worst words are hidden, and in the first 7 seconds, the hook, the title and the chat every rude word.",
+                            "hides": [
+                                "word-300"
+                            ],
+                            "shows": [],
+                            "say": "Hides 1 word. 1 stays, because you said so."
+                        },
+                        {
+                            "id": "with-children",
+                            "title": "With children",
+                            "about": "Mild words are hidden too, and a scream is softer.",
+                            "hides": [
+                                "word-300",
+                                "scream-1610",
+                                "word-2060",
+                                "word-2850"
+                            ],
+                            "shows": [],
+                            "say": "Hides 3 words and softens 1 scream. 1 stays, because you said so."
+                        }
+                    ],
+                    "words": [
+                        {
+                            "id": "word-300",
+                            "kind": "word",
+                            "fromSec": 3,
+                            "toSec": 3.35,
+                            "text": "heck",
+                            "reads": "heck",
+                            "level": "mild",
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": false,
+                            "by": "level",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
+                        },
+                        {
+                            "id": "word-1510",
+                            "kind": "word",
+                            "fromSec": 15.1,
+                            "toSec": 15.45,
+                            "text": "damn",
+                            "reads": "d•••",
+                            "level": "strong",
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": true,
+                            "cover": {
+                                "fromSec": 15.03,
+                                "toSec": 15.52
+                            },
+                            "wanted": true,
+                            "by": "level",
+                            "proposal": "bleep-151",
+                            "mix": {
+                                "sound": "bleep",
+                                "letters": "dots",
+                                "picture": "none",
+                                "loud": 0.5,
+                                "bar": 1
+                            },
+                            "ownMix": false
+                        },
+                        {
+                            "id": "scream-1610",
+                            "kind": "scream",
+                            "fromSec": 16.1,
+                            "toSec": 17.4,
+                            "text": "",
+                            "reads": "",
+                            "level": null,
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": false,
+                            "by": "level",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
+                        },
+                        {
+                            "id": "word-1800",
+                            "kind": "word",
+                            "fromSec": 18,
+                            "toSec": 18.4,
+                            "text": "damned",
+                            "reads": "damned",
+                            "level": "strong",
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": true,
+                            "by": "hand",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
+                        },
+                        {
+                            "id": "word-2060",
+                            "kind": "word",
+                            "fromSec": 20.6,
+                            "toSec": 20.95,
+                            "text": "crap",
+                            "reads": "crap",
+                            "level": "mild",
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": false,
+                            "by": "level",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
+                        },
+                        {
+                            "id": "word-2620",
+                            "kind": "word",
+                            "fromSec": 26.2,
+                            "toSec": 26.6,
+                            "text": "",
+                            "reads": "",
+                            "level": "strong",
+                            "estimated": false,
+                            "censored": true,
+                            "hidden": true,
+                            "cover": {
+                                "fromSec": 26.13,
+                                "toSec": 26.67
+                            },
+                            "wanted": true,
+                            "by": "level",
+                            "proposal": "bleep-262",
+                            "mix": {
+                                "sound": "bleep",
+                                "letters": "dots",
+                                "picture": "none",
+                                "loud": 0.5,
+                                "bar": 1
+                            },
+                            "ownMix": false
+                        },
+                        {
+                            "id": "word-2850",
+                            "kind": "word",
+                            "fromSec": 28.5,
+                            "toSec": 28.8,
+                            "text": "heck",
+                            "reads": "heck",
+                            "level": "mild",
+                            "estimated": false,
+                            "censored": false,
+                            "hidden": false,
+                            "cover": null,
+                            "wanted": false,
+                            "by": "level",
+                            "proposal": null,
+                            "mix": null,
+                            "ownMix": false
+                        }
+                    ],
+                    "say": "6 rude words, 2 of them hidden.",
+                    "byHand": 1,
+                    "open": [],
+                    "openSay": null,
+                    "mix": {
+                        "sound": "bleep",
+                        "letters": "dots",
+                        "picture": "none",
+                        "loud": 0.5,
+                        "bar": 1
+                    },
+                    "set": "television",
+                    "offer": {
+                        "text": "crap",
+                        "rude": false,
+                        "say": "You let “crap” be heard in 3 clips. Let it always be heard?"
+                    }
+                },
+                "warnings": []
+            }
+        },
+        "audience.video": {
+            "params": {
+                "id": "week-one"
+            },
+            "result": {
+                "level": "every-app",
+                "levels": [
+                    {
+                        "id": "raw",
+                        "title": "Raw",
+                        "about": "Nothing is hidden.",
+                        "say": "0 words hidden, 9 heard."
+                    },
+                    {
+                        "id": "grown-ups",
+                        "title": "Grown-ups",
+                        "about": "The worst words are hidden.",
+                        "say": "4 words hidden, 5 heard. 1 as you said in the clip."
+                    },
+                    {
+                        "id": "every-app",
+                        "title": "Every app",
+                        "about": "The worst words are hidden, and in the first 7 seconds, the hook, the title and the chat every rude word.",
+                        "say": "6 words hidden, 3 heard. 1 as you said in the clip."
+                    },
+                    {
+                        "id": "with-children",
+                        "title": "With children",
+                        "about": "Mild words are hidden too, and a scream is softer.",
+                        "say": "8 words hidden, 1 heard. 2 screams softer. 1 as you said in the clip."
+                    }
+                ],
+                "say": "6 words hidden, 3 heard. 1 as you said in the clip.",
+                "clips": [
+                    {
+                        "entry": "e-1",
+                        "clipId": "streamer-a-moment-1",
+                        "title": "The bridge",
+                        "level": "every-app",
+                        "hidden": 4,
+                        "heard": 2,
+                        "byHand": 1,
+                        "softer": 0
+                    },
+                    {
+                        "entry": "e-2",
+                        "clipId": "streamer-b-moment-1",
+                        "title": "The last jump",
+                        "level": "every-app",
+                        "hidden": 2,
+                        "heard": 1,
+                        "byHand": 0,
+                        "softer": 0
+                    }
+                ]
+            }
+        },
+        "audience.account": {
+            "params": {
+                "channelId": "alice-clips",
+                "platform": "tiktok",
+                "level": "every-app"
+            },
+            "result": {
+                "channel": {
+                    "id": "alice-clips",
+                    "name": "Alice Clips",
+                    "scope": {
+                        "kind": "mixed"
+                    },
+                    "accounts": [
+                        {
+                            "platform": "tiktok",
+                            "url": "https://www.tiktok.com/@alice-clips",
+                            "audience": "every-app"
+                        }
+                    ]
+                }
             }
         }
     }

@@ -146,4 +146,88 @@ final class RecorderLookPageTests: XCTestCase {
         let look = (shelf.look ?? [:]).setting(path, to: value)
         shelf.change(LookChange(path: path, value: value, look: look, name: path, isHeld: isHeld))
     }
+
+    // MARK: A library that answers later
+
+    /// A shelf whose save waits for `answer`.
+    private final class Slow {
+        var waiting: CheckedContinuation<LookValue, Never>?
+    }
+
+    private func savingShelf(_ model: EditorModel, _ slow: Slow) throws -> RecorderStyleShelf {
+        let saved = try style("bar-plate")
+        let row: LookValue = ["id": "mine", "title": "Mine", "owner": "own", "revision": 1, "look": saved.look]
+        return RecorderStyleShelf(model, .note, library: LookLibrary(.note) { method, _ in
+            method == "styles.save" ? await withCheckedContinuation { slow.waiting = $0 } : ["styles": .list([row])]
+        })
+    }
+
+    private func saved(_ slow: Slow) throws -> LookValue {
+        ["style": ["id": "mine", "title": "Mine", "owner": "own", "revision": 1, "look": try style("bar-plate").look]]
+    }
+
+    func testAStyleThatWasSavedGoesToTheTextItWasSavedFrom() async throws {
+        let (model, _) = editor(), slow = Slow(), shelf = try savingShelf(model, slow)
+        model.selection = .text("t1")
+        shelf.choose(try style("bar-plate"))
+        shelf.save(as: "Mine", over: nil)
+        try await until("the library is asked") { slow.waiting != nil }
+        model.selection = .text("t2")
+        slow.waiting?.resume(returning: try saved(slow))
+        try await until("the style is on the first text") { model.note(.text("t1")).flatMap { $0.look.flatMap { model.project.looks?[$0] } }?.from?.style == "mine" }
+        XCTAssertNil(model.note(.text("t2"))?.look, "the chosen text of now keeps its own")
+        XCTAssertEqual(model.project.texts?.count, 2)
+    }
+
+    func testALookThatWasChangedWhileTheStyleWasSavedStays() async throws {
+        let (model, service) = editor(), slow = Slow(), shelf = try savingShelf(model, slow)
+        model.selection = .text("t1")
+        shelf.choose(try style("bar-plate"))
+        shelf.save(as: "Mine", over: nil)
+        try await until("the library is asked") { slow.waiting != nil }
+        change(shelf, "box.bar.width", 0.3, isHeld: false)
+        let sent = service.sentTags.count
+        slow.waiting?.resume(returning: try saved(slow))
+        try await until("the save is told") { model.notice != nil }
+        XCTAssertEqual(service.sentTags.count, sent)
+        XCTAssertEqual(shelf.look?["box.bar.width"]?.number, 0.3)
+    }
+
+    func testATextOfBeforeLooksKeepsWhatChangedWhileItsStyleWasSaved() async throws {
+        let (model, service) = editor(), slow = Slow()
+        model.selection = .text("t2")
+        let note = try XCTUnwrap(model.note(.text("t2")))
+        XCTAssertNil(note.look, "an old text has a style and no look")
+        let row: LookValue = ["id": .text(note.style.rawValue), "title": "Old", "owner": "app", "revision": 1, "look": try style("bar-plate").look]
+        let shelf = RecorderStyleShelf(model, .note, library: LookLibrary(.note) { method, _ in
+            method == "styles.save" ? await withCheckedContinuation { slow.waiting = $0 } : ["styles": .list([row])]
+        })
+        await shelf.load()
+        shelf.save(as: "Mine", over: nil)
+        try await until("the library is asked") { slow.waiting != nil }
+        model.updateText("t2") { $0.color = "#FF0000" }
+        try await until("the colour is in the edit") { model.note(.text("t2"))?.color == "#FF0000" }
+        let sent = service.sentTags.count
+        slow.waiting?.resume(returning: try saved(slow))
+        try await until("the save is told") { model.notice != nil }
+        XCTAssertEqual(service.sentTags.count, sent)
+        XCTAssertNil(model.note(.text("t2"))?.look, "the answer came too late for this text")
+    }
+
+    func testAListThatWasAskedForBeforeAForgetDoesNotBringTheStyleBack() async throws {
+        let slow = Slow(), old: LookValue = ["styles": .list([["id": "mine", "title": "Mine", "owner": "own", "revision": 1, "look": try style("bar-plate").look]])]
+        var lists = 0
+        let library = LookLibrary(.note) { method, _ in
+            guard method == "styles.list" else { return [:] }
+            lists += 1
+            return lists == 1 ? await withCheckedContinuation { slow.waiting = $0 } : ["styles": []]
+        }
+        let loading = Task { await library.load() }
+        try await until("the library is asked") { slow.waiting != nil }
+        await library.forget(LookStyle(id: "mine", title: "Mine", about: nil, isOwn: true, revision: 1, basedOn: nil, look: try style("bar-plate").look, earlier: []))
+        slow.waiting?.resume(returning: old)
+        await loading.value
+        XCTAssertEqual(library.styles?.map(\.id), [])
+    }
+
 }

@@ -11,6 +11,7 @@ struct AudioLaneView: View {
     }()
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.audioLaneView")
         let peaks = model.overviewPeaks
         let clips = model.rowClips
         let durationUs = model.project.source.durationUs, volume = CGFloat(model.project.audio.volume)
@@ -39,6 +40,7 @@ private struct StillToPlay: View {
     let endUs: Int64
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.stillToPlay")
         let x = scale.x(clock.outUs)
         Rectangle().fill(RecorderPalette.window.opacity(0.62)).frame(width: max(0, scale.x(endUs) - x), height: TimelineView.audioLaneHeight).offset(x: x)
             .allowsHitTesting(false).accessibilityHidden(true)
@@ -55,6 +57,7 @@ struct MusicLaneView: View {
     @State private var missing = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.musicLaneView")
         let lengthUs = model.durationUs
         let playedUs = music.loop == false
             ? min(lengthUs, max(0, (fileUs ?? lengthUs) - Int64(music.startMs ?? 0) * 1000))
@@ -82,14 +85,16 @@ struct MusicLaneView: View {
         .frame(height: TimelineView.musicLaneHeight)
         .allowsHitTesting(true)
         .task(id: "\(music.file)|\(music.loop == false)") {
-            guard music.loop == false, let duration = try? await AVURLAsset(url: URL(fileURLWithPath: music.file)).load(.duration),
-                  duration.seconds.isFinite else { return }
+            guard music.loop == false else { return }
+            let span = HubPerf.begin("recorder.timeline.musicDuration", music.file)
+            defer { span.end() }
+            guard let duration = try? await AVURLAsset(url: URL(fileURLWithPath: music.file)).load(.duration), duration.seconds.isFinite else { return }
             fileUs = Int64(duration.seconds * 1_000_000)
         }
         .fileMissing(music.file, into: $missing)
         .instantTooltip(missing ? "The music file is missing: the export plays without music"
                         : "Music: \(URL(fileURLWithPath: music.file).lastPathComponent)\(speech.isEmpty ? "" : ", quieter under \(Plural.count(speech.count, "spoken part"))")")
         .accessibilityElement()
-        .accessibilityLabel(missing ? "Music file missing" : "Music, \(speech.count) dips under speech")
+        .accessibilityLabel(missing ? "Music file missing" : "Music, \(Plural.count(speech.count, "dip")) under speech")
     }
 }

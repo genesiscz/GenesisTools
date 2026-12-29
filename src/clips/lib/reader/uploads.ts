@@ -196,7 +196,8 @@ export async function findTwins(search: TwinSearch, deps: TwinDeps = LIVE_TWINS)
         const isDone = coveredSec(uploads) >= ENOUGH * vod.durationSec;
 
         // The likely ones come first, so behind a row of strangers there is no friend.
-        if (isDone || (misses >= MOST_MISSES && coveredSec(uploads) > 0)) {
+        // An upload that a person names is always heard: its old entry is out of the list by now.
+        if (!named && (isDone || (misses >= MOST_MISSES && coveredSec(uploads) > 0))) {
             break;
         }
 

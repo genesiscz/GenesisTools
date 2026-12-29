@@ -42,6 +42,12 @@ export const headFactsIn = (facts: FactsFile, span: { fromSec: number; toSec: nu
         return isInside && head.atSec >= span.fromSec && head.atSec <= span.toSec;
     });
 
+/** The heads without those that hang on a wall or stand far behind: nobody has to keep them in the picture. */
+export function inFront<T extends { box: Box }>(heads: readonly T[]): T[] {
+    const largest = median(heads.map((head) => head.box.height));
+    return heads.filter((head) => head.box.height >= SMALL * largest);
+}
+
 /** Whether so much of a head lies outside of a part of the picture that everybody sees it. */
 export const isCut = (head: Across, from: number, width: number) =>
     Math.max(0, from - (head.x - head.width / 2)) + Math.max(0, head.x + head.width / 2 - from - width) >
@@ -57,12 +63,7 @@ export function peopleIn(
     box: Box,
     share = MOST_PICTURES
 ): Person[] {
-    const heads = headFactsIn(facts, span, box);
-    const largest = median(heads.map((head) => head.box.height));
-    const pictures = Map.groupBy(
-        heads.filter((head) => head.box.height >= SMALL * largest),
-        (head) => head.atSec
-    );
+    const pictures = Map.groupBy(inFront(headFactsIn(facts, span, box)), (head) => head.atSec);
     const each = [...pictures.values()].map((list) =>
         list
             .sort((a, b) => middleOf(a.box).x - middleOf(b.box).x)
@@ -94,7 +95,7 @@ export const personsIn = (facts: FactsFile, span: { fromSec: number; toSec: numb
     peopleIn(facts, span, box).map((person) => person.map(({ across }) => across));
 
 /** What lies outside of the camera is not in the stream, so no layout can cut it. */
-function withinCamera(head: Across, box: Box): Across {
+export function withinCamera(head: Across, box: Box): Across {
     const from = Math.max(box.x, head.x - head.width / 2);
     const to = Math.min(box.x + box.width, head.x + head.width / 2);
     return { x: (from + to) / 2, width: Math.max(0, to - from) };

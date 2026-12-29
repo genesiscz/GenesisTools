@@ -11,6 +11,23 @@ final class RecorderDesk: EditorDesk {
     var rate: Float = 1 { didSet { play(at: rate) } }
     var isMuted = false { didSet { model.player.isMuted = isMuted } }
     @ObservationIgnored var onChange: ((String) -> Void)? { didSet { model.onSaved = onChange } }
+    @ObservationIgnored var onWords: ((WordsFix) -> Void)? { didSet { model.writesWords = onWords } }
+
+    var heard: [Int: [String]] {
+        get { model.heard }
+        set { model.heard = newValue }
+    }
+
+    /// The seconds are the ones that `chosenWords` has for a word, to the microsecond.
+    var words: [DeskWord] {
+        func second(_ value: Double) -> Double { (value * 1_000_000).rounded() / 1_000_000 }
+        return (model.lineWords ?? []).flatMap(\.words).map { DeskWord(text: $0.word, seconds: second($0.start)...max(second($0.start), second($0.end))) }
+    }
+
+    var chosenWords: ClosedRange<Double>? {
+        get { model.pickedSeconds }
+        set { if newValue != chosenWords { model.pick(seconds: newValue) } }
+    }
 
     init(_ model: EditorModel) {
         self.model = model
@@ -49,6 +66,12 @@ final class RecorderDesk: EditorDesk {
         if model.player.rate != 0 { model.player.rate = rate }
     }
 
+    // MARK: The picture
+
+    func things(at point: CGPoint) -> [ItemRef] { model.things(at: point, size: model.layerCanvasSize) }
+    @ObservationIgnored var onClick: ((CGPoint, CGSize) -> Bool)? { didSet { model.onClick = onClick } }
+    @ObservationIgnored var copyPanel: ((ItemRef, @escaping () -> Void) -> CopyLookPanel?)? { didSet { model.copyPanel = copyPanel } }
+
     // MARK: Changes
 
     var undoName: String? { model.canUndo ? model.undoName : nil }
@@ -60,11 +83,11 @@ final class RecorderDesk: EditorDesk {
     func readAgain() async throws {
         try model.store.readAgain()
         // The movie is built again when a clip, a sound or the layout changed.
-        for _ in 0..<100 where model.keptUs != nil { try? await Task.sleep(for: .milliseconds(50)) }
-        try? await Task.sleep(for: .milliseconds(80))
+        try await model.pictureSettled()
     }
 
     func close() {
+        model.flushTyping()
         model.finishGesture()
         model.close()
     }
@@ -86,12 +109,15 @@ final class RecorderDesk: EditorDesk {
 package func registerRecorderDesk() { EditorParts.openDesk = RecorderDesk.open(path:) }
 
 extension EditorModel {
-    /// Returns when no change of this window is on its way to the file any more, or after ten seconds.
+    /// Returns when no change of this window is on its way to the file any more.
     func saved() async {
+        // What was typed a moment ago is a change too.
+        flushTyping()
         await withCheckedContinuation { done in afterGesturesSaved { _ in done.resume() } }
-        let deadline = Date().addingTimeInterval(10)
-        while ownOpsRunning > 0, Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        // No deadline: a command has its own, and another writer must not go on while one still writes the file.
+        while ownOpsRunning > 0 { try? await Task.sleep(for: .milliseconds(100)) }
         guard session.isOnline else { return }
+        let deadline = Date().addingTimeInterval(10)
         // The service answers before it writes: its own revision has to be in the file.
         await withCheckedContinuation { done in session.call("session.open", ["path": session.path, "holder": session.holder]) { _ in done.resume() } }
         while Date() < deadline {
@@ -101,7 +127,7 @@ extension EditorModel {
     }
 
     /// As high as its lanes, and at most two fifths of the window: the lanes that have no room are a scroll away.
-    func timelineHeight(window: CGFloat, lanesShown: Int = EditorModel.lanesShown, soundsShown: Bool = UserDefaults.standard.object(forKey: EditorModel.soundLanesShownKey) as? Bool ?? true) -> CGFloat {
+    func timelineHeight(window: CGFloat, lanesShown: Int = EditorModel.lanesShown, soundsShown: Bool = UserDefaults.standard.flag(EditorModel.soundLanesShownKey, true)) -> CGFloat {
         TimelineLayout(model: self, lanesShown: lanesShown, soundsShown: soundsShown).height(atMost: max(150, window * 0.4))
     }
 }

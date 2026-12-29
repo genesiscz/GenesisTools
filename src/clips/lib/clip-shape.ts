@@ -29,19 +29,20 @@ export function shapeOf(scene: Scene): ClipShape {
     const { facts, context } = scene;
     const fromSec = Math.min(facts.durationSec, ...context.kept.map((part) => part.fromSec));
     const toSec = Math.min(facts.durationSec, Math.max(0, ...context.kept.map((part) => part.toSec)));
+    const isKept = (sec: number) => context.kept.some((part) => sec >= part.fromSec && sec <= part.toSec);
     // The same moment in every mode: a careful director looks for fewer of them, and not for other ones.
     const [top] = anyReaction
         .find(scene, () => STRONG.wild)
-        .moments.filter((moment) => moment.peakSec >= fromSec && moment.peakSec <= toSec)
+        .moments.filter((moment) => moment.peakSec <= facts.durationSec && isKept(moment.peakSec))
         .sort((a, b) => b.score - a.score || a.peakSec - b.peakSec);
     const best = top ? { fromSec: top.fromSec, toSec: top.toSec, peakSec: top.peakSec, score: top.score } : null;
-    return { fromSec, toSec, best, setup: best && setupBefore(scene, best.fromSec) };
+    return { fromSec, toSec, best, setup: best && setupBefore(scene, best.fromSec, isKept) };
 }
 
 /** The last sentence before a reaction, or null when nobody spoke right before it. */
-function setupBefore({ facts }: Scene, atSec: number): ClipShape["setup"] {
+function setupBefore({ facts }: Scene, atSec: number, isKept: (sec: number) => boolean): ClipShape["setup"] {
     const said = factsOf(facts, "word")
-        .filter((word) => word.fromSec < atSec)
+        .filter((word) => word.fromSec < atSec && isKept(word.fromSec))
         .sort((a, b) => a.fromSec - b.fromSec);
     const last = said.at(-1);
 

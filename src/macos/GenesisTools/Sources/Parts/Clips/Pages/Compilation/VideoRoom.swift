@@ -10,6 +10,7 @@ struct CompilationRoom: View {
     private var model: CompilationModel { shell.compilations }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.compilationRoom")
         let entry = model.face == .board ? model.entry : nil, card = model.card(entry?.clipId ?? shownFirst)
         let edge: CGFloat = layout.stage >= 480 ? 50 : 28, inner = CGSize(width: layout.stage - edge * 2, height: layout.size.height)
         Group {
@@ -34,6 +35,7 @@ struct RoomScroll<Content: View>: View {
     @State private var goesOn = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.roomScroll")
         ScrollView(.vertical) {
             content.onGeometryChange(for: Bool.self) { page in page.bounds(of: .named("room")).map { page.frame(in: .named("room")).maxY > $0.height + 8 } ?? false } action: { goesOn = $0 }
         }
@@ -55,6 +57,7 @@ struct RoomHead: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.roomHead")
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(verbatim: title).font(ClipsFont.part(19)).monospacedDigit().foregroundStyle(skin(.text)).lineLimit(1).truncationMode(.tail).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
@@ -73,6 +76,8 @@ struct RoomPicture: View {
     /// What stands there until there is a movie.
     let still: ClipFace?
     var words: String?
+    /// The chosen clip as the video will show it, over the movie that the clip has.
+    var shaped: EntryInShape?
     @Environment(\.clipsSkin) private var skin
 
     static func size(_ ratio: Double, in room: CGSize) -> CGSize {
@@ -84,6 +89,7 @@ struct RoomPicture: View {
     static func isOther(_ picture: CGSize, than ratio: Double) -> Bool { picture.height > 0 && abs(picture.width / picture.height / ratio - 1) > 0.06 }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.roomPicture")
         let own = Self.size(ratio, in: size), shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         ZStack {
             Color.black
@@ -91,6 +97,7 @@ struct RoomPicture: View {
             let isOther = model.shot != nil && model.player.status == .ready && Self.isOther(model.player.pictureSize, than: ratio)
             ClipsPicture(filling: ratio >= 1 ? still?.wide : still?.upright, pixels: max(own.width, own.height) * 2).blur(radius: isOther ? 26 : 0, opaque: true).overlay(.black.opacity(isOther ? 0.45 : model.onStage == nil ? 0.3 : 0))
             if model.shot != nil, model.player.status == .ready { PlayerSurface(player: model.player) }
+            if let shaped { shaped.frame(width: own.width, height: own.height).clipped() }
             if let words, model.shot == nil {
                 Text(verbatim: words).font(ClipsFont.label(13)).foregroundStyle(skin(.ink)).multilineTextAlignment(.center).padding(.horizontal, 14).padding(.vertical, 9)
                     .background(skin(.paper), in: RoundedRectangle(cornerRadius: 16, style: .continuous)).shadow(color: .black.opacity(0.3), radius: 6, y: 3)
@@ -118,6 +125,7 @@ struct RoomTransport: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.roomTransport")
         HStack(spacing: 10) {
             key("backward.end.fill", "The clip before") { model.jump(-1) }
             Button { model.play() } label: { Image(systemName: model.player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 14, weight: .bold)).frame(width: 26) }
@@ -142,6 +150,7 @@ private struct RoomClock: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.roomClock")
         (Text(verbatim: ClipsTime.clock(model.videoSecond)).foregroundColor(skin(.text)) + Text(verbatim: " / \(ClipsTime.clock(seconds))").foregroundColor(skin(.second)))
             .font(ClipsFont.name(14)).monospacedDigit().lineLimit(1).fixedSize()
     }
@@ -163,6 +172,7 @@ struct VideoBar: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.videoBar")
         GeometryReader { place in
             let gap: CGFloat = parts.count > 40 ? 1 : 3, scale = (place.size.width - gap * CGFloat(max(0, parts.count - 1))) / max(0.1, seconds), now = model.videoSecond
             ZStack(alignment: .topLeading) {
@@ -175,9 +185,10 @@ struct VideoBar: View {
             .frame(width: place.size.width, height: 17, alignment: .topLeading)
             .contentShape(Rectangle().inset(by: -5))
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                StepPace.step("clips.video.scrub")
                 let index = parts.lastIndex { $0.from * scale + gap * CGFloat(parts.firstIndex(of: $0) ?? 0) <= drag.location.x } ?? 0
                 model.seek(min(seconds, max(0, (drag.location.x - gap * CGFloat(index)) / scale)))
-            })
+            }.onEnded { _ in StepPace.end("clips.video.scrub") })
         }
         .frame(height: 17)
         .accessibilityElement()
@@ -207,6 +218,7 @@ struct ChapterList: View {
     @State private var isCopied = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.chapterList")
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(verbatim: title).font(ClipsFont.name(14.5)).foregroundStyle(skin(.text)).accessibilityAddTraits(.isHeader)
@@ -249,8 +261,15 @@ private struct ChapterRow: View {
     let height: CGFloat
 
     var body: some View {
+        ClockReader(key: [chapter.atSec, next], { isOn }) { isOn in
+            let _ = RenderProbe.hit("clips.chapterRow")
+            ChapterFace(chapter: chapter, reason: reason, height: height, isOn: isOn) { model.seek(chapter.atSec) }.equatable()
+        }
+    }
+
+    private var isOn: Bool {
         let now = model.videoSecond
-        ChapterFace(chapter: chapter, reason: reason, height: height, isOn: now >= chapter.atSec - 0.05 && now < next - 0.05) { model.seek(chapter.atSec) }.equatable()
+        return now >= chapter.atSec - 0.05 && now < next - 0.05
     }
 }
 
@@ -267,6 +286,7 @@ private struct ChapterFace: View, Equatable {
     static func == (a: ChapterFace, b: ChapterFace) -> Bool { a.chapter == b.chapter && a.reason == b.reason && a.isOn == b.isOn && a.height == b.height }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.chapterFace")
         Button(action: go) {
             HStack(spacing: 0) {
                 Text(verbatim: ClipsTime.clock(chapter.atSec)).monospacedDigit().foregroundStyle(isOn ? skin(.inkSecond) : skin(.second)).frame(width: 52, alignment: .leading)
@@ -293,22 +313,30 @@ struct VideoRoom: View {
     let size: CGSize
 
     var body: some View {
-        let first = video.entries.first, isWide = size.width >= 360
+        let _ = RenderProbe.hit("clips.videoRoom")
+        let first = video.entries.first, isWide = size.width >= 360, ratio = model.format(video.compilation.format)?.ratio ?? 16 / 9
+        // A square or upright picture leaves room for the chapters: with its usual height only one of them was seen.
+        let forPicture = CGSize(width: size.width, height: size.height * (ratio >= 1.2 ? 1 : 0.72))
         VStack(alignment: .leading, spacing: 0) {
-            RoomHead(title: ClipsTime.clock(video.durationSec), fact: fact(isWide))
-            RoomPicture(model: model, ratio: model.format(video.compilation.format)?.ratio ?? 16 / 9, size: size, still: first.map { ClipFace(model.card($0.clipId), entry: $0.clip, id: $0.id) }, words: video.entries.isEmpty ? "Put a clip on the board." : model.isWorking ? "It plays here as soon as it is drawn." : "Draw it once, and it plays here.").padding(.top, 10)
+            RoomHead(title: ClipsTime.clock(video.durationSec), fact: Self.fact(of: video, hasMovie: model.movie(of: video) != nil, isWide: isWide))
+            RoomPicture(model: model, ratio: ratio, size: forPicture, still: first.map(model.face), words: video.entries.isEmpty ? "Put a clip on the board." : model.isWorking ? "It plays here as soon as it is drawn." : "Draw it once, and it plays here.").padding(.top, 10)
             VideoBar(model: model, parts: VideoBar.parts(video) { model.card($0)?.reason }, seconds: video.durationSec).padding(.top, 20)
             RoomTransport(model: model, seconds: video.durationSec).padding(.top, 14)
             ChapterList(model: model, video: video, title: "Chapters for YouTube", height: size.height > 800 ? 31 : 27).padding(.top, size.height > 800 ? 26 : 12)
             Spacer(minLength: 10)
             VideoWork(model: model, video: video, isTight: size.height <= 800)
-            keys(isWide).padding(.top, size.height > 800 ? 40 : 14)
+            Button("Title, text and thumbnail", action: model.openPost).buttonStyle(.clipsKey(.room, .small, fills: true))
+                .disabled(video.entries.isEmpty || !model.can(ClipsAPI.CompilationPost.name)).padding(.top, size.height > 800 ? 40 : 14)
+                .instantTooltip("The picture, the title and the text for YouTube")
+            keys(isWide).padding(.top, 11)
         }
         .padding(.bottom, 28)
     }
 
-    private func fact(_ isWide: Bool) -> String {
-        if model.movie(of: video) == nil { return "Not drawn yet" }
+    /// What stands behind the player, beside its length.
+    static func fact(of video: ClipsCompilation, hasMovie: Bool, isWide: Bool) -> String {
+        if video.made?.kind == .finished, video.state != .working { return "Finished" }
+        if !hasMovie { return "Not drawn yet" }
         // While the finished file is made, the draft is still the one of this board.
         let isNow = video.state == .ready || video.state == .working && video.entries.allSatisfy { $0.part.draft == .have }
         return isNow ? isWide ? "Draft, the finished one is sharper" : "Draft" : isWide ? "The draft is older than the board" : "Older draft"
@@ -316,9 +344,9 @@ struct VideoRoom: View {
 
     private func keys(_ isWide: Bool) -> some View {
         HStack(spacing: 11) {
-            Button(isWide ? "Open in the editor" : "In the editor") { if let clip = video.clipId { model.showClip(clip) } }.buttonStyle(.clipsKey(.room, .large, fills: true))
-                .disabled(video.clipId == nil).instantTooltip(video.clipId == nil ? "Draw it first, then every note and every join can be changed there" : "The whole video with every tool (E)")
-            if model.finished != nil, let clip = video.clipId {
+            Button(isWide ? "Edit the video" : "Edit it", action: model.editWhole).buttonStyle(.clipsKey(.room, .large, fills: true))
+                .disabled(video.clipId == nil).instantTooltip(video.clipId == nil ? "Draw it first, then every note and every join can be changed" : "Its notes, joins and sound, in the recording editor (E)")
+            if model.isFinished, let clip = video.clipId {
                 Button("Post it") { model.postClip(clip) }.buttonStyle(.clipsKey(.main, .large, fills: true))
             } else {
                 Button("Finish it") { model.order(.finished) }.buttonStyle(.clipsKey(model.question == nil ? .main : .room, .large, fills: true)).disabled(video.entries.isEmpty || model.isWorking || !model.can(ClipsAPI.CompilationExport.name))

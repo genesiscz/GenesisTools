@@ -5,6 +5,7 @@ struct LayerInspector: View {
     @State private var defaultsOpen = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.layerInspector")
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Layers").font(.headline)
@@ -34,21 +35,22 @@ struct LayerValues: View {
     let row: EditorLayerRow
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.layerValues")
         if let media = row.media {
             MediaLayerInspector(model: model, layer: media).id(media.id)
         } else if let camera = model.project.camera {
             CameraBubbleSection(model: model, layerControls: true)
             let size = model.layerCanvasSize
             let rect = camera.rect(canvas: size)
-            LayerFractionControl("Horizontal position", value: rect.midX / size.width) { x in
-                model.edit([.layer(.init(id: row.id, x: x, y: rect.midY / size.height))])
-            }
-            LayerFractionControl("Vertical position", value: rect.midY / size.height) { y in
-                model.edit([.layer(.init(id: row.id, x: rect.midX / size.width, y: y))])
-            }
+            place("Horizontal position", rect.midX / size.width) { x in model.changeCamera(.init(x: x, y: rect.midY / size.height)) }
+            place("Vertical position", rect.midY / size.height) { y in model.changeCamera(.init(x: rect.midX / size.width, y: y)) }
             LabeledContent("Span", value: "Whole recording")
             LabeledContent("Opacity", value: "100%")
         }
+    }
+
+    private func place(_ title: String, _ value: Double, _ move: @escaping (Double) -> Void) -> some View {
+        InspectorSlider(title, words: NumberWords.share, value: value, in: 0...1, step: 0.005, move: move)
     }
 }
 
@@ -56,13 +58,13 @@ struct LayerDropSettings: View {
     @State private var defaults = EditorModel.DropDefaults()
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.layerDropSettings")
         VStack(alignment: .leading, spacing: 12) {
             Picker("Place dropped files at", selection: $defaults.atPointer) {
                 Text("Centre").tag(false)
                 Text("Pointer").tag(true)
             }
-            SectionLabel(text: "Initial width", value: defaults.width.formatted(.percent))
-            EditorSlider(value: $defaults.width, in: 0.05...1, step: 0.01).accessibilityLabel("Initial width")
+            InspectorSlider("Initial width", words: NumberWords.percent, value: defaults.width, in: 0.05...1, step: 0.01) { defaults.width = $0 }
         }.padding().frame(width: 250)
             .onChange(of: defaults.width) { _, _ in defaults.save() }
             .onChange(of: defaults.atPointer) { _, _ in defaults.save() }
@@ -74,11 +76,13 @@ private struct MediaLayerInspector: View {
     let layer: EditProject.MediaLayer
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.mediaLayerInspector")
         SwitchRow("Visible", isOn: Binding(get: { !layer.hidden }, set: { set(.init(id: layer.id, hidden: !$0)) }))
-        LayerFractionControl("Horizontal position", value: layer.x) { set(.init(id: layer.id, x: $0)) }
-        LayerFractionControl("Vertical position", value: layer.y) { set(.init(id: layer.id, y: $0)) }
-        LayerFractionControl("Width", value: layer.width, range: 0.05...1) { set(.init(id: layer.id, width: $0)) }
-        LayerFractionControl("Opacity", value: layer.opacity) { set(.init(id: layer.id, opacity: $0)) }
+        let now = model.shown(layer)
+        share("Horizontal position", now.x) { $0.x = $1 }
+        share("Vertical position", now.y) { $0.y = $1 }
+        share("Width", now.width, 0.05...1) { $0.width = $1 }
+        share("Opacity", now.opacity) { $0.opacity = $1 }
         Picker("Shape", selection: Binding(get: { layer.shape }, set: { set(.init(id: layer.id, shape: .some($0))) })) {
             Text("Original").tag(nil as EditProject.CameraShape?)
             ForEach(EditProject.CameraShape.allCases, id: \.self) { shape in
@@ -124,6 +128,11 @@ private struct MediaLayerInspector: View {
 
     private func set(_ op: EditOp.Layer) { model.edit([.layer(op)]) }
 
+    /// The steps of a hand are one step of Undo, and with keys a new value is a key at the playhead.
+    private func share(_ title: String, _ value: Double, _ range: ClosedRange<Double> = 0...1, _ change: @escaping (inout EditProject.MediaLayer, Double) -> Void) -> some View {
+        InspectorSlider(title, words: NumberWords.share, value: value, in: range, step: 0.005) { value in model.changeLayer(layer.id) { change(&$0, value) } }
+    }
+
     private func seconds(_ label: String, value: Int, upper: Int, fractionDigits: Int,
                          apply: @escaping (Int) -> Bool) -> some View {
         let step = fractionDigits == 6 ? 100_000 : 100
@@ -135,38 +144,6 @@ private struct MediaLayerInspector: View {
                 }
             }), in: -step...upper, step: step, suffix: .text("s"),
                            style: .bare, fractionDigits: fractionDigits)
-        }
-    }
-}
-
-/// The thumb and label follow every pointer event. One completed adjustment makes one editor edit.
-private struct LayerFractionControl: View {
-    let label: String
-    let value: Double
-    let range: ClosedRange<Double>
-    let apply: (Double) -> Void
-    @State private var draft: Double?
-    @State private var dragging = false
-
-    init(_ label: String, value: Double, range: ClosedRange<Double> = 0...1, apply: @escaping (Double) -> Void) {
-        self.label = label
-        self.value = value
-        self.range = range
-        self.apply = apply
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            SectionLabel(text: label, value: (draft ?? value).formatted(.percent.precision(.fractionLength(0...1))))
-            EditorSlider(value: Binding(get: { draft ?? value }, set: { new in
-                if dragging { draft = new } else if new != value { apply(new) }
-            }), in: range, step: 0.01, onEditingChanged: { editing in
-                dragging = editing
-                if !editing, let end = draft {
-                    draft = nil
-                    if end != value { apply(end) }
-                }
-            }).accessibilityLabel(label)
         }
     }
 }

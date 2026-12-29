@@ -1,3 +1,4 @@
+import { ownValue } from "@genesiscz/utils/object";
 import { z } from "zod";
 import { lookIdSchema } from "./text-look";
 import { transitionRow } from "./transitions";
@@ -50,7 +51,7 @@ export function lookIdOf(join: JoinTransition): string {
 
 /** The edit's copy of a look, else the library's. */
 export function lookOf(transitions: EditTransitions, id: string): TransitionLook | undefined {
-    return transitions.looks?.[id] ?? transitionRow(id)?.look;
+    return ownValue(transitions.looks, id) ?? transitionRow(id)?.look;
 }
 
 /** A look plays nothing when it has no length, or when the edit names one that is not there. */
@@ -66,7 +67,11 @@ export function keptLooks(transitions: EditTransitions): EditTransitions {
     for (const id of named) {
         const look = lookOf(transitions, id);
 
-        if (look && !playsNothing(look)) {
+        const library = transitionRow(id)?.look;
+
+        // A copy that plays nothing stays too, unless the library's look says the same: without a copy that switches a
+        // library look off, the library's look plays again.
+        if (look && (!playsNothing(look) || !library || !playsNothing(library))) {
             looks[id] = look;
         }
     }

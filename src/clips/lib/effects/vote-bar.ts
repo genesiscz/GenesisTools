@@ -73,19 +73,43 @@ export function findVote(lines: readonly ChatLineFact[], needs = USUAL): FoundVo
     let best: FoundVote | null = null;
 
     for (const pair of PAIRS) {
-        const votes = lines.flatMap((line): Vote[] => {
-            const side = voteOf(line.text, pair);
-            return side === null ? [] : [{ atSec: line.atSec, by: line.by, side }];
-        });
+        const votes = lines
+            .flatMap((line): Vote[] => {
+                const side = voteOf(line.text, pair);
+                return side === null ? [] : [{ atSec: line.atSec, by: line.by, side }];
+            })
+            .sort((a, b) => a.atSec - b.atSec);
+        // What each voter of the window said last, and how many of its votes the window holds.
+        const voters = new Map<number, { side: 0 | 1; votes: number }>();
+        const sides: [number, number] = [0, 0];
+        let end = 0;
 
         for (const [index, first] of votes.entries()) {
-            const window = votes.slice(index).filter((vote) => vote.atSec < first.atSec + WINDOW_SEC);
-            const [a, b] = standingAt(window, Number.POSITIVE_INFINITY);
+            while (end < votes.length && votes[end].atSec < first.atSec + WINDOW_SEC) {
+                const { by, side } = votes[end++];
+                const voter = voters.get(by);
 
+                if (voter) {
+                    sides[voter.side]--;
+                }
+
+                voters.set(by, { side, votes: (voter?.votes ?? 0) + 1 });
+                sides[side]++;
+            }
+
+            const [a, b] = sides;
             const splits = a + b >= needs.voters && Math.min(a, b) >= Math.max(2, (a + b) * needs.smaller);
 
             if (splits && a + b > (best?.voters ?? 0)) {
-                best = { pair, votes: window, voters: a + b };
+                best = { pair, votes: votes.slice(index, end), voters: a + b };
+            }
+
+            // The first vote leaves the window.
+            const voter = voters.get(first.by);
+
+            if (voter && --voter.votes === 0) {
+                voters.delete(first.by);
+                sides[voter.side]--;
             }
         }
     }

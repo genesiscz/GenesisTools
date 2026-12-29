@@ -1,4 +1,5 @@
 import { logger } from "@genesiscz/utils/logger";
+import { stopSignal } from "@genesiscz/utils/process/child-scope";
 import { type EventState, type ProviderEvent, providerById } from "./providers";
 
 /** How often a wait for a recording asks the platform again. */
@@ -20,23 +21,24 @@ export async function awaitEventState({
     signal?: AbortSignal;
     onWait?: (state: EventState, nextCheckAt: Date) => void;
 }): Promise<EventState> {
+    const stop = stopSignal(signal);
     const provider = providerById(event.provider);
     const deadline = waitMinutes === undefined ? 0 : Date.now() + waitMinutes * 60_000;
     let state = await provider.check(event, signal);
 
-    while ((state.kind === "live" || state.kind === "pending") && Date.now() < deadline && !signal?.aborted) {
+    while ((state.kind === "live" || state.kind === "pending") && Date.now() < deadline && !stop?.aborted) {
         const delay = Math.min(RECORDING_CHECK_INTERVAL_MS, deadline - Date.now());
         onWait?.(state, new Date(Date.now() + delay));
-        await sleep(delay, signal);
+        await sleep(delay, stop);
 
-        if (signal?.aborted) {
+        if (stop?.aborted) {
             break;
         }
 
         try {
             state = await provider.check(event, signal);
         } catch (error) {
-            if (signal?.aborted) {
+            if (stop?.aborted) {
                 break;
             }
 

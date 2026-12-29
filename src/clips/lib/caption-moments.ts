@@ -1,7 +1,7 @@
 import { median } from "@genesiscz/utils/math";
 import type { Moment } from "./find-score";
 import type { Reason, Why } from "./reasons";
-import { robustZ } from "./signal";
+import { scaleOf } from "./signal";
 import { wordMatcher } from "./words";
 import type { downloadCaptions } from "./youtube";
 
@@ -39,9 +39,10 @@ function signalsOf(captions: Captions, loudness: readonly number[] | null): Arra
 
     if (loudness && loudness.length > 0) {
         const usual = median([...loudness]) ?? 0;
+        const scale = scaleOf(loudness, 3);
 
         for (const [second, db] of loudness.entries()) {
-            if (db > usual && robustZ(db, loudness, 3).z >= LOUD_Z) {
+            if (db > usual && scale(db).z >= LOUD_Z) {
                 found.push({ atSec: second, signal: "loud" });
             }
         }
@@ -79,12 +80,26 @@ export function momentsOfCaptions({
     toSec: number;
     limit: number;
 }): Moment[] {
-    const signals = signalsOf(captions, loudness).sort((a, b) => a.atSec - b.atSec);
+    // A window reaches past the asked range, and what is said there belongs to nobody who asked.
+    const signals = signalsOf(captions, loudness)
+        .filter(({ atSec }) => atSec <= Math.min(toSec, durationSec))
+        .sort((a, b) => a.atSec - b.atSec);
     const windows: Array<{ atSec: number; score: number; counts: Record<Signal, number> }> = [];
+
+    // The signals of one window stand beside each other, and both of its edges only move on.
+    let [first, end] = [0, 0];
 
     for (let at = Math.max(0, fromSec); at < Math.min(toSec, durationSec); at += STEP_SEC) {
         const counts: Record<Signal, number> = { mark: 0, reaction: 0, exclaim: 0, loud: 0 };
-        const inside = signals.filter((item) => item.atSec >= at && item.atSec < at + WINDOW_SEC);
+        while (first < signals.length && signals[first].atSec < at) {
+            first++;
+        }
+
+        while (end < signals.length && signals[end].atSec < at + WINDOW_SEC) {
+            end++;
+        }
+
+        const inside = signals.slice(first, end);
 
         for (const item of inside) {
             counts[item.signal]++;
@@ -104,7 +119,7 @@ export function momentsOfCaptions({
 
     for (const window of windows.sort((a, b) => b.score - a.score || a.atSec - b.atSec)) {
         const from = Math.max(0, Math.round(window.atSec - BEFORE_SEC));
-        const to = Math.min(Math.round(durationSec), Math.round(window.atSec + AFTER_SEC));
+        const to = Math.min(durationSec, Math.round(window.atSec + AFTER_SEC));
 
         if (chosen.length >= limit) {
             break;

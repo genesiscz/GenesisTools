@@ -18,6 +18,8 @@ final class ClipsPictures {
     /// Where a cut-out begins, 0...1 from its upper edge: the hat, the hair or the headphones.
     func crown(of image: CGImage, _ path: String) -> CGFloat {
         if let known = crowns[path] { return known }
+        let span = HubPerf.begin("clips.pictures.crown", (path as NSString).lastPathComponent)
+        defer { span.end() }
         let side = 128
         var alpha = [UInt8](repeating: 0, count: side * side)
         let isDrawn = alpha.withUnsafeMutableBytes { bytes in
@@ -33,6 +35,8 @@ final class ClipsPictures {
     }
 
     func load(_ path: String, _ pixels: CGFloat) async -> CGImage? {
+        let span = HubPerf.begin("clips.pictures.load", (path as NSString).lastPathComponent, awaits: true)
+        defer { span.end() }
         // A clip without a poster shows a frame of its own movie.
         let isMovie = ["mp4", "mov", "m4v"].contains((path as NSString).pathExtension.lowercased())
         guard case .ready(let picture) = await MediaThumbnailCache.shared.thumbnail(path: path, maxPixels: pixels, kind: isMovie ? .video : .image), !picture.isIcon else { return nil }
@@ -49,6 +53,7 @@ struct ClipsPicture<Shown: View>: View {
     @State private var loaded: (path: String, image: CGImage)?
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.clipsPicture")
         ZStack {
             if let path, let image = loaded?.path == path ? loaded?.image : ClipsPictures.shared.now(path, pixels) { shown(image) } else { Color.clear }
         }

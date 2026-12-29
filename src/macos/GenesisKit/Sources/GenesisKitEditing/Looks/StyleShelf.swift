@@ -115,6 +115,8 @@ public protocol StyleShelf: AnyObject {
     var colors: [String] { get }
     /// Rows of the element itself, drawn with the others.
     func rows(_ place: LookPlace) -> [InspectorRow]
+    /// The keys over time of the element; nil for one that has none, as all captions together.
+    var keys: KeyHand? { get }
     var scopes: [LookScope] { get }
     var scope: String? { get set }
 }
@@ -125,6 +127,7 @@ public extension StyleShelf {
     func why(_ path: String) -> String? { nil }
     var colors: [String] { [] }
     func rows(_ place: LookPlace) -> [InspectorRow] { [] }
+    var keys: KeyHand? { nil }
     var scopes: [LookScope] { [] }
     var scope: String? { get { nil } set {} }
 

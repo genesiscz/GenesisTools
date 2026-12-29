@@ -400,6 +400,14 @@ const program = new Command()
     )
     .action(
         async (file: string | undefined, opts: Omit<TranscribeFlags, "provider"> & { provider?: string | boolean }) => {
+            try {
+                setLoadLimit({ maxLoad: opts.maxLoad, threads: opts.threads });
+            } catch (error) {
+                out.error(pc.red(error instanceof Error ? error.message : String(error)));
+                process.exitCode = 1;
+                return;
+            }
+
             if (!file) {
                 if (opts.provider !== undefined && opts.provider !== false) {
                     out.error(pc.red("--provider needs a file or URL; without one the wizard asks for the provider."));
@@ -408,14 +416,6 @@ const program = new Command()
                 }
 
                 await interactiveMode();
-                return;
-            }
-
-            try {
-                setLoadLimit({ maxLoad: opts.maxLoad, threads: opts.threads });
-            } catch (error) {
-                out.error(pc.red(error instanceof Error ? error.message : String(error)));
-                process.exitCode = 1;
                 return;
             }
 

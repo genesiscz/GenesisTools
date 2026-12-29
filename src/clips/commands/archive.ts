@@ -4,6 +4,7 @@ import { listYoutubeVideos, YOUTUBE_TABS, type YoutubeTab } from "@app/video/lib
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -269,7 +270,9 @@ function runStatus(flags: { json?: boolean }): void {
     }
 
     out.println(table.toString());
-    out.println(`transcripts that already exist: ${source ?? "no folder set (tools clips archive source <folder>)"}`);
+    out.println(
+        `transcripts that already exist: ${source ?? `no folder set (${toolCommand("clips archive source")} <folder>)`}`
+    );
 }
 
 export function registerArchiveCommand(program: Command): void {

@@ -10,20 +10,21 @@ struct LookPartView: View {
     @Environment(\.lookIsNarrow) private var isNarrow
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookPartView")
         switch part {
         case .value(let path): value(path)
         case .colors(let path): off(path) { LookColorRow(hand: hand, path: path) }
         case .swatch(let path): off(path) { LookColorKey(hand: hand, path: path).padding(.top, 2) }
         case .paint(let path): off("\(path).color") { paint(path) }
         case .second(let path): off("\(path).to") { second(path) }
-        case .orNone(let path, let key, let none, let isWide): off(path) { orNone(path, key, none, isWide && !isNarrow) }
+        case .orNone(let path, let key, let none, let isWide): off("\(path).\(key)") { orNone(path, key, none, isWide && !isNarrow) }
         case .kinds(let path): off(path) { kinds(path) }
         case .onOff(let path): off(path) {
             LookSwitch(title: line.title, isOn: hand.look[path] != nil) { hand.set(path, to: $0 ? LookStart.value(LookField.key(path)) : nil) }
         }
         case .count(let path, let most, let words): off(path) { count(path, most, words) }
         case .speakers: off("speakers") {
-            HStack(spacing: 5) { ForEach(0..<(hand.look["speakers"]?.list?.count ?? 0), id: \.self) { LookColorKey(hand: hand, path: "speakers.\($0)").padding(.top, 2) } }
+            HStack(spacing: 5) { ForEach(0..<(hand.look["speakers"]?.list?.count ?? 0), id: \.self) { place in off("speakers.\(place)") { LookColorKey(hand: hand, path: "speakers.\(place)").padding(.top, 2) } } }
         }
         }
     }
@@ -95,11 +96,13 @@ struct LookPartView: View {
         return VStack(alignment: .trailing, spacing: 5) {
             HStack(spacing: 6) {
                 LookColorRow(hand: hand, path: "\(path).color")
-                LookMenu(title: "One colour or two", options: [.init(id: "one", title: "Plain"), .init(id: "two", title: "Two")], chosen: isTwo ? "two" : "one") { id in
-                    hand.set("\(path).to", to: id == "two" ? .text(hand.second(of: path)) : nil)
+                off("\(path).to") {
+                    LookMenu(title: "One colour or two", options: [.init(id: "one", title: "Plain"), .init(id: "two", title: "Two")], chosen: isTwo ? "two" : "one") { id in
+                        hand.set("\(path).to", to: id == "two" ? .text(hand.second(of: path)) : nil)
+                    }
                 }
             }
-            if isTwo { HStack(spacing: 6) { Text("to").font(.system(size: 12.5)).foregroundStyle(skin.colors.dim); LookColorKey(hand: hand, path: "\(path).to"); LookNumberField(hand: hand, path: "\(path).angle") } }
+            if isTwo { off("\(path).to") { HStack(spacing: 6) { Text("to").font(.system(size: 12.5)).foregroundStyle(skin.colors.dim); LookColorKey(hand: hand, path: "\(path).to"); LookNumberField(hand: hand, path: "\(path).angle") } } }
         }
     }
 

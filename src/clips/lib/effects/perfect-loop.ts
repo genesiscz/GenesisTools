@@ -68,7 +68,11 @@ function loopsOf(scene: Scene, mostWords: number): Pair[] {
     const words = factsOf(facts, "word");
     const inWord = (atSec: number) => words.some((word) => word.fromSec < atSec - 0.06 && word.toSec > atSec + 0.06);
     const most = closeEnough(facts);
-    const moments = findMoments(facts).filter((moment) => moment.score >= 0.2);
+    // A reaction that is cut away already is nothing that a loop could lose.
+    const { kept } = scene.context;
+    const isKept = ({ atSec, toSec }: { atSec: number; toSec: number }) =>
+        kept.length === 0 || kept.some((part) => part.fromSec < toSec && part.toSec > atSec);
+    const moments = findMoments(facts).filter((moment) => moment.score >= 0.2 && isKept(moment));
     const cost = (pair: Pair) =>
         0.5 * jump(pair) + (CUT_COST * (pair.fromSec - start + (end - pair.toSec))) / Math.max(1, end - start);
     return factsOf(facts, "loop")
@@ -90,9 +94,28 @@ function loopsOf(scene: Scene, mostWords: number): Pair[] {
                 !words.some((word) => word.fromSec < item.fromSec - 0.06 && word.toSec > start)
         )
         .sort((a, b) => cost(a) - cost(b))
-        .filter(
-            (pair, index, all) => !all.slice(0, index).some((other) => Math.abs(other.toSec - pair.toSec) < APART_SEC)
+        .filter(farFromBetter());
+}
+
+/** Keeps a place only when no better one, kept or not, stands within APART_SEC of its second. */
+function farFromBetter(): (pair: Pair) => boolean {
+    const seen = new Map<number, number[]>();
+
+    return ({ toSec }) => {
+        const cell = Math.floor(toSec / APART_SEC);
+        const isNear = [cell - 1, cell, cell + 1].some((at) =>
+            seen.get(at)?.some((other) => Math.abs(other - toSec) < APART_SEC)
         );
+        const own = seen.get(cell);
+
+        if (own) {
+            own.push(toSec);
+        } else {
+            seen.set(cell, [toSec]);
+        }
+
+        return !isNear;
+    };
 }
 
 const loops = defineFact<Pair[]>({

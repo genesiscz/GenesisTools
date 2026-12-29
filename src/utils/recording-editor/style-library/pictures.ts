@@ -1,8 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { installedAppDrawing } from "@genesiscz/utils/macos/genesis-app";
+import {
+    defaultRuleContext,
+    kickDrainer,
+    loadRmConfig,
+    moveToTrash,
+    resolveTarget,
+    rmCallerFromRuntime,
+} from "@genesiscz/utils/rm";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import type { TextLook } from "../text-look";
 import { getStyle, listStyles } from "./store";
@@ -56,76 +65,119 @@ const isKnownByTheSaidWord = ({ fill, said }: TextLook) =>
 
 /**
  * The name is made of the look, the words and the app that draws them: a changed style gets another picture, an unchanged
- * one is never drawn twice, and after an update of the app no picture shows the old drawing.
+ * one is never drawn twice, and after an update of the app no picture shows the old drawing. A request that asks more
+ * than once passes one `app` mark, so that an install in the middle of it cannot change the names.
  */
-export function picturePathOf(drawing: Drawing): string {
+export function picturePathOf(drawing: Drawing, app = installedAppDrawing()): string {
     const content = SafeJSON.stringify([drawing.look, sampleOf(drawing)], { strict: true });
     const hash = new Bun.CryptoHasher("sha256").update(content).digest("hex").slice(0, 24);
 
     const isOfAWord = drawing.word !== undefined && !drawing.note && !drawing.text;
 
-    return join(isOfAWord ? wordFolder() : folder(), `${hash}-${installedAppDrawing() ?? "none"}.png`);
+    return join(isOfAWord ? wordFolder() : folder(), `${hash}-${app ?? "none"}.png`);
 }
 
-export const missingPictures = (drawings: readonly Drawing[]): Drawing[] =>
-    drawings.filter((drawing) => !existsSync(picturePathOf(drawing)));
+export const missingPictures = (drawings: readonly Drawing[], app = installedAppDrawing()): Drawing[] =>
+    drawings.filter((drawing) => !existsSync(picturePathOf(drawing, app)));
+
+/** Old pictures go to the trash, as every file that a tool removes. A picture that cannot go stays. */
+function discard(paths: readonly string[]): void {
+    if (!paths.length) {
+        return;
+    }
+
+    try {
+        const config = loadRmConfig();
+        const caller = rmCallerFromRuntime();
+        const { cwd } = defaultRuleContext(config, caller, process.cwd());
+        const targets = paths.map((path) => ({ target: resolveTarget(path, cwd), rule: "style-pictures" }));
+        moveToTrash(targets, { config, caller, graceMinutes: config.grace.otherMinutes });
+        kickDrainer(config);
+    } catch (error) {
+        logger.warn({ error, count: paths.length }, "[styles] old pictures could not be taken away; they stay");
+    }
+}
+
+/** So long a picture stays that nobody of the library names: another request may have just answered with it. */
+const FRESH_MS = 10 * 60_000;
 
 /** Removes pictures of looks that no style of the library has any more. */
-function forgetGonePictures(kept: readonly Drawing[]): void {
-    const wanted = new Set([...kept.map(picturePathOf)]);
+function forgetGonePictures(kept: readonly Drawing[], app: string | null): void {
+    const wanted = new Set(kept.map((drawing) => picturePathOf(drawing, app)));
 
     for (const style of listStyles({ kind: "text" })) {
         if (style.kind === "text") {
-            wanted.add(picturePathOf({ look: style.look, note: style.uses.includes("note") }));
+            wanted.add(picturePathOf({ look: style.look, note: style.uses.includes("note") }, app));
         }
     }
 
-    for (const name of readdirSync(folder())) {
-        const path = join(folder(), name);
-
-        if (name.endsWith(".png") && !wanted.has(path)) {
-            unlinkSync(path);
-        }
-    }
+    discard(
+        readdirSync(folder())
+            .filter((name) => name.endsWith(".png"))
+            .map((name) => join(folder(), name))
+            .filter((path) => !wanted.has(path) && statSync(path).mtimeMs < Date.now() - FRESH_MS)
+    );
 }
 
-/** Removes the oldest pictures of words, so that a year of clips does not fill the folder. */
-function forgetOldWords(): void {
+/** Removes the oldest pictures of words, so that a year of clips does not fill the folder. Never one of `kept`. */
+function forgetOldWords(kept: ReadonlySet<string>): void {
     const drawn = readdirSync(wordFolder())
+        .filter((name) => name.endsWith(".png"))
         .map((name) => join(wordFolder(), name))
+        .filter((path) => !kept.has(path))
         .map((path) => ({ path, at: statSync(path).mtimeMs }))
         .sort((a, b) => b.at - a.at);
 
-    for (const { path } of drawn.slice(WORDS_KEPT)) {
-        unlinkSync(path);
-    }
+    discard(drawn.slice(Math.max(0, WORDS_KEPT - kept.size)).map(({ path }) => path));
 }
 
 /** Draws what is missing in one run of the app. Returns how many it drew. */
-export async function drawPictures(drawings: readonly Drawing[], render: Render, signal: AbortSignal): Promise<number> {
-    const missing = missingPictures(drawings);
+export async function drawPictures(
+    drawings: readonly Drawing[],
+    render: Render,
+    signal: AbortSignal,
+    app = installedAppDrawing()
+): Promise<number> {
+    const missing = missingPictures(drawings, app);
 
     if (!missing.length) {
         return 0;
     }
 
     mkdirSync(wordFolder(), { recursive: true });
-    const order = join(folder(), `order-${randomUUID().slice(0, 8)}.json`);
-    const items = missing.map((drawing) => ({
-        ...sampleOf(drawing),
-        look: drawing.look,
-        out: picturePathOf(drawing),
-    }));
+    const run = randomUUID().slice(0, 8);
+    const order = join(folder(), `order-${run}.json`);
+    // The app writes beside the name, and a picture gets its name when the run is over: a run that was ended leaves no
+    // half a picture that would count as drawn.
+    const drawn = missing.map((drawing) => {
+        const out = picturePathOf(drawing, app);
+        return { drawing, out, part: `${out}.${run}.part` };
+    });
+    const items = drawn.map(({ drawing, part }) => ({ ...sampleOf(drawing), look: drawing.look, out: part }));
     writeFileSync(order, SafeJSON.stringify({ ...PICTURE, items }, { strict: true }));
 
     try {
         await render(order, signal);
+
+        for (const { out, part } of drawn) {
+            if (existsSync(part)) {
+                renameSync(part, out);
+            }
+        }
     } finally {
+        for (const { part } of drawn) {
+            if (existsSync(part)) {
+                unlinkSync(part);
+            }
+        }
+
         unlinkSync(order);
     }
 
-    forgetGonePictures(drawings);
-    forgetOldWords();
+    forgetGonePictures(drawings, app);
+    forgetOldWords(
+        new Set(drawings.map((drawing) => picturePathOf(drawing, app)).filter((path) => path.startsWith(wordFolder())))
+    );
     return missing.length;
 }
 
@@ -154,11 +206,13 @@ export async function stylePictures({
 
         return [{ id, drawing: { look: style.look, note: style.uses.includes("note"), ...(word ? { word } : {}) } }];
     });
+    const app = installedAppDrawing();
     await drawPictures(
         rows.map((row) => row.drawing),
         render,
-        signal
+        signal,
+        app
     );
 
-    return Object.fromEntries(rows.map((row) => [row.id, picturePathOf(row.drawing)]));
+    return Object.fromEntries(rows.map((row) => [row.id, picturePathOf(row.drawing, app)]));
 }

@@ -1,5 +1,6 @@
 import { defineMethod } from "@genesiscz/utils/api-descriptor";
 import { z } from "zod";
+import { AUDIENCES } from "../audience/levels";
 import { FOLLOWS } from "../caption-follow";
 import { CLIP_PLATFORMS } from "../channels";
 import { EXPORT_LOUDNESS } from "../export-loudness";
@@ -275,7 +276,26 @@ const effectsMethods = [
         params: clipLookSchema.partial().extend(looks).strict(),
         result: z.unknown(),
         resultName: `{ <switch>: { is, takes, not? } }, or after a change ${CHANGED}`,
-        doc: 'The big switches, all of them without a parameter, or a change: look({ layout: "face", zooms: "none" }). layout: steady (face above, game below), moving, face, whole; zooms and chat: none, few, many; captions: true, false; mode: how freely effects come by themselves.',
+        doc: 'The big switches, all of them without a parameter, or a change: look({ layout: "face", zooms: "none" }). layout: steady (face above, game below), moving, face, whole; zooms and chat: none, few, many; captions: true, false; mode: how freely effects come by themselves; audience: who may watch it, see audience().',
+        effect: "reversible",
+    }),
+    defineMethod({
+        name: "audience",
+        params: z
+            .object({
+                level: z.enum(AUDIENCES).optional(),
+                hide: z.array(z.union([z.string(), z.number()])).optional(),
+                hear: z.array(z.union([z.string(), z.number()])).optional(),
+                back: z.boolean().optional(),
+                mix: z.string().optional(),
+                values: values.optional(),
+                only: z.array(z.union([z.string(), z.number()])).optional(),
+                ...looks,
+            })
+            .strict(),
+        result: z.unknown(),
+        resultName: `{ level, levels: { id, say }[], words: { id, at, says, now, by, how? }[], say, mixes }, or after a change ${CHANGED}`,
+        doc: 'Who may watch the clip. Without a parameter: its level, what each level would change, and every rude word and scream. A change, all in one step: audience({ level: "every-app" }), { hide: ["word", 12.3] } or { hear: [...] } for single words (a second, an id, or the word itself, also a harmless one), { back: true } gives them back to the level, { mix: "duck", values: { letters: "stars" }, only: [12.3] } says how they are hidden. What a person turned over stays when the level changes, so ask before you turn his words.',
         effect: "reversible",
     }),
     defineMethod({
@@ -538,12 +558,13 @@ const changeMethods = [
                 platform: z.enum(CLIP_PLATFORMS).optional(),
                 replace: z.boolean().optional(),
                 loudness: z.enum(EXPORT_LOUDNESS).optional(),
+                audience: z.enum(AUDIENCES).optional(),
             })
             .strict(),
         result: z.unknown(),
         resultName:
             "{ movie, captionFile, caption, seconds, size, renderSec, loudness: { from, to, note? }, lost?, notes, rules? }",
-        doc: "Renders the finished clip in 1080x1920 and puts it with its caption as a text file into the folder `to` (a whole path). It comes out as loud as the apps play a post (-14 LUFS), and loudness says from where to where. `lost` is a sentence about parts that the clip's own movie lacks: there it is silent and the picture stands. With a channel it also checks the rules of the streamer's programme. Nothing is posted.",
+        doc: "Renders the finished clip in 1080x1920 and puts it with its caption as a text file into the folder `to` (a whole path). It comes out as loud as the apps play a post (-14 LUFS), and loudness says from where to where. `lost` is a sentence about parts that the clip's own movie lacks: there it is silent and the picture stands. With a channel it also checks the rules of the streamer's programme. With audience, or with the channel and platform of an account that somebody else watches, a stricter version is made beside the clip's own movie, and the clip does not change. Nothing is posted.",
         effect: "reversible",
     }),
 ];

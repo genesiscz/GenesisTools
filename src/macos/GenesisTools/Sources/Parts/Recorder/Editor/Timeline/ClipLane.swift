@@ -10,6 +10,7 @@ struct ClipLaneView: View {
     @State private var dragTo: CGFloat?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.clipLaneView")
         ZStack(alignment: .topLeading) {
             ForEach(TimelineMap.placed(model.project), id: \.clip.id) { placed in
                 ClipView(model: model, placed: placed, scale: scale)
@@ -25,9 +26,12 @@ struct ClipLaneView: View {
                 // The lane's own points are the timeline's: it sits at the strip's left edge.
                 dragFrom = value.startLocation.x
                 dragTo = value.location.x
+                StepPace.step("recorder.range.drag")
                 model.timelineRange = nil
             }
             .onEnded { value in
+                StepPace.end("recorder.range.drag")
+                HubMainBusy.measure("recorder.timeline.selectRange")
                 defer { dragFrom = nil; dragTo = nil }
                 let from = scale.us(min(value.startLocation.x, value.location.x))
                 let to = scale.us(max(value.startLocation.x, value.location.x))
@@ -52,6 +56,7 @@ private struct RangeBand: View {
     let live: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.rangeBand")
         let presented = Binding(get: { !live && model.timelineRange != nil },
                                 set: { if !$0 { model.timelineRange = nil } })
         TimelineRangeBand(width: scale.width(range.lengthUs), height: TimelineView.clipLaneHeight)
@@ -70,6 +75,7 @@ private struct ClipView: View {
     @State private var trimFrom: (Int64, Int64)?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.clipView")
         let clip = placed.clip
         let selected = model.selection == .clip(clip.id)
         // A 6 pt gap between clips, so a cut reads as a cut at rest.
@@ -122,9 +128,7 @@ private struct ClipView: View {
             }
             .frame(width: selected ? 8 : 9)
             .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
+            .editorResizeCursor()
             .gesture(DragGesture(minimumDistance: 1).onChanged { value in
                 if trimFrom == nil { trimFrom = (placed.clip.fromUs, placed.clip.toUs); model.selection = .clip(placed.clip.id) }
                 guard let (from, to) = trimFrom else { return }
@@ -134,7 +138,11 @@ private struct ClipView: View {
                 } else {
                     model.trimClip(placed.clip.id, toUs: model.snapped(to + delta, excluding: placed.clip.id))
                 }
-            }.onEnded { _ in trimFrom = nil; model.endSnap() })
+            }.onEnded { _ in
+                HubMainBusy.measure("recorder.clip.trimDrop")
+                trimFrom = nil
+                model.endSnap()
+            })
     }
 }
 

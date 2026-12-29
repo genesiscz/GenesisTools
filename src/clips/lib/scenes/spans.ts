@@ -203,7 +203,15 @@ function withChanges(stretches: Stretch[], changes: readonly SceneChange[]): Str
             continue;
         }
 
-        const atSec = clamp(change.toSec, before.fromSec + SHORTEST_SEC, after.toSec - SHORTEST_SEC);
+        const earliest = before.fromSec + SHORTEST_SEC;
+        const latest = after.toSec - SHORTEST_SEC;
+
+        // Two stretches that are too short together have no place for a change between them.
+        if (earliest > latest) {
+            continue;
+        }
+
+        const atSec = clamp(change.toSec, earliest, latest);
         list = list.map((stretch, place) =>
             place === index - 1
                 ? { ...stretch, toSec: atSec }

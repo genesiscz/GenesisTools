@@ -1,4 +1,5 @@
 import { defineMethod } from "@genesiscz/utils/api-descriptor";
+import { installedAppDrawing } from "@genesiscz/utils/macos/genesis-app";
 import { z } from "zod";
 import { textLookSchema } from "../text-look";
 import { transitionLookSchema } from "../transitions/types";
@@ -13,7 +14,7 @@ import {
     restoreStyle,
     saveStyle,
 } from "./store";
-import { STYLE_KINDS, STYLE_USES, styleSchema, styleTitleSchema } from "./types";
+import { STYLE_KINDS, STYLE_USES, styleSchema, styleTitleSchema, valuesStyleSchema } from "./types";
 
 /** The methods of the style library: the clips service and the recorder service mount this one table. */
 
@@ -26,7 +27,7 @@ export const STYLE_METHODS = [
         name: "styles.list",
         params: z.object({ kind: z.enum(STYLE_KINDS).optional(), use: z.enum(STYLE_USES).optional() }).strict(),
         result: z.object({ styles: z.array(styleSchema) }),
-        doc: "The styles of the library, built-in ones first, then your own. kind: text or transition. use: what a text style is for.",
+        doc: "The styles of the library, built-in ones first, then your own. kind: text, transition, or values (a set of values for a tool of an app). use: what a text style is for.",
         effect: "read",
     }),
     defineMethod({
@@ -48,6 +49,14 @@ export const STYLE_METHODS = [
                 })
                 .strict(),
             z.object({ ...saved, kind: z.literal("transition"), transition: transitionLookSchema }).strict(),
+            z
+                .object({
+                    ...saved,
+                    kind: z.literal("values"),
+                    of: valuesStyleSchema.shape.of,
+                    values: valuesStyleSchema.shape.values,
+                })
+                .strict(),
         ]),
         result: styleResult,
         doc: "Saves an own style. The same id (by default the same title) replaces the one before and raises its revision.",
@@ -111,13 +120,21 @@ type Params<N extends (typeof STYLE_METHODS)[number]["name"]> = z.output<
 /** How a service turns a mistake into its own refusal. Without one the error goes out as it is. */
 export type Guard = <T>(work: () => Promise<T>) => Promise<T>;
 
-export function styleHandlers({ render, guard = (work) => work() }: { render: Render; guard?: Guard }) {
-    const signal = () => new AbortController().signal;
+export function styleHandlers<C>({
+    render,
+    signalOf,
+    guard = (work) => work(),
+}: {
+    render: Render;
+    /** The request's cancel signal, from the context that the service gives its handlers. */
+    signalOf: (context: C) => AbortSignal;
+    guard?: Guard;
+}) {
     /** A handler as an asynchronous one behind the guard. */
     const asked =
-        <P, R>(work: (params: P) => R | Promise<R>) =>
-        (params: P): Promise<R> =>
-            guard(async () => work(params));
+        <P, R>(work: (params: P, context: C) => R | Promise<R>) =>
+        (params: P, context: C): Promise<R> =>
+            guard(async () => work(params, context));
 
     return {
         "styles.list": asked((params: Params<"styles.list">) => ({ styles: listStyles(params) })),
@@ -141,19 +158,20 @@ export function styleHandlers({ render, guard = (work) => work() }: { render: Re
             return { path };
         }),
         "styles.import": asked(({ path }: Params<"styles.import">) => ({ style: importStyle(path) })),
-        "styles.pictures": asked(async ({ ids, word }: Params<"styles.pictures">) => ({
-            pictures: await stylePictures({ ids, render, signal: signal(), word }),
+        "styles.pictures": asked(async ({ ids, word }: Params<"styles.pictures">, context) => ({
+            pictures: await stylePictures({ ids, render, signal: signalOf(context), word }),
         })),
-        "styles.preview": asked(async ({ id, text }: Params<"styles.preview">) => {
+        "styles.preview": asked(async ({ id, text }: Params<"styles.preview">, context) => {
             const style = getStyle(id);
 
             if (style?.kind !== "text") {
-                throw new Error(style ? `"${id}" is a transition; it has no picture.` : `No style "${id}".`);
+                throw new Error(style ? `"${id}" is no text style, so it has no picture.` : `No style "${id}".`);
             }
 
             const drawing = { look: style.look, note: style.uses.includes("note"), text };
-            await drawPictures([drawing], render, signal());
-            return { picture: picturePathOf(drawing) };
+            const app = installedAppDrawing();
+            await drawPictures([drawing], render, signalOf(context), app);
+            return { picture: picturePathOf(drawing, app) };
         }),
     };
 }

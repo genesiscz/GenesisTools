@@ -10,6 +10,7 @@ struct WorkPane<Foot: View>: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.workPane")
         if case .failed(let failure) = model.clip {
             PaneMessage(title: "The clip could not be read", detail: failure.sentence, symbol: "exclamationmark.triangle", button: "Try again") { model.retry() }
                 .overlay(alignment: .topLeading) { BackKey(back: back).padding(.leading, 96).padding(.top, 12) }
@@ -51,14 +52,22 @@ private struct EditorHead: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.editorHead")
         HStack(alignment: .top, spacing: 9) {
             BackKey(back: back)
+            if let shape = model.shape { PlaceInVideo(shape: shape, isSmall: isSmall, back: back) }
             Text(verbatim: model.clip.value?.clip.title ?? model.around?.card()?.title ?? "Clip").font(.system(size: isSmall ? 14.5 : 18.5, weight: .heavy, design: .rounded)).tracking(-0.3).foregroundStyle(skin(.text))
-                .lineLimit(2).minimumScaleFactor(0.85).lineSpacing(-1).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).padding(.leading, 3).accessibilityAddTraits(.isHeader)
+                .lineLimit(model.isWide ? 1 : 2).minimumScaleFactor(0.85).lineSpacing(-1).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).padding(.leading, 3).accessibilityAddTraits(.isHeader)
                 .instantTooltip([model.clip.value?.clip.streamer.map(model.streamerName), model.playsWords].compactMap { $0 }.joined(separator: ", "))
-            Button { model.undo() } label: { Image(systemName: "arrow.uturn.backward").font(.system(size: 13, weight: .bold)).frame(width: 12) }.buttonStyle(.clipsKey(.room)).disabled(model.undoTitle == nil).instantTooltip(model.undoTitle ?? "Nothing to undo").accessibilityLabel("Undo")
+            Button {
+                HubMainBusy.measure("clips.editor.undo")
+                model.undo()
+            } label: { Image(systemName: "arrow.uturn.backward").font(.system(size: 13, weight: .bold)).frame(width: 12) }.buttonStyle(.clipsKey(.room)).disabled(model.undoTitle == nil).instantTooltip(model.undoTitle ?? "Nothing to undo").accessibilityLabel("Undo")
             if !isSmall || model.redoTitle != nil {
-                Button { model.redo() } label: { Image(systemName: "arrow.uturn.forward").font(.system(size: 13, weight: .bold)).frame(width: 12) }.buttonStyle(.clipsKey(.room)).disabled(model.redoTitle == nil).instantTooltip(model.redoTitle ?? "Nothing to redo").accessibilityLabel("Redo")
+                Button {
+                    HubMainBusy.measure("clips.editor.redo")
+                    model.redo()
+                } label: { Image(systemName: "arrow.uturn.forward").font(.system(size: 13, weight: .bold)).frame(width: 12) }.buttonStyle(.clipsKey(.room)).disabled(model.redoTitle == nil).instantTooltip(model.redoTitle ?? "Nothing to redo").accessibilityLabel("Redo")
             }
             next
         }
@@ -66,6 +75,14 @@ private struct EditorHead: View {
     }
 
     @ViewBuilder private var next: some View {
+        // The clip is a part of a video here: it is kept, exported and posted as an upright clip, and the video on its own page.
+        if model.shape != nil {
+            Button("Upright clip") { model.openUpright() }.buttonStyle(.clipsKey(.room)).instantTooltip("The same clip by itself. Its words and its cuts are the same")
+            Button("Back to the video", action: back).buttonStyle(.clipsKey(.main)).instantTooltip("Only this clip is drawn again there (Esc)")
+        } else { ofClip }
+    }
+
+    @ViewBuilder private var ofClip: some View {
         switch model.around?.card()?.stage {
         case .new?:
             Button { model.decide(clip: .dropped) } label: { KeyLabel(title: "Drop", letter: "D") }.buttonStyle(.clipsKey(.room)).instantTooltip("Drop this clip")
@@ -80,10 +97,33 @@ private struct EditorHead: View {
     }
 }
 
-extension ClipsWindowModel {
-    /// The width of the clip over its height.
-    var stageShape: CGFloat { 9.0 / 16 }
+/// Which video the clip stands in, and in which shape.
+private struct PlaceInVideo: View {
+    let shape: ClipShape
+    let isSmall: Bool
+    let back: () -> Void
+    @Environment(\.clipsSkin) private var skin
 
+    var body: some View {
+        let _ = RenderProbe.hit("clips.placeInVideo")
+        Button(action: back) {
+            HStack(spacing: 6) {
+                Text("In:").foregroundStyle(skin(.text).opacity(0.62))
+                Text(verbatim: shape.name).foregroundStyle(skin(.text)).lineLimit(1).truncationMode(.tail).frame(maxWidth: isSmall ? 120 : 230, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                Text(verbatim: shape.numbers).monospacedDigit().foregroundStyle(skin(.text).opacity(0.62)).fixedSize()
+            }
+            .font(ClipsFont.label(12.5))
+            .padding(.horizontal, 11).frame(height: 32)
+            .background(.black.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.genHoverPlain())
+        .instantTooltip("Back to the video “\(shape.name)”")
+        .accessibilityLabel("In the video \(shape.name), \(shape.numbers). Back to it")
+    }
+}
+
+extension ClipsWindowModel {
     /// The wide source plays in front of the desk: a person says where his camera stands, or which thing to follow.
     var showsSource: Bool { preview.picture == .source || showsWebcam || isPointing }
 
@@ -95,9 +135,10 @@ extension ClipsWindowModel {
 
     /// A and D. The same key again takes the answer back.
     func decide(clip next: ClipCard.Stage) {
-        guard let around, let card = around.card(), card.stage == .new || card.stage == .kept || card.stage == .dropped else { return }
+        guard shape == nil, let around, let card = around.card(), card.stage == .new || card.stage == .kept || card.stage == .dropped else { return }
         // A second A never takes a keep away; Undo does.
         if card.stage == next, next == .kept { return }
+        HubMainBusy.measure("clips.editor.decide")
         around.decide(card.stage == next ? .new : next)
     }
 

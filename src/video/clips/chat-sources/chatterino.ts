@@ -26,7 +26,7 @@ function logFiles(vod: Vod, root: string): Array<{ day: string; path: string }> 
     const end = start.getTime() + vod.durationSec * 1000;
     const files: Array<{ day: string; path: string }> = [];
 
-    for (let at = new Date(start.getFullYear(), start.getMonth(), start.getDate()); at.getTime() <= end; ) {
+    for (let at = new Date(start.getFullYear(), start.getMonth(), start.getDate()); at.getTime() < end; ) {
         const day = localDay(at);
         files.push({ day, path: join(folder, `${channel}-${day}.log`) });
         at.setDate(at.getDate() + 1);
@@ -45,7 +45,13 @@ export interface LogRead {
  * Chatterino writes `[HH:mm:ss] name: text` in local time, one file a day, with `# Start logging at …` and
  * `# Stop logging at …` around each session (`LoggingChannel.cpp`). Only the default time format is read.
  */
-export function readChatterinoLog(content: string, day: string, originMs: number): LogRead {
+export function readChatterinoLog(
+    content: string,
+    day: string,
+    originMs: number,
+    /** Which messages are made, by their second of the recording; the sessions are read in any case. */
+    keep: (offsetSec: number) => boolean = () => true
+): LogRead {
     const messages: ChatMessage[] = [];
     const sessions: LogRead["sessions"] = [];
     let open: number | null = null;
@@ -77,11 +83,17 @@ export function readChatterinoLog(content: string, day: string, originMs: number
 
         const sentAtMs = timeOf(row[1]);
         last = sentAtMs;
+        const offsetSec = Math.round((sentAtMs - originMs) / 1000);
+
+        if (!keep(offsetSec)) {
+            continue;
+        }
+
         // A name with a shown name in front of it (`Šárka sarka: …`) keeps the login.
         const said = /^(?:\S+ )?([A-Za-z0-9_]+): (.*)$/.exec(row[2]);
         messages.push({
             id: `chatterino:${day}:${index}`,
-            offsetSec: Math.round((sentAtMs - originMs) / 1000),
+            offsetSec,
             sentAt: new Date(sentAtMs).toISOString(),
             type: "message",
             user: said ? { id: said[1].toLowerCase(), name: said[1] } : null,
@@ -98,26 +110,26 @@ export function readChatterinoLog(content: string, day: string, originMs: number
 }
 
 export function chatterinoSource(root = chatterinoLogRoot()): ChatSource {
-    const load = perRecording(async ({ vod }: ChatRecording) => {
+    function readLogs({ vod }: ChatRecording, keep: (offsetSec: number) => boolean): LogRead {
         const originMs = Date.parse(vod.startedAt);
-        const endMs = originMs + vod.durationSec * 1000;
-        const messages: ChatMessage[] = [];
-        let covered = 0;
+        const all: LogRead = { messages: [], sessions: [] };
 
         for (const { day, path } of logFiles(vod, root)) {
             if (!existsSync(path)) {
                 continue;
             }
 
-            const read = readChatterinoLog(readFileSync(path, "utf8"), day, originMs);
-            messages.push(...read.messages.filter((m) => m.offsetSec >= 0 && m.offsetSec <= vod.durationSec));
-
-            for (const session of read.sessions) {
-                covered += Math.max(0, Math.min(endMs, session.to) - Math.max(originMs, session.from));
-            }
+            const read = readChatterinoLog(readFileSync(path, "utf8"), day, originMs, keep);
+            all.messages.push(...read.messages);
+            all.sessions.push(...read.sessions);
         }
 
-        return { messages, share: covered / (vod.durationSec * 1000) };
+        return all;
+    }
+
+    const load = perRecording(async (recording: ChatRecording) => {
+        const { fromSec, toSec } = recording.span ?? { fromSec: 0, toSec: recording.vod.durationSec };
+        return readLogs(recording, (at) => at >= fromSec && at <= toSec).messages;
     });
 
     return {
@@ -135,14 +147,21 @@ export function chatterinoSource(root = chatterinoLogRoot()): ChatSource {
                 return { ok: false, why: `Chatterino keeps no log of ${vod.channel} for that day on this Mac` };
             }
 
-            const { share } = await load(recording);
+            const originMs = Date.parse(vod.startedAt);
+            const endMs = originMs + vod.durationSec * 1000;
+            // Only the sessions are needed to say how much was logged, so no message is made.
+            const covered = readLogs(recording, () => false).sessions.reduce(
+                (sum, session) => sum + Math.max(0, Math.min(endMs, session.to) - Math.max(originMs, session.from)),
+                0
+            );
+            const share = covered / (vod.durationSec * 1000);
             const percent = Math.round(share * 100);
             return share >= NEEDED_COVER
                 ? { ok: true, why: `Chatterino logged ${percent}% of the recording on this Mac` }
                 : { ok: false, why: `Chatterino logged only ${percent}% of the recording` };
         },
         async read({ recording, fromSec, toSec }) {
-            const { messages } = await load(recording);
+            const messages = await load(recording);
             return messages.filter((message) => message.offsetSec >= fromSec && message.offsetSec < toSec);
         },
     };

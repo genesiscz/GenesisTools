@@ -21,6 +21,7 @@ public struct LookPage<Keys: View, More: View>: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.lookPage")
         ToolPage(shelf.use.tool, says: says) {
             LookGallery(shelf: shelf, isAll: isAll)
         } chosen: {
@@ -44,6 +45,7 @@ public struct LookPage<Keys: View, More: View>: View {
             let hand = LookHand(shelf: shelf)
             ForEach(shelf.use.groups(look, hasSize: !shelf.rows(.size).isEmpty)) { LookGroupView(group: $0, hand: hand, opened: opened) }
         }
+        if let keys = shelf.keys { KeySection(keys, changes: "its place, size, opacity or turn") }
         if !end.isEmpty { ToolSection { InspectorRows(end) } }
         more
     }
@@ -63,6 +65,7 @@ private struct LookScopes: View {
     let shelf: any StyleShelf
 
     var body: some View {
+        let _ = RenderProbe.hit("kit.lookScopes")
         GenSegmentedTabs("What the values are for", items: shelf.scopes.map { .init($0.id, $0.title, isEnabled: $0.why == nil) },
                          selection: Binding(get: { shelf.scope ?? "" }, set: { shelf.scope = $0 }), identifier: "look.scope", fillsWidth: true)
             .lookTip(shelf.scopes.compactMap(\.why).first)

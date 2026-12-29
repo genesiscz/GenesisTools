@@ -11,6 +11,7 @@ struct MomentStage: View {
     private var reason: ClipsReason? { model.chosen?.reason }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.momentStage")
         GeometryReader { place in
             let edge = (place.size.width - clip.width) / 2, hill = StageMeasure.hill
             ZStack(alignment: .topLeading) {
@@ -88,6 +89,7 @@ private struct StreamPicture: View {
     private struct Look: Equatable { let second: Int; let isReady: Bool; let camera: ClipsBox? }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.streamPicture")
         let player = model.player, frame = player.pictureSize, aspect = frame.width > 0 && frame.height > 0 ? frame.width / frame.height : 16 / 9
         // Where he fills the picture there is no game under him.
         let sight = model.sight, face = sight.fills ? size.height : (size.height * Self.face).rounded(), whole = ClipsBox(x: 0, y: 0, width: 1, height: 1)
@@ -112,7 +114,7 @@ private struct StreamPicture: View {
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.white.opacity(0.28), lineWidth: 0.5))
         .contentShape(Rectangle())
-        .task(id: Look(second: Int(player.second), isReady: player.status == .ready, camera: model.camera)) {
+        .clockTask({ Look(second: Int(player.second), isReady: player.status == .ready, camera: model.camera) }) {
             if player.status == .ready { await model.sight.look(at: player, camera: model.camera, aspect: aspect) }
         }
         .onTapGesture { player.toggle() }
@@ -138,6 +140,7 @@ private struct CroppedPlayer: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.croppedPlayer")
         let whole = Self.frame(of: part, aspect: aspect, filling: size)
         PlayerSurface(player: player).frame(width: whole.width, height: whole.height).offset(x: whole.minX, y: whole.minY)
             .frame(width: size.width, height: size.height, alignment: .topLeading).clipped()
@@ -169,6 +172,7 @@ private struct CutHill: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.cutHill")
         let curve = curve, scale = CutScale(near: model.near, width: size.width)
         ZStack(alignment: .topLeading) {
             Hill(values: curve, floor: 0.4).fill(skin(reason, .rest))
@@ -179,7 +183,7 @@ private struct CutHill: View {
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { model.player.seek(scale.second($0.location.x)) })
+        .gesture(DragGesture(minimumDistance: 0).onChanged { StepPace.step("clips.cut.scrub"); model.player.seek(scale.second($0.location.x)) }.onEnded { _ in StepPace.end("clips.cut.scrub") })
         .accessibilityHidden(true)
     }
 }
@@ -191,6 +195,7 @@ private struct CutHandles: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.cutHandles")
         ZStack(alignment: .topLeading) {
             CutPin(model: model, size: size)
             if let range = model.range {
@@ -208,9 +213,10 @@ private struct CutHandles: View {
         return RoundedRectangle(cornerRadius: 8, style: .continuous).fill(skin(.text)).frame(width: 16, height: 56).shadow(color: .black.opacity(0.35), radius: 3, y: 2)
             .padding(.horizontal, 8).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("cut")).onChanged { drag in
+                StepPace.step("clips.cut.drag")
                 move(scale.second(drag.location.x))
                 model.player.seek(scale.second(drag.location.x))
-            })
+            }.onEnded { _ in StepPace.end("clips.cut.drag") })
             .accessibilityElement().accessibilityLabel(name).accessibilityValue(ClipsTime.clock(at))
             .accessibilityAdjustableAction { move(at + ($0 == .increment ? 1 : -1)) }
             .offset(x: min(size.width - 24, max(-8, scale.x(at) - 16)), y: 68)

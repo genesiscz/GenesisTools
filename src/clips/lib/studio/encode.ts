@@ -155,6 +155,9 @@ export function cutMovie({
     });
 }
 
+/** AudioToolbox writes the sound of an hour in about half the time that the encoder of ffmpeg needs, in the same place. */
+const JOINED_SOUND_ENCODER = process.platform === "darwin" ? "aac_at" : "aac";
+
 /** Puts the parts one after the other under the sound. The pictures are copied and not encoded again. */
 export function joinMovie({
     parts,
@@ -204,7 +207,7 @@ export function joinMovie({
                 "-c:v",
                 "copy",
                 "-c:a",
-                "aac",
+                JOINED_SOUND_ENCODER,
                 "-b:a",
                 "192k",
                 "-movflags",

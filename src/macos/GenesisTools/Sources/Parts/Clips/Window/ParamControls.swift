@@ -28,11 +28,16 @@ extension ClipsWindowModel {
     func handle(_ param: ClipsParam, of proposal: ClipsProposal) -> ParamHandle {
         ParamHandle(param: param, value: edit.value(param, of: proposal), options: proposal.options(of: param),
                     lines: param.kind == .lines ? lines(of: proposal) : nil,
-                    move: { [weak self] in self?.move(param, to: $0, of: proposal) },
+                    move: { [weak self] in
+                        StepPace.step("clips.param.drag")
+                        self?.move(param, to: $0, of: proposal)
+                    },
                     settle: { [weak self] value in
                         guard let self else { return }
+                        StepPace.end("clips.param.drag")
                         let saved = (proposal.values?[param.id] ?? nil) ?? param.default
                         guard saved != value else { return self.edit.drop() }
+                        HubMainBusy.measure("clips.editor.value")
                         self.edit.set([param.id: value], of: proposal.id, at: self.player.second)
                         self.settle(self.name(of: param, from: saved, to: value, in: proposal))
                     })
@@ -46,9 +51,14 @@ extension ClipsWindowModel {
 
     func handle(_ param: ClipsParam, of chance: ClipsChance) -> ParamHandle {
         ParamHandle(param: param, value: edit.value(param, of: chance),
-                    move: { [weak self] in self?.edit.attempt([param.id: $0], of: chance.effect) },
+                    move: { [weak self] in
+                        StepPace.step("clips.param.drag")
+                        self?.edit.attempt([param.id: $0], of: chance.effect)
+                    },
                     settle: { [weak self] value in
                         guard let self else { return }
+                        StepPace.end("clips.param.drag")
+                        HubMainBusy.measure("clips.editor.value")
                         self.edit.attempt([param.id: value], of: chance.effect)
                         self.settleWhen("\(param.label) \(value.number.map(param.words) ?? "") for \(self.title(ofEffect: chance.effect))")
                     })
@@ -65,6 +75,7 @@ struct ParamControl: View {
     private var param: ClipsParam { handle.param }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.paramControl")
         switch param.kind {
         case .text:
             wide { InspectorTextField(param.label, value: handle.value?.text ?? "", move: { handle.move(.text($0)) }, settle: { handle.settle(.text($0)) }) }
@@ -132,6 +143,7 @@ private struct LinesControl: View {
     @State private var typed: ClipsLine?
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.linesControl")
         VStack(alignment: .leading, spacing: 2) {
             // Not a live row: a tooltip that comes and goes with the pointer makes its field anew, and a person types in it.
             ForEach(showsAll ? lines.all : Array(lines.all.prefix(Self.first)), id: \.fromSec) { row($0) }
@@ -185,6 +197,7 @@ private struct PlaceControl: View {
     private var place: ClipsPoint { handle.value?.place ?? .init(x: 0.5, y: 0.42) }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.placeControl")
         Picker(handle.param.label, selection: Binding(get: { UsualHeight.of(place) }, set: { if let next = $0 { handle.settle(.place(.init(x: place.x, y: next.y))) } })) {
             ForEach(UsualHeight.allCases) { Text($0.rawValue).tag(Optional($0)) }
         }
@@ -201,6 +214,7 @@ private struct SpanControl: View {
     private var times: ClipsTimes? { handle.value?.times }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.spanControl")
         if let times {
             HStack(spacing: 6) {
                 Text(verbatim: ClipsTime.fine(times.fromSec)).monospacedDigit()

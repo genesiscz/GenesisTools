@@ -7,6 +7,7 @@ struct TodayPage: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.todayPage")
         switch shell.today {
         case .idle, .loading: PageWaits(title: "Reading what came in")
         case .failed(let failure): PageFailed(failure: failure) { shell.start() }
@@ -75,6 +76,7 @@ struct HeldRow: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.heldRow")
         HStack(spacing: 14) {
             Image(systemName: "pause.fill").font(.system(size: 15)).foregroundStyle(skin(.text)).accessibilityHidden(true)
             Text(verbatim: words).font(ClipsFont.part(15)).foregroundStyle(skin(.text)).fixedSize(horizontal: false, vertical: true)
@@ -95,6 +97,7 @@ private struct BetterThanUsual: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.betterThanUsual")
         Button(action: act) {
             HStack(spacing: 8) {
                 SiteSign(platform: views.platform, size: 17)
@@ -114,6 +117,7 @@ struct TodayHead: View {
     @ClipsMoves private var moves
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.todayHead")
         let clips = today.clips.filter(\.ready), open = clips.count { shell.stage(of: $0) == .new }
         let isDone = open == 0 && !clips.isEmpty, unmade = today.clips.count { !$0.isShown } + today.streams.flatMap(\.unmade).count
         VStack(alignment: .leading, spacing: 8) {
@@ -224,6 +228,7 @@ struct CardRows: View {
     var setting = ClipCell.Setting.row
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.cardRows")
         let row = ShellLayout.row(in: width, card: size.width, of: cards.count)
         let shape = CGSize(width: row.width, height: (size.height * row.width / size.width).rounded())
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(row.width), spacing: row.gap, alignment: .top), count: row.count), alignment: .leading, spacing: 40) {
@@ -243,6 +248,7 @@ struct TodayFoot: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.todayFoot")
         let quiet = shell.quietAsks(today), goes = today.posts.filter { $0.group == .waits || $0.group == .moving }
         let isBeside = !goes.isEmpty && quiet.count == 1 && quiet[0].answers.count == 1
         let left = isBeside ? ((width - 14) * 1.35 / 2.35).rounded() : width, fits = max(1, Int((left - 110) / 128))
@@ -277,6 +283,7 @@ private struct PostHour: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.postHour")
         let card = shell.card(post.clipId)
         HStack(spacing: 10) {
             if let card { ClipCover(card: card, size: CGSize(width: 44, height: 48), head: 8, gameHeight: 18, headWidth: 32).padding(.top, 8) }
@@ -307,6 +314,7 @@ struct AskCard: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.askCard")
         let faces = Array(ask.answers.lazy.compactMap { answer in answer.streamer.flatMap(shell.cover(of:)) }.prefix(1))
         HStack(alignment: isBeside ? .center : .top, spacing: isBeside ? 6 : 14) {
             if !isBeside { Group { if faces.isEmpty { Snip(size: 30, mood: .looks).frame(width: 42, height: 42) } else { ForEach(Array(faces.enumerated()), id: \.offset) { AskFace(cover: $1) } } }.padding(.top, 1) }
@@ -365,6 +373,7 @@ private struct AskFace: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.askFace")
         ZStack {
             Circle().fill(skin(.laugh))
             HeadPicture(path: cover.person, head: cover.head, width: 34, middle: 21, top: 3, foot: 42)
@@ -388,6 +397,7 @@ struct AskRow: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.askRow")
         // Three keys and more would leave the sentence a column of two words, so they stand under it.
         let isTall = ask.answers.count + (ask.look == nil ? 0 : 1) > 2
         HStack(alignment: isTall ? .top : .center, spacing: 14) {
@@ -407,7 +417,7 @@ struct AskRow: View {
 
     @ViewBuilder private var keys: some View {
         let address = ask.look.flatMap(URL.init)
-        if let address { Button("Look") { NSWorkspace.shared.open(address) }.buttonStyle(.clipsKey(.main)).fixedSize() }
+        if let address { Button("Look") { ExternalOpener.open(address) }.buttonStyle(.clipsKey(.main)).fixedSize() }
         ForEach(Array(ask.answers.enumerated()), id: \.offset) { index, answer in
             Button(answer.label) { if !SecondClick.isNow { shell.answer(ask, answer) } }.buttonStyle(.clipsKey(index == 0 && address == nil ? .main : .plain)).fixedSize()
         }

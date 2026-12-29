@@ -20,6 +20,7 @@ struct WagonFace: View, Equatable {
     private var played: ClipsCompilation.Span { pulled ?? entry.played }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.wagonFace")
         VStack(alignment: .leading, spacing: 0) {
             WidePoster(face: face, size: size, corner: size.height * 0.13)
                 .equatable()
@@ -54,6 +55,7 @@ struct UsedLine: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.usedLine")
         GeometryReader { place in
             let scale = place.size.width / max(0.1, whole)
             ZStack(alignment: .leading) {
@@ -70,6 +72,7 @@ private struct NoteLine: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.noteLine")
         HStack(spacing: 7) {
             NoteStamp(style: note.isShown ? note.style : ClipsCompilation.Note.none)
             Text(verbatim: note.isShown ? note.filled.joined(separator: ", ") : "No note").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).lineLimit(1).truncationMode(.tail)
@@ -109,6 +112,7 @@ struct Wagon: View, Equatable {
     private var isChosen: Bool { model.chosen == entry.id }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.wagon")
         let width = pull.map { measure.wagon($0.span.toSec - $0.span.fromSec) } ?? frame.width, corner = frame.height * 0.13
         ZStack(alignment: .topLeading) {
             if isHole {
@@ -160,15 +164,17 @@ struct Wagon: View, Equatable {
 
     private func grip(isStart: Bool) -> some View {
         Color.clear.contentShape(Rectangle())
-            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .editorResizeCursor()
             .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(TrainBoard.space))
                 .onChanged { drag in
+                    StepPace.step("clips.wagon.trim.drag")
                     if pull == nil { model.choose(entry.id) }
                     let span = Self.pulled(entry, isStart: isStart, by: drag.translation.width, perSecond: measure.perSecond)
                     if pull?.span != span { model.show(second: isStart ? span.fromSec : max(span.fromSec, span.toSec - 0.1)) }
                     pull = Pull(isStart: isStart, span: span)
                 }
                 .onEnded { _ in
+                    StepPace.end("clips.wagon.trim.drag")
                     if let span = pull?.span { model.trim(entry.id, from: span.fromSec, to: span.toSec) }
                     withAnimation(moves == .none ? nil : TrainBoard.aside) { pull = nil }
                 })
@@ -198,6 +204,7 @@ struct WagonActions: View {
     var isSpoken = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.wagonActions")
         let ids = model.open?.entries.map(\.id) ?? [], now = ids.firstIndex(of: entry.id) ?? 0
         if now > 0 { Button("Move earlier") { model.move(entry.id, to: now - 1) } }
         if now < ids.count - 1 { Button("Move later") { model.move(entry.id, to: now + 1) } }

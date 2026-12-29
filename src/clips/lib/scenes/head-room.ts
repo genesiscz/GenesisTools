@@ -1,7 +1,18 @@
 import { clamp, middleOf, place, type Size } from "../crop";
 import { type Box, type FactsFile, factsOf } from "../facts";
 import { stillIn } from "../game-view";
-import { acrossOf, CUT, cutBy, headFactsIn, isCut, personsIn, placeForAll, reachOfAll } from "./persons";
+import {
+    acrossOf,
+    CUT,
+    cutBy,
+    headFactsIn,
+    inFront,
+    isCut,
+    personsIn,
+    placeForAll,
+    reachOfAll,
+    withinCamera,
+} from "./persons";
 
 /** How much room a head needs beside it. A cap that is cut on every lean looks like a mistake. */
 
@@ -22,20 +33,31 @@ const ASIDES = [0.08, 0.14, 0.2];
 /** So many places across the camera are tried for each window. */
 const PLACES = 8;
 
+/** The heads that a window of this camera has to think of. */
+const headsOfCamera = (facts: FactsFile, span: { fromSec: number; toSec: number }, box: Box) =>
+    inFront(headFactsIn(facts, span, box));
+
+/** Where they stand across the picture, without what lies outside of the camera: no window can cut that. */
 const headsIn = (facts: FactsFile, span: { fromSec: number; toSec: number }, box: Box) =>
-    headFactsIn(facts, span, box).map(acrossOf);
+    headsOfCamera(facts, span, box).map((head) => withinCamera(acrossOf(head), box));
 
 const usualWidth = (heads: ReadonlyArray<{ width: number }>) =>
     heads.map(({ width }) => width).sort((a, b) => a - b)[Math.floor(USUAL * (heads.length - 1))] ?? 0;
 
 /** Whether a crop of this width is too narrow: for one head that it follows, or for all who are in the camera. */
-export function isTooWide(
-    facts: FactsFile,
-    span: { fromSec: number; toSec: number },
-    box: Box,
-    shown: number,
-    everybody = true
-): boolean {
+export function isTooWide({
+    facts,
+    span,
+    box,
+    shown,
+    everybody = true,
+}: {
+    facts: FactsFile;
+    span: { fromSec: number; toSec: number };
+    box: Box;
+    shown: number;
+    everybody?: boolean;
+}): boolean {
     const persons = everybody ? personsIn(facts, span, box) : [];
     const reach = persons.length > 1 ? reachOfAll(persons) : null;
     return usualWidth(headsIn(facts, span, box)) > MOST * shown || (reach?.width ?? 0) > shown;
@@ -49,9 +71,7 @@ function topsIn(facts: FactsFile, span: { fromSec: number; toSec: number }, box:
     const isNow = ({ atSec }: { atSec: number }) => atSec >= span.fromSec && atSec <= span.toSec;
     const tops = factsOf(facts, "matte").flatMap((fact) => fact.tops.filter(isNow).map(({ y }) => y));
     const known = tops.filter((y) => y >= box.y && y <= box.y + box.height);
-    const guessed = factsOf(facts, "head")
-        .filter(isNow)
-        .map((head) => head.box.y - ABOVE * head.box.height);
+    const guessed = headsOfCamera(facts, span, box).map((head) => head.box.y - ABOVE * head.box.height);
     return (known.length > 0 ? known : guessed).sort((a, b) => a - b);
 }
 
@@ -121,7 +141,8 @@ export function cutTexts({
             const end = Math.max(last.x + last.width, right);
             last.x = Math.min(last.x, x);
             last.width = end - last.x;
-            last.height = bottom - last.y;
+            // The pieces are in the order of their upper edges, so the earlier one can reach further down.
+            last.height = Math.max(last.y + last.height, bottom) - last.y;
         } else {
             pieces.push({ x, y, width: right - x, height: bottom - y });
         }
@@ -151,7 +172,7 @@ interface Oval {
 /** Each head as an oval with everything on it. A box around it would have corners in which nobody is. */
 function ovalsIn(facts: FactsFile, span: { fromSec: number; toSec: number }, box: Box): Oval[] {
     const tops = factsOf(facts, "matte").flatMap((fact) => fact.tops);
-    return headFactsIn(facts, span, box).map((head) => {
+    return headsOfCamera(facts, span, box).map((head) => {
         const { x, width } = acrossOf(head);
         const near = tops.filter(({ atSec }) => Math.abs(atSec - head.atSec) <= TOP_NEAR_SEC);
         const top = near.length > 0 ? Math.min(...near.map(({ y }) => y)) : head.box.y - ABOVE * head.box.height;

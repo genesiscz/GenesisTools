@@ -8,6 +8,7 @@ struct PictureCrop: View {
     let drop: () -> Void
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.pictureCrop")
         let color = ToolNames[.picture].color, shown = crop ?? .init(x: 0, y: 0, width: 1, height: 1)
         GeometryReader { place in
             let size = place.size, box = CGRect(x: shown.x * size.width, y: shown.y * size.height, width: shown.width * size.width, height: shown.height * size.height)

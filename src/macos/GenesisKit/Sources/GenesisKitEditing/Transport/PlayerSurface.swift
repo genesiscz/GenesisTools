@@ -17,7 +17,16 @@ public struct PlayerSurface: NSViewRepresentable {
 
     public final class Surface: NSView {
         var isUp: (AVPlayer) -> Void = { _ in }
-        var ground: CGColor?
+        var ground: CGColor? {
+            didSet {
+                guard ground != oldValue else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                shown?.backgroundColor = ground
+                coming?.backgroundColor = ground
+                CATransaction.commit()
+            }
+        }
         private var shown: AVPlayerLayer?
         private var coming: AVPlayerLayer?
         private var watch: NSKeyValueObservation?
@@ -29,11 +38,14 @@ public struct PlayerSurface: NSViewRepresentable {
             next.videoGravity = .resizeAspect
             next.backgroundColor = ground
             next.frame = bounds
-            layer?.addSublayer(next)
-            guard shown != nil else {
+            guard let below = shown else {
+                layer?.addSublayer(next)
                 shown = next
                 return
             }
+            // Under the shown one: its ground would cover the old picture until the new one is there, and a movie
+            // without a picture never is.
+            layer?.insertSublayer(next, below: below)
             coming = next
             watch = next.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
                 guard layer.isReadyForDisplay else { return }
@@ -65,13 +77,13 @@ public struct PlayerSurface: NSViewRepresentable {
     public func makeNSView(context: Context) -> Surface {
         let view = Surface()
         view.wantsLayer = true
-        view.ground = NSColor(ground).cgColor
         updateNSView(view, context: context)
         return view
     }
 
     public func updateNSView(_ view: Surface, context: Context) {
         view.isUp = isUp
+        view.ground = NSColor(ground).cgColor
         view.show(player)
     }
 }

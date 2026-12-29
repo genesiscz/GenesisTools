@@ -11,6 +11,7 @@ struct PagePicture: View {
     @State private var isLooking = true
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.pagePicture")
         ZStack {
             skin(.field)
             if let picture {
@@ -38,6 +39,8 @@ struct PagePicture: View {
 
     private func look() async {
         defer { isLooking = false }
+        let span = HubPerf.begin("clips.page.picture", page.lastPathComponent, awaits: true)
+        defer { span.end() }
         // YouTube asks a stranger about cookies first, and its picture of a video stands at a known place.
         if let video = Self.video(page), let still = URL(string: "https://i.ytimg.com/vi/\(video)/hqdefault.jpg") {
             var request = URLRequest(url: still)

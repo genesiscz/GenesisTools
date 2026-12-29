@@ -39,6 +39,8 @@ final class LearnedModel {
     init(backend: ClipsBackend) { self.backend = backend }
 
     func read(_ slug: String?) async {
+        let span = HubPerf.begin("clips.learned.read", slug ?? "", awaits: true)
+        defer { span.end() }
         if slug != streamer { (streamer, rows, problem) = (slug, .idle, nil) }
         guard let slug, backend.methods.contains(ClipsAPI.Learned.name) else { return }
         if rows.value == nil { rows = .loading }
@@ -53,10 +55,13 @@ final class LearnedModel {
     /// The row goes at once, and comes back when it was not forgotten.
     func forget(_ row: ClipsLearned) {
         guard let slug = streamer, let all = rows.value else { return }
+        HubMainBusy.measure("clips.looks.forgetLearned")
         problem = nil
         rows = .loaded(all.filter { $0.key != row.key })
         Task {
             do {
+                let span = HubPerf.begin("clips.learned.forget", slug, awaits: true)
+                defer { span.end() }
                 let left = try await backend.call(ClipsAPI.ForgetLearned.self, .init(streamer: slug, key: row.key)).learned
                 if slug == streamer { rows = .loaded(left) }
             } catch {

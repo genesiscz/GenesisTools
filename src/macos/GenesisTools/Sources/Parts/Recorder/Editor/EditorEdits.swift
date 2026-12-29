@@ -26,7 +26,11 @@ extension EditorModel {
     /// `runTools` with a short command's deadline unless the call passes a longer one.
     func runToolsCommand(_ argv: [String], timeout: TimeInterval = ToolsRunner.defaultTimeout,
                          done: @escaping @MainActor (Int32, String, String) -> Void) {
-        runTools(argv, timeout, done)
+        let span = HubPerf.begin("recorder.tools.run", argv.prefix(2).joined(separator: " "), awaits: true)
+        runTools(argv, timeout) { status, stdout, stderr in
+            span.end()
+            done(status, stdout, stderr)
+        }
     }
 
     /// How long a continuous change rests before it becomes one undo step.
@@ -71,6 +75,7 @@ extension EditorModel {
 
     private func step(key: String, ops: [EditOp]) {
         if gesture == nil {
+            HubMainBusy.measure("recorder.edit.change")
             let id = "g" + UUID().uuidString.prefix(8).lowercased()
             gesture = EditGesture(key: key, id: id, mark: project)
             if session.isOnline {
@@ -80,6 +85,7 @@ extension EditorModel {
             }
         }
         guard var open = gesture else { return }
+        StepPace.step("recorder.edit.drag")
         open.ops = ops
         open.sent += 1
         open.commit?.cancel()
@@ -107,6 +113,7 @@ extension EditorModel {
     /// Ends the open continuous change: its last ops become one change and one undo step.
     func finishGesture() {
         guard let open = gesture else { return }
+        StepPace.end("recorder.edit.drag")
         gesture = nil
         open.commit?.cancel()
         edited = false
@@ -186,6 +193,7 @@ extension EditorModel {
     func edit(_ ops: [EditOp], then: ((_ before: EditProject, _ after: EditProject) -> Void)? = nil,
               failed: ((String) -> Void)? = nil) {
         finishGesture()
+        HubMainBusy.measure("recorder.edit.apply")
         let before = project
         let refused = failed ?? { [weak self] reason in self?.show(reason, error: true) }
         if session.isOnline {
@@ -287,6 +295,7 @@ extension EditorModel {
 
     func undo() {
         finishGesture()
+        HubMainBusy.measure("recorder.history.undo")
         guard let step = undoStack.last else {
             undoEarlierStep()
             return
@@ -363,6 +372,7 @@ extension EditorModel {
     }
 
     func redo() {
+        HubMainBusy.measure("recorder.history.redo")
         finishGesture()
         guard let step = redoStack.last else { return }
         let change = name(of: step, undoing: false)
@@ -392,6 +402,8 @@ extension EditorModel {
 
     /// The edit file as the CLI left it.
     func readOwnFile() -> EditProject? {
+        let span = HubPerf.begin("recorder.edit.readFile")
+        defer { span.end() }
         guard let data = try? Data(contentsOf: store.url) else { return nil }
         return try? EditProject.decode(data, at: store.url)
     }

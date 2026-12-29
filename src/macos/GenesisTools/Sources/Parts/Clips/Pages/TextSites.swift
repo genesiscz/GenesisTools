@@ -7,6 +7,7 @@ struct SiteColumn: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.siteColumn")
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 PartTitle("Where", size: 16)
@@ -38,6 +39,7 @@ private struct Question<Answers: View>: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.question")
         VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: title).font(ClipsFont.part(15)).foregroundStyle(skin(.ink))
             Text(verbatim: words).font(ClipsFont.read(12.5)).foregroundStyle(skin(.ink)).fixedSize(horizontal: false, vertical: true)
@@ -54,6 +56,7 @@ private struct PaidQuestion: View {
     let post: PublishModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.paidQuestion")
         if post.label == nil {
             Question(title: "Does somebody pay for this clip?", words: "A programme pays for clips of him, so the post needs a label. Only you know which one.") {
                 ForEach(PublishModel.labels, id: \.0) { label in Button(label.1) { post.set(label: label.0) }.buttonStyle(.clipsKey(.paper)) }
@@ -73,6 +76,7 @@ private struct Answered: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.answered")
         HStack(spacing: 8) {
             Text(verbatim: name).font(ClipsFont.read(12.5)).foregroundStyle(skin(.second))
             Spacer(minLength: 0)
@@ -111,6 +115,7 @@ private struct RuleRow: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.ruleRow")
         let (symbol, colour, says) = switch finding.status {
         case "ok": ("checkmark", ClipsSkin.Role.second, "done")
         case "missing": ("exclamationmark.triangle.fill", .warning, "missing")
@@ -131,6 +136,7 @@ private struct ProgramCard: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.programCard")
         let missing = rules.count { $0.status == "missing" }
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
@@ -157,6 +163,7 @@ private struct SiteCard: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.siteCard")
         let shown = site.preview.value, name = SiteSign.name(site.platform)
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 10) {
@@ -197,6 +204,7 @@ private struct SiteCard: View {
     }
 
     @ViewBuilder private func asks(_ shown: ClipsPostPreview) -> some View {
+        if let version = shown.version { VersionLine(post: post, version: version) }
         // Without the login the site names no choices, so there is one thing to say and one to do.
         let isOut = post.isSignedOut(site)
         ForEach(isOut ? [] : shown.fields) { field in
@@ -219,7 +227,7 @@ private struct SiteCard: View {
             }
         }
         // What the site wants, except the answers that stand above as questions. Who sends it and when stands once, under "When".
-        let open = Set(shown.fields.map(\.id) + ["disclosure"]).union(program == nil ? [] : ProgramRules.demands)
+        let open = Set(shown.fields.map(\.id) + ["disclosure", "audience"]).union(program == nil ? [] : ProgramRules.demands)
         ForEach(Array(shown.findings.filter { $0.status != "ok" && (!isOut || $0.rule == "account") && !open.contains($0.rule) && !($0.rule == "time" && $0.status == "check") }.enumerated()), id: \.offset) { RuleRow(finding: $1) }
         if let cost = shown.cost {
             skin(.hairline).frame(height: 1)
@@ -231,6 +239,31 @@ private struct SiteCard: View {
     }
 }
 
+/// This account is watched by others than the clip is made for, so it gets a version of its own.
+private struct VersionLine: View {
+    let post: PublishModel
+    let version: ClipsPostPreview.Version
+    @Environment(\.clipsSkin) private var skin
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.versionLine")
+        let job = post.versions[version.level]
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "person.2.crop.square.stack.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(skin(.second)).frame(width: 16)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "Its own version: \(version.title)").font(ClipsFont.name(13)).foregroundStyle(skin(.text))
+                    Text(verbatim: "\(version.say) Your clip stays as it is.").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if !version.isMade, job == nil { Button("Make it") { Task { await post.make(version: version.level) } }.buttonStyle(.clipsKey()).fixedSize() }
+            }
+            if let job { CutLine(share: job.progress).frame(height: 22) }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// What became of the post after the click.
 private struct SentLine: View {
     let post: PublishModel
@@ -238,6 +271,7 @@ private struct SentLine: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sentLine")
         VStack(alignment: .leading, spacing: 10) {
             if let job = site.job {
                 CutLine(share: job.progress).frame(height: 26)
@@ -291,6 +325,7 @@ struct SendBar: View {
     @State private var key = CGRect.zero
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.sendBar")
         let isTight = width < 340, next = post.isSent ? shell.nextToPost : nil
         let line = isTight ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))
         line {
@@ -337,6 +372,7 @@ struct SiteOverlay: View {
     let text: String
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.siteOverlay")
         ZStack(alignment: .bottomLeading) {
             VStack(spacing: 17) {
                 ForEach(platform == "x" ? ["bubble.left", "arrow.2.squarepath", "heart", "square.and.arrow.up"] : ["heart.fill", "ellipsis.message.fill", "bookmark.fill", "arrowshape.turn.up.right.fill"], id: \.self) {

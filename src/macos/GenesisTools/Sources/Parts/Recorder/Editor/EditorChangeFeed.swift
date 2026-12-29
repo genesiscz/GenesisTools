@@ -264,7 +264,7 @@ extension EditorModel {
     static let agentEditSecondsChoices: [Double] = [3, 6, 10, 20]
 
     static func agentEditSetting(_ key: String) -> Bool {
-        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+        UserDefaults.standard.flag(key, true)
     }
 
     static var agentEditSeconds: Double {
@@ -328,6 +328,7 @@ struct ChangeBanners: View {
     }()
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.changeBanners")
         VStack(alignment: .trailing, spacing: 8) {
             ForEach(model.changes) { change in
                 banner(change)

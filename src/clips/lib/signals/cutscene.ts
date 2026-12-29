@@ -28,12 +28,13 @@ export class CutsceneSignal extends ClipSignal {
         const sums = new Float64Array(tracks.length).fill(Number.NaN);
         let sum = 0;
 
-        for (let i = 0; i < tracks.length; i++) {
+        // The window runs on past the end: near it, as near the start, only a part of it is there to count.
+        for (let i = 0; i < tracks.length + Math.floor(steps / 2); i++) {
             sum += cuts[i] || 0;
             sum -= i >= steps ? cuts[i - steps] || 0 : 0;
             const middle = i - Math.floor(steps / 2);
 
-            if (middle >= 0) {
+            if (middle >= 0 && middle < tracks.length) {
                 sums[middle] = sum;
             }
         }

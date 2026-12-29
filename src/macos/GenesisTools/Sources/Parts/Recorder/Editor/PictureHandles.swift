@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// What a hand takes on the preview: hidden parts, texts and shapes. The dots are the kit's (GenesisKitEditing).
+// What a hand takes on the preview: hidden parts and shapes. Texts and layers have the frame of StageHandles.swift.
 
 /// What a drag on the Hide tab's preview does to a hidden part or spotlight. A part is stored whole, in source
 /// fractions, and the renderer hides all of it; the outline shows only the piece the picture shows, because a zoom or a
@@ -66,19 +66,21 @@ enum HiddenPartDrag {
 }
 
 /// The Hide tab on the preview itself: every hidden part showing at the playhead is outlined where it lands (through
-/// the zoom and the frame); the selected one has a dashed frame to drag and corner handles to size it. With none
+/// the zoom, the frame and the layer that shows that piece of the movie); the selected one has a dashed frame to drag and corner handles to size it. With none
 /// selected, a drag on the picture draws a new hidden part from the playhead.
 struct HiddenPartHandles: View {
     @Bindable var model: EditorModel
     let clock: PlayheadClock
     @State private var drawing: CGRect?
-    /// The part's box at the playhead when the drag began, in source fractions.
-    @State private var grabbed: CGRect?
+    /// The part's box at the playhead when the drag began, in source fractions, and the picture that it was taken on: a part
+    /// that is pulled over the edge of a layer stays with the hand.
+    @State private var grabbed: (box: CGRect, map: Looks.SourceToCanvas)?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.hiddenPartHandles")
         GeometryReader { geometry in
             let size = geometry.size
-            let map = model.sourceToCanvas(atOutput: clock.outUs)
+            let places = model.moviePlaces(atOutput: clock.outUs)
             let sourceUs = TimelineMap.sourceTime(atOutput: clock.outUs, in: model.project)
             // A part that follows the cursor is outlined where the picture draws it now.
             let showing = (model.project.redactions ?? []).filter { sourceUs >= $0.startUs && sourceUs < $0.endUs }
@@ -95,14 +97,16 @@ struct HiddenPartHandles: View {
                         guard let drawn = drawing, drawn.width > 8, drawn.height > 8 else { return }
                         let canvas = CGRect(x: drawn.minX / size.width, y: drawn.minY / size.height,
                                             width: drawn.width / size.width, height: drawn.height / size.height)
+                        guard let map = Looks.place(at: CGPoint(x: canvas.midX, y: canvas.midY), in: places) ?? places.first else { return }
                         model.addRedaction(rect: map.sourceRect(ofCanvas: canvas))
                     })
                     .accessibilityLabel("Draw a part to hide")
                 ForEach(showing) { redaction in
                     let stored = CGRect(x: redaction.x, y: redaction.y, width: redaction.width, height: redaction.height)
                     // Outlined only where the picture shows it; a drag still changes the whole part (HiddenPartDrag).
-                    if let rect = HiddenPartDrag.shown(stored, size: size, map: map) {
-                        let selected = model.selectedRedaction == redaction.id
+                    let selected = model.selectedRedaction == redaction.id
+                    if let map = selected ? grabbed?.map ?? Looks.place(showing: stored, in: places) : Looks.place(showing: stored, in: places),
+                       let rect = HiddenPartDrag.shown(stored, size: size, map: map) {
                         Rectangle()
                             .strokeBorder(Color.white.opacity(selected ? 1 : 0.6), style: StrokeStyle(lineWidth: selected ? 1.5 : 1, dash: [5, 3]))
                             .background(Color.white.opacity(selected ? 0.06 : 0.001))
@@ -111,11 +115,11 @@ struct HiddenPartHandles: View {
                             .offset(x: rect.minX, y: rect.minY)
                             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                                 model.selectedRedaction = redaction.id
-                                let start = grabbed ?? stored
+                                let start = grabbed ?? (stored, map)
                                 grabbed = start
                                 // A press only selects the part.
                                 guard value.translation != .zero else { return }
-                                move(redaction.id, to: HiddenPartDrag.moved(start, by: value.translation, size: size, map: map),
+                                move(redaction.id, to: HiddenPartDrag.moved(start.box, by: value.translation, size: size, map: start.map),
                                      atSourceUs: sourceUs)
                             }.onEnded { _ in grabbed = nil })
                             .instantTooltip("\(redaction.style.rawValue.capitalized): drag to move")
@@ -126,10 +130,10 @@ struct HiddenPartHandles: View {
                                 HandleDot(.square)
                                     .at(corner)
                                     .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                                        let start = grabbed ?? stored
+                                        let start = grabbed ?? (stored, map)
                                         grabbed = start
                                         guard value.translation != .zero else { return }
-                                        move(redaction.id, to: HiddenPartDrag.resized(start, grip: grip, by: value.translation, size: size, map: map),
+                                        move(redaction.id, to: HiddenPartDrag.resized(start.box, grip: grip, by: value.translation, size: size, map: start.map),
                                              atSourceUs: sourceUs)
                                     }.onEnded { _ in grabbed = nil })
                                     .accessibilityHidden(true)
@@ -155,69 +159,20 @@ struct HiddenPartHandles: View {
     }
 }
 
-/// Where the Text tab's grip sits on the preview, as a share of the picture from its top left: the centre of the plate
-/// the renderer draws at rest (Looks.textPlateUnitRect, measured on the export's canvas). A text's x, y is the centre of
-/// its block, and a left- or right-aligned plate sits against the block's edge or is kept inside at the canvas's edge,
-/// so a grip at x, y floated beside the plate. The centre lies on the plate for every alignment and edge, and keeps
-/// the grip where it was for a centred text. It is the centre of the part of the plate the picture shows: a plate taller
-/// than the canvas is kept at its bottom and runs out of the top, and the overlay is not clipped to the picture, so the
-/// whole plate's centre drew the grip above the preview. textOrigin keeps the plate's corner on the canvas, so that part
-/// is never empty. A text that makes no plate keeps its grip at x, y.
-enum TextGrip {
-    static func point(_ note: EditProject.TextNote, canvas: CGSize) -> CGPoint {
-        guard let plate = Looks.textPlateUnitRect(note, canvas: canvas) else { return CGPoint(x: note.x, y: note.y) }
-        let shown = plate.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-        return CGPoint(x: shown.midX, y: shown.midY)
-    }
-}
-
-/// The Text tab on the preview: a grip on the plate of every text showing at the playhead (TextGrip); a drag moves it
-/// (in the canvas, where a text lives), a click selects it.
-struct TextHandles: View {
-    @Bindable var model: EditorModel
-    let clock: PlayheadClock
-    /// The canvas the export draws (PreviewView): this overlay has its shape, so a share of it times `size` is a point
-    /// here. The preview's player renders at most 1440 pixels high; its plates differ from the canvas's only by the
-    /// font size's rounding.
-    let canvas: CGSize
-    @State private var grabbed: CGPoint?
-
-    var body: some View {
-        GeometryReader { geometry in
-            let size = geometry.size
-            let sourceUs = TimelineMap.sourceTime(atOutput: clock.outUs, in: model.project)
-            let showing = (model.project.texts ?? []).filter { sourceUs >= $0.startUs && sourceUs < $0.endUs }
-            ZStack(alignment: .topLeading) {
-                Color.clear.allowsHitTesting(false)
-                ForEach(showing) { note in
-                    let selected = model.selectedText == note.id
-                    let grip = TextGrip.point(note, canvas: canvas)
-                    let center = CGPoint(x: grip.x * size.width, y: grip.y * size.height)
-                    HandleDot(.move(isSelected: selected))
-                        .at(center)
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                            model.selectedText = note.id
-                            let start = grabbed ?? CGPoint(x: note.x, y: note.y)
-                            grabbed = start
-                            model.updateText(note.id) {
-                                $0.x = start.x + value.translation.width / max(1, size.width)
-                                $0.y = start.y + value.translation.height / max(1, size.height)
-                            }
-                        }.onEnded { _ in grabbed = nil })
-                        .instantTooltip("\(note.text): drag to move")
-                        .accessibilityLabel("Text \(note.text)")
-                }
-            }
-        }
-    }
-}
-
 /// The two points of each arrow, box or circle showing at the playhead, on the preview: drag a dot to move that end,
 /// drag the line between to move the whole shape. Points live in the source picture, mapped through the zoom.
 struct ShapeHandles: View {
     @Bindable var model: EditorModel
     let clock: PlayheadClock
-    @State private var grabbed: (x1: Double, y1: Double, x2: Double, y2: Double)?
+    /// Its points when the drag began, and the picture that it was taken on: a shape that is pulled over the edge of a layer
+    /// stays with the hand.
+    @State private var grabbed: (x1: Double, y1: Double, x2: Double, y2: Double, map: Looks.SourceToCanvas)?
+
+    /// The picture that shows most of a shape: in a clip a layer with a part of the movie, and not the main picture under it.
+    static func map(of shape: EditProject.Shape, in places: [Looks.SourceToCanvas]) -> Looks.SourceToCanvas? {
+        let box = CGRect(x: min(shape.x1, shape.x2), y: min(shape.y1, shape.y2), width: max(0.01, abs(shape.x2 - shape.x1)), height: max(0.01, abs(shape.y2 - shape.y1)))
+        return Looks.place(showing: box, in: places) ?? places.first
+    }
 
     /// A handle's place for VoiceOver: "x 52%, y 40%" of the picture from its top left.
     static func spoken(_ x: Double, _ y: Double) -> String {
@@ -225,17 +180,18 @@ struct ShapeHandles: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.shapeHandles")
         GeometryReader { geometry in
             let size = geometry.size
-            let map = model.sourceToCanvas(atOutput: clock.outUs)
+            let places = model.moviePlaces(atOutput: clock.outUs)
             let sourceUs = TimelineMap.sourceTime(atOutput: clock.outUs, in: model.project)
             let showing = (model.project.shapes ?? []).filter { sourceUs >= $0.startUs && sourceUs < $0.endUs }
-            let toView = { (p: CGPoint) in CGPoint(x: map.point(p).x * size.width, y: map.point(p).y * size.height) }
+            let toView = { (p: CGPoint, map: Looks.SourceToCanvas?) in map.map { CGPoint(x: $0.point(p).x * size.width, y: $0.point(p).y * size.height) } ?? .zero }
             ZStack(alignment: .topLeading) {
                 Color.clear.allowsHitTesting(false)
                 // Only the selected shape has its handles; another shape shows one small dot at its end that selects it.
                 ForEach(showing.filter { model.selectedShape != $0.id }) { shape in
-                    let b = toView(CGPoint(x: shape.x2, y: shape.y2))
+                    let b = toView(CGPoint(x: shape.x2, y: shape.y2), Self.map(of: shape, in: places))
                     HandleDot(.hint)
                         .at(b)
                         .onTapGesture { model.selectedShape = shape.id }
@@ -244,74 +200,76 @@ struct ShapeHandles: View {
                         .accessibilityAddTraits(.isButton)
                 }
                 ForEach(showing.filter { model.selectedShape == $0.id }) { shape in
-                    let a = toView(CGPoint(x: shape.x1, y: shape.y1))
-                    let b = toView(CGPoint(x: shape.x2, y: shape.y2))
-                    ForEach([true, false], id: \.self) { first in
-                        // In typed steps, never one expression: with the 26.5 SDK (a build with the Command Line Tools)
-                        // the type checker gave up on the whole chain ("unable to type-check this expression in
-                        // reasonable time").
-                        let point: CGPoint = first ? a : b
-                        let end: Int = first ? 1 : 2
-                        let arrowTip: String = first ? "The arrow's tail: drag it" : "Where the arrow points: drag it"
-                        let tip: String = shape.kind == .arrow ? arrowTip : "A corner: drag it"
-                        let endName: String = first ? "start" : "end"
-                        let label: String = "\(shape.kind.rawValue.capitalized) \(endName)"
-                        let place: String = first ? Self.spoken(shape.x1, shape.y1) : Self.spoken(shape.x2, shape.y2)
-                        let drag = DragGesture(minimumDistance: 0).onChanged { value in
-                            model.selectedShape = shape.id
-                            let start = grabbed ?? (shape.x1, shape.y1, shape.x2, shape.y2)
+                    if let map = grabbed?.map ?? Self.map(of: shape, in: places) {
+                        let a = toView(CGPoint(x: shape.x1, y: shape.y1), map)
+                        let b = toView(CGPoint(x: shape.x2, y: shape.y2), map)
+                        ForEach([true, false], id: \.self) { first in
+                            // In typed steps, never one expression: with the 26.5 SDK (a build with the Command Line Tools)
+                            // the type checker gave up on the whole chain ("unable to type-check this expression in
+                            // reasonable time").
+                            let point: CGPoint = first ? a : b
+                            let end: Int = first ? 1 : 2
+                            let arrowTip: String = first ? "The arrow's tail: drag it" : "Where the arrow points: drag it"
+                            let tip: String = shape.kind == .arrow ? arrowTip : "A corner: drag it"
+                            let endName: String = first ? "start" : "end"
+                            let label: String = "\(shape.kind.rawValue.capitalized) \(endName)"
+                            let place: String = first ? Self.spoken(shape.x1, shape.y1) : Self.spoken(shape.x2, shape.y2)
+                            let drag = DragGesture(minimumDistance: 0).onChanged { value in
+                                model.selectedShape = shape.id
+                                let start = grabbed ?? (shape.x1, shape.y1, shape.x2, shape.y2, map)
+                                grabbed = start
+                                // From where the drag began, so the point stays under the pointer.
+                                let origin = toView(first ? CGPoint(x: start.x1, y: start.y1) : CGPoint(x: start.x2, y: start.y2), map)
+                                let moved = map.sourcePoint(ofCanvas: CGPoint(x: (origin.x + value.translation.width) / max(1, size.width),
+                                                                             y: (origin.y + value.translation.height) / max(1, size.height)))
+                                model.updateShape(shape.id) {
+                                    if first { $0.x1 = moved.x; $0.y1 = moved.y } else { $0.x2 = moved.x; $0.y2 = moved.y }
+                                }
+                            }.onEnded { _ in grabbed = nil }
+                            HandleDot(.end)
+                                .at(point)
+                                .gesture(drag)
+                                .instantTooltip(tip)
+                                .accessibilityLabel(label)
+                                .accessibilityValue(place)
+                                .accessibilityAdjustableAction { direction in
+                                    model.nudgeShape(shape.id, dx: direction == .increment ? 0.01 : -0.01, dy: 0, point: end)
+                                }
+                                .accessibilityAction(named: "Move Up") { model.nudgeShape(shape.id, dx: 0, dy: -0.01, point: end) }
+                                .accessibilityAction(named: "Move Down") { model.nudgeShape(shape.id, dx: 0, dy: 0.01, point: end) }
+                        }
+                        // The middle: drags the whole shape, both points by the same amount, kept inside the picture.
+                        // In typed steps as well, for the same type checker limit as the two ends above.
+                        let middle = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+                        let kind: String = shape.kind.rawValue
+                        let moveTip: String = "Drag to move the whole \(kind)"
+                        let moveLabel: String = "Move \(kind)"
+                        let middlePlace: String = Self.spoken((shape.x1 + shape.x2) / 2, (shape.y1 + shape.y2) / 2)
+                        let move = DragGesture(minimumDistance: 0).onChanged { value in
+                            let start = grabbed ?? (shape.x1, shape.y1, shape.x2, shape.y2, map)
                             grabbed = start
-                            // From where the drag began, so the point stays under the pointer.
-                            let origin = toView(first ? CGPoint(x: start.x1, y: start.y1) : CGPoint(x: start.x2, y: start.y2))
-                            let moved = map.sourcePoint(ofCanvas: CGPoint(x: (origin.x + value.translation.width) / max(1, size.width),
-                                                                         y: (origin.y + value.translation.height) / max(1, size.height)))
+                            let from = map.sourcePoint(ofCanvas: .zero)
+                            let to = map.sourcePoint(ofCanvas: CGPoint(x: value.translation.width / max(1, size.width), y: value.translation.height / max(1, size.height)))
+                            // The shift, held so neither point leaves the picture.
+                            let dx = min(max(to.x - from.x, -min(start.x1, start.x2)), 1 - max(start.x1, start.x2))
+                            let dy = min(max(to.y - from.y, -min(start.y1, start.y2)), 1 - max(start.y1, start.y2))
                             model.updateShape(shape.id) {
-                                if first { $0.x1 = moved.x; $0.y1 = moved.y } else { $0.x2 = moved.x; $0.y2 = moved.y }
+                                $0.x1 = start.x1 + dx; $0.y1 = start.y1 + dy
+                                $0.x2 = start.x2 + dx; $0.y2 = start.y2 + dy
                             }
                         }.onEnded { _ in grabbed = nil }
-                        HandleDot(.end)
-                            .at(point)
-                            .gesture(drag)
-                            .instantTooltip(tip)
-                            .accessibilityLabel(label)
-                            .accessibilityValue(place)
+                        HandleDot(.middle)
+                            .at(middle)
+                            .gesture(move)
+                            .instantTooltip(moveTip)
+                            .accessibilityLabel(moveLabel)
+                            .accessibilityValue(middlePlace)
                             .accessibilityAdjustableAction { direction in
-                                model.nudgeShape(shape.id, dx: direction == .increment ? 0.01 : -0.01, dy: 0, point: end)
+                                model.nudgeShape(shape.id, dx: direction == .increment ? 0.01 : -0.01, dy: 0)
                             }
-                            .accessibilityAction(named: "Move Up") { model.nudgeShape(shape.id, dx: 0, dy: -0.01, point: end) }
-                            .accessibilityAction(named: "Move Down") { model.nudgeShape(shape.id, dx: 0, dy: 0.01, point: end) }
+                            .accessibilityAction(named: "Move Up") { model.nudgeShape(shape.id, dx: 0, dy: -0.01) }
+                            .accessibilityAction(named: "Move Down") { model.nudgeShape(shape.id, dx: 0, dy: 0.01) }
                     }
-                    // The middle: drags the whole shape, both points by the same amount, kept inside the picture.
-                    // In typed steps as well, for the same type checker limit as the two ends above.
-                    let middle = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-                    let kind: String = shape.kind.rawValue
-                    let moveTip: String = "Drag to move the whole \(kind)"
-                    let moveLabel: String = "Move \(kind)"
-                    let middlePlace: String = Self.spoken((shape.x1 + shape.x2) / 2, (shape.y1 + shape.y2) / 2)
-                    let move = DragGesture(minimumDistance: 0).onChanged { value in
-                        let start = grabbed ?? (shape.x1, shape.y1, shape.x2, shape.y2)
-                        grabbed = start
-                        let from = map.sourcePoint(ofCanvas: .zero)
-                        let to = map.sourcePoint(ofCanvas: CGPoint(x: value.translation.width / max(1, size.width), y: value.translation.height / max(1, size.height)))
-                        // The shift, held so neither point leaves the picture.
-                        let dx = min(max(to.x - from.x, -min(start.x1, start.x2)), 1 - max(start.x1, start.x2))
-                        let dy = min(max(to.y - from.y, -min(start.y1, start.y2)), 1 - max(start.y1, start.y2))
-                        model.updateShape(shape.id) {
-                            $0.x1 = start.x1 + dx; $0.y1 = start.y1 + dy
-                            $0.x2 = start.x2 + dx; $0.y2 = start.y2 + dy
-                        }
-                    }.onEnded { _ in grabbed = nil }
-                    HandleDot(.middle)
-                        .at(middle)
-                        .gesture(move)
-                        .instantTooltip(moveTip)
-                        .accessibilityLabel(moveLabel)
-                        .accessibilityValue(middlePlace)
-                        .accessibilityAdjustableAction { direction in
-                            model.nudgeShape(shape.id, dx: direction == .increment ? 0.01 : -0.01, dy: 0)
-                        }
-                        .accessibilityAction(named: "Move Up") { model.nudgeShape(shape.id, dx: 0, dy: -0.01) }
-                        .accessibilityAction(named: "Move Down") { model.nudgeShape(shape.id, dx: 0, dy: 0.01) }
                 }
             }
         }

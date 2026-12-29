@@ -140,6 +140,7 @@ final class FakeServiceLink: RecorderServiceLink {
             previewOps[gesture] = nil
             return ["project": try json(project), "revision": revision]
         case "movies.search": return movieAnswer(method, params)
+        case let name where name.hasPrefix("styles."): return movieAnswer(name, params)
         case let name where name.hasPrefix("movie."):
             return movieAnswer(String(name.dropFirst("movie.".count)), params)
         default:

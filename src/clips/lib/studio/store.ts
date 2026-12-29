@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { changeJsonFile, readJsonFile, writeJsonFile } from "../json-file";
@@ -45,7 +46,7 @@ export function readVideo(id: string): StudioVideo {
     const video = readJsonFile(videoPath(id), studioVideoSchema);
 
     if (!video) {
-        throw new Error(`No video ${id}. List them with: tools clips studio list`);
+        throw new Error(`No video ${id}. List them with: ${toolCommand("clips studio list")}`);
     }
 
     return video;

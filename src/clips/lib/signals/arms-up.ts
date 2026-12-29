@@ -26,7 +26,9 @@ export class ArmsUpSignal extends ClipSignal {
 
         // A hand that lies on the head is as high, and belongs to the signal of the hand on the face.
         return faceSpans(
-            seenEvents(picture, ({ frame }) => ((frame.handOnFace ?? 0) < 0.3 ? (frame.handHigh ?? null) : null), {
+            seenEvents({
+                picture,
+                value: ({ frame }) => ((frame.handOnFace ?? 0) < 0.3 ? (frame.handHigh ?? null) : null),
                 open: ABOVE_HEAD,
                 keep: 0.6,
                 leastSec: 0.3,

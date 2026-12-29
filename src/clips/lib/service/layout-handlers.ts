@@ -46,9 +46,14 @@ export function layoutHandlers(parts: DoorParts) {
             answered(async () => shownLayouts(await doors.state(shape), span, atSec)),
         "layout.set": ({ clipId, format, ...wish }: Shape & SceneWish) =>
             make({ clipId, format }, (clip) => changeScenes(clip, wish)),
-        "layout.border": ({ atSec, there, ...shape }: Shape & { atSec: number; there: boolean }) =>
+        "layout.border": ({
+            atSec,
+            there,
+            replace,
+            ...shape
+        }: Shape & { atSec: number; there: boolean; replace?: true }) =>
             make(shape, ({ movie }) =>
-                change(movie, (state) => planBorder(state, { kind: there ? "add" : "remove", atSec }))
+                change(movie, (state) => planBorder(state, { kind: there ? "add" : "remove", atSec }, { replace }))
             ),
         "layout.reset": ({ span, ...shape }: Shape & { span: string }) =>
             make(shape, ({ movie }) => change(movie, (state) => planForget(state, span))),

@@ -9,6 +9,7 @@ struct CaptionsTab: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.captionsTab")
         let columns = max(3, Int((width + 12) / 170)), tile = CGSize(width: ((width - 12 * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down), height: 100)
         let styles = model.styles.answer?.styles ?? [], isOff = model.look.value?.captions == false
         VStack(alignment: .leading, spacing: 0) {
@@ -90,6 +91,7 @@ private struct CaptionTile: View {
     private static let grounds: [ClipsReason?] = [.shout, .chat, nil, .viewers, .laugh, nil, .game, .sound]
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.captionTile")
         let styles = model.styles, isPointed = styles.pointed == style.id
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         // lint-rules-ignore: short list (33 styles in a lazy grid, about 16 on screen)
@@ -135,6 +137,7 @@ private struct CaptionPanel: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.captionPanel")
         let controls = model.controls
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .firstTextBaseline) {
@@ -164,6 +167,7 @@ struct OnlyForHim: View {
     let set: (String?) -> Void
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.onlyForHim")
         if let slug = streamer ?? shell.looked?.streamer {
             let name = shell.streamers.first { $0.slug == slug }?.name ?? slug
             Button(streamer == nil ? "Only for \(name)" : "For everybody") { set(streamer == nil ? slug : nil) }.buttonStyle(.clipsKey(.paper))

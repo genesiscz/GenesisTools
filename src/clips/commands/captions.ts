@@ -1,6 +1,7 @@
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
@@ -10,8 +11,8 @@ import { FOLLOWS } from "../lib/caption-follow";
 import { captionStyles, readStyle, STYLE_CONTROLS, STYLE_GROUPS, STYLE_PARAMS, writeStyle } from "../lib/caption-style";
 import { movieOf } from "../lib/clip-proposals";
 import { forgetOwnStyle, readOwnStyles, saveOwnStyle } from "../lib/own-styles";
-import { checkValues, type EffectParam, type ParamValue, type ParamValues } from "../lib/params";
 import { effectOf } from "../lib/tune";
+import { changesOf } from "./typed-values";
 
 interface CaptionFlags {
     style?: string;
@@ -19,36 +20,6 @@ interface CaptionFlags {
     set: string[];
     remember?: string | boolean;
     json?: boolean;
-}
-
-/** A value as it is typed: a number, a switch, "none" for one that is taken back, else words. */
-function typedValue(param: EffectParam | undefined, text: string): ParamValue | null {
-    if (text === "none" && !(param?.kind === "choice" && param.options.some((option) => option.id === "none"))) {
-        return null;
-    }
-
-    if (param?.kind === "number") {
-        return Number(text);
-    }
-
-    return param?.kind === "switch" ? text === "true" || text === "on" : text;
-}
-
-/** `color=#30D158 turn=-3` as the values of the controls. */
-function changesOf(list: readonly string[], params: readonly EffectParam[]): ParamValues {
-    const values = Object.fromEntries(
-        list.map((item) => {
-            const [id, ...rest] = item.split("=");
-            return [
-                id,
-                typedValue(
-                    params.find((param) => param.id === id),
-                    rest.join("=")
-                ),
-            ];
-        })
-    );
-    return checkValues(params, values);
 }
 
 const collect = (value: string, before: string[]) => [...before, value];
@@ -78,8 +49,10 @@ async function pickStyle(): Promise<string | null> {
 export function registerCaptionCommands(program: Command): void {
     program
         .command("captions <movie>")
-        .description("give a clip captions in a style, as one change that `tools recorder undo` takes back")
-        .option("--style <id>", "a style of `tools clips styles`")
+        .description(
+            `give a clip captions in a style, as one change that \`${toolCommand("recorder undo")}\` takes back`
+        )
+        .option("--style <id>", `a style of \`${toolCommand("clips styles")}\``)
         .option("--follow [where]", `where they stand: ${FOLLOW_IDS.join(", ")}`)
         .option(
             "--set <control=value>",
@@ -91,7 +64,7 @@ export function registerCaptionCommands(program: Command): void {
         .option("--json", "print the proposal of the captions as JSON")
         .action(async (value: string, flags: CaptionFlags) => {
             const movie = movieOf(value);
-            const at = { tool: "tools clips", subcommand: ["captions", value] };
+            const at = { tool: toolCommand("clips"), subcommand: ["captions", value] };
             const follow = await pickEnumFlag({ ...at, flag: "--follow", given: flags.follow, values: FOLLOW_IDS });
             const remember = await pickEnumFlag({
                 ...at,

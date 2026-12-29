@@ -41,6 +41,7 @@ struct PlayerSurface: View {
     let player: ClipsPlayer
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.playerSurface")
         GenesisKitEditing.PlayerSurface(player.av, ground: .clear, isUp: { [weak player] in player?.pictureIsUp($0) })
     }
 }

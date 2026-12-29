@@ -8,8 +8,19 @@ import { type Clip, readClip } from "../clip";
 import { clipFormat } from "../clip-format";
 import { onClip } from "../clip-line";
 import { proposeForMovie } from "../clip-proposals";
-import { commitEdit, HAND, keepAnswers, nameStep, openClip, reconciled, redoStep, undoStep } from "../clip-state";
+import {
+    commitEdit,
+    HAND,
+    keepAnswers,
+    nameStep,
+    openClip,
+    reconciled,
+    redoStep,
+    stateOf,
+    undoStep,
+} from "../clip-state";
 import { editMark, editMarks, MOST_STEPS, type Step, saveSteps, standingStep } from "../clip-steps";
+import { propose } from "../director";
 import { portraitFrame } from "../effects/portrait";
 import { readFacts } from "../facts";
 import { faceEditPath } from "../paths";
@@ -19,6 +30,7 @@ import { savedFace, saveFaceRecord } from "./face-files";
 import type { Chosen } from "./face-list";
 import { faceNow, homeOf } from "./face-now";
 import type { FaceRecord } from "./face-record";
+import { renewWords } from "./face-words";
 import { CANVAS, canvasMark, cutsMark, cutsOf } from "./faces";
 import type { FaceKind } from "./parts";
 
@@ -98,7 +110,7 @@ async function follow(clip: Clip, format: FrameFormat, as: "same" | "step"): Pro
         ? before
         : saveWholeEdit(path, { now: before, next: edit, as });
     const mark = editMark(now);
-    const file = saveProposals({ ...list.file, edit: mark });
+    const file = saveProposals({ ...(await withIdeas(clip, { path, edit: now, file: list.file })), edit: mark });
     const old = editMarks(before);
     saveSteps(
         path,
@@ -114,6 +126,16 @@ async function follow(clip: Clip, format: FrameFormat, as: "same" | "step"): Pro
     );
     saveFaceRecord(clip.id, format.id, list.record);
     return { path, kind };
+}
+
+/** What the director would add in this shape. The effects that stand here stay as they are. */
+async function withIdeas(
+    { movie }: Clip,
+    { path, edit, file }: { path: string; edit: EditProject; file: ProposalsFile }
+): Promise<ProposalsFile> {
+    return readFacts(movie)
+        ? { ...file, proposals: propose((await stateOf({ movie: path, edit, file })).input) }
+        : file;
 }
 
 /** One more step that stands at the edit as it is on the disk. */
@@ -166,7 +188,7 @@ async function firstFace(clip: Clip, format: FrameFormat, path: string): Promise
 
     mkdirSync(dirname(path), { recursive: true });
     const mark = editMark(writeProject(path, edit, "plan"));
-    const file = saveProposals({ ...list.file, edit: mark });
+    const file = saveProposals({ ...(await withIdeas(clip, { path, edit, file: list.file })), edit: mark });
     saveSteps(path, [{ edit: mark, say: "", file, shape: list.record }], 0);
     saveFaceRecord(clip.id, format.id, list.record);
     return { path, kind };
@@ -267,13 +289,35 @@ export function throughFace<T>(clip: Clip, format: FrameFormat, work: (movie: st
         }
 
         const { index, steps } = standingStep(now.movie, project);
-        const saved = await savedFace(now.id, format.id);
-        pushStep(path, {
-            ...{ say: steps[index]?.say || HAND, file: reconciled(path, readProject(path)) },
-            ...{ clip: { before: steps[index - 1]?.edit ?? was, after } },
-            ...(saved ? { shape: saved.record } : {}),
-        });
-        await follow(now, format, "step");
+        const step = {
+            say: steps[index]?.say || HAND,
+            clip: { before: steps[index - 1]?.edit ?? was, after },
+        };
+        const before = await savedFace(now.id, format.id);
+
+        if (before && canvasMark(before) !== before.wrote[CANVAS.id] && readFacts(now.movie)) {
+            await renewWords(path);
+        }
+
+        const edit = readProject(path);
+        const isRenewed = before !== null && edit.revision !== before.edit.revision;
+
+        if (isRenewed) {
+            // Both are one correction for whoever made it, so they are one step.
+            const here = standingStep(path, edit);
+            saveSteps(
+                path,
+                here.steps.map((one, at) => (at === here.index ? { ...one, ...step } : one)),
+                here.index
+            );
+        } else {
+            pushStep(path, {
+                ...{ ...step, file: reconciled(path, edit) },
+                ...(before ? { shape: before.record } : {}),
+            });
+        }
+
+        await follow(now, format, isRenewed ? "same" : "step");
         return answer;
     });
 }

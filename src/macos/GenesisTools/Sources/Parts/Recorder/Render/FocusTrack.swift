@@ -1,17 +1,13 @@
 import CoreGraphics
 import Foundation
+import GenesisKitEditing
 
 /// The frame's camera path (`frame.layout.focusTrack`): which point of the source picture stays in view at a source
 /// time. The TypeScript twin is src/utils/recording-editor/focus-track.ts; focus-track.cases.json pins both.
 enum FocusTrack {
     static func point(_ track: [EditProject.FocusKey], atUs us: Int64) -> CGPoint? {
-        let nextIndex = track.firstIndex { $0.atUs > us }
-        guard let from = nextIndex.map({ track[max(0, $0 - 1)] }) ?? track.last else { return nil }
-        guard let nextIndex, nextIndex > 0, track[nextIndex].ease != .cut else { return CGPoint(x: from.x, y: from.y) }
-        let to = track[nextIndex]
-        let t = Double(us - from.atUs) / Double(to.atUs - from.atUs)
-        let amount = to.ease == .linear ? t : t * t * (3 - 2 * t)
-        return CGPoint(x: from.x + (to.x - from.x) * amount, y: from.y + (to.y - from.y) * amount)
+        guard let (from, to, share) = MotionCurve.around(track, us: us, absent: .smooth) else { return nil }
+        return CGPoint(x: MotionCurve.mix(from.x, to.x, share), y: MotionCurve.mix(from.y, to.y, share))
     }
 
     /// The point as the picture zoom `view` shows it, 0...1 of the zoomed picture; nil without a camera path.

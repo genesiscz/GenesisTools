@@ -30,15 +30,16 @@ import { quietMac } from "../service/test-service";
 import { readyToPaint } from "../studio/paint/canvas";
 import { factsWith, speech } from "../test-facts";
 import { WorkAsks } from "./ask";
-import { buildCompilation, masterOf, movieOf, settled } from "./build";
+import { type BuildRequest, buildCompilation, masterOf, movieOf, settled } from "./build";
 import { cardStill } from "./card-still";
+import { clipMovie } from "./clip-movie";
 import { changeCompilation, startCompilation, undoCompilation } from "./edit-plan";
 import { exportCompilation } from "./export";
 import { deriveFace, type HomeEdit } from "./faces";
 import { planParts } from "./parts";
 import { newCompilation, noteBuilt, readCompilation } from "./store";
 import { largestStep, RATE, shareOf, soundOf } from "./test-tones";
-import { compilationDetail } from "./view";
+import { compilationDetail, compilationList } from "./view";
 
 let home: string;
 const here = Bun.which("ffmpeg") !== null;
@@ -88,7 +89,7 @@ async function fakeRender(argv: string[]) {
     return { code: 0, stdout: '{"ok":true}', stderr: "" };
 }
 const deps = { renderExport: fakeRender };
-const build = (id: string, more: { quality?: "draft" | "full"; confirmed?: boolean } = {}) =>
+const build = (id: string, more: Partial<Pick<BuildRequest, "quality" | "confirmed" | "approved">> = {}) =>
     buildCompilation({ id, quality: "draft", deps, signal, ...more });
 
 function makeClip(name: Name): void {
@@ -233,6 +234,62 @@ describe.skipIf(!here)("the build of a compilation", () => {
         expect(placeOf(id, "Look here")).toBeNull();
         expect(outputDurationUs(master(id).edit)).toBe(5e6);
         expect(b).not.toBe(c);
+    });
+
+    test("a yes counts only for what the person saw, not for what they did while the parts were rendered", async () => {
+        const { id, entries } = newCompilation({ title: "Yes", format: "16x9", clipIds: ids });
+        const [a, , c] = entries.map((entry) => entry.id);
+        await build(id);
+        byHand(id, free("Seen", 5.2, 6));
+        await changeCompilation(id, { op: "remove", entry: c });
+        await changeCompilation(id, { op: "trim", entry: a, trim: { fromSec: 0, toSec: 1 } });
+
+        const nothingSeen = build(id, { confirmed: true, approved: { lost: [], touched: [] } });
+        await expect(nothingSeen).rejects.toBeInstanceOf(WorkAsks);
+
+        const meanwhile = async (argv: string[]) => {
+            byHand(id, free("Late", 5.4, 6.4));
+            return fakeRender(argv);
+        };
+        const request = { id, quality: "draft" as const, deps: { renderExport: meanwhile }, signal, confirmed: true };
+        await expect(buildCompilation(request)).rejects.toBeInstanceOf(WorkAsks);
+        expect(placeOf(id, "Seen")).toEqual([5.2, 6]);
+        expect(placeOf(id, "Late")).toEqual([5.4, 6.4]);
+    });
+
+    test("the list and the page say the same of a video whose clip was changed after its build", async () => {
+        const { id } = newCompilation({ title: "Both", format: "16x9", clipIds: ids });
+        await build(id);
+        const states = async () => [
+            (await compilationList()).find((row) => row.id === id)?.state,
+            (await compilationDetail(id)).state,
+        ];
+        expect(await states()).toEqual(["ready", "ready"]);
+
+        const path = projectPathFor(readClip(ids[0]).movie);
+        const edit = readProject(path);
+        writeProject(path, { ...edit, clips: [{ id: "p", fromUs: 0, toUs: 1e6, speed: 1 }] }, "editor");
+        try {
+            expect(await states()).toEqual(["stale", "stale"]);
+        } finally {
+            // The clips are shared by every test below.
+            writeProject(path, { ...edit, revision: readProject(path).revision }, "editor");
+        }
+    });
+
+    test("the movie of a clip in the shape of the video is its part, and a trimmed one is drawn once more", async () => {
+        const { id, entries } = newCompilation({ title: "Shape", format: "16x9", clipIds: ids });
+        const [a] = entries.map((entry) => entry.id);
+        await build(id);
+        rendered.length = 0;
+        const whole = () => clipMovie({ id, entry: a, render: fakeRender, signal });
+        expect(await whole()).toMatchObject({ seconds: CLIPS.a.sec });
+        expect(rendered).toHaveLength(0);
+
+        await changeCompilation(id, { op: "trim", entry: a, trim: { fromSec: 0, toSec: 1 } });
+        const made = await whole();
+        expect(existsSync(made.path)).toBe(true);
+        expect(rendered).toHaveLength(0);
     });
 
     test("a card can be seen before a build, and only a change of it is drawn again", async () => {
@@ -517,6 +574,66 @@ describe("a clip in another shape", () => {
         expect(last.edit.clips[0].fromUs).toBe(0);
         expect(last.byHand).toEqual(["the zooms", "what stands on the picture"]);
         expect(existsSync("/c/movie.mp4")).toBe(false);
+    });
+
+    test("a part that is hidden in the clip later is hidden in every shape, also where he changed the marks", () => {
+        const format = formatNamed("16x9");
+        const part = (id: string, x = 0.1): NonNullable<EditProject["redactions"]>[number] => ({
+            id,
+            startUs: 0,
+            endUs: 2e6,
+            x,
+            y: 0.1,
+            width: 0.2,
+            height: 0.1,
+            style: "black",
+        });
+        const hiding = (...redactions: Array<ReturnType<typeof part>>) => homeEdit((edit) => ({ ...edit, redactions }));
+        const places = ({ edit }: { edit: EditProject }) => edit.redactions?.map(({ id, x }) => [id, x]);
+        const first = deriveFace(hiding(part("a"), part("b")), null, format);
+        // He moves one of them in this shape, so the marks are his from here on.
+        const his = { ...first, edit: { ...first.edit, redactions: [part("a", 0.5), part("b")] } };
+        const next = deriveFace(hiding(part("a", 0.2), part("b", 0.3), part("name")), his, format);
+        expect(next.byHand).toEqual(["the marks and hidden parts"]);
+        expect(places(next)).toEqual([
+            ["a", 0.5],
+            ["b", 0.3],
+            ["name", 0.1],
+        ]);
+        // What he takes out here stays out, and a shape that was saved before this rule hides too much and never too little.
+        const less = { ...next, edit: { ...next.edit, redactions: [part("a", 0.5), part("b", 0.3)] } };
+        expect(places(deriveFace(hiding(part("a", 0.2), part("b", 0.3), part("name")), less, format))).toHaveLength(2);
+        const { marks } = less.wrote;
+        expect(places(deriveFace(hiding(part("name")), { ...less, wrote: { marks } }, format))).toHaveLength(3);
+        // A part that leaves the clip leaves the shape too: the one that he did not touch, never the one that he moved.
+        expect(places(deriveFace(hiding(part("name")), next, format))).toEqual([
+            ["a", 0.5],
+            ["name", 0.1],
+        ]);
+        // Without a change of his the shape simply follows.
+        expect(places(deriveFace(hiding(part("name")), first, format))).toEqual([["name", 0.1]]);
+    });
+
+    test.skipIf(!here)("the first file of a video for a stricter account is its version", async () => {
+        const a = readClip("clip-a").movie;
+        // The word is hidden in a real sound.
+        await runVideoCommand({
+            command: [
+                ..."ffmpeg -v error -nostdin -y -f lavfi -i color=c=blue:s=64x36:r=30:d=3 -f lavfi -i".split(" "),
+                ..."sine=frequency=220:duration=3 -c:v mpeg4 -c:a aac -shortest".split(" "),
+                a,
+            ],
+        });
+        saveFacts({ ...factsWith(speech(0.3, "what the fuck was that", 0.3), 3), movie: a });
+        const { id } = newCompilation({ title: "Strict", format: "16x9", clipIds: ids });
+        const { path } = await exportCompilation({ id, deps, signal, atLeast: "every-app" });
+        expect(path).toContain("/exports/every-app/");
+    });
+
+    test("a clip that is gone starts where the last one before it that plays has ended", async () => {
+        const { id } = newCompilation({ title: "Two gone", format: "9x16", clipIds: ["gone-1", "gone-2", "clip-c"] });
+        const { entries } = await compilationDetail(id);
+        expect(entries.map(({ startsSec }) => startsSec)).toEqual([0, 0, 0]);
     });
 
     test("one caption style holds for every clip with words, and captions that somebody changed stay his", async () => {

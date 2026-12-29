@@ -7,7 +7,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { fillerListsOf, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
-import { mapStrings } from "@genesiscz/utils/object";
+import { mapFields } from "@genesiscz/utils/object";
 import { isArbitrationBusy, withPathArbitrationSync } from "@genesiscz/utils/process/path-arbitration";
 import { type AudioFacts, audioLanesOf, movieTracksPlayed } from "@genesiscz/utils/recording-editor/audio-lanes";
 import { bubbleFromSidecar, cameraMoviePath, readCameraSidecar } from "@genesiscz/utils/recording-editor/camera";
@@ -40,6 +40,7 @@ import {
     EXPORT_FORMATS,
     type ExportFormat,
     editMarkerSchema,
+    lineFixOf,
     type OpFacts,
     opPlacementWarnings,
     opTimeWarnings,
@@ -50,6 +51,7 @@ import {
     readProject,
     savedProjectSchema,
     transcriptCachePath,
+    transcriptFixKey,
     transcriptLines,
     wholeProject,
     writeProject,
@@ -69,6 +71,7 @@ import {
     transcriptFileSchema,
     wordCuts,
     wordSpans,
+    wordsNow,
 } from "@genesiscz/utils/recording-editor/transcript-cuts";
 import { audioFileDurationUs, voiceoverFile } from "@genesiscz/utils/recording-editor/voiceovers";
 import { RPC_ERRORS, RpcError } from "@genesiscz/utils/screen-recorder/control";
@@ -375,9 +378,12 @@ export function inItsFolder(path: string, saved: EditProject): EditProject {
     };
 }
 
+/** The fields of a project that name a file. Every other string is a person's words, also one that reads like a path. */
+const FILE_FIELDS = new Set(["video", "cursor", "recording", "file", "output", "image", "logo", "matte"]);
+
 function inOneHome(path: string, project: EditProject): EditProject {
     let isMoved = false;
-    const next = mapStrings(project, (text) => {
+    const next = mapFields(project, FILE_FIELDS, (text) => {
         const here = inThisHome(text);
         isMoved ||= here !== text;
         return here;
@@ -707,6 +713,10 @@ export interface TranscriptLineWords {
         estimated: boolean;
         /** The level at which `cutFillers` takes this word; absent for every other word. */
         filler?: FillerLevel;
+        /** What the corrected line says here, "" when the word before says it too. Absent while it says what was heard. */
+        now?: string;
+        /** The corrected line leaves the word out: he says it, and no caption shows it. */
+        hidden?: true;
     }>;
 }
 
@@ -724,6 +734,7 @@ export async function transcriptWords(value: string, options: { at?: TimeValue }
     }));
     const picked =
         options.at === undefined ? segments : [lineAt(segments, timeToUs(options.at) / 1_000_000)].filter(Boolean);
+    const owned = new Set(segments.map(({ start }) => transcriptFixKey(start)));
 
     return picked.flatMap((segment) => {
         if (!segment) {
@@ -731,16 +742,35 @@ export async function transcriptWords(value: string, options: { at?: TimeValue }
         }
 
         const plays = outputTimeOf(project, Math.round(segment.start * 1_000_000));
+        const spans = wordSpans(segment);
+        const fix = lineFixOf(project.transcript?.fixes ?? {}, segment.start, owned);
+        const now =
+            fix === undefined
+                ? undefined
+                : wordsNow(
+                      spans.map(({ word }) => word),
+                      fix
+                  );
         return [
             {
                 start: segment.start,
                 end: segment.end,
                 text: segment.text.trim(),
                 plays: plays === undefined ? null : Math.round(plays / 1000) / 1000,
-                words: wordSpans(segment).map((span) => {
+                words: spans.map((span, index) => {
                     const fold = foldWord(span.word);
                     const filler = levels.find((each) => each.words.has(fold))?.level;
-                    return { ...span, fold, ...(filler ? { filler } : {}) };
+                    const says = now?.[index];
+                    return {
+                        ...span,
+                        fold,
+                        ...(filler ? { filler } : {}),
+                        ...(says === null
+                            ? { hidden: true as const }
+                            : says === undefined || says === span.word.trim()
+                              ? {}
+                              : { now: says }),
+                    };
                 }),
             },
         ];
@@ -1026,8 +1056,21 @@ export interface ExportRun {
     overwrite?: boolean;
     /** The exported picture's exact size in pixels: one side, the other follows the movie's (or the frame's) shape. */
     size?: { width?: number; height?: number };
+    /** At most this many frames a second. An app built before the option ignores it. */
+    fps?: number;
     /** The share done (0 to 1), about once a percent while the movie renders. */
     onProgress?: (fraction: number) => void;
+}
+
+/** `--fps 30`: a number of frames a second from 1 to 240. */
+export function parseExportFps(raw: string): number {
+    const fps = Number(raw);
+
+    if (!(fps >= 1 && fps <= 240)) {
+        throw new Error(`--fps takes a number from 1 to 240 (got "${raw}")`);
+    }
+
+    return fps;
 }
 
 /** "1920x1080", "1920x" (a width) or "x1080" (a height), as `--size` takes it. */
@@ -1331,11 +1374,14 @@ export async function finishExport({
     answer,
     subtitles,
     part,
+    rendered,
 }: {
     value: string;
     answer: ExportAnswer;
     subtitles?: SubtitleFormat;
     part?: { fromUs: number; toUs: number };
+    /** The edit the movie was rendered from, when the edit of `value` may have changed since. */
+    rendered?: EditProject;
 }): Promise<ExportAnswer & { subtitles?: string; chapters?: number; warnings?: string[] }> {
     if (!answer.ok || !answer.path) {
         return answer;
@@ -1348,7 +1394,15 @@ export async function finishExport({
         throw new Error(`${movie} does not exist; export the movie first (${toolCommand("recorder export", value)})`);
     }
 
-    const { project } = await openProject(value);
+    // Both writers read an edit file, so the rendered edit gets a short-lived one of its own.
+    const scratch = rendered ? await mkdtemp(join(tmpdir(), "recorder-finish-")) : undefined;
+    const source = scratch ? join(scratch, "rendered.edit.json") : value;
+
+    if (rendered) {
+        writeProject(source, rendered);
+    }
+
+    const { project } = await openProject(source);
     // The Export tab hides the subtitle file for a GIF, so the edit's default writes none beside one; an ask still does.
     const isGif = extname(movie).toLowerCase() === ".gif";
     const format = subtitles ?? (isGif ? undefined : project.export.subtitles);
@@ -1362,7 +1416,7 @@ export async function finishExport({
         const out = join(dirname(movie), `${basename(movie, extname(movie))}.${format}`);
 
         try {
-            extras.subtitles = (await writeSubtitles({ value, format, out, part })).path;
+            extras.subtitles = (await writeSubtitles({ value: source, format, out, part })).path;
         } catch (error) {
             log.debug({ error, value }, "no subtitles beside the export");
             warnings.push(`no subtitles: ${error instanceof Error ? error.message : String(error)}`);
@@ -1371,7 +1425,7 @@ export async function finishExport({
 
     if (extname(movie).toLowerCase() === ".mp4" && project.export.chapters !== false) {
         try {
-            const count = await embedChapters({ value, movie, part });
+            const count = await embedChapters({ value: source, movie, part });
 
             if (count) {
                 extras.chapters = count;
@@ -1380,6 +1434,10 @@ export async function finishExport({
             log.warn({ error, movie }, "the chapters could not be put into the movie");
             warnings.push(`no chapters: ${error instanceof Error ? error.message : String(error)}`);
         }
+    }
+
+    if (scratch) {
+        await rm(scratch, { recursive: true, force: true });
     }
 
     return { ...answer, ...extras, ...(warnings.length ? { warnings } : {}) };
@@ -1669,11 +1727,18 @@ export async function exportAs(
                 format: asked,
                 overwrite: options.overwrite,
                 size: options.size,
+                fps: options.fps,
                 onProgress: options.onProgress,
             });
             // Finished on the whole edit, as the window's `recorder finish --from --to` is, so the chapter current at
             // the part start names 0:00; the trimmed copy has cut the markers before the part.
-            return await finishExport({ value, answer, subtitles: options.subtitles, part: options.part });
+            return await finishExport({
+                value,
+                answer,
+                subtitles: options.subtitles,
+                part: options.part,
+                rendered: whole.project,
+            });
         } finally {
             await rm(scratch, { recursive: true, force: true });
         }
@@ -1688,13 +1753,15 @@ export async function exportAs(
     }
 
     // finishExport applies the edit's export.subtitles default, which a GIF leaves out.
-    return finishExport({ value, answer, subtitles: options.subtitles });
+    return finishExport({ value, answer, subtitles: options.subtitles, rendered: rendered.project });
 }
 
 /** What `renderExport` rendered, for the export ledger: the edit's revision (null without an edit.json) and format. */
 interface RenderedExport {
     revision: number | null;
     format?: ExportFormat;
+    /** The edit as it was when the render started: the subtitles and chapters are made from it. */
+    project?: EditProject;
 }
 
 /**
@@ -1715,8 +1782,9 @@ async function renderExport(
     }
 
     rendered.format = asked;
+    rendered.project = opened.project;
 
-    const host = { size: options.size, onProgress: options.onProgress };
+    const host = { size: options.size, fps: options.fps, onProgress: options.onProgress };
     const output = exportTargetOf({
         project: opened.project,
         format: asked,

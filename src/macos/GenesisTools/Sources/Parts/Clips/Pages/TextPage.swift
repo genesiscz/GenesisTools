@@ -11,6 +11,7 @@ struct TextPage: View {
     @State private var shownOn: String?
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.textPage")
         let width = layout.middle(withList: false), room = width - ClipsMeasure.edge * 2 - 32, left = (room * 0.564).rounded()
         HStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -71,6 +72,7 @@ private struct TextColumn: View {
     @FocusState private var typesText: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.textColumn")
         VStack(alignment: .leading, spacing: 0) {
             PartTitle("Title", size: 16).padding(.bottom, 10)
             VStack(alignment: .leading, spacing: 9) {
@@ -165,6 +167,7 @@ struct Chip: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.chip")
         // lint-rules-ignore: short list (at most 30 tags, 4 titles)
         Button(action: act) {
             HStack(spacing: 6) {
@@ -193,6 +196,7 @@ private struct TagRow: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.tagRow")
         FlowRow(gap: 8) {
             ForEach(Array(post.tags.enumerated()), id: \.element) { index, tag in
                 // The colours only part the tags from each other; they stand in the order of the reasons.
@@ -233,6 +237,7 @@ private struct WhenRow: View {
     @State private var now = Date.now
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.whenRow")
         let times = PublishModel.times(now: now, wished: shell.wishedTime), isOwn = post.time.map { time in !times.contains(time) } ?? false
         VStack(alignment: .leading, spacing: 14) {
             FlowRow(gap: 8) {
@@ -278,6 +283,7 @@ private struct MadeByAI: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.madeByAI")
         let known = post.active.lazy.compactMap(\.preview.value).compactMap(\.madeByAi).first
         // A site asks this by law, so an answer that nobody gave is never shown as "No".
         let answer = post.ai?.made ?? known?.made, made = answer == true, reason = post.ai?.reason ?? known?.reason

@@ -77,7 +77,6 @@ export async function boundedCommand(options: {
                     env: options.environment ?? env.getProcessEnv(),
                 },
             });
-            noteChild(child.pid);
         } catch (error) {
             resolve({
                 status: null,
@@ -275,6 +274,14 @@ export async function boundedCommand(options: {
         signal?.addEventListener("abort", cancel, { once: true });
         if (signal?.aborted) {
             cancel();
+        }
+
+        // Last, so that the child has its deadline and its listeners when the scope's listener throws. It is ended
+        // and reaped before the caller hears of it: an answer "not started" for a running child gets it started twice.
+        try {
+            noteChild(child.pid);
+        } catch (error) {
+            stop(error instanceof Error ? error : new Error("Command start callback failed."));
         }
     });
 }

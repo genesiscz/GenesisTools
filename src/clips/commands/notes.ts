@@ -1,5 +1,6 @@
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { probeVideo } from "@genesiscz/utils/video/probe";
 import { type Command, InvalidArgumentError, Option } from "commander";
@@ -90,7 +91,7 @@ export function registerNoteCommands(program: Command): void {
 
                 changeNotes(movie, ({ checks }) => ({ checks: [...checks, ...parsed.data] }));
                 await refresh(movie);
-                out.println(`Saved. tools clips propose ${value} shows the stamp.`);
+                out.println(`Saved. ${toolCommand("clips propose")} ${value} shows the stamp.`);
             }
         );
 

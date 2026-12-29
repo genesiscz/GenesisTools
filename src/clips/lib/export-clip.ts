@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { editPathOf, openProject } from "@app/recorder/lib/edit";
 import { exportAnswerSchema, exportArgv, type FaceRun, faceAnswer } from "@app/recorder/lib/library";
 import { applyEdit } from "@app/recorder/lib/movie-client";
 import { voicesHeardIn } from "@genesiscz/utils/ai/media/voice-prints";
 import { heavyTurn } from "@genesiscz/utils/process/heavy-turn";
 import { projectFileText, readProject, writeProject } from "@genesiscz/utils/recording-editor/project";
+import { AUDIENCES, type Audience } from "./audience/levels";
+import { noteVersion, planVersion, type Version } from "./audience/versions";
 import type { Clip } from "./clip";
 import { clipFormat } from "./clip-context";
 import { onClip } from "./clip-line";
@@ -31,6 +33,11 @@ interface ExportRequest {
     variant?: string;
     /** Only for this export; else the setting says it. */
     loudness?: ExportLoudness;
+    /**
+     * The level of the account that it is for. A clip that is more open gets a version of its own beside its movie, and
+     * the clip does not change (audience/versions.ts).
+     */
+    atLeast?: Audience;
     deps: ExportDeps;
     signal: AbortSignal;
 }
@@ -48,22 +55,40 @@ export function exportClip(request: ExportRequest): Promise<ClipExport> {
 
     // Its movie is only the draft that the editor plays.
     if (origin?.kind === "compilation") {
-        const { deps, signal } = request;
-        return exportCompilation({ id: origin.compilation, deps, signal });
+        const { deps, signal, atLeast } = request;
+        return exportCompilation({ id: origin.compilation, deps, signal, atLeast });
     }
 
     return heavyTurn("Clips exports a clip", () => exportNow(request), { signal: request.signal });
 }
 
+/** The edit that is drawn and where its movie goes: the one of the clip, or its version for a stricter account. */
+async function wantedOf({ clip, variant, atLeast }: ExportRequest): Promise<{
+    edit: string;
+    out: string;
+    version: Version | null;
+}> {
+    const version = atLeast ? await planVersion(clip, atLeast) : null;
+
+    if (!version?.edit) {
+        const name = `${clip.id}${variant ? `-${variant.replaceAll(":", "-")}` : ""}.mp4`;
+        return { edit: editPathOf(clip.movie), out: join(clipDir(clip.id), "exports", name), version: null };
+    }
+
+    const edit = version.path.replace(/\.mp4$/u, ".edit.json");
+    mkdirSync(dirname(edit), { recursive: true });
+    writeProject(edit, version.edit);
+    return { edit, out: version.path, version };
+}
+
 /** Throws away what a killed export left: the renderer writes beside the finished movie, under a hidden name. */
 export function clearHalfExports(clipId: string): void {
-    const dir = join(clipDir(clipId), "exports");
-    const names = existsSync(dir)
-        ? readdirSync(dir).filter((name) => name.startsWith(".") && name.includes(".part"))
-        : [];
+    const exports = join(clipDir(clipId), "exports");
 
-    for (const name of names) {
-        unlinkSync(join(dir, name));
+    for (const dir of [exports, ...AUDIENCES.map((level) => join(exports, level))].filter((path) => existsSync(path))) {
+        for (const name of readdirSync(dir).filter((item) => item.startsWith(".") && item.includes(".part"))) {
+            unlinkSync(join(dir, name));
+        }
     }
 }
 
@@ -104,7 +129,8 @@ async function voicesOfFiles(files: readonly string[], signal: AbortSignal): Pro
     return heard.map(({ provider, model, name }) => ({ provider, model, name }));
 }
 
-async function exportNow({ clip, variant, loudness, deps, signal }: ExportRequest): Promise<ClipExport> {
+async function exportNow(request: ExportRequest): Promise<ClipExport> {
+    const { clip, variant, loudness, deps, signal } = request;
     const from = buildOf(clip);
 
     if (variant) {
@@ -114,20 +140,20 @@ async function exportNow({ clip, variant, loudness, deps, signal }: ExportReques
     await readyEdit(clip.movie);
 
     const lost = await readLost(clip, signal);
-    await renewVoice(readProject(editPathOf(clip.movie)), signal);
+    const { edit, out, version } = await wantedOf(request);
+    await renewVoice(readProject(edit), signal);
     // The last step before the renderer reads the edit, so a change while it runs counts as one.
     const before = from && (await editStateOf(clip.movie));
-    const dir = join(clipDir(clip.id), "exports");
+    const dir = dirname(out);
     mkdirSync(dir, { recursive: true });
-    const out = join(dir, `${clip.id}${variant ? `-${variant.replaceAll(":", "-")}` : ""}.mp4`);
     signal.throwIfAborted();
     // Rendered beside the file and renamed, so a cancelled or failed export never looks like a finished one. The renderer
     // writes over no file, so each try has its own name: one that a killed service left behind stops nobody.
     const part = join(dir, `.${basename(out, ".mp4")}.part-${randomUUID().slice(0, 8)}.mp4`);
 
     try {
-        const size = clipFormat(readProject(editPathOf(clip.movie))).full;
-        const run = await deps.renderExport(exportArgv(editPathOf(clip.movie), part, size), signal);
+        const size = clipFormat(readProject(edit)).full;
+        const run = await deps.renderExport(exportArgv(edit, part, size), signal);
         const answer = faceAnswer(run, exportAnswerSchema, "export");
 
         if (!answer.ok) {
@@ -158,6 +184,11 @@ async function exportNow({ clip, variant, loudness, deps, signal }: ExportReques
         }
 
         renameSync(part, out);
+
+        if (version) {
+            noteVersion(version);
+        }
+
         return { path: out, loudness: sound, ...(lost ? { lost: lost.say } : {}) };
     } finally {
         // The renderer leaves its own temporary files beside the output when it is ended.

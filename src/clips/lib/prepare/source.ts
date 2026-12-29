@@ -5,6 +5,7 @@ import { manifestPath, readManifest } from "@app/video/clips/manifest";
 import { CLIP_PROVIDERS } from "@app/video/clips/providers";
 import type { ClipProviderId } from "@app/video/clips/types";
 import { listYoutubeVideos } from "@app/video/lib/youtube/list";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
@@ -200,7 +201,9 @@ function describeFolder(folder: string): PreparedSource {
     const from = resolve(folder);
 
     if (!existsSync(manifestPath(from))) {
-        throw new Error(`${from} has no clips-manifest.json. \`tools video kick clips … --download\` writes one`);
+        throw new Error(
+            `${from} has no clips-manifest.json. \`${toolCommand("video")} kick clips … --download\` writes one`
+        );
     }
 
     const sections = Object.entries(readManifest(from).providers);
@@ -254,7 +257,9 @@ export async function resolveSource(input: string, signal?: AbortSignal): Promis
         const target = CLIP_PROVIDERS[site].parseTarget(input);
 
         if (target.kind !== "channel") {
-            throw new Error("Give a recording, a channel or a streamer. One clip is added with `tools clips add`");
+            throw new Error(
+                `Give a recording, a channel or a streamer. One clip is added with \`${toolCommand("clips add")}\``
+            );
         }
 
         const url = await newestRecording([{ site, channel: target.channel }], target.channel, {

@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// The spoken words of a clip as a lane, each block from the second at which its first word is said. A phrase that has no room
 /// to be read stands in one block with the next ones, so a block always says something. It shows whole words and never a
@@ -56,7 +57,23 @@ enum TimelineWords {
         return phrases
     }
 
-    private static func width(_ word: ClipsSpoken, _ font: NSFont) -> CGFloat { ceil((word.text as NSString).size(withAttributes: [.font: font]).width) }
+    /// A word is as wide in every draw, and one draw asks for it several times: the choice of the size, the joining and
+    /// the boxes. Measuring the text was most of what a draw of the lane cost, so each word is measured once per font.
+    private static let widths = OSAllocatedUnfairLock(uncheckedState: (known: [NSFont: [String: CGFloat]](), measured: 0))
+    /// How many texts were measured since the process began.
+    static var measured: Int { widths.withLockUnchecked { $0.measured } }
+
+    private static func width(_ word: ClipsSpoken, _ font: NSFont) -> CGFloat {
+        widths.withLockUnchecked { cache in
+            if let known = cache.known[font]?[word.text] { return known }
+            let width = ceil((word.text as NSString).size(withAttributes: [.font: font]).width)
+            // Far more words than a clip has; a long life of the app starts over.
+            if (cache.known[font]?.count ?? 0) > 20_000 { cache.known[font] = nil }
+            cache.known[font, default: [:]][word.text] = width
+            cache.measured += 1
+            return width
+        }
+    }
     private static func room(_ phrases: [Phrase], _ index: Int, _ scale: ClipWindow) -> CGFloat {
         let left = scale.x(phrases[index].from)
         return max(6, (index + 1 < phrases.count ? scale.x(phrases[index + 1].from) - gap : max(scale.width, left + 40)) - left)

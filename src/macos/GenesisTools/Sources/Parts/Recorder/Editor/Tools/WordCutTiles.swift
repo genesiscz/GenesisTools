@@ -14,6 +14,7 @@ struct WordCutTiles: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.wordCutTiles")
         let found = cuts.map(Self.found) ?? WordCuts.Kind.allCases
         if found.isEmpty { calm } else { row((hasSplit ? [Tile(id: "split", title: "Split here", kind: nil)] : []) + found.map { Tile(id: $0.rawValue, title: $0.title, kind: $0) }) }
     }
@@ -32,12 +33,18 @@ struct WordCutTiles: View {
     private func row(_ tiles: [Tile]) -> some View {
         ToolTiles(tiles, chosen: nil, columns: max(2, tiles.count), height: 50, title: \.title, pick: { tile in
             guard let kind = tile.kind else { return model.splitAtPlayhead() }
-            guard let cuts else { return model.show("The words are not read yet.", error: false) }
+            guard let cuts else {
+                if model.lineWordsFailure != nil, !model.isReadingLineWords { return model.readLineWords() }
+                return model.show("The words are not read yet.", error: false)
+            }
             model.cut(kind, of: cuts)
         }) { tile in
             if let kind = tile.kind {
                 if let cuts {
                     Text(verbatim: Self.count(kind, cuts)).font(.system(size: 21, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                } else if model.lineWordsFailure != nil, !model.isReadingLineWords {
+                    // The read failed: no spinner that never ends. A click reads again.
+                    Image(systemName: "arrow.clockwise").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
                 } else {
                     ProgressView().controlSize(.small).environment(\.colorScheme, .dark)
                 }
@@ -65,6 +72,7 @@ struct WordCutValues: View {
     @AppStorage(EditorModel.fillerLevelKey) private var level: FillerLevel = .sounds
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.wordCutValues")
         ToolSection("Cut by words") {
             HStack(spacing: 8) {
                 ToolSlider("Pauses over", over, in: 0.2...3, step: 0.05, id: "recorder.words.pauseSeconds", spoken: "Pauses longer than", words: NumberWords.seconds) { over = $0 }
@@ -101,8 +109,11 @@ struct WithWordCuts<Content: View>: View {
     @AppStorage(EditorModel.fillerLevelKey) private var level: FillerLevel = .sounds
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.withWordCuts")
         content(model.lineWords.map { WordCuts($0, clips: model.project.clips, over: over, airMs: airMs, level: level) })
             .onChange(of: model.project.transcript, initial: true) { if model.hasTranscript { model.readLineWordsIfChanged() } }
+            // A transcription from outside the window writes the words without a change of the edit.
+            .onChange(of: model.hasTranscript) { _, has in if has { model.readLineWordsIfChanged() } }
             .onChange(of: model.lineWords == nil) { _, isGone in if isGone, model.hasTranscript { model.readLineWordsIfChanged() } }
     }
 }

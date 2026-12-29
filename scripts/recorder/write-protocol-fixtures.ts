@@ -23,6 +23,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import serviceExamples from "@app/recorder/lib/__fixtures__/service-protocol.json";
 import { editorGolden, protocolJsonSchemas, screenHitOpsFixture } from "@app/recorder/lib/protocol-fixtures";
+import { watchToolRun } from "@genesiscz/utils/cli/failures/watch";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { zoomView } from "@genesiscz/utils/recording-editor/check";
@@ -291,6 +292,8 @@ function serviceProtocolExamples() {
 }
 
 if (import.meta.main) {
+    watchToolRun({ tool: "recorder-write-protocol-fixtures" });
+
     const files: Array<[string, unknown]> = [
         [join(RECORDER_FIXTURES, "service-protocol.json"), serviceProtocolExamples()],
         [join(RECORDER_FIXTURES, "service-protocol.schemas.json"), protocolJsonSchemas()],

@@ -21,6 +21,8 @@ struct TimelineContent: Equatable {
         var moves = false
         var stretches = false
         var copies = false
+        /// When it has a key, in seconds of the clip.
+        var keys: [Double] = []
         var ref: ItemRef { ItemRef(kind: kind, id: id) }
     }
 
@@ -65,6 +67,8 @@ struct TimelineContent: Equatable {
     /// the captions have questions of their own, and a warning is no effect.
     init(clip: ClipsDetail, titles: [String: String], tints: [String: ClipsReason] = [:], moments: [ClipsMoment] = [], scene shown: String? = nil, items: [ClipsItem] = [], notes: Set<String> = [],
          tool: EditorToolID? = nil, rude: [Rude] = []) {
+        let span = HubPerf.begin("clips.timeline.content", "\(clip.words?.count ?? 0) words \(items.count) items")
+        defer { span.end() }
         focus = TimelineLane.of(tool: tool)
         duration = clip.clip.durationSec
         words = clip.words ?? []
@@ -99,7 +103,7 @@ struct TimelineContent: Equatable {
             guard let lane = TimelineLane.of(kind: item.kind) else { continue }
             let isNote = item.look.map(notes.contains) == true, isSound = lane == .music
             place(Bar(id: item.id, title: item.title, from: item.fromSec, to: max(item.toSec, item.fromSec + (isSound ? 0.6 : 0.1)), state: .accepted, row: 0, tint: Self.sign(item.kind), lane: lane,
-                      tool: isNote ? .notes : Self.tool(item.kind), kind: isNote ? ClipsKind.note : item.kind, moves: item.kind != "mute", stretches: !isSound))
+                      tool: isNote ? .notes : Self.tool(item.kind), kind: isNote ? ClipsKind.note : item.kind, moves: item.kind != "mute" && item.kind != "music", stretches: !isSound, keys: item.keys?.map(\.at) ?? []))
         }
     }
 
@@ -118,12 +122,12 @@ struct TimelineContent: Equatable {
         case "layer": .picture
         case "shape": .mark
         case "redaction": .hide
-        case "voiceover", "mute": .sound
+        case "voiceover", "music", "mute": .sound
         default: .text
         }
     }
 
-    private static func sign(_ kind: String) -> ClipsReason { kind == "text" ? .shout : kind == "zoom" ? .game : kind == "voiceover" || kind == "mute" ? .sound : .other }
+    private static func sign(_ kind: String) -> ClipsReason { kind == "text" ? .shout : kind == "zoom" ? .game : ["voiceover", "music", "mute"].contains(kind) ? .sound : .other }
 }
 
 /// Words for the ids of the service.
@@ -138,7 +142,8 @@ enum ClipsWords {
     static func layout(_ id: String) -> String {
         ["split": "Face on top", "camera-below": "Face below", "half": "Half and half", "game-full": "Only the game", "camera-full": "Only the face", "camera-wide": "Face with room",
          "whole": "Whole picture", "small-camera": "Face in a card", "round-camera": "Round corner", "watching": "He watches", "two-cameras": "Two cameras", "two-people": "Two people",
-         "speaker": "The one who speaks", "two-games": "Two games", "detail": "Detail"][id] ?? effect(id)
+         "speaker": "The one who speaks", "two-games": "Two games", "detail": "Detail", "as-streamed": "As it was streamed", "game-corner": "Face in a corner", "face-beside": "Face beside the game",
+         "face-fills": "Only the face", "two-halves": "Two people", "two-windows": "Two cameras"][id] ?? effect(id)
     }
 
     static func site(_ id: String) -> String {

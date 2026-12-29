@@ -29,12 +29,14 @@ public struct ToolPage<Ready: View, Chosen: View>: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.toolPage")
         let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         GeometryReader { place in
             VStack(spacing: 0) {
                 field(maxHeight: place.size.height * 0.5)
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
+                        ToolExtra("head")
                         chosen
                         if let list { list }
                     }
@@ -76,7 +78,10 @@ public struct ToolPage<Ready: View, Chosen: View>: View {
             if Ready.self != EmptyView.self {
                 // The room at the sides and under it is inside the scroll, or that would cut the ring of a tile and the foot of a key.
                 RoomAround(top: 9) {
-                    FittedScroll(maxHeight: maxHeight) { RoomAround(bottom: 4) { ready.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, ToolMeasure.edge) } }
+                    // One column: `ready` may be two views, a search field over the tiles, and the layouts here have room for the first one only.
+                    FittedScroll(maxHeight: maxHeight) {
+                        RoomAround(bottom: 4) { VStack(alignment: .leading, spacing: 9) { ready }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, ToolMeasure.edge) }
+                    }
                 }
             }
         }
@@ -92,6 +97,25 @@ public struct ToolPage<Ready: View, Chosen: View>: View {
             shape.fill(ToolNames[id].color).overlay { shape.strokeBorder(.black.opacity(0.07), lineWidth: 1) }.allowsHitTesting(false)
         }
     }
+}
+
+private struct ToolExtrasKey: EnvironmentKey { static let defaultValue: [String: AnyView] = [:] }
+
+public extension EnvironmentValues {
+    /// What another part of the app adds to the page of a shared tool, by the name of the place where it stands.
+    var toolExtras: [String: AnyView] {
+        get { self[ToolExtrasKey.self] }
+        set { self[ToolExtrasKey.self] = newValue }
+    }
+}
+
+/// A place on the page of a shared tool for what only one kind of edit has. It takes no room while nobody fills it.
+public struct ToolExtra: View {
+    let place: String
+    @Environment(\.toolExtras) private var extras
+
+    public init(_ place: String) { self.place = place }
+    public var body: some View { if let extra = extras[place] { extra } }
 }
 
 /// Room over and under a view, and none around one that is empty now.
@@ -132,6 +156,7 @@ public struct ToolSection<Trailing: View, Content: View>: View {
     }
 
     public var body: some View {
+        let _ = RenderProbe.hit("kit.toolSection")
         let isDesk = place == .desk
         VStack(alignment: .leading, spacing: isDesk ? 7 : 5) {
             if let title {

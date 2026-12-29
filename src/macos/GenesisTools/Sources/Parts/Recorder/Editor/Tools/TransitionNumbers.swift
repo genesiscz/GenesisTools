@@ -23,6 +23,9 @@ extension EditProject.TransitionShape {
         let run = { (range: [Double]?) in (range?.last ?? 0) - (range?.first ?? 0) }
         let x = run(`in`.shiftX) + run(out.shiftX), y = run(`in`.shiftY) + run(out.shiftY)
         if x != 0 || y != 0 { return abs(x) >= abs(y) ? (x < 0 ? .left : .right) : (y < 0 ? .up : .down) }
+        // Two clips that go against each other by the same share still move: the way is the one of the clip that comes.
+        let across = run(`in`.shiftX), down = run(`in`.shiftY)
+        if across != 0 || down != 0 { return abs(across) >= abs(down) ? (across < 0 ? .left : .right) : (down < 0 ? .up : .down) }
         guard let edge = (`in`.wipe ?? out.wipe)?.edge else { return .none }
         return Way.allCases.first { $0 != .none && $0.edge == edge } ?? .none
     }
@@ -48,6 +51,9 @@ extension EditProject.TransitionShape {
         }
         let leaves = left == 0 ? nil : [0, left * next.sign], comes = came == 0 ? nil : [came * -next.sign, 0]
         if next.isAcross { (out.shiftX, `in`.shiftX) = (leaves, comes) } else { (out.shiftY, `in`.shiftY) = (leaves, comes) }
+        // A soft edge on a clip that moves runs the same way as the move.
+        `in`.wipe?.edge = next.edge
+        out.wipe?.edge = next.edge
     }
 
     private var moves: Bool { out.shiftX != nil || out.shiftY != nil || `in`.shiftX != nil || `in`.shiftY != nil }

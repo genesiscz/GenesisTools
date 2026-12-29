@@ -47,14 +47,15 @@ export function motionBeside(
         return null;
     }
 
-    return mean(
-        now.map((fact) => {
-            const all = cellsIn(fact, WHOLE);
-            const hidden = windows.flatMap((window) => cellsIn(fact, window));
-            const sum = (cells: readonly number[]) => cells.reduce((total, cell) => total + cell, 0);
-            return (sum(all) - sum(hidden)) / Math.max(1, all.length - hidden.length);
-        })
-    );
+    // A cell under two windows is one hidden cell, not two.
+    return mean(now.map((fact) => mean(cellsIn(fact, WHOLE).filter((_, index) => !isUnder(windows, fact, index)))));
+}
+
+/** Whether the centre of a cell lies in one of the windows. `index`: row by row over the whole picture. */
+function isUnder(windows: readonly Box[], { columns, cells }: FactOf<"motion">, index: number): boolean {
+    const x = ((index % columns) + 0.5) / columns;
+    const y = (Math.floor(index / columns) + 0.5) / (cells.length / 2 / columns);
+    return windows.some((box) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height);
 }
 /**
  * How much of all change in a stretch each column of the picture has, from the left, 1 in all. What stands in one of
@@ -70,16 +71,8 @@ export function movingColumns(
     const sums = Array.from({ length: columns }, () => 0);
 
     for (const fact of now) {
-        const cells = cellsIn(fact, WHOLE);
-        const rows = cells.length / columns;
-
-        for (const [index, change] of cells.entries()) {
-            const x = ((index % columns) + 0.5) / columns;
-            const y = (Math.floor(index / columns) + 0.5) / rows;
-            const isCamera = windows.some(
-                (box) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height
-            );
-            sums[index % columns] += isCamera ? 0 : change;
+        for (const [index, change] of cellsIn(fact, WHOLE).entries()) {
+            sums[index % columns] += isUnder(windows, fact, index) ? 0 : change;
         }
     }
 
@@ -89,9 +82,27 @@ export function movingColumns(
 
 const WHOLE: Box = { x: 0, y: 0, width: 1, height: 1 };
 
-/** The change of the middle cell: high only when most of the picture changes, so when the camera moves or a cut comes. */
-function cameraOver(facts: FactsFile): Array<{ atSec: number; amount: number }> {
-    return factsOf(facts, "motion").map((fact) => ({ atSec: fact.atSec, amount: median(cellsIn(fact, WHOLE)) }));
+type Moving = ReadonlyArray<{ atSec: number; amount: number }>;
+/** By the list of the facts and not by the file around it, which is copied on the way to an effect. */
+const moving = new WeakMap<FactsFile["facts"], Moving>();
+
+/**
+ * The change of the middle cell: high only when most of the picture changes, so when the camera moves or a cut comes. An
+ * effect asks for every hole of a clip, so it is worked out once (about 0.1 s of a change in a clip of 100 seconds).
+ */
+function cameraOver({ facts, ...file }: FactsFile): Moving {
+    const known = moving.get(facts);
+
+    if (known) {
+        return known;
+    }
+
+    const all = factsOf({ ...file, facts }, "motion").map((fact) => ({
+        atSec: fact.atSec,
+        amount: median(cellsIn(fact, WHOLE)),
+    }));
+    moving.set(facts, all);
+    return all;
 }
 
 /** Seconds that are compared, and how little of the movement may be left. Below `least` nothing moved before either. */

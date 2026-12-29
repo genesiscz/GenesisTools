@@ -9,6 +9,7 @@ struct JoinChips: View {
     enum Size: CGFloat { case sign = 26, dot = 11 }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.joinChips")
         let joins = model.joins, sizes = Self.sizes(joins, chosen: model.selection.ref?.id, scale: scale)
         let library = TransitionLibrary.shared
         ForEach(joins) { join in
@@ -51,6 +52,7 @@ private struct JoinChip: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.joinChip")
         let side = size.rawValue, shape = RoundedRectangle(cornerRadius: size == .sign ? 8 : side / 2, style: .continuous)
         let plays = join.transition.lookID != EditProject.Transition.cut && !join.isSplit, name = ToolNames[.transitions]
         // lint-rules-ignore: a sign on the timeline, drawn only where it has room

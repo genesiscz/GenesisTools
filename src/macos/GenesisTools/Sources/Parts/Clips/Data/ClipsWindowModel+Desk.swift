@@ -16,10 +16,16 @@ extension ClipsWindowModel {
         Task { [weak self] in
             defer { if let self, self.isStill(turn) { self.isDeskComing = false } }
             do {
-                let desk = try await open(detail.clip.movie)
+                let desk = try await open(detail.shape?.edit ?? detail.clip.movie)
                 guard let self, self.isStill(turn) else { return desk.close() }
                 desk.onChange = { [weak self] name in self?.deskChanged(name) }
+                desk.onWords = { [weak self] fix in self?.correct(fix) }
+                desk.copyPanel = { [weak self] ref, close in self.flatMap { model in model.item(ref.id).map { model.copyPanel(for: $0, close: close) } } }
+                desk.onClick = { [weak self] point, size in self?.click(at: point, in: size) ?? false }
+                // What was chosen while the edit was read is chosen there, too.
+                if let element = self.element, Self.deskKinds.contains(element.kind) { desk.chosen = element }
                 self.desk = desk
+                self.tellWords()
                 self.toolTable = ClipTools.table(self, shared: desk.tools)
                 // The still of the service stands there until the live picture is drawn.
                 for _ in 0..<200 where !desk.isDrawn && self.isStill(turn) { try? await Task.sleep(for: .milliseconds(30)) }
@@ -45,9 +51,12 @@ extension ClipsWindowModel {
 
     /// Which picture is in front: the live edit, or one that the service or the site gives.
     func chooseStage() {
-        let isIdea = proposal.map { !isIn($0) || variant(of: $0) != $0.variant } ?? false
-        player.put(desk: preview.picture == .source || isPointing || isIdea || desk?.isDrawn == false ? nil : desk)
+        // In another shape an idea is a still over the live picture: the service has a movie of the upright clip alone.
+        edit.look(at: shape != nil && isIdea ? proposal.map(reference) : nil, second: proposal?.seenAtSec ?? player.second)
+        player.put(desk: preview.picture == .source || isPointing || shape == nil && isIdea || desk?.isDrawn == false ? nil : desk)
     }
+
+    private var isIdea: Bool { proposal.map { !isIn($0) || variant(of: $0) != $0.variant } ?? false }
 
     /// A rendered preview is only for what the live picture cannot show.
     func askPreview(plays: Bool = false, after rest: Duration = .milliseconds(200)) {
@@ -56,7 +65,8 @@ extension ClipsWindowModel {
             if plays { player.play() }
             return
         }
-        let isIdea = proposal.map { !isIn($0) || variant(of: $0) != $0.variant } ?? false
+        // The service renders the upright clip, and that is not what stands here.
+        guard shape == nil else { return }
         // A rendered movie of the whole clip would be done long after the live one is there.
         guard !isDeskComing && desk == nil || isIdea else { return }
         preview.ask(for: proposal.map(reference), plays: plays, after: rest)
@@ -77,10 +87,21 @@ extension ClipsWindowModel {
     /// A shared tool changed the edit: one more step of this clip, and its effects are read again.
     private func deskChanged(_ name: String) {
         guard let id = clipID else { return }
+        HubMainBusy.measure("clips.edit.desk")
         steps.append(.edit(clip: id, name: name))
         undone = []
-        Task { [weak self] in
-            await self?.refreshClip(id)
+        let before = changing, desk = desk
+        changing = Task { [weak self, backend] in
+            await before?.value
+            await desk?.saved()
+            // The step gets its name in the clip, so that ⌘Z still says it when the clip is opened again. In another shape a cut
+            // goes into the clip itself.
+            let answer = try? await backend.call(ClipsAPI.Settle.self, .init(clipId: id, name: name))
+            guard let self, self.clipID == id else { return }
+            guard let detail = answer?.detail else { return await self.refreshClip(id) }
+            self.took(detail)
+            await self.readWords(id)
+            if self.shape != nil { self.deskReads() }
         }
     }
 
@@ -107,7 +128,7 @@ extension ClipsWindowModel {
         // What has a frame takes the click itself.
         if marks.contains(where: { holds($0.box) }) { return }
         if let line = captionItems.first(where: { $0.holds(second) && $0.box.map(holds) == true }) { return choose(line.ref) }
-        if items.contains(where: { $0.by.who != .effect && !$0.isOnStream && $0.kind != "caption" && $0.holds(second) && $0.box.map(holds) == true }) { return }
+        if !player.isPlaying, !things(at: CGPoint(x: x, y: y)).isEmpty { return }
         guard let part = partAt(point) else { return player.toggle() }
         choose(ItemRef(kind: ClipsKind.part, id: part))
     }

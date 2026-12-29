@@ -24,6 +24,7 @@ struct JoinChip: View, Equatable {
     nonisolated static func == (a: JoinChip, b: JoinChip) -> Bool { a.entry == b.entry && a.join == b.join && a.size == b.size }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.joinChip")
         let teal = skin(streamer: 2), title = model.title(ofJoin: join.look)
         Button { isOpen.toggle() } label: {
             Image(systemName: JoinSign.symbol(join.look)).font(.system(size: size * 0.44, weight: .bold)).foregroundStyle(skin(.ink))
@@ -53,6 +54,7 @@ struct CardCell: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.cardCell")
         let card = video.card(kind), isChosen = model.chosen == kind.entry, corner = min(18, size.height * 0.16)
         Button { card == nil ? model.add(kind) : model.choose(isChosen ? nil : kind.entry) } label: {
             VStack(alignment: .leading, spacing: 9) {
@@ -82,6 +84,7 @@ struct CardPicture: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.cardPicture")
         ZStack {
             HexColor.color(card.look.color ?? card.kind.color)
             if let path { ClipsPicture(filling: path, pixels: max(size.width, size.height) * 2) } else {
@@ -124,6 +127,7 @@ struct AddCard: View {
     @State private var isPointed = false
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.addCard")
         if size.width > 0 {
             Button { isOpen = true } label: { DashedPlace(words: "Clip", size: size, isLit: isPointed || isOpen) }
                 .buttonStyle(CardPress())

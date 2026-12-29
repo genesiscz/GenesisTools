@@ -6,6 +6,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { type FrameNumbers, PictureTrack } from "../signals/picture-track";
 import type { SignalInput, SignalSpan } from "../signals/types";
 import { gameEventUse, gamePacks, gameSignals, packOfCategory } from "./index";
+import { gameWordReader } from "./said";
 
 const home = mkdtempSync(join(tmpdir(), "games-"));
 const before = process.env.GENESIS_TOOLS_HOME;
@@ -24,7 +25,7 @@ function read(id: string, lines: string[][], chapters: Parameters<typeof gameSig
     const input: SignalInput = {
         durationSec: 600,
         tracks: null,
-        picture: new PictureTrack(frames, frames),
+        picture: new PictureTrack({ frames, sparse: frames }),
         words: null,
         chat: null,
         viewers: null,
@@ -101,5 +102,45 @@ describe("the games", () => {
 
         expect(gameEventUse("gta6-wasted")?.leadSec).toBe(40);
         expect(gameEventUse("gta6-busted")?.leadSec).toBe(20);
+    });
+});
+
+describe("the own data of a game", () => {
+    const own = join(home, ".genesis-tools", "clips", "games", "gta6.json");
+    const write = (text: string) => {
+        mkdirSync(join(home, ".genesis-tools", "clips", "games"), { recursive: true });
+        writeFileSync(own, text);
+    };
+    const wasted = () =>
+        gamePacks()
+            .find((pack) => pack.id === "gta6")
+            ?.data.events.find(({ id }) => id === "wasted");
+
+    test("changes only what it names", () => {
+        rmSync(own, { force: true });
+        const before = wasted();
+        write(SafeJSON.stringify({ events: [{ id: "wasted", score: 0.9 }] }));
+
+        expect(wasted()).toEqual({ ...before, score: 0.9 } as ReturnType<typeof wasted>);
+    });
+
+    test("of another shape, or no JSON at all, leaves every game as it was", () => {
+        for (const text of [SafeJSON.stringify({ events: "invalid" }), "{ nonsense"]) {
+            write(text);
+
+            expect(wasted()?.score).toBeGreaterThan(0);
+            expect(gamePacks()).toHaveLength(3);
+        }
+
+        rmSync(own);
+    });
+});
+
+describe("how something ended", () => {
+    test("is said by an ending, and not by what goes on", () => {
+        const isOver = gameWordReader();
+
+        expect(["VICTORY", "You have been slain"].map(isOver)).toEqual([true, true]);
+        expect(["Ashe is unstoppable", "PENTAKILL"].map(isOver)).toEqual([false, false]);
     });
 });

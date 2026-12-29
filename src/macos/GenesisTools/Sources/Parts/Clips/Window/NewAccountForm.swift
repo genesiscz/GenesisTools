@@ -39,6 +39,7 @@ struct NewAccountForm: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.newAccountForm")
         VStack(alignment: .leading, spacing: 14) {
             if hasHead {
                 VStack(alignment: .leading, spacing: 3) {
@@ -75,6 +76,7 @@ struct NewAccountForm: View {
 
     private func save() {
         guard !handle.isEmpty, !sites.isEmpty, !isBusy else { return }
+        HubMainBusy.measure("clips.account.add")
         isBusy = true
         failure = nil
         let accounts = Self.known.filter(sites.contains).map { ClipsAPI.AddChannel.Page(platform: $0, url: Self.page($0, handle)) }
@@ -96,6 +98,7 @@ struct NewAccountSheet: View {
     let site: String
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.newAccountSheet")
         VStack(alignment: .leading, spacing: 18) {
             NewAccountForm(model: model, site: site) { id in post.join(model.overview.value?.channels ?? [], as: id) }
             HStack {
@@ -111,6 +114,8 @@ struct NewAccountSheet: View {
 extension ClipsWindowModel {
     /// Makes an account that clips can go to and answers its id.
     func addAccount(_ name: String, _ accounts: [ClipsAPI.AddChannel.Page]) async throws -> String {
+        let span = HubPerf.begin("clips.account.add", awaits: true)
+        defer { span.end() }
         let made = try await backend.call(ClipsAPI.AddChannel.self, .init(name: name, accounts: accounts)).channel
         await loadOverview()
         checkChannel = made.id

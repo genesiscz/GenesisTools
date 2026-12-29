@@ -7,6 +7,7 @@
  *   bun scripts/native/clips-screens.ts --out <folder> [--app <GenesisTools.app or the folder that holds Applications>]
  *       [--binary <copy of its program under another name>]
  *       [--home <copy of a GENESIS_TOOLS_HOME with real clips>] [--drawing <folder>]... [--movie <file>]
+ *       [--recording <movie for the recording editor, its .transcript.json beside it>]
  *       [--short <finished short.mp4>] [--polish <folder of before and after pictures>] [--only id,id] [--light]
  *       [--small] [--pick name=value]... [--commit <sha of the app>] [--wrap <command>]... [--timeout <s>] [--list]
  *
@@ -14,15 +15,24 @@
  * With `--home` the app's service runs on that folder and may write into it: give a copy, never your own home.
  * Without `--home` the steps that have a fixture run on invented data; the others are skipped with a line.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
-import { launch, picksOf, Skip } from "./clips-screens.data";
+import { failedNow, launch, picksOf, Skip } from "./clips-screens.data";
+import { writePages } from "./clips-screens.pages";
 import { blank, capture, publish, sizeOf } from "./clips-screens.pictures";
-import { type AppStep, CHAPTERS, type CropStep, type FrameStep, type PairStep, STEPS } from "./clips-screens.steps";
+import {
+    type AppStep,
+    CHAPTERS,
+    type CropStep,
+    type FrameStep,
+    type PairStep,
+    type RecorderStep,
+    STEPS,
+} from "./clips-screens.steps";
 
 const REPO = resolve(import.meta.dir, "..", "..");
 const NORMAL = { width: 1440, height: 900 };
@@ -37,6 +47,7 @@ const { values: options } = parseArgs({
         home: { type: "string" },
         drawing: { type: "string", multiple: true },
         movie: { type: "string" },
+        recording: { type: "string" },
         short: { type: "string" },
         polish: { type: "string" },
         only: { type: "string" },
@@ -137,6 +148,102 @@ async function shoot(step: AppStep, args: string[], target: string, work: string
 
     const empty = await blank(target);
     return { files: [target], faults: empty ? [empty, ...faults] : faults };
+}
+
+/** Applies the ops of a step. "{zoom}" is the id of the zoom that the ops before it drew. Returns what was refused. */
+async function change(movie: string, ops: Record<string, unknown>[], env: Record<string, string>): Promise<string> {
+    const apply = (list: Record<string, unknown>[]) =>
+        capture([join(REPO, "tools"), "recorder", "apply", movie, SafeJSON.stringify(list), "--json"], env);
+    const needs = (op: Record<string, unknown>) => op.id === "{zoom}";
+    const first = await apply(ops.filter((op) => !needs(op)));
+    const later = ops.filter(needs);
+
+    if (first.code !== 0 || later.length === 0) {
+        return first.code === 0 ? "" : first.text.trim();
+    }
+
+    const zoom = first.text.match(/"zooms":\[\{"id":"([^"]+)"/)?.[1];
+
+    if (!zoom) {
+        return "no zoom was drawn";
+    }
+
+    const second = await apply(later.map((op) => ({ ...op, id: zoom })));
+    return second.code === 0 ? "" : second.text.trim();
+}
+
+async function record(step: RecorderStep, target: string, work: string): Promise<Made> {
+    if (!options.recording) {
+        throw new Skip("needs --recording");
+    }
+
+    const { binary, appHome } = appPaths();
+    const folder = join(work, step.id);
+    mkdirSync(folder);
+    const source = resolve(options.recording);
+    const movie = join(folder, basename(source));
+    const transcript = source.replace(/\.[a-z0-9]+$/i, ".transcript.json");
+    copyFileSync(source, movie);
+
+    if (existsSync(transcript)) {
+        copyFileSync(transcript, join(folder, basename(transcript)));
+    }
+
+    const childEnv: Record<string, string> = {
+        GENESIS_TOOLS_HOME: options.home ? resolve(options.home) : join(work, "home"),
+        GENESIS_TOOLS_BIN: join(REPO, "tools"),
+    };
+
+    if (appHome) {
+        childEnv.GENESIS_TOOLS_APP_HOME = appHome;
+    }
+
+    const raw = join(work, `${step.id}.png`);
+    const wrap = options.wrap ?? [];
+
+    if (step.recorder.ops) {
+        const refused = await change(movie, step.recorder.ops, childEnv);
+
+        if (refused) {
+            return { files: [], faults: [`the edit was refused: ${refused.slice(-200)}`] };
+        }
+    }
+
+    const { code, text } = await capture(
+        [
+            ...wrap,
+            "/usr/bin/perl",
+            "-e",
+            "alarm shift; exec @ARGV",
+            options.timeout ?? "170",
+            binary,
+            "--recorder",
+            "--edit",
+            movie,
+            "--snapshot",
+            raw,
+            "--width",
+            String(WIDE.width),
+            "--height",
+            String(WIDE.height),
+            "--at",
+            "14",
+            step.light || options.light ? "--light" : "--dark",
+            "--tab",
+            step.recorder.tool,
+            ...(step.recorder.args ?? []),
+        ],
+        childEnv
+    );
+
+    if (code !== 0 || !existsSync(raw)) {
+        const last = text.trim().split("\n").at(-1) ?? "";
+        return { files: [], faults: [`no picture (exit ${code}): ${last}`.slice(0, 300)] };
+    }
+
+    await publish(raw, target);
+    const empty = await blank(target);
+    return { files: [target], faults: empty ? [empty] : [] };
 }
 
 async function cut(file: string, filter: string): Promise<void> {
@@ -275,6 +382,10 @@ async function main(): Promise<number> {
     const folder = resolve(options.out);
     mkdirSync(folder, { recursive: true });
     const work = mkdtempSync(join(tmpdir(), "clips-screens-"));
+    const pages = join(work, "pages");
+    writePages(pages);
+    // After the folders of the caller, so that theirs win.
+    options.drawing = [...(options.drawing ?? []), pages];
     const journey = join(folder, "journey.json");
     const picks = picksOf(options);
     const commit = await commitOfApp();
@@ -285,6 +396,8 @@ async function main(): Promise<number> {
         out.printlnErr(`no app at ${binary} (--app)`);
         return 2;
     }
+
+    const ran = new Set<string>();
 
     for (const [index, step] of STEPS.entries()) {
         if (only && !only.includes(step.id)) {
@@ -317,6 +430,8 @@ async function main(): Promise<number> {
                 made = await crop(step, target, folder);
             } else if ("frameAtSec" in step) {
                 made = await frame(step, target);
+            } else if ("recorder" in step) {
+                made = await record(step, target, work);
             } else {
                 made = await shoot(step, launch(options, step, picks), target, work);
             }
@@ -334,6 +449,7 @@ async function main(): Promise<number> {
 
         entry.seconds = Math.round((Date.now() - started) / 100) / 10;
         entries.set(step.id, entry);
+        ran.add(step.id);
         const word = entry.ok ? "ok" : entry.skipped ? "skipped" : "FAILED";
         out.println(`${String(number).padStart(2, "0")} ${step.id}: ${word} ${entry.seconds}s ${entry.reason ?? ""}`);
 
@@ -348,8 +464,8 @@ async function main(): Promise<number> {
         await Bun.write(journey, `${SafeJSON.stringify(data, null, 2)}\n`);
     }
 
-    const made = [...entries.values()];
-    const failed = made.filter((entry) => !entry.ok && !entry.skipped);
+    const made = [...entries.values()].filter((entry) => ran.has(entry.id));
+    const failed = failedNow(made, ran);
     const skipped = made.filter((entry) => entry.skipped).length;
     out.println(`${made.filter((e) => e.ok).length} ok, ${failed.length} failed, ${skipped} skipped. ${journey}`);
 

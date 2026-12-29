@@ -10,6 +10,7 @@ import { setStage } from "../stage";
 import { contextWith, factsWith, heads, of, SOURCE, speech } from "../test-facts";
 import { partsOf } from "./arrange";
 import type { LayoutId } from "./layouts";
+import { pairIn, peopleFound, sideAbove } from "./side-by-side";
 import { sceneSpans } from "./spans";
 import { shotsOf } from "./speaker";
 
@@ -291,5 +292,39 @@ describe("an accepted layout", () => {
         expect(factsOf(corner, "head").length).toBeGreaterThan(100);
         expect(stage([accepted])).toMatchObject([{ kind: "stack", webcam: face, game, layout: "split" }]);
         expect(stage([])).not.toMatchObject([{ webcam: face }]);
+    });
+});
+
+describe("who of the people in a camera is shown", () => {
+    test("is found over two stretches, whatever stands between them", () => {
+        const reacts: When = () => true;
+        const facts = factsWith(
+            [...person(LEFT, { reacts }), ...person(MIDDLE), ...person(RIGHT, { reacts })].map((fact) =>
+                fact.kind === "head" && fact.atSec >= 10 ? { ...fact, atSec: fact.atSec + 40 } : fact
+            ),
+            70
+        );
+        const spans = [
+            { fromSec: 0, toSec: 10 },
+            { fromSec: 50, toSec: 70 },
+        ];
+        const found = peopleFound({
+            facts,
+            spans,
+            camera: FULL,
+            above: "left",
+            frame: { ...frame, best: null },
+        });
+        expect(found).not.toBeNull();
+    });
+
+    test("nobody is left out, and the left one stays above, when they all do nothing", () => {
+        // Four readings a second add up exactly, so everybody does exactly nothing.
+        const sits = (box: Box): Fact[] =>
+            Array.from({ length: 120 }, (_, index) => ({ kind: "head", atSec: index / 4, box, mouthOpen: null }));
+        const three = factsWith([...sits(LEFT), ...sits(MIDDLE), ...sits(RIGHT)]);
+        expect(pairIn(three, { fromSec: 0, toSec: 30 }, FULL)).toBeNull();
+        const two = factsWith([...sits(LEFT), ...sits(RIGHT)]);
+        expect(sideAbove(two, { fromSec: 0, toSec: 30 }, FULL, best)).toBe("left");
     });
 });

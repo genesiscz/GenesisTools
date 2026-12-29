@@ -9,6 +9,8 @@ const SAMPLE_BYTES = 2 * CHANNELS;
 /** Two clips cut a wave at any height, and that jump is a click. This is too short to be heard as a pause. */
 const EDGE_SEC = 0.008;
 const COPY_MS = 20 * 60_000;
+/** How many parts have their sound read at the same time. */
+const DECODES_AT_ONCE = 6;
 
 export interface JoinPart {
     path: string;
@@ -86,8 +88,13 @@ export async function joinParts({
     try {
         writeFileSync(sound, wavHeader({ bytes, rate: RATE, channels: CHANNELS }));
 
-        for (const part of parts) {
-            appendFileSync(sound, softEdges(await soundOf(part, fps, signal)));
+        // A few at a time, written in order: the sound of an hour of parts is not held at once.
+        for (let from = 0; from < parts.length; from += DECODES_AT_ONCE) {
+            const batch = parts.slice(from, from + DECODES_AT_ONCE);
+
+            for (const decoded of await Promise.all(batch.map((part) => soundOf(part, fps, signal)))) {
+                appendFileSync(sound, softEdges(decoded));
+            }
         }
 
         signal.throwIfAborted();

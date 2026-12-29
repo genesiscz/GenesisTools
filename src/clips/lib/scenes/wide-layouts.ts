@@ -40,7 +40,7 @@ export const WIDE_LAYOUTS: readonly LayoutRow[] = [
     {
         id: "game-corner",
         formats: WIDE,
-        title: "Game, face in a corner",
+        title: "Face in a corner",
         about: "The game fills the picture without the frames of the stream, and the face stands in a clean window in a corner.",
         bands: [{ parts: ["game"], height: 1 }],
         cards: [{ part: "camera", shape: "rounded", width: 0.29, place: "corner", most: 16 / 9 }],
@@ -70,7 +70,7 @@ export const WIDE_LAYOUTS: readonly LayoutRow[] = [
     {
         id: "two-halves",
         formats: WIDE,
-        title: "Two people side by side",
+        title: "Two people",
         about: "Two people who sit in one camera, each one large in a half of the picture. The game does not show.",
         bands: [{ parts: ["camera-person", "camera-person-2"], height: 1, order: "stream" }],
         cards: [],
@@ -80,7 +80,7 @@ export const WIDE_LAYOUTS: readonly LayoutRow[] = [
     {
         id: "two-windows",
         formats: WIDE,
-        title: "Two cameras side by side",
+        title: "Two cameras",
         about: "Two people who have a camera each, each one large in a half of the picture. The game does not show.",
         bands: [{ parts: ["camera", "camera-2"], height: 1, order: "stream" }],
         cards: [],

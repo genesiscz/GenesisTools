@@ -6,13 +6,14 @@ struct TextPageOfClip: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.textPageOfClip")
         if model.isHookInHand, let detail = model.clip.value {
             ToolPage(.text, says: "The hook") {
                 HookPart(model: model, detail: detail)
             } chosen: {
                 HookIdeas(model: model, detail: detail)
                 if let hook = model.hook, hook.state == .accepted, hook.apart != true { HookValues(model: model, hook: hook) }
-                if let item = model.hookItem { ToolSection { Button("Every value of its look") { model.openHookLook(item) }.buttonStyle(.clipsKey(.plain, .panel, fills: true)).instantTooltip("Its font, its colours, its box and its moves. The hook is yours from then on") }.padding(.top, 2) }
+                if let item = model.hookItem { ToolSection { ElementCopy(model: model, item: item).padding(.bottom, 7); Button("Every value of its look") { model.openHookLook(item) }.buttonStyle(.clipsKey(.plain, .panel, fills: true)).instantTooltip("Its font, its colours, its box and its moves. The hook is yours from then on") }.padding(.top, 2) }
             }
             .keys { Button("Other texts") { model.leaveHook() }.buttonStyle(.clipsKey(.paper)) }
             .modifier(ShelfReading(model: model, shelf: model.textShelf, notes: false))
@@ -30,6 +31,7 @@ struct NotesPage: View {
     let model: ClipsWindowModel
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.notesPage")
         LookPage(model.noteShelf) { EmptyView() } more: { if model.chosenText == nil { NothingChosen(model: model, tool: .notes) } }.modifier(ShelfReading(model: model, shelf: model.noteShelf, notes: true))
     }
 }
@@ -57,6 +59,7 @@ private struct HookValues: View {
     let hook: ClipsProposal
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.hookValues")
         let params = (hook.params ?? []).filter { $0.kind != .text && !model.waits($0, in: hook) }
         if !params.isEmpty { ToolSection("How it stands") { VStack(alignment: .leading, spacing: 9) { ForEach(params) { ParamControl(handle: model.handle($0, of: hook), labels: .above) } } } }
     }
@@ -69,6 +72,7 @@ struct TextDesk: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.textDesk")
         let texts = model.textItems(notes: isNotes), word = isNotes ? "note" : "text"
         VStack(alignment: .leading, spacing: 0) {
             DeskHead(texts.isEmpty ? isNotes ? "No note yet" : "No text yet" : Plural.count(texts.count, word)) {
@@ -92,6 +96,7 @@ private struct TextCard: View {
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
+        let _ = RenderProbe.hit("clips.textCard")
         let isHook = model.isHook(item), isChosen = model.isChosen(item) || isHook && model.isHookInHand, shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         HStack(spacing: 14) {
             Button { model.choose(text: item) } label: {
@@ -141,8 +146,11 @@ private struct TextCard: View {
 
 extension ClipsWindowModel {
     var textStart: String { "Your text" }
-    /// A new note says who plays: a person sees at once what it is for.
-    var noteStart: String { "\(clip.value?.clip.streamer.map(streamerName) ?? "Who plays")\nsecond line" }
+    /// A new note says what the clip knows.
+    var noteStart: String {
+        guard let clip = clip.value?.clip else { return "" }
+        return ClipsDetail.Clip.noteStart(player: clip.streamer.map(streamerName), game: clip.game, title: clip.title)
+    }
 
     /// The element that is the hook now, whoever wrote it.
     var hookItem: ClipsItem? {
@@ -156,6 +164,7 @@ extension ClipsWindowModel {
     var isHookInHand: Bool { wantsHook || proposal?.effect == Self.hookEffect }
 
     func openHook() {
+        HubMainBusy.measure("clips.text.openHook")
         element = nil
         selectedProposal = nil
         wantsHook = true

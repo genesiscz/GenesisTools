@@ -1,10 +1,14 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { projectPathFor, readProject, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
+import { addClip } from "./add";
+import { clipsOfRun } from "./agent/prepare-many";
+import { clipRows } from "./agent/start";
 import { saveCandidates } from "./candidates";
 import { listClips, readClip, saveClip } from "./clip";
 import { decideClip, decisionOf, PERSON } from "./clip-decision";
@@ -272,6 +276,18 @@ describe("clips of viewers", () => {
         expect(one).toMatchObject({ score: 13, peakSec: 125, kind: "laugh", reasons: ["clip", "chat"] });
         expect(two.peakSec).toBe(900);
     });
+
+    test("stretches that overlap are one moment, also when the viewers' peak lies behind it", () => {
+        const heard = { fromSec: 100, toSec: 110, peakSec: 105, kind: "laugh", score: 8, reasons: ["chat"], why: [] };
+        const late = { ...heard, fromSec: 105, toSec: 135, peakSec: 124, kind: "clipped", reasons: ["clip"] };
+        expect(joinMoments([heard], [late])).toMatchObject([{ fromSec: 100, toSec: 124, peakSec: 124 }]);
+    });
+
+    test("a clip that names nobody is a person of its own, whatever a maker is called", () => {
+        const named = clip(1, 5, "clip 1");
+        const nameless = { ...clip(2, 5, "x"), maker: null };
+        expect(viewerScore([named, nameless])).toBeGreaterThan(viewerScore([named, { ...nameless, maker: "clip 1" }]));
+    });
 });
 
 describe("what a draft takes", () => {
@@ -521,6 +537,24 @@ describe("the whole chain", () => {
     });
     const editOf = (clipId: string) => readProject(projectPathFor(join(clipDir(clipId), "movie.mp4")));
 
+    test("a file that was written again after its import is not taken for the old movie", async () => {
+        const input = join(mkdtempSync(join(tmpdir(), "clips-reimport-")), "raw.mp4");
+        writeFileSync(input, "first");
+        const id = `raw-${createHash("sha1").update(`${input}:5`).digest("hex").slice(0, 6)}`;
+        const movie = join(clipDir(id), "movie.mp4");
+        mkdirSync(clipDir(id), { recursive: true });
+        writeFileSync(movie, "first");
+        saveClip({
+            ...{ version: 1, id, title: "raw", streamer: null, language: null, movie, durationSec: 5 },
+            source: { site: "file", url: null, fromSec: 0, toSec: 5, chat: null },
+            ...{ candidateId: null, createdAt: "2026-01-01T00:00:00.000Z" },
+        });
+        expect((await addClip({ input, transcribe: false })).clip.id).toBe(id);
+        // Another export over the same path, with the same number of bytes. It is no movie, so only the old answer passes.
+        writeFileSync(input, "other");
+        await expect(addClip({ input, transcribe: false })).rejects.toThrow();
+    });
+
     test("drafts come out ready, the layout first, warnings as notes, and the words are one question", async () => {
         const seen: string[] = [];
         const done = await prepareClips(
@@ -529,6 +563,10 @@ describe("the whole chain", () => {
         );
         expect(done).toMatchObject({ state: "finished", clips: 2, ready: 2, failed: 0 });
         expect(done.words).toMatchObject({ clips: 2, soundSec: 60 });
+        // An agent gets the clips of this run, not whatever else came in while it ran.
+        const other = { ...clipRows()[0], id: "of-another-run" };
+        expect(clipsOfRun(done, [...clipRows(), other]).map(({ id }) => id)).not.toContain("of-another-run");
+        expect(clipsOfRun(done, clipRows())).toHaveLength(2);
         expect(done.words?.command).toContain("--words kick-1 --transcribe");
         expect(calls.filter((call) => call.startsWith("accept"))).toEqual([
             "accept layout",
@@ -731,5 +769,32 @@ describe("the whole chain", () => {
         });
         const done = await prepareWords("kick-1", options(full));
         expect(done).toMatchObject({ ready: 1, failed: 1, message: "the account is full" });
+    });
+});
+
+describe("the peak of a long chain of clips", () => {
+    test("is the one that a look at every stretch between two edges finds", () => {
+        const many = Array.from({ length: 80 }, (_, i) => ({
+            ...{ atSec: 100 + ((i * 13) % 9), durationSec: 30 + ((i * 7) % 11), views: (i * 31) % 50 },
+            ...{ title: "", maker: `viewer${i}` },
+        }));
+        const edges = [...new Set(many.flatMap((c) => [c.atSec, c.atSec + c.durationSec]))].sort((a, b) => a - b);
+        let best = { weight: 0, from: 0, to: 0 };
+
+        for (let i = 0; i + 1 < edges.length; i++) {
+            const inside = (edges[i] + edges[i + 1]) / 2;
+            const weight = many
+                .filter((c) => c.atSec <= inside && c.atSec + c.durationSec >= inside)
+                .reduce((sum, c) => sum + 1 + Math.log10(1 + c.views), 0);
+
+            if (weight > best.weight + 1e-9) {
+                best = { weight, from: edges[i], to: edges[i + 1] };
+            }
+        }
+
+        const [group, ...others] = groupViewerClips(many);
+        expect(others).toEqual([]);
+        expect(group.peakSec).toBeGreaterThanOrEqual(best.from);
+        expect(group.peakSec).toBeLessThanOrEqual(best.to);
     });
 });

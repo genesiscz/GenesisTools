@@ -4,6 +4,7 @@ import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { type Condition, defineFact, type FactCondition, type Moment, type Scene } from "../conditions";
 import type { FactsFile } from "../facts";
 import type { ValuesOf } from "../params";
+import { saidTogether } from "../phrases";
 import type { ClipContext } from "../proposals";
 import { readable, spanOf, TEXT, writeText } from "./text-parts";
 import { label, plainWord, wordsOf } from "./words-of";
@@ -28,8 +29,10 @@ export function recordingsWith(entries: readonly ArchiveEntry[], phrase: string)
 export function phraseAt(facts: FactsFile, phrase: string): number | null {
     const wanted = plainText(phrase).trim().split(" ");
     const words = wordsOf(facts);
-    const at = words.findIndex((_, index) =>
-        wanted.every((word, step) => plainWord(words[index + step]?.text ?? "") === word)
+    const at = words.findIndex(
+        (_, index) =>
+            wanted.every((word, step) => plainWord(words[index + step]?.text ?? "") === word) &&
+            saidTogether(words, index, wanted.length)
     );
     return at < 0 ? null : words[at].fromSec;
 }

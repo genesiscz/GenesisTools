@@ -289,7 +289,8 @@ export function hearWords(shape: SpeechShape, words: readonly RoughWord[], fromS
     // best[at]: the cheapest way to have said everything so far by step `at`, a pause after the last word included.
     let best = Float64Array.from({ length: steps + 1 }, (_, at) => quiet[at] * 0.6);
     const lengths = sounds.map(() => new Uint16Array(steps + 1));
-    const pauses = sounds.map(() => new Uint16Array(steps + 1));
+    // A silence in a long recording has more steps than 16 bits hold. A sound never does.
+    const pauses = sounds.map(() => new Uint32Array(steps + 1));
 
     for (const [index, sound] of sounds.entries()) {
         const cost = costOf(sound);

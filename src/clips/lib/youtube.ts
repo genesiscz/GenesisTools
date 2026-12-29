@@ -96,8 +96,10 @@ export async function downloadCaptions({
         try {
             await runVideoCommand({ command: [...base, ...attempt, ...output, url], signal });
         } catch (error) {
-            logger.warn({ error }, "[clips] yt-dlp could not fetch captions");
-            return null;
+            signal?.throwIfAborted();
+            // The other attempt can still find the uploader's own subtitles.
+            logger.warn({ error, attempt }, "[clips] yt-dlp could not fetch captions");
+            continue;
         }
 
         track = trackIn(dir);
