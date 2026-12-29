@@ -1775,3 +1775,36 @@ Old and new binary, medians of 5 interleaved rounds, load average 46 to 49, so `
 Semantic control: totals must not move. `clonesize --json` (files, naive, unique, allocated, private, extents, shared)
 and `--dusize` gave the `balanced` totals in 300 of 300 runs each with `CLONESIZE_TEST_PACE_MS=1`, which changes the
 level every millisecond so that workers park and wake all the time. `performance.test.ts` keeps 40 such runs.
+
+## 2026-12-29 22:58 — `index build --incremental`: a state per folder, and `tools du growth`
+
+A walk that starts from the last one's state: an unchanged folder costs one `lstat()` instead of an `open()` and a
+listing of every file in it. Home folder with 1,663,000 folders and 12,065,000 files, `/private/tmp` with 517,000
+folders and 4,271,000 files, `--index --no-private`, single runs, load average 10 to 20:
+
+| Walk | Threads | Home wall / CPU | `/private/tmp` wall / CPU |
+|---|---|---|---|
+| Everything listed | 4 | 75.9 / 129 s | 20.9 / 36.1 s |
+| From the state (97% of the folders reused) | 1 | 128 to 131 / 34 s | |
+| | 2 | 64 / 33 to 36 s | |
+| | 4 | 33 to 35 / 34 to 37 s | 8.9 / 9.9 s |
+| | 8 | 24.9 / 52 s | |
+
+One walker waits for the disk, not for a lock: the wall time halves with every doubling up to 4 and the CPU time stays.
+So `growth` uses 8 walkers when a person waits and 2 in the background.
+
+What did not help, so nobody tries it again:
+
+- **Listing the parent for its children's change times** (no `lstat()` per folder): 50.7 s against 35 s. A listing pays
+  for every file in the folder too, and macOS answers it no faster than the single calls.
+- **FSEvents replay** (`FSEventStreamCreate` from the last event id): 11 s for the last 10 minutes, 29 s for a longer gap
+  and 82 s for a day's worth, all of it one busy core in `fseventsd`. On a Mac where agents change folders all day it
+  costs more than the walk.
+- **Private sizes with 8 walkers**: 78 s wall and 187 s CPU for all four roots, because `PRIVATESIZE` waits for one lock.
+  A folder that is only listed again for a growing file now keeps its private sum and adds the growth in place, which
+  nobody shares: 40 to 58 s wall and 78 to 160 s CPU (load average 20 to 25). The first full walk with private sizes and 2 walkers took 337 s.
+
+Semantic control: `growth.test.ts` makes every kind of change (add, delete, move, new nested folders, a log that grows in
+place, a disk image that grows) and compares the incremental index with a fresh full one, all sums of all folders. It fails
+when the rule for fresh files, the rule for big files or the change-time check is taken out. Totals of a walk without
+`--state-in` do not move.
