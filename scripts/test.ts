@@ -480,7 +480,11 @@ let stalled = false;
  * passes `--isolate` or `--no-isolate` keeps that choice.
  */
 async function runBunTest(testArgs: string[]): Promise<number> {
-    const command = insideHomeSandbox(["bun", "test", ...withSerialIsolation(testArgs)], { root: ROOT, env: testEnv });
+    const command = insideHomeSandbox(["bun", "test", ...withSerialIsolation(testArgs)], {
+        root: ROOT,
+        env: testEnv,
+        warn,
+    });
     const proc = Bun.spawn(command, {
         cwd: ROOT,
         stdio: ["inherit", "inherit", "inherit"],

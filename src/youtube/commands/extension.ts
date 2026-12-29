@@ -177,6 +177,7 @@ export async function buildExtension(
                 NODE_ENV: "production",
                 EXT_TARGET: target,
                 EXT_DEV: opts.devReload ? "1" : "0",
+                EXT_OUT_DIR: opts.outDir,
             },
         });
         const exit = await proc.exited;

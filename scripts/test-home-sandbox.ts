@@ -56,13 +56,22 @@ export interface HomeSandboxOptions {
     platform?: NodeJS.Platform;
     /** Whether a sandbox can start here. Inside another one (an agent's shell) macOS refuses it. */
     canStart?: () => boolean;
+    /** Told once per call when the tests run without the block, though nobody switched it off. */
+    warn?: (message: string) => void;
 }
 
 /** The command inside the sandbox, or the command as it is where there is none. */
 export function insideHomeSandbox(command: string[], options: HomeSandboxOptions): string[] {
     const isOff = options.env[HOME_SANDBOX_VARIABLE] === "0" || options.env.GENESIS_TOOLS_TEST_ALLOW_REAL_HOME === "1";
 
-    if (isOff || (options.platform ?? process.platform) !== "darwin" || !(options.canStart ?? sandboxStarts)()) {
+    if (isOff || (options.platform ?? process.platform) !== "darwin") {
+        return command;
+    }
+
+    if (!(options.canStart ?? sandboxStarts)()) {
+        options.warn?.(
+            "sandbox-exec did not start here, so macOS does NOT block a write of a test into your home folder. The other layers still hold."
+        );
         return command;
     }
 
@@ -73,7 +82,9 @@ export function insideHomeSandbox(command: string[], options: HomeSandboxOptions
 
 let starts: boolean | undefined;
 
-function sandboxStarts(): boolean {
-    starts ??= spawnSync(SANDBOX_EXEC, ["-p", "(version 1)(allow default)", "/usr/bin/true"]).status === 0;
+/** Whether sandbox-exec starts a program here. A probe without an answer counts as no, which `insideHomeSandbox` reports. */
+export function sandboxStarts(): boolean {
+    const probe = ["-p", "(version 1)(allow default)", "/usr/bin/true"];
+    starts ??= spawnSync(SANDBOX_EXEC, probe, { timeout: 10_000 }).status === 0;
     return starts;
 }

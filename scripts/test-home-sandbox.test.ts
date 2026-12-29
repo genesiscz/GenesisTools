@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HOME_SANDBOX_VARIABLE, homeSandboxArgs, insideHomeSandbox } from "./test-home-sandbox";
+import { HOME_SANDBOX_VARIABLE, homeSandboxArgs, insideHomeSandbox, sandboxStarts } from "./test-home-sandbox";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "home-sandbox-")));
 const command = ["bun", "test", "a.test.ts"];
@@ -15,7 +15,17 @@ describe("insideHomeSandbox", () => {
         expect(insideHomeSandbox(command, mac).slice(-3)).toEqual(command);
         expect(insideHomeSandbox(command, mac)[0]).toBe("/usr/bin/sandbox-exec");
         expect(insideHomeSandbox(command, { ...mac, platform: "linux" })).toEqual(command);
-        expect(insideHomeSandbox(command, { ...mac, canStart: () => false })).toEqual(command);
+    });
+
+    test("says so when no sandbox starts, and stays quiet when somebody switched it off", () => {
+        const told: string[] = [];
+        const refused = { ...mac, canStart: () => false, warn: (message: string) => told.push(message) };
+
+        expect(insideHomeSandbox(command, refused)).toEqual(command);
+        expect(told).toHaveLength(1);
+        expect(insideHomeSandbox(command, { ...refused, env: { [HOME_SANDBOX_VARIABLE]: "0" } })).toEqual(command);
+        expect(insideHomeSandbox(command, { ...refused, platform: "linux" })).toEqual(command);
+        expect(told).toHaveLength(1);
     });
 
     test("the two opt-outs switch it off", () => {
@@ -28,7 +38,7 @@ describe("insideHomeSandbox", () => {
 
 // The profile runs around a small shell with a throwaway folder as the home. A run that already is inside the sandbox
 // can still start it: sandbox-exec itself is started outside.
-test.skipIf(process.platform !== "darwin")(
+test.skipIf(process.platform !== "darwin" || !sandboxStarts())(
     "the kernel refuses writes and deletes in the home, and nothing else",
     () => {
         const home = join(base, "home.with+signs");

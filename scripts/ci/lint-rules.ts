@@ -1717,10 +1717,6 @@ interface SwiftLineRule {
     codeOnly?: boolean;
     /** Files the rule never applies to. */
     skipFile?: RegExp;
-    /** The only files the rule applies to. */
-    onlyFile?: RegExp;
-    /** A text that, anywhere in the file, answers the rule. */
-    answeredBy?: string;
     /** Old call sites the rule lets through while the ratchets are on; this list only shrinks. */
     ratchet?: ReadonlyMap<string, { sites: number }>;
 }
@@ -1731,12 +1727,6 @@ const SWIFT_LINE_RULES: SwiftLineRule[] = [
     { rule: SWIFT_CLICK_COUNT_RULE, pattern: SWIFT_CURRENT_EVENT_CLICK_COUNT },
     { rule: SWIFT_ENTRY_MACRO_RULE, pattern: SWIFT_ENTRY_MACRO, codeOnly: true },
     { rule: SWIFT_SUITE_PER_RUN_RULE, pattern: SWIFT_SUITE_PER_RUN, skipFile: /(^|\/)Tests\// },
-    {
-        rule: SWIFT_TEST_TARGET_HOOKS_RULE,
-        pattern: /\.testTarget\(/,
-        onlyFile: /(^|\/)Package\.swift$/,
-        answeredBy: "GenesisKitTestHooks",
-    },
     {
         rule: SWIFT_PROCESS_TOOL_RULE,
         pattern: SWIFT_PROCESS_TOOL,
@@ -2158,6 +2148,61 @@ export function maskSwiftNonCode(source: string, { keepStrings = false }: { keep
 }
 
 /**
+ * The test targets of a `Package.swift` that do not link the hooks. A target's dependencies are its own list or the
+ * constant that it names (`dependencies: testDependencies`), up to the next declaration.
+ */
+function checkSwiftTestTargets(file: string, source: string, lines: string[]): Finding[] {
+    if (!/(^|\/)Package\.swift$/.test(file)) {
+        return [];
+    }
+
+    const code = maskSwiftNonCode(source, { keepStrings: true });
+    const findings: Finding[] = [];
+
+    for (const { index } of code.matchAll(/\.testTarget\(/g)) {
+        const target = code.slice(index, closingParen(code, index));
+        const list = /\bdependencies:\s*([A-Za-z_]\w*)/.exec(target)?.[1];
+        const declared = list ? code.search(new RegExp(`\\blet ${list}\\b`)) : -1;
+        const next = code.indexOf("\nlet ", declared + 1);
+        const named = declared === -1 ? "" : code.slice(declared, next === -1 ? undefined : next);
+        const line = code.slice(0, index).split("\n").length;
+
+        if (`${target}${named}`.includes('"GenesisKitTestHooks"') || isSuppressed(lines, line)) {
+            continue;
+        }
+
+        const { name, severity, message } = SWIFT_TEST_TARGET_HOOKS_RULE;
+        const text = (lines[line - 1] ?? "").trim().slice(0, 120);
+        findings.push({
+            file,
+            line,
+            column: index - code.lastIndexOf("\n", index),
+            rule: name,
+            severity,
+            message,
+            text,
+        });
+    }
+
+    return findings;
+}
+
+/** The offset after the parenthesis that closes the first one at or after `from`. */
+function closingParen(code: string, from: number): number {
+    let depth = 0;
+
+    for (let index = code.indexOf("(", from); index < code.length; index++) {
+        depth += code[index] === "(" ? 1 : code[index] === ")" ? -1 : 0;
+
+        if (depth === 0) {
+            return index + 1;
+        }
+    }
+
+    return code.length;
+}
+
+/**
  * Swift has no grammar in the ast-grep napi package, so its rules are line regexes, plus the brace-balanced
  * struct and chain rules of swift-lint-rules.ts.
  */
@@ -2171,13 +2216,9 @@ export function checkSwiftSource(
     const findings: Finding[] = [
         ...checkSwiftStructRules(file, lines, codeLines, isSuppressed),
         ...checkSwiftRowRules(file, lines, codeLines, isSuppressed, ratchets),
+        ...checkSwiftTestTargets(file, source, lines),
     ];
-    const lineRules = SWIFT_LINE_RULES.filter(
-        ({ skipFile, onlyFile, answeredBy }) =>
-            !skipFile?.test(file) &&
-            (onlyFile?.test(file) ?? true) &&
-            !(answeredBy !== undefined && source.includes(answeredBy))
-    );
+    const lineRules = SWIFT_LINE_RULES.filter(({ skipFile }) => !skipFile?.test(file));
     /** Per rule, the launches of a ratcheted file the ratchet still lets through: the first `sites` ones. */
     const ratchetLeft = new Map<SwiftLineRule, number>();
 

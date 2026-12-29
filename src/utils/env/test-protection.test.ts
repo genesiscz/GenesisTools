@@ -1,13 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, parse, resolve } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { isInTemporaryFolder } from "@genesiscz/utils/fs/temp-folder";
 import { defaultRmConfig } from "@genesiscz/utils/rm/config";
 import { sharedTrashRoot } from "@genesiscz/utils/rm/paths";
 import { sweepOrphans } from "@genesiscz/utils/rm/trash";
 import { TEST_RUNTIME_FLAG } from "@genesiscz/utils/test-process";
+import { isTestFile } from "./test-signals";
 import { unprotectedTestRun } from "./unprotected-test-run";
 import { userHome } from "./user-home";
 
@@ -65,6 +66,12 @@ describe("the home of a test process", () => {
 describe("a run without the test preload", () => {
     const facts = { entrypoint: import.meta.path, preloaded: false, root: ROOT };
 
+    test("knows every file name that bun runs as a test", () => {
+        const names = ["a.test.ts", "a_test.ts", "a.spec.tsx", "a_spec.js", "a.test.mts", "a_test.cjs"];
+        expect(names.filter((name) => !isTestFile(`/srv/app/${name}`))).toEqual([]);
+        expect(["test.ts", "latest.ts", "a-test.ts", "a.test.json"].filter(isTestFile)).toEqual([]);
+    });
+
     test("is refused with the command that works", () => {
         const refusal = unprotectedTestRun(facts);
 
@@ -102,15 +109,16 @@ describe("a run without the test preload", () => {
         expect([...new Bun.Glob(".genesis-tools/**").scanSync({ cwd: home, dot: true })]).toEqual([]);
     });
 
-    test("the bunfig of the root and of each sub-project marks the process first", async () => {
-        for (const path of ["bunfig.toml", "DevDashboard/mobile/bunfig.toml", "DevDashboard/cloud/web/bunfig.toml"]) {
+    test("the bunfig of each sub-project has the preloads of the root, and the mark is the first", async () => {
+        const preloads = async (path: string) => {
             const config: { test: { preload: string[] } } = await import(join(ROOT, path));
-            const names = config.test.preload.map((entry) => entry.split("/").at(-1));
+            return config.test.preload.map((entry) => resolve(ROOT, dirname(path), entry));
+        };
+        const root = await preloads("bunfig.toml");
 
-            expect(names[0]).toBe("preload-test-mark.ts");
-            expect(names).toContain("preload-test-sandbox.ts");
-            expect(names).toContain("preload-test-child-env.ts");
-        }
+        expect(root[0]).toEndWith("preload-test-mark.ts");
+        expect(await preloads("DevDashboard/mobile/bunfig.toml")).toEqual(root);
+        expect(await preloads("DevDashboard/cloud/web/bunfig.toml")).toEqual(root);
     });
 });
 
@@ -149,10 +157,10 @@ describe("a child or a worker that names no environment", () => {
 });
 
 describe("a home in a temporary folder", () => {
-    test("is recognised through links and before it exists, and the real home is none", () => {
+    test("is recognised through links and before it exists, and a home elsewhere is none", () => {
         expect(isInTemporaryFolder(join(folder, "not", "there"))).toBe(true);
         expect(isInTemporaryFolder("/tmp/a-sandbox/home")).toBe(true);
-        expect(isInTemporaryFolder(join(homedir(), ".genesis-tools", "logs"))).toBe(false);
+        expect(isInTemporaryFolder(join(parse(ROOT).root, "srv", "alice", ".genesis-tools", "logs"))).toBe(false);
         expect(isInTemporaryFolder("/tmp")).toBe(false);
     });
 

@@ -12,7 +12,8 @@ import { SafeJSON } from "../../utils/json";
 import { getWebService } from "../../utils/ui/dashboards";
 
 const root = resolve(import.meta.dirname);
-const dist = resolve(root, "../../../dist/extension");
+const outDir = env.extension.getOutDir();
+const dist = outDir ?? resolve(root, "../../../dist/extension");
 
 function copyExtensionStaticAssets(): Plugin {
     return {
@@ -36,6 +37,10 @@ function mirrorDistToMainRepo(): Plugin {
     return {
         name: "mirror-dist-to-main-repo",
         async closeBundle() {
+            if (outDir) {
+                return;
+            }
+
             try {
                 const commonDir = execSync("git rev-parse --path-format=absolute --git-common-dir", {
                     cwd: root,

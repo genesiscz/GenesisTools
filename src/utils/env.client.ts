@@ -93,6 +93,8 @@ export const env = {
         isDevReload: () => isFlag("EXT_DEV"),
         /** EXT_TARGET selects the two-pass build config ('modules' | 'content-script'). */
         getBuildTarget: () => getTrimmed("EXT_TARGET"),
+        /** EXT_OUT_DIR builds the extension into another folder, and then no copy goes to the main checkout. */
+        getOutDir: () => getTrimmed("EXT_OUT_DIR"),
         /** CDP_URL overrides the default devtools-CLI CDP endpoint (127.0.0.1:9333). */
         getCdpUrl: () => getTrimmed("CDP_URL"),
     },

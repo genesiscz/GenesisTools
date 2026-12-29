@@ -165,11 +165,30 @@ describe("swift-test-target-without-hooks", () => {
         ]);
     });
 
-    test("the hooks, a stated reason and any other file pass", () => {
-        const hooks = `let hooks = "GenesisKitTestHooks"\n${target}`;
+    test("each target answers for itself: hooks elsewhere in the file or in a comment do not count", () => {
+        const linked =
+            '.testTarget(\n    name: "LinkedTests",\n    dependencies: ["Example", "GenesisKitTestHooks"]\n),';
+        const comment = `// "GenesisKitTestHooks" belongs here\n${target}`;
+
+        expect(checkSwiftSource("src/macos/Example/Package.swift", linked)).toEqual([]);
+        expect(checkSwiftSource("src/macos/Example/Package.swift", `${linked}\n${target}`)).toMatchObject([
+            { rule: "swift-test-target-without-hooks", line: 5 },
+        ]);
+        expect(checkSwiftSource("src/macos/Example/Package.swift", comment)).toHaveLength(1);
+    });
+
+    test("the hooks in a named list, a stated reason and any other file pass", () => {
+        const named = (list: string) =>
+            `let deps: [Target.Dependency] = [\n    ${list}\n]\nlet tests: Target = .testTarget(name: "A", dependencies: deps)`;
         const reason = `// lint-rules-ignore: these tests use a pasteboard of their own\n${target}`;
 
-        expect(checkSwiftSource("src/macos/Example/Package.swift", hooks)).toEqual([]);
+        expect(
+            checkSwiftSource(
+                "src/macos/Example/Package.swift",
+                named('.product(name: "GenesisKitTestHooks", package: "K")')
+            )
+        ).toEqual([]);
+        expect(checkSwiftSource("src/macos/Example/Package.swift", named('.target(name: "Example")'))).toHaveLength(1);
         expect(checkSwiftSource("src/macos/Example/Package.swift", reason)).toEqual([]);
         expect(checkSwiftSource("Sources/Example.swift", target)).toEqual([]);
     });

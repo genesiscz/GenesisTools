@@ -1,11 +1,27 @@
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
-import { rawToken, type Span } from "../scan";
+import { nextRawArgument, type Span } from "../scan";
 
-// The folder that `cd <token>` moves to, null for one the scan does not show (a quoted path). In `cd src; ls` the raw
-// form of the token still has the `;`.
-export function folderAfterCd(command: string, target: Span | undefined, base: string | null): string | null {
-    return base && target ? resolveFolder(rawToken(command, target).replace(/["']?[;&|)]*$/, ""), base) : null;
+// The folder that the `cd` at token `cd` moves to, read as typed because the scan blanks a quoted path. Null for one the
+// guard cannot know: no argument, an expansion, or a path of joined pieces (`"a"/b`, `my\ lib`).
+export function folderAfterCd(command: string, cd: Span, base: string | null): string | null {
+    const from = cd.start + cd.text.length;
+    const raw = nextRawArgument(command, from);
+
+    if (!base || raw === null) {
+        return null;
+    }
+
+    const quoted = /^(["'])([\s\S]*)\1$/.exec(raw);
+
+    if (quoted) {
+        const end = command.indexOf(raw, from) + raw.length;
+        const isWhole = /^(?:$|[\s;&|)])/.test(command.slice(end));
+        return isWhole && quoted[2] ? resolveFolder(quoted[2], base) : null;
+    }
+
+    const path = /^[^;&|()<>]*/.exec(raw)?.[0] ?? "";
+    return path === "" || /["'\\]/.test(path) ? null : resolveFolder(path, base);
 }
 
 // A folder argument as the shell would read it, against `base`. Null when it

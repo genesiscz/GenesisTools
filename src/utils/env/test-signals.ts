@@ -9,7 +9,8 @@ export const TEST_RUNTIME_FLAG = "GENESIS_TOOLS_TEST_RUNTIME";
 /** The name prefix of the temp root the test preload gives each test process, which later runs sweep when it is old. */
 export const TEST_TMP_PREFIX = "gt-test-tmp-";
 
-const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
+/** The names that `bun test` runs: `a.test.ts`, `a_test.ts`, `a.spec.ts` and `a_spec.ts`. */
+const TEST_FILE = /[._](test|spec)\.[cm]?[jt]sx?$/;
 
 export function isTestFile(path: string): boolean {
     return TEST_FILE.test(path);
