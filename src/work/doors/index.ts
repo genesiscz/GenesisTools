@@ -1,7 +1,7 @@
 /**
  * The ONE call of every surface of this machine: the CLI, the MCP tools, the REPL, the actions service and the trigger
  * daemon. It asks `stores.json` which store the call goes to, then calls this machine's door or the server's. With no
- * file, every call is local and reads nothing else.
+ * file, a call without a store name is local and reads nothing else.
  */
 
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -11,7 +11,7 @@ import type { Caller, SecretSlot, WorkDoor, WorkDoorCall } from "@genesiscz/util
 import { actorHere } from "../adapters/actor";
 import { LOCAL_STORE, loadStores, storesPath } from "../lib/stores";
 import { remoteDoor } from "./remote";
-import { routeOf, type StoreRoute } from "./route";
+import { routeOf, type StoreRoute, sameStore } from "./route";
 import { callWorkHere, depositWorkHere } from "./service";
 
 /**
@@ -58,13 +58,77 @@ function refused(
     ]);
 }
 
-/** The project a method's params name, which wins over the folder the caller is in. */
-function namedProject(params: unknown): string | undefined {
-    if (params === null || typeof params !== "object" || !("project" in params)) {
+function fieldOf(value: unknown, key: string): unknown {
+    return value !== null && typeof value === "object" && Object.hasOwn(value, key)
+        ? Reflect.get(value, key)
+        : undefined;
+}
+
+/** The projects one method's params name: `project`, `projects`, and the `scope` of `tagSet`. */
+function projectsOf(method: string, params: unknown): string[] {
+    const several = fieldOf(params, "projects");
+    const named = [
+        fieldOf(params, "project"),
+        ...(typeof several === "string" ? several.split(",") : Array.isArray(several) ? several : []),
+        ...(method === "tagSet" ? [fieldOf(params, "scope")] : []),
+    ];
+    return named.flatMap((name) => (typeof name === "string" && name.trim() !== "" ? [name.trim()] : []));
+}
+
+/** True for a batch call that works on what an earlier call made ("$2"): it goes where that call goes. */
+function followsEarlierCall(params: unknown): boolean {
+    if (params === null || typeof params !== "object") {
+        return false;
+    }
+
+    return Object.values(params)
+        .flat()
+        .some((value) => typeof value === "string" && /^\$\d+$/.test(value));
+}
+
+/**
+ * The projects that decide where a call goes; they win over the folder the caller is in. `undefined` stands for the
+ * folder's project: a call that names none, or a batch call beside one that names a project.
+ */
+function namedProjects(method: string, params: unknown): (string | undefined)[] {
+    const calls = method === "batch" ? fieldOf(params, "calls") : undefined;
+
+    if (!Array.isArray(calls)) {
+        const named = projectsOf(method, params);
+        return named.length > 0 ? named : [undefined];
+    }
+
+    const perCall = calls.map((call) => {
+        const inner = fieldOf(call, "params");
+        return { named: projectsOf(String(fieldOf(call, "method")), inner), follows: followsEarlierCall(inner) };
+    });
+
+    if (perCall.every((call) => call.named.length === 0)) {
+        return [undefined];
+    }
+
+    return perCall.flatMap((call) => (call.named.length > 0 ? call.named : call.follows ? [] : [undefined]));
+}
+
+/**
+ * For a command that reads, waits for the person, then writes: a refusal when the write would now go to another store
+ * than the one that was read. Ask right before the write.
+ */
+export function movedStore(
+    verb: string,
+    before: StoreRoute,
+    ask: Parameters<typeof routeHere>[0]
+): Reply<never> | undefined {
+    if (sameStore(before, routeHere(ask))) {
         return undefined;
     }
 
-    return typeof params.project === "string" && params.project !== "" ? params.project : undefined;
+    return failReply(verb, [
+        errorDiagnostic(
+            "STORE_CHANGED",
+            "The store of this project changed while the command waited. Nothing was written; run it again."
+        ),
+    ]);
 }
 
 export async function callWorkDoor(
@@ -73,15 +137,29 @@ export async function callWorkDoor(
     options: WorkDoorCall & { quiet?: boolean } = {}
 ): Promise<Reply<unknown>> {
     const { store, ...rest } = options;
-    const project = namedProject(params);
-    const route = routeHere({
-        ...(store !== undefined ? { store } : {}),
-        ...(project !== undefined ? { project } : {}),
-        ...(options.caller !== undefined ? { caller: options.caller } : {}),
-    });
+    const routes = namedProjects(method, params).map((project) =>
+        routeHere({
+            ...(store !== undefined ? { store } : {}),
+            ...(project !== undefined ? { project } : {}),
+            ...(options.caller !== undefined ? { caller: options.caller } : {}),
+        })
+    );
+    const broken = routes.find((route) => route.kind === "broken");
 
-    if (route.kind === "broken") {
-        return refused(method, store, route);
+    if (broken !== undefined) {
+        return refused(method, store, broken);
+    }
+
+    // The folder's store when nothing decides, which a batch reaches only when its first call names "$n".
+    const route = routes[0] ?? routeHere({ ...(store !== undefined ? { store } : {}) });
+
+    if (routes.some((other) => !sameStore(route, other))) {
+        return failReply(method, [
+            errorDiagnostic(
+                "STORE_MIXED",
+                `The call names projects of different stores. Nothing was read or written. Make one call per store, or name one with --store. See ${toolCommand("work store list")}.`
+            ),
+        ]);
     }
 
     if (route.kind === "server") {

@@ -7,6 +7,15 @@ export type StoreRoute =
     | { kind: "server"; name: string; url: string; token: SecureRef }
     | { kind: "broken"; name: string; reason: string };
 
+/** True when both routes end in the same store at the same address. A broken route is never the same. */
+export function sameStore(a: StoreRoute, b: StoreRoute): boolean {
+    if (a.kind === "server") {
+        return b.kind === "server" && a.name === b.name && a.url === b.url;
+    }
+
+    return a.kind === "local" && b.kind === "local";
+}
+
 /** `store` (the flag) wins over the project's binding. A name that the file does not hold is never a local write. */
 export function routeOf(ask: { store?: string; project: string }, file: StoresFile): StoreRoute {
     const bound = Object.hasOwn(file.projects, ask.project) ? file.projects[ask.project]?.store : undefined;

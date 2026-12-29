@@ -75,6 +75,22 @@ export function loadStores(path: string = storesPath()): LoadedStores {
     }
 }
 
+/** A join holds the name while the server answers, which has its own 30 s deadline. */
+const NAME_LOCK_WAIT_MS = 90_000;
+
+/**
+ * Holds one store name while a join or a leave changes what it names, the vault token included. It is not the file's
+ * lock, which `updateStores` takes inside.
+ */
+export async function withStoreNameLock<T>(
+    name: string,
+    run: () => Promise<T>,
+    path: string = storesPath()
+): Promise<T> {
+    mkdirSync(dirname(path), { recursive: true });
+    return withFileLock(`${path}.name-${encodeURIComponent(name)}.lock`, run, NAME_LOCK_WAIT_MS);
+}
+
 /** One change of the file under its lock. A broken file is never written over. */
 export async function updateStores(change: (file: StoresFile) => void, path: string = storesPath()): Promise<void> {
     mkdirSync(dirname(path), { recursive: true });

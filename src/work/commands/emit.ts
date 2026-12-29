@@ -37,3 +37,12 @@ export function commandOf(call: NonNullable<NextAction["call"]>): string {
 }
 
 export const cliDoor: Door = { commandOf };
+
+/** The door of a command that was given `--store`: its next actions name the same store. */
+export function cliDoorFor(store: string | undefined): Door {
+    if (store === undefined) {
+        return cliDoor;
+    }
+
+    return { commandOf: (call) => `${commandOf(call)} --store ${shellWord(store)}` };
+}

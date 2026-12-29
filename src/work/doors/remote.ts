@@ -77,10 +77,12 @@ function failed(verb: string, route: ServerRoute, error: unknown, request?: stri
     const where = `the store ${route.name} (${route.url})`;
 
     if (error instanceof WorkOfflineError) {
-        const outcome =
-            error.kind === "write"
-                ? ` The write may not be saved; a repeat with --request-id ${request ?? "of the same id"} writes it once.`
-                : "";
+        // A deposit has no request id: the same secret saved twice changes nothing.
+        const repeat =
+            request !== undefined
+                ? `a repeat with --request-id ${request} writes it once.`
+                : "saving the same one again is safe.";
+        const outcome = error.kind === "write" ? ` The write may not be saved; ${repeat}` : "";
         return failReply(verb, [errorDiagnostic("STORE_OFFLINE", `No answer from ${where}.${outcome}`)]);
     }
 
