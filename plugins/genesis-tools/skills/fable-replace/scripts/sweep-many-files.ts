@@ -38,7 +38,16 @@ import { applyOps } from "./edit-one-file";
 import { COLORS, changedOnDisk, FableReplaceError, paint, preview, timeLeft } from "./internal";
 import { expandMoves } from "./move-blocks";
 import { leftovers } from "./recon";
-import type { DiffLevel, FileEdit, FileResult, RunParams, RunReport, SimpleDiffParams, VerifyResult } from "./types";
+import type {
+    DiffLevel,
+    FileEdit,
+    FileResult,
+    Op,
+    RunParams,
+    RunReport,
+    SimpleDiffParams,
+    VerifyResult,
+} from "./types";
 import { checkVerifyCommand, runVerifyCommand, VERIFY_TIMEOUT_MS, verifyUnknownReason } from "./verify-command";
 
 /**
@@ -496,14 +505,79 @@ const EXTERNAL_PARSERS: Record<string, string[]> = {
     ".swift": ["swiftc", "-parse", "-"],
 };
 
+/** One parse error with its place in the text that was parsed, which stands on no disk. */
+interface ParseFault {
+    message: string;
+    /** 1-based. */
+    line?: number;
+    column?: number;
+    /** The source line itself: the caller cannot open a text that was not written. */
+    text?: string;
+    /** Where a name that is declared twice stands first. */
+    firstLine?: number;
+}
+
 export interface ExternalParseError {
     message: string;
     /** False when the parser did not finish (a timeout, an output overflow): nothing was checked. */
     ran: boolean;
+    faults: ParseFault[];
 }
 
+const MAX_FAULTS = 3;
+
+/** The one op of the file whose text holds the broken line, as " (op 3)"; empty when none or several do. */
+const opOf = (fault: ParseFault, ops: Op[]): string => {
+    const line = fault.text?.trim() ?? "";
+    if (line === "" || ops.length < 2) {
+        return "";
+    }
+
+    const holders = ops.flatMap((op, index) => {
+        const texts = ["replace", "text", "content"].map((key): unknown => Reflect.get(op, key));
+        return texts.some((text) => typeof text === "string" && text.includes(line)) ? [index + 1] : [];
+    });
+    return holders.length === 1 ? ` (op ${holders[0]})` : "";
+};
+
+/** The first errors, each with its line and its source text, and how many more there are. */
+const faultText = (faults: ParseFault[], ops: Op[] = []): string => {
+    const shown = faults.slice(0, MAX_FAULTS).map((fault) => {
+        const column = fault.column === undefined ? "" : `:${fault.column}`;
+        const at = fault.line === undefined ? "" : ` at line ${fault.line}${column}`;
+        const text = fault.text === undefined ? "" : ` → "${fault.text.trim().slice(0, 100)}"`;
+        const first = fault.firstLine === undefined ? "" : `, first declared at line ${fault.firstLine}`;
+        return `${fault.message.slice(0, 160)}${at}${text}${first}${opOf(fault, ops)}`;
+    });
+    const more = faults.length > MAX_FAULTS ? `; and ${faults.length - MAX_FAULTS} more` : "";
+    return faults.length > 1 ? `${faults.length} errors: ${shown.join("; ")}${more}` : (shown[0] ?? "does not parse");
+};
+
+/** What swiftc ("<stdin>:26:159: error: …") or php ("… on line 3") says, with the source line it means. */
+const externalFaults = (output: string, content: string): ParseFault[] => {
+    const source = content.split("\n");
+    const placed = [...output.matchAll(/^<stdin>:(\d+):(\d+): error: (.+)$/gm)].map(
+        ([, line, column, message]): ParseFault => ({
+            message: message.trim(),
+            line: Number(line),
+            column: Number(column),
+            text: source[Number(line) - 1],
+        })
+    );
+    if (placed.length > 0) {
+        return placed;
+    }
+
+    const first = output
+        .split("\n")
+        .find((candidate) => /error/i.test(candidate))
+        ?.trim();
+    const line = first?.match(/\bon line (\d+)/)?.[1];
+    return [{ message: first ?? "does not parse", ...(line === undefined ? {} : { text: source[Number(line) - 1] }) }];
+};
+
 /**
- * The parser's first error line, or null when the content parses or the tool is not installed.
+ * The parser's errors, or null when the content parses or the tool is not installed.
  * A parser that starts but does not finish is an error too: a check that never ran is no pass.
  */
 export const externalParseError = (
@@ -519,19 +593,26 @@ export const externalParseError = (
             return null;
         }
 
-        return { message: `${tool}: the syntax check did not finish (${code ?? result.error.message})`, ran: false };
+        const message = `${tool}: the syntax check did not finish (${code ?? result.error.message})`;
+        return { message, ran: false, faults: [{ message }] };
     }
 
     if (result.status === 0) {
         return null;
     }
 
-    const output = `${result.stderr ?? ""}\n${result.stdout ?? ""}`;
-    const line = output.split("\n").find((candidate) => /error/i.test(candidate)) ?? "does not parse";
-    return { message: `${tool}: ${line.trim().slice(0, 160)}`, ran: true };
+    const faults = externalFaults(`${result.stderr ?? ""}\n${result.stdout ?? ""}`, content);
+    return { message: `${tool}: ${faultText(faults)}`, ran: true, faults };
 };
 
-const brokeSyntax = (file: string, before: string, after: string): string | null => {
+/** What this module reads of Bun's BuildMessage; both numbers are 1-based. */
+interface BuildFault {
+    position?: { line?: number; column?: number; lineText?: string } | null;
+    notes?: { position?: { line?: number } | null }[];
+}
+
+/** Why `after` does not parse although `before` did, or null. `ops` lets the answer name the op that broke it. */
+const brokeSyntax = (file: string, before: string, after: string, ops: Op[] = []): string | null => {
     const external = EXTERNAL_PARSERS[path.extname(file)];
     if (external !== undefined) {
         if (before === after) {
@@ -549,7 +630,7 @@ const brokeSyntax = (file: string, before: string, after: string): string | null
             return null;
         }
 
-        return error.message;
+        return error.ran ? `${path.basename(external[0])}: ${faultText(error.faults, ops)}` : error.message;
     }
 
     const loader = loaderFor(file);
@@ -572,14 +653,21 @@ const brokeSyntax = (file: string, before: string, after: string): string | null
         tp.scan(after);
         return null;
     } catch (err) {
-        // Bun's BuildMessage carries the position; without the line number the reader
-        // has to bisect a 700-line file by hand to find which op broke it.
-        const pos = (err as { position?: { line?: number; column?: number; lineText?: string } }).position;
-        const where =
-            pos?.line === undefined
-                ? ""
-                : ` at line ${pos.line + 1}${pos.column === undefined ? "" : `:${pos.column + 1}`}${pos.lineText === undefined ? "" : ` → "${pos.lineText.trim().slice(0, 100)}"`}`;
-        return `${String(err).split("\n")[0].slice(0, 120)}${where}`;
+        // Bun's BuildMessage carries the position, and two or more of them come wrapped in one AggregateError that
+        // says only "Parse error"; without the line the reader has to bisect a 700-line file by hand.
+        const errors: unknown[] = err instanceof AggregateError && err.errors.length > 0 ? err.errors : [err];
+        const faults = errors.map((error): ParseFault => {
+            const { position, notes } = error as BuildFault;
+            const first = notes?.find((note) => String(note).includes("originally declared"))?.position?.line;
+            return {
+                message: String(error).split("\n")[0],
+                ...(position?.line === undefined ? {} : { line: position.line }),
+                ...(position?.column === undefined ? {} : { column: position.column }),
+                ...(position?.lineText === undefined ? {} : { text: position.lineText }),
+                ...(first === undefined ? {} : { firstLine: first }),
+            };
+        });
+        return faultText(faults, ops);
     }
 };
 
@@ -1044,7 +1132,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             const relanguaged = checkPath !== abs && path.extname(checkPath) !== path.extname(abs);
             // A file with conflict markers never parsed, so the one that has lost its last marker is judged alone.
             const resolved = CONFLICT_MARKER_RE.test(before) && !CONFLICT_MARKER_RE.test(after);
-            const broke = brokeSyntax(checkPath, created || relanguaged || resolved ? "" : before, after);
+            const broke = brokeSyntax(checkPath, created || relanguaged || resolved ? "" : before, after, edit.ops);
             if (broke !== null) {
                 fileResult.postConditionFailures.push(
                     created
