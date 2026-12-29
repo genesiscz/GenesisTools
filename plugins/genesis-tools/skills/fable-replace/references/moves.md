@@ -10,6 +10,26 @@ Blocks that travel between files, and a module that is renamed.
 twice and turns one transcription slip into a rewrite nobody reviewed. Name the block instead; the
 text is cut and pasted byte for byte and is never authored again.
 
+In JSON (the `genesis_replace` tool, `--edits`) a move is one item of `edits`, beside the other edits of the batch:
+
+```js
+await replace({ edits: [
+    { move: { from: "src/a.ts", symbol: "notesDir" }, to: "src/b.ts" },
+    { file: "src/b.ts", append: "export const LIMIT = 3;\n" }, // sees the block that the move pasted
+] });
+```
+
+- Name the block by `symbol` (doc comment included), `lines: [12, 40]`, or `between: { start, end }` (a text of its first and
+  of its last line). `sha256` and `expectStart` guard it.
+- `at` is `"end"` (the default), `{ after: "<text>" }`, `{ before: "<text>" }` or `{ replace: "<symbol>" }`.
+- **Imports follow by default** (TS/JS, Swift, PHP): `imports: "none"` turns that off, and the answer then warns with the
+  files that need a change. In a large repository the search for importers takes seconds.
+- `visibility: "widen"` exports what the moved code still needs from the source, or drops its `private` in Swift. Without
+  it such a move is refused and the refusal names each one.
+- **A member of a Swift type** goes into the `extension` of that type at the end of the target, else into a new one with
+  the same `where` and access. A stored property, a case, an `override`, `deinit` and an initializer of a class that is not
+  `convenience` cannot leave their type, so they are refused. The text form pastes the member as it is and warns.
+
 From the CLI, a move is one marker:
 
 ```
@@ -109,7 +129,7 @@ retyping it. It goes through the same locate, paste, backup and syntax check as 
     import at the project's own module.
 - `at=replace` with `imports=fix` also drops the target imports (TS/JS) and `use` entries (PHP) that only the
   old declaration used. Without `imports=fix` they stay, unused. Swift module imports always stay.
-- The `genesis_replace` MCP tool takes the same markers through its `spec` door; there is no separate key.
+- The `genesis_replace` MCP tool takes a copy through its `spec` door, with the same markers. Only a move has a JSON form.
 - The copies of one batch are independent: each reads the source as it was before the batch, so their order
   only sets the order of the blocks they append. A helper the refusal proposes can go before or after.
 - A copy reads its source as it is before the batch: an edit of the source earlier in the same spec

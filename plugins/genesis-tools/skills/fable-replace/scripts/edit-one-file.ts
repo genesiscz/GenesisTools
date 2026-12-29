@@ -12,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { applyDeleteLines, applyDropComments } from "./comments";
+import { applyImports } from "./imports-op";
 import {
     countOccurrences,
     dominantEol,
@@ -24,6 +25,9 @@ import {
     opDesc,
     preview,
 } from "./internal";
+import { looseMatch } from "./loose-match";
+import { nearestText, placesOf } from "./nearest";
+import { applyPlace } from "./places";
 import type {
     AppendOp,
     AppliedOp,
@@ -184,7 +188,7 @@ const replaceAtOffsets = ({
     return out;
 };
 
-const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): AppliedOp => {
+const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext, file?: string): AppliedOp => {
     const desc = opDesc(op);
     // `wholeLines` (what `<<< delete` compiles to) counts only occurrences that start a
     // line: "foo" inside "notfoo" used to match, report OK, and leave "not" behind.
@@ -226,6 +230,24 @@ const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): App
     }
 
     if (found === 0) {
+        // Only a plain edit of one place: a count, a delete of whole lines and an optional op mean the exact text.
+        const plain = want === 1 && !atLineStarts && op.optional !== true && op.atLine === undefined;
+        const loose = plain ? looseMatch({ content, find: op.find, replace: op.replace, file }) : null;
+        if (loose !== null) {
+            const [first, last] = loose.lines;
+            return {
+                content: content.slice(0, loose.from) + loose.text + content.slice(loose.to),
+                result: {
+                    status: "OK",
+                    desc,
+                    found: 1,
+                    lines: [first],
+                    warning: `line ${first === last ? first : `${first}-${last}`}: your find differs from the file in white space only, so it was taken: "${preview(op.find.trim(), 60)}". Look at the new text there`,
+                },
+                splices: [{ at: loose.from, removed: loose.to - loose.from, added: loose.text.length }],
+            };
+        }
+
         const midLine = atLineStarts ? countOccurrences(content, op.find) : 0;
         const where =
             midLine > 0
@@ -259,13 +281,28 @@ const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): App
         result: {
             status: op.optional ? "SKIP" : "MISS",
             desc,
-            reason: `expected exactly ${want} occurrence(s), ${foundWhere({ found, lines, own })} — add surrounding context to disambiguate, or set count to ${found}`,
+            reason: `expected exactly ${want} occurrence(s), ${foundWhere({ found, lines, own })} — ${placesOf(content, lines)}. Take one with at: <line>, or all with count: ${found}`,
             found,
             lines,
         },
     };
 };
 
+const LARGE_MATCH_LINES = 40;
+
+/** A lazy pattern that starts at an earlier place than meant takes everything up to its end, and still answers OK. */
+const largeRemoval = (content: string, op: RegexOp): string | undefined => {
+    const kept = typeof op.replace === "string" ? op.replace.split("\n").length : 0;
+    for (const match of content.matchAll(new RegExp(op.find.source, `${op.find.flags.replace("g", "")}g`))) {
+        const lines = match[0].split("\n");
+        if (lines.length > LARGE_MATCH_LINES && kept * 2 < lines.length) {
+            const [first] = linesAt(content, [match.index ?? 0]);
+            return `one match of the regex took ${lines.length} lines, from line ${first} ("${preview(lines[0].trim(), 50)}") to "${preview(lines[lines.length - 1].trim(), 50)}". Undo the run when it started too early`;
+        }
+    }
+
+    return undefined;
+};
 const applyRegex = (content: string, op: RegexOp): AppliedOp => {
     const desc = opDesc(op);
     const global = op.find.global ? op.find : new RegExp(op.find.source, `${op.find.flags}g`);
@@ -303,7 +340,11 @@ const applyRegex = (content: string, op: RegexOp): AppliedOp => {
             ? content.replace(global, op.replace)
             : content.replace(global, op.replace as (substring: string, ...args: unknown[]) => string);
 
-    return { content: next, result: { status: "OK", desc, found, lines } };
+    const warning = largeRemoval(content, op);
+    return {
+        content: next,
+        result: { status: "OK", desc, found, lines, ...(warning === undefined ? {} : { warning }) },
+    };
 };
 
 /**
@@ -465,14 +506,27 @@ const lineList = (lines: number[], cap = 12): string =>
  * exists at line N and the text diverges from line N+k. A bare "not found" made
  * agents guess; this points at the line to re-read.
  */
-export const nearestHint = ({
-    content,
-    needle,
-    replacement,
-    expected,
-    original,
-    producedBy,
-}: NearestHintParams): string => {
+export const nearestHint = (params: NearestHintParams): string => {
+    const hint = missHint(params);
+    const near = nearestText(params.content, params.needle);
+    if (near === null || hint.startsWith("the REPLACEMENT is present only")) {
+        return hint;
+    }
+
+    const lines = `The nearest text (> differs from your find):\n${near.text}`;
+    if (hint.startsWith("the REPLACEMENT")) {
+        // The new text can stand elsewhere by chance ("sum += 1"). It was applied before only where the find belongs.
+        const at = params.content.indexOf(params.replacement ?? "");
+        return Math.abs(lineAt(params.content, at) - near.line) <= 1
+            ? hint
+            : `${lines}\nThe new text stands at line ${lineAt(params.content, at)} already; if that is this edit, drop it.`;
+    }
+
+    // With the lines in the answer, "re-read the file" would send the caller away for nothing.
+    return /Re-read/.test(hint) ? lines : `${hint} ${lines}`;
+};
+
+const missHint = ({ content, needle, replacement, expected, original, producedBy }: NearestHintParams): string => {
     if (replacement !== undefined && replacement.length > 0 && content.includes(replacement)) {
         if (original !== undefined && !original.includes(replacement)) {
             // The text is there because THIS batch put it there: an earlier op consumed the
@@ -775,8 +829,11 @@ const declaredCount = (op: Op): number | "all" => {
     }
 };
 
-/** Apply a list of ops to a string. Pure — no filesystem access. */
-export const applyOps = (content: string, ops: Op[]): { content: string; results: OpResult[] } => {
+/**
+ * Apply a list of ops to a string. No filesystem access, except by an `imports` op, which needs `file` (absolute, where
+ * the text will stand) to tell modules apart and to read the formatter's line width.
+ */
+export const applyOps = (content: string, ops: Op[], file?: string): { content: string; results: OpResult[] } => {
     let current = content;
     const results: OpResult[] = [];
     let producedBy: BatchContext["producedBy"];
@@ -827,6 +884,12 @@ export const applyOps = (content: string, ops: Op[]): { content: string; results
             case "rewrite":
                 outcome = applyRewrite({ content: current, op, opsAbove: results.length });
                 break;
+            case "imports":
+                outcome = applyImports(current, op, file);
+                break;
+            case "place":
+                outcome = applyPlace(current, op, file);
+                break;
             default: {
                 // The script door: a misspelled kind is not a literal op.
                 const kind = (op as { kind?: string }).kind;
@@ -838,7 +901,7 @@ export const applyOps = (content: string, ops: Op[]): { content: string; results
                     break;
                 }
 
-                outcome = applyLiteral(current, op as LiteralOp, { original: content, producedBy, kept });
+                outcome = applyLiteral(current, op as LiteralOp, { original: content, producedBy, kept }, file);
                 break;
             }
         }

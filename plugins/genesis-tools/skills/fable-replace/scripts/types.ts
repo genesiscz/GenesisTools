@@ -153,6 +153,59 @@ export interface RewriteOp {
     label?: string;
 }
 
+/** One module, and what the file takes from it. */
+export interface ImportRequest {
+    /** The module as the import line spells it: "./a", "node:path"; in Swift "Foundation" or "@testable Kit". */
+    from: string;
+    /** Names to import as values; "a as b" gives an alias. */
+    names?: string[];
+    /** Names to import as types only. A name that is a value import already stays one. */
+    types?: string[];
+    /** The local name of the default import. */
+    default?: string;
+    /** The local name of `import * as`. */
+    namespace?: string;
+}
+
+/**
+ * Makes sure that the file imports what `imports` lists: the names join the import of their module, or a new line goes
+ * into the import block. What is there already changes nothing. The caller says where a name comes from; nothing is searched.
+ */
+export interface ImportsOp {
+    kind: "imports";
+    imports: ImportRequest[];
+    label?: string;
+}
+export type PlacePart = "whole" | "doc" | "signature" | "params" | "body";
+
+/**
+ * An edit of a place that has a name: a declaration (`symbol`) or a Markdown section (`heading`). One of `replace`,
+ * `append`, `before` and `after` says what happens there. What each part holds stands at the top of places.ts.
+ */
+export interface PlaceOp {
+    kind: "place";
+    /** `parseRow`, or with the names around it: `Model.reset`. */
+    symbol?: string;
+    /** `## State`, `State`, or a path of headings: `## Build > ### Options`. */
+    heading?: string;
+    /** The 1-based line of the declaration, when one name is declared more than once. */
+    atLine?: number;
+    /** What `replace` replaces. A section has `whole` and `body`. */
+    part?: PlacePart;
+    replace?: string;
+    /** Text for the end of a section, below its sub-headings. */
+    append?: string;
+    /** Text that goes above the place, above its doc comment too. */
+    before?: string;
+    /** Text that goes below the place. */
+    after?: string;
+    /**
+     * The caller's proof that it knows the text it replaces: the token an answer gave, that text, or the whole file as
+     * the caller read it. Without it a replace is refused, because a name matches whatever somebody else wrote there.
+     */
+    was?: string;
+    label?: string;
+}
 export type Op =
     | LiteralOp
     | RegexOp
@@ -164,7 +217,9 @@ export type Op =
     | DropCommentsOp
     | DeleteLinesOp
     | FuzzyOp
-    | RewriteOp;
+    | RewriteOp
+    | ImportsOp
+    | PlaceOp;
 
 /**
  * How much of a file's change the report prints. "none": no diff, so the file's header line plus the op and failure lines. "stat": the header
@@ -316,6 +371,10 @@ export interface OpResult {
     pasted?: PastedBlock;
     /** A choice the op made that the caller did not write, told as a change of the run. */
     note?: string;
+    /** Something about this op that a person should look at; it goes into the warnings of the run with a ⚠️. */
+    warning?: string;
+    /** Where the op stands in a JSON request: "[3].ops[1]". */
+    place?: string;
 }
 
 /** One cut of an op, in the offsets of the text before it: `removed` characters at `at` became `added` others. */
@@ -422,7 +481,13 @@ export interface RunReportJson {
         diff?: string;
         ops: Array<{
             status: "OK" | "MISS" | "SKIP";
+            /** On a MISS whose find and replace are the same text: it was found, it only changes nothing. Added in place in v1, optional. */
+            noop?: true;
             desc: string;
+            /** Where the op stands in the request, for `fix` ("[3].ops[1]"). Added in place in v1, optional. */
+            place?: string;
+            /** Added in place in v1, optional. */
+            warning?: string;
             found?: number;
             expected: number | "all";
             reason?: string;

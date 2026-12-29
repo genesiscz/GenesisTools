@@ -90,7 +90,8 @@ export {
 export type { RenameModuleSymbolParams } from "./rename-module";
 export { renameModuleParamsFromJson, renameModuleSymbol } from "./rename-module";
 export { renameSymbol, renameSymbolAcross, sameOpsAcross } from "./rename-symbols";
-export { editsFromJson, reportToJson } from "./report-json";
+export type { EditRequest } from "./report-json";
+export { editsFromJson, placesFromJson, reportToJson, requestFromJson } from "./report-json";
 export type { ParseSpecParams } from "./spec";
 export { parseSpec } from "./spec";
 export type { ExternalParseError } from "./sweep-many-files";

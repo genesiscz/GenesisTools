@@ -41,6 +41,9 @@ await replace({ file: "src/a.ts", find: "limit = 10", replace: "limit = 20" });
   A regex replaces every match unless it says how many: `count: 1`.
 - `{ file, insertAfter: "<text of a line>", text: "whole lines\n" }`, the same with `insertBefore`, and
   `{ file, append: "lines\n" }`. The anchor line stays; never repeat it in `text`.
+- **By name:** `{ file, symbol: "parseRow", part: "body", replace, was }` (TS, JS, Swift, PHP) and
+  `{ file, heading: "## State", append }` (Markdown). `body` is between the braces; header and comment stay. `was` is the file
+  as you read it (your variable), so a change by somebody else is not lost. First read `references/places.md`.
 
 ## A batch
 
@@ -51,55 +54,52 @@ unique in the file still means that place when an op above it writes a copy of t
 - On the file item: `createWith: "<content>"` (a new file, never over an existing one), `delete: true`, `renameTo`,
   `expectAfter: ["text"]`, `absentAfter: ["text"]`, `absentInChange: ["text"]` (not in a line this run wrote).
 - A whole file: `ops: [{ kind: "rewrite", content, expectSha256 }]`. A dry run without the hash answers it in `sha256`.
+- **Import lines:** `imports: [{ from: "./a", names: ["b"], types: ["C"] }]` on the file item (Swift: `[{ from: "Kit" }]`). It
+  joins the import that is there or adds the line. Never quote an import line to add a name.
+- **Move code:** `{ move: { from: "src/a.ts", symbol: "notesDir" }, to: "src/b.ts" }` is an item of `edits`. Imports and
+  importers follow (`references/moves.md`). Never cut, paste or retype it yourself.
 - Other ops: `{ kind: "replaceBlock", from, to, replace }` and `{ kind: "deleteBlock", from, to }` for a region between two
-  texts, `{ kind: "deleteLines", containing }`, `{ kind: "dropComments", containing }`, and `optional: true` on a literal for
+  texts (both ends go too, unless `keepFrom` or `keepTo` is true), `{ kind: "deleteLines", containing }`, `{ kind: "dropComments", containing }`, and `optional: true` on a literal for
   a batch that can run twice. The CLI prints every shape with its docs: `--api`.
-- **Keep the batch in a variable.** On a miss, change only the failed op in it and send the variable again. Without a
-  script tool, change the file that `retry` names and send `editsFile` (or `specFile`) in place of the input.
+- **Never send a refused batch again.** `{ retry: "<the file it named>", fix: { "[3].ops[1]": { find: "…" } } }` changes only the
+  keys you name, by the places in `missed`. Or change the variable that holds the batch.
 - `dryRun: true` answers `would` in place of `wrote`. Use it for a rewrite, a regex or a large sweep; a plain edit needs
   none, because a miss writes nothing. `diff: "full"` adds the diff text.
 
 ## Checks are optional, and you decide
 
-- **The default writes your bytes and runs no check**, so an edit takes milliseconds. Write the import lines
-  yourself. It still refuses an edit that leaves a script, JSON, YAML or TOML file unparseable.
+- **The default writes your bytes and runs no check**, so an edit takes milliseconds. Name the imports with the
+  `imports` key. It still refuses an edit that leaves a script, JSON, YAML or TOML file unparseable.
 - **A batch in the middle of a change needs no check.** The files are not finished, and a type check or a test run after
   each batch costs minutes for a red that the next batch fixes. Run the project's own checks once, after the last batch.
-- `check: "fast"` also adds and drops import lines where the repository agrees where a name comes from, and formats the
-  files that were clean (Biome). It searches the repository, which is slow on a loaded machine.
-- `check: "full"` also names the type errors this run added and runs the tests linked to its files. A failure is exit 3
-  and the files stay.
-- `verify: "<command>"` runs one command after the write. `verifyControl: "ts"` first proves that it fails on a planted
-  type error.
-- On the MCP tool a check, a verify, a temporary run and a proof end after 90 s as `unknown`. Run a longer command
-  yourself, or use the CLI.
+- `check: "fast"` also adds and drops import lines and formats the files that were clean (Biome). It searches the
+  repository. `check: "full"` also names the type errors this run added and runs the linked tests; a failure is exit 3 and
+  the files stay.
+- `verify: "<command>"` runs one command after the write (`references/report.md`).
+- On the MCP tool a check, a verify, a temporary run and a proof end after 90 s as `unknown`.
 
 ## Read the answer
 
 - `wrote`: where each file changed (`src/a.ts:12,40-44 +6 -2`). `changes`: what `check: "fast"` did, by line.
-- `warnings`: read each one. A name nobody declares, a leftover (`test.only`, a conflict marker), an edit that changed
-  nothing.
+- `warnings`: read each ⚠️.
 - `types` and `tests`: a string that starts with `unknown:` is no verdict. Run the check yourself then.
 - **Failure** (`ok: false`): `exitCode` 1 is `missed`, nothing was written (with `partial`, the files in `wrote`, or
   `written` in a full report, were), and each line names what to re-read; 2 is refused before the run; 3 is written,
   but a check failed. After 3 send a small fix or `undo`. Never send the same edits again.
 - `report: "full"` answers every op with its lines and hashes (`references/report.md`).
 
-A miss means that your picture of the file is old. Read the lines it names, then fix the op.
+A miss shows the lines that stand there (`>` differs from yours): fix the op from them. A find that differs in white space
+only is taken, with a ⚠️ in `warnings`.
 
 ## Around an edit
 
 - **Undo:** `{ undo: "<id>" }` with the `undo` of an answer. A file that changed since is left alone and named. Never use
   `git checkout --` for this: it destroys uncommitted work.
-- **Try a change:** `{ edits, temporarily: "bun test a.test.ts" }` applies the edits, runs the command and puts every file
-  back, also after a crash. A file the command rewrote stays changed and is named in `blocked`. `temporarily: { command, expect: "fail" }` when the command must fail.
-- **Prove a test:** `{ prove: { test: "<command>", without: ["src/a.ts"] } }` runs the test with the committed content of
-  those files (it must fail) and with the current one (it must pass).
-- **Merge conflicts:** `{ conflicts: true }` lists each block with an id, both sides and the symbol around it; an array of
-  ids instead of `true` shows those uncut. Answer with
-  `{ resolve: { "<id>": "ours" | "theirs" | "ours-then-theirs" | "theirs-then-ours" | { text } } }`, and put `edits` beside
-  `resolve` for a line outside the blocks (a declaration that is now there twice). The answer names every line that no side
-  kept in `lost`: read them. It stages nothing. In a rebase, "ours" is the branch you rebase onto.
+- **Try a change:** `{ edits, temporarily: "bun test a.test.ts" }` applies the edits, runs one command (no pipe, no `&&`) and
+  puts every file back.
+- **Prove a test:** `{ prove: { test: "<command>", without: ["src/a.ts"] } }` shows that it fails without the change.
+- **Merge conflicts:** `{ conflicts: true }` lists the blocks, `{ resolve: { "<id>": "ours" } }` answers them. Read
+  `references/around.md` before the first of these three.
 - **Recon:** `genesis_replace_find` (`cwd`, `pattern`, `regex`, `flags`, `roots`, `exts`) answers where a text occurs:
   the count and the lines per file (over 60 lines: the counts alone), and the files that declare it. No read is needed.
 - **Rename a module:** `{ renameModule: { file, symbol, to, roots } }` renames the symbol, its file and its imports.
@@ -116,9 +116,11 @@ Read `references/sweeps.md`. The two rules that cost the most when skipped:
 ## References
 
 - `references/shell.md`: the FRSPEC heredoc format, its markers and flags, and what each MISS hint means.
+- `references/places.md`: edits by symbol and heading, what each part is, `was`, and the repair of a refused batch.
 - `references/moves.md`: move or copy a block to another file by symbol or by lines, with its imports; split a file.
 - `references/sweeps.md`: recon, sweep traps, the TypeScript API, argument-object rewrites, comment sweeps.
 - `references/report.md`: the full JSON report, the CLI's JSON options, the diff levels, `verifyControl`.
+- `references/around.md`: a temporary change, the proof of a test, merge conflicts.
 - `references/engine.md`: what is refused before a write, rollback, backups, the journal.
 
 After a change under `scripts/`, run `bun scripts/selftest.ts` and the tests beside it.

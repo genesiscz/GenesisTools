@@ -31,6 +31,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { format } from "node:util";
+import { amend } from "./amend";
 import { shortAnswer } from "./answer";
 import { printApi } from "./api";
 import { pruneScratch, removeEmptyDir, rollback, scratchDir } from "./backup-and-rollback";
@@ -38,9 +39,11 @@ import type { CheckLevel } from "./checks/run-checks";
 import { type ConflictChoice, listConflicts, resolveConflicts } from "./conflicts";
 import { claimControlRun, FableReplaceError } from "./internal";
 import { appendJournal, estimateTokens, type JournalEntry, printHistory, printStats, readJournal } from "./journal";
+import { editsOfRequest } from "./move-batch";
+import { showPlace } from "./places";
 import { recon, reconParamsFromJson } from "./recon";
 import { renameModuleParamsFromJson, renameModuleSymbol } from "./rename-module";
-import { editsFromJson, reportToJson } from "./report-json";
+import { editsFromJson, placesFromJson, reportToJson, requestFromJson } from "./report-json";
 import { parseSpec } from "./spec";
 import { mergeFileEdits, run } from "./sweep-many-files";
 import { prove, restorePending, runTemporarily } from "./temporary";
@@ -60,6 +63,9 @@ usage: bun cli.ts [--dry] [--diff [none|stat|full]] [--verify "<cmd>"] [--verify
                                          # --ext defaults to .ts,.tsx, and --ext '' searches every file
        bun cli.ts --find-json <file|-> [--cwd <dir>] [--json]
                                          # {"pattern","regex","flags","roots","exts"} JSON; literal strings stay literal
+                                         # {"file","symbol"|"heading","part"} JSON: the text of that place and its "was"
+       bun cli.ts --edits <file> --fix <file|->   # the saved input of a refused run with some parts changed:
+                                         # {"[3].ops[1]":{"find":"…"},"[5]":null} JSON, by the places missed names
        bun cli.ts --rollback <backupDir> [--force]   # undo a sweep from the backup dir a run printed
        bun cli.ts --undo <id> [--json]   # the same by the short id of an answer's undo field
        bun cli.ts --edits - --temporarily "<cmd>" [--expect fail]   # apply the edits, run the command, put every
@@ -179,6 +185,7 @@ const VALUE_FLAGS = [
     "--resolve",
     "--only",
     "--undo",
+    "--fix",
 ];
 // A --find pattern may start with "--" itself (a search for "--dry" is a fair question), so it takes the next
 // argument whatever it holds.
@@ -215,7 +222,77 @@ const CHECK_LEVELS: readonly CheckLevel[] = ["none", "fast", "full"];
 const VERIFY_CONTROLS = new Map<string, VerifyControl>([["ts", TS_VERIFY_CONTROL]]);
 
 claimControlRun();
-const argv = process.argv.slice(2);
+// The tool and most programs call it a dry run, so both spellings are one flag.
+const argv = process.argv.slice(2).map((arg) => (arg === "--dry-run" ? "--dry" : arg));
+
+/** Stdin can be read once, and the edits door looks into its input before the flags are read. */
+let stdinBytes: Buffer | undefined;
+const readInput = (source: string | undefined): Buffer => {
+    if (source !== undefined && source !== "-") {
+        return fs.readFileSync(source);
+    }
+
+    stdinBytes ??= fs.readFileSync(0);
+    return stdinBytes;
+};
+
+const isObject = (one: unknown): one is Record<string, unknown> =>
+    typeof one === "object" && one !== null && !Array.isArray(one);
+
+/** The options of a genesis_replace call and the flag each one is here. */
+const CALL_FLAGS: Record<string, string> = {
+    cwd: "--cwd",
+    diff: "--diff",
+    check: "--check",
+    report: "--report",
+    verify: "--verify",
+    verifyControl: "--verify-control",
+};
+
+/**
+ * `--edits` takes the whole input of a genesis_replace call too, so one text works at both doors: its options become
+ * flags, and a flag on the command line wins. Input that is no JSON is refused later, by the door.
+ */
+const flagsOfCall = (): string[] => {
+    const at = argv.indexOf("--edits");
+    let call: unknown;
+    try {
+        call =
+            at === -1 || argv[at + 1] === undefined ? undefined : JSON.parse(readInput(argv[at + 1]).toString("utf8"));
+    } catch {
+        // Not readable or no JSON: the door says so with its own words.
+        return [];
+    }
+
+    if (!isObject(call)) {
+        return [];
+    }
+
+    const { temporarily } = call;
+    const command = isObject(temporarily) ? temporarily.command : temporarily;
+    const given: [string, unknown][] = [
+        ...Object.entries(CALL_FLAGS).map(([key, name]): [string, unknown] => [name, call[key]]),
+        ["--temporarily", command],
+        ["--expect", isObject(temporarily) ? temporarily.expect : undefined],
+    ];
+    return [
+        ...given.flatMap(([name, value]) => (typeof value === "string" && !argv.includes(name) ? [name, value] : [])),
+        ...(call.dryRun === true && !argv.includes("--dry") ? ["--dry"] : []),
+    ];
+};
+
+argv.push(...flagsOfCall());
+
+/** The edits of such a call: what is left without its options. */
+const editsOfCall = (value: unknown): unknown => {
+    if (!isObject(value)) {
+        return value;
+    }
+
+    const { temporarily: _, dryRun: __, sessionId: ___, ...rest } = value;
+    const own = Object.fromEntries(Object.entries(rest).filter(([key]) => !Object.hasOwn(CALL_FLAGS, key)));
+    return own.edits !== undefined && own.file === undefined && own.path === undefined ? own.edits : own;
+};
 // Inspect option positions before parsing, including malformed calls that still need a JSON refusal.
 const outputFlags: string[] = [];
 for (let index = 0; index < argv.length; index += 1) {
@@ -589,7 +666,17 @@ const findDoor = async (raw: string, jsonInput = false): Promise<never> => {
     try {
         if (jsonInput) {
             const text = raw === "-" ? await Bun.stdin.text() : fs.readFileSync(path.resolve(cwd, raw), "utf8");
-            input = reconParamsFromJson(JSON.parse(text));
+            const query: unknown = JSON.parse(text);
+            if (isObject(query) && (query.symbol !== undefined || query.heading !== undefined)) {
+                const places = placesFromJson(query).map(({ file, ...place }) => {
+                    const abs = path.resolve(cwd, file);
+                    return { file, ...showPlace(fs.readFileSync(abs, "utf8"), place, abs) };
+                });
+                const list = Array.isArray(query.symbol) || Array.isArray(query.heading);
+                return finish(0, { v: 1, ...(list ? { places } : places[0]) });
+            }
+
+            input = reconParamsFromJson(query);
         } else {
             input = { pattern: findPattern(raw), roots: listValue("--roots"), exts: listValue("--ext") };
         }
@@ -766,7 +853,7 @@ const withRetry = (
 
     const rest: string[] = [];
     for (let i = 0; i < argv.length; i += 1) {
-        if (argv[i] === `--${input.door}`) {
+        if (argv[i] === `--${input.door}` || argv[i] === "--fix") {
             i += 1;
             continue;
         }
@@ -775,7 +862,10 @@ const withRetry = (
     }
 
     const command = ["bun", fileURLToPath(import.meta.url), `--${input.door}`, file, ...rest].map(shellWord).join(" ");
-    const next = `Change only the failed op in ${file}, then run: ${command}. Do not send the whole batch again.`;
+    const next =
+        input.door === "edits"
+            ? `Send only the keys that change, as JSON by place ({"[0].ops[1]":{"find":"…"}}), to: ${command} --fix -. Do not send the whole batch again.`
+            : `Change only the failed op in ${file}, then run: ${command}. Do not send the whole batch again.`;
     if (!jsonMode) {
         console.error(`NEXT: ${next}`);
     }
@@ -813,12 +903,30 @@ const answersFrom = (value: unknown): Answers => {
     };
 };
 
+/** `--edits <the saved input> --fix <file|->`: that input with the named parts changed, as the bytes of a new one. */
+const amended = ({ door, savedPath, fix }: { door: RunDoor; savedPath: string | undefined; fix: string }): Buffer => {
+    if (door !== "edits" || savedPath === undefined) {
+        throw new FableReplaceError("--fix changes a saved input, so it needs --edits <the file that retry names>", 2);
+    }
+
+    const [saved, change] = [savedPath, fix].map((source): unknown => {
+        try {
+            return JSON.parse(readInput(source).toString("utf8"));
+        } catch (err) {
+            throw new FableReplaceError(`--fix: cannot read ${source}: ${errorText(err)}`, 2);
+        }
+    });
+    return Buffer.from(JSON.stringify(amend(editsOfCall(saved), change), null, 1));
+};
 /** A spec, FileEdit[] JSON, rename-module JSON or the answers to conflicts, run through run(); in --json mode the report is the answer. */
 const runDoor = async (): Promise<void> => {
     const door = (["edits", "rename-module", "resolve"] as const).find((name) => values.has(`--${name}`)) ?? "spec";
     const source = value(`--${door}`);
     // "-" is stdin for the JSON doors; a spec reads stdin when no --spec file is given.
-    const inputPath = source === undefined || (door !== "spec" && source === "-") ? undefined : source;
+    const fix = value("--fix");
+    const savedPath = source === undefined || (door !== "spec" && source === "-") ? undefined : source;
+    // An amended input is a new one: a second failure saves it, and the first file stays as it was.
+    const inputPath = fix === undefined ? savedPath : undefined;
     const dryRun = flag("--dry");
     // A spec warns while it is parsed, before run(), so the report takes its warnings from here.
     const specWarnings: string[] = dryRun ? [] : restoreDeadRuns();
@@ -833,11 +941,12 @@ const runDoor = async (): Promise<void> => {
     let raw: Buffer;
     let text: string;
     try {
-        raw = fs.readFileSync(inputPath ?? 0);
+        raw = fix === undefined ? readInput(inputPath) : amended({ door, savedPath, fix });
         text = raw.toString("utf8");
     } catch (err) {
         entry.outcome = "spec-error";
-        entry.message = `cannot read ${inputPath ?? "stdin"}: ${errorText(err)}`;
+        entry.message =
+            err instanceof FableReplaceError ? err.message : `cannot read ${inputPath ?? "stdin"}: ${errorText(err)}`;
         console.error(`SPEC ERROR: ${entry.message}`);
         return finish(2, refusal(entry.message));
     }
@@ -868,12 +977,19 @@ const runDoor = async (): Promise<void> => {
 
     // A rename-module JSON may name its own cwd, read against --cwd; the run and its backups use it.
     let runCwd = cwd;
+    const warnEarly = (message: string): void => {
+        specWarnings.push(message);
+        console.error(`WARNING: ${message}`);
+    };
     let edits: FileEdit[];
     let conflicts: RunReportJson["conflicts"];
     try {
         if (door === "edits") {
-            // Two flat items of one file are two steps of one edit.
-            edits = mergeFileEdits(editsFromJson(parseJsonInput(text, door)), { cwd });
+            // Two flat items of one file are two steps of one edit. A move reads its files here.
+            edits = editsOfRequest(requestFromJson(editsOfCall(parseJsonInput(text, door))), {
+                cwd,
+                onWarning: warnEarly,
+            });
         } else if (door === "resolve") {
             const answers = answersFrom(parseJsonInput(text, door));
             const { edits: resolved, ...rest } = resolveConflicts({ cwd, resolve: answers.resolve });
@@ -888,10 +1004,7 @@ const runDoor = async (): Promise<void> => {
             edits = parseSpec({
                 text,
                 cwd,
-                onWarning: (message) => {
-                    specWarnings.push(message);
-                    console.error(`WARNING: ${message}`);
-                },
+                onWarning: warnEarly,
             });
         }
     } catch (err) {

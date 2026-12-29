@@ -268,6 +268,9 @@ describe("replaceToolScope: which genesis_replace inputs name every file they wr
             "/repo/b.ts",
         ]);
         expect(replaceToolScope({ cwd, file: "a.ts", find: "x", replace: "y" }, "s")?.files).toEqual(["/repo/a.ts"]);
+        expect(replaceToolScope({ cwd, file: "a.ts", imports: [{ from: "./b", names: ["b"] }] }, "s")?.files).toEqual([
+            "/repo/a.ts",
+        ]);
         expect(
             replaceToolScope(
                 { cwd, renameModule: { file: "src/Foo.ts", symbol: "Foo", to: "Bar", roots: ["src"] } },
@@ -297,6 +300,8 @@ describe("replaceToolScope: which genesis_replace inputs name every file they wr
             { cwd, edits, somethingNew: 1 },
             { cwd, edits, sessionId: "another-session" },
             { cwd, edits: [{ ops: [] }] },
+            { cwd, edits: [{ move: { from: "a.ts", symbol: "x" }, to: "b.ts" }] },
+            { cwd, move: { from: "a.ts", symbol: "x" }, to: "b.ts" },
             { cwd, edits: [] },
             { cwd, edits: "a.ts" },
             { cwd: "relative", edits },

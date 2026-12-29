@@ -363,6 +363,10 @@ describe("genesis_replace with a fake spawner", () => {
         expect(calls[0].argv).toContain("--dry");
         expect(calls[0].argv.slice(-2)).toEqual(["--check", "none"]);
 
+        const move = { move: { from: "a.ts", symbol: "x" }, to: "b.ts" };
+        await handleGenesisReplace({ cwd: CWD, ...move, dryRun: true }, { spawn });
+        expect(SafeJSON.parse(calls.pop()?.stdin ?? "", { strict: true })).toEqual(move);
+
         await handleGenesisReplace({ cwd: CWD, ...edit, check: "full" }, { spawn });
         expect(calls.pop()?.argv.slice(-4)).toEqual(["--check", "full", "--time-limit-ms", "90000"]);
 
@@ -420,14 +424,22 @@ describe("genesis_replace with a fake spawner", () => {
         const missed = ['a.ts: "oldName": needle not found'];
         const miss = await failed({ exitCode: 1, missed, retry: "/tmp/retry/edits.json" });
         expect(miss.missed).toEqual(missed);
-        expect(String(miss.summary)).toContain("send { editsFile } in place of edits, with every other key as it was");
+        expect(String(miss.summary)).toContain('send { cwd, retry: "/tmp/retry/edits.json", fix: { "[0]": {');
         expect(String(miss.summary)).not.toContain("needle not found");
 
         const fromFile = await failed(
             { exitCode: 1, missed, retry: "/tmp/retry/edits.json" },
             { editsFile: "/tmp/retry/edits.json" }
         );
-        expect(String(fromFile.summary)).toContain("Change only what failed in /tmp/retry/edits.json");
+        expect(String(fromFile.summary)).toContain('retry: "/tmp/retry/edits.json"');
+        const second = await failed({
+            exitCode: 1,
+            missed: ['a.ts: [2].ops[1] replace "x": needle not found'],
+            retry: "/tmp/retry/edits.json",
+        });
+        expect(String(second.summary)).toContain('fix: { "[2].ops[1]": {');
+        const spec = await failed({ exitCode: 1, missed, retry: "/tmp/retry/spec.frspec" }, { spec: "@@ a.ts" });
+        expect(String(spec.summary)).toContain("send { specFile } in place of spec");
 
         const red = await failed({ exitCode: 3, wrote: ["a.ts:1 +1 -1"], undo: "cli-1-abc" });
         expect(String(red.summary)).toContain('{ cwd, undo: "cli-1-abc" }');
@@ -437,6 +449,16 @@ describe("genesis_replace with a fake spawner", () => {
         expect(refused).toMatchObject({ error: "bad edits", summary: "genesis_replace: FAILED, exit 2." });
     });
 
+    test("retry and fix send the saved batch and only the keys that change", async () => {
+        const { calls, spawn } = fakeSpawner({ stdout: SafeJSON.stringify(runReport()) });
+        const fix = { "[1]": { find: "x" } };
+        await handleGenesisReplace({ cwd: CWD, retry: "/tmp/retry/edits.json", fix, dryRun: true }, { spawn });
+        expect(calls[0].argv.slice(2, 6)).toEqual(["--edits", "/tmp/retry/edits.json", "--fix", "-"]);
+        expect(calls[0].argv).toContain("--dry");
+        expect(SafeJSON.parse(calls[0].stdin ?? "", { strict: true })).toEqual(fix);
+        const alone = detailOf(await handleGenesisReplace({ cwd: CWD, fix }, { spawn }));
+        expect(String(alone.error)).toContain("it needs retry");
+    });
     test("editsFile and specFile send the path and no stdin; a run that wrote nothing names the next call", async () => {
         const { calls, spawn } = fakeSpawner({ stdout: SafeJSON.stringify(runReport()) });
         await handleGenesisReplace({ cwd: CWD, editsFile: "/tmp/retry/edits.json" }, { spawn });
@@ -706,9 +728,9 @@ describe("genesis_replace with the real CLI", () => {
             expect(landed.structuredContent).toMatchObject({ ok: true, wrote: ["a.ts:2 +1 -1"] });
             expect(landed.text.length).toBeLessThan(300);
 
-            const wrong = detailOf(await handleGenesisReplace({ ...edit, find: undefined, old_string: "two" }));
+            const wrong = detailOf(await handleGenesisReplace({ ...edit, find: undefined, op: "two" }));
             expect(wrong).toMatchObject({ exitCode: 2 });
-            expect(String(wrong.error)).toContain('did you mean "find"');
+            expect(String(wrong.error)).toContain('did you mean "ops"');
 
             const undo = (landed.structuredContent as Record<string, unknown>).undo;
             expect(answerOf(await handleGenesisReplace({ cwd: repo, undo })).isError).toBe(false);

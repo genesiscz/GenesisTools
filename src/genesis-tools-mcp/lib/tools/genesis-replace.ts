@@ -59,6 +59,7 @@ const REPLACE_DOORS = [
     "editsFile",
     "specFile",
     "renameModuleFile",
+    "retry",
     "conflicts",
     "resolve",
     "prove",
@@ -82,9 +83,10 @@ const REPLACE_OPTIONS = [
     "verifyControl",
     "temporarily",
     "sessionId",
+    "fix",
 ];
 const REPLACE_KEYS: string[] = [...REPLACE_DOORS, ...REPLACE_OPTIONS];
-const FIND_KEYS = ["cwd", "pattern", "regex", "flags", "roots", "exts"];
+const FIND_KEYS = ["cwd", "pattern", "regex", "flags", "roots", "exts", "file", "symbol", "heading", "part", "at"];
 
 /** One run of the CLI: its whole argv, where it runs, and the text on its stdin (none: an empty stdin). */
 export interface ReplaceChildRequest {
@@ -382,11 +384,11 @@ function optionalList(tool: string, args: Record<string, unknown>, key: string):
 }
 
 /**
- * A call with a `file` of its own is one edit written flat: every key that is no option belongs to that edit. The
+ * A call with a `file` or a `move` of its own is one edit written flat: every key that is no option belongs to that edit. The
  * engine knows the edit keys and names the one that is meant, so this side keeps no second list of them.
  */
 function withFlatEdit(args: Record<string, unknown>): Record<string, unknown> {
-    if (args.file === undefined) {
+    if (args.file === undefined && args.move === undefined) {
         return args;
     }
 
@@ -403,6 +405,12 @@ function withFlatEdit(args: Record<string, unknown>): Record<string, unknown> {
 
 /** The door flag and the stdin payload of the one door the call names. */
 function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: string } {
+    if (args.fix !== undefined && args.retry === undefined) {
+        throw new Error(
+            "genesis_replace: fix changes a refused batch, so it needs retry, the file its answer named. Nothing was run."
+        );
+    }
+
     // Edits beside the answers to conflicts change lines outside the blocks: one run of the resolve door.
     const given = REPLACE_DOORS.filter(
         (door) => args[door] !== undefined && !(door === "edits" && args.resolve !== undefined)
@@ -425,6 +433,18 @@ function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: 
         }
 
         return { flags: [FILE_DOORS[fileDoor], file] };
+    }
+
+    if (args.retry !== undefined) {
+        if (typeof args.retry !== "string" || !isAbsolute(args.retry)) {
+            throw new Error("genesis_replace: retry must be the absolute path a refusal named. Nothing was run.");
+        }
+
+        if (args.fix === undefined) {
+            return { flags: ["--edits", args.retry] };
+        }
+
+        return { flags: ["--edits", args.retry, "--fix", "-"], stdin: SafeJSON.stringify(args.fix) };
     }
 
     if (args.resolve !== undefined) {
@@ -713,6 +733,14 @@ function nextStep(report: Record<string, unknown>, args: Record<string, unknown>
         return "Nothing was written. Change only what failed, then send the call again with resolve and edits inline.";
     }
 
+    if (args.edits !== undefined || args.retry !== undefined || args.editsFile !== undefined) {
+        const place =
+            /\[\d+\](?:\.ops\[\d+\])?/.exec(
+                Array.isArray(report.missed) ? report.missed.join("\n") : String(report.error)
+            )?.[0] ?? "[0]";
+        return `Nothing was written. Do not send the batch again: send { cwd, retry: "${report.retry}", fix: { "${place}": { <only the keys that change> } } }, with every place that missed names and the options of this call.`;
+    }
+
     const door = Object.values(RETRY_DOORS).find(({ field }) => args[field] !== undefined);
     if (door === undefined) {
         return `Nothing was written. Change only what failed in ${report.retry}, then send the same call again.`;
@@ -828,6 +856,15 @@ function findCall(tool: string, args: Record<string, unknown>): CliCall {
     refuseUnknownKeys(tool, args, FIND_KEYS);
     const cwd = requireCwd(tool, args);
     const pattern = optionalString(tool, args, "pattern");
+    if (args.symbol !== undefined || args.heading !== undefined) {
+        const { file, symbol, heading, part, at } = args;
+        return {
+            flags: ["--find-json", "-", "--cwd", cwd, "--json"],
+            stdin: SafeJSON.stringify({ file, symbol, heading, part, at }, { strict: true }),
+            cwd,
+        };
+    }
+
     if (pattern === undefined) {
         throw new Error(`${tool}: pattern is required, a literal or (with regex: true) a RegExp source.`);
     }
@@ -869,7 +906,8 @@ export async function handleGenesisReplaceFind(
         return failure(report, `${tool}: FAILED, exit ${String(report.exitCode)}, error: ${String(report.error)}`);
     }
 
-    if (!report || typeof report.total !== "number" || !Array.isArray(report.files)) {
+    const named = typeof report?.was === "string" || Array.isArray(report?.places);
+    if (!report || (!named && (typeof report.total !== "number" || !Array.isArray(report.files)))) {
         return childFailure(tool, result);
     }
 
@@ -879,46 +917,87 @@ export async function handleGenesisReplaceFind(
     };
 }
 
-export const GENESIS_REPLACE_DESCRIPTION =
-    "Edit files: verified find/replace, all or nothing, with a backup. In a code-mode REPL: " +
-    'JSON.parse(await tools["mcp__genesis-tools__genesis_replace"](input)). Pass cwd (absolute) and ONE of:\n' +
-    "- one edit, flat: { file, find, replace } with count: <n>, all: true or at: <line> when it occurs more than " +
-    "once; { file, insertAfter | insertBefore: <text of a line>, text }; { file, append }. find: { source, flags } " +
-    "is a regex.\n" +
-    "- edits: an array of such edits, or of { file, ops: [<edits without file>], createWith, delete: true, renameTo, " +
-    "expectAfter, absentAfter }. A whole file: ops: [{ kind: 'rewrite', content, expectSha256 }], with the sha256 a " +
-    "dry run answers.\n" +
-    "- spec (FRSPEC text of the fable-replace skill: moves and copies of blocks), renameModule (a symbol, its file " +
-    "and its imports), or editsFile / specFile / renameModuleFile (the saved input a failed run names in retry).\n" +
+export const GENESIS_REPLACE_DESCRIPTION = [
+    "Edit files: verified edits, all or nothing, with a backup. In a code-mode REPL: " +
+        'JSON.parse(await tools["mcp__genesis-tools__genesis_replace"](input)). Pass cwd (absolute) and one edit, flat, or ' +
+        "edits: an array of edits of any files, which is one transaction. An edit is one of:",
+    "- { file, find, replace }: find stands there once, else add count: <n>, all: true or at: <line>. find: { source, " +
+        "flags } is a regex. A find that differs in white space only is taken when one place fits, with a ⚠️ warning; kind: 'fuzzy' asks for it in Python and YAML too.",
+    "- { file, insertAfter | insertBefore: <text of a line, a part is enough>, text } or { file, append }.",
+    "- By name (TS, JS, Swift, PHP): { file, symbol: 'parseRow' or 'Model.reset', part, replace, was }. part: 'body' is " +
+        "what stands between the braces (the header, the braces and the doc comment stay), 'signature' the header before " +
+        "them, 'params', 'doc' the comment above, 'whole' all of it with comment and attributes. In Markdown: { file, " +
+        "heading: '## State', append }, or part: 'body' (all below the heading) or 'whole', with replace and was. " +
+        "insertBefore | insertAfter: { symbol } or { heading }, with text, goes above the comment or below the end.",
+    "  was proves that you know the text you replace: the whole file as you read it (in a script a variable, so it costs " +
+        "nothing), or the token from genesis_replace_find { cwd, file, symbol (or an array), part } or from a refusal. When somebody " +
+        "changed that place since, the call is refused and shows the change.",
+    "- { move: { from: 'src/a.ts', symbol: 'notesDir' }, to: 'src/b.ts' }: code that goes to another file; in place of " +
+        "symbol: lines: [12, 40] or between: { start, end }. Imports and importers follow (TS, Swift, PHP), a Swift member " +
+        "lands in an extension of its type; visibility: 'widen' exports what must cross. Never retype code to move it.",
+    "- imports: [{ from: './a', names: ['b'], types: ['C'] }] beside any edit of a file joins the import or adds its line " +
+        "(Swift: [{ from: 'Kit' }]). Never quote an import line to add a name.",
+    "- { file, ops: [<edits without file>], createWith, delete: true, renameTo, expectAfter, absentAfter }. ops also take " +
+        "{ kind: 'replaceBlock', from: <first text>, to: <last text>, replace } and { kind: 'deleteBlock', from, to } (both " +
+        "ends go too, unless keepFrom or keepTo is true), and a whole file: { kind: 'rewrite', content, expectSha256 }, " +
+        "with the sha256 a dry run answers.",
+    "In place of edits:",
+    "- retry: <the file a refusal named>, fix: { '[3].ops[1]': { find: '…' } } sends a refused batch again with only the " +
+        "keys that change, by the places missed names (null drops one). Never send the whole batch twice.",
+    "- renameModule (a symbol, its file and its imports), spec (FRSPEC text of the fable-replace skill, for copies), or " +
+        "specFile / renameModuleFile (the saved input a failed run names in retry).",
     "- conflicts: true lists the open merge conflicts (an array of ids: those, uncut); resolve: { <id>: 'ours' | " +
-    "'theirs' | 'ours-then-theirs' | 'theirs-then-ours' | { text } } answers them and names the lines lost. edits " +
-    "beside resolve change lines outside the blocks.\n" +
+        "'theirs' | 'ours-then-theirs' | 'theirs-then-ours' | { text } } answers them and names the lines lost. edits " +
+        "beside resolve change lines outside the blocks.",
     "- prove: { test, without: [<files>] } shows that a test fails without a change that is on disk and passes with " +
-    "it; it needs no edit. undo: <the undo id of an answer> takes a run back.\n" +
-    "The call writes your bytes and runs no check: write the import lines yourself. It refuses an edit that " +
-    "leaves a script, JSON, YAML or TOML file unparseable. Checks are optional and yours to decide: run the project's " +
-    "own checks once, at the end of a change. check 'fast' also adds and drops import lines and formats the files; " +
-    "'full' also runs the type check and the linked tests.\n" +
-    "temporarily: <command> applies the edits, runs it and puts the files back. A check, a verify, a temporary run and " +
-    "a proof end after 90 s as unknown: run a longer command with the CLI of the fable-replace skill in a shell.\n" +
-    "Answer: wrote ['src/a.ts:12 +1 -1'], changes (what check did), warnings, types, tests, undo. A failure THROWS " +
-    "in the REPL with that object in e.detail: exitCode 1 missed (nothing written), 2 refused, 3 written but a check " +
-    "failed.";
+        "it. undo: <the undo id of an answer> takes a run back.",
+    "The call writes your bytes and runs no check. It refuses an edit that leaves a script, JSON, YAML or TOML file " +
+        "unparseable. Checks are optional and yours to decide: run the project's own checks once, at the end of a change. " +
+        "check 'fast' also drops unused imports and formats the files; 'full' also runs the type check and the linked tests.",
+    "temporarily: <command> (one command, no pipe and no &&) applies the edits, runs it and puts the files back. A check, " +
+        "a verify, a temporary run and a proof end after 90 s as unknown: run a longer command with the CLI of the " +
+        "fable-replace skill in a shell.",
+    "Answer: wrote ['src/a.ts:12 +1 -1'], changes (such as 'parseRow (body): 28 lines became 9'), warnings (read each " +
+        "⚠️), types, tests, undo. A failure THROWS in the REPL with that object in e.detail: exitCode 1 missed (nothing " +
+        "written), 2 refused, 3 written but a check failed.",
+].join("\n");
 
 export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
     type: "object",
     properties: {
         cwd: { type: "string", description: "absolute folder the paths start from, usually the repository root" },
         file: { type: "string", description: "one flat edit: its file; the edit's other keys stand beside it" },
+        symbol: { type: "string", description: "a declaration by name: parseRow, Model.reset" },
+        heading: { type: "string", description: "a Markdown section: ## State, or a path ## Build > ### Options" },
+        part: { type: "string", enum: ["body", "signature", "params", "doc", "whole"] },
+        was: { type: "string", description: "with replace by name: the file as you read it, or its token" },
+        ops: { type: "array", items: { type: "object" }, description: "several edits of file" },
         find: { description: "the text to find, or { source, flags } for a regex" },
         replace: { type: "string" },
         count: { type: "number", description: "how often find must occur (default 1)" },
         all: { type: "boolean", description: "replace every occurrence" },
-        at: { type: "number", description: "replace only the occurrence that starts on this line" },
-        insertAfter: { type: "string", description: "text of the line that text goes under" },
-        insertBefore: { type: "string", description: "text of the line that text goes above" },
+        at: {
+            description:
+                "with find: replace only the occurrence that starts on this line; with move: { after }, { before } or { replace: symbol }",
+        },
+        insertAfter: { description: "text of the line that text goes under, or { symbol } or { heading }" },
+        insertBefore: { description: "text of the line that text goes above, or { symbol } or { heading }" },
         text: { type: "string", description: "whole lines to insert" },
         append: { type: "string", description: "text for the end of the file" },
+        move: {
+            type: "object",
+            description: "one block to cut out of from and paste into to",
+            properties: {
+                from: { type: "string" },
+                symbol: { type: "string", description: "the declaration, doc comment included" },
+                lines: { type: "array", items: { type: "number" }, description: "[first, last]" },
+                between: { type: "object", description: "{ start, end }: a text of the first and of the last line" },
+            },
+            required: ["from"],
+        },
+        to: { type: "string", description: "with move: the target file, made when it is not there" },
+        visibility: { type: "string", enum: ["widen"], description: "with move: export or widen what must cross" },
+        imports: { description: "beside file: [{ from, names, types, default, namespace }]; beside move: 'none'" },
         edits: { description: "an array of edits", type: "array", minItems: 1, items: { type: "object" } },
         spec: { type: "string", description: "FRSPEC text" },
         renameModule: {
@@ -932,6 +1011,8 @@ export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
             },
             required: ["file", "symbol", "to", "roots"],
         },
+        retry: { type: "string", description: "the file that a refusal named in retry" },
+        fix: { type: "object", description: "with retry: the keys that change, by place" },
         editsFile: { type: "string", description: "absolute path of saved edits" },
         specFile: { type: "string", description: "absolute path of a saved spec" },
         renameModuleFile: { type: "string", description: "absolute path of a saved renameModule" },
@@ -972,7 +1053,8 @@ export const GENESIS_REPLACE_FIND_DESCRIPTION =
     'call it as await tools["mcp__genesis-tools__genesis_replace_find"](input) and JSON.parse the result: ' +
     "{ v, pattern, roots, total, files: [{ file, count, declares, lines: ['12: the text'] }] }. count and total count " +
     "occurrences; lines are absent over 60 (linesLeftOut says how many), so narrow roots to see them. declares marks a file that declares an identifier-shaped pattern (its own symbol of that name). A failure " +
-    "throws, with the report in e.detail. Use it to size a genesis_replace before you write one.";
+    "throws, with the report in e.detail. Use it to size a genesis_replace before you write one. With file and symbol (or " +
+    "heading) in place of pattern it answers the text of that place, its lines and the was that a replace by name needs.";
 
 export const GENESIS_REPLACE_FIND_INPUT_SCHEMA: Record<string, unknown> = {
     type: "object",
@@ -983,7 +1065,12 @@ export const GENESIS_REPLACE_FIND_INPUT_SCHEMA: Record<string, unknown> = {
         flags: { type: "string", description: "RegExp flags with regex: true, e.g. i" },
         roots: { type: "array", items: { type: "string" }, description: 'folders to search (default ["."])' },
         exts: { type: "array", items: { type: "string" }, description: 'file extensions, e.g. [".ts", ".tsx"]' },
+        file: { type: "string", description: "with symbol or heading: the file that holds it" },
+        symbol: { description: "a declaration by name, or an array of names, in place of pattern" },
+        heading: { description: "a Markdown section, or an array of them, in place of pattern" },
+        part: { type: "string", enum: ["body", "signature", "params", "doc", "whole"], description: "default whole" },
+        at: { type: "number", description: "the line of the declaration, when the name stands twice" },
     },
-    required: ["cwd", "pattern"],
+    required: ["cwd"],
     additionalProperties: false,
 };

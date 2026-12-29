@@ -43,6 +43,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseJson } from "./json";
+import { handledBy } from "./move-batch";
 import { codeAfter, cutFor, declarationSpan, expandMoves, type MoveSpec } from "./move-blocks";
 import { MoveError } from "./move-imports-shared";
 import { mergeFileEdits } from "./sweep-many-files";
@@ -796,25 +797,10 @@ export const parseSpec = ({ text, onWarning, cwd }: ParseSpecParams): FileEdit[]
             .map((section) => [path.resolve(base, section.file), section.createWith ?? ""] as const)
     );
     // A warning's proposed fix is an op in this spec; once the op is there, the warning is not.
-    const opsByFile = new Map<string, Op[]>();
-    for (const section of sections) {
-        const abs = path.resolve(base, section.file);
-        opsByFile.set(abs, [...(opsByFile.get(abs) ?? []), ...section.ops]);
-    }
-    const isHandled = (abs: string, needle: string): boolean =>
-        (opsByFile.get(abs) ?? []).some((op) => {
-            if ("text" in op && typeof op.text === "string" && op.text.includes(needle)) {
-                return true;
-            }
-
-            if (!("find" in op)) {
-                return false;
-            }
-
-            return typeof op.find === "string"
-                ? op.find.includes(needle)
-                : new RegExp(op.find.source, op.find.flags.replace("g", "")).test(needle);
-        });
+    const isHandled = handledBy(
+        sections.map(({ file, ops }) => ({ file, ops })),
+        base
+    );
     let moved: FileEdit[];
     try {
         moved = expandMoves(

@@ -4,7 +4,7 @@
  */
 
 import * as fs from "node:fs";
-import type { LiteralOp, NthIndexOfParams, Op, RunReport } from "./types";
+import type { LiteralOp, NthIndexOfParams, Op, PlaceOp, RunReport } from "./types";
 
 /**
  * Every failure `run()` / `rollback()` / `renameSymbolAcross()` raises. `code` mirrors
@@ -178,6 +178,34 @@ export const nthIndexOf = ({ haystack, needle, n }: NthIndexOfParams): number =>
     return idx;
 };
 
+/** Files that a package manager writes: an edit by hand is lost or breaks the next install. */
+export const LOCKFILES = new Set([
+    "Cargo.lock",
+    "Gemfile.lock",
+    "Package.resolved",
+    "Pipfile.lock",
+    "Podfile.lock",
+    "bun.lock",
+    "bun.lockb",
+    "composer.lock",
+    "go.sum",
+    "npm-shrinkwrap.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "uv.lock",
+    "yarn.lock",
+]);
+const placeDesc = (op: PlaceOp): string => {
+    const name = op.symbol ?? op.heading ?? "";
+    if (op.replace !== undefined) {
+        return `${name} ${op.part ?? "(no part)"}`;
+    }
+
+    return op.append !== undefined
+        ? `append to ${name}`
+        : `insert ${op.before === undefined ? "after" : "before"} ${name}`;
+};
 export const opDesc = (op: Op): string => {
     if (op.label) {
         return op.label;
@@ -200,6 +228,10 @@ export const opDesc = (op: Op): string => {
             return op.expectSha256 === undefined
                 ? "rewrite (no expectSha256, dry run)"
                 : `rewrite sha256=${preview(op.expectSha256, 12)}`;
+        case "imports":
+            return `imports ${op.imports.map((request) => request.from).join(", ")}`;
+        case "place":
+            return placeDesc(op);
         default:
             return `replace "${preview((op as LiteralOp).find, 48)}"`;
     }

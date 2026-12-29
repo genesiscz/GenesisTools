@@ -17,7 +17,8 @@ import * as path from "node:path";
 import { lineStartOffsets } from "./internal";
 import { planImportFixes } from "./move-imports";
 import { phpPreamble } from "./move-imports-php";
-import { MoveError, type PlannedMove } from "./move-imports-shared";
+import { importLanguage, MoveError, type PlannedMove } from "./move-imports-shared";
+import { pasteMember, planSwiftMember, type SwiftMemberMove, swiftTypeAt } from "./move-swift-members";
 import type { FileEdit, Op, PastedBlock } from "./types";
 
 /**
@@ -72,6 +73,11 @@ export interface MoveSpec {
      * exported (TS) or loses `private`/`fileprivate`, or gains `public` across modules (Swift).
      */
     visibility?: "widen";
+    /**
+     * `extension`: a block that is cut out of a Swift type goes into an extension of that type at the end of `to`.
+     * Unset, it is pasted as it is, outside of every type, and a warning says so.
+     */
+    members?: "extension";
 }
 
 export interface ExpandMovesOptions {
@@ -97,8 +103,9 @@ const DECLARATION = (symbol: string): RegExp =>
     new RegExp(
         // Any run of modifiers, in any order: `export abstract class`, `export declare const`
         // and Swift's `public final class` were all refused as "no declaration" before.
-        "^\\s*(?:(?:export|default|declare|abstract|public|private|protected|internal|fileprivate|open|final|override|async|static|readonly)\\s+)*" +
-            `(?:function|class|interface|type|enum|struct|extension|protocol|const|let|var|func)\\s+` +
+        // An attribute may stand on the same line: `@ViewBuilder private func row()`.
+        "^\\s*(?:@[\\w.]+(?:\\([^)]*\\))?\\s+)*(?:(?:export|default|declare|abstract|public|private|protected|internal|package|fileprivate|open|final|override|async|static|readonly|mutating|nonmutating|nonisolated|lazy|weak|unowned|dynamic|indirect|(?:public|internal|package|fileprivate|private)\\(set\\)|class(?=\\s+(?:func|var)\\b))\\s+)*" +
+            `(?:function|class|interface|type|enum|struct|extension|protocol|actor|typealias|const|let|var|func)\\s+` +
             `${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_$])`,
         // `\b` is ASCII-only, so `symbol=ž` never matched; the lookahead ends a name at any letter or digit.
         "u"
@@ -349,7 +356,7 @@ const ATTRIBUTE_LINE = /^(?:#\[|@[A-Za-z_])/;
  * declaration: a cut that left `#[Attr]` behind broke the source file and stripped the class.
  * An attribute over several lines counts from its opening line down to its closing `)` or `]`.
  */
-function attributesStart(lines: string[], line: number): number {
+export function attributesStart(lines: string[], line: number): number {
     let first = line;
     while (first > 0) {
         const previous = lines[first - 1].trim();
@@ -622,10 +629,22 @@ export function expandMoves(moves: MoveSpec[], options: ExpandMovesOptions = {})
     const created = new Map<string, string>();
     const cutLines = new Map<string, Set<number>>();
     const pasted = new Set<string>();
+    const members: MemberState = { along: blocksByRoute(moves, cwd, readAbs), last: new Map(), widened: new Set() };
     for (const [index, move] of moves.entries()) {
         try {
             planned.push(
-                expandOne({ move, index, cwd, readAbs, created, cutLines, pasted, edits, warn: options.onWarning })
+                expandOne({
+                    move,
+                    index,
+                    cwd,
+                    readAbs,
+                    created,
+                    cutLines,
+                    pasted,
+                    members,
+                    edits,
+                    warn: options.onWarning,
+                })
             );
         } catch (error) {
             throw error instanceof MoveError
@@ -701,7 +720,99 @@ export function expandMoves(moves: MoveSpec[], options: ExpandMovesOptions = {})
     }
 
     edits.push(...importEdits);
+    warnUnfollowed({ planned, cwd, options, read: (abs) => created.get(abs) ?? readAbs(abs) });
     return edits;
+}
+
+interface MemberState {
+    /** The blocks that go from one source to one target, by `routeOf`. */
+    along: Map<string, LocatedBlock[]>;
+    /** The block that stands last in an extension this batch fills, by target and extension. */
+    last: Map<string, string>;
+    /** Source lines that lose their `private`, so two moves do not both edit one. */
+    widened: Set<string>;
+}
+
+const routeOf = (fromAbs: string, toAbs: string): string => `${fromAbs}\0${toAbs}`;
+
+/** Where every Swift block of the batch stands, before one of them is planned: what moves together may stay private. */
+function blocksByRoute(
+    moves: MoveSpec[],
+    cwd: string,
+    readAbs: (abs: string) => string | undefined
+): Map<string, LocatedBlock[]> {
+    const routes = new Map<string, LocatedBlock[]>();
+    for (const move of moves.filter((one) => one.members === "extension" && one.from.endsWith(".swift"))) {
+        const fromAbs = path.resolve(cwd, move.from);
+        const source = readAbs(fromAbs);
+        if (source === undefined) {
+            continue;
+        }
+
+        const route = routeOf(fromAbs, path.resolve(cwd, move.to));
+        try {
+            routes.set(route, [...(routes.get(route) ?? []), locateBlock(source, move)]);
+        } catch {
+            // A block that cannot be located is refused by its own expansion, with the reason.
+        }
+    }
+
+    return routes;
+}
+
+/**
+ * A cut without `imports=fix` lands and leaves every import as it was. The answer named none of that, so a caller read
+ * "ok" for files that no longer compile. Only the source and the target are read here: the search for importers took
+ * 5 s in a repository of 13,000 files, and a caller that wants it asks for the fix.
+ */
+function warnUnfollowed({
+    planned,
+    cwd,
+    options,
+    read,
+}: {
+    planned: PlannedMove[];
+    cwd: string;
+    options: ExpandMovesOptions;
+    read: (abs: string) => string | undefined;
+}): void {
+    const loose = planned.filter(
+        (move) =>
+            !move.copy &&
+            !move.fixImports &&
+            importLanguage(move.fromAbs) !== null &&
+            importLanguage(move.fromAbs) === importLanguage(move.toAbs)
+    );
+    if (loose.length === 0 || options.onWarning === undefined) {
+        return;
+    }
+
+    let wanted: FileEdit[];
+    try {
+        wanted = planImportFixes({
+            moves: loose.map((move) => ({ ...move, fixImports: true, widen: true })),
+            cwd,
+            read,
+            projectFiles: [...new Set(loose.flatMap((move) => [move.fromAbs, move.toAbs]))],
+        });
+    } catch (error) {
+        const reason = error instanceof Error ? error.message.split("\n")[0] : String(error);
+        options.onWarning(
+            `${loose[0].label}: no import follows a move without imports=fix, and here it finds: ${reason}`
+        );
+        return;
+    }
+
+    const open = wanted.filter(({ file, ops = [] }) => {
+        const abs = path.resolve(cwd, file);
+        return ops.some((op) => !("find" in op && typeof op.find === "string" && options.isHandled?.(abs, op.find)));
+    });
+    const files = [...new Set(open.map(({ file }) => path.relative(cwd, path.resolve(cwd, file))))];
+    if (files.length > 0) {
+        options.onWarning(
+            `${loose.map((move) => move.label).join(", ")}: no import follows a move without imports=fix, which would also change ${files.join(", ")} and each file that imports what moved`
+        );
+    }
 }
 
 /**
@@ -734,6 +845,7 @@ interface ExpandOneParams {
     cutLines: Map<string, Set<number>>;
     /** Every target and block text the batch pastes, to name a block pasted twice. */
     pasted: Set<string>;
+    members: MemberState;
     edits: FileEdit[];
     warn?: (message: string) => void;
 }
@@ -746,6 +858,7 @@ function expandOne({
     created,
     cutLines,
     pasted,
+    members,
     edits,
     warn,
 }: ExpandOneParams): PlannedMove {
@@ -856,7 +969,10 @@ function expandOne({
     }
 
     pasted.add(pastedKey);
-    if (replaced === undefined && move.symbol !== undefined && !targetIsNew) {
+    const member = memberOf({ move, source, block, fromAbs, toAbs, anchor, label, state: members, edits, warn });
+    const extension = member === null ? "" : `${toAbs}\0${member.home.header}`;
+    const text = member?.text ?? block.text;
+    if (replaced === undefined && member === null && move.symbol !== undefined && !targetIsNew) {
         const targetText = created.get(toAbs) ?? readAbs(toAbs) ?? "";
         if (targetText.split("\n").some((line) => DECLARATION(move.symbol ?? "").test(line))) {
             warn?.(
@@ -869,27 +985,33 @@ function expandOne({
     if (replaced !== undefined && replaced.text === block.text) {
         warn?.(`${label}: ${move.to} already holds this exact block, so nothing is pasted`);
     } else {
+        const origin: PastedBlock = {
+            mode: copy ? "copy" : "cut",
+            from: move.from,
+            lines: [block.start + 1, block.end + 1],
+            sha256: hash,
+        };
         edits.push({
             file: move.to,
             ...(targetIsNew ? { createWith: createWith ?? "" } : {}),
             ops: [
-                pasteOp({
-                    anchor,
-                    replaced,
-                    block,
-                    label,
-                    startsFile,
-                    target: readAbs(toAbs),
-                    pasted: {
-                        mode: copy ? "copy" : "cut",
-                        from: move.from,
-                        lines: [block.start + 1, block.end + 1],
-                        sha256: hash,
-                    },
-                }),
+                member === null
+                    ? pasteOp({ anchor, replaced, block, label, startsFile, target: readAbs(toAbs), pasted: origin })
+                    : pasteMember({
+                          target: readAbs(toAbs),
+                          home: member.home,
+                          text,
+                          previous: members.last.get(extension),
+                          startsFile,
+                          label: `${label}: paste into ${member.home.header}`,
+                          pasted: origin,
+                      }),
             ],
-            expectAfter: [landmark(block.text)],
+            expectAfter: [landmark(text)],
         });
+        if (member !== null) {
+            members.last.set(extension, text);
+        }
     }
 
     return {
@@ -911,6 +1033,69 @@ function expandOne({
     };
 }
 
+/** How a block that is cut out of a Swift type lands in an extension of it; null when it is pasted as it is. */
+function memberOf({
+    move,
+    source,
+    block,
+    fromAbs,
+    toAbs,
+    anchor,
+    label,
+    state,
+    edits,
+    warn,
+}: {
+    move: MoveSpec;
+    source: string;
+    block: LocatedBlock;
+    fromAbs: string;
+    toAbs: string;
+    anchor: MoveAnchor;
+    label: string;
+    state: MemberState;
+    edits: FileEdit[];
+    warn?: (message: string) => void;
+}): SwiftMemberMove | null {
+    if (!fromAbs.endsWith(".swift") || !toAbs.endsWith(".swift") || anchor !== "end") {
+        return null;
+    }
+
+    if (move.members !== "extension" || move.mode === "copy") {
+        const home = swiftTypeAt(source, block.start);
+        if (home !== null) {
+            warn?.(
+                `${label}: it is a member of ${home}, and in ${move.to} it stands outside of every type; put "extension ${home} {" and "}" around it`
+            );
+        }
+
+        return null;
+    }
+
+    const route = state.along.get(routeOf(fromAbs, toAbs)) ?? [];
+    const plan = planSwiftMember({
+        source,
+        block,
+        from: move.from,
+        to: move.to,
+        widen: move.visibility === "widen",
+        along: route.filter((other) => other.start !== block.start),
+    });
+    const ops = (plan?.sourceOps ?? []).flatMap(({ line, op }) => {
+        const key = `${fromAbs}\0${line}`;
+        if (state.widened.has(key)) {
+            return [];
+        }
+
+        state.widened.add(key);
+        return [op];
+    });
+    if (ops.length > 0) {
+        edits.push({ file: move.from, ops });
+    }
+
+    return plan;
+}
 interface PasteParams {
     anchor: MoveAnchor;
     /** The target block `at: { replace }` swaps out. */

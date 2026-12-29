@@ -25,7 +25,9 @@ import {
     runsAtLoadText,
     selectTsReader,
     type TsReader,
+    textReader,
 } from "../move-imports-ts";
+import type { ImportRequest } from "../types";
 import type { CheckInput, CheckNote, PlannedFile, PrewriteResult } from "./types";
 
 const CODE_FILE = /\.(?:[mc]?ts|tsx|jsx?|mjs)$/i;
@@ -1079,7 +1081,7 @@ const insertionBefore = (text: string, offset: number): number => {
 };
 
 /** Where the first import of a file goes: under a shebang, directives and a file comment that stands apart. */
-const topOf = (text: string): number => {
+export const topOf = (text: string): number => {
     const head = /^\uFEFF?(?:#![^\n]*\n)?(?:[ \t]*(['"])use [\w ]+\1;?[ \t]*\r?\n)*/.exec(text)?.[0] ?? "";
     const apart = /^(?:\s*(?:\/\*(?:[^*]|\*(?!\/))*\*\/|(?:\/\/[^\n]*\n)+)[ \t]*\r?\n(?:[ \t]*\r?\n)+)+/.exec(
         text.slice(head.length)
@@ -1088,11 +1090,25 @@ const topOf = (text: string): number => {
     return head.length + (apart?.[0].length ?? 0) + blank.length;
 };
 
-const planFile = (tools: Tools, target: Analysis, additions: Addition[]): Edit[] => {
+interface PlanOptions {
+    /** Modules to load for what they do, with no name. */
+    bare?: string[];
+    /** The caller said "type", so it is marked even where no file nearby shows how. */
+    markTypes?: boolean;
+}
+
+const planFile = (
+    tools: Tools,
+    target: Analysis,
+    additions: Addition[],
+    { bare = [], markTypes = false }: PlanOptions = {}
+): Edit[] => {
     const { after } = target.file;
     const eol = dominantEol(after);
     const style = styleOf(target);
-    const marker = additions.some((addition) => addition.typeOnly) ? typeMarker(tools, target) : null;
+    const marker = additions.some((addition) => addition.typeOnly)
+        ? (typeMarker(tools, target) ?? (markTypes ? "statement" : null))
+        : null;
     const drafts: Draft[] = target.statements
         .filter((statement) => statement.keyword === "import")
         .map((statement) => ({
@@ -1105,6 +1121,8 @@ const planFile = (tools: Tools, target: Analysis, additions: Addition[]): Edit[]
         }));
     for (const draft of drafts) {
         trimStatement(draft, target);
+        // Before the additions: a value can join a statement only once it is no type import.
+        upgradeStatement(draft, target);
     }
 
     const fresh = additions.filter((addition) => !joinStatement(tools, target, drafts, addition, marker));
@@ -1112,7 +1130,11 @@ const planFile = (tools: Tools, target: Analysis, additions: Addition[]): Edit[]
     const behind = new Map<number, string[]>();
     const top: string[] = [];
     const statements = drafts.map((draft) => draft.statement);
-    const ordered = newStatements(fresh, style, marker).sort(
+    const loads = bare.map((specifier) => ({
+        specifier,
+        text: `import ${style.quote}${specifier}${style.quote}${style.semicolon ? ";" : ""}`,
+    }));
+    const ordered = [...newStatements(fresh, style, marker), ...loads].sort(
         (a, b) =>
             Number(a.specifier.startsWith(".")) - Number(b.specifier.startsWith(".")) ||
             a.specifier.localeCompare(b.specifier)
@@ -1134,7 +1156,6 @@ const planFile = (tools: Tools, target: Analysis, additions: Addition[]): Edit[]
     const edits: Edit[] = [];
     for (const [index, draft] of drafts.entries()) {
         const { statement } = draft;
-        upgradeStatement(draft, target);
         const changed = draft.notes.length > 0;
         const above = before.get(index) ?? [];
         const below = behind.get(index) ?? [];
@@ -1231,6 +1252,126 @@ const applyEdits = (file: PlannedFile, edits: Edit[]): { content: string; change
     };
 };
 
+/** `a`, `a as b` or `default as b`; null for anything else. */
+const readName = (text: string): { imported: string; local: string } | null => {
+    const [, imported, local] =
+        /^([\p{ID_Start}$_][\p{ID_Continue}$]*)(?:\s+as\s+([\p{ID_Start}$_][\p{ID_Continue}$]*))?$/u.exec(
+            text.trim()
+        ) ?? [];
+    return imported === undefined ? null : { imported, local: local ?? imported };
+};
+
+/**
+ * What an `imports` key asks for, merged into the import lines of `text`. A name that is there already stays as it is,
+ * but a type import becomes a value import when the name is asked for as a value. A name that something else binds is a
+ * problem and nothing changes. Read with patterns: loading the compiler costs more than the edit.
+ */
+export const mergeImports = ({
+    abs,
+    text,
+    requests,
+}: {
+    abs: string;
+    text: string;
+    requests: ImportRequest[];
+}): { content: string } | { problem: string } => {
+    const statements = textReader.imports(text, abs);
+    if (/\.c?jsx?$/i.test(abs) && statements.length === 0 && /\brequire\s*\(|\bmodule\.exports\b/.test(text)) {
+        return { problem: "a CommonJS file takes no import line; write the require yourself" };
+    }
+
+    const resolver = createResolver();
+    const tools: Tools = {
+        reader: textReader,
+        // A module that this run creates is not on the disk yet: its path still says which one it is.
+        resolver: {
+            ...resolver,
+            resolve: (from, specifier) =>
+                resolver.resolve(from, specifier) ??
+                (specifier.startsWith(".")
+                    ? { abs: join(dirname(from), specifier), via: { kind: "relative", ext: "" } }
+                    : null),
+        },
+        planned: new Map([[abs, text]]),
+        warnings: [],
+    };
+    const moduleAt = (specifier: string): string => moduleOf(tools, abs, specifier)?.module ?? specifier;
+    const bound = boundNames(tools, text, abs).all;
+    const bindings = bindingsOf(tools, text, abs);
+    const typed = new Set(
+        statements.flatMap((statement) =>
+            [
+                ...(statement.named ?? []).filter((entry) => statement.typeOnly || /^type\s/.test(entry.raw)),
+                ...[statement.defaultName, statement.namespace].flatMap((local) =>
+                    statement.typeOnly && local !== undefined ? [{ local }] : []
+                ),
+            ].map((entry) => entry.local)
+        )
+    );
+    const additions: Addition[] = [];
+    const bare: string[] = [];
+    const upgraded = new Set<string>();
+    for (const { from, names = [], types = [], default: defaultName, namespace } of requests) {
+        const module = moduleAt(from);
+        const wanted: { name: string; kind: BindingKind; typeOnly: boolean }[] = [
+            ...(defaultName === undefined ? [] : [{ name: defaultName, kind: "default" as const, typeOnly: false }]),
+            ...(namespace === undefined ? [] : [{ name: namespace, kind: "namespace" as const, typeOnly: false }]),
+            ...names.map((name) => ({
+                name: name.replace(/^type\s+/, ""),
+                kind: "named" as const,
+                typeOnly: /^type\s/.test(name),
+            })),
+            ...types.map((name) => ({ name, kind: "named" as const, typeOnly: true })),
+        ];
+        if (wanted.length === 0 && !statements.some((statement) => moduleAt(statement.specifier) === module)) {
+            bare.push(from);
+        }
+
+        for (const { name: written, kind, typeOnly } of wanted) {
+            const name = readName(written);
+            if (name === null || (kind !== "named" && name.imported !== name.local)) {
+                return { problem: `"${written}" is no name to import; write "name" or "name as alias"` };
+            }
+
+            if (typeOnly && /\.[mc]?jsx?$/i.test(abs)) {
+                return { problem: `a JavaScript file imports no types (${written})` };
+            }
+
+            const { local } = name;
+            const imported = kind === "default" ? "default" : kind === "namespace" ? local : name.imported;
+            const there = bindings.get(local);
+            if (there !== undefined) {
+                const same = moduleAt(there.specifier) === module && there.imported === imported;
+                if (!same || (there.kind === "namespace") !== (kind === "namespace")) {
+                    return { problem: `${local} is imported from "${there.specifier}" already` };
+                }
+
+                if (!typeOnly && typed.has(local)) {
+                    upgraded.add(local);
+                }
+
+                continue;
+            }
+
+            if (bound.has(local)) {
+                return { problem: `${local} is declared in this file already` };
+            }
+
+            const twin = additions.find((addition) => addition.name === local);
+            if (twin === undefined) {
+                additions.push({ name: local, imported, kind, module, specifier: from, typeOnly });
+            } else if (twin.module !== module || twin.imported !== imported) {
+                return { problem: `${local} is asked for from two modules` };
+            } else if (!typeOnly) {
+                twin.typeOnly = false;
+            }
+        }
+    }
+
+    const file: PlannedFile = { file: abs, abs, before: text, after: text };
+    const target: Analysis = { file, statements, missing: [], unused: new Set(), upgraded };
+    return { content: applyEdits(file, planFile(tools, target, additions, { bare, markTypes: true })).content };
+};
 export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => {
     const result: PrewriteResult = { contents: new Map(), changes: [], warnings: [] };
     const eligible = input.files.filter(
