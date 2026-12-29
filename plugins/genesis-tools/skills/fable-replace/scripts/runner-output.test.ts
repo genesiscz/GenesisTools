@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { FableReplaceError } from "./internal";
-import { mergeFileEdits, run, simpleDiff } from "./sweep-many-files";
+import { externalParseError, mergeFileEdits, run, simpleDiff } from "./sweep-many-files";
 import type { FileEdit, RunParams, RunReport, VerifyControl } from "./types";
 
 // The runner's output levels and its new checks: "stat" prints one header line per file with +N -M, a FileEdit's own
@@ -66,6 +66,12 @@ const failed = async (params: RunParams): Promise<{ error: FableReplaceError; li
 const literal = (file: string, find: string, replace: string): FileEdit => ({ file, ops: [{ find, replace }] });
 
 const HEADER_STAT = /^(\S+) \((edited|renamed|created|deleted)\) \+(\d+) -(\d+)$/;
+
+/** What the runner says about the first file of a batch that broke it. */
+const refusalOf = async (edits: FileEdit[]): Promise<string> => {
+    const { error } = await failed({ cwd: dir, edits, verbose: false });
+    return error.report?.files[0]?.postConditionFailures.join("\n") ?? "";
+};
 
 beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "runner-output-"));
@@ -304,5 +310,61 @@ describe("the verify control", () => {
         expect(report?.verify?.control).toBe("missed");
         expect(read("verify/sub/v.ts")).toBe("export const v = 3;\n");
         expect(fs.existsSync(path.join(dir, "verify", "sub", control.probeName))).toBe(false);
+    });
+});
+
+describe("a refusal for text that does not parse names the place", () => {
+    test("each of two errors has its line, its text and its op; one error too, and nothing is written", async () => {
+        const text = "export const one = 1;\nexport const two = 2;\nexport const three = 3;\n";
+        put("parse/two.ts", text);
+        const both = await refusalOf([
+            {
+                file: "parse/two.ts",
+                ops: [
+                    { find: "export const one = 1;", replace: 'export const one = "a "b"";' },
+                    { find: "export const three = 3;", replace: 'export const three = "c "d"";' },
+                ],
+            },
+        ]);
+        expect(both).toContain(
+            '2 errors: BuildMessage: Expected ";" but found "b" at line 1:24 → "export const one = "a "b"";" (op 1)'
+        );
+        expect(both).toContain('at line 3:26 → "export const three = "c "d"";" (op 2)');
+        const one = await refusalOf([literal("parse/two.ts", "export const two = 2;", 'export const two = "a "b"";')]);
+        expect(one).toContain('at line 2:24 → "export const two = "a "b"";"');
+        expect(one).not.toContain("errors");
+        expect(one).not.toContain("(op");
+        expect(read("parse/two.ts")).toBe(text);
+    });
+
+    test("a name declared twice names its first line, and more than three errors are counted", async () => {
+        put("parse/names.ts", "const a = 1;\nconst b = 2;\n");
+        expect(await refusalOf([literal("parse/names.ts", "const b = 2;", "const a = 2;")])).toContain(
+            '"a" has already been declared at line 2:7 → "const a = 2;", first declared at line 1'
+        );
+        put("parse/many.ts", "const a = 1;\n");
+        const again = Array.from({ length: 5 }, () => "const a = 1;").join("\n");
+        expect(await refusalOf([literal("parse/many.ts", "const a = 1;", again)])).toContain("; and 1 more");
+    });
+
+    test("an error of an external parser carries the source line it means", () => {
+        const fake = (output: string): string[] => [
+            "sh",
+            "-c",
+            `cat > /dev/null; printf '%s\\n' "$0" >&2; exit 1`,
+            output,
+        ];
+        const source = "struct A {\n    let x: Int = = 3\n}\n";
+        expect(externalParseError(fake("<stdin>:2:18: error: expected initial value after '='"), source)).toMatchObject(
+            {
+                message: "sh: expected initial value after '=' at line 2:18 → \"let x: Int = = 3\"",
+                ran: true,
+            }
+        );
+        expect(
+            externalParseError(fake("PHP Parse error: unexpected token in Standard input code on line 2"), source)
+        ).toMatchObject({
+            message: 'sh: PHP Parse error: unexpected token in Standard input code on line 2 → "let x: Int = = 3"',
+        });
     });
 });
