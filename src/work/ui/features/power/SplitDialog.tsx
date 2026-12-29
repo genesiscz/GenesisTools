@@ -80,7 +80,7 @@ function SplitForm({ data, onClose, selection, source: from }: { data: ShowResul
         const before = { acceptance: source.acceptance ?? null, body: source.body ?? null };
 
         try {
-            const made = await runBatch(client, {
+            const { ids: made, undo } = await runBatch(client, {
                 project: source.project,
                 calls: splitCalls({ ...source, parent }, lines, plan),
                 label: (refs) => `Split "${source.title}" into ${refs.length} ${refs.length === 1 ? "item" : "items"}`,
@@ -96,7 +96,8 @@ function SplitForm({ data, onClose, selection, source: from }: { data: ShowResul
                     : `Made "${title.trim()}" from ${picked.size} lines`,
                 first === undefined
                     ? undefined
-                    : () => openItem(mode === "children" ? source.id : first, source.project)
+                    : () => openItem(mode === "children" ? source.id : first, source.project),
+                undo
             );
             kept.clear();
             onClose();

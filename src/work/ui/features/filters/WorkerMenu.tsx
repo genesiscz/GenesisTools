@@ -9,6 +9,7 @@ import { type SessionRow, useSessions } from "@app/work/ui/components/pickers/da
 import { useNumberPick } from "@app/work/ui/components/pickers/number-pick";
 import { WorkerFaceView } from "@app/work/ui/components/WorkerName";
 import { workerFace } from "@app/work/ui/components/worker-face";
+import { type ItemWrite, writeEach } from "@app/work/ui/features/filters/menu-writes";
 import {
     ItemChip,
     MENU_ITEM_CLASS,
@@ -16,7 +17,7 @@ import {
     readDryRun,
     useAfterFirstFrame,
 } from "@app/work/ui/features/filters/StateMenu";
-import { useItem, useStateVerb, useWorkWrite } from "@app/work/ui/lib/hooks";
+import { useItem, useStateVerb, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import {
     Command,
     CommandEmpty,
@@ -25,7 +26,7 @@ import {
     CommandItem,
     CommandList,
 } from "@genesiscz/utils/ui/components/command";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 /** Me takes 1 and Nobody the last number, so the unfiltered list shows this many sessions. */
@@ -42,6 +43,23 @@ function matches(session: SessionRow, needle: string): boolean {
     return [session.title, session.sessionId, session.harness, session.harnessLabel, session.model].some(
         (word) => word?.toLowerCase().includes(needle) === true
     );
+}
+
+/**
+ * The rows in their order. A search puts the sessions it found first and keeps Me and Nobody only when the words start
+ * their name, so Enter never claims or releases while a person searches for a session.
+ */
+export function orderChoices<T extends { label: string }>(
+    needle: string,
+    me: T,
+    sessions: readonly T[],
+    nobody: T
+): T[] {
+    if (needle === "") {
+        return [me, ...sessions, nobody];
+    }
+
+    return [...sessions, ...[me, nobody].filter((choice) => choice.label.toLowerCase().startsWith(needle))];
 }
 
 interface Choice {
@@ -75,52 +93,64 @@ export function WorkerMenu({ refs, onDone }: { refs: readonly string[]; onDone: 
     const [error, setError] = useState<string | undefined>();
     const needle = typed.trim().toLowerCase();
 
-    const assign = async (assignee: string | null) => {
-        for (const ref of refs) {
-            await edit.mutateAsync({ params: { ref, assignee }, call: { project } });
+    const client = useQueryClient();
+    const assignWrite = (ref: string, assignee: string | null): ItemWrite => {
+        const params = { ref, assignee };
+        const send = () => edit.mutateAsync({ params, call: { project }, undo: false });
+        return { method: "edit", params, project, send };
+    };
+    const claimWrite = (ref: string): ItemWrite => {
+        const params = { ref };
+        return { method: "claim", params, project, send: () => claim.mutateAsync({ params, undo: false }) };
+    };
+    /** Each item's own state and assignee decide what Nobody does to it. */
+    const nobodyWrites = async (ref: string): Promise<ItemWrite[]> => {
+        const { item: now } = await client.fetchQuery({ ...workQuery("show", { ref }), staleTime: 0 });
+        const params = { ref };
+        const writes: ItemWrite[] = [];
+
+        if (now.state === "active") {
+            writes.push({
+                method: "release",
+                params,
+                project,
+                send: () => release.mutateAsync({ params, undo: false }),
+            });
         }
+
+        if (now.fields.assignee !== undefined) {
+            writes.push(assignWrite(ref, null));
+        }
+
+        return writes;
     };
 
     const active = shown?.state === "active";
     const assignee = shown?.fields.assignee;
     const live = liveOf(sessions.data ?? [], project).filter((session) => needle === "" || matches(session, needle));
-    const choices: Choice[] = [
-        {
-            key: "me",
-            label: "Me",
-            hint: "claims it",
-            ...(mine.data?.refusal !== undefined ? { refusal: mine.data.refusal } : {}),
-            run: async () => {
-                for (const ref of refs) {
-                    await claim.mutateAsync({ params: { ref } });
-                }
-            },
-        },
-        ...live.slice(0, needle === "" ? SHOWN_SESSIONS : undefined).map((session) => ({
-            key: session.sessionId,
-            session,
-            label: session.title ?? session.sessionId,
-            hint: "",
-            run: () => assign(session.sessionId),
-        })),
-        {
-            key: "nobody",
-            label: "Nobody",
-            hint: active ? "releases it" : "clears the assignee",
-            ...(!several && !active && assignee === undefined ? { refusal: "Nobody holds it now." } : {}),
-            run: async () => {
-                if (active) {
-                    for (const ref of refs) {
-                        await release.mutateAsync({ params: { ref } });
-                    }
-                }
-
-                if (assignee !== undefined || several) {
-                    await assign(null);
-                }
-            },
-        },
-    ];
+    const me: Choice = {
+        key: "me",
+        label: "Me",
+        hint: "claims it",
+        ...(mine.data?.refusal !== undefined ? { refusal: mine.data.refusal } : {}),
+        run: () => writeEach({ client, refs, done: "Claimed", writesOf: (ref) => [claimWrite(ref)] }),
+    };
+    const found: Choice[] = live.slice(0, needle === "" ? SHOWN_SESSIONS : undefined).map((session) => ({
+        key: session.sessionId,
+        session,
+        label: session.title ?? session.sessionId,
+        hint: "",
+        run: () =>
+            writeEach({ client, refs, done: "Assigned", writesOf: (ref) => [assignWrite(ref, session.sessionId)] }),
+    }));
+    const nobody: Choice = {
+        key: "nobody",
+        label: "Nobody",
+        hint: several ? "releases and clears the assignee" : active ? "releases it" : "clears the assignee",
+        ...(!several && !active && assignee === undefined ? { refusal: "Nobody holds it now." } : {}),
+        run: () => writeEach({ client, refs, done: "Cleared the worker of", writesOf: nobodyWrites }),
+    };
+    const choices = orderChoices(needle, me, found, nobody);
 
     const pick = (choice: Choice | undefined) => {
         if (choice === undefined || choice.refusal !== undefined || shown === undefined || busy) {

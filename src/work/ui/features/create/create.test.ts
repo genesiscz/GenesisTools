@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { createUndoStack } from "@app/work/ui/lib/undo";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { convertNotes, defaultConvertTarget } from "../power/convert";
 import { duplicateCalls, duplicateTitle } from "../power/duplicate";
@@ -559,6 +560,35 @@ describe("the create panel", () => {
 
         expect(next).toMatchObject({ project: "demo", parent: "w_aaaaaaaa", severity: "high", text: "", body: "" });
         expect([...next.tags].sort()).toEqual(["billing", "perf"]);
+    });
+
+    it("keeps an estimate the title set for the next item, and the typed words of one the field set", () => {
+        const draft = initialDraft({ project: "demo" }, parseLastUsed(null), undefined);
+        const nextEstimate = (typed: typeof draft) =>
+            nextDraft(typed, mergeQuick(typed, parseQuickAdd(typed.text)), undefined).estimate;
+
+        expect(nextEstimate({ ...draft, text: "Retry ~3h" })).toBe("3");
+        expect(nextEstimate({ ...draft, text: "Retry", estimate: "2d" })).toBe("2d");
+    });
+
+    it("takes back the new item from its own note after a later write, and leaves the later one", async () => {
+        const ran: string[] = [];
+        const silent = { pushed: () => {}, undone: () => {}, redone: () => {}, failed: () => {} };
+        const stack = createUndoStack(silent);
+        const entry = (label: string) => ({
+            label,
+            undo: async () => {
+                ran.push(label);
+            },
+        });
+        const created = entry("created");
+        stack.push(created);
+        stack.push(entry("later"));
+
+        expect(await stack.undo(created)).toBe(created);
+        expect(await stack.undo(created)).toBeUndefined();
+        expect(ran).toEqual(["created"]);
+        expect(stack.peekUndo()?.label).toBe("later");
     });
 
     it("says why an undone create is dropped", () => {

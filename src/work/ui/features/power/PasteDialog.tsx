@@ -81,7 +81,7 @@ export function PasteDialog({
         const calls = pasteCalls(parsed.rows, { parent, type, withChecked });
 
         try {
-            const created = await runBatch(client, {
+            const { ids: created, undo } = await runBatch(client, {
                 project,
                 calls,
                 label: (refs) => `Created ${refs.length} items`,
@@ -89,7 +89,8 @@ export function PasteDialog({
             const first = created[0];
             madeNote(
                 `Created ${created.length} items${parentItem.data !== undefined ? ` under "${parentItem.data.item.title}"` : ""}`,
-                first === undefined ? undefined : () => openItem(parent ?? first, project)
+                first === undefined ? undefined : () => openItem(parent ?? first, project),
+                undo
             );
             kept.clear();
             onClose();

@@ -9,17 +9,17 @@ import {
     viewPatch,
     viewsFor,
 } from "@app/work/ui/features/filters/filters";
-import { keyTarget } from "@app/work/ui/features/filters/ItemKeys";
+import { keyTarget, openItemProperty } from "@app/work/ui/features/filters/ItemKeys";
 import { KeyCaps, KeySheet } from "@app/work/ui/features/filters/KeySheet";
 import { onPaletteRequest, type PaletteRequest } from "@app/work/ui/features/filters/palette";
 import { ItemChip, StateMenu } from "@app/work/ui/features/filters/StateMenu";
 import { useWebViews } from "@app/work/ui/features/filters/views-store";
 import { WorkerMenu } from "@app/work/ui/features/filters/WorkerMenu";
 import { copyText } from "@app/work/ui/features/share/clipboard";
-import { currentCommands, runCommand, useCommands } from "@app/work/ui/lib/commands";
+import { currentCommands, useCommands } from "@app/work/ui/lib/commands";
 import { openCreate } from "@app/work/ui/lib/create";
 import { useItem, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
-import { letterKeysOn, useWorkKeys, WORK_KEYS, type WorkKeyId } from "@app/work/ui/lib/keys";
+import { isCharacterPress, letterKeysOn, useWorkKeys, WORK_KEYS, type WorkKeyId } from "@app/work/ui/lib/keys";
 import { parseWorkSearch, patchWorkSearch, type WorkSearch, type WorkView } from "@app/work/ui/lib/search";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
@@ -383,17 +383,20 @@ function Palette({ project, request, pointed, onDone, onPick, onAfterClose, onSh
         const view = onWorkspace ? (parseWorkSearch(rawSearch).view ?? itemSettings.defaultView) : undefined;
         const onRow = pointed.row === ref;
 
-        /** An action only the item keys can open: it runs their command, which acts on the item a key would. */
-        const byCommand = (id: string): (() => void) | undefined =>
-            pointed.keys === ref && registered.some((command) => command.id === id)
-                ? () => void runCommand(id)
+        /**
+         * A property dialog of the item keys, opened for this item. Their command reads the target again when it runs,
+         * and with the focus in the menu that is the grid's row, not the open detail the menu was opened from.
+         */
+        const byProperty = (property: "severity" | "tags" | "due"): (() => void) | undefined =>
+            pointed.keys === ref && registered.some((command) => command.id === `item-${property}`)
+                ? () => openItemProperty(property, ref)
                 : undefined;
 
         /** An action only the grid can run: its own key, sent once the menu is gone. */
         const byGridKey = (id: ItemKeyId): (() => void) | undefined => {
             const keys = keysOf(id);
 
-            if (!onRow || keys === undefined || (!keys.includes("+") && !letterKeysOn())) {
+            if (!onRow || keys === undefined || (isCharacterPress(keys) && !letterKeysOn())) {
                 return undefined;
             }
 
@@ -403,9 +406,9 @@ function Palette({ project, request, pointed, onDone, onPick, onAfterClose, onSh
         const ordering = (id: ItemKeyId) => (view === "tree" ? byGridKey(id) : undefined);
         const runs: Record<ItemKeyId, (() => void) | undefined> = {
             "set-state": () => onPick({ kind: "state", ref }),
-            "set-severity": byCommand("item-severity"),
-            "set-tags": byCommand("item-tags"),
-            "set-due": byCommand("item-due"),
+            "set-severity": byProperty("severity"),
+            "set-tags": byProperty("tags"),
+            "set-due": byProperty("due"),
             assign: () => onPick({ kind: "worker", ref }),
             claim: () => claim.mutate({ params: { ref }, call: { project: itemProject } }),
             "copy-ref": () => void copyText(ref, `Copied ${ref}`),

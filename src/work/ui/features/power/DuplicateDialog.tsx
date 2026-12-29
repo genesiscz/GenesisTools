@@ -119,7 +119,7 @@ function DuplicateForm({ data, mode, onClose }: { data: ShowResult; mode: Duplic
                     children: mode === "duplicate" && withChildren ? children : [],
                 }
             );
-            const made = await runBatch(client, {
+            const { ids: made, undo } = await runBatch(client, {
                 project: source.project,
                 calls,
                 label: (refs) => (refs.length === 1 ? `Created "${title.trim()}"` : `Created ${refs.length} items`),
@@ -129,7 +129,8 @@ function DuplicateForm({ data, mode, onClose }: { data: ShowResult; mode: Duplic
                 mode === "duplicate"
                     ? `Duplicated "${source.title}"${made.length > 1 ? ` with ${made.length - 1} items below it` : ""}`
                     : `Created "${title.trim()}", linked to "${source.title}"`,
-                first === undefined ? undefined : () => openItem(first, source.project)
+                first === undefined ? undefined : () => openItem(first, source.project),
+                undo
             );
             kept.clear();
             onClose();

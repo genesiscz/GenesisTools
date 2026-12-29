@@ -11,9 +11,10 @@ import { useNumberPick } from "@app/work/ui/components/pickers/number-pick";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { verbEffect, verbKept, verbMissing } from "@app/work/ui/components/verb-words";
 import { VerbDialog } from "@app/work/ui/features/board/VerbDialog";
+import { type ItemWrite, writeEach } from "@app/work/ui/features/filters/menu-writes";
 import { callWorkLoose } from "@app/work/ui/lib/api";
 import { clearDraft, FINISH_COMMITS_FIELD, useKeptField, verbField } from "@app/work/ui/lib/drafts";
-import { useItem, useStateVerb, writeWorkLoose } from "@app/work/ui/lib/hooks";
+import { useItem, useStateVerb, workQuery, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { stateFace } from "@app/work/ui/lib/vocab";
 import {
@@ -109,10 +110,10 @@ export function MenuShell({
     );
 }
 
-type MenuVerb = "unaccept" | "accept" | "release" | "claim" | "finish" | "confirm" | "drop" | "reopen";
+export type MenuVerb = "unaccept" | "accept" | "release" | "claim" | "finish" | "confirm" | "drop" | "reopen";
 
 /** The verb that reaches a state from the state the item has now. */
-function verbFor(target: ItemState, from: string): MenuVerb {
+export function verbFor(target: ItemState, from: string): MenuVerb {
     switch (target) {
         case "spotted":
             return "unaccept";
@@ -135,6 +136,21 @@ type AskingVerb = "finish" | "drop" | "reopen";
 
 function asksWords(verb: MenuVerb): verb is AskingVerb {
     return verb === "finish" || verb === "drop" || verb === "reopen";
+}
+
+export interface VerbStep {
+    ref: string;
+    verb: MenuVerb;
+}
+
+/**
+ * The verb each item takes to reach a state, from its own state: Open releases an active item and accepts a spotted
+ * one. Of several items, one that is in the state already is left alone.
+ */
+export function verbSteps(target: ItemState, refs: readonly string[], stateOf: (ref: string) => string): VerbStep[] {
+    return refs.flatMap((ref) =>
+        refs.length > 1 && stateOf(ref) === target ? [] : [{ ref, verb: verbFor(target, stateOf(ref)) }]
+    );
 }
 
 const WORDS: Record<AskingVerb, { label: string; placeholder: string; run: string }> = {
@@ -226,8 +242,11 @@ export function useAfterFirstFrame(): boolean {
 
 const MOST_DRY_REFS = 10;
 
-/** One state row's answer over the refs: refused only when every ref refuses; the notes of all, once each. */
-function mergeAnswers(answers: (DryAnswer | undefined)[]): DryAnswer | undefined {
+/**
+ * One state row's answer over the refs: refused only when every ref refuses; the notes of all, once each. `unasked`
+ * counts the items no dry run was sent for, so their answer is open and the row is not refused.
+ */
+export function mergeAnswers(answers: (DryAnswer | undefined)[], unasked = 0): DryAnswer | undefined {
     const read = answers.filter((answer): answer is DryAnswer => answer !== undefined);
 
     if (read.length === 0 || read.length < answers.length) {
@@ -238,6 +257,10 @@ function mergeAnswers(answers: (DryAnswer | undefined)[]): DryAnswer | undefined
     const taken = read.find((answer) => answer.refusal === undefined);
 
     if (taken === undefined) {
+        if (unasked > 0) {
+            return { notes };
+        }
+
         return { refusal: read[0]?.refusal, notes };
     }
 
@@ -254,9 +277,7 @@ interface Row {
     notes: string[];
 }
 
-function rowOf(state: ItemState, from: string, several: boolean, answer: DryAnswer | undefined): Row {
-    const verb = verbFor(state, from);
-
+function rowOf(state: ItemState, from: string, several: boolean, verb: MenuVerb, answer: DryAnswer | undefined): Row {
     if (!several && state === from) {
         return { state, verb, current: true, hint: "now", notes: [] };
     }
@@ -283,25 +304,36 @@ export function StateMenu({ refs, onDone }: { refs: readonly string[]; onDone: (
     const { settings } = useWorkSettings(project);
     const ready = useAfterFirstFrame();
     const from = shown?.state ?? "";
+    // Each item's own state decides its verb, so several items are all read before a row can be picked.
+    const others = useQueries({ queries: refs.slice(1).map((ref) => workQuery("show", { ref })) });
+    const othersRead = others.every((query) => !query.isPending);
+    const stateOf = (ref: string): string => others[refs.indexOf(ref) - 1]?.data?.item.state ?? from;
     const dryRefs = refs.slice(0, MOST_DRY_REFS);
     const answers = useQueries({
         queries: ITEM_STATES.flatMap((target) =>
             dryRefs.map((ref) => ({
-                queryKey: ["work", "dry-run", target, verbFor(target, from), ref],
-                queryFn: () => readDryRun(verbFor(target, from), ref, project),
-                enabled: ready && shown !== undefined && (several || target !== from),
+                queryKey: ["work", "dry-run", target, verbFor(target, stateOf(ref)), ref],
+                queryFn: () => readDryRun(verbFor(target, stateOf(ref)), ref, project),
+                enabled: ready && shown !== undefined && othersRead && (several || target !== from),
                 staleTime: 10_000,
             }))
         ),
     });
-    const rows = ITEM_STATES.map((state, at) =>
-        rowOf(
+    const rows = ITEM_STATES.map((state, at) => {
+        const verbs = verbSteps(state, refs, stateOf).map((step) => step.verb);
+
+        return rowOf(
             state,
             from,
             several,
-            mergeAnswers(answers.slice(at * dryRefs.length, (at + 1) * dryRefs.length).map((query) => query.data))
-        )
-    );
+            // A verb that asks for words names the row, so the words are asked when any item needs them.
+            verbs.find(asksWords) ?? verbs[0] ?? verbFor(state, from),
+            mergeAnswers(
+                answers.slice(at * dryRefs.length, (at + 1) * dryRefs.length).map((query) => query.data),
+                refs.length - dryRefs.length
+            )
+        );
+    });
 
     const client = useQueryClient();
     const writes = {
@@ -319,56 +351,82 @@ export function StateMenu({ refs, onDone }: { refs: readonly string[]; onDone: (
     const [typed, setTyped] = useState("");
     const [picked, setPicked] = useState<string | undefined>();
 
-    const run = async (verb: MenuVerb, text: string, commits: string[]) => {
+    const writeOf = ({ ref, verb }: VerbStep, text: string, commits: string[]): ItemWrite => {
+        const call = { project };
+
+        switch (verb) {
+            case "accept":
+            case "confirm": {
+                const params = { refs: [ref] };
+                return { method: verb, params, project, send: () => writes[verb].mutateAsync({ params, undo: false }) };
+            }
+            case "drop": {
+                const params = { refs: [ref], why: text };
+                return { method: verb, params, project, send: () => writes.drop.mutateAsync({ params, undo: false }) };
+            }
+            case "unaccept": {
+                const params = { refs: [ref] };
+                const send = () => writeWorkLoose(client, verb, params, call).then(() => ({ data: null }));
+                return { method: verb, params, project, send };
+            }
+            case "claim":
+            case "release": {
+                const params = { ref };
+                return { method: verb, params, project, send: () => writes[verb].mutateAsync({ params, undo: false }) };
+            }
+            case "reopen": {
+                const params = { ref, why: text };
+                return {
+                    method: verb,
+                    params,
+                    project,
+                    send: () => writes.reopen.mutateAsync({ params, undo: false }),
+                };
+            }
+            case "finish": {
+                const params = { ref, proof: text, ...(commits.length > 0 ? { commits } : {}) };
+                return {
+                    method: verb,
+                    params,
+                    project,
+                    send: () => writes.finish.mutateAsync({ params, undo: false }),
+                };
+            }
+        }
+    };
+
+    const run = async (target: ItemState, text: string, commits: string[]) => {
         setBusy(true);
         setError(undefined);
 
         try {
             const all = [...refs];
+            const steps = verbSteps(target, refs, stateOf);
+            const verbs = [...new Set(steps.map((step) => step.verb))];
+            const only = verbs.length === 1 ? verbs[0] : undefined;
+            const taken = steps.map((step) => step.ref);
 
-            switch (verb) {
-                case "accept":
-                    await writes.accept.mutateAsync({ params: { refs: all } });
-                    break;
-                case "confirm":
-                    await writes.confirm.mutateAsync({ params: { refs: all } });
-                    break;
-                case "drop":
-                    await writes.drop.mutateAsync({ params: { refs: all, why: text } });
-                    break;
-                case "unaccept":
-                    await writeWorkLoose(client, "unaccept", { refs: all }, { project });
-                    break;
-                case "claim":
-                    for (const ref of all) {
-                        await writes.claim.mutateAsync({ params: { ref } });
-                    }
-
-                    break;
-                case "release":
-                    for (const ref of all) {
-                        await writes.release.mutateAsync({ params: { ref } });
-                    }
-
-                    break;
-                case "reopen":
-                    for (const ref of all) {
-                        await writes.reopen.mutateAsync({ params: { ref, why: text } });
-                    }
-
-                    break;
-                case "finish":
-                    for (const ref of all) {
-                        await writes.finish.mutateAsync({
-                            params: { ref, proof: text, ...(commits.length > 0 ? { commits } : {}) },
-                        });
-                    }
-
-                    break;
+            // The store takes these for the whole list in one call, which is one undo entry already.
+            if (only === "accept") {
+                await writes.accept.mutateAsync({ params: { refs: taken } });
+            } else if (only === "confirm") {
+                await writes.confirm.mutateAsync({ params: { refs: taken } });
+            } else if (only === "drop") {
+                await writes.drop.mutateAsync({ params: { refs: taken, why: text } });
+            } else if (only === "unaccept") {
+                await writeWorkLoose(client, "unaccept", { refs: taken }, { project });
+            } else {
+                await writeEach({
+                    client,
+                    refs: taken,
+                    done: `Moved to ${stateFace(target).label}:`,
+                    writesOf: (ref) =>
+                        steps.filter((step) => step.ref === ref).map((step) => writeOf(step, text, commits)),
+                });
             }
 
             // A move that went through throws its kept words away; a refusal leaves them in the field.
-            if (asksWords(verb)) {
+            for (const verb of verbs.filter(asksWords)) {
                 for (const ref of all) {
                     clearDraft(ref, verbField(verb));
                     clearDraft(ref, FINISH_COMMITS_FIELD);
@@ -391,7 +449,7 @@ export function StateMenu({ refs, onDone }: { refs: readonly string[]; onDone: (
     );
 
     const pick = (row: Row | undefined) => {
-        if (row === undefined || row.current || row.refusal !== undefined || shown === undefined || busy) {
+        if (row === undefined || row.current || row.refusal !== undefined || !loaded || busy) {
             return;
         }
 
@@ -401,10 +459,12 @@ export function StateMenu({ refs, onDone }: { refs: readonly string[]; onDone: (
             return;
         }
 
-        void run(row.verb, "", []);
+        void run(row.state, "", []);
     };
 
-    useNumberPick(shown === undefined ? 0 : rows.length, (index) => pick(rows[index]), {
+    const loaded = shown !== undefined && othersRead;
+
+    useNumberPick(loaded ? rows.length : 0, (index) => pick(rows[index]), {
         enabled: asked === undefined,
     });
 
@@ -421,7 +481,7 @@ export function StateMenu({ refs, onDone }: { refs: readonly string[]; onDone: (
                 busy={busy}
                 error={error ?? null}
                 onCancel={() => setAsked(undefined)}
-                onSubmit={(text, commits) => void run(asked.verb, text, commits)}
+                onSubmit={(text, commits) => void run(asked.state, text, commits)}
             />
         );
     }
@@ -434,7 +494,7 @@ export function StateMenu({ refs, onDone }: { refs: readonly string[]; onDone: (
             onClose={onDone}
             onEscape={asked === undefined ? undefined : () => setAsked(undefined)}
         >
-            {shown === undefined ? (
+            {!loaded ? (
                 <p className="px-4 py-3 text-muted-foreground text-sm">Reading the item…</p>
             ) : asked !== undefined ? (
                 <FollowUp
@@ -447,7 +507,7 @@ export function StateMenu({ refs, onDone }: { refs: readonly string[]; onDone: (
                     count={refs.length}
                     busy={busy}
                     onBack={() => setAsked(undefined)}
-                    onRun={(text, commits) => void run(asked.verb, text, commits)}
+                    onRun={(text, commits) => void run(asked.state, text, commits)}
                 />
             ) : (
                 <Command

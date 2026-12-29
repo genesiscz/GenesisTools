@@ -25,8 +25,11 @@ export interface UndoNotifier {
 
 export interface UndoStack {
     push(entry: UndoEntry): void;
-    /** Takes the last write back; resolves the entry, or undefined when there was none or one is running. */
-    undo(): Promise<UndoEntry | undefined>;
+    /**
+     * Takes the last write back, or `target` when a note offers the undo of one write and later ones came. Resolves the
+     * entry, or undefined when there was none (or `target` is no longer on the stack) or one is running.
+     */
+    undo(target?: UndoEntry): Promise<UndoEntry | undefined>;
     redo(): Promise<UndoEntry | undefined>;
     peekUndo(): UndoEntry | undefined;
     peekRedo(): UndoEntry | undefined;
@@ -75,17 +78,20 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
             done = [...done, entry].slice(-limit);
             undone = [];
             changed();
-            notify.pushed(entry, () => void stack.undo());
+            notify.pushed(entry, () => void stack.undo(entry));
         },
-        async undo() {
-            const entry = done.at(-1);
+        async undo(target) {
+            const found = target === undefined ? done.length - 1 : done.indexOf(target);
+            const entry = done[found];
 
             if (entry === undefined || busy) {
                 return undefined;
             }
 
+            /** The writes above the entry, which a failed undo puts it back under. */
+            const above = done.length - 1 - found;
             busy = true;
-            done = done.slice(0, -1);
+            done = done.filter((_, index) => index !== found);
             changed();
             const at = pushes;
             const era = clears;
@@ -97,7 +103,7 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
                     return undefined;
                 }
 
-                done = below(entry, pushes - at);
+                done = below(entry, above + pushes - at);
                 notify.failed(entry, "undo", error);
                 return undefined;
             } finally {

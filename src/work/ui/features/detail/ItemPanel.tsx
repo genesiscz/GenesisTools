@@ -860,6 +860,7 @@ function ItemDetail({
     // the bottom keeps the last activity rows clear of a note that slides in over the corner.
     const split = host !== "drawer";
     const aside = useAsideWidth(host);
+    const asideDefault = page ? PAGE_ASIDE_WIDTH : null;
     // The element, not a ref object: the grip measures it once it exists (SplitGrip).
     const [splitBox, setSplitBox] = useState<HTMLDivElement | null>(null);
 
@@ -876,9 +877,9 @@ function ItemDetail({
                                 split && SPLIT_GRID,
                                 split && "work-item-split"
                             )}
-                            style={split ? asideStyle(aside.saved ?? (page ? PAGE_ASIDE_WIDTH : null)) : undefined}
+                            style={split ? asideStyle(aside.saved ?? asideDefault) : undefined}
                         >
-                            {split && <SplitGrip container={splitBox} width={aside} />}
+                            {split && <SplitGrip container={splitBox} width={aside} defaultWidth={asideDefault} />}
                             <div className={cn("contents", split && SPLIT_COLUMN)} data-column="main">
                                 {page && <Slot order="-order-2">{head}</Slot>}
                                 {page && (
