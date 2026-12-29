@@ -591,13 +591,6 @@ public final class GenResizeDragTimer {
 
     /// Pure, so tests read it.
     public nonisolated static func summary(_ name: String, from: Double, to: Double, gaps: [Double], seconds: Double) -> String {
-        let sorted = gaps.sorted()
-        func percentile(_ share: Double) -> Int {
-            guard !sorted.isEmpty else { return 0 }
-            return Int(sorted[min(sorted.count - 1, Int(Double(sorted.count) * share))].rounded())
-        }
-        let late = gaps.filter { $0 > 33 }.count
-        return "resize \(name) \(Int(from))->\(Int(to)) pt: \(gaps.count + 1) steps in \(String(format: "%.1f", seconds)) s, "
-            + "step gap p50 \(percentile(0.5)) p95 \(percentile(0.95)) max \(Int((sorted.last ?? 0).rounded())) ms, \(late) over 33 ms"
+        "resize \(name) \(Int(from))->\(Int(to)) pt: \(StepPace.summary(gaps: gaps, seconds: seconds))"
     }
 }

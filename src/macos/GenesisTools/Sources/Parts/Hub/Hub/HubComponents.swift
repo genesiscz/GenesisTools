@@ -11,23 +11,6 @@ import UniformTypeIdentifiers
 
 // MARK: - External links
 
-enum ExternalOpener {
-    /// Opens web URLs in Brave (Martin's browser); other schemes go to their own app.
-    static func open(_ url: URL) {
-        guard url.scheme == "http" || url.scheme == "https" else {
-            NSWorkspace.shared.open(url)
-            return
-        }
-
-        let brave = URL(fileURLWithPath: "/Applications/Brave Browser.app")
-        if FileManager.default.fileExists(atPath: brave.path) {
-            NSWorkspace.shared.open([url], withApplicationAt: brave, configuration: NSWorkspace.OpenConfiguration())
-        } else {
-            NSWorkspace.shared.open(url)
-        }
-    }
-}
-
 /// Text that opens a web page, marked with the external-link glyph so it never looks like plain text.
 /// URLs come from `ForgeWeb` (Hub/HubForgeLinks.swift) or from `tools` JSON, never pasted per view.
 struct ExternalLink: View {

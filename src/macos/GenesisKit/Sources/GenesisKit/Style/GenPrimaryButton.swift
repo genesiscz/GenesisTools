@@ -22,11 +22,12 @@ public struct GenPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.kitForcedInteraction) private var forced
     @Environment(\.kitLook) private var look
+    @Environment(\.colorScheme) private var scheme
 
     public func makeBody(configuration: Configuration) -> some View {
         let pressed = (configuration.isPressed || forced == .pressed) && isEnabled
         let hovering = (isHovering || forced == .hover) && isEnabled
-        let surface = look.surface(.primary, pressed ? .pressed : (hovering ? .hover : .rest), hue: .play, tint: accent)
+        let surface = look.surface(.primary, pressed ? .pressed : (hovering ? .hover : .rest), hue: .play, scheme: look.scheme(of: scheme), tint: accent)
         let radius = look.radius(.primary, height: 24, legacy: cornerRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: look.corners)
         return configuration.label
