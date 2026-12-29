@@ -1,6 +1,7 @@
 import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
 import { PageReadingColumn } from "@app/work/ui/features/detail/sizing";
+import { ItemPageKeys } from "@app/work/ui/features/filters/ItemKeys";
 import { useItem } from "@app/work/ui/lib/hooks";
 import { keyHint, useWorkKeys } from "@app/work/ui/lib/keys";
 import { useListOrder } from "@app/work/ui/lib/list-order";
@@ -161,6 +162,7 @@ function ItemPage() {
                     </nav>
                 )}
                 <ItemPanel itemRef={ref} host="page" onOpenItem={(next) => open(next)} />
+                {project !== undefined && <ItemPageKeys key={itemRef} itemRef={itemRef} project={project} />}
             </PageReadingColumn>
         </div>
     );

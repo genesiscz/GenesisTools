@@ -1,23 +1,23 @@
 /**
  * The keys and the command-menu commands that act on one item (W1-61, M1-19, M2-12): s state, p severity, t tags,
- * a claim, on the grid's cursor row or else on the open item. It also makes J and K follow with an open detail and
+ * a worker, shift+d due day, on the grid's cursor row or else on the open item. It also makes J and K follow with an open detail and
  * step through the board and the timeline (W1-46, W2-50, W2-51), moves the focus into the detail (i, W3-48) and puts
  * it back on the cursor row when the detail closes (W1-60).
  */
 
-import { KeptLine } from "@app/work/ui/components/DraftLine";
 import { InlineError } from "@app/work/ui/components/Failure";
 import { TagPicker } from "@app/work/ui/components/pickers";
-import { verbKept, verbMissing } from "@app/work/ui/components/verb-words";
+import { useNumberPick } from "@app/work/ui/components/pickers/number-pick";
+import { ItemChip, MENU_ITEM_CLASS, MenuShell, StateMenu } from "@app/work/ui/features/filters/StateMenu";
+import { WorkerMenu } from "@app/work/ui/features/filters/WorkerMenu";
 import { useGridOutline } from "@app/work/ui/features/grid/data";
 import { registerCommands, type WorkCommand } from "@app/work/ui/lib/commands";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
-import { clearDraft, useKeptField, verbField } from "@app/work/ui/lib/drafts";
+import { formatDate, parseDateInput } from "@app/work/ui/lib/dates";
 import { useItem, useWorkWrite } from "@app/work/ui/lib/hooks";
-import { useWorkKeys } from "@app/work/ui/lib/keys";
+import { useWorkKeys, WORK_KEYS, type WorkKeyHandlers, type WorkKeyId } from "@app/work/ui/lib/keys";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import { allowedVerbs, type StateVerb, verbLabel } from "@app/work/ui/lib/verbs";
-import { severityFace, stateFace } from "@app/work/ui/lib/vocab";
+import { severityFace } from "@app/work/ui/lib/vocab";
 import {
     Command,
     CommandEmpty,
@@ -26,15 +26,12 @@ import {
     CommandItem,
     CommandList,
 } from "@genesiscz/utils/ui/components/command";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@genesiscz/utils/ui/components/dialog";
 import { SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import { Button } from "@ui/arc/button/button";
-import { Textarea } from "@ui/arc/textarea/textarea";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
-export type ItemProperty = "state" | "severity" | "tags";
+export type ItemProperty = "state" | "severity" | "tags" | "worker" | "due";
 
-const ITEM_CLASS = "data-[selected=true]:bg-[var(--work-wash-strong)] data-[selected=true]:text-foreground";
 /** The grid draws its cursor row with data-focused; the title link of the row names the item. */
 const CURSOR_LINK = ".work-main [data-focused] [data-task-id]";
 const DETAIL = ".work-detail, [data-e2e='work-item-modal'], [role='dialog'][data-item-ref]";
@@ -87,27 +84,36 @@ export function stepRef(refs: readonly string[], current: string | undefined, st
     return refs[Math.min(refs.length - 1, Math.max(0, at + step))];
 }
 
+/** The keys of an action as the one key table writes them, for a command of the command menu; none when it has none. */
+function keysOf(id: WorkKeyId): string[] {
+    const keys = WORK_KEYS.find((spec) => spec.id === id)?.keys;
+    return keys === undefined || keys === "" ? [] : [keys];
+}
+
 /** After React drew the grid's new cursor. */
 function afterPaint(run: () => void): void {
     requestAnimationFrame(() => requestAnimationFrame(run));
 }
 
-export function ItemKeys({ project, search, onSearchChange, onOpenItem }: WorkViewProps) {
+interface ItemActionsInput {
+    /** The item a key or a command acts on now. */
+    target: () => string | undefined;
+    project: string;
+    /** The project a claim of this item is recorded in. */
+    projectOf: (ref: string) => string | undefined;
+    /** The commands of the command menu are registered again when this changes. */
+    openItem: string | undefined;
+}
+
+/** The menus, keys and commands that act on one item: the list views and the item page share them. */
+function useItemActions({ target, project, projectOf, openItem }: ItemActionsInput) {
     const { settings } = useWorkSettings(project);
-    const view = search.view ?? settings.defaultView;
-    const onGrid = view === "tree" || view === "list";
-    // The page across projects names no project: it steps through every project's rows.
-    const outline = useGridOutline(project, search, project === "");
     const [asking, setAsking] = useState<{ property: ItemProperty; ref: string } | undefined>();
     const claim = useWorkWrite("claim");
-    const openRef = useRef(search.item);
-
-    const refs = (outline.data?.nodes ?? []).flatMap((node) =>
-        node.match && node.type !== "project" && node.via !== "member" ? [node.ref] : []
-    );
+    const claimsAtOnce = settings.assignKey === "claim";
 
     const ask = (property: ItemProperty) => {
-        const ref = keyTarget(search.item);
+        const ref = target();
 
         if (ref !== undefined) {
             setAsking({ property, ref });
@@ -116,11 +122,109 @@ export function ItemKeys({ project, search, onSearchChange, onOpenItem }: WorkVi
 
     const runClaim = (ref: string | undefined) => {
         if (ref !== undefined) {
-            // On the page across projects the claim goes to the item's own project.
-            const own = outline.data?.nodes.find((node) => node.ref === ref)?.project;
-            claim.mutate({ params: { ref }, call: { project: own ?? project } });
+            claim.mutate({ params: { ref }, call: { project: projectOf(ref) ?? project } });
         }
     };
+
+    const keys: WorkKeyHandlers = {
+        "set-state": () => ask("state"),
+        "set-severity": () => ask("severity"),
+        "set-tags": () => ask("tags"),
+        "set-due": () => ask("due"),
+        assign: () => (claimsAtOnce ? runClaim(target()) : ask("worker")),
+    };
+
+    // The command menu offers the same actions for the item a key would act on.
+    useEffect(() => {
+        const offered: { id: string; title: string; key: WorkKeyId | undefined; run: () => void }[] = [
+            { id: "item-state", title: "Change the state of the item", key: "set-state", run: () => ask("state") },
+            {
+                id: "item-severity",
+                title: "Set the severity of the item",
+                key: "set-severity",
+                run: () => ask("severity"),
+            },
+            { id: "item-tags", title: "Edit the tags of the item", key: "set-tags", run: () => ask("tags") },
+            {
+                id: "item-assign",
+                title: "Choose the worker of the item",
+                // In claim mode the A key claims, so it is the claim command's key.
+                key: claimsAtOnce ? undefined : "assign",
+                run: () => ask("worker"),
+            },
+            {
+                id: "item-claim",
+                title: "Claim the item",
+                key: claimsAtOnce ? "assign" : "claim",
+                run: () => runClaim(target()),
+            },
+            { id: "item-due", title: "Set the due day of the item", key: "set-due", run: () => ask("due") },
+        ];
+        const commands: WorkCommand[] = offered.map(({ key, ...command }) => ({
+            ...command,
+            keys: key === undefined ? [] : keysOf(key),
+            group: "Item",
+            when: () => target() !== undefined,
+        }));
+        return registerCommands(commands);
+        // The commands read the target when they run, so they need registering once per open item and key mode only.
+    }, [openItem, claimsAtOnce]);
+
+    const close = () => setAsking(undefined);
+    let menu: ReactNode = null;
+
+    if (asking?.property === "state") {
+        menu = <StateMenu key={asking.ref} refs={[asking.ref]} onDone={close} />;
+    } else if (asking?.property === "worker") {
+        menu = <WorkerMenu key={asking.ref} refs={[asking.ref]} onDone={close} />;
+    } else if (asking?.property === "due") {
+        menu = <DueMenu key={asking.ref} itemRef={asking.ref} project={project} onDone={close} />;
+    } else if (asking !== undefined) {
+        menu = (
+            <ItemPropertyDialog
+                key={`${asking.ref}:${asking.property}`}
+                itemRef={asking.ref}
+                property={asking.property}
+                project={project}
+                onClose={close}
+            />
+        );
+    }
+
+    return { keys, menu };
+}
+
+/** The item keys on the item's own page, where the one item is the target and no grid holds a cursor. */
+export function ItemPageKeys({ itemRef, project }: { itemRef: string; project: string }) {
+    const { keys, menu } = useItemActions({
+        target: () => itemRef,
+        project,
+        projectOf: () => project,
+        openItem: itemRef,
+    });
+    useWorkKeys(keys);
+    return menu;
+}
+
+export function ItemKeys({ project, search, onSearchChange }: WorkViewProps) {
+    const { settings } = useWorkSettings(project);
+    const view = search.view ?? settings.defaultView;
+    const onGrid = view === "tree" || view === "list";
+    // The page across projects names no project: it steps through every project's rows.
+    const outline = useGridOutline(project, search, project === "");
+    const openRef = useRef(search.item);
+
+    const refs = (outline.data?.nodes ?? []).flatMap((node) =>
+        node.match && node.type !== "project" && node.via !== "member" ? [node.ref] : []
+    );
+
+    const actions = useItemActions({
+        target: () => keyTarget(search.item),
+        project,
+        // On the page across projects the claim goes to the item's own project.
+        projectOf: (ref) => outline.data?.nodes.find((node) => node.ref === ref)?.project,
+        openItem: search.item,
+    });
 
     /** J and K: the grid moves its own cursor; an open detail follows it. The board and the timeline step here. */
     const step = (direction: 1 | -1) => {
@@ -153,12 +257,9 @@ export function ItemKeys({ project, search, onSearchChange, onOpenItem }: WorkVi
     };
 
     useWorkKeys({
+        ...actions.keys,
         next: () => step(1),
         previous: () => step(-1),
-        "set-state": () => ask("state"),
-        "set-severity": () => ask("severity"),
-        "set-tags": () => ask("tags"),
-        claim: () => runClaim(keyTarget(search.item)),
         "focus-detail": () => {
             const target = document
                 .querySelector<HTMLElement>(DETAIL)
@@ -202,175 +303,151 @@ export function ItemKeys({ project, search, onSearchChange, onOpenItem }: WorkVi
         });
     }, [search.item]);
 
-    // The command menu offers the same actions for the item a key would act on.
-    useEffect(() => {
-        const target = () => keyTarget(search.item);
-        const commands: WorkCommand[] = [
-            { id: "item-state", title: "Change the state of the item", keys: ["s"], run: () => ask("state") },
-            { id: "item-severity", title: "Set the severity of the item", keys: ["p"], run: () => ask("severity") },
-            { id: "item-tags", title: "Edit the tags of the item", keys: ["t"], run: () => ask("tags") },
-            { id: "item-claim", title: "Claim the item", keys: ["a"], run: () => runClaim(target()) },
-        ].map((command) => ({ ...command, group: "Item", when: () => target() !== undefined }));
-        return registerCommands(commands);
-        // The commands read the target when they run, so they need registering once per open item only.
-    }, [search.item]);
+    return actions.menu;
+}
+
+const DUE_PRESETS: { label: string; words: string }[] = [
+    { label: "Today", words: "today" },
+    { label: "Tomorrow", words: "tomorrow" },
+    { label: "Next Monday", words: "next mon" },
+    { label: "In 2 weeks", words: "+2w" },
+    { label: "End of month", words: "eom" },
+    { label: "No date", words: "" },
+];
+
+/** Shift+D: a numbered list of days, and a field for any other day in words. */
+function DueMenu({ itemRef, project, onDone }: { itemRef: string; project: string; onDone: () => void }) {
+    const item = useItem(itemRef);
+    const shown = item.data?.item;
+    const edit = useWorkWrite("edit");
+    const [typed, setTyped] = useState("");
+    const [inField, setInField] = useState(false);
+    const [error, setError] = useState<string | undefined>();
+    const parsed = typed.trim() === "" ? undefined : parseDateInput(typed);
+    const rows = DUE_PRESETS.map((preset) => ({
+        label: preset.label,
+        due: preset.words === "" ? null : (parseDateInput(preset.words) ?? null),
+    }));
+
+    const keep = (due: string | null) => {
+        if (shown === undefined) {
+            return;
+        }
+
+        edit.mutateAsync({ params: { ref: itemRef, due }, call: { project: shown.project ?? project } }).then(
+            onDone,
+            (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure))
+        );
+    };
+
+    // A date typed in the field may start with a digit, so the numbers pick only while the list has the focus.
+    useNumberPick(rows.length, (index) => keep(rows[index]?.due ?? null), { enabled: !inField });
 
     return (
-        <ItemPropertyDialog
-            asking={asking}
-            project={project}
-            onClose={() => setAsking(undefined)}
-            onOpenItem={onOpenItem}
-        />
+        <MenuShell
+            name="Set the due day"
+            chip={<ItemChip refs={[itemRef]} title={shown?.title} state={shown?.state} />}
+            e2e="work-due-menu"
+            onClose={onDone}
+        >
+            {/* Focus starts on the list, so the numbers pick at once; the date field is one Tab away. */}
+            <Command loop shouldFilter={false} className="bg-background outline-none" tabIndex={0} autoFocus>
+                <CommandList>
+                    <CommandGroup>
+                        {rows.map((row, index) => (
+                            <CommandItem
+                                key={row.label}
+                                value={row.label}
+                                className={MENU_ITEM_CLASS}
+                                onSelect={() => keep(row.due)}
+                            >
+                                <span className="flex-1">{row.label}</span>
+                                <span className="text-muted-foreground text-xs">
+                                    {row.due === null ? "" : formatDate(row.due, "day")}
+                                </span>
+                                <span className="work-ref">{index + 1}</span>
+                            </CommandItem>
+                        ))}
+                    </CommandGroup>
+                </CommandList>
+            </Command>
+            <form
+                className="flex flex-col gap-1 border-border border-t p-3"
+                onSubmit={(event) => {
+                    event.preventDefault();
+
+                    if (typeof parsed === "string" || parsed === null) {
+                        keep(parsed);
+                    }
+                }}
+            >
+                <input
+                    value={typed}
+                    aria-label="Or type a date"
+                    placeholder="Or type a date: Fri, +3d, Dec 20"
+                    className="h-8 rounded-md border border-input bg-background px-2 text-sm outline-none focus:ring-1 focus:ring-ring"
+                    onFocus={() => setInField(true)}
+                    onBlur={() => setInField(false)}
+                    onChange={(event) => setTyped(event.target.value)}
+                />
+                <p className="m-0 px-1 text-muted-foreground text-xs">
+                    {typed.trim() === ""
+                        ? shown?.fields.due === undefined
+                            ? "No due day now."
+                            : `Now: ${formatDate(shown.fields.due, "day")}`
+                        : parsed === undefined
+                          ? "Not a date"
+                          : parsed === null
+                            ? "No date"
+                            : formatDate(parsed, "day")}
+                </p>
+            </form>
+            {error !== undefined && <InlineError error={error} className="m-0 px-4 pb-3" />}
+        </MenuShell>
     );
 }
 
 interface ItemPropertyDialogProps {
-    asking: { property: ItemProperty; ref: string } | undefined;
+    itemRef: string;
+    property: "severity" | "tags";
     project: string;
     onClose: () => void;
-    onOpenItem: (ref: string) => void;
 }
 
-const TITLE: Record<ItemProperty, string> = {
-    state: "Change the state",
-    severity: "Set the severity",
-    tags: "Edit the tags",
-};
-const NEEDS_WORDS: Partial<Record<StateVerb, { label: string; placeholder: string }>> = {
-    finish: {
-        label: "Proof: the command, where it ran, the commit",
-        placeholder: "bun run test on the Mac, commit 1a2b3c",
-    },
-    drop: { label: "Why nobody will do it", placeholder: "Done another way" },
-    reopen: { label: "What is still wrong", placeholder: "The fix does not cover the narrow screen" },
-};
-
-/**
- * The words a state move asks for, kept as the item's draft for that verb: the same draft as its dialog and the grid's
- * state menu, so Escape, Back and a reload lose nothing.
- */
-function KeyWords({
-    itemRef,
-    verb,
-    run,
-    onBack,
-    onRun,
-}: {
-    itemRef: string;
-    verb: StateVerb;
-    /** The verb's button, "Finish". */
-    run: string;
-    onBack: () => void;
-    onRun: (text: string) => void;
-}) {
-    const kept = useKeptField(itemRef, verbField(verb));
-    const need = NEEDS_WORDS[verb];
-    const text = kept.text.trim();
-
-    return (
-        <form
-            className="flex flex-col gap-3 p-4"
-            onSubmit={(event) => {
-                event.preventDefault();
-
-                if (text.length > 0) {
-                    onRun(text);
-                }
-            }}
-        >
-            <KeptLine field={kept} words={verbKept(verb)} e2e="work-verb-draft" />
-            <Textarea
-                label={need?.label ?? "Why"}
-                placeholder={need?.placeholder}
-                value={kept.text}
-                autoFocus
-                description={text.length === 0 ? verbMissing(verb) : undefined}
-                onChange={(event) => kept.set(event.target.value)}
-            />
-            <div className="flex justify-end gap-2">
-                <Button type="button" variant="ghost" onClick={onBack}>
-                    Back
-                </Button>
-                <Button
-                    type="submit"
-                    disabled={text.length === 0}
-                    title={text.length === 0 ? verbMissing(verb) : undefined}
-                >
-                    {run}
-                </Button>
-            </div>
-        </form>
-    );
-}
-
-/** One small dialog per key: a list to pick from (state, severity) or the tag picker. Escape closes only it. */
-function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProps) {
-    const item = useItem(asking?.ref);
+/** One small dialog for the severity list or the tag picker. Escape closes only it. */
+function ItemPropertyDialog({ itemRef: ref, property, project, onClose }: ItemPropertyDialogProps) {
+    const item = useItem(ref);
     const edit = useWorkWrite("edit");
-    const writes = {
-        accept: useWorkWrite("accept"),
-        claim: useWorkWrite("claim"),
-        release: useWorkWrite("release"),
-        finish: useWorkWrite("finish"),
-        confirm: useWorkWrite("confirm"),
-        drop: useWorkWrite("drop"),
-        reopen: useWorkWrite("reopen"),
-    };
-    // The verb whose words are asked; the words themselves are the item's draft for it (lib/drafts).
-    const [asked, setAsked] = useState<StateVerb | undefined>();
     const [tags, setTags] = useState<string[] | undefined>();
     const [error, setError] = useState<string | undefined>();
     const [typed, setTyped] = useState("");
     const shown = item.data?.item;
     const itemProject = shown?.project ?? project;
-
-    useEffect(() => {
-        setAsked(undefined);
-        setTags(undefined);
-        setError(undefined);
-        setTyped("");
-    }, [asking]);
-
-    if (asking === undefined) {
-        return null;
-    }
-
-    const ref = asking.ref;
     const call = { project: itemProject };
     const done = (promise: Promise<unknown>) =>
         promise.then(onClose, (failure: unknown) =>
             setError(failure instanceof Error ? failure.message : String(failure))
         );
+    const options = [...SEVERITIES, "none" as const].map((severity) => ({
+        value: severity,
+        label: severity === "none" ? "Not judged" : (severityFace(severity)?.label ?? severity),
+        run: () =>
+            void done(edit.mutateAsync({ params: { ref, severity: severity === "none" ? null : severity }, call })),
+    }));
 
-    // A move that went through throws its kept words away; a refusal leaves them in the field.
-    const sent = (verb: StateVerb, promise: Promise<unknown>) => promise.then(() => clearDraft(ref, verbField(verb)));
+    useNumberPick(property === "severity" && shown !== undefined ? options.length : 0, (index) =>
+        options[index]?.run()
+    );
 
-    const runVerb = (verb: StateVerb, text?: string) => {
-        switch (verb) {
-            case "accept":
-                return done(writes.accept.mutateAsync({ params: { refs: [ref] }, call }));
-            case "confirm":
-                return done(writes.confirm.mutateAsync({ params: { refs: [ref] }, call }));
-            case "claim":
-                return done(writes.claim.mutateAsync({ params: { ref }, call }));
-            case "release":
-                return done(writes.release.mutateAsync({ params: { ref }, call }));
-            case "finish":
-                return done(sent(verb, writes.finish.mutateAsync({ params: { ref, proof: text ?? "" }, call })));
-            case "drop":
-                return done(sent(verb, writes.drop.mutateAsync({ params: { refs: [ref], why: text ?? "" }, call })));
-            case "reopen":
-                return done(sent(verb, writes.reopen.mutateAsync({ params: { ref, why: text ?? "" }, call })));
-        }
-    };
+    // Filtered here and not by cmdk, which would move the rows and break the printed numbers.
+    const matching = options.filter((option) => option.label.toLowerCase().includes(typed.trim().toLowerCase()));
 
     const body = () => {
         if (shown === undefined) {
             return <p className="px-4 py-3 text-muted-foreground text-sm">Reading the item…</p>;
         }
 
-        if (asking.property === "tags") {
+        if (property === "tags") {
             const value = tags ?? shown.tags;
 
             return (
@@ -392,56 +469,9 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
             );
         }
 
-        if (asked !== undefined) {
-            return (
-                <KeyWords
-                    key={`${ref}:${asked}`}
-                    itemRef={ref}
-                    verb={asked}
-                    run={verbLabel(asked, shown.state)}
-                    onBack={() => setAsked(undefined)}
-                    onRun={(text) => void runVerb(asked, text)}
-                />
-            );
-        }
-
-        const options =
-            asking.property === "state"
-                ? allowedVerbs(shown.state).map((verb) => ({
-                      value: verb,
-                      label: verbLabel(verb, shown.state),
-                      run: () => (NEEDS_WORDS[verb] === undefined ? void runVerb(verb) : setAsked(verb)),
-                  }))
-                : [...SEVERITIES, "none" as const].map((severity) => ({
-                      value: severity,
-                      label: severity === "none" ? "Not judged" : (severityFace(severity)?.label ?? severity),
-                      run: () =>
-                          void done(
-                              edit.mutateAsync({
-                                  params: { ref, severity: severity === "none" ? null : severity },
-                                  call,
-                              })
-                          ),
-                  }));
-        const current = asking.property === "state" ? stateFace(shown.state).label : (shown.severity ?? "none");
-
         return (
-            <Command loop className="bg-background">
-                <CommandInput
-                    placeholder={asking.property === "state" ? "State" : "Severity"}
-                    autoFocus
-                    value={typed}
-                    onValueChange={setTyped}
-                    onKeyDown={(event) => {
-                        // A digit picks the value with that number, as the list shows it.
-                        const option = /^[1-9]$/.test(event.key) ? options[Number(event.key) - 1] : undefined;
-
-                        if (option !== undefined && event.currentTarget.value === "") {
-                            event.preventDefault();
-                            option.run();
-                        }
-                    }}
-                />
+            <Command loop shouldFilter={false} className="bg-background">
+                <CommandInput placeholder="Severity" autoFocus value={typed} onValueChange={setTyped} />
                 <CommandList>
                     <CommandEmpty>
                         <span className="flex flex-col items-center gap-2">
@@ -451,16 +481,19 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
                             </button>
                         </span>
                     </CommandEmpty>
-                    <CommandGroup heading={`Now: ${current}`}>
-                        {options.map((option, index) => (
+                    <CommandGroup>
+                        {matching.map((option) => (
                             <CommandItem
                                 key={option.value}
                                 value={option.label}
-                                className={ITEM_CLASS}
+                                className={MENU_ITEM_CLASS}
                                 onSelect={option.run}
                             >
                                 <span className="work-row-title">{option.label}</span>
-                                {index < 9 && <span className="work-ref">{index + 1}</span>}
+                                {(shown.severity ?? "none") === option.value && (
+                                    <span className="text-muted-foreground text-xs">now</span>
+                                )}
+                                {typed === "" && <span className="work-ref">{options.indexOf(option) + 1}</span>}
                             </CommandItem>
                         ))}
                     </CommandGroup>
@@ -470,26 +503,14 @@ function ItemPropertyDialog({ asking, project, onClose }: ItemPropertyDialogProp
     };
 
     return (
-        <Dialog open onOpenChange={(open) => !open && onClose()}>
-            <DialogContent
-                showCloseButton={false}
-                className="top-[22%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-md"
-                data-e2e="work-item-property"
-                onEscapeKeyDown={(event) => {
-                    event.preventDefault();
-                    onClose();
-                }}
-            >
-                <DialogTitle className="border-border border-b px-4 py-2 text-sm">
-                    {TITLE[asking.property]}
-                    {shown !== undefined && <span className="ms-2 text-muted-foreground">{shown.title}</span>}
-                </DialogTitle>
-                <DialogDescription className="sr-only">
-                    Pick a value with the arrows and Enter. Escape closes this without a change.
-                </DialogDescription>
-                {body()}
-                {error !== undefined && <InlineError error={error} className="m-0 px-4 pb-3" />}
-            </DialogContent>
-        </Dialog>
+        <MenuShell
+            name={property === "tags" ? "Edit the tags" : "Set the severity"}
+            chip={<ItemChip refs={[ref]} title={shown?.title} state={shown?.state} />}
+            e2e="work-item-property"
+            onClose={onClose}
+        >
+            {body()}
+            {error !== undefined && <InlineError error={error} className="m-0 px-4 pb-3" />}
+        </MenuShell>
     );
 }
