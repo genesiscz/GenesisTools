@@ -98,3 +98,22 @@ export function handleHandlers<A extends MethodTable, C>(
     // Every name of `api.methods` got its handler in the loop above.
     return handlers as RpcHandlers<A, C>;
 }
+
+/**
+ * The methods of a table as functions of one object, for a REPL global. A caller's AbortSignal comes back beside the
+ * parameters (`ReplToolset` checks the rest), and the calls take it in their context.
+ */
+export function callsWithSignal(
+    api: MethodTable,
+    table: RpcTable<{ signal?: AbortSignal }>
+): Record<string, (params?: unknown) => Promise<unknown>> {
+    return Object.fromEntries(
+        api.methods.map(({ name }) => [
+            name,
+            (params?: unknown) => {
+                const { signal, ...rest } = Object(params);
+                return table.call(name, rest, signal instanceof AbortSignal ? { signal } : {});
+            },
+        ])
+    );
+}

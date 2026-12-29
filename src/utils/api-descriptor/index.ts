@@ -23,6 +23,7 @@ export {
 } from "./render";
 export {
     callArguments,
+    callsWithSignal,
     handleHandlers,
     type MethodName,
     type MethodTable,

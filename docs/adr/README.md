@@ -237,3 +237,4 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | Number | Decision | Status | Date |
 | --- | --- | --- | --- |
 | 0157 | [X is read through a ladder of drivers that say what they can give, and the answers are merged](0157-x-is-read-through-drivers-that-say-what-they-can-give.md) | Accepted | 2026-12-29 |
+| 0158 | [An agent looks at a video in two calls: its facts with a plan, then pictures](0158-an-agent-looks-at-a-video-in-two-calls.md) | Accepted | 2026-12-29 |

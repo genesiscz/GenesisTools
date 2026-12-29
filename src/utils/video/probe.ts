@@ -23,8 +23,14 @@ const probeSchema = z.object({
     format: z.object({ duration: z.string().optional() }).optional(),
 });
 
-/** The evidence pipeline's limits; the recording editor passes its own (a meeting runs an hour). */
-export const VIDEO_PROBE_LIMITS = { maxBytes: 1024 * 1024 * 1024, maxDurationUs: 600_000_000, maxPixels: 48_000_000 };
+/** A whole recorded day fits. The limits only catch a file that is no movie a person made: a broken length or size. */
+export const VIDEO_PROBE_LIMITS = {
+    maxBytes: 64 * 1024 ** 3,
+    maxDurationUs: 24 * 3600 * 1_000_000,
+    maxPixels: 48_000_000,
+};
+/** ffmpeg and ffprobe read every frame of the movie, which takes minutes for one of several hours. */
+export const WHOLE_VIDEO_TIMEOUT_MS = 2 * 60 * 60_000;
 export type VideoProbeLimits = typeof VIDEO_PROBE_LIMITS;
 
 /** The transfers of HDR video (high dynamic range: more brightness and colour, not more pixels), by ffprobe's names. */
@@ -97,7 +103,7 @@ export async function probeVideo({
     const durationUs = secondsToMicroseconds(video.duration ?? data.format?.duration ?? "");
     if (durationUs <= 0 || durationUs > limits.maxDurationUs || video.width * video.height > limits.maxPixels) {
         throw new Error(
-            `Video exceeds the ${Math.round(limits.maxDurationUs / 60_000_000)}-minute or ${Math.round(limits.maxPixels / 1_000_000)}-megapixel limit`
+            `Video is longer than ${Math.round(limits.maxDurationUs / 3_600_000_000)} hours or larger than ${Math.round(limits.maxPixels / 1_000_000)} megapixels`
         );
     }
 
@@ -127,38 +133,72 @@ export async function probeVideo({
     };
 }
 
+/**
+ * The display time of every frame, from the first one. ffprobe decodes the whole movie for it, so `onTime` tells how far
+ * it is: about once for each second of the movie.
+ */
 export async function readVideoFrameTimes({
     input,
     signal,
+    untilUs,
+    onTime,
 }: {
     input: string;
     signal?: AbortSignal;
+    /** Stop after the frames of this time: the rest of a long movie need not be decoded for a moment near its start. */
+    untilUs?: number;
+    onTime?: (timeUs: number) => void;
 }): Promise<number[]> {
-    const raw = await runVideoCommand({
+    const absolute: number[] = [];
+    const decoder = new TextDecoder();
+    let pending = "";
+    let told = 0;
+
+    const take = (line: string): void => {
+        const value = line.split("|", 1)[0].trim();
+
+        if (value === "" || value === "N/A") {
+            return;
+        }
+
+        const time = signedSecondsToMicroseconds(value);
+        absolute.push(time);
+
+        if (time - absolute[0] >= told) {
+            told = time - absolute[0] + 1_000_000;
+            onTime?.(time - absolute[0]);
+        }
+    };
+
+    await runVideoCommand({
         command: [
             "ffprobe",
             "-v",
             "error",
             "-select_streams",
             "v:0",
+            // One second more: the interval counts from the movie's own start time, the frames from the first one.
+            ...(untilUs === undefined ? [] : ["-read_intervals", `%${untilUs / 1_000_000 + 1}`]),
             "-show_frames",
             "-show_entries",
             "frame=best_effort_timestamp_time",
             "-of",
-            "json",
+            "compact=nokey=1:print_section=0",
             resolve(input),
         ],
         signal,
+        timeoutMs: WHOLE_VIDEO_TIMEOUT_MS,
+        onStdout: (chunk) => {
+            const lines = (pending + decoder.decode(chunk, { stream: true })).split(/\r?\n/);
+            pending = lines.pop() ?? "";
+            lines.forEach(take);
+        },
     });
-    const data = z
-        .object({
-            frames: z
-                .array(z.object({ best_effort_timestamp_time: z.string() }))
-                .min(1)
-                .max(180_000),
-        })
-        .parse(SafeJSON.parse(raw, { strict: true }));
-    const absolute = data.frames.map((frame) => signedSecondsToMicroseconds(frame.best_effort_timestamp_time));
-    const start = absolute[0];
-    return absolute.map((time) => time - start);
+    take(pending);
+
+    if (absolute.length === 0) {
+        throw new Error(`${input} has no video frame with a time`);
+    }
+
+    return absolute.map((time) => time - absolute[0]);
 }

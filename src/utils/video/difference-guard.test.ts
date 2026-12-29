@@ -10,6 +10,7 @@ import { prepareVideoEvidence } from "./evidence";
 import { LatestPreparation } from "./preparation";
 import { runVideoCommand } from "./process";
 import { locateVideoSamples, planVideoSamples, secondsToMicroseconds, signedSecondsToMicroseconds } from "./sampling";
+import { videoSettingsSchema } from "./types";
 
 function pixels(changed: number): DecodedRgba {
     const data = new Uint8ClampedArray(10 * 4);
@@ -158,11 +159,26 @@ describe("video sample planning and preparation ownership", () => {
     });
 
     it("rejects invalid sampling inputs instead of silently reducing density", () => {
-        for (const fps of [0, 5, Number.NaN]) {
-            expect(() => planVideoSamples({ durationUs: 1_000_000, fps, framesPerImage: 4 })).toThrow();
+        for (const fps of [0, 61, -1, Number.NaN]) {
+            expect(() => planVideoSamples({ durationUs: 1_000_000, fps, framesPerImage: 4 })).toThrow(
+                "frames per second"
+            );
         }
-        expect(() => planVideoSamples({ durationUs: 601_000_000, fps: 1, framesPerImage: 4 })).toThrow();
+        for (const framesPerImage of [0, 65, 1.5]) {
+            expect(() => planVideoSamples({ durationUs: 1_000_000, fps: 1, framesPerImage })).toThrow(
+                "frames per image"
+            );
+        }
+        expect(() => planVideoSamples({ durationUs: 0, fps: 1, framesPerImage: 4 })).toThrow("more than zero");
         expect(() => secondsToMicroseconds("NaN")).toThrow();
+    });
+
+    it("samples a video of hours, and less often than once a second", () => {
+        const plan = planVideoSamples({ durationUs: 3 * 3_600_000_000, fps: 0.1, framesPerImage: 16 });
+        expect(plan.candidates).toBe(1080);
+        expect(plan.timestampsUs.slice(0, 3)).toEqual([0, 10_000_000, 20_000_000]);
+        const settings = { fps: 0.1, framesPerImage: 12, startUs: 7_200_000_000, endUs: 7_260_000_000 };
+        expect(videoSettingsSchema.parse(settings)).toMatchObject(settings);
     });
 
     it("keeps the sign of a negative first-frame timestamp so the shift to zero stays exact", () => {

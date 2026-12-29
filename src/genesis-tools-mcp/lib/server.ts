@@ -6,6 +6,7 @@ import { env } from "@genesiscz/utils/env/envVariables";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { type NativeInboxState, nativeInboxState } from "@genesiscz/utils/macos/native-inbox";
+import { mcpProgress } from "@genesiscz/utils/mcp/progress";
 import { recordMcpCall } from "@genesiscz/utils/mcp/record-call";
 import { type ToolEntry, toolCallResult } from "@genesiscz/utils/mcp/tool-entry";
 import type { LoadedToolGroup, ToolGroupRow } from "@genesiscz/utils/mcp/tool-group";
@@ -469,6 +470,7 @@ export async function createGenesisToolsServer(opts: {
                             (request.params.arguments ?? {}) as Record<string, unknown>,
                             {
                                 signal: context.mcpReq.signal,
+                                progress: mcpProgress(request, context),
                             }
                         );
                         return toolCallResult(answer);

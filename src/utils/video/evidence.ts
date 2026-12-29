@@ -61,11 +61,11 @@ export async function prepareVideoEvidence({
     const path = resolve(input);
     const before = await stat(path).catch((error: unknown) => {
         logger.debug({ error, path }, "video evidence source is unreadable");
-        throw new Error("Choose a local video file up to 1 GiB");
+        throw new Error(`Choose a local video file: ${path} cannot be read`);
     });
 
-    if (!before.isFile() || before.size <= 0 || before.size > 1024 * 1024 * 1024) {
-        throw new Error("Choose a local video file up to 1 GiB");
+    if (!before.isFile() || before.size <= 0) {
+        throw new Error(`Choose a local video file: ${path} is ${before.isFile() ? "empty" : "no file"}`);
     }
 
     const sha256 = await videoDigest(path);
@@ -142,7 +142,7 @@ export async function prepareVideoEvidence({
         await rename(staging, destination);
         published = true;
         progress?.({ phase: "ready", completed: frames.length, total: frames.length });
-        logger.info({ id, counts: manifest.counts, manifestPath: manifest.manifestPath }, "Video evidence prepared");
+        logger.debug({ id, counts: manifest.counts, manifestPath: manifest.manifestPath }, "Video evidence prepared");
         return manifest;
     } finally {
         if (!published) {

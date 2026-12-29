@@ -1,4 +1,4 @@
-import { VIDEO_FPS, VIDEO_GROUPS } from "./types";
+import { VIDEO_SAMPLING } from "./types";
 
 /** Round an ffprobe decimal up to a microsecond without binary float boundary drift. */
 export function secondsToMicroseconds(value: string): number {
@@ -44,12 +44,18 @@ export function planVideoSamples({
     startUs?: number;
     endUs?: number;
 }) {
-    if (!Number.isSafeInteger(durationUs) || durationUs <= 0 || durationUs > 600_000_000) {
-        throw new Error("Video must be longer than zero and no longer than 10 minutes");
+    if (!Number.isSafeInteger(durationUs) || durationUs <= 0) {
+        throw new Error("The length of the video must be more than zero, in whole microseconds");
     }
 
-    if (!VIDEO_FPS.some((value) => value === fps) || !VIDEO_GROUPS.some((value) => value === framesPerImage)) {
-        throw new Error("Choose 1–4 FPS and 1, 4, 8, 16, or 32 frames per image");
+    const { minFps, maxFps, maxFramesPerImage } = VIDEO_SAMPLING;
+
+    if (!(fps >= minFps && fps <= maxFps)) {
+        throw new Error(`Choose ${minFps} to ${maxFps} frames per second (0.1 is one frame in 10 seconds)`);
+    }
+
+    if (!Number.isInteger(framesPerImage) || framesPerImage < 1 || framesPerImage > maxFramesPerImage) {
+        throw new Error(`Choose 1 to ${maxFramesPerImage} frames per image`);
     }
 
     if (

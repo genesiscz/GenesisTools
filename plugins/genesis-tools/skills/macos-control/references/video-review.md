@@ -6,11 +6,17 @@ For recording an animation and the exact top/side 36-tile ffmpeg layouts, see
 contact sheets; use the custom layouts only when that shape improves the inspection.
 
 ```sh
+tools video sheets /absolute/path/demo.mp4                               # the whole of it, in at most 8 pictures
+tools video sheets /absolute/path/demo.mp4 --start 60 --end 65 --fps 4   # one moment in detail
 tools video probe /absolute/path/demo.mp4 --json
 tools video frames /absolute/path/demo.mp4 --fps 2 --frames-per-image 1 --out /absolute/path/evidence --json
 ```
 
-Choose 1, 2, 3 or 4 FPS and 1, 4, 8, 16 or 32 frames per image.
+Start with `sheets`: it picks a rate that fits the length and prints only the paths and times. Over MCP it is
+`video_sheets`, in the REPL `video.sheets`. `frames` is the same engine with its whole manifest.
+
+Any rate from 0.001 to 60 frames per second (0.1 is one frame in 10 seconds) and 1 to 64 frames per image work, on a
+video of up to 24 hours. Progress goes to stderr.
 The JSON result includes contact-sheet paths, full-resolution PNG paths, requested/actual timestamps and
 a manifest path. Read selected sheets first, then inspect full-resolution frames where necessary.
 

@@ -1,3 +1,4 @@
+import { VIDEO_SAMPLING } from "@genesiscz/utils/video/types";
 import { z } from "zod";
 
 /** Seconds as a number, `"75.5"`, `"01:15"` or `"1:02:03.5"`. */
@@ -50,7 +51,7 @@ export const framesStepSchema = z
     .object({
         kind: z.literal("frames"),
         /** Samples a second; a frames source keeps every frame when omitted, a video samples 2 a second. */
-        fps: z.number().min(0.05).max(30).optional(),
+        fps: z.number().min(VIDEO_SAMPLING.minFps).max(VIDEO_SAMPLING.maxFps).optional(),
         /** Keeps a frame only when it differs from the last kept one by `threshold` percent of its pixels. */
         changeOnly: z.boolean().optional(),
         threshold: z.number().min(0).max(100).optional(),
@@ -69,13 +70,13 @@ export const gridStepSchema = z
         cols: z.number().int().min(1).max(8).optional(),
         rows: z.number().int().min(1).max(8).optional(),
         /** Frames per image when cols and rows are not both given; the columns then follow the square root. */
-        perImage: z.number().int().min(1).max(32).optional(),
+        perImage: z.number().int().min(1).max(VIDEO_SAMPLING.maxFramesPerImage).optional(),
         labels: z.enum(GRID_LABELS).default("time"),
         maxWidth: z.number().int().min(256).max(8192).optional(),
     })
     .strict()
-    .refine((step) => (step.cols ?? 1) * (step.rows ?? 1) <= 32, {
-        message: "a grid holds at most 32 frames (cols × rows)",
+    .refine((step) => (step.cols ?? 1) * (step.rows ?? 1) <= VIDEO_SAMPLING.maxFramesPerImage, {
+        message: `a grid holds at most ${VIDEO_SAMPLING.maxFramesPerImage} frames (cols × rows)`,
         path: ["rows"],
     });
 export const EXPORT_FORMATS = ["mp4", "gif", "webm"] as const;

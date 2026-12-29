@@ -189,9 +189,9 @@ describe("edit plans", () => {
         expect(() =>
             parseEditPlan({
                 source: { file: "/x.mp4" },
-                steps: [{ kind: "frames" }, { kind: "grid", cols: 8, rows: 8 }],
+                steps: [{ kind: "frames" }, { kind: "grid", perImage: 65 }],
             })
-        ).toThrow("at most 32 frames");
+        ).toThrow("64");
         expect(() => parseEditPlan({ source: { file: "/x.mp4" }, steps: [{ kind: "frames", threshold: 2 }] })).toThrow(
             "threshold needs changeOnly"
         );
@@ -5301,7 +5301,7 @@ test("video evidence rejects directories before hashing", async () => {
             outputRoot: workspace(),
             settings: { fps: 1, framesPerImage: 1, minimumDifferencePct: 0 },
         })
-    ).rejects.toThrow("Choose a local video file up to 1 GiB");
+    ).rejects.toThrow("is no file");
 });
 
 test("an empty or unfinished movie is named as such, not as a file over the size limit", async () => {

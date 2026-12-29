@@ -103,6 +103,13 @@ export const REPL_TOOLSETS = {
             return new XToolset();
         },
     },
+    video: {
+        summary: "Look at a local video: its facts, and contact sheets of the whole of it or of one moment.",
+        load: async (): Promise<ReplToolset> => {
+            const { VideoToolset } = await import("./toolsets/video");
+            return new VideoToolset();
+        },
+    },
     presets: {
         summary:
             "Save a script that worked as a named preset with parameters, list them, run one again with other values.",

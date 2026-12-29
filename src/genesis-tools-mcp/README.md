@@ -71,6 +71,7 @@ Every tool belongs to a capability. Unset, a host gets every capability except t
 - `alza` (opt-in): `alza_*`, 43 tools.
 - `waze` (opt-in): `waze_*`, 15 tools.
 - `work`: `work_*`, 6 tools.
+- `video`: `video_facts`, `video_sheets`.
 - `x`: `x_read`, `x_media`, `x_drivers`.
 
 `inbox_send` is registered only on a Mac with the native inbox, whatever the capability list says (see
@@ -254,6 +255,9 @@ tool added there appears here with no edit to this server.
 - `work` (`src/work/mcp/genesis-tools.ts`). The work store: `work_context`, `work_list`, `work_show`,
   `work_spot`, `work_reopen`, and `work_write { method, params }` for every other write. It is on by default since
   the store holds the handoffs. See [`../work/README.md`](../work/README.md).
+- `video` (`src/video/mcp/genesis-tools.ts`). Looks at a local video: `video_facts` (length, size, frame rate, sound) and
+  `video_sheets` (contact sheets of the whole of it, or of one moment). A long call sends its progress to a client that
+  asks for it. See [`../video/README.md`](../video/README.md).
 - `x` (`src/x/mcp/genesis-tools.ts`). Reads X posts from their links: `x_read` (parents, thread, quote, replies, media),
   `x_media` (saves the videos and photos) and `x_drivers` (which ways into X are open now). Public posts need no account
   and no browser. See [`../x/README.md`](../x/README.md).
@@ -318,12 +322,12 @@ See [`../mcp-manager/README.md`](../mcp-manager/README.md) for the gateway.
 - An unknown name enables nothing. The retired `boards` capability enables nothing.
 - A list replaces the default set. There is no "everything plus `alza`" value: name each capability you want. The
   default set is `question_answer`, `question_ask`, `handoff`, `annotate`, `replace`, `jev`, `control`, `fetch`,
-  `usage`, `work` and `x`
+  `usage`, `video`, `work` and `x`
   (the inbox and decision sets are inside these).
 
 ```bash
 GENESIS_TOOLS_MCP_CAPABILITIES=question_answer,handoff,annotate
-GENESIS_TOOLS_MCP_CAPABILITIES=question_answer,question_ask,handoff,annotate,replace,jev,control,fetch,usage,work,x,alza
+GENESIS_TOOLS_MCP_CAPABILITIES=question_answer,question_ask,handoff,annotate,replace,jev,control,fetch,usage,video,work,x,alza
 ```
 
 The second line is the default set plus `alza`. Leave `control` out and the `control_*` tools disappear.

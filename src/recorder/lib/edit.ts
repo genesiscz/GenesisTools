@@ -74,7 +74,7 @@ import {
     readRecordingManifestSafe,
 } from "@genesiscz/utils/screen-recorder/library";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
-import { probeVideo, type VideoProbeLimits } from "@genesiscz/utils/video/probe";
+import { probeVideo, VIDEO_PROBE_LIMITS, type VideoProbeLimits } from "@genesiscz/utils/video/probe";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
 import { privateHitsOf, scanOf, textHitsOf, waitsOf } from "./fx-analysis";
@@ -176,12 +176,8 @@ function movieFor(path: string): string {
 }
 
 /** Opens a recording's edit (a library id, `last`, a folder, a movie or an edit file), or a new one of the whole movie. */
-/** A recording the editor opens may be a whole meeting: up to 12 h and 64 GiB, not the evidence pipeline's 10 minutes. */
-export const EDITOR_VIDEO_LIMITS: VideoProbeLimits = {
-    maxBytes: 64 * 1024 ** 3,
-    maxDurationUs: 12 * 3600 * 1_000_000,
-    maxPixels: 48_000_000,
-};
+/** A recording the editor opens may be a whole meeting, or a whole day. */
+export const EDITOR_VIDEO_LIMITS: VideoProbeLimits = VIDEO_PROBE_LIMITS;
 
 /**
  * An open edit session of this process (the recorder service's), seen from the file functions below: while one

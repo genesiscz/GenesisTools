@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { mcpProgress } from "@genesiscz/utils/mcp/progress";
 import { entryFromMcpTool, toolCallResult } from "@genesiscz/utils/mcp/tool-entry";
 import type { ToolGroupRow } from "@genesiscz/utils/mcp/tool-group";
 import { TOOL_GROUPS } from "./groups";
@@ -225,8 +226,29 @@ describe("the tool group table", () => {
         const unset = enabledToolGroups(TOOL_GROUPS, undefined).map((row) => row.id);
 
         expect(optIn.sort()).toEqual(["alza", "waze"]);
-        expect(unset.sort()).toEqual(["control", "fetch", "jev", "usage", "work", "x"]);
+        expect(unset.sort()).toEqual(["control", "fetch", "jev", "usage", "video", "work", "x"]);
         expect(enabledToolGroups(TOOL_GROUPS, ["question_answer", "jev"]).map((row) => row.id)).toEqual(["jev"]);
+    });
+
+    test("progress goes to a client that asked for it, as a number that only grows", async () => {
+        const sent: { progress: number; total: number; message: string }[] = [];
+        const channel = {
+            mcpReq: {
+                notify: async ({ params }: { params: { progress: number; total: number; message: string } }) => {
+                    sent.push(params);
+                },
+            },
+        };
+        expect(mcpProgress({ params: {} }, channel)).toBeUndefined();
+        const tell = mcpProgress({ params: { _meta: { progressToken: "t" } } }, channel);
+        tell?.({ message: "reading", done: 5, total: 10 });
+        tell?.({ message: "reading", done: 10, total: 10 });
+        tell?.({ message: "drawing", done: 1, total: 2 });
+        expect(sent.map(({ progress, message }) => [progress, message])).toEqual([
+            [0.5, "reading"],
+            [1, "reading"],
+            [1.5, "drawing"],
+        ]);
     });
 
     test("a group loads once, and close calls every loaded group's close, even after one fails", async () => {
