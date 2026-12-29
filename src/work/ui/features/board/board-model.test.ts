@@ -3,16 +3,19 @@ import { verbConfirm, verbEffect, verbHeading } from "@app/work/ui/components/ve
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import {
     boardGroupOf,
+    boardTracks,
     buildBoard,
     changedNothing,
     columnCount,
     columnIds,
     estimateOf,
+    isLaneFolded,
     NO_VALUE,
     progressOf,
     rankForSlot,
     stateVerbFor,
     storeSlot,
+    visibleRefs,
     withRank,
 } from "./board-model";
 import { fieldMoveWords, noWayWords, refusedMoveWords, unchangedMoveWords } from "./refusal-words";
@@ -64,6 +67,33 @@ const loose = node("w_loose", { above: "w_epic", via: "parent", depth: 1, rank: 
 const handoff = node("w_hand", { type: "handoff", above: "w_epic", via: "parent", depth: 1, children: 1, rank: "e" });
 const member = node("w_two", { above: "w_hand", via: "member", depth: 2, rank: "a" });
 const sample = outline([epic, feature, first, second, loose, handoff, member]);
+
+describe("the lanes of the board", () => {
+    test("a rail and an empty column stay narrow, so seven columns share the pane", () => {
+        const tracks = boardTracks([
+            { folded: false, empty: false },
+            { folded: false, empty: true },
+            { folded: true, empty: false },
+        ]);
+
+        expect(tracks).toBe("minmax(150px, 1fr) 8px 168px 8px 40px");
+    });
+
+    test("the setting folds a column until the reader opens it in this visit", () => {
+        expect(isLaneFolded("dropped", ["dropped"], new Map())).toBe(true);
+        expect(isLaneFolded("dropped", ["dropped"], new Map([["dropped", false]]))).toBe(false);
+        expect(isLaneFolded("done", ["dropped"], new Map([["done", true]]))).toBe(true);
+    });
+
+    test("the refs on screen run column by column and skip a folded one", () => {
+        const board = buildBoard(sample, { group: "state", lanes: "none", root: "w_epic" });
+        const shown = visibleRefs(board.columns, (id) => id === "active");
+
+        expect(shown).not.toContain("w_one");
+        expect(shown).toContain("w_two");
+        expect(visibleRefs(board.columns, () => false)).toContain("w_one");
+    });
+});
 
 describe("buildBoard", () => {
     test("puts every matching item once in its state column, in rank order, without the root", () => {

@@ -1,3 +1,82 @@
+/* Two lines, 54 px: 7 + 20 + 2 + 18 + 7. */
+.card {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+    padding: 7px 10px;
+}
+.title {
+    overflow: hidden;
+    color: var(--foreground);
+    font: var(--t-ui);
+    font-weight: 500;
+    line-height: 20px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.meta {
+    display: flex;
+    height: 18px;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+    color: var(--muted-foreground);
+    font: var(--t-caption);
+    white-space: nowrap;
+}
+.fixed {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+}
+.ref {
+    flex: none;
+    font: var(--t-id);
+}
+.fact {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    font: var(--t-id);
+}
+.path {
+    min-width: 0;
+    flex: 0 100 auto;
+}
+.tag {
+    display: inline-flex;
+    min-width: 0;
+    flex: 0 10 auto;
+    align-items: center;
+    gap: 3px;
+}
+.who {
+    display: flex;
+    min-width: 1.25rem;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 4px;
+    margin-inline-start: auto;
+    overflow: hidden;
+}
+
+/* The tracks the board computes (boardTracks): the kit sets its own inline, with a lane floor that runs past a
+   1440 window at seven columns. */
+.tracks {
+    grid-template-columns: var(--board-tracks) !important;
+}
+/* With no gutter the chevron the kit hangs into it lands on the previous lane's +. */
+.lanes :global(.kit-lane-head .kit-section-fold) {
+    margin-inline-start: 0;
+}
+/* The pane already pads the board; the kit's own gutter would pad it twice. */
+.lanes:global(.kit-lanes) {
+    padding: 0;
+}
+
 /*
  * The board's lanes on top of the kit's: a sideways scrollbar that shows, so a lane past the edge (behind the
  * detail, or past a narrow window) is never a secret (W1-19). Only the -webkit- parts draw it: a scrollbar-width or
