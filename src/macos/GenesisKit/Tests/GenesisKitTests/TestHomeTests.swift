@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import GenesisKitTestHooks
 import XCTest
 
@@ -23,6 +23,13 @@ final class TestHomeTests: XCTestCase {
 
         let preferences = NSHomeDirectory() + "/Library/Preferences/\(name).plist"
         XCTAssertFalse(FileManager.default.fileExists(atPath: preferences))
+    }
+
+    func testTheGeneralPasteboardIsNotTheUsers() {
+        XCTAssertNotEqual(NSPasteboard.general.name, .general)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("only here", forType: .string)
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "only here")
     }
 
     func testAStartedProgramKnowsThatItBelongsToATest() throws {
