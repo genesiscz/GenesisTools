@@ -2,6 +2,7 @@ import { ConnectionMark } from "@app/work/ui/components/ConnectionMark";
 import { EpicTree } from "@app/work/ui/components/EpicTree";
 import { ReadFailureScope } from "@app/work/ui/components/Failure";
 import { LabelIcon, useLabelsDoc } from "@app/work/ui/components/LabelChip";
+import { StatusBar } from "@app/work/ui/components/StatusBar";
 import { NoticeBell } from "@app/work/ui/features/comments/NoticeBell";
 import { CreateAction, CreateHost, NewItemButton } from "@app/work/ui/features/create";
 import { CommandMenu } from "@app/work/ui/features/filters/CommandMenu";
@@ -664,6 +665,7 @@ function WorkShell({ children }: { children: ReactNode }) {
                 missing={missing}
                 tabCount={tabCount}
             />
+            <StatusBar />
         </AppShell>
     );
 }

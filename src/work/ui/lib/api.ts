@@ -33,6 +33,90 @@ export {
 const OWN_REQUESTS_KEPT = 256;
 const ownRequests = new Set<string>();
 
+/** One call of this tab, as `onWorkCall` hears it after it ended. */
+export interface WorkCallRecord {
+    method: string;
+    /** The items the call named, else the item it made. */
+    refs: string[];
+    /** The round trip of the request, in ms. */
+    ms: number;
+    ok: boolean;
+    /** The call changes the store: not a read method, and not a dry run. */
+    write: boolean;
+    /** The request id of the write; "" when the call had none. */
+    request: string;
+    /** Why the call was refused or lost; absent when it was taken. */
+    reason?: string;
+}
+
+/**
+ * The read methods of the method table, the set the HTTP door treats as no write. The browser bundle carries no server
+ * code, so the names stand here; `foundation.test.ts` fails when they differ from the table.
+ */
+export const WORK_READ_METHODS: ReadonlySet<string> = new Set<WorkMethodName>([
+    "about",
+    "changes",
+    "config",
+    "connectorCheck",
+    "connectorShow",
+    "context",
+    "count",
+    "facets",
+    "list",
+    "myGet",
+    "openers",
+    "outline",
+    "outside",
+    "people",
+    "projects",
+    "sessions",
+    "show",
+    "sprints",
+    "tags",
+    "tree",
+    "triage",
+    "triggers",
+    "uiGet",
+    "watching",
+]);
+
+const callListeners = new Set<(call: WorkCallRecord) => void>();
+
+/** Hears every call of this tab once, after it ended. */
+export function onWorkCall(listener: (call: WorkCallRecord) => void): () => void {
+    callListeners.add(listener);
+    return () => callListeners.delete(listener);
+}
+
+function emitCall(record: WorkCallRecord): void {
+    for (const listener of callListeners) {
+        try {
+            listener(record);
+        } catch (error) {
+            // A listener that throws must not turn a taken write into a failed one.
+            console.debug("[work] a call listener failed", error);
+        }
+    }
+}
+
+function fieldOf(value: unknown, name: string): unknown {
+    return typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
+}
+
+function refsOf(params: unknown, data: unknown): string[] {
+    const many = fieldOf(params, "refs");
+    const named = [fieldOf(params, "ref"), ...(Array.isArray(many) ? many : [])].filter(
+        (ref): ref is string => typeof ref === "string"
+    );
+
+    if (named.length > 0) {
+        return named;
+    }
+
+    const made = fieldOf(data, "ref");
+    return typeof made === "string" ? [made] : [];
+}
+
 /** A new id for one write of this tab. */
 export function newRequestId(): string {
     return `web_${crypto.randomUUID()}`;
@@ -96,7 +180,34 @@ async function postWork(method: string, params: unknown, call: WorkCallOptions):
         rememberRequest(call.request);
     }
 
-    return (await workClient()).call(method, params, { call });
+    const client = await workClient();
+    const started = performance.now();
+    const record = (ok: boolean, data: unknown, reason?: string): void =>
+        emitCall({
+            method,
+            refs: refsOf(params, data),
+            ms: performance.now() - started,
+            ok,
+            write: !WORK_READ_METHODS.has(method) && call.dryRun !== true,
+            request: call.request ?? "",
+            ...(reason === undefined ? {} : { reason }),
+        });
+    let reply: Reply<unknown>;
+
+    try {
+        reply = await client.call(method, params, { call });
+    } catch (error) {
+        record(false, undefined, error instanceof Error ? error.message : String(error));
+        throw error;
+    }
+
+    if (reply.ok) {
+        record(true, reply.data);
+    } else {
+        record(false, undefined, reply.diagnostics.map((diagnostic) => diagnostic.message).join("; "));
+    }
+
+    return reply;
 }
 
 /** The data of a reply; a refused reply throws its diagnostics. */

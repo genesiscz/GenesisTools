@@ -26,6 +26,12 @@ import { z } from "zod/mini";
 export const WORK_LOOKS = ["native", "vitrinka"] as const;
 export const WORK_DENSITIES = ["compact", "comfortable"] as const;
 export const DETAIL_PLACEMENTS = ["drawer", "page", "modal"] as const;
+export const ASSIGN_KEY_CHOICES = ["menu", "claim"] as const;
+export const STATE_FOLLOW_UPS = ["menu", "dialog"] as const;
+export const ROW_FACTS = ["plain", "agents"] as const;
+export const CREATE_SURFACES = ["panel", "row"] as const;
+export const STATUS_BARS = ["off", "on", "hints"] as const;
+export const FILTER_LINES = ["inline", "line"] as const;
 /** The levels of the tree below an item that its Children block shows open. */
 export const CHILD_LEVELS = [1, 2, 3, "all"] as const;
 export type ChildLevels = (typeof CHILD_LEVELS)[number];
@@ -102,7 +108,21 @@ const settingsShape = {
     /** The view a project opens in when its URL names none. */
     defaultView: z.catch(z.enum(WORK_VIEWS), "tree"),
     /** Where an item's detail opens. */
-    detailPlacement: z.catch(z.enum(DETAIL_PLACEMENTS), "drawer"),
+    detailPlacement: z.catch(z.enum(DETAIL_PLACEMENTS), "page"),
+    /** What the A key does: open the worker menu, or claim at once. */
+    assignKey: z.catch(z.enum(ASSIGN_KEY_CHOICES), "menu"),
+    /** Where the words of a state move are asked: inside the state menu, or in a dialog. */
+    stateFollowUp: z.catch(z.enum(STATE_FOLLOW_UPS), "menu"),
+    /** What a row shows: the item alone, or also the agent session, the newest pointer and the maker. */
+    rowFacts: z.catch(z.enum(ROW_FACTS), "agents"),
+    /** What C opens in a list: the create panel, or the add row in the list. */
+    createWith: z.catch(z.enum(CREATE_SURFACES), "panel"),
+    /** The board columns drawn as narrow rails, by column id. */
+    boardFolded: z.catch(z.array(z.string()), ["dropped"]),
+    /** The bar at the bottom: off, the last action and the sync state, or those with the next keys. */
+    statusBar: z.catch(z.enum(STATUS_BARS), "on"),
+    /** The filter chips: in the toolbar, or on their own line while a filter is on. */
+    filterLine: z.catch(z.enum(FILTER_LINES), "line"),
     /** The detail's width per host as its grip left it (px). A host with none takes its own default. */
     detailWidth: z.catch(
         z.object({
@@ -350,6 +370,14 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     density: "Row height in the lists: compact (32 px) or comfortable (40 px).",
     defaultView: "The view a project opens in when its address names none.",
     detailPlacement: "Where an item opens: beside the list, on its own page, or over the list.",
+    assignKey: "What the A key does: open the worker menu with Me first, or claim the item at once.",
+    stateFollowUp: "Where a state change asks for its proof or reason: inside the state menu, or in a dialog.",
+    rowFacts:
+        "What a list row shows: the item alone, or also the agent session, its newest commit or PR and who spotted it.",
+    createWith: "What C opens in a list: the create panel, or the add row inside the list.",
+    boardFolded: "The board columns drawn as narrow rails with a name and a count.",
+    statusBar: "The bar at the bottom: off, the last action and the sync state, or those with the next keys.",
+    filterLine: "Where the filter chips sit: in the toolbar, or on their own line while a filter is on.",
     detailWidth:
         "The width of the side panel, as its grip on the left edge left it (30rem or 42% of the window before the first drag), and of an item on its own page and in the dialog, as their edge grips left it.",
     createClose:

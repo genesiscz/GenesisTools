@@ -12,6 +12,8 @@ export interface WorkKeySpec {
     keys: string;
     label: string;
     group: "Move" | "Item" | "View" | "Find";
+    /** A second press that does the same. */
+    alias?: string;
 }
 
 export const WORK_KEYS = [
@@ -27,14 +29,19 @@ export const WORK_KEYS = [
     { id: "move", keys: "m", label: "Move to another parent", group: "Item" },
     { id: "set-state", keys: "s", label: "Change the state", group: "Item" },
     { id: "set-severity", keys: "p", label: "Set the severity", group: "Item" },
-    { id: "set-tags", keys: "t", label: "Edit the tags", group: "Item" },
-    { id: "claim", keys: "a", label: "Claim it: active and yours", group: "Item" },
+    { id: "set-tags", keys: "t", alias: "l", label: "Edit the tags", group: "Item" },
+    { id: "assign", keys: "a", label: "Give it to a worker; Me is first", group: "Item" },
+    // No key of its own: it runs from the worker menu and the command menu.
+    { id: "claim", keys: "", label: "Claim it: active and yours", group: "Item" },
+    { id: "set-due", keys: "shift+d", label: "Set the due day", group: "Item" },
+    { id: "copy-ref", keys: "mod+.", label: "Copy the ref", group: "Item" },
     { id: "order-up", keys: "alt+arrowup", label: "Move up among its siblings", group: "Item" },
     { id: "order-down", keys: "alt+arrowdown", label: "Move down among its siblings", group: "Item" },
     { id: "view-tree", keys: "g t", label: "Tree view", group: "View" },
     { id: "view-list", keys: "g l", label: "List view", group: "View" },
     { id: "view-board", keys: "g b", label: "Board view", group: "View" },
     { id: "view-timeline", keys: "g d", label: "Timeline view", group: "View" },
+    { id: "toggle-board", keys: "mod+b", label: "Switch between the list and the board", group: "View" },
     { id: "go-overview", keys: "g o", label: "Overview", group: "View" },
     { id: "go-my-work", keys: "g i", label: "My work", group: "View" },
     { id: "go-recent", keys: "g r", label: "Recent places", group: "View" },
@@ -78,6 +85,40 @@ function pressOf(event: KeyboardEvent): string | undefined {
     return parts.join("+");
 }
 
+const MAC_FACES: Record<string, string> = { mod: "⌘", alt: "⌥", shift: "⇧", enter: "↵" };
+const PC_FACES: Record<string, string> = { mod: "Ctrl", alt: "Alt", shift: "Shift", enter: "Enter" };
+const NAMED_FACES: Record<string, string> = { escape: "Esc", arrowup: "↑", arrowdown: "↓" };
+
+function onMac(): boolean {
+    if (typeof navigator === "undefined") {
+        return true;
+    }
+
+    return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+}
+
+/** A shortcut as text, for a tooltip or a menu: "S", "⇧D", "⌘B", "G then T". Undefined for an action with no key. */
+export function keyHint(id: WorkKeyId): string | undefined {
+    const keys = WORK_KEYS.find((entry) => entry.id === id)?.keys;
+
+    if (keys === undefined || keys === "") {
+        return undefined;
+    }
+
+    const mac = onMac();
+    const faces = mac ? MAC_FACES : PC_FACES;
+    const face = (part: string) => faces[part] ?? NAMED_FACES[part] ?? (part.length === 1 ? part.toUpperCase() : part);
+    return keys
+        .split(" ")
+        .map((step) =>
+            step
+                .split("+")
+                .map(face)
+                .join(mac ? "" : "+")
+        )
+        .join(" then ");
+}
+
 /** True for a press that types a character: one letter or sign, with or without Shift. */
 export function isCharacterPress(press: string): boolean {
     return press.replace(/^shift\+/, "").length === 1;
@@ -93,7 +134,8 @@ export function letterKeysOn(): boolean {
  * sequence is read on its own; `opens` says it is the first key of one.
  */
 export function matchKeys(started: string | undefined, press: string) {
-    const find = (keys: string) => WORK_KEYS.find((entry) => entry.keys === keys);
+    const find = (keys: string) =>
+        WORK_KEYS.find((entry) => entry.keys === keys || ("alias" in entry && entry.alias === keys));
     const spec = (started === undefined ? undefined : find(`${started} ${press}`)) ?? find(press);
     return { spec, opens: spec === undefined && WORK_KEYS.some((entry) => entry.keys.startsWith(`${press} `)) };
 }
