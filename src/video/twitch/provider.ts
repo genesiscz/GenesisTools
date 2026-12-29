@@ -15,6 +15,8 @@ import {
     twitchClipMedia,
     twitchVodPlaylistUrl,
 } from "./api";
+import { readTwitchChannel } from "./channel";
+import { openTwitchChat } from "./chat";
 
 /** Twitch clip file names end with `-tw_<slug>.mp4`; slugify never writes `_`, so the title cannot fake it. */
 const FILE_CLIP_SLUG = /-tw_([A-Za-z0-9_-]+)\.mp4$/;
@@ -114,6 +116,7 @@ export const twitchProvider: ClipProvider = {
     clipMedia: ({ clip, quality, signal }) => twitchClipMedia({ slug: clip.id, quality, signal }),
     clipFileId: (clip) => `tw_${clip.id}`,
     clipIdFromFileName: (name) => name.match(FILE_CLIP_SLUG)?.[1] ?? null,
+    readChannel: readTwitchChannel,
     listVods: listTwitchVods,
     fetchVod: fetchTwitchVod,
     vodOfClip: async (clip, signal) => {
@@ -128,5 +131,7 @@ export const twitchProvider: ClipProvider = {
         const masterUrl = await twitchVodPlaylistUrl(vod.id, signal);
         return readVodPlayback({ masterUrl, quality, fetchText: fetchTwitchText, signal });
     },
+    fetchPlaylist: fetchTwitchText,
+    openChat: async (vod) => openTwitchChat(vod.id),
     placeClips: placeTwitchClips,
 };

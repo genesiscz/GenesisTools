@@ -2,7 +2,14 @@ import { basename, join } from "node:path";
 import { type JsonDocument, jsonDocument, prettyJson } from "@genesiscz/utils/storage/locked-document";
 import { z } from "zod";
 import type { ClipDownloadRow } from "./download";
-import { CLIP_PROVIDER_IDS, type ClipProviderId, type ClipSource, type Vod, type VodPlayback } from "./types";
+import {
+    CLIP_PROVIDER_IDS,
+    type ClipProviderId,
+    type ClipSource,
+    OFFSET_SOURCES,
+    type Vod,
+    type VodPlayback,
+} from "./types";
 
 /** One file per download folder: every clip saved there, the VODs they came from and the VOD parts cut there. */
 export const CLIPS_MANIFEST_FILE = "clips-manifest.json";
@@ -16,7 +23,7 @@ const clipSourceSchema = z.object({
     endAt: z.string().nullable(),
     vodOffsetSec: z.number().nullable(),
     vodEndOffsetSec: z.number().nullable(),
-    offsetFrom: z.enum(["site", "vod-playlist", "stream-start"]).nullable(),
+    offsetFrom: z.enum(OFFSET_SOURCES).nullable(),
 });
 
 /** One saved file of a clip; a clip may have several, one per quality. */
@@ -272,10 +279,44 @@ export function recordClips({
     }
 }
 
+/**
+ * Moves the records of a stream to its new key when the site renamed it: in December 2026 Kick gave its VODs new ids and
+ * its web API dropped the stream number these manifests were keyed by. One channel starts one stream at one instant.
+ */
+function adoptRenamedStream(section: ProviderSection, vod: Vod): void {
+    const before = Object.values(section.vods).find(
+        (known) =>
+            known.streamId !== vod.streamId &&
+            known.channel === vod.channel &&
+            Date.parse(known.startedAt) === Date.parse(vod.startedAt)
+    );
+
+    if (!before) {
+        return;
+    }
+
+    delete section.vods[before.streamId];
+    section.vods[vod.streamId] = { ...before, id: vod.id, streamId: vod.streamId, pageUrl: vod.pageUrl };
+    const ids = { streamId: vod.streamId, vodId: vod.id, vodPageUrl: vod.pageUrl };
+
+    for (const clip of Object.values(section.clips)) {
+        if (clip.source?.streamId === before.streamId) {
+            clip.source = { ...clip.source, ...ids };
+        }
+    }
+
+    for (const part of Object.values(section.vodParts)) {
+        if (part.streamId === before.streamId) {
+            Object.assign(part, ids);
+        }
+    }
+}
+
 export function recordVods(section: ProviderSection, vods: Array<{ vod: Vod; playback: VodPlayback | null }>): void {
     const now = new Date().toISOString();
 
     for (const { vod, playback } of vods) {
+        adoptRenamedStream(section, vod);
         section.vods[vod.streamId] = {
             id: vod.id,
             streamId: vod.streamId,

@@ -1,3 +1,6 @@
+import type { ChannelProfile } from "../channel/types";
+import type { FetchText } from "./hls";
+
 /**
  * The sites `tools video` reads clips and VODs from. Adding one is a folder, its id here and its entry in
  * `CLIP_PROVIDERS` (`providers.ts`), plus its HTTPS CDN hosts in `MEDIA_HOSTS` (`files.ts`). The registry's key type checks coverage.
@@ -28,11 +31,14 @@ export interface Clip {
     category: string | null;
     mature: boolean;
     /**
-     * The provider's key that groups a clip with its VOD, not always a native stream id: Kick's stream id, Twitch's VOD
-     * id (null when Twitch names no VOD). The VOD of that group carries the same `streamId`.
+     * The key that groups a clip with its VOD: the VOD's id on Kick and on Twitch. The VOD carries the same
+     * `streamId`. Null when the site names no VOD; Kick gives the old stream number for a clip whose VOD is gone.
      */
     streamId: string | null;
-    /** The clip's start in its VOD as the site says it (Twitch; Kick rounds down to a whole second); null when unsaid. */
+    /**
+     * The clip's start in its VOD as the site says it; null when unsaid. Kick rounds down to a whole second, and says it
+     * for one clip (`fetchClip`), never in a list.
+     */
     vodOffsetSec: number | null;
 }
 
@@ -61,10 +67,12 @@ export type ClipTarget =
 /**
  * How a clip's place in its VOD was found. `site`: Twitch's reported offset, Kick's whole-second offset or a fitted
  * origin when the VOD playlist has no usable start time. `vod-playlist`: clip and VOD playlists carry stream time,
- * exact to the segment. `stream-start`: neither, so the offset counts from the site's stream start, which the VOD's
- * first frame follows by a few seconds.
+ * exact to the segment. `stream-clock`: the VOD playlist is closed and the site names no offset, so the stamps inside a
+ * Kick clip tell the VOD's first frame, mostly within 0.1 s. `stream-start`: none of them, so the offset counts from the
+ * site's stream start, a few seconds after the VOD's first frame.
  */
-export type OffsetSource = "site" | "vod-playlist" | "stream-start";
+export const OFFSET_SOURCES = ["site", "vod-playlist", "stream-clock", "stream-start"] as const;
+export type OffsetSource = (typeof OFFSET_SOURCES)[number];
 
 /** A clip's place in the stream it was cut from. Offsets count seconds into the VOD. */
 export interface ClipSource {
@@ -116,6 +124,34 @@ export interface ListClipsOptions {
     signal?: AbortSignal;
 }
 
+export interface ChatEmote {
+    id: string;
+    /** As it stands in the message's `text`. */
+    name: string;
+}
+
+export interface ChatMessage {
+    id: string;
+    /** Seconds into the VOD. Kick and Twitch both count whole seconds, so a message is up to a second off. */
+    offsetSec: number;
+    sentAt: string;
+    /** The site's word: `message`, `reply`, `paid`. */
+    type: string;
+    /** Null when the account is gone. */
+    user: { id: string; name: string } | null;
+    /** The text with each emote as its name. */
+    text: string;
+    emotes: ChatEmote[];
+}
+
+/** The chat replay of one VOD. */
+export interface ChatReader {
+    /** How much is read, and saved, in one go: a stopped run loses at most this much of each worker's chat. */
+    stretchSec: number;
+    /** The messages of `fromSec` (included) to `toSec` (not included), in order. Ranges can be read side by side. */
+    read(range: { fromSec: number; toSec: number; signal?: AbortSignal }): Promise<ChatMessage[]>;
+}
+
 /** Everything `tools video <provider>` needs from a site. Each member is one folder under `src/video/`. */
 export interface ClipProvider {
     id: ClipProviderId;
@@ -141,6 +177,8 @@ export interface ClipProvider {
     /** The part of a clip file name that names the clip, and back; a rerun finds its file by it. */
     clipFileId(clip: Clip): string;
     clipIdFromFileName(name: string): string | null;
+    /** What the channel says about itself; a source that fails is named in `failed`. Throws when the channel is unknown. */
+    readChannel(channel: string, signal?: AbortSignal): Promise<ChannelProfile>;
     listVods(channel: string, signal?: AbortSignal): Promise<Vod[]>;
     /** One VOD by the id in its URL. */
     fetchVod(id: string, signal?: AbortSignal): Promise<Vod>;
@@ -148,6 +186,10 @@ export interface ClipProvider {
     vodOfClip(clip: Clip, signal?: AbortSignal): Promise<Vod>;
     /** The VOD's variant for a cut (`quality`: a name such as `720p`, else the best); throws with the reason when the site serves none (subscriber-only, gone). */
     vodPlayback(options: { vod: Vod; quality?: string; signal?: AbortSignal }): Promise<VodPlayback>;
+    /** A playlist from the site's CDN, checked to name only that CDN. */
+    fetchPlaylist: FetchText;
+    /** The chat replay of a finished stream; throws with the reason when the site keeps none. */
+    openChat(vod: Vod, signal?: AbortSignal): Promise<ChatReader>;
     /**
      * Each clip's place in its VOD, and the VODs it read for that. A failed request leaves a clip unplaced. `vod`: the
      * VOD and variant already read (a cut), used instead of reading the channel's VODs again.

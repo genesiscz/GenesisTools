@@ -14,12 +14,14 @@ tools video encode ./clips --dry-run                         # what a batch re-e
 tools video stream download ./page.har --out talk.mp4        # save a broadcast from a HAR; run it again to resume
 tools video youtube download https://www.youtube.com/live/<id>  # a YouTube live stream from its first second
 tools video kick download somechannel --range day --out-dir ./clips  # a channel's clips as MP4 (twitch alike)
+tools video kick channel somechannel                         # profile, links and chat commands (twitch, youtube alike)
+tools video twitch download-chat 1234567890 --from 1:00:00 --to 2:00:00  # chat replay as JSON lines (kick alike)
 ```
 
 `probe`, `frames`, `shrink` and `encode` need `ffmpeg` and `ffprobe` on the PATH (`brew install ffmpeg` installs both).
 `stream download` needs `ffmpeg` only for an `--out` that does not end in `.ts`; a platform recording download and
-`--list` need neither. Of the clip commands, only `download` and `download-vod` need `ffmpeg`; `list-clips`, `vods` and
-`manifest` (also `--backfill`) use only HTTP and the folder. Silent videos (no audio track) work: `probe` reads the first video stream only.
+`--list` need neither. Of the clip commands, only `download`, `download-vod` and `clips check` need `ffmpeg`; `list-clips`, `channel`, `vods`,
+`download-chat` and `manifest` (also `--backfill`) use only HTTP and the folder. `youtube list` and `youtube heatmap` need `yt-dlp`. Silent videos (no audio track) work: `probe` reads the first video stream only.
 
 ## Commands
 
@@ -31,12 +33,18 @@ tools video kick download somechannel --range day --out-dir ./clips  # a channel
 | `encode <paths...>`          | Re-encode files or folders, keep only verified output    |
 | `stream download [source]`   | Save a broadcast from a HAR, a URL or a browser page     |
 | `youtube download <url>`     | Save a YouTube video or live stream, video and audio at once |
+| `youtube channel <channel>` | Show a YouTube channel's profile                         |
+| `youtube list <channel>`    | List a channel's videos, streams or shorts               |
+| `youtube heatmap <url>`     | Read the "most replayed" curve of a video                |
 | `kick list-clips <channel>`  | List a Kick channel's clips                              |
 | `kick download <targets...>` | Save Kick clips as MP4 (no re-encode) with a manifest    |
+| `kick channel <channel>`     | Show a Kick channel's profile, links and chat commands   |
 | `kick vods <channel>`        | List a Kick channel's VODs and their access              |
 | `kick download-vod [vod]`    | Cut a Kick VOD, a time range of it, or a clip's moment   |
+| `kick download-chat <vod>`   | Save the chat replay of a finished stream as JSON lines  |
+| `kick clips check <dir>`     | Find saved clips with missing parts; `--repair` loads them again |
 | `kick manifest <dir>`        | Show a folder's clips by VOD; `--backfill` records files |
-| `twitch …`                   | The same five commands for Twitch                        |
+| `twitch …`                   | The same commands for Twitch                             |
 
 `-v, --verbose` turns on debug logging, `--readme` prints this page, and `tools video help <command>` (or
 `<command> --help`) prints a command's flags.
@@ -430,9 +438,40 @@ names (`… [<id>].720p.mp4` and `<id>.720p.parts`; `from-now` for `--no-from-st
 never ends. `--progress-every <seconds>` (default 1) sets how often the progress line updates; it updates in place. Needs `yt-dlp` and `ffmpeg`; when one is missing, the command stops at once and prints the `brew install` line
 for it. When YouTube changes its player, run `yt-dlp -U` first.
 
+### youtube list, youtube heatmap
+
+```sh
+tools video youtube list @somechannel --tab streams --limit 50 --json
+tools video youtube list @somechannel --tab shorts --limit 5 --exact
+tools video youtube heatmap "https://www.youtube.com/watch?v=<id>" --json
+```
+
+`list` reads one tab of a channel (`--tab videos|streams|shorts`, default `videos`), newest first, `--limit` 30 (`0` for
+all). The channel is an @handle, a `UC…` id or a URL. YouTube's list says "2 weeks ago", so `publishedAt` is counted
+back from that and is days to months off for an old video, and it says no date, views or length for shorts. `--exact`
+opens each video for the real values, about 2 s each. A channel without the tab gives `hasTab: false` and no videos.
+`heatmap` gives about 100 spans with `value` 0 to 1 (1 is the most replayed); `heatmap` is null when YouTube has none,
+as for a new video or one with few views. The chat replay of a YouTube stream is not offered: YouTube answered "Sign in
+to confirm you're not a bot" for it (2026-12-27).
+
+### channel: what a channel says about itself
+
+```sh
+tools video kick channel somechannel
+tools video twitch channel somechannel --json
+tools video youtube channel @somechannel --json
+```
+
+`--json` prints one profile with the same fields for the three sites: name, profile text, followers, `verified` (Kick's
+checkmark, Twitch's partner role), creation date, last stream, links (`from` the profile or a `panel`), panel texts, Kick's
+chat rules, and the public commands of StreamElements, Nightbot and Fossabot. Null and an empty list mean that the
+channel does not say it. A source that could not be read is named in `failed`, and the rest still counts. Average
+viewers and streamed hours of the last 30 days come from TwitchTracker, so only Twitch has them. The bots find a channel
+by its name, so a Kick channel shows the commands of the bot account with the same name.
+
 ### kick, twitch: clips, VODs and the clips manifest
 
-`tools video kick …` and `tools video twitch …` have the same five commands. Each site is one `ClipProvider`
+`tools video kick …` and `tools video twitch …` have the same commands. Each site is one `ClipProvider`
 (`src/video/kick/provider.ts`, `src/video/twitch/provider.ts`) in the `CLIP_PROVIDERS` table
 (`src/video/clips/providers.ts`); the commands, the download, the manifest and the VOD cut in `src/video/clips/` are
 shared. A new site is one folder, its id in `CLIP_PROVIDER_IDS` (`src/video/clips/types.ts`) and one entry in that
@@ -454,6 +493,7 @@ tools video twitch download-vod \
     --quality 720p \
     --out-dir ./vods
 tools video kick manifest ./clips --backfill
+tools video kick clips check ./clips --repair
 ```
 
 - `list-clips <channel>` takes a name, a channel page, or a clips page URL copied from the browser. The page's own
@@ -461,7 +501,8 @@ tools video kick manifest ./clips --backfill
 - `download <targets...>` takes clip URLs, bare clip ids (Kick `clip_…`, Twitch slugs) and channel or clips page
   URLs. A channel downloads the clips that `list-clips` shows for the same flags.
 - `--sort`: Kick `date` (default) or `view`; Twitch `view` (default), `trending` or `date`. Twitch's API refuses a date
-  order, so Twitch `date` reads every page of the range by views and sorts it here. `--range day|week|month|all`
+  order, so Twitch `date` reads every page of the range by views and sorts it here.
+  A list that a site cuts short (a refused page, empty pages without end) fails with exit code 1, never as a short list. `--range day|week|month|all`
   (default Kick `all`, Twitch `week`), `--limit <n>` clips per channel (default 20, `0` for all).
 - `--since <when>` keeps only clips made since then: a duration back from now (`12h`, `90m`, `2d`), `HH:MM` today, or
   an ISO date. With Kick `--sort date` the pages stop at the first page that reaches back past it.
@@ -472,22 +513,28 @@ tools video kick manifest ./clips --backfill
   the VOD with `download-vod --clip … --quality …`.
 - `--out-dir <dir>` (default the current folder), `--jobs <n>` clips at once (default 3), `--force` downloads a clip
   again. Without `--force` a clip whose file exists is skipped, so a rerun only fetches new clips.
+- Kick's clip list has no `vodOffsetSec` and no `likes` (0); `streamId` is the VOD that was recording at the clip's time,
+  and null for a clip older than the channel's VOD list. `download` and `manifest` find the place in the VOD themselves.
 - `--json` prints the clips (`list-clips`) or one row per clip with `status` `saved`, `exists` or `failed` and its
   `source` (`download`). A failed clip sets exit code 1.
 
 Clip files are named `<channel>-<YYYY-MM-DD>-<title>[-<quality>]-<id>.mp4` (Kick: the clip id without `clip_`;
 Twitch: `tw_<slug>`). Every part from the site's answer keeps only letters, digits, `_` and `-`, so a name never
 leaves `--out-dir`. The quality is in the name only when the site offers a better one, so a `720p60` copy sits next to
-the best one instead of replacing it. `ffmpeg -c copy` copies Kick's HLS playlist or Twitch's MP4 into a private
-hidden folder made for that run (`.video-part-XXXXXX/` in `--out-dir`), and the file takes its final name only after
-ffmpeg exits 0. Without `--force` a file another run published meanwhile stays, and the clip reports `exists`. A
+the best one instead of replacing it. The parts of a Kick clip are byte ranges of several files: each one is loaded and
+checked by itself, and `ffmpeg -c copy` joins them; a Twitch clip is one MP4. This happens in a private hidden folder made
+for that run (`.video-part-XXXXXX/` in `--out-dir`), and the file takes its final name only after ffmpeg exits 0 and the
+times of its packets show no hole over 0.3 s in the picture or the sound; a clip with a hole is loaded once more and
+then fails. Without `--force` a file another run published meanwhile stays, and the clip reports `exists`. A
 failed or stopped copy leaves nothing behind, and one clip's failure (ffmpeg or the disk) is a `failed` row that does
 not stop the others. A filesystem without hard-link publication requires `--force`. Provider URLs, redirects and HLS references must use the provider's HTTPS CDN hosts. ffmpeg uses `-protocol_whitelist https,tls,tcp,crypto`, and
 the day log shows media URLs without their query, which carries Twitch's playback token. No command needs a login:
-Kick's public web API, and Twitch's GQL with the client id twitch.tv itself sends.
+Kick's public web API, and Twitch's GQL with the client id twitch.tv itself sends, or for lists the one TwitchDownloader
+sends, because GQL refuses page 2 to the first ("failed integrity check"). These are unofficial APIs that change: Kick's
+older API lost every clip since 16 December 2026 without an error.
 
 **The manifest.** `download` writes `clips-manifest.json` into the folder, one section per site
-(`providers.kick`, `providers.twitch`), each with `clips` (by clip id), `vods` (by stream id) and `vodParts` (by file).
+(`providers.kick`, `providers.twitch`), each with `clips` (by clip id), `vods` (by stream id, which is the VOD's id) and `vodParts` (by file).
 A clip record holds the title, the clip page URL, the media URL (Kick's playlist; Twitch's best MP4 without its token,
 which plays only once signed), channel, creator, category, views, length, its latest file with that file's `quality`
 (`1080p60`, Kick `source`; null for a file only read by `--backfill`), `files` (every saved file of the clip by name,
@@ -495,7 +542,8 @@ each with its own `bytes` and `quality`, so a `720p` copy beside the best one ke
 stream id, the VOD id and page, the stream time it covers (`startAt`, `endAt`) and its place in the VOD
 (`vodOffsetSec`, `vodEndOffsetSec`, and Twitch's `vodUrlAtClip` with `?t=`). Each write reads the file again under a
 lock (`clips-manifest.json.lock` while it writes), so a Kick download, a Twitch download and a VOD cut into one folder
-at once keep each other's records. Kick clips have no description;
+at once keep each other's records. In December 2026 Kick gave its VODs new ids and dropped the stream number that older
+manifests used; the next write into such a folder moves the records of a VOD to its new id. Kick clips have no description;
 Twitch's API gives none either. `offsetFrom` says how the place was found:
 
 - `site`: the site names the offset. Twitch: `videoOffsetSeconds`. Kick, when the VOD playlist is closed:
@@ -507,12 +555,16 @@ Twitch's API gives none either. `offsetFrom` says how the place was found:
   has placed a fresh clip; 0 counts as none, as does a value that is not a whole number of seconds under a week. A Kick
   clip whose playlist carries no stream time keeps this offset with no `startAt`.
 - `vod-playlist`: Kick clip and VOD playlists both carry the stream time of every segment (also for a clip cut from a
-  VOD later), so the offset is their difference. Measured 2026-11-20 on one fattypillow clip: the clip's audio matched
+  VOD later), so the offset is their difference. For a clip with subtitles Kick wraps that playlist in a master
+  playlist, and the best variant is read. Measured 2026-11-20 on one fattypillow clip: the clip's audio matched
   the cut at that offset within 0.07 s.
 - A VOD playlist read once keeps its start in the manifest's `vods`. When the site closes it later (Kick turned a public
   VOD subscriber-only within a day), Kick clips of that VOD are still placed from that start (`vod-playlist`). A Twitch
   clip keeps Twitch's own offset, since its stream time is derived from that offset.
-- `stream-start`: no playlist and no site offset, so the offset counts from Kick's stream start, a few seconds off
+- `stream-clock`: the VOD playlist is closed and Kick names no offset. The video of a clip keeps the clock of its stream,
+  and second 0 of a VOD stands at 60.03 s plus the distance of two keyframes, so the first bytes of one clip place all
+  clips of that VOD. Measured 2026-12-28 on 48 open VODs of 10 channels: 42 within 0.1 s, the worst 3.3 s off.
+- `stream-start`: none of these, so the offset counts from Kick's stream start, a few seconds off
   (on 80 subscriber-only clips: 3.6 to 4.8 s early). `manifest` marks these with `~`.
 
 `manifest <dir>` prints the clips by VOD, sorted by their place. It names a clip that overlaps another by at least
@@ -522,18 +574,41 @@ Twitch's API gives none either. `offsetFrom` says how the place was found:
 inside the other). `--backfill` reads every non-empty clip file of that site in the folder from the site again and
 records it: use it for files saved before the manifest existed.
 
+**Missing parts.** `clips check <dir>` reads the packets of every clip that the manifest names and lists the files that
+miss a part of their picture or sound (exit code 1 when there are any). Kick clips saved before 2026-12-28 miss two of
+every ten seconds: ffmpeg asks for the next part ahead of time, and with byte ranges of several files it left one out at
+each new file, with exit 0 and the right length in the header. `--repair` loads each of those clips again beside the old
+file and puts the new one in its place only when it is whole and not shorter; a clip that the site no longer has keeps its
+old file and is named.
+
 **VOD cuts.** `vods <channel>` lists the streams and their VOD access (Kick's word; Twitch's list does not say, so
 `unknown`). `download-vod [vod]` cuts the VOD (a VOD URL or id) with `ffmpeg -ss … -t … -c copy` into
 `<channel>-<date>-<title>-<VOD id>[-<from>_<to>]-<quality>.mp4` and records it in `vodParts`. The range is in the name
 to the millisecond (`1-02-03.250`) and is left out only for the whole VOD. `--from` and `--to` take `1:02:03`, `62:03`,
 seconds or `90m`. `--clip <clip>` cuts the clip's moment plus `--pad` (default `30s`) on each side and finds the VOD
-itself; it refuses `--from` and `--to`, and a `[vod]` of another stream than the clip's. Kick finds a clip's VOD only in
-the channel's recent VOD list; for an older one pass its URL as `[vod]`. `--quality` picks a variant as `download`
+itself; it refuses `--from` and `--to`, and a `[vod]` of another stream than the clip's. `--quality` picks a variant as `download`
 does (`best`, `worst`, `720p`, `720p60`; default the highest bitrate). A variant is named by its height and frame rate
 (`720p60`; 30 fps and below take no suffix), and two variants of one name add their folder (`720p-720p30`). A variant
 whose audio is a separate playlist is refused, since the copy would have no sound. A cut whose size estimate (variant
 bitrate times length, 12 Mbit/s when the playlist names no bitrate) does not fit on the disk with 2 GB to spare is
 refused. A subscriber-only VOD (Kick `subscriber_only`, Twitch's CDN answering 403) cannot be cut without a login.
+
+**Long cuts and whole VODs.** From 10 minutes on, `download-vod` first saves the VOD's segments in `<file>.parts/`
+(`--jobs` at once, default 6), checks each one (its full length, whole MPEG-TS packets), asks again for a broken one up to
+4 times, and then joins them with `ffmpeg -c copy`. A run that was stopped, or killed, keeps the parts: the same command
+goes on with the ones that are missing. After the join the parts go to the `tools rm` trash. Parts and file are on the disk
+together for a while, so the size check asks for twice the size. A part the site no longer has is left out, and one that
+Twitch muted is saved without sound; both are named with their time in the VOD, and in `holes` with `--json`.
+`--json --progress` writes one JSON line per step to stderr: `{"type":"progress","phase":"download","unit":"parts",
+"done":180,"total":1424,"resumed":0,"bytes":65365344,"bytesPerSec":2797662,"etaSec":161}`, and `phase` `join` at the end.
+Measured 2026-12-27 on a Kick VOD of 3:57:12, killed after 181 of 1,424 parts: the file is 0.05 s longer than the playlist.
+
+**Chat replay.** `download-chat <vod>` saves the chat of a finished stream, or of `--from` to `--to`, as JSON lines in
+`<channel>-<date>-<title>-<VOD id>[-<from>_<to>]-chat.jsonl` (or `--out`): `id`, `offsetSec` (seconds into the VOD), `sentAt`,
+`type`, `user` (`id`, `name`), `text` with each emote as its name, and `emotes` (`id`, `name`). A stopped run keeps
+`<file>.part` and the same command goes on from there. Twitch: 1 hour with 6,529 messages took 13 s. Kick answers 5 s of chat
+per request and lets an address send about one request per second (measured 2026-12-27), so 1 hour of Kick chat takes about
+12 minutes, however quiet it was; other Kick commands on the same network slow it down. `--progress` works as for `download-vod`.
 
 ## How it works
 
@@ -544,6 +619,7 @@ Where data lives:
   and tokens. Nothing removes old captures or old generations; delete them with `tools rm` when you are done.
 - Beside a stream output: `<out>.parts/` (segments and `state.json`, mode 600) and `<out>.part` (a recording
   download in progress).
+- Beside a long VOD cut: `<file>.parts/`; beside a chat file: `<file>.part`; both only until the download is complete.
 - In a clips `--out-dir`: `clips-manifest.json`, `clips-manifest.json.lock` while a run writes it, and a hidden
   `.video-part-XXXXXX/` folder while ffmpeg copies a clip or cuts a VOD.
 - Beside an encode input: the hidden `.<name>.<ext>.<codec>-XXXXXX/` work folder while it runs, then
@@ -559,9 +635,10 @@ What it calls:
 - The `tools rm` trash for `--replace` originals and finished parts folders.
 - Your Chromium browser over its DevTools debug port for `--chrome-cdp`.
 - The CDN and, for StreamYard, the platform's public webinar API, with the headers from the HAR.
-- For `kick`: Kick's public web API (`kick.com/api/v1`, `kick.com/api/v2`) and its clip and VOD CDN. For `twitch`:
+- For `kick`: Kick's public web API (`web.kick.com/api/v1`, `kick.com/api/v2`) and its clip and VOD CDN. For `twitch`:
   Twitch's GQL (`gql.twitch.tv`), its playback token route (`usher.ttvnw.net`) and its clip and VOD CDN. Listing
-  (`list-clips`, `vods`, `manifest`) needs no ffmpeg.
+  (`list-clips`, `vods`, `manifest`) needs no ffmpeg. `channel` also asks the public APIs of StreamElements, Nightbot,
+  Fossabot and TwitchTracker, or reads the channel's page on `youtube.com`.
 - Nothing else goes over the network, and nothing costs money.
 
 ## For agents
@@ -599,6 +676,9 @@ What it calls:
   `--wait-recording`, or take a stream now with `--stream <id>`.
 - **`--chrome-cdp` cannot connect.** The browser has no debug port. Run `tools chrome-devtools restart --browser
   brave --port 9222` (or your browser), then try again.
+- **"Kick answered HTTP 429".** Kick's firewall blocked this address for longer than the 90 s the tool waits. Try again
+  after a minute, and run fewer Kick commands at once.
+- **"Kick has no VOD …" for an old link.** Kick gave its VODs new ids in December 2026. `kick vods <channel>` has the new URL.
 - **Segments still fail after the retries.** Rerun the printed command to retry them, or stitch without them with
   `--stitch-only`.
 
