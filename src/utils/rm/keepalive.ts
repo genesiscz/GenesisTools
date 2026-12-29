@@ -1,5 +1,7 @@
+import { spawnToolDetached } from "@genesiscz/utils/cli";
 import { keepFromTmpCleaner, type TmpCleanerRefresh } from "@genesiscz/utils/fs/tmp-cleaner";
 import { logger } from "@genesiscz/utils/logger";
+import { freshMeasurement, loadRmMeasurementOf, needsFreeable } from "./measure";
 import { asideJournals } from "./pending-aside";
 import { listRmRequests, type RmRequest, rmRequestsDir } from "./requests";
 import { defaultTrashPaths, isRestorableBatch, listBatches, type TrashPaths } from "./trash";
@@ -15,6 +17,23 @@ export interface RmKeepaliveOptions {
     requestsDir?: string;
     trashPaths?: TrashPaths;
     now?: Date;
+    /** Starts one measurement pass over these requests; a test with its own folder passes its own. */
+    startMeasurement?: (ids: string[]) => void;
+}
+
+/** A pending delete request with a path that has no fresh size, or a fresh size whose scan is still due. */
+function wantsMeasurement(request: RmRequest, requestsDir: string, now: number): boolean {
+    return request.targets.some((target) => {
+        const own = loadRmMeasurementOf(request.id, target, requestsDir);
+        const fresh = freshMeasurement(own ? { requestId: request.id, items: [own] } : null, target);
+        return !fresh || needsFreeable(fresh, now);
+    });
+}
+
+/** One process for all of them, so the scans run one after another. */
+function spawnMeasurement(ids: string[]): void {
+    const pid = spawnToolDetached(["rm", "measure", ...ids], { reparent: true });
+    logger.debug({ pid, ids }, "rm: measurement pass started for waiting requests");
 }
 
 /**
@@ -22,7 +41,8 @@ export interface RmKeepaliveOptions {
  * days: refreshes the files of every aside copy a pending request still waits on (a person may take days) and of every
  * trash batch `tools rm restore` can still bring back (`isRestorableBatch`: in its grace period, incomplete, or failed,
  * the last two restorable for good). A decided request and a drained batch past its grace are left alone. Stat and
- * utimes only. The daily pass (`compress/daily-pass.ts`) runs it.
+ * utimes only. The daily pass (`compress/daily-pass.ts`) runs it. It then starts one background `tools rm measure`
+ * for the pending requests that still miss a size or what a delete frees.
  */
 export function refreshWaitingRmData(options: RmKeepaliveOptions = {}): RmKeepaliveResult {
     const started = Date.now();
@@ -36,8 +56,9 @@ export function refreshWaitingRmData(options: RmKeepaliveOptions = {}): RmKeepal
         result.failed += refresh.failed;
     };
     const drafts = asideJournals(requestsDir).flatMap((journal): RmRequest[] => (journal.draft ? [journal.draft] : []));
+    const pending = listRmRequests({ dir: requestsDir, now });
 
-    for (const request of [...listRmRequests({ dir: requestsDir, now }), ...drafts]) {
+    for (const request of [...pending, ...drafts]) {
         const stored = request.targets.flatMap((target) => (target.stored ? [target.stored] : []));
 
         if (stored.length === 0) {
@@ -61,6 +82,18 @@ export function refreshWaitingRmData(options: RmKeepaliveOptions = {}): RmKeepal
         for (const item of batch.items) {
             add(keepFromTmpCleaner(item.stored, now));
         }
+    }
+
+    // A folder of its own is not the one the spawned `tools rm` reads.
+    const start = options.startMeasurement ?? (options.requestsDir === undefined ? spawnMeasurement : undefined);
+    const due = start
+        ? pending.filter(
+              (r) => r.status === "pending" && r.kind === "delete" && wantsMeasurement(r, requestsDir, now.getTime())
+          )
+        : [];
+
+    if (start && due.length > 0) {
+        start(due.map((request) => request.id));
     }
 
     logger.info(

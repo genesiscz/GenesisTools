@@ -34,6 +34,7 @@ import {
     defaultRuleContext,
     drainDue,
     evaluateTarget,
+    freesNote,
     isRootActive,
     listRmRequests,
     loadRmConfig,
@@ -42,9 +43,11 @@ import {
     measureRmRequest,
     moveAside,
     moveToTrash,
+    needsFreeable,
     newBatchId,
     pendingAsideDirs,
     presetsFor,
+    printApprovalUpdates,
     priorDenials,
     type RmCaller,
     type RmConfig,
@@ -53,6 +56,7 @@ import {
     type RmTarget,
     readRmLedger,
     recoverAsideJournals,
+    refreshWaitingRmData,
     requestBatchIds,
     resolveTarget,
     restoreBatch,
@@ -82,7 +86,7 @@ import {
     saveApproved,
     splitBySelection,
 } from "./approve";
-import { freesNote, shortRmPath } from "./display";
+import { shortRmPath } from "./display";
 import { measureFreeable } from "./freeable";
 import { renderLedger } from "./log-view";
 import { type NotifyDeps, notifyDrainFailure, notifyNewRequest, type RequestNotice } from "./notify";
@@ -767,6 +771,7 @@ describe("sizes measured with the request", () => {
             },
             probeGit: async () => new Map(),
             passRunning: () => false,
+            freeable: async () => null,
         };
     }
 
@@ -815,53 +820,102 @@ describe("sizes measured with the request", () => {
         expect(await collect(rows)).toEqual([]);
     });
 
-    test("the pass saves what a delete frees, and a size saved without it is not walked again for it", async () => {
+    test("the pass saves what a delete frees, and scans a saved size without walking it again", async () => {
         const request = inPlaceRequest("freeable");
-        await measureRmRequest(request.id, { freeable: async () => 0 });
+        await measureRmRequest(request.id, { freeable: async () => ({ bytes: 0 }) });
         expect(loadRmMeasurements(request.id)?.items[0]).toMatchObject({ bytes: expect.any(Number), freeable: 0 });
 
         const rows = approvalRows(request, entriesOf(request), {
             signal: new AbortController().signal,
             deps: noWalk(),
         });
-        expect(rows.items[0]?.reason).toStartWith("Frees 0 B. ");
+        expect(rows.items[0]).toMatchObject({ freeable: 0, reason: expect.stringMatching(/^Frees 0 B\. /) });
+        expect(rows.items[0]?.plainReason).not.toContain("Frees");
         await collect(rows);
 
         const old = inPlaceRequest("freeable-old");
         await measureRmRequest(old.id);
-        const asked: string[] = [];
-        const again = await measureRmRequest(old.id, {
-            freeable: async (location) => {
-                asked.push(location);
-                return 0;
-            },
-        });
+        const walkedAt = loadRmMeasurements(old.id)?.items[0]?.at;
+        const again = await measureRmRequest(old.id, { freeable: async () => ({ bytes: 0 }) });
 
         expect(again).toMatchObject({ measured: 0, fresh: 1 });
-        expect(asked).toEqual([]);
-        expect(loadRmMeasurements(old.id)?.items[0]?.freeable).toBeUndefined();
+        expect(loadRmMeasurements(old.id)?.items[0]).toMatchObject({ at: walkedAt, freeable: 0 });
     });
 
-    test("a measurer that fails or cannot tell leaves the size alone", async () => {
+    test("a scan that gave nothing is not repeated, and a timeout is tried again after a day", async () => {
         const failing = [
             async () => {
                 throw new Error("no engine");
             },
-            async () => null,
+            async () => ({ bytes: null, timedOut: false }),
+            async () => ({ bytes: null, timedOut: true }),
         ];
+        const items = [];
 
         for (const [index, freeable] of failing.entries()) {
             const request = inPlaceRequest(`freeable-fail-${index}`);
             expect(await measureRmRequest(request.id, { freeable })).toMatchObject({ measured: 1 });
-            expect(loadRmMeasurements(request.id)?.items[0]?.bytes).toBeGreaterThan(0);
-            expect(loadRmMeasurements(request.id)?.items[0]?.freeable).toBeUndefined();
+            const asked: string[] = [];
+            await measureRmRequest(request.id, {
+                freeable: async (location) => {
+                    asked.push(location);
+                    return { bytes: 1 };
+                },
+            });
+            expect(asked).toEqual([]);
+            items.push(loadRmMeasurements(request.id)?.items[0]);
         }
+
+        const tomorrow = Date.now() + 24 * 3_600_000;
+        expect(items.map((item) => item && needsFreeable(item, tomorrow))).toEqual([false, false, true]);
+        expect(items[0]?.bytes).toBeGreaterThan(0);
 
         const dir = join(base, "freeable-fail-0", "cache");
         const apfs = { platform: "darwin" as const, fsType: () => "apfs" };
-        expect(await measureFreeable(dir, { ...apfs, scan: async () => null })).toBeNull();
-        expect(await measureFreeable(dir, { platform: "linux" })).toBeNull();
-        expect(await measureFreeable(dir, { ...apfs, fsType: () => "exfat" })).toBeNull();
+        expect(await measureFreeable(dir, { ...apfs, scan: async () => null })).toEqual({
+            bytes: null,
+            timedOut: false,
+        });
+        expect(await measureFreeable(dir, { ...apfs, scan: async () => "timeout" })).toEqual({
+            bytes: null,
+            timedOut: true,
+        });
+        expect(await measureFreeable(dir, { platform: "linux" })).toEqual({ bytes: null, timedOut: false });
+    });
+
+    test("a path the window measured itself gets what it frees afterwards, also on a terminal", async () => {
+        const request = inPlaceRequest("window-first");
+        const rows = approvalRows(request, entriesOf(request), {
+            signal: new AbortController().signal,
+            deps: { probeGit: async () => new Map(), passRunning: () => false, freeable: async () => 0 },
+        });
+        const printed: string[] = [];
+        const spy = spyOn(out, "println").mockImplementation((line = "") => {
+            printed.push(stripAnsi(String(line)));
+        });
+
+        try {
+            await printApprovalUpdates(rows.updates);
+        } finally {
+            spy.mockRestore();
+        }
+
+        expect(printed).toHaveLength(2);
+        expect(printed[1]).toEndWith(", frees 0 B");
+    });
+
+    test("the daily refresh starts one pass for the requests that miss a size or what a delete frees", async () => {
+        const due = inPlaceRequest("refresh-due");
+        await measureRmRequest(due.id);
+        const done = inPlaceRequest("refresh-done");
+        await measureRmRequest(done.id, { freeable: async () => ({ bytes: 1 }) });
+        const started: string[][] = [];
+
+        refreshWaitingRmData({ startMeasurement: (ids) => started.push(ids) });
+
+        expect(started).toHaveLength(1);
+        expect(started[0]).toContain(due.id);
+        expect(started[0]).not.toContain(done.id);
     });
 
     // The one test with the real engine: a clone held outside the tree frees nothing, also when two files share it.
@@ -886,9 +940,9 @@ describe("sizes measured with the request", () => {
             write(join(tree, "linked"));
             linkSync(join(tree, "linked"), join(outside, "linked"));
 
-            expect(await measureFreeable(tree)).toBe(2 * size);
-            expect(await measureFreeable(join(tree, "plain"))).toBe(size);
-            expect(await measureFreeable(join(tree, "linked"))).toBe(0);
+            expect(await measureFreeable(tree)).toEqual({ bytes: 2 * size });
+            expect(await measureFreeable(join(tree, "plain"))).toEqual({ bytes: size });
+            expect(await measureFreeable(join(tree, "linked"))).toEqual({ bytes: 0 });
         },
         60_000
     );

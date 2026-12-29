@@ -12,6 +12,7 @@ import {
     approvalDenyReason,
     createRmRequest,
     DEFAULT_APPROVAL_DEPS,
+    freesNote,
     freshMeasurement,
     hardDenyReason,
     kickDrainer,
@@ -56,7 +57,6 @@ import {
     waitingPutBack,
     waitingPutBackLine,
 } from "../lib/approve";
-import { freesNote } from "../lib/display";
 import { measureFreeable } from "../lib/freeable";
 import {
     buildRequestViews,
@@ -1143,14 +1143,18 @@ export function registerRequestCommands(program: Command): void {
         .description(
             `measure a delete request's paths and save the sizes with it (${toolCommand("rm")} starts this in the background)`
         )
-        .argument("<id>", "the request id")
-        .action(async (id: string) => {
-            const result = await measureRmRequest(id, { freeable: measureFreeable });
-            out.println(
-                result.busy
-                    ? `Request ${id} is measured by another run.`
-                    : `Measured ${formatCount(result.measured, "path")} of request ${id}; ${result.fresh} ${result.fresh === 1 ? "was" : "were"} still fresh.`
-            );
+        .argument("<ids...>", "request ids, measured one after another")
+        .action(async (ids: string[]) => {
+            for (const id of ids) {
+                const result = await measureRmRequest(id, {
+                    freeable: (location, signal) => measureFreeable(location, { signal }),
+                });
+                out.println(
+                    result.busy
+                        ? `Request ${id} is measured by another run.`
+                        : `Measured ${formatCount(result.measured, "path")} of request ${id}; ${result.fresh} ${result.fresh === 1 ? "was" : "were"} still fresh.`
+                );
+            }
         });
 
     program

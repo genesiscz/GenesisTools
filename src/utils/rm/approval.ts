@@ -13,6 +13,7 @@ import { appCannotAnswer, type GenesisAppRpcOutcome, genesisAppRpc } from "@gene
 import * as p from "@genesiscz/utils/prompts/p";
 import { type RmApproval, rmConfigPath } from "./config";
 import type { FolderStats, ItemGit } from "./item-facts";
+import { freesNote } from "./measure";
 import type { RmDisposal, RmRememberChoice } from "./requests";
 import type { RmCaller, RmTargetKind } from "./rules";
 
@@ -71,6 +72,10 @@ export interface ApprovalItem {
     kind: RmTargetKind;
     /** Its allocated size; absent when not measured (a missing path, a root request). */
     bytes?: number;
+    /** What deleting it frees, when known; the window shows it beside a size that is clearly larger. */
+    freeable?: number;
+    /** `reason` without the "Frees ..." sentence, for a window that shows `freeable` itself. Set only with it. */
+    plainReason?: string;
     /** A folder with nothing in it. */
     empty?: boolean;
     /** Where an aside move put it while it waits; the window reveals this copy. */
@@ -96,6 +101,7 @@ export interface ApprovalItemUpdate {
     /** The aside copy the update is for, so it reaches that row and not another row of the same path. */
     storedAt?: string;
     bytes?: number;
+    freeable?: number;
     empty?: boolean;
     folderStats?: FolderStats;
     git?: ItemGit;
@@ -255,6 +261,9 @@ export async function printApprovalUpdates(
         timer = setTimeout(() => resolve("timeout"), timeoutMs);
     });
 
+    // A later update of a row prints only when its line changes (the freeable number follows the size).
+    const printed = new Map<string, string>();
+
     try {
         while (true) {
             const next = await Promise.race([reader.next(), expired]);
@@ -271,8 +280,19 @@ export async function printApprovalUpdates(
                 return "complete";
             }
 
-            if (next.value.bytes !== undefined) {
-                out.println(`  ${next.value.path}  ${formatBytes(next.value.bytes)}`);
+            const { path, storedAt, bytes, freeable } = next.value;
+
+            if (bytes === undefined) {
+                continue;
+            }
+
+            const frees = freesNote([{ bytes, freeable }]);
+            const line = `  ${path}  ${formatBytes(bytes)}${frees ? `, ${frees}` : ""}`;
+            const row = storedAt ?? path;
+
+            if (printed.get(row) !== line) {
+                printed.set(row, line);
+                out.println(line);
             }
         }
     } finally {
