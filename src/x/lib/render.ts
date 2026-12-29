@@ -1,6 +1,17 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { factsLine, planLine } from "@genesiscz/utils/video/look";
 import type { XConversation, XMedia, XPost, XQuotedPost, XReadOutcome, XSkip } from "@genesiscz/utils/x";
-import { type DriversResult, drivers as driversMethod, type MediaResult, media, type ReadResult, read } from "./api";
+import {
+    type DriversResult,
+    drivers as driversMethod,
+    type MediaFile,
+    type MediaResult,
+    media,
+    type ReadResult,
+    read,
+} from "./api";
 
 function stamp(iso: string | null): string {
     return iso ? formatLocalDateTimeStamp(iso) : "time unknown";
@@ -127,13 +138,51 @@ export function renderRead({ posts }: ReadResult): string {
     return posts.map(renderOutcome).join("\n\n---\n\n");
 }
 
-export function renderMedia({ files, failed }: MediaResult): string {
+/** Which door the text is for: the next step is a command in a shell and a tool call for an MCP client. */
+export type Door = "cli" | "mcp";
+
+function nextStep({ next }: NonNullable<MediaFile["video"]>, door: Door): string {
+    const { path, fps, framesPerImage } = next.params;
+    const gives = planLine(next);
+
+    if (door === "mcp") {
+        return `Look at it (${gives}): call video_sheets ${SafeJSON.stringify(next.params)}`;
+    }
+
+    const command = toolCommand(
+        "video sheets",
+        path,
+        "--fps",
+        String(fps),
+        "--frames-per-image",
+        String(framesPerImage)
+    );
+    return `Look at it (${gives}): ${command}`;
+}
+
+function fileLines(file: MediaFile, door: Door): string[] {
+    const { video, width, height, durationSec, bytes } = file;
+
+    if (!video) {
+        const size = width && height ? ` ${width}x${height}` : "";
+        return [file.path, `  ${file.type}${size}, ${(bytes / 1024 ** 2).toFixed(1)} MB`];
+    }
+
+    const facts = factsLine({ ...video, bytes, width: width ?? 0, height: height ?? 0, durationSec: durationSec ?? 0 });
     return [
-        ...files.map((file) => {
-            const size = file.width && file.height ? ` ${file.width}x${file.height}` : "";
-            const length = file.durationSec ? `, ${file.durationSec} s` : "";
-            return `${file.path}\n  ${file.type}${size}${length}, ${(file.bytes / 1024 ** 2).toFixed(1)} MB, ${file.via}`;
-        }),
+        file.path,
+        `  ${file.type}, ${facts}`,
+        `  ${nextStep(video, door)}`,
+        ...(video.hasSound && door === "cli" ? [`  Read what is said: ${toolCommand("transcribe", file.path)}`] : []),
+    ];
+}
+
+export function renderMedia({ files, failed }: MediaResult, door: Door): string {
+    return [
+        ...files.flatMap((file) => fileLines(file, door)),
+        ...(files.some((file) => file.video)
+            ? ["For one moment in detail, give start and end in seconds and a higher fps."]
+            : []),
         ...failed.map(({ ref, error }) => `${ref}: ${error}`),
     ].join("\n");
 }
@@ -159,7 +208,7 @@ export interface TextAnswer {
 }
 
 /** The result of a method as the text that a person and an MCP client read. */
-export function answerOf(method: string, result: unknown): TextAnswer {
+export function answerOf(method: string, result: unknown, door: Door): TextAnswer {
     if (method === read.name) {
         const { posts } = read.result.parse(result);
         const good = posts.filter((post) => post.ok).length;
@@ -168,7 +217,7 @@ export function answerOf(method: string, result: unknown): TextAnswer {
 
     if (method === media.name) {
         const saved = media.result.parse(result);
-        return { text: renderMedia(saved), failed: saved.failed.length > 0, empty: saved.files.length === 0 };
+        return { text: renderMedia(saved, door), failed: saved.failed.length > 0, empty: saved.files.length === 0 };
     }
 
     return { text: renderDrivers(driversMethod.result.parse(result)), failed: false, empty: false };

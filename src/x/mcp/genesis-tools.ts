@@ -15,8 +15,8 @@ export function toolGroup(): LoadedToolGroup {
                     inputSchema,
                     annotations,
                     handler: async (args, context) => {
-                        const result = await xCalls.call(name, args, { signal: context?.signal });
-                        const { text, empty } = answerOf(name, result);
+                        const result = await xCalls.call(name, args, { ...context });
+                        const { text, empty } = answerOf(name, result, "mcp");
                         return { text, isError: empty };
                     },
                 },

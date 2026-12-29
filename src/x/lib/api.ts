@@ -1,5 +1,8 @@
 import { defineApi, defineMethod, type RpcHandlers, toRpcTable } from "@genesiscz/utils/api-descriptor";
+import { logger } from "@genesiscz/utils/logger";
+import type { ProgressListener } from "@genesiscz/utils/progress";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { videoFacts } from "@genesiscz/utils/video/look";
 import {
     DEFAULT_REPLIES,
     driverStatuses,
@@ -16,6 +19,8 @@ import {
 } from "@genesiscz/utils/x";
 import { z } from "zod";
 import { X_DRIVER_IDS, X_DRIVERS } from "./drivers";
+
+const { log } = logger.scoped("x");
 
 const refs = z
     .array(z.string().min(1))
@@ -82,7 +87,22 @@ const fileSchema = z.object({
     height: z.number().nullable(),
     durationSec: z.number().nullable(),
     via: z.enum(["direct", "yt-dlp", "present"]),
+    /** What the video is, and the call that shows it. null for a photo, which can be opened as it is. */
+    video: z
+        .object({
+            fps: z.number().nullable(),
+            codec: z.string(),
+            hasSound: z.boolean(),
+            next: z.object({
+                call: z.literal("video.sheets"),
+                params: z.object({ path: z.string(), fps: z.number(), framesPerImage: z.number() }),
+                sheets: z.number(),
+                everySec: z.number(),
+            }),
+        })
+        .nullable(),
 });
+export type MediaFile = z.infer<typeof fileSchema>;
 
 export const media = defineMethod({
     name: "media",
@@ -93,7 +113,7 @@ export const media = defineMethod({
         failed: z.array(z.object({ ref: z.string(), error: z.string() })),
     }),
     effect: "reversible",
-    doc: "Save the videos (mp4) and photos of X posts to disk and return their paths. A file that is already there is not loaded again.",
+    doc: "Save the videos (mp4) and photos of X posts to disk and return their paths, with the length, size, frame rate and sound of each video and the ready next call that cuts it into pictures you can look at (video.sheets). A file that is already there is not loaded again.",
     mcp: { openWorld: true },
 });
 
@@ -127,17 +147,40 @@ export const xApi = defineApi({
     methods: [read, media, drivers],
     notes: [
         "A post is named by its link or its id; refs takes up to 50 and reads them at once.",
-        "To look at a video: x.media({ refs }), then the editor toolset or `tools video frames <path>`.",
+        "To look at a video: x.media({ refs }), then the call in its video.next (load the video toolset too), then show(path) for each sheet.",
     ],
 });
 
 export type ReadResult = { posts: XReadOutcome[] };
-export type MediaResult = { dir: string; files: XFile[]; failed: { ref: string; error: string }[] };
+export type MediaResult = { dir: string; files: MediaFile[]; failed: { ref: string; error: string }[] };
 export type DriverRow = z.infer<typeof statusSchema>;
 export type DriversResult = { drivers: DriverRow[] };
 
 export interface XCallContext {
     signal?: AbortSignal;
+    progress?: ProgressListener;
+}
+
+/** Tells what a saved video is, and how the whole of it fits in a few pictures. */
+async function lookedAt(file: XFile, signal: AbortSignal | undefined): Promise<MediaFile> {
+    if (file.type === "photo") {
+        return { ...file, video: null };
+    }
+
+    try {
+        const { fps, codec, hasSound, plan, width, height, durationSec } = await videoFacts({
+            input: file.path,
+            signal,
+        });
+        const params = { path: file.path, fps: plan.fps, framesPerImage: plan.framesPerImage };
+        const next = { call: "video.sheets" as const, params, sheets: plan.sheets, everySec: plan.everySec };
+        return { ...file, width, height, durationSec, video: { fps, codec, hasSound, next } };
+    } catch (error) {
+        signal?.throwIfAborted();
+        // The file is saved; without ffprobe only its facts are missing.
+        log.warn({ error, path: file.path }, "the facts of a saved video could not be read");
+        return { ...file, video: null };
+    }
 }
 
 /** One reader for one call. The browser sessions behind it are shared by all calls of this process. */
@@ -184,7 +227,10 @@ const handlers: RpcHandlers<typeof xApi, XCallContext> = {
     read: ({ refs: posts, ...options }, { signal }): Promise<ReadResult> =>
         withReader(signal, async (reader) => ({ posts: await reader.readMany(posts, options) })),
 
-    media: ({ refs: posts, dir = toolDataDir("x", "media"), maxHeight, all, account: signedIn }, { signal }) =>
+    media: (
+        { refs: posts, dir = toolDataDir("x", "media"), maxHeight, all, account: signedIn },
+        { signal, progress }
+    ) =>
         withReader(signal, async (reader): Promise<MediaResult> => {
             // The replies are needed only when their media is wanted too.
             const options = { replies: all ? undefined : 0, account: signedIn };
@@ -196,8 +242,14 @@ const handlers: RpcHandlers<typeof xApi, XCallContext> = {
                     continue;
                 }
 
-                const saved = await saveMedia(outcome.conversation, { dir, maxHeight, all, signal });
-                result.files.push(...saved.files);
+                const saved = await saveMedia(outcome.conversation, {
+                    dir,
+                    maxHeight,
+                    all,
+                    signal,
+                    onProgress: progress,
+                });
+                result.files.push(...(await Promise.all(saved.files.map((file) => lookedAt(file, signal)))));
                 result.failed.push(...saved.failed.map(({ postId, error }) => ({ ref: postId, error })));
 
                 if (saved.files.length + saved.failed.length === 0) {

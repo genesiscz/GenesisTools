@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { videoApi } from "@app/video/lib/api";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { XBusyError, type XConversation, XReader, XStore } from "@genesiscz/utils/x";
 import { classicTweet, detailAnswer, type FakePost, fxConversation } from "@genesiscz/utils/x/fixtures";
@@ -221,9 +222,53 @@ describe("the doors", () => {
             skipped: [{ driver: "profile", reason: "nobody signed in", fix: "tools x login" }],
         };
         const good = { ref: "1", ok: true, conversation: await conversation() };
-        expect(answerOf("read", { posts: [good, bad] })).toMatchObject({ failed: true, empty: false });
-        const { text, empty } = answerOf("read", { posts: [bad] });
+        expect(answerOf("read", { posts: [good, bad] }, "mcp")).toMatchObject({ failed: true, empty: false });
+        const { text, empty } = answerOf("read", { posts: [bad] }, "cli");
         expect(empty).toBe(true);
         expect(text).toContain("profile: tools x login");
+    });
+});
+
+describe("the next step after a download", () => {
+    const params = { path: "/videos/a b.mp4", fps: 0.1, framesPerImage: 16 };
+    const next = { call: "video.sheets", params, sheets: 8, everySec: 10 };
+    const file = {
+        postId: "1",
+        type: "video",
+        path: params.path,
+        url: "https://video.twimg.com/a.mp4",
+        bytes: 3 * 1024 ** 2,
+        width: 1920,
+        height: 1080,
+        durationSec: 2282,
+        via: "direct",
+    };
+    const saved = (video: object | null) => ({ dir: "/videos", files: [{ ...file, video }], failed: [] });
+
+    test("a shell gets a command it can run, an MCP client the tool call, and both the facts", () => {
+        const video = { fps: 30, codec: "h264", hasSound: true, next };
+        const cli = answerOf("media", saved(video), "cli").text;
+        expect(cli).toContain("1920x1080, 38:02, 30 fps, h264, with sound, 3.0 MB");
+        expect(cli).toMatch(/video sheets '\/videos\/a b\.mp4' --fps 0\.1 --frames-per-image 16$/m);
+        expect(cli).toMatch(/transcribe '\/videos\/a b\.mp4'$/m);
+
+        const mcp = answerOf("media", saved({ ...video, hasSound: false }), "mcp").text;
+        expect(mcp).toContain(`call video_sheets ${SafeJSON.stringify(params)}`);
+        expect(mcp).toContain("8 sheets, a frame each 10 s");
+        expect(mcp).not.toContain("transcribe");
+    });
+
+    test("a photo is only named, because it can be opened as it is", () => {
+        const text = answerOf(
+            "media",
+            { ...saved(null), files: [{ ...file, type: "photo", video: null }] },
+            "mcp"
+        ).text;
+        expect(text).not.toContain("video_sheets");
+    });
+
+    test("the call that is named exists and takes these parameters", () => {
+        const sheets = videoApi.methods.find((method) => `${videoApi.global}.${method.name}` === next.call);
+        expect(sheets?.params.safeParse(params).success).toBe(true);
     });
 });

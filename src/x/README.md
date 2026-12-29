@@ -59,7 +59,7 @@ the answers are merged.
 - **Your account.** `brave` and `profile` read as you, at most 60 pages in 15 minutes each. X's page sends its
   own requests, and no cookie leaves the browser. X's terms forbid scraping: use these for the posts you want to read, not to
   collect posts.
-- **Videos.** The mp4 file is loaded straight from X. `yt-dlp` is tried when that fails, if it is installed.
+- **Videos.** The mp4 file is loaded straight from X, with its progress on stderr. `yt-dlp` is tried when that fails, if it is installed.
 - **Files.** `~/.genesis-tools/x/x.db` (budgets, answers of the last day), `~/.genesis-tools/x/media/` and
   `~/.genesis-tools/x/browser/` (the two profiles).
 - **Cost.** Nothing here costs money.
@@ -80,7 +80,9 @@ The restart closes your browser and opens it again, so an agent asks you first.
 - MCP: `x_read`, `x_media` and `x_drivers` of the genesis-tools server (capability `x`, on by default).
 - REPL: `tools node-repl run --toolset x "await x.read({ refs: ['123'] })"`. The same methods return objects.
 - Skill: `genesis-tools:x`.
-- To look at a video: `tools x media <ref>`, then `tools video frames <path>`. To hear it: `tools transcribe <link>`.
+- To look at a video: `tools x media <ref>` tells its length, size, frame rate and sound, and prints the command that cuts
+  it into pictures (`tools video sheets <path> …`); over MCP it names the call `video_sheets`, and in JSON it is
+  `files[].video.next`. To read what is said: `tools transcribe <link>`.
 - In JSON, `coverage.replies: false` means that there are more replies than these, `coverage.parents: false` that the start
   of the conversation could not be read, and `coverage.media: false` that only the text of the post was read.
 

@@ -1,5 +1,6 @@
 import { toCliCommands } from "@genesiscz/utils/api-descriptor/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
+import { createProgressReporter } from "@genesiscz/utils/cli/progress";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { xApi, xCalls } from "../lib/api";
@@ -12,8 +13,11 @@ export function registerApiCommands(program: Command): void {
         defaultMethod: "read",
         extra: () => [{ flags: "--json", description: "print the result as JSON" }],
         async run(method, params, extra) {
-            const result = await withInterrupt((signal) => xCalls.call(method, params, { signal }));
-            const { text, failed } = answerOf(method, result);
+            const reporter = createProgressReporter();
+            const result = await withInterrupt((signal) =>
+                xCalls.call(method, params, { signal, progress: reporter.onProgress })
+            ).finally(() => reporter.stop());
+            const { text, failed } = answerOf(method, result, "cli");
 
             if (extra.json === true) {
                 out.result(result);

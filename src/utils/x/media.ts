@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
+import type { ProgressListener } from "@genesiscz/utils/progress";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import type { XFetch } from "./drivers/define";
 import { pickMp4, variantSize } from "./parse/media";
@@ -40,6 +41,7 @@ export interface SaveMediaOptions {
     all?: boolean;
     signal?: AbortSignal;
     fetch?: XFetch;
+    onProgress?: ProgressListener;
     /** Runs yt-dlp; a test passes its own. */
     run?: (command: string[], signal?: AbortSignal) => Promise<unknown>;
 }
@@ -94,7 +96,20 @@ async function download({ url, path, options }: { url: string; path: string; opt
     const part = `${path}.${randomUUID()}.part`;
 
     try {
-        const bytes = await Bun.write(part, response);
+        const file = Bun.file(part).writer();
+        let bytes = 0;
+
+        try {
+            for await (const chunk of response.body ?? []) {
+                file.write(chunk);
+                // Waits for the disk, so a fast network does not collect the whole video in memory.
+                await file.flush();
+                bytes += chunk.byteLength;
+                options.onProgress?.({ message: `loading ${basename(path)}`, done: bytes, total: size });
+            }
+        } finally {
+            await file.end();
+        }
 
         if (size > 0 && bytes !== size) {
             throw new Error(`only ${bytes} of ${size} bytes came`);
