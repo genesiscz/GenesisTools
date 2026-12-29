@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKit
 import GenesisKitTestHooks
 import XCTest
 
@@ -23,6 +24,19 @@ final class TestHomeTests: XCTestCase {
 
         let preferences = NSHomeDirectory() + "/Library/Preferences/\(name).plist"
         XCTAssertFalse(FileManager.default.fileExists(atPath: preferences))
+    }
+
+    /// The app's snapshots and benches use it, outside a test, so it must not lean on the sandbox: the name is a path.
+    func testScratchDefaultsAreAFileInTheTemporaryFolder() throws {
+        let before = try FileManager.default.contentsOfDirectory(atPath: NSHomeDirectory() + "/Library/Preferences")
+        let scratch = UserDefaults.scratch("scratch-probe")
+        scratch.set(7, forKey: "key")
+        scratch.synchronize()
+
+        XCTAssertEqual(scratch.integer(forKey: "key"), 7)
+        XCTAssertNil(UserDefaults.scratch("scratch-probe").object(forKey: "key"), "each run starts empty")
+        let after = try FileManager.default.contentsOfDirectory(atPath: NSHomeDirectory() + "/Library/Preferences")
+        XCTAssertEqual(after.filter { $0.contains("scratch-probe") }, before.filter { $0.contains("scratch-probe") })
     }
 
     func testTheGeneralPasteboardIsNotTheUsers() {

@@ -70,7 +70,7 @@ struct RecorderBarSnapshot {
 
     func view() async -> some View {
         let model = await makeModel()
-        let defaults = UserDefaults(suiteName: "recorder.snapshot.\(UUID().uuidString)")!
+        let defaults = UserDefaults.scratch("recorder.snapshot")
         // The bar on top, what it opens under it: the picker beside the window it outlines, or the area drag.
         return VStack(spacing: 8) {
             RecordingBarView(model: model, actions: actions, defaults: defaults, look: RecordingBarLook.load(defaults))

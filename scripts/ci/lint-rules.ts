@@ -1658,6 +1658,25 @@ const SWIFT_HAND_JOINED_HOME = /appendingPathComponent\(\s*"\.genesis-tools\b|"~
 /** The helper itself and the tests, which build expected paths on purpose. */
 const SWIFT_HAND_JOINED_HOME_ALLOWED = /(?:^|\/)Tests\/|GenesisToolsHome\.swift$/;
 
+const SWIFT_SUITE_PER_RUN_RULE = {
+    name: "swift-suite-name-per-run",
+    severity: "error" as const,
+    message:
+        "A UserDefaults suite whose name changes per run is a file in ~/Library/Preferences for ever, also after " +
+        "`removePersistentDomain(forName:)` (1,834 files from one snapshot face, 2026-12-29). Use " +
+        "`UserDefaults.scratch(_:)` (GenesisKit Settings/ScratchDefaults.swift).",
+};
+const SWIFT_SUITE_PER_RUN = /(?:\bsuiteName:\s*|\bsuite(?:Name)?\s*=\s*)"[^"]*\\\(/;
+
+const SWIFT_TEST_TARGET_HOOKS_RULE = {
+    name: "swift-test-target-without-hooks",
+    severity: "error" as const,
+    message:
+        "This package has a test target and never links `GenesisKitTestHooks`, so its tests run on the user's own " +
+        "~/.genesis-tools, preferences and clipboard (125,000 files in ~/Library/Preferences by 2026-12-29). Add the " +
+        "product to the target's dependencies, or `// lint-rules-ignore: <why these tests touch none of them>`.",
+};
+
 interface SwiftLineRule {
     rule: { name: string; severity: Severity; message: string };
     pattern: RegExp;
@@ -1665,6 +1684,10 @@ interface SwiftLineRule {
     codeOnly?: boolean;
     /** Files the rule never applies to. */
     skipFile?: RegExp;
+    /** The only files the rule applies to. */
+    onlyFile?: RegExp;
+    /** A text that, anywhere in the file, answers the rule. */
+    answeredBy?: string;
     /** Old call sites the rule lets through while the ratchets are on; this list only shrinks. */
     ratchet?: ReadonlyMap<string, { sites: number }>;
 }
@@ -1674,6 +1697,13 @@ const SWIFT_LINE_RULES: SwiftLineRule[] = [
     { rule: SWIFT_HAND_JOINED_HOME_RULE, pattern: SWIFT_HAND_JOINED_HOME, skipFile: SWIFT_HAND_JOINED_HOME_ALLOWED },
     { rule: SWIFT_CLICK_COUNT_RULE, pattern: SWIFT_CURRENT_EVENT_CLICK_COUNT },
     { rule: SWIFT_ENTRY_MACRO_RULE, pattern: SWIFT_ENTRY_MACRO, codeOnly: true },
+    { rule: SWIFT_SUITE_PER_RUN_RULE, pattern: SWIFT_SUITE_PER_RUN, skipFile: /(^|\/)Tests\// },
+    {
+        rule: SWIFT_TEST_TARGET_HOOKS_RULE,
+        pattern: /\.testTarget\(/,
+        onlyFile: /(^|\/)Package\.swift$/,
+        answeredBy: "GenesisKitTestHooks",
+    },
     {
         rule: SWIFT_PROCESS_TOOL_RULE,
         pattern: SWIFT_PROCESS_TOOL,
@@ -2109,7 +2139,12 @@ export function checkSwiftSource(
         ...checkSwiftStructRules(file, lines, codeLines, isSuppressed),
         ...checkSwiftRowRules(file, lines, codeLines, isSuppressed, ratchets),
     ];
-    const lineRules = SWIFT_LINE_RULES.filter(({ skipFile }) => !skipFile?.test(file));
+    const lineRules = SWIFT_LINE_RULES.filter(
+        ({ skipFile, onlyFile, answeredBy }) =>
+            !skipFile?.test(file) &&
+            (onlyFile?.test(file) ?? true) &&
+            !(answeredBy !== undefined && source.includes(answeredBy))
+    );
     /** Per rule, the launches of a ratcheted file the ratchet still lets through: the first `sites` ones. */
     const ratchetLeft = new Map<SwiftLineRule, number>();
 
