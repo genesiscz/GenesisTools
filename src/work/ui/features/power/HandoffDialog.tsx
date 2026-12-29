@@ -113,16 +113,13 @@ export function HandoffDialog({
                 const ref = handoffRef(reply.data);
                 madeNote(
                     `Handoff "${shownTitle.trim()}" made with ${refs.length} ${refs.length === 1 ? "task" : "tasks"}`,
-                    ref === undefined ? undefined : () => openItem(ref, project),
-                    false
+                    ref === undefined ? undefined : () => openItem(ref, project)
                 );
             } else if (to !== undefined) {
                 await writeWork(client, "addMember", { params: { refs: [...refs], to }, call: { project } });
                 const name = handoffs.find((row) => row.ref === to)?.title ?? to;
-                madeNote(
-                    `Added ${refs.length} ${refs.length === 1 ? "item" : "items"} to "${name}"`,
-                    () => openItem(to, project),
-                    false
+                madeNote(`Added ${refs.length} ${refs.length === 1 ? "item" : "items"} to "${name}"`, () =>
+                    openItem(to, project)
                 );
             }
 

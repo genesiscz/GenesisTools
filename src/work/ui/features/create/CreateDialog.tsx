@@ -22,7 +22,7 @@ import { isCharacterPress, keyHint, letterKeysOn, matchKeys, type WorkKeyId } fr
 import { typesText } from "@app/work/ui/lib/layers";
 import { parseWorkSearch, patchWorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import { pushUndo, UNDO_NOTE_MS, workUndo } from "@app/work/ui/lib/undo";
+import { pushUndo, UNDO_NOTE_MS, type UndoEntry, workUndo } from "@app/work/ui/lib/undo";
 import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Diagnostic } from "@genesiscz/utils/output/reply";
@@ -83,7 +83,7 @@ import {
     shapeOf,
     softWarnings,
 } from "./draft";
-import { parseQuickAdd, type QuickToken, withoutToken } from "./quick-add";
+import { parseEstimate, parseQuickAdd, type QuickToken, withoutToken } from "./quick-add";
 
 const DRY_RUN_DELAY_MS = 350;
 /** The reason the Undo of a new item drops it with: the store has no delete. */
@@ -133,6 +133,11 @@ export function nextDraft(draft: CreateDraft, merged: MergedDraft, parent: strin
         tags: merged.tags,
         for: merged.for,
         due: merged.due,
+        // The typed words ("2d") stay while they mean the same hours; a `~3h` of the title fills the field.
+        estimate:
+            merged.estimate === undefined || merged.estimate === parseEstimate(draft.estimate)
+                ? draft.estimate
+                : String(merged.estimate),
         parent,
         text: "",
         body: "",
@@ -152,8 +157,23 @@ function dialogOnScreen(): boolean {
     );
 }
 
+/** A row that never came: the focus goes back to what opened the panel, else to the cursor row, not to the page. */
+function focusOpener(opener: Element | null): void {
+    const active = document.activeElement;
+
+    if (dialogOnScreen() || (active !== null && active !== document.body)) {
+        return;
+    }
+
+    const target =
+        opener instanceof HTMLElement && opener.isConnected && opener !== document.body
+            ? opener
+            : document.querySelector<HTMLElement>(".work-main [data-focused] [data-task-id]");
+    target?.focus({ preventScroll: true });
+}
+
 /** Selects the new row: once the panel is gone and the list has it, the row takes the focus. */
-function revealRow(ref: string, tries = REVEAL_TRIES): void {
+function revealRow(ref: string, opener: Element | null, tries = REVEAL_TRIES): void {
     const row = dialogOnScreen()
         ? null
         : document.querySelector<HTMLElement>(`.work-main [data-task-id="${CSS.escape(ref)}"]`);
@@ -165,8 +185,11 @@ function revealRow(ref: string, tries = REVEAL_TRIES): void {
     }
 
     if (tries > 0) {
-        setTimeout(() => revealRow(ref, tries - 1), REVEAL_PAUSE_MS);
+        setTimeout(() => revealRow(ref, opener, tries - 1), REVEAL_PAUSE_MS);
+        return;
     }
+
+    focusOpener(opener);
 }
 
 async function copyRef(ref: string): Promise<void> {
@@ -180,7 +203,17 @@ async function copyRef(ref: string): Promise<void> {
 }
 
 /** The note of a new item: its ref, its title, Open, Copy ref and Undo. */
-function CreatedNote({ refId, title, onOpen }: { refId: string; title: string; onOpen: () => void }) {
+function CreatedNote({
+    refId,
+    title,
+    onOpen,
+    onUndo,
+}: {
+    refId: string;
+    title: string;
+    onOpen: () => void;
+    onUndo: () => void;
+}) {
     const close = (): void => {
         toast.dismiss(CREATED_NOTE_ID);
     };
@@ -220,7 +253,7 @@ function CreatedNote({ refId, title, onOpen }: { refId: string; title: string; o
                 <Button size="sm" variant="secondary" onClick={() => void copyRef(refId)}>
                     Copy ref
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => void workUndo.undo()}>
+                <Button size="sm" variant="ghost" onClick={onUndo}>
                     Undo
                 </Button>
             </div>
@@ -519,6 +552,8 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     const chips = useRef<Partial<Record<CreateChipId, HTMLButtonElement | null>>>({});
     // Set once the item is made and the panel closes: the focus then goes to the new row, not to the opener.
     const revealing = useRef(false);
+    // What had the focus before the panel took it: where it goes when the new row never shows.
+    const [opener] = useState(() => (typeof document === "undefined" ? null : document.activeElement));
     // Create was pressed with no project: the Project field says so until one is picked.
     const [askProject, setAskProject] = useState(false);
     const ids = useId();
@@ -751,7 +786,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
             if (ref === undefined) {
                 toast.success(`Created "${title}"`, { duration: UNDO_NOTE_MS });
             } else {
-                pushUndo({
+                const created: UndoEntry = {
                     label: `Created "${title}"`,
                     undo: async () => {
                         toast.dismiss(CREATED_NOTE_ID);
@@ -761,13 +796,22 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                             undo: false,
                         });
                     },
-                });
+                };
+                pushUndo(created);
                 // One note, not two: this card stands for the undo stack's plain note.
                 toast.dismiss(UNDO_NOTE_ID);
-                toast.custom(() => <CreatedNote refId={ref} title={title} onOpen={() => openItem(ref, project)} />, {
-                    id: CREATED_NOTE_ID,
-                    duration: UNDO_NOTE_MS,
-                });
+                toast.custom(
+                    () => (
+                        <CreatedNote
+                            refId={ref}
+                            title={title}
+                            onOpen={() => openItem(ref, project)}
+                            // This item's own entry: a later write is on top of the stack by then.
+                            onUndo={() => void workUndo.undo(created)}
+                        />
+                    ),
+                    { id: CREATED_NOTE_ID, duration: UNDO_NOTE_MS }
+                );
             }
 
             if (notDone.length > 0) {
@@ -783,7 +827,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
 
                 if (ref !== undefined) {
                     revealing.current = true;
-                    revealRow(ref);
+                    revealRow(ref, opener);
                 }
 
                 onClose();

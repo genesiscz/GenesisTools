@@ -34,13 +34,18 @@ import {
     withOperators,
     withParentScope,
 } from "@app/work/ui/features/filters/filters";
+import { writeEach } from "@app/work/ui/features/filters/menu-writes";
+import { mergeAnswers, verbSteps } from "@app/work/ui/features/filters/StateMenu";
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
+import { orderChoices } from "@app/work/ui/features/filters/WorkerMenu";
 import { isCharacterPress, WORK_KEYS } from "@app/work/ui/lib/keys";
 import { outlineParams, waitsFor } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, patchWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
+import type { UndoEntry } from "@app/work/ui/lib/undo";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import { QueryClient } from "@tanstack/react-query";
 
 // A Wednesday, so the week runs from Monday the 7th to Sunday the 13th.
 const WEDNESDAY = new Date(2026, 11, 9);
@@ -656,5 +661,72 @@ describe("the parent filter and a view that names a parent", () => {
 describe("a press that types a character", () => {
     test("is one letter with or without Shift, never a chord", () => {
         expect(["c", "shift+c", "mod+k", "escape"].map(isCharacterPress)).toEqual([true, true, false, false]);
+    });
+});
+
+describe("the menus over several items", () => {
+    test("a row is refused only when every item was asked and every one refuses", () => {
+        const refused = { refusal: "No.", notes: [] };
+
+        expect(mergeAnswers([refused, refused])?.refusal).toBe("No.");
+        expect(mergeAnswers([refused, refused], 1)?.refusal).toBeUndefined();
+        expect(mergeAnswers([refused, { notes: [] }])?.refusal).toBeUndefined();
+        expect(mergeAnswers([refused, undefined])).toBeUndefined();
+    });
+
+    test("each item takes the verb of its own state, and one already there is left alone", () => {
+        const states: Record<string, string> = { a: "spotted", b: "active", c: "open" };
+
+        expect(verbSteps("open", ["a", "b", "c"], (ref) => states[ref] ?? "")).toEqual([
+            { ref: "a", verb: "accept" },
+            { ref: "b", verb: "release" },
+        ]);
+    });
+
+    test("a search for a worker never leaves Me first, so Enter cannot claim by accident", () => {
+        const me = { label: "Me" };
+        const nobody = { label: "Nobody" };
+        const session = { label: "Mend the retry" };
+
+        expect(orderChoices("", me, [session], nobody)).toEqual([me, session, nobody]);
+        expect(orderChoices("retry", me, [session], nobody)).toEqual([session]);
+        expect(orderChoices("me", me, [session], nobody)).toEqual([session, me]);
+        expect(orderChoices("nob", me, [], nobody)).toEqual([nobody]);
+    });
+
+    test("a refused item stops no other, and one undo takes back all that went through", async () => {
+        const undone: string[] = [];
+        const pushed: UndoEntry[] = [];
+        const action = writeEach({
+            client: new QueryClient(),
+            refs: ["a", "b", "c"],
+            done: "Claimed",
+            writesOf: (ref) => [
+                {
+                    method: "claim",
+                    params: { ref },
+                    project: "demo",
+                    send: async () => {
+                        if (ref === "b") {
+                            throw new Error("It is done.");
+                        }
+
+                        return { data: null };
+                    },
+                },
+            ],
+            plan: async (_client, _method, params) => () => ({
+                label: "one",
+                undo: async () => {
+                    undone.push(String((params as { ref: string }).ref));
+                },
+            }),
+            push: (entry) => pushed.push(entry),
+        });
+
+        await expect(action).rejects.toThrow("1 of 3 items were refused. b: It is done.");
+        expect(pushed.map((entry) => entry.label)).toEqual(["Claimed 2 items"]);
+        await pushed[0]?.undo();
+        expect(undone).toEqual(["c", "a"]);
     });
 });

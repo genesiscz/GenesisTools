@@ -6,7 +6,7 @@ import { callWork, newRequestId, WorkCallError } from "@app/work/ui/lib/api";
 import { workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { parseWorkSearch, patchWorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import { pushUndo, UNDO_NOTE_MS, workUndo } from "@app/work/ui/lib/undo";
+import { pushUndo, UNDO_NOTE_MS, type UndoEntry, workUndo } from "@app/work/ui/lib/undo";
 import type { Diagnostic } from "@genesiscz/utils/output/reply";
 import type { QueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
@@ -26,11 +26,17 @@ export interface BatchRun {
     alsoUndo?: () => Promise<void>;
 }
 
+/** What a batch made, and the undo entry it pushed (none when it made nothing), for the note's own Undo. */
+export interface BatchMade {
+    ids: string[];
+    undo?: UndoEntry;
+}
+
 /**
  * Runs the batch and records its undo. A refused call stops the batch: the error carries the store's reasons, and
  * `failedCall` reads which call it was, so the dialog can name the row.
  */
-export async function runBatch(client: QueryClient, run: BatchRun): Promise<string[]> {
+export async function runBatch(client: QueryClient, run: BatchRun): Promise<BatchMade> {
     const calls = run.calls.map((call) => ({ method: call.method, params: call.params }));
 
     try {
@@ -42,19 +48,21 @@ export async function runBatch(client: QueryClient, run: BatchRun): Promise<stri
 
         const ids = madeIds(reply.data, run.calls);
 
-        if (ids.length > 0) {
-            const drop = () =>
-                writeWorkLoose(client, "drop", { refs: [...ids], why: UNDO_DROP_WHY }, { project: run.project });
-            pushUndo({
-                label: run.label(ids),
-                undo: async () => {
-                    await run.alsoUndo?.();
-                    await drop();
-                },
-            });
+        if (ids.length === 0) {
+            return { ids };
         }
 
-        return ids;
+        const drop = () =>
+            writeWorkLoose(client, "drop", { refs: [...ids], why: UNDO_DROP_WHY }, { project: run.project });
+        const undo: UndoEntry = {
+            label: run.label(ids),
+            undo: async () => {
+                await run.alsoUndo?.();
+                await drop();
+            },
+        };
+        pushUndo(undo);
+        return { ids, undo };
     } finally {
         void client.invalidateQueries({ queryKey: workKeys.all });
     }
@@ -97,12 +105,15 @@ export function useOpenItem(): (ref: string, project: string) => void {
     };
 }
 
-/** One note for a made item: what happened, Open, and Undo when the undo stack holds it. */
-export function madeNote(text: string, open?: () => void, undo = true): void {
+/**
+ * One note for a made item: what happened, Open, and Undo of the entry this write pushed (`undo`). The note takes back
+ * its own write, never a later one.
+ */
+export function madeNote(text: string, open?: () => void, undo?: UndoEntry): void {
     toast.success(text, {
         id: UNDO_NOTE_ID,
         duration: UNDO_NOTE_MS,
         action: open === undefined ? undefined : { label: "Open", onClick: open },
-        cancel: undo ? { label: "Undo", onClick: () => void workUndo.undo() } : undefined,
+        cancel: undo === undefined ? undefined : { label: "Undo", onClick: () => void workUndo.undo(undo) },
     });
 }

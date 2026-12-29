@@ -140,7 +140,16 @@ export function asideStyle(saved: number | null): CSSProperties | undefined {
  * `container` is the element itself, set by the host's ref callback: a ref object read in this grip's own layout
  * effect was still empty (a child's effect runs before its parent's ref is set), so the grip never drew (V-01).
  */
-export function SplitGrip({ container, width }: { container: HTMLElement | null; width: SavedWidth }) {
+export function SplitGrip({
+    container,
+    width,
+    defaultWidth = null,
+}: {
+    container: HTMLElement | null;
+    width: SavedWidth;
+    /** The host's own width while none is saved; null leaves the stylesheet's. */
+    defaultWidth?: number | null;
+}) {
     const [size, setSize] = useState<{ aside: number; container: number } | null>(null);
 
     useLayoutEffect(() => {
@@ -181,7 +190,7 @@ export function SplitGrip({ container, width }: { container: HTMLElement | null;
             min={split.min}
             max={split.max}
             rate={-1}
-            onDrag={(live) => setWidthVar(container, "--work-aside-w", live ?? width.saved)}
+            onDrag={(live) => setWidthVar(container, "--work-aside-w", live ?? width.saved ?? defaultWidth)}
             onResize={width.save}
             onReset={() => width.save(null)}
         />

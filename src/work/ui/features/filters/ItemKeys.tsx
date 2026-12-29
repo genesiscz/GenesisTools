@@ -84,6 +84,18 @@ export function stepRef(refs: readonly string[], current: string | undefined, st
     return refs[Math.min(refs.length - 1, Math.max(0, at + step))];
 }
 
+type MenuProperty = "severity" | "tags" | "due";
+
+/** The mounted item keys, which own the property dialogs. One view mounts one. */
+const propertyOpeners = new Set<(property: MenuProperty, ref: string) => void>();
+
+/** Opens a property dialog for exactly this item, wherever the focus is; the command menu asks this way. */
+export function openItemProperty(property: MenuProperty, ref: string): void {
+    for (const open of propertyOpeners) {
+        open(property, ref);
+    }
+}
+
 /** The keys of an action as the one key table writes them, for a command of the command menu; none when it has none. */
 function keysOf(id: WorkKeyId): string[] {
     const keys = WORK_KEYS.find((spec) => spec.id === id)?.keys;
@@ -111,6 +123,15 @@ function useItemActions({ target, project, projectOf, openItem }: ItemActionsInp
     const [asking, setAsking] = useState<{ property: ItemProperty; ref: string } | undefined>();
     const claim = useWorkWrite("claim");
     const claimsAtOnce = settings.assignKey === "claim";
+
+    useEffect(() => {
+        const open = (property: MenuProperty, ref: string): void => setAsking({ property, ref });
+        propertyOpeners.add(open);
+
+        return () => {
+            propertyOpeners.delete(open);
+        };
+    }, []);
 
     const ask = (property: ItemProperty) => {
         const ref = target();

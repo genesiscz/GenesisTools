@@ -12,7 +12,7 @@ import { isSeverity } from "@app/work/ui/features/create/draft";
 import { callWork } from "@app/work/ui/lib/api";
 import { useKeptFields } from "@app/work/ui/lib/drafts";
 import { useItem, workKeys, workQuery, writeWork } from "@app/work/ui/lib/hooks";
-import { pushUndo } from "@app/work/ui/lib/undo";
+import { pushUndo, type UndoEntry } from "@app/work/ui/lib/undo";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -88,7 +88,7 @@ export function SpotDialog({
 
         try {
             await writeWork(client, "comment", { params: { ref, text: words() }, call: { project: rowProject } });
-            madeNote("Added as a comment on the item you found", () => openItem(ref, rowProject), false);
+            madeNote("Added as a comment on the item you found", () => openItem(ref, rowProject));
             kept.clear();
             onClose();
         } catch (error) {
@@ -125,19 +125,23 @@ export function SpotDialog({
             const made = Array.isArray(items) ? recordOf(items[0]).id : undefined;
             const ref = typeof made === "string" ? made : undefined;
 
+            let undo: UndoEntry | undefined;
+
             if (ref !== undefined) {
-                pushUndo({
+                undo = {
                     label: `Spotted "${title.trim()}"`,
                     undo: async () => {
                         await callWork("drop", { refs: [ref], why: UNDO_DROP_WHY }, { project });
                         void client.invalidateQueries({ queryKey: workKeys.all });
                     },
-                });
+                };
+                pushUndo(undo);
             }
 
             madeNote(
                 `Filed "${title.trim()}" as spotted; it waits in triage`,
-                ref === undefined ? undefined : () => openItem(ref, project)
+                ref === undefined ? undefined : () => openItem(ref, project),
+                undo
             );
             kept.clear();
             onClose();

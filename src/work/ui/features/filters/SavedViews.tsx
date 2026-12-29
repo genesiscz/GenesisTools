@@ -97,6 +97,16 @@ export function SavedViews({ open, onOpenChange, project, search, onSearchChange
     const [onlyHere, setOnlyHere] = useState(false);
     const [replacing, setReplacing] = useState<WebView | undefined>();
     const [renaming, setRenaming] = useState<{ id: string; name: string } | undefined>();
+    // The parent opens and closes this popover too ("Save as view", an applied view), so a question or a rename left
+    // half done is dropped on every change of `open`, not only on the trigger's.
+    const [wasOpen, setWasOpen] = useState(open);
+
+    if (wasOpen !== open) {
+        setWasOpen(open);
+        setReplacing(undefined);
+        setRenaming(undefined);
+    }
+
     const today = new Date();
     const saved = viewsFor(views, project);
     const trimmed = name.trim();
@@ -152,14 +162,7 @@ export function SavedViews({ open, onOpenChange, project, search, onSearchChange
     };
 
     return (
-        <Popover
-            open={open}
-            onOpenChange={(next) => {
-                onOpenChange(next);
-                setReplacing(undefined);
-                setRenaming(undefined);
-            }}
-        >
+        <Popover open={open} onOpenChange={onOpenChange}>
             <PopoverTrigger asChild>
                 <Button
                     variant="ghost"

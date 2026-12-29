@@ -17,7 +17,7 @@ import { Term } from "@app/work/ui/lib/glossary";
 import { useMove, useStateVerb, useWorkWrite, workQuery, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { labelWords } from "@app/work/ui/lib/labels";
 import { selection, useIsSelected, useSelection } from "@app/work/ui/lib/selection";
-import { pushUndo, workUndo } from "@app/work/ui/lib/undo";
+import { pushUndo, type UndoEntry, workUndo } from "@app/work/ui/lib/undo";
 import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { formatCount } from "@genesiscz/utils/format";
 import { Checkbox } from "@genesiscz/utils/ui/arc/checkbox/checkbox";
@@ -254,7 +254,7 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
 
                             setReceipt(null);
                         };
-                        pushUndo({
+                        const acceptedUndo: UndoEntry = {
                             label: accepted && single !== undefined ? `Accepted "${title}"` : done.text,
                             undo: takeBack,
                             redo: async () => {
@@ -291,14 +291,15 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                                     }
                                 }
                             },
-                        });
+                        };
+                        pushUndo(acceptedUndo);
                         receipt = {
                             ...done,
                             ...(done.item !== undefined && single !== undefined && title !== undefined
                                 ? { item: { ref: single.ref, title } }
                                 : {}),
                             ...(accepted ? { note: "It is open work now." } : {}),
-                            undo: () => void workUndo.undo(),
+                            undo: () => void workUndo.undo(acceptedUndo),
                         };
                     },
                 },
