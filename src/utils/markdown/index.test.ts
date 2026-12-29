@@ -3,8 +3,10 @@ import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { effectiveLineWidth, renderMarkdownToCli } from "@genesiscz/utils/markdown";
+import { htmlToText } from "@genesiscz/utils/markdown/html-to-text";
 import { codeLinksToTokens, collapseIncludes, linesToken, resolveIncludes } from "@genesiscz/utils/markdown/includes";
 import { mapOutsideCode } from "@genesiscz/utils/markdown/outside-code";
+import { UNREAD_FORMULA, UNREAD_SPLIT } from "@genesiscz/utils/text/unread";
 
 /**
  * Runs `fn` with `process.stdout.columns` set to `columns`, then puts back exactly what was there:
@@ -307,4 +309,39 @@ describe("mapOutsideCode", () => {
         );
         expect(mapOutsideCode(["```", "x", "y"].join("\n"), upper)).toBe(["```", "x", "y"].join("\n"));
     });
+});
+
+it("a page as text keeps what stands above and below the line", () => {
+    const page = [
+        "<p>One cloud holds 10<sup>9</sup> droplets of H<sub>2</sub>O, 5 m<sup>2</sup> wide.<sup><a href='#1'>[1]</a></sup></p>",
+        "<p>The 19<sup>th</sup> try gave 10<sup>-3</sup> of v<sub>max</sub> and 3&sup2;.</p>",
+    ].join("");
+    expect(htmlToText(page)).toBe(
+        "One cloud holds 10⁹ droplets of H₂O, 5 m² wide. The 19th try gave 10⁻³ of v_(max) and 3²."
+    );
+});
+
+it.each([
+    ["10<span class='sup'>9</span> drops", "10⁹ drops"],
+    ["10<span style='vertical-align: super'>9</span> drops", "10⁹ drops"],
+    ["10<span class='x7'>9</span> drops", `10${UNREAD_SPLIT}9 drops`],
+    ["1<span>,</span>000<wbr>000", "1,000000"],
+    ["<math><mrow><msup><mn>10</mn><mn>9</mn></msup></mrow></math> drops", "10⁹ drops"],
+    [
+        "<span style='display: none' class='mwe-math-mathml'><math><mn>1.5</mn><mo>×</mo><msup><mn>10</mn><mn>9</mn></msup><annotation>x</annotation></math></span><img class='mwe-math-fallback' alt='{\\displaystyle}'> drops",
+        "1.5 × 10⁹ drops",
+    ],
+    ["<math><msqrt><mn>2</mn></msqrt></math> m", `${UNREAD_FORMULA} m`],
+    ["<img class='latex' src='a.png'> m", `${UNREAD_FORMULA} m`],
+    ["<del>500 tonnes</del> 5 <s>kg</s> tonnes <span style='text-decoration: line-through'>net</span>", "5 tonnes"],
+    ["<del><p>500 tonnes</p></del><p>5 tonnes</p>", "5 tonnes"],
+    ["<p>It <s>is</p><p>was</p>", "It was"],
+    [
+        "500<sup>[2]</sup> t, 500<sup class='reference'><a href='#n2'>2</a></sup> t. Clouds<sup>3</sup> fly.",
+        "500 t, 500 t. Clouds fly.",
+    ],
+    ["<a href='#top'>10<sup>9</sup> drops</a> of 5 metres<sup>2</sup>", "10⁹ drops of 5 metres²"],
+    ["<span hidden>no</span><div style='display:none'><div>no</div></div>yes", "yes"],
+])("what a reader sees of %p", (html, text) => {
+    expect(htmlToText(html)).toBe(text);
 });
