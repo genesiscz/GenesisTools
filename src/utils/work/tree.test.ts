@@ -336,6 +336,18 @@ describe("reads across projects (UX round P3)", () => {
         expect(refs({ project: "App", ready: true }).sort()).toEqual(["blocker", "child", "free", "parent"]);
     });
 
+    test("a node names its maker and its newest pointer; a node without a pointer has none", () => {
+        make("two");
+        make("none");
+        change("two", "pointed", { pointer: { kind: "file", target: "src/old.ts" } });
+        change("two", "pointed", { pointer: { kind: "commit", target: "abc1234" } });
+        const byRef = new Map(nodes({ project: "App" }).map((node) => [node.ref, node]));
+        expect(byRef.get("two")?.pointer).toEqual({ kind: "commit", target: "abc1234" });
+        expect(byRef.get("two")?.maker).toBe("claude s1");
+        expect(byRef.get("none")?.pointer).toBeUndefined();
+        expect(byRef.get("none")?.maker).toBe("claude s1");
+    });
+
     test("the outline and triage count the ticked acceptance lines; a text without a task list has no count", async () => {
         const acceptance = "- [x] empty state\n- [ ] keyboard\n\n```\n- [ ] in a fence\n```\n1. [X] docs";
         make("listed", { acceptance });

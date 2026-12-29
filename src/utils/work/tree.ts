@@ -71,6 +71,10 @@ export interface OutlineNode extends Omit<ItemRow, "type"> {
     hours?: OutlineHours;
     /** The ticked and all task lines of its acceptance text; absent when it has none. */
     checks?: ChecklistCount;
+    /** The session or person that made it, named as `worker` is. */
+    maker?: string;
+    /** Its newest pointer. */
+    pointer?: { kind: string; target: string };
 }
 
 export type OutlineOrder = "rank" | "created" | "updated" | "due";
@@ -434,6 +438,7 @@ interface NodeFacts {
     blockedBy: Map<string, number>;
     blocks: Map<string, number>;
     claimed: Set<string>;
+    newestPointer: Map<string, { kind: string; target: string }>;
 }
 
 /** The per-node facts of an outline, read for all placed ids in one pass each. */
@@ -480,7 +485,20 @@ function nodeFacts(db: Database, ids: readonly string[]): NodeFacts {
             .all(list)
             .map((row) => row.item)
     );
-    return { stateSince, blockedBy, blocks, claimed };
+    // Two pointers of one time: the row written last wins.
+    const newestPointer = new Map(
+        db
+            .query<{ item: string; kind: string; target: string }, [string]>(
+                `SELECT item, kind, target FROM (
+                     SELECT item, kind, target,
+                            ROW_NUMBER() OVER (PARTITION BY item ORDER BY ts DESC, rowid DESC) AS newest
+                     FROM pointers WHERE item IN (SELECT value FROM json_each(?))
+                 ) WHERE newest = 1`
+            )
+            .all(list)
+            .map((row) => [row.item, { kind: row.kind, target: row.target }])
+    );
+    return { stateSince, blockedBy, blocks, claimed, newestPointer };
 }
 
 /** The estimates and the logged hours of these items; `left` is the estimate minus the spent hours, never below 0. */
@@ -681,6 +699,7 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
         });
         const hours = hoursIn(graph, [node.id, ...below]);
         const checks = checklistCount(item.acceptance);
+        const pointer = facts.newestPointer.get(node.id);
         nodes.push({
             ...toRow(item, node.slot ?? undefined),
             key: node.key,
@@ -711,6 +730,8 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
                 !openBelow,
             ...(hours !== undefined ? { hours } : {}),
             ...(checks !== undefined ? { checks } : {}),
+            maker: workerLabel(item.createdBy),
+            ...(pointer !== undefined ? { pointer } : {}),
             ...(outside > 0 ? { outsideBlockers: outside } : {}),
             ...(item.fields.waitingFor !== undefined ? { waiting: waitingRowOf(item.fields.waitingFor) } : {}),
             ...(item.fields.triggers !== undefined && item.fields.triggers.length > 0

@@ -408,6 +408,52 @@ describe("the wire schemas of the read methods match what the handlers return", 
     });
 });
 
+describe("the maker and the newest pointer of an outline node", () => {
+    test("both pass the wire schema, which drops a key it does not name", async () => {
+        const db = openWorkDb(":memory:");
+        try {
+            const fixture = ctx(db);
+            const add = (id: string) =>
+                applyChange(db, {
+                    v: 1,
+                    item: asItemId(id),
+                    actor: fixture.actor,
+                    ts: "2026-11-19T06:00:00.000Z",
+                    origin: { via: "local" },
+                    kind: "created",
+                    payload: { title: id, project: "App", type: "task", state: "open", tags: [], fields: {} },
+                });
+            add("w_pointed1");
+            add("w_plain001");
+
+            for (const [minute, target] of ["src/old.ts", "src/new.ts"].entries()) {
+                applyChange(db, {
+                    v: 1,
+                    item: asItemId("w_pointed1"),
+                    actor: fixture.actor,
+                    ts: `2026-11-19T06:0${minute + 1}:00.000Z`,
+                    origin: { via: "local" },
+                    kind: "pointed",
+                    payload: { pointer: { kind: "file", target } },
+                });
+            }
+
+            const outlined = workMethods.outline.result.parse(
+                data(await callWork("outline", { project: "App" }, sessionOf(fixture)))
+            );
+            const byRef = new Map(outlined.nodes.map((node) => [node.ref, node]));
+            expect(byRef.get("w_pointed1")).toMatchObject({
+                maker: "claude s1",
+                pointer: { kind: "file", target: "src/new.ts" },
+            });
+            expect(byRef.get("w_plain001")?.maker).toBe("claude s1");
+            expect(byRef.get("w_plain001")?.pointer).toBeUndefined();
+        } finally {
+            db.close();
+        }
+    });
+});
+
 describe("waits and close checks through the method table (WorkWaitsTriggers P2)", () => {
     test("a wait takes an item off ready, list finds it by who without case, and clearing it makes it ready again", async () => {
         const db = openWorkDb(":memory:");
