@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { type RepoConfig, repoConfigPaths, writeLocalRepoConfig } from "@genesiscz/utils/git";
 import { TestRepo } from "@genesiscz/utils/git/test-repo";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { getCloneRefCount } from "@genesiscz/utils/macos/apfs";
 import { makeTestBackend } from "@genesiscz/utils/prompts/p/__tests__/test-backend";
 import { setPromptBackend } from "@genesiscz/utils/testing/prompt-mock";
 
@@ -24,6 +26,9 @@ setPromptBackend({
 });
 
 const { backupExitCode, parseMaxCopyMb, preWriteReasons, runConfig } = await import("./worktree");
+const { gitRunsConfigHooks, setShareHook, shareHookCommand, shareHookStatus } = await import(
+    "../lib/worktree/share-everywhere"
+);
 
 describe("tools git worktree config, the guided edit", () => {
     let repo: TestRepo;
@@ -198,5 +203,68 @@ describe("tools git worktree backup, the CLI values", () => {
         expect(backupExitCode({ refusal: null, proven: true })).toBe(0);
         expect(backupExitCode({ refusal: "changed during the backup", proven: true })).toBe(2);
         expect(backupExitCode({ refusal: "The proof failed", proven: false })).toBe(1);
+    });
+});
+
+describe("tools git worktree share --everywhere, one global hook", () => {
+    let repo: TestRepo;
+    let configHooks = false;
+    const script = join(import.meta.dir, "../lib/worktree/share-hook.sh");
+    const git = (...args: string[]): string => {
+        const run = Bun.spawnSync(["git", ...args], { cwd: repo.dir });
+        expect(run.stderr.toString() + String(run.exitCode)).toEndWith("0");
+        return run.stdout.toString();
+    };
+
+    beforeAll(async () => {
+        repo = await TestRepo.create({ prefix: "gt-share-everywhere-" });
+        env.testing.set("GIT_CONFIG_GLOBAL", join(dirname(repo.dir), "share-everywhere.gitconfig"));
+        configHooks = await gitRunsConfigHooks(repo.dir);
+    });
+
+    afterAll(() => {
+        env.testing.unset("GIT_CONFIG_GLOBAL");
+        repo.cleanup();
+    });
+
+    test("turns on and off, twice without a second entry, and leaves the rest of the config alone", async () => {
+        git("config", "--global", "core.editor", "vi");
+        expect((await shareHookStatus()).on).toBe(false);
+        await setShareHook(true);
+        await setShareHook(true);
+        expect(await shareHookStatus()).toEqual({ on: true, command: shareHookCommand(), stale: false });
+        expect(git("config", "--global", "--get-all", "hook.gt-share-source.event").trim()).toBe("post-checkout");
+        await setShareHook(false);
+        await setShareHook(false);
+        expect((await shareHookStatus()).on).toBe(false);
+        expect(git("config", "--global", "core.editor").trim()).toBe("vi");
+    });
+
+    test("a script that is gone is reported, and does not fail a checkout", async () => {
+        git("config", "--global", "hook.gt-share-source.event", "post-checkout");
+        git("config", "--global", "hook.gt-share-source.command", shareHookCommand("/nonexistent/share-hook.sh"));
+        expect(await shareHookStatus()).toMatchObject({ on: true, stale: true });
+        git("checkout", "-q", "-b", "still-works");
+        await setShareHook(false);
+    });
+
+    test.if(process.platform === "darwin")("a new worktree of a repository without any setup shares its files", () => {
+        if (!configHooks) {
+            return;
+        }
+
+        const main = join(repo.dir, "big.bin");
+        writeFileSync(main, Buffer.alloc(21_000_000, 3));
+        git("add", "big.bin");
+        git("commit", "-q", "-m", "big");
+        git("config", "--global", "hook.gt-share-source.event", "post-checkout");
+        git("config", "--global", "hook.gt-share-source.command", shareHookCommand(script));
+        const target = join(dirname(repo.dir), "share-everywhere-worktree");
+        git("worktree", "add", "-q", target);
+
+        expect(getCloneRefCount(join(target, "big.bin"))).toBe(2);
+        expect(readFileSync(join(target, "big.bin")).equals(readFileSync(main))).toBe(true);
+        expect(Bun.spawnSync(["git", "status", "--porcelain"], { cwd: target }).stdout.toString()).toBe("");
+        git("worktree", "remove", target);
     });
 });

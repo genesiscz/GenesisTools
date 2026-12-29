@@ -1,5 +1,5 @@
 /**
- * `tools git worktree config|init|sync-plans|backup` — worktree creation policy for this repo.
+ * `tools git worktree config|init|share|sync-plans|backup` — worktree creation policy for this repo.
  *
  * `config` is the guided setup and the only place the policy is written. `init` creates or
  * finds a worktree and runs the configured install. `sync-plans` rescues `.claude/plans`
@@ -14,13 +14,14 @@
 
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
+import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { formatBytes } from "@genesiscz/utils/format";
 import {
     assertLocalRepoConfigReplaceable,
     backupWorktree,
+    checkoutKindSync,
     createGit,
     DEFAULT_WORKTREE_BACKUP_MAX_COPY_BYTES,
     formatRepoConfig,
@@ -45,6 +46,7 @@ import {
     worktreeDirName,
     worktreePolicy,
 } from "../lib/worktree/policy";
+import { gitRunsConfigHooks, SHARE_MIN_BYTES, setShareHook, shareHookStatus } from "../lib/worktree/share-everywhere";
 
 const log = logger.scoped("git-worktree").log;
 
@@ -358,6 +360,86 @@ async function shareSource({ worktreeRoot, repoRoot }: { worktreeRoot: string; r
     }
 }
 
+interface ShareOptions {
+    hook?: boolean;
+    everywhere?: string | boolean;
+    minMb?: string;
+}
+
+/** The size of the tracked files at HEAD, from git's own objects: no file is read. */
+async function trackedBytes(cwd: string): Promise<number> {
+    const { executor } = createGit({ cwd });
+    const listed = await executor.exec(["ls-tree", "-r", "-l", "HEAD"], {
+        timeout: { ms: 60_000, reason: "it lists every file of a large repository" },
+    });
+    let bytes = 0;
+
+    for (const line of listed.stdout.split("\n")) {
+        bytes += Number(line.match(/^\S+ \S+ \S+ +(\d+)\t/)?.[1] ?? 0);
+    }
+
+    return bytes;
+}
+
+async function runShareEverywhere(value: string | boolean): Promise<number> {
+    if (value === "on") {
+        if (!(await gitRunsConfigHooks(process.cwd()))) {
+            out.log.error("This git does not run hooks from its config. It needs Git 2.54 or later.");
+            return 1;
+        }
+
+        await setShareHook(true);
+    } else if (value === "off") {
+        await setShareHook(false);
+    } else if (value !== "status" && value !== true) {
+        out.log.error(suggestEnumFlag(toolCommand("git worktree share"), "--everywhere", ["on", "off", "status"]));
+        return 1;
+    }
+
+    const status = await shareHookStatus();
+    out.println(
+        status.on
+            ? `on: every new worktree of every repository shares its source files${status.stale ? pc.yellow(" (the script is gone: turn it on again)") : ""}`
+            : "off: only repositories with git.worktrees.shareSource do it"
+    );
+    return 0;
+}
+
+async function runShare(path: string | undefined, options: ShareOptions): Promise<number> {
+    if (options.everywhere !== undefined) {
+        return runShareEverywhere(options.everywhere);
+    }
+
+    const cwd = path ?? process.cwd();
+    const checkout = checkoutKindSync(cwd);
+
+    if (checkout.kind !== "linked-worktree") {
+        if (options.hook) {
+            return 0;
+        }
+
+        out.log.error(`${cwd} is not a linked worktree: there is no other checkout to share with`);
+        return 1;
+    }
+
+    const repoRoot = await repoRootOf(cwd);
+
+    if (options.hook) {
+        // A repository that made its own choice keeps it: `true` runs from its own hook, `false` means no.
+        const own = (await loadRepoConfig(cwd)).config.git?.worktrees?.shareSource;
+        const bytes = own === undefined && process.platform === "darwin" ? await trackedBytes(cwd) : 0;
+        const minBytes = options.minMb === undefined ? SHARE_MIN_BYTES : Number(options.minMb) * 1_000_000;
+
+        if (own !== undefined || process.platform !== "darwin" || bytes < minBytes) {
+            log.debug({ cwd, own, bytes }, "worktree source not shared by the global hook");
+            return 0;
+        }
+    }
+
+    await shareSource({ worktreeRoot: cwd, repoRoot });
+    return 0;
+}
+
 async function finishWorktree(args: {
     worktreeRoot: string;
     repoRoot: string;
@@ -603,6 +685,22 @@ export function registerWorktreeCommand(program: Command, _storage: Storage): vo
         .option("--hook", "Internal: called by the post-checkout hook from inside a new worktree")
         .action(async (options: WorktreeOptions) => {
             process.exitCode = await runInit(options);
+        });
+
+    worktree
+        .command("share")
+        .description(
+            "make the source files of a new linked worktree clones of the main checkout's, so they take no disk; only while nobody works in it"
+        )
+        .argument("[path]", "The linked worktree (default: the current folder)")
+        .option(
+            "--everywhere [state]",
+            "on | off | status: do it for every new worktree of every repository, with one hook in your global git config"
+        )
+        .option("--hook", "Internal: called by the global hook from inside a new worktree")
+        .option("--min-mb <n>", "Internal: with --hook, skip a repository with less source than this")
+        .action(async (path: string | undefined, options: ShareOptions) => {
+            process.exitCode = await runShare(path, options);
         });
 
     worktree
