@@ -96,6 +96,64 @@ extension ClipsShellTests {
         }
     }
 
+    /// Another size of the captions moves the box of every line, and no row shows a box. This holds while the lines keep their
+    /// ids. A change of the look seems to add them anew with new ones, and then every row is still drawn (109 ms for 29 rows).
+    func testANewLookOfTheCaptionsDrawsNoRow() async throws {
+        try await counting {
+            let model = try await openWindow(try fixture(), clip: "the-bridge")
+            model.turnCaptions(on: true)
+            await model.changing?.value
+            try await until("the lines") { model.captionItems.count > 2 }
+            try await Task.sleep(for: .milliseconds(300))
+            let window = hosted(ScrollView { CaptionLines(model: model) }, width: 420, height: 2000)
+            defer { window.close() }
+            let count = model.captionItems.count
+            model.items = model.items.map { item in
+                ClipsItem(id: item.id, kind: item.kind, title: item.title, fromSec: item.fromSec, toSec: item.toSec, box: ClipsBox(x: 0.1, y: 0.7, width: 0.8, height: 0.2), by: item.by, depth: item.depth,
+                          look: "other", space: item.space, keys: item.keys, turn: item.turn)
+            }
+            draw()
+            XCTAssertNil(RenderProbe.take()["clips.captionRow"], "of \(count) lines")
+        }
+    }
+
+    /// A tool answers with its sign in the pass of the press. Its page and its list come after that, part by part: whole, the
+    /// captions held the window for 359 ms.
+    func testAToolAnswersBeforeItsPageIsBuilt() async throws {
+        try await counting {
+            let model = try await openWindow(try fixture(), clip: "the-bridge")
+            model.turnCaptions(on: true)
+            await model.changing?.value
+            try await until("the lines") { model.captionItems.count > 2 }
+            try await Task.sleep(for: .milliseconds(300))
+            let window = hosted(ShellHolder(model: model), width: 1440, height: 900)
+            defer { window.close() }
+            XCTAssertTrue(BuildTurns.shared.isDone)
+            model.tool = .captions
+            window.contentView?.layoutSubtreeIfNeeded()
+            let first = RenderProbe.take()
+            XCTAssertEqual(first["kit.toolSign"], 2, "the sign that was left and the one that was pressed")
+            XCTAssertNil(first["clips.captionsPage"])
+            XCTAssertNil(first["clips.captionLines"])
+            // That every part of a page comes in the end is asked by BuildTurnsTests and by the audit of the sliders.
+            for _ in 0..<150 {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                if BuildTurns.shared.isDone { break }
+            }
+            let all = RenderProbe.take()
+            XCTAssertNotNil(all["clips.captionsPage"])
+            XCTAssertNotNil(all["clips.captionLines"])
+        }
+    }
+
+    private struct ShellHolder: View {
+        let model: ClipsWindowModel
+
+        var body: some View {
+            ToolShell(model.toolTable, open: model.tool, context: model.context, shape: 9.0 / 16, timelineHeight: { $0 * 0.33 }) { _ in Color.clear } stage: { Color.clear } start: { EmptyView() } keys: { Color.clear } timeline: { _ in Color.clear }
+        }
+    }
+
     @Observable @MainActor final class Again { var count = 0 }
 
     private struct RailHolder: View {

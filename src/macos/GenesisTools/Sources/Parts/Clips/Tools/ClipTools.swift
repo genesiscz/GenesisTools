@@ -20,6 +20,18 @@ enum ClipTools {
                    page: { context in AnyView(tool.page(context).environment(\.toolExtras, [.cut, .transitions].contains(tool.id) ? InEveryShape.head(model, "A cut here changes the clip in every shape.") : [:])) })
     }
 
+    /// The shared tools while no edit is open: the signs of the desk before stand still, or the rail would shrink and grow again
+    /// with every clip. A page that a person opens meanwhile says that the clip is read, and it becomes the tool with the desk.
+    static func waiting(_ model: ClipsWindowModel) -> [EditorTool] {
+        let context = model.context
+        return model.toolTable.tools.filter { !own.contains($0.id) }.map { tool in
+            let isShown = tool.isShown(context)
+            return EditorTool(tool.id, owns: tool.owns, isShown: { _ in isShown }, page: { _ in
+                AnyView(ToolPage(tool.id) { EmptyView() } chosen: { ToolSection { Text("Reading the clip").font(ClipsFont.read()) } })
+            })
+        }
+    }
+
     /// `words`: the page of the words of the recording editor, which a clip only adds to.
     private static func tools(_ model: ClipsWindowModel, words: EditorTool?) -> [EditorTool] {
         [

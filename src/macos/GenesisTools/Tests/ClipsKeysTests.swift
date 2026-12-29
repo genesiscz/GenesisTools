@@ -226,7 +226,12 @@ final class ClipsKeysTests: ClipsWindowCase {
             let host = NSHostingView(rootView: page.frame(width: 380, height: 4000))
             host.frame = CGRect(x: 0, y: 0, width: 380, height: 4000)
             host.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            // The sections under the edge come pass by pass. With a limit: without one this loop stood still for eight minutes.
+            for _ in 0..<150 {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                if BuildTurns.shared.isDone { break }
+            }
+            XCTAssertTrue(BuildTurns.shared.isDone, "the page of \(name) is not whole after 3 s")
         }
         for tool in [EditorToolID.clip, .layout, .words, .captions, .notes, .effects, .check] {
             model.tool = tool

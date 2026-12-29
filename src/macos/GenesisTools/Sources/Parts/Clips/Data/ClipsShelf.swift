@@ -92,15 +92,18 @@ final class ClipsShelf: StyleShelf {
 
     func save(as title: String, over: LookStyle?) {
         guard let look else { return }
+        let asked = (model.clipID, model.element)
         Task {
-            if let style = await library.save(look, as: title, over: over) { choose(style) }
+            // Another clip or element that was opened in the meantime keeps its look.
+            if let style = await library.save(look, as: title, over: over), asked == (model.clipID, model.element) { choose(style) }
             model.told(library)
         }
     }
 
     func copy(_ style: LookStyle, as title: String) {
+        let asked = (model.clipID, model.element)
         Task {
-            if let copy = await library.copy(style, as: title) { choose(copy) }
+            if let copy = await library.copy(style, as: title), asked == (model.clipID, model.element) { choose(copy) }
             model.told(library)
         }
     }

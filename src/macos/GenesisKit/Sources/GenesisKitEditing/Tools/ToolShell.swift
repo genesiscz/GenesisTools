@@ -51,8 +51,10 @@ public struct ToolShell<Head: View, Stage: View, Start: View, Keys: View, Timeli
                 ToolColumn(table, open: open, context: context, listStands: place.desk == nil ? .page : .desk)
                     .at(CGRect(x: 0, y: 0, width: place.column, height: place.size.height))
                 if let desk = place.desk {
-                    Group { if let open, let tool = table[open] { ToolDesk(tool: tool, context: context) } else { start } }
-                        .at(desk)
+                    SwapsInTurn(ToolShown(tool: open, isRead: context.isRead), place: ToolTurn.desk, isAtOnce: !context.isRead) {
+                        if !context.isRead { Color.clear } else if let open, let tool = table[open] { ToolDesk(tool: tool, context: context) } else { start }
+                    }
+                    .at(desk)
                 }
                 stage.at(place.stage)
                 head(place).at(place.head)

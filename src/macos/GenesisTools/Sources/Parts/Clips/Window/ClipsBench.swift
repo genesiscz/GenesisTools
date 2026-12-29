@@ -202,7 +202,12 @@ private final class ClipsBench {
             guard !cards.isEmpty else { return scenario.skip("this home has no clip that can be opened") }
             scenario.value("clips", Double(cards.count))
             for card in cards {
-                await scenario.settle(cap: 8, until: { isThere(card.id) }) { shell.open(clip: card.id) }
+                await scenario.settle(named: card.id, cap: 8, until: { isThere(card.id) }) { shell.open(clip: card.id) }
+            }
+            // The way of a person: back to the wall, and from there into the next clip.
+            for card in cards {
+                await scenario.settle("back", named: card.id, cap: 3) { shell.close() }
+                await scenario.settle("fromWall", named: card.id, cap: 8, until: { isThere(card.id) }) { shell.open(clip: card.id) }
             }
         }
     }
@@ -214,8 +219,9 @@ private final class ClipsBench {
             scenario.value("tools", Double(tools.count))
             for _ in 0..<2 {
                 for tool in tools {
-                    await scenario.settle(cap: 3) { model.tool = tool.id }
+                    await scenario.settle(named: tool.id.rawValue, cap: 3) { model.tool = tool.id }
                 }
+                await scenario.settle(named: "all", cap: 3) { model.tool = nil }
             }
             model.tool = .clip
         }
@@ -228,7 +234,7 @@ private final class ClipsBench {
             guard !items.isEmpty else { return scenario.skip("the clip has no element") }
             scenario.value("elements", Double(items.count))
             for index in 0..<20 {
-                await scenario.settle(cap: 2) { model.choose(model.ref(of: items[index % items.count])) }
+                await scenario.settle(named: items[index % items.count].kind, cap: 2) { model.choose(model.ref(of: items[index % items.count])) }
             }
             model.letGo()
             model.tool = .clip

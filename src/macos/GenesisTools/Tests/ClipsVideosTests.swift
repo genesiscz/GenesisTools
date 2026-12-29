@@ -15,6 +15,15 @@ private extension ClipCard {
 /// The place "Videos": the board says what the plan says, a hand and a key change the order, and nothing is lost on the way.
 @MainActor
 final class ClipsVideosTests: ClipsWindowCase {
+    func testASearchThatIsLeftStopsTurning() async throws {
+        let backend = try VideosFake(file: Self.file)
+        let browse = BrowseModel(backend: backend)
+        browse.field = "alice"
+        backend.beforeAnswer["browse.find"] = { browse.home() }
+        await browse.submit()
+        XCTAssertFalse(browse.isFinding)
+    }
+
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardizedFileURL
     private static let file = root.appendingPathComponent("src/clips/lib/service/areas/compilation/fixture.json")
     private var told: [String] = []
@@ -383,6 +392,7 @@ final class ClipsVideosTests: ClipsWindowCase {
         model.order(.draft, confirmed: true)
         try await until("the build") { backend.named("compilation.build").count == 2 && !model.isAsking }
         XCTAssertEqual(backend.named("compilation.build")[1]["confirmed"] as? Bool, true)
+        XCTAssertEqual((backend.named("compilation.build")[1]["seen"] as? [String: Any])?["lost"] as? [String], ["a text at 0:50"])
         XCTAssertNil(model.question)
     }
 

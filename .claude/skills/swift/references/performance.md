@@ -638,3 +638,30 @@ buttons each, debug build, main-thread CPU.
 - The reason button kept the popover editor's `@FocusState`. Each row the lazy stack built moved the window's focus
   store, and every button on screen ran its body again: 4,255 button bodies for 161 rows built over one scroll. The
   editor now owns the focus state (`WorkReasonPrompt`): 161 bodies for 161 rows.
+
+## The Clips editor: a page that is built whole (2026-12-29 21:20)
+
+Bench: `bun scripts/native/clips-bench.ts --compare <other app> --only clips,tools,drag,slider --rounds 2`, two rounds of both
+builds in turns, accessibility client on, load average 18 to 38. "Pass" is one pass of the run loop.
+
+### Read what a long pass computed before you blame the page
+- `BenchRun` keeps the longest passes of each step (`worst`): how long, how much of it the main thread computed, and which
+  bodies it drew. The opening of the window is one pass of 1.3 to 4 s of which 104 to 135 ms are work. The rest waits for
+  the window server (`SLSGetDisplaysWithUUID` under `NSHostingView.viewDidMoveToWindow`). `defer: true` and a plain content
+  view under the hosting view changed nothing.
+- The same pass is two to four times as long at a load of 60 to 110 as at 10. Compare builds in turns only.
+
+### Build what a person looks at first, and the rest pass by pass
+- `BuildTurns` (GenesisKitBase): `SwapsInTurn` keeps the old part until the new one has its turn, so nothing blinks;
+  `PartsInTurns` builds the first sections at once and the others under them; `BuiltInTurn` holds a place with a ground.
+- **Measured**, main-thread work of the longest pass, p50 and the worst of both rounds: the change of a tool 50 / 309 →
+  27 / 104 ms, another clip 76 / 107 → 35 / 72 ms, a clip from the wall 67 / 91 → 46 / 50 ms. The sum does not fall: a
+  change of a tool keeps the thread busy for 81 instead of 63 ms (p50), in more and shorter passes.
+- Keeping the old clip's tree and changing its values was tried first: 80 → 64 ms for another clip, against 66 ms with parts
+  in turns alone (one run each), and an old clip that stands under the name of the new one needs a guard at every action.
+
+### Two traps of a queue of parts
+- `.id(n).onAppear { }` fires once: the id is inside the modifier. `.onAppear { }.id(n)` fires for each `n`. With the first
+  one every page stopped after its third section, and the bench looked better for it. Count what is built in the end.
+- A part that waits on `DispatchQueue.main` never comes inside a loop that runs in a job of that queue (a panel opened from a
+  task, `RunLoop.run` in an async test). Use a `Timer` in the common modes, and give every waiting loop of a test a limit.

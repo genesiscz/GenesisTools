@@ -36,10 +36,7 @@ struct BrowseTile: View {
         .contextMenu {
             if let here { Button("Open the clip on this Mac") { model.showClip(here) } }
             Button("Look at it") { model.looks = clip.id }
-            Button("Copy the address") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(clip.url, forType: .string)
-            }
+            Button("Copy the address") { Clipboard.copy(clip.url, what: "address") }
         }
         .onHover { inside in
             guard inside else { return rests = false }

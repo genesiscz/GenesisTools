@@ -1,4 +1,6 @@
 import AVFoundation
+import GenesisKitEditing
+import SwiftUI
 import XCTest
 @testable import GenesisToolsClips
 
@@ -29,6 +31,41 @@ final class ClipsOpeningTests: ClipsWindowCase {
         try await until("the clip") { model.clip.value != nil }
         XCTAssertNil(model.chosen)
         XCTAssertEqual(model.tool, .clip)
+    }
+
+    /// The rail shrank to eight signs with every clip and grew to seventeen again when its edit was open.
+    func testTheRailStandsStillBetweenTwoClips() async throws {
+        defer { EditorParts.openDesk = nil }
+        let desk = DeskFake()
+        desk.tools = [EditorTool(.cut, owns: ["piece"]) { _ in AnyView(EmptyView()) }, EditorTool(.sound, isShown: { _ in false }) { _ in AnyView(EmptyView()) }]
+        EditorParts.openDesk = { _ in desk }
+        let model = try await openWindow(try fixture(), clip: "wrong-message")
+        try await until("the desk") { model.desk != nil }
+        let signs = model.toolTable.shown(model.context).map(\.id)
+        XCTAssertTrue(signs.contains(.cut))
+        XCTAssertFalse(signs.contains(.sound))
+        let gate = Gate()
+        EditorParts.openDesk = { _ in
+            // lint-rules-ignore: a suspended task and no blocked thread; the test opens this gate itself below
+            await gate.wait()
+            throw ClipsFailure(sentence: "no edit")
+        }
+        model.open(clip: "the-bridge")
+        XCTAssertNil(model.desk, "nothing of the clip before can be changed any more")
+        XCTAssertFalse(model.context.isRead, "a page has only its name until the clip is there")
+        XCTAssertEqual(model.toolTable.shown(model.context).map(\.id), signs)
+        try await until("the clip") { model.clip.value != nil }
+        XCTAssertEqual(model.clip.value?.clip.id, "the-bridge")
+        XCTAssertEqual(model.toolTable.shown(model.context).map(\.id), signs, "also while its edit is opened")
+        gate.open()
+        try await until("the refusal") { !model.isDeskComing }
+        XCTAssertFalse(model.toolTable.shown(model.context).map(\.id).contains(.cut), "a tool that never comes has no sign")
+    }
+
+    @MainActor private final class Gate {
+        private var isOpen = false
+        func open() { isOpen = true }
+        func wait() async { while !isOpen { try? await Task.sleep(for: .milliseconds(5)) } }
     }
 
     func testSpaceAtTheEndStartsAgain() async throws {

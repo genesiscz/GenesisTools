@@ -23,6 +23,8 @@ public final class LookLibrary {
     @ObservationIgnored private var wanted: [String: Set<String>] = [:]
     /// What was asked for already, so that a picture that cannot be drawn is not asked for at each step of a hand.
     @ObservationIgnored private var asked: Set<Picture> = []
+    /// How long a failed picture stays asked for.
+    @ObservationIgnored var retryAfter: Duration = .seconds(5)
     /// The words that have pictures, the one that was wanted last at the end. The fixed one ("") is not in it: it stays.
     @ObservationIgnored private var recent: [String] = []
     /// Enough for every window that shares a library; the pictures of a word that was wanted longer ago go.
@@ -141,6 +143,15 @@ public final class LookLibrary {
         } catch { problem = error }
     }
 
+    /// A picture that failed can be asked for again, after a while: a tile that is drawn again asks at once.
+    private func askAgain(_ failed: [(id: String, revision: Int)], _ word: String) {
+        let wait = retryAfter
+        Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            self?.asked.subtract((self?.styles ?? []).filter { style in failed.contains { $0.id == style.id && $0.revision == style.revision } }.map { Picture($0, word) })
+        }
+    }
+
     private func draw() async {
         // The tiles of one page ask in the same moment.
         try? await Task.sleep(for: .milliseconds(30))
@@ -159,7 +170,10 @@ public final class LookLibrary {
             span.end()
             for style in styles ?? [] where before[style.id] == style.revision { if let image = images[style.id] { pictures[Picture(style, word)] = image } }
             drop()
-        } catch { PerfLog.mark("editing.looks.pictures \(error.localizedDescription)") }
+        } catch {
+            PerfLog.mark("editing.looks.pictures \(error.localizedDescription)")
+            askAgain(ids.compactMap { id in before[id].map { (id, $0) } }, word)
+        }
         drawing = nil
         if !wanted.isEmpty { drawing = Task { [weak self] in await self?.draw() } }
     }

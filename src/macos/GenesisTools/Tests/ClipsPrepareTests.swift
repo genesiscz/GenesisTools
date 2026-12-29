@@ -5,6 +5,15 @@ import XCTest
 /// Clips that prepare themselves, and jobs that end before their call is answered.
 @MainActor
 final class ClipsPrepareTests: ClipsWindowCase {
+    func testAFinishedPreparationDoesNotHideTheOneThatWaitsForAYes() async throws {
+        let model = try await openWindow(try fixture())
+        let run = { (id: String, words: String) in
+            try JSONDecoder().decode(ClipsPrepareRun.self, from: Data(#"{"id":"\#(id)","source":"bob-plays","sourceId":null,"title":null,"streamer":null,"state":"finished","clip":null,"clips":1,"ready":1,"failed":0,"message":null,"words":\#(words)}"#.utf8))
+        }
+        model.prepareRuns = [try run("new", "null"), try run("old", #"{"clips":1,"soundSec":10,"workSec":2}"#)]
+        XCTAssertEqual(model.prepareRun?.id, "old")
+    }
+
     func testAPreparationIsFollowedAndItsWordsWaitForAYes() async throws {
         let backend = try fixture()
         let model = try await openWindow(backend)

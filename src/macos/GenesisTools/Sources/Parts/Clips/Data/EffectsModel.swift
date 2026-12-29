@@ -30,6 +30,8 @@ final class EffectsModel {
     /// never puts a switch back.
     @ObservationIgnored private var pending = 0
     @ObservationIgnored private var changes = 0
+    /// An answer about the streamer on screen was thrown away because a change was on its way, so the list is read again.
+    @ObservationIgnored private var missed = false
 
     init(backend: ClipsBackend) { self.backend = backend }
 
@@ -44,7 +46,8 @@ final class EffectsModel {
         let asked = turn, known = changes
         do {
             let answer = try await backend.call(ClipsAPI.Effects.self, .init(streamer: next)).effects
-            guard asked == turn, pending == 0 else { return }
+            guard asked == turn else { return }
+            guard pending == 0 else { return missed = true }
             if known == changes { rows = .loaded(answer) } else { await load(streamer: next) }
         } catch {
             if asked == turn, rows.value == nil { rows = .failed(ClipsService.failure(error, of: "effects.list")) }
@@ -98,9 +101,16 @@ final class EffectsModel {
     private func change(_ params: ClipsAPI.SetEffects.Params) async throws {
         pending += 1
         changes += 1
-        defer { pending -= 1 }
+        defer {
+            pending -= 1
+            // It starts after the caller has taken back what was not saved.
+            if pending == 0, missed {
+                missed = false
+                Task { await reload() }
+            }
+        }
         let answer = try await backend.call(ClipsAPI.SetEffects.self, params).effects
-        if pending == 1, params.streamer == streamer { rows = .loaded(answer) }
+        if params.streamer != streamer { missed = true } else if pending == 1 { (rows, missed) = (.loaded(answer), false) }
     }
 
     private func put(_ id: String, on: Bool, comes: ClipsEffect.Comes? = nil) {

@@ -288,16 +288,22 @@ extension ClipsAPI {
         let question: String?
     }
 
+    /// The two lists of the question that a person answered with yes, sent back with the yes.
+    struct CompilationSeen: Encodable, Equatable {
+        let lost: [String]
+        let touched: [String]
+    }
+
     enum CompilationBuild: ClipsMethod {
         static let name = "compilation.build"
         /// `confirmed` is a person's yes, so it is only ever true or left out.
-        struct Params: Encodable { let id: String; let quality: String; var confirmed: Bool? }
+        struct Params: Encodable { let id: String; let quality: String; var confirmed: Bool?; var seen: CompilationSeen? }
         typealias Result = CompilationStarted
     }
 
     enum CompilationExport: ClipsMethod {
         static let name = "compilation.export"
-        struct Params: Encodable { let id: String; var confirmed: Bool? }
+        struct Params: Encodable { let id: String; var confirmed: Bool?; var seen: CompilationSeen? }
         typealias Result = CompilationStarted
     }
 

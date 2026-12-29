@@ -6,7 +6,13 @@ struct TimelinePane: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.timelinePane")
-        if let content = model.content {
+        let content = model.content
+        // The picture and the page of a clip that was just read come first.
+        SwapsInTurn(content != nil, place: ToolTurn.timeline, isAtOnce: content == nil) { face(content) }
+    }
+
+    @ViewBuilder private func face(_ content: TimelineContent?) -> some View {
+        if let content {
             LivePlot(model: model, content: content).overlay { SoundSigns(model: model, content: content) }
         } else if model.clip.failure != nil {
             PaneMessage(title: "The clip could not be read.", button: "Try Again") { model.retry() }

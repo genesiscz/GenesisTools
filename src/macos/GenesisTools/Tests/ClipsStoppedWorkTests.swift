@@ -6,6 +6,18 @@ import XCTest
 /// person looks.
 @MainActor
 final class ClipsStoppedWorkTests: ClipsWindowCase {
+    func testAListThatWasThrownAwayDuringASaveIsReadAgain() async throws {
+        let backend = HeldSave(try fixture())
+        let effects = EffectsModel(backend: backend)
+        await effects.load(streamer: "alice")
+        let row = try XCTUnwrap(effects.rows.value?.first)
+        effects.set(row.id, on: !row.on)
+        try await until("the save") { backend.release != nil }
+        await effects.load(streamer: "bob")
+        backend.release?.resume()
+        try await until("the list of the streamer on screen") { backend.lists == ["alice", "bob", "bob"] }
+    }
+
     private func change(_ backend: FixtureBackend, clip id: String, _ change: (inout [String: Any]) -> Void) throws {
         var clips = try XCTUnwrap(backend.data["clips"] as? [String: Any]), clip = try XCTUnwrap(clips[id] as? [String: Any])
         change(&clip)
@@ -76,5 +88,32 @@ final class ClipsStoppedWorkTests: ClipsWindowCase {
         gallery.point(at: "film")
         try await until("the one under the pointer") { gallery.movies["film"] != nil }
         XCTAssertEqual(backend.calls.filter { $0 == "captions.preview" }.count, asked + 1)
+    }
+}
+
+/// The invented data with a save of the effects that waits until the test lets it go.
+@MainActor
+private final class HeldSave: ClipsBackend {
+    let inner: FixtureBackend
+    private(set) var lists: [String] = []
+    private(set) var release: CheckedContinuation<Void, Never>?
+
+    init(_ inner: FixtureBackend) { self.inner = inner }
+
+    var onSignal: ((ClipsSignal) -> Void)? {
+        get { inner.onSignal }
+        set { inner.onSignal = newValue }
+    }
+    var methods: Set<String> { inner.methods }
+    func start() { inner.start() }
+    func run(_ method: String, _ params: [String: ClipsJSON]) async throws { try await inner.run(method, params) }
+
+    func call<M: ClipsMethod>(_ method: M.Type, _ params: M.Params) async throws -> M.Result {
+        if M.name == "effects.list" {
+            let asked = try JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any]
+            lists.append(asked?["streamer"] as? String ?? "")
+        }
+        if M.name == "effects.set" { await withCheckedContinuation { release = $0 } }
+        return try await inner.call(method, params)
     }
 }

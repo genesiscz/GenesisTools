@@ -4,6 +4,37 @@ import XCTest
 /// The caption gallery on invented data: real styles, and a service that makes each preview with a job.
 @MainActor
 final class ClipsCaptionsTests: ClipsWindowCase {
+    func testAStyleForALineThatIsStillReadNeverGoesToAllLines() async throws {
+        let backend = try fixture()
+        let model = try await openGallery(backend)
+        model.turnCaptions(on: true)
+        await model.changing?.value
+        try await until("the lines") { model.captionItems.count > 1 }
+        model.element = model.captionItems[1].ref
+        model.captionShelf.scope = CaptionsShelf.line
+        let all = backend.calls.filter { $0 == "captions.set" }.count
+        // Nothing has read the line yet.
+        XCTAssertNil(model.captionShelf.line)
+        model.captionShelf.choose(LookStyle(id: "mine", title: "Mine", about: nil, isOwn: true, revision: 1, basedOn: nil, look: [:], earlier: []))
+        await model.changing?.value
+        try await until("the one line") { backend.calls.contains("item.set") }
+        XCTAssertEqual(backend.calls.filter { $0 == "captions.set" }.count, all)
+    }
+
+    func testAStyleThatIsSavedAsAnotherClipOpensStaysOffThatClip() async throws {
+        let backend = try fixture()
+        let model = try await openGallery(backend)
+        model.choose(style: try style("candy", model))
+        await model.changing?.value
+        let all = backend.calls.filter { $0 == "captions.set" }.count
+        model.saveStyle(as: "Alice green")
+        model.open(clip: "wrong-message")
+        try await until("the other clip") { model.clip.value?.clip.id == "wrong-message" }
+        try await Task.sleep(for: .milliseconds(300))
+        await model.changing?.value
+        XCTAssertEqual(backend.calls.filter { $0 == "captions.set" }.count, all)
+    }
+
     private func openGallery(_ backend: FixtureBackend? = nil) async throws -> ClipsWindowModel {
         let model = try await openWindow(try backend ?? fixture(), clip: "the-bridge")
         try await until("the styles") { model.canChooseStyles }

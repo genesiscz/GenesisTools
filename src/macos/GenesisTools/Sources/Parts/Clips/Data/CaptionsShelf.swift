@@ -26,15 +26,18 @@ final class CaptionsShelf: StyleShelf {
 
     func save(as title: String, over: LookStyle?) {
         guard let look else { return }
+        let asked = (model.clipID, scope, model.chosenLine?.id)
         Task {
-            if let style = await library.save(look, as: title, over: over) { choose(style) }
+            // Another clip or line that was opened in the meantime keeps its captions.
+            if let style = await library.save(look, as: title, over: over), asked == (model.clipID, scope, model.chosenLine?.id) { choose(style) }
             model.told(library)
         }
     }
 
     func copy(_ style: LookStyle, as title: String) {
+        let asked = (model.clipID, scope, model.chosenLine?.id)
         Task {
-            if let copy = await library.copy(style, as: title) { choose(copy) }
+            if let copy = await library.copy(style, as: title), asked == (model.clipID, scope, model.chosenLine?.id) { choose(copy) }
             model.told(library)
         }
     }
@@ -96,8 +99,10 @@ final class CaptionsShelf: StyleShelf {
     var look: LookValue? { held ?? (isLine ? line?.look : model.gallery.answer?.chosen?.look) }
 
     func change(_ change: LookChange) {
+        // The controls of one line stand on what was read of it, so nothing moves before that is here. And it never goes to all lines.
+        if isLine, line?.item.id != model.chosenLine?.id { return }
         held = change.look
-        if isLine, let item = line?.item {
+        if isLine, let item = model.chosenLine {
             if change.isHeld { still(of: item) } else { set(item, ["look": change.look.json], named: "\(change.name) of one line") }
         } else if change.isHeld {
             model.player.pause()
@@ -109,7 +114,8 @@ final class CaptionsShelf: StyleShelf {
     }
 
     func choose(_ style: LookStyle) {
-        if isLine, let item = line?.item {
+        // The style is whole without the line, so it goes to the chosen line also while that line is still read.
+        if isLine, let item = model.chosenLine {
             held = style.copyForAnEdit
             return set(item, ["look": style.copyForAnEdit.json], named: "Style of one line")
         }

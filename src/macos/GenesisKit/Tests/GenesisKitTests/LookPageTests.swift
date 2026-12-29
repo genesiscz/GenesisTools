@@ -6,6 +6,25 @@ import GenesisKitBase
 /// The page of a text look: a control for each value that the engine knows, one change for each move, and pictures of it.
 @MainActor
 final class LookPageTests: XCTestCase {
+    func testAPictureThatFailedIsAskedForAgain() async throws {
+        struct Refused: Error {}
+        var asked = 0
+        let row: LookValue = ["id": "mine", "title": "Mine", "owner": "own", "revision": 1, "look": [:]]
+        let library = LookLibrary(.text) { method, _ in
+            guard method == "styles.pictures" else { return ["styles": [row]] }
+            asked += 1
+            throw Refused()
+        }
+        library.retryAfter = .milliseconds(10)
+        await library.load()
+        let mine = try XCTUnwrap(library.styles?.first)
+        XCTAssertNil(library.picture(of: mine))
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNil(library.picture(of: mine))
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(asked, 2)
+    }
+
     private struct Field: Decodable {
         let path: String, kind: String
         let least: Double?, most: Double?, options: [String]?, optional: Bool?

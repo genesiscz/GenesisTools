@@ -6,6 +6,12 @@ import XCTest
 /// The page Studio: what each sign says, no old sign on new words, and no money without a person.
 @MainActor
 final class ClipsStudioTests: ClipsWindowCase {
+    func testTheRightNumberGoesIntoItsClaimAndNotIntoTheFirstSameOne() throws {
+        let json = #"{"id":"s1","say":"Je tu 5 psů a 5 koček.","shots":[],"claims":[{"part":"5 koček","kind":"fact","facts":["f"],"sum":null}]}"#
+        let scene = try JSONDecoder().decode(StudioScene.self, from: Data(json.utf8))
+        XCTAssertEqual(StudioRow.fixed(scene, .init(part: "5 koček", wrong: 5, right: 7), "cs").say, "Je tu 5 psů a 7 koček.")
+    }
+
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardizedFileURL
     private static let file = root.appendingPathComponent("src/clips/lib/service/__fixtures__/studio.json")
     private var told: [String] = []

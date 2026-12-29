@@ -186,8 +186,7 @@ struct VideoBar: View {
             .contentShape(Rectangle().inset(by: -5))
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                 StepPace.step("clips.video.scrub")
-                let index = parts.lastIndex { $0.from * scale + gap * CGFloat(parts.firstIndex(of: $0) ?? 0) <= drag.location.x } ?? 0
-                model.seek(min(seconds, max(0, (drag.location.x - gap * CGFloat(index)) / scale)))
+                model.seek(Self.second(at: drag.location.x, parts: parts, scale: scale, gap: gap, seconds: seconds))
             }.onEnded { _ in StepPace.end("clips.video.scrub") })
         }
         .frame(height: 17)
@@ -195,6 +194,14 @@ struct VideoBar: View {
         .accessibilityLabel("Where the video is")
         .accessibilityValue("\(ClipsTime.clock(model.videoSecond)) of \(ClipsTime.clock(seconds))")
         .accessibilityAdjustableAction { model.jump($0 == .increment ? 1 : -1) }
+    }
+
+    /// The second under a point of the bar. A point in the gap before a part is the start of that part, so a pointer that
+    /// moves right never goes back in time.
+    static func second(at x: CGFloat, parts: [Part], scale: CGFloat, gap: CGFloat, seconds: Double) -> Double {
+        let index = parts.indices.last { parts[$0].from * scale + gap * CGFloat($0) <= x } ?? 0
+        let next = parts.indices.contains(index + 1) ? parts[index + 1].from : seconds
+        return min(seconds, next, max(0, (x - gap * CGFloat(index)) / scale))
     }
 
     private func x(_ second: Double, _ scale: CGFloat, _ gap: CGFloat) -> CGFloat { min(seconds, second) * scale + gap * CGFloat(parts.lastIndex { $0.from <= second + 0.001 } ?? 0) }

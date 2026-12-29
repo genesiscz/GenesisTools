@@ -14,9 +14,9 @@ final class FixtureBackend: ClipsBackend {
     private var posts: [[String: Any]] = []
     /// The posts that were confirmed, by the name of what was shown.
     private(set) var sent: [String] = []
-    /// The clip before each change of its edit, and what was taken back.
-    var before: [[String: Any]] = []
-    var redone: [[String: Any]] = []
+    /// Each clip before each change of its edit, and what was taken back, by the clip.
+    var before: [String: [[String: Any]]] = [:]
+    var redone: [String: [[String: Any]]] = [:]
     /// How many stills were drawn.
     var stills = 0
     private var frames: [Int: CGImage] = [:]

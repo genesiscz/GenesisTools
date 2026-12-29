@@ -7,7 +7,7 @@ enum SameWords {
     /// is a word that the other list does not have.
     static func places(of own: [String], in other: [String]) -> [ClosedRange<Int>?] {
         let own = own.map(plain), other = other.map(plain)
-        if own.count == other.count { return own.indices.map { $0...$0 } }
+        if own == other { return own.indices.map { $0...$0 } }
         var places = [ClosedRange<Int>?](repeating: nil, count: own.count), at = 0, there = 0
         while at < own.count, there < other.count {
             if own[at] == other[there] {

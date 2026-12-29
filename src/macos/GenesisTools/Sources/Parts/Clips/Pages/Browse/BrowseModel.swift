@@ -114,6 +114,7 @@ final class BrowseModel {
     func home() {
         HubMainBusy.measure("clips.browse.home")
         turn += 1
+        isFinding = false
         face = .start
         found = nil
         head = nil
@@ -143,6 +144,7 @@ final class BrowseModel {
         guard let ref = open else { return }
         turn += 1
         let mineTurn = turn
+        isFinding = false
         clips = .loading
         next = nil
         choice.reset()

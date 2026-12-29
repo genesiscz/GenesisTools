@@ -5,6 +5,15 @@ import XCTest
 /// What a person changes in a clip: the four choices, the controls, the picture, the timeline, and the way back.
 @MainActor
 final class ClipsEditTests: ClipsWindowCase {
+    func testUndoOfOneClipDoesNotTakeTheStepOfAnother() throws {
+        let backend = try fixture()
+        func title(_ id: String) -> String? { ((backend.data["clips"] as? [String: Any])?[id] as? [String: Any])?["mark"] as? String }
+        _ = backend.change("the-bridge") { $0["mark"] = "one" }
+        _ = backend.change("wrong-message") { $0["mark"] = "two" }
+        XCTAssertNotNil(backend.takeBack("the-bridge"))
+        XCTAssertEqual([title("the-bridge"), title("wrong-message")], [nil, "two"])
+    }
+
     private func openClip(_ backend: FixtureBackend? = nil) async throws -> ClipsWindowModel {
         let model = try await openWindow(try backend ?? fixture(), clip: "the-bridge")
         try await until("the caption styles") { model.canChooseStyles }

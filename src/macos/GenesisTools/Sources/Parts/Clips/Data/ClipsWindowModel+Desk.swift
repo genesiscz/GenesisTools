@@ -33,6 +33,8 @@ extension ClipsWindowModel {
             } catch {
                 if let self, self.isStill(turn) {
                     self.isDeskComing = false
+                    // No tool of the desk before stands for one that never comes.
+                    self.toolTable = ClipTools.table(self, shared: [])
                     self.askPreview()
                 }
                 HubPerf.log("clips: the live edit did not open: \(error.localizedDescription)")
@@ -42,11 +44,12 @@ extension ClipsWindowModel {
 
     func closeDesk() {
         guard let desk else { return }
+        let waiting = ClipTools.waiting(self)
         player.put(desk: nil)
         desk.close()
         self.desk = nil
         isDeskComing = false
-        toolTable = ClipTools.table(self, shared: [])
+        toolTable = ClipTools.table(self, shared: waiting)
     }
 
     /// Which picture is in front: the live edit, or one that the service or the site gives.

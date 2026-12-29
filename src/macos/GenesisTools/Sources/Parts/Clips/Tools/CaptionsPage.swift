@@ -65,15 +65,18 @@ struct CaptionLines: View {
                 // The line that is heard changes every few seconds, and the list is read again only then.
                 ClockReader({ model.captionNow }) { heard in
                     VStack(spacing: 0) {
-                        // lint-rules-ignore: short list (the lines of one clip, and what is cut out is one row)
-                        ForEach(Self.stretches(lines, plays: { model.plays(($0.fromSec + $0.toSec) / 2) })) { stretch in
-                            if stretch.isOut, words.isEmpty, !opened.contains(stretch.id) {
-                                FoldedLines(id: stretch.id, count: stretch.lines.count, from: stretch.lines[0].fromSec) { opened.insert(stretch.id) }.equatable()
-                            } else {
-                                // lint-rules-ignore: short list (the same lines)
-                                ForEach(stretch.lines) { line in
-                                    CaptionRow(model: model, item: line, isOn: model.isChosen(line), isOut: stretch.isOut).equatable()
-                                        .background { if line.id == heard, place == .desk { ScrollHere(token: model.clipID ?? "") } }
+                        // As many as the desk shows, and the lines under its edge pass by pass.
+                        PartsInTurns(atOnce: 12, place: ToolTurn.below) {
+                            // lint-rules-ignore: short list (the lines of one clip, and what is cut out is one row)
+                            ForEach(Self.stretches(lines, plays: { model.plays(($0.fromSec + $0.toSec) / 2) })) { stretch in
+                                if stretch.isOut, words.isEmpty, !opened.contains(stretch.id) {
+                                    FoldedLines(id: stretch.id, count: stretch.lines.count, from: stretch.lines[0].fromSec) { opened.insert(stretch.id) }.equatable()
+                                } else {
+                                    // lint-rules-ignore: short list (the same lines)
+                                    ForEach(stretch.lines) { line in
+                                        CaptionRow(model: model, item: line, isOn: model.isChosen(line), isOut: stretch.isOut).equatable()
+                                            .background { if line.id == heard, place == .desk { ScrollHere(token: model.clipID ?? "") } }
+                                    }
                                 }
                             }
                         }
@@ -149,7 +152,8 @@ private struct ScrollHere: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        DispatchQueue.main.async { view.scrollToVisible(view.bounds.insetBy(dx: 0, dy: -90)) }
+        // The lines under it give the room below, so they come first.
+        BuildTurns.shared.wait(ToolTurn.whole) { view.scrollToVisible(view.bounds.insetBy(dx: 0, dy: -90)) }
         return view
     }
     func updateNSView(_ view: NSView, context: Context) {}
@@ -158,7 +162,11 @@ private struct ScrollHere: NSViewRepresentable {
 /// A row takes values and reads the model only in its action: an undo changes the clip, and every row was drawn again.
 private struct CaptionRow: View, Equatable {
     nonisolated static func == (a: CaptionRow, b: CaptionRow) -> Bool {
-        MainActor.assumeIsolated { a.model === b.model && a.item == b.item && a.isOn == b.isOn && a.isOut == b.isOut }
+        // What the row shows of its line. A change of the look moves the box of every line, and no row shows that.
+        MainActor.assumeIsolated {
+            a.model === b.model && a.item.ref == b.item.ref && a.item.title == b.item.title && a.item.fromSec == b.item.fromSec && a.item.toSec == b.item.toSec
+                && a.item.by.who == b.item.by.who && a.isOn == b.isOn && a.isOut == b.isOut
+        }
     }
 
     let model: ClipsWindowModel
