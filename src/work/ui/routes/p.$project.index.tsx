@@ -3,7 +3,6 @@ import { BoardView } from "@app/work/ui/features/board/BoardView";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
 import { FilterBar } from "@app/work/ui/features/filters/FilterBar";
 import { FILTER_KEYS } from "@app/work/ui/features/filters/filters";
-import { QuickViews } from "@app/work/ui/features/filters/QuickViews";
 import { GridView } from "@app/work/ui/features/grid/GridView";
 import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
@@ -102,7 +101,6 @@ function Workspace() {
                     Triage
                 </Link>
             </div>
-            <QuickViews {...viewProps} />
             <ProjectGlance project={project} onOpenItem={onOpenItem} />
             <div className="work-body">
                 <div className="work-main" id="work-items" tabIndex={-1}>

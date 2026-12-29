@@ -394,7 +394,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     columns: "Every grid column with its order, whether it shows, and its width.",
     viewColumns:
         "The tree and the list can each keep their own columns; a view without its own set uses the shared one.",
-    quickViews: "The built-in views that show as tabs above the list, in this order.",
+    quickViews: "The built-in views listed first in the Views menu of the toolbar, in this order.",
     staleDays: "How many days an item may stay active, fixed or reopened before the grid marks it as stale.",
     sort: "How the grid sorts; empty keeps the manual order.",
     groupBy: "Up to two levels of grouping in the grid.",
@@ -417,7 +417,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     calendar:
         "The calendar: the day a cell shows items by when the address names none, and the order of the list of items without a due or start day beside it.",
     texts: "Links for the bare references in proofs and comments (!12, #12, a commit, File.ts:12) that the server resolves, and the note of a close under the Comments filter of an item's activity.",
-    blocks: "The lists the overview, a project page's band and the search page show, in their order, and how many rows each list shows before Show all. Hiding Recent searches also stops keeping them.",
+    blocks: "The lists the overview, a project page's At a glance band (off until the Display menu of the toolbar turns it on) and the search page show, in their order, and how many rows each list shows before Show all. Hiding Recent searches also stops keeping them.",
     workload: "The view the workload page opens with: hours per week, items per person, not estimated or not planned.",
     activityTime:
         "A row of an item's activity and of the Activity page shows its day and time (9. 12. 17:48), the time alone under a day's heading, or for today's rows how long ago (54 min ago). The exact time is on hover in each.",

@@ -19,6 +19,7 @@ import { useHandoffsNavGroup } from "@app/work/ui/features/power/handoffs-nav";
 import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSidebar";
 import { connect, WORK_CLIENT_MODE, WORK_LOOPBACK_MODE } from "@app/work/ui/lib/connection";
 import { CONNECTION_KEY, useItem, workQuery } from "@app/work/ui/lib/hooks";
+import { WORK_KEYS } from "@app/work/ui/lib/keys";
 import { setKnownProjects } from "@app/work/ui/lib/labels";
 import { changedOnScreen, useLiveWork } from "@app/work/ui/lib/live";
 import { decodedSegment, parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
@@ -377,7 +378,7 @@ function ThemeMenu() {
 /** Below 1000 px the sidebar folds to its icon rail, and opens again above it; a hand toggle in between stays. */
 const NARROW = "(max-width: 999px)";
 /** "[" folds the sidebar here: Cmd+B switches between the list and the board (`toggle-board` in WORK_KEYS). */
-const SIDEBAR_SHORTCUT = { key: "[", mod: false };
+const SIDEBAR_SHORTCUT = { key: WORK_KEYS.find((spec) => spec.id === "toggle-sidebar")?.keys ?? "[", mod: false };
 
 /**
  * The first stop of the keyboard, before the sidebar (W2-52): it moves the focus to the items of a view, or to the

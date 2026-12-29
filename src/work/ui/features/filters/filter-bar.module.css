@@ -6,10 +6,8 @@
     display: contents;
 }
 
-/* The chips sit in the free room of the first row, next to the search field (W1-56), and take what the buttons leave.
-   The bar is a size container, so the rules below place the chips by the bar's width, not the window's. */
+/* The chips sit in the free room of the first row, next to the search field (W1-56), and take what the buttons leave. */
 :global(.work-bar):has(.filters) {
-    container: work-filter-bar / inline-size;
     /* One 40 px toolbar (D27): the controls bring their own height, so the bar adds no padding, and the gaps are
        tight enough that the board's hidden line fits the row. */
     padding-block: 0;
@@ -56,14 +54,21 @@
     text-decoration: underline;
 }
 
-/* A bar of middle width (62 to 75rem of content, measured: the switch, the field and the buttons take about 61rem) holds them on
-   one row, but not a chip as well: the chips take a row of their own under it, so the buttons never move when the
-   first chip comes. A narrower bar wraps the buttons anyway, and the chips keep the free room beside the field. */
-@container work-filter-bar (min-width: 62rem) and (max-width: 74.99rem) {
-    .filters > [role="group"] > div:first-of-type {
-        flex: 1 0 100%;
-        order: 99;
-    }
+/* `filterLine: "inline"` (D27 b): the chips stay in the toolbar, in one row that scrolls sideways, and while one is
+   shown the filter, due and views buttons show their icons only, so the row stays 40 px at 1440. */
+.inlineChips > [role="group"] > div:first-of-type {
+    min-width: 6rem;
+}
+
+.inlineChips > [role="group"] > div:first-of-type > div {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, black calc(100% - 1rem), transparent);
+}
+
+.inlineChips > [role="group"]:has([data-chip-remove]) > div:nth-of-type(2) > button {
+    font-size: 0;
 }
 
 /* Narrow windows (M2-28, W-11): the toolbar wraps, and the chips go to a row of their own under it, at their full

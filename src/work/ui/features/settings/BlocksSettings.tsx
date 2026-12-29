@@ -28,7 +28,7 @@ const BLOCK_SCREEN_ROWS: { screen: BlockScreen; label: string; detail: string }[
     {
         screen: "project",
         label: "A project's band",
-        detail: "The lists of the At a glance band above a project's items, scoped to the project, in this order.",
+        detail: "The lists of the At a glance band above a project's items (turned on in the Display menu), scoped to the project, in this order.",
     },
     {
         screen: "search",
@@ -136,13 +136,13 @@ export function BlocksSettings() {
                         <Setting
                             name="blocks.projectOpen"
                             id="setting-blocks-projectOpen"
-                            label="A project's band starts open"
-                            detail="Whether the At a glance band above a project's items is open when a project opens. Its own button opens and closes it too, and that choice is kept here."
+                            label="Show a project's band"
+                            detail="Whether the At a glance band shows above a project's items. The Display menu of the toolbar turns it on and off too, and the band's Hide button turns it off."
                             keywords="at a glance band open closed fold"
                             off={settings.blocks.project.length === 0 ? "the band shows no list" : undefined}
                         >
                             <Switch
-                                aria-label="A project's band starts open"
+                                aria-label="Show a project's band"
                                 checked={settings.blocks.projectOpen}
                                 disabled={settings.blocks.project.length === 0}
                                 onCheckedChange={(projectOpen) =>
