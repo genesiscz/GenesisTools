@@ -1,5 +1,6 @@
 import GenesisKit
 import SwiftUI
+import GenesisKitTestHooks
 import XCTest
 @testable import GenesisToolsHost
 @testable import GenesisToolsHub
@@ -309,7 +310,7 @@ final class VaultUnlockTests: XCTestCase {
     func testVaultAuditRedactsBothFilesAndTheCommandHelp() throws {
         let home = (NSTemporaryDirectory() as NSString).appendingPathComponent("vault-audit-\(UUID().uuidString)")
         setenv("GENESIS_TOOLS_HOME", home, 1)
-        defer { unsetenv("GENESIS_TOOLS_HOME"); try? FileManager.default.removeItem(atPath: home) }
+        defer { GenesisKitTestHomeRestore(); try? FileManager.default.removeItem(atPath: home) }
         let token = "fixture-secret-never-real"
         let command = "tools claude config add work --token \(token)"
         let params = VaultUnlockParams(tool: "claude", purpose: "run \(command)", secret: nil, command: command)

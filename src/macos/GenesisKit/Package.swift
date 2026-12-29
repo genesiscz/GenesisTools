@@ -79,7 +79,8 @@ let kitTargets: [Target] = [
         name: "GenesisKitFixtures", path: "Sources/GenesisKitFixtures",
         resources: [.copy("Disk"), .copy("Git"), .copy("Recording"), .copy("Widget")]),
     // Tests only: a window asked to become key is only ordered front, and the app never activates, so a test run
-    // never takes the user's keyboard focus.
+    // never takes the user's keyboard focus. It also gives the test process a home and preferences of its own. Every
+    // test target links it.
     .target(name: "GenesisKitTestHooks", path: "Sources/GenesisKitTestHooks", linkerSettings: [.linkedFramework("AppKit")]),
     .target(name: "GenesisKitTestSupport", path: "Sources/GenesisKitTestSupport", linkerSettings: [.linkedFramework("Vision")]),
     // No app links these two: the catalog is the kit's own picture book, drawn by `bun run kit:catalog`.
