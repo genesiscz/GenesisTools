@@ -82,11 +82,14 @@ describe("Storage integration: the actual 2026-08-29 incident", () => {
     beforeEach(clearProbe);
     afterEach(clearProbe);
 
-    /** Builds the instance under the current (sandbox) home, then runs `use` with the variable unset. */
+    /**
+     * Builds the instance under the current (sandbox) home, then runs `use` on the real one. An unset variable is an empty
+     * folder in a test process, so the real home is named here.
+     */
     const afterTeardown = async <T>(use: (storage: Storage) => Promise<T> | T): Promise<T> => {
         const storage = new Storage(PROBE_TOOL);
         const prev = env.get("GENESIS_TOOLS_HOME");
-        env.testing.unset("GENESIS_TOOLS_HOME");
+        env.testing.set("GENESIS_TOOLS_HOME", homedir());
 
         try {
             return await use(storage);

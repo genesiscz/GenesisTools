@@ -29,6 +29,9 @@ minimumReleaseAgeExcludes = [
 
 [test]
 preload = [
+    # Before everything: a test process without this mark is ended by the env facade, because it runs on the user's real
+    # data (src/utils/env/unprotected-test-run.ts). Bun reads this file only from the current folder.
+    "./src/utils/bun/preload-test-mark.ts",
     # One line per test file, so a crashed worker names the file it ran.
     "./src/utils/bun/preload-process-mark.ts",
     # First and before any Database exists: the [test] list REPLACES the global
@@ -50,6 +53,8 @@ preload = [
     # never removed. Both files carry the same warning at their own end.
     "./src/utils/bun/preload-test-tmpdir.ts",
     "./src/utils/bun/preload-test-sandbox.ts",
+    # A child or a worker that names no `env` gets the sandbox too, not the environment of the start of the process.
+    "./src/utils/bun/preload-test-child-env.ts",
     "./src/utils/bun/preload-test-keyring.ts",
     # After the sandbox, because it imports modules that build a Storage at
     # class-eval time and those paths must already point inside the sandbox.

@@ -16,6 +16,7 @@ import { aclAllows } from "@genesiscz/utils/fs/acl";
 import { canonicalDir } from "@genesiscz/utils/fs/canonical";
 import { type CopyFile, cloneOrCopy } from "@genesiscz/utils/fs/clone";
 import { foreignAncestor } from "@genesiscz/utils/fs/foreign-ancestor";
+import { isInTemporaryFolder } from "@genesiscz/utils/fs/temp-folder";
 import { logger } from "@genesiscz/utils/logger";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { fileNameSlug } from "@genesiscz/utils/string";
@@ -59,15 +60,16 @@ export type BunNameKind = "clone" | "link" | "none";
  * outlived `bun upgrade`) gets its own binary and leaves the name alone.
  *
  * Elsewhere it stays a hard link, in a test process too. Windows gets the bun
- * binary itself, and so does a test process on macOS: a test home is removed
- * at exit, and removing an executable that just started has crashed
- * syspolicyd (tests.md, "Test traps").
+ * binary itself, and so does a test process or a home in a temporary folder on
+ * macOS: such a home is removed soon, and removing an executable that just
+ * started has crashed syspolicyd (tests.md, "Test traps").
  */
 export function namedBunExecPath(name: string, bunPath: string = process.execPath): string {
-    return placeNamedBun({ name, bunPath, binDir: genesisToolsDir("bin"), kind: defaultBunNameKind() });
+    const binDir = genesisToolsDir("bin");
+    return placeNamedBun({ name, bunPath, binDir, kind: defaultBunNameKind(binDir) });
 }
 
-function defaultBunNameKind(): BunNameKind {
+function defaultBunNameKind(binDir: string): BunNameKind {
     if (process.platform === "win32") {
         return "none";
     }
@@ -76,7 +78,7 @@ function defaultBunNameKind(): BunNameKind {
         return "link";
     }
 
-    return isTestProcess() ? "none" : "clone";
+    return isTestProcess() || isInTemporaryFolder(binDir) ? "none" : "clone";
 }
 
 /** The file name a tool's bun gets: `gt-<name>`, with characters unsafe in a file name replaced by "-". */

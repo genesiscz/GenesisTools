@@ -27,6 +27,21 @@ This exists because inside a **git worktree** any `bunx` call creates a partial 
 
 ## Test traps
 
+- **A test never reaches the user's data, and five layers hold that.** Do not weaken one because the others are there:
+  1. `src/utils/env/unprotected-test-run.ts` ends a test process whose preload did not run. Bun reads `bunfig.toml` from
+     the current folder only, so `bun test` in a subfolder, and `bun test --version` (no version question: it runs the
+     tests), have no sandbox. On 2026-12-29 that ran 71 files on the real `~/.genesis-tools`. A folder with its own
+     `bun test` gets a `bunfig.toml` with the same `[test].preload` (`DevDashboard/mobile`, `DevDashboard/cloud/web`).
+  2. `userHome()` (`src/utils/env/user-home.ts`), behind `env.tools.getHome()` and `env.paths.getHome()`, never answers the
+     real home in a test process, also after `env.testing.unset("GENESIS_TOOLS_HOME")`. New code asks these two, never
+     `homedir()`. A live test that needs the real data sets `GENESIS_TOOLS_TEST_ALLOW_REAL_HOME=1`.
+  3. `preload-test-child-env.ts`: `Bun.spawn`, `Bun.spawnSync` and `Worker` without `env` get the environment of the test.
+     Bun itself hands them the one of the start of the process, which lacks the sandbox.
+  4. `scripts/test-home-sandbox.ts`: on macOS the wrapper runs `bun test` in a kernel sandbox that refuses every write into
+     the home. "Operation not permitted" on a path in your home is this layer, and the test is wrong.
+     `GENESIS_TOOLS_TEST_HOME_SANDBOX=0` switches it off for a comparison.
+  5. Swift: every test target links `GenesisKitTestHooks`, whose `GenesisKitTestHome.m` gives the process a temporary
+     `GENESIS_TOOLS_HOME` and keeps `UserDefaults(suiteName:)` out of `~/Library/Preferences`.
 - **Never start an executable the test just made and then rename or delete it.** macOS checks every new executable in
   `syspolicyd` after it starts; a check that found the file gone crashed `syspolicyd` five times in ten minutes on
   2026-10-14 and froze the whole Mac (WindowServer watchdog). Make a test program once with `persistentFixture` from

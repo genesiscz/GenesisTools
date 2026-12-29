@@ -1,13 +1,7 @@
 import { env } from "@genesiscz/utils/env";
+import { TEST_RUNTIME_FLAG, TEST_TMP_PREFIX, testProcessSignals } from "@genesiscz/utils/env/test-signals";
 
-/**
- * Set by the `[test] preload` entries in `bunfig.toml`, which bun applies to `bun test` and to
- * nothing else. It is the only signal that survives into a subprocess a test spawns.
- */
-export const TEST_RUNTIME_FLAG = "GENESIS_TOOLS_TEST_RUNTIME";
-
-/** The name prefix of the temp root the test preload gives each test process (`src/utils/bun/preload-test-tmpdir.ts`). */
-export const TEST_TMP_PREFIX = "gt-test-tmp-";
+export { TEST_RUNTIME_FLAG, TEST_TMP_PREFIX, testProcessSignals };
 
 /**
  * Whether `path` lies inside a test process's temp root. A child that a test starts with a bare `env` carries none of
@@ -18,12 +12,10 @@ export function isInTestTempRoot(path: string): boolean {
     return path.split(/[/\\]/).some((segment) => segment.startsWith(TEST_TMP_PREFIX));
 }
 
-const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
-
 /**
  * Why this process looks like a test, or `null` when it does not.
  *
- * 🛑 Three independent signals, because any ONE of them has a hole and the things that depend on
+ * 🛑 Independent signals, because any ONE of them has a hole and the things that depend on
  * this answer are data-loss guards. Measured 2026-09-22: `NODE_ENV` alone is not enough.
  * `bun test` sets it to "test" only when it is not ALREADY set (oven-sh/bun#4118, closed as
  * working-as-intended), so a parent process that exports `NODE_ENV=development` — a shell, a CI
@@ -38,6 +30,7 @@ const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
  *    polluted. It cannot see a subprocess, whose entrypoint is its own script.
  *  - `GENESIS_TOOLS_TEST_RUNTIME`: set by the bunfig test preload and inherited by every child,
  *    which is exactly the case the other two miss.
+ *  - `VITEST=true`: the dashboards' own runner, whose entrypoint is no test file.
  *
  * A false positive fails SAFE everywhere this is used: `bun run foo.test.ts` gets the sandboxed
  * keychain item and a guarded write, which is inconvenient and never destructive.
@@ -48,25 +41,6 @@ export function testProcessReason(entrypoint: string = globalThis.Bun?.main ?? "
 
 export function isTestProcess(entrypoint?: string): boolean {
     return testProcessReason(entrypoint) !== null;
-}
-
-/** Every test signal this process carries, in the order {@link testProcessReason} checks them. */
-export function testProcessSignals(entrypoint: string = globalThis.Bun?.main ?? ""): string[] {
-    const signals: string[] = [];
-
-    if (env.get("NODE_ENV") === "test") {
-        signals.push("NODE_ENV=test");
-    }
-
-    if (TEST_FILE.test(entrypoint)) {
-        signals.push("Bun.main is a test file");
-    }
-
-    if (env.isFlag(TEST_RUNTIME_FLAG)) {
-        signals.push(`${TEST_RUNTIME_FLAG}=1 from the bun test preload`);
-    }
-
-    return signals;
 }
 
 /** The opt-out of {@link hostEffectRefusal}, for a deliberate end-to-end check against the real machine. */

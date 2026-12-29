@@ -2,10 +2,11 @@ import { Database } from "bun:sqlite";
 import { describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { HUB_LINK_KEYS } from "@genesiscz/utils/browser-router/router-link";
 import { clearDatabaseReadSnapshots } from "@genesiscz/utils/database/read-snapshot";
+import { env } from "@genesiscz/utils/env";
 import { openHubDb } from "../data-db";
 import { hubArgs, hubUrl, worktreeTarget } from "../open";
 import { importLegacyNavDb } from "./schema";
@@ -195,11 +196,11 @@ describe("what tools hub nav open names", () => {
     // The app resolves a relative path against its own folder (`/`): `tools hub open --worktree .` opened nothing.
     it("passes a worktree path to the app absolute, with ~ expanded and no trailing slash", () => {
         expect(worktreeTarget(".")).toBe(resolve("."));
-        expect(worktreeTarget("~/work/app/")).toBe(join(homedir(), "work/app"));
+        expect(worktreeTarget("~/work/app/")).toBe(join(env.paths.getHome(), "work/app"));
         expect(worktreeTarget("cleanup")).toBe("cleanup");
         expect(hubArgs({ worktree: "./app/" })).toEqual(["--hub", "--worktree", resolve("app")]);
         expect(hubUrl({ worktree: "~/work/app" })).toBe(
-            `genesis-tools://hub?worktree=${encodeURIComponent(join(homedir(), "work/app"))}`
+            `genesis-tools://hub?worktree=${encodeURIComponent(join(env.paths.getHome(), "work/app"))}`
         );
     });
 

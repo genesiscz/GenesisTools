@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { closeSync, existsSync, openSync, readFileSync, readSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { type FileIdentity, fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -14,7 +14,7 @@ import type { CalendarEvent, Folder, Meeting, MeetingSummary, ScratchpadNote } f
 
 const { log } = logger.scoped("wisprflow-local");
 
-export const WISPR_DIR = join(homedir(), "Library", "Application Support", "Wispr Flow");
+export const WISPR_DIR = join(env.paths.getHome(), "Library", "Application Support", "Wispr Flow");
 
 /** The app's database inside its folder. A test points `dir` at a fixture folder. */
 function dbPath(dir: string): string {

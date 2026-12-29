@@ -14,6 +14,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { usesAnotherHome } from "@genesiscz/utils/storage/real-home-guard";
+import { toolDataDir } from "@genesiscz/utils/storage/root";
 
 /**
  * The machine-wide temp folder: `/tmp` on macOS and Linux, where the agents' scratch convention and the trash live
@@ -23,9 +25,18 @@ export function sharedTempRoot(): string {
     return process.platform === "win32" ? tmpdir() : join(sep, "tmp");
 }
 
-/** Where moved-aside items wait for the drain, unless the config names another folder. */
-export function defaultTrashRoot(): string {
+/** The trash of the user's own home, in the machine-wide temp folder. */
+export function sharedTrashRoot(): string {
     return join(sharedTempRoot(), "GenesisTools", "rm");
+}
+
+/**
+ * Where moved-aside items wait for the drain, unless the config names another folder. A sandbox home keeps its trash
+ * inside itself: the drain deletes every folder of the trash that its own home has no record of, so with one shared
+ * trash the drainer of a test deleted the user's restorable batches after 10 minutes (2026-12-29).
+ */
+export function defaultTrashRoot(): string {
+    return usesAnotherHome() ? toolDataDir("rm", "GenesisTools", "trash") : sharedTrashRoot();
 }
 
 /** The trash folder at the mount point of a volume other than the trash root's, so a move stays a rename. */

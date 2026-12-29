@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
+import { RUN_HOST_EFFECTS_FLAG, testProcessReason } from "@genesiscz/utils/test-process";
 
 export interface StageItem {
     id: string;
@@ -41,6 +43,13 @@ export function buildEmptyScript(): string {
 }
 
 function runOsascript(script: string): OsascriptResult {
+    // One signal is enough, as for every guard against lost data: an emptied Trash does not come back.
+    const why = testProcessReason();
+
+    if (why && !env.isFlag(RUN_HOST_EFFECTS_FLAG)) {
+        throw new Error(`The Finder Trash is refused in a test process (${why}): assert the decision instead.`);
+    }
+
     const result = spawnSync("osascript", ["-e", script], { encoding: "utf8" });
 
     return {

@@ -122,7 +122,7 @@ test("cut preserves foreign refs and checks recorded tests without resolving a m
     );
     invoke(["bun", "install", "--ignore-scripts"], join(root, "apps/eve"));
     mkdirSync(join(root, "scripts"));
-    for (const file of ["test.ts", "test-args.ts", "test-deps.ts", "test-reap.ts"]) {
+    for (const file of ["test.ts", "test-args.ts", "test-deps.ts", "test-home-sandbox.ts", "test-reap.ts"]) {
         writeFileSync(join(root, "scripts", file), readFileSync(join(import.meta.dir, "..", file)));
     }
     // The repo's patch step, which `bun install --ignore-scripts` skips: the cut must run it in its scratch tree.

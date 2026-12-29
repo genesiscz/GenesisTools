@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, type Mock, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -44,7 +44,7 @@ describe("keychainOwnerUuidOffline", () => {
             try {
                 await env.testing.withOverrides({ HOME: home, CLAUDE_CONFIG_DIR: override }, async () => {
                     expect(await keychainOwnerUuidOffline()).toBe("default-owner");
-                    expect(fileSpy).toHaveBeenCalledWith(join(homedir(), ".claude.json"));
+                    expect(fileSpy).toHaveBeenCalledWith(join(env.paths.getHome(), ".claude.json"));
                     const fetchMock = spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }));
                     try {
                         expect(

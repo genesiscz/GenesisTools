@@ -1,0 +1,10 @@
+# The tests of this folder run on the same throwaway home as those of the repository root. Bun reads bunfig.toml only from
+# the current folder, so the root's list does not reach here (src/utils/env/unprotected-test-run.ts).
+[test]
+preload = [
+    "../../src/utils/bun/preload-test-mark.ts",
+    "../../src/utils/bun/preload-test-tmpdir.ts",
+    "../../src/utils/bun/preload-test-sandbox.ts",
+    "../../src/utils/bun/preload-test-child-env.ts",
+    "../../src/utils/bun/preload-test-keyring.ts",
+]

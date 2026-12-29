@@ -128,12 +128,19 @@ describe("Storage GENESIS_TOOLS_HOME override", () => {
         expect(s.getCacheDir()).toBe("/tmp/gt-sandbox-xyz/.genesis-tools/mcp-manager/cache");
     });
 
-    it("falls back to homedir() when unset or empty (production behavior unchanged)", () => {
-        env.testing.unset("GENESIS_TOOLS_HOME");
-        const home = homedir();
-        expect(new Storage("ask").getConfigPath()).toBe(join(home, ".genesis-tools", "ask", "config.json"));
-        env.testing.set("GENESIS_TOOLS_HOME", "");
-        expect(new Storage("ask").getConfigPath()).toBe(join(home, ".genesis-tools", "ask", "config.json"));
+    it("falls back to homedir() when unset or empty, and in a test process to an empty folder", async () => {
+        const real = join(homedir(), ".genesis-tools", "ask", "config.json");
+
+        for (const value of [undefined, ""]) {
+            await env.testing.withOverrides(
+                { GENESIS_TOOLS_HOME: value, GENESIS_TOOLS_TEST_ALLOW_REAL_HOME: "1" },
+                () => expect(new Storage("ask").getConfigPath()).toBe(real)
+            );
+            await env.testing.withOverrides({ GENESIS_TOOLS_HOME: value }, () => {
+                expect(new Storage("ask").getConfigPath()).toStartWith(tmpdir());
+                expect(new Storage("ask").getConfigPath()).not.toBe(real);
+            });
+        }
     });
 
     it("an instance built under one home writes into the home that is set when it writes", async () => {

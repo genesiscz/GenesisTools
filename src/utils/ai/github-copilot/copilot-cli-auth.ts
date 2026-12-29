@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { copilotGhoTokenAuthKey, githubTokenPath } from "@genesiscz/utils/ai/github-copilot/paths";
 import { env } from "@genesiscz/utils/env";
@@ -8,7 +7,7 @@ import { logger, out } from "@genesiscz/utils/logger";
 import { readTokenFile } from "@genesiscz/utils/oauth/storage";
 import { getAuthSecret, migrateFileToAuthStorage } from "@genesiscz/utils/storage";
 
-export const COPILOT_CLI_CONFIG_PATH = join(homedir(), ".copilot", "config.json");
+export const COPILOT_CLI_CONFIG_PATH = join(env.paths.getHome(), ".copilot", "config.json");
 export const COPILOT_CLI_KEYCHAIN_SERVICE = "copilot-cli";
 
 export type GithubCopilotTokenSource =
@@ -118,9 +117,9 @@ async function readCopilotCliKeychainToken(account: string): Promise<string | nu
 
 function readCopilotCliPlaintextToken(login: string): string | null {
     const candidates = [
-        join(homedir(), ".copilot", "github_token"),
-        join(homedir(), ".copilot", `${login}_token`),
-        join(homedir(), ".copilot", "token"),
+        join(env.paths.getHome(), ".copilot", "github_token"),
+        join(env.paths.getHome(), ".copilot", `${login}_token`),
+        join(env.paths.getHome(), ".copilot", "token"),
     ];
 
     for (const path of candidates) {
