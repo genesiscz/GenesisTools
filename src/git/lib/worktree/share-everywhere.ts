@@ -10,6 +10,9 @@ const EVENT_KEY = `hook.${HOOK_NAME}.event`;
 const COMMAND_KEY = `hook.${HOOK_NAME}.command`;
 const SCRIPT = "share-hook.sh";
 
+/** A config read or write, or a hook list: git answers in milliseconds, or something holds the file. */
+const GIT_TIMEOUT_MS = 10_000;
+
 /** Below it the files are not worth a second of `git worktree add`: 20 MB per worktree. */
 export const SHARE_MIN_BYTES = 20_000_000;
 
@@ -35,7 +38,7 @@ export interface ShareHookStatus {
 
 export async function shareHookStatus(): Promise<ShareHookStatus> {
     const { executor } = createGit();
-    const result = await executor.exec(["config", "--global", "--get", COMMAND_KEY]);
+    const result = await executor.exec(["config", "--global", "--get", COMMAND_KEY], { timeout: GIT_TIMEOUT_MS });
     const command = result.success ? result.stdout.trim() || null : null;
     const script = command?.match(/^\[ -x '?([^']+?)'? \]/)?.[1];
     return { on: command !== null, command, stale: script !== undefined && !existsSync(script) };
@@ -45,7 +48,7 @@ export async function shareHookStatus(): Promise<ShareHookStatus> {
 export async function gitRunsConfigHooks(repo: string): Promise<boolean> {
     const { executor } = createGit({ cwd: repo });
     const probe = ["-c", "hook.gt-probe.event=post-checkout", "-c", "hook.gt-probe.command=true"];
-    const result = await executor.exec([...probe, "hook", "list", "post-checkout"]);
+    const result = await executor.exec([...probe, "hook", "list", "post-checkout"], { timeout: GIT_TIMEOUT_MS });
     return result.success && result.stdout.includes("gt-probe");
 }
 
@@ -54,7 +57,9 @@ export async function setShareHook(on: boolean): Promise<void> {
 
     if (!on) {
         // Exit 128 or 5: there was no such section.
-        await executor.exec(["config", "--global", "--remove-section", `hook.${HOOK_NAME}`]);
+        await executor.exec(["config", "--global", "--remove-section", `hook.${HOOK_NAME}`], {
+            timeout: GIT_TIMEOUT_MS,
+        });
         return;
     }
 
@@ -62,7 +67,9 @@ export async function setShareHook(on: boolean): Promise<void> {
         [EVENT_KEY, "post-checkout"],
         [COMMAND_KEY, shareHookCommand()],
     ]) {
-        const result = await executor.exec(["config", "--global", "--replace-all", key, value]);
+        const result = await executor.exec(["config", "--global", "--replace-all", key, value], {
+            timeout: GIT_TIMEOUT_MS,
+        });
 
         if (!result.success) {
             throw new Error(`git config --global ${key} failed: ${result.stderr.trim()}`);

@@ -211,7 +211,7 @@ describe("tools git worktree share --everywhere, one global hook", () => {
     let configHooks = false;
     const script = join(import.meta.dir, "../lib/worktree/share-hook.sh");
     const git = (...args: string[]): string => {
-        const run = Bun.spawnSync(["git", ...args], { cwd: repo.dir });
+        const run = Bun.spawnSync(["git", ...args], { cwd: repo.dir, env: process.env });
         expect(run.stderr.toString() + String(run.exitCode)).toEndWith("0");
         return run.stdout.toString();
     };
@@ -264,7 +264,9 @@ describe("tools git worktree share --everywhere, one global hook", () => {
 
         expect(getCloneRefCount(join(target, "big.bin"))).toBe(2);
         expect(readFileSync(join(target, "big.bin")).equals(readFileSync(main))).toBe(true);
-        expect(Bun.spawnSync(["git", "status", "--porcelain"], { cwd: target }).stdout.toString()).toBe("");
+        expect(
+            Bun.spawnSync(["git", "status", "--porcelain"], { cwd: target, env: process.env }).stdout.toString()
+        ).toBe("");
         git("worktree", "remove", target);
     });
 });
