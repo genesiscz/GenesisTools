@@ -155,6 +155,8 @@ export interface ConnectorShown {
     status: string;
     ways: ConnectorWay[];
     settings: Record<string, unknown>;
+    /** Paired items of the project that wait to be sent; absent while the sync is off. */
+    waiting?: number;
 }
 
 export interface ConnectorCheck {

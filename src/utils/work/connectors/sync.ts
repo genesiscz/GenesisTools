@@ -113,6 +113,24 @@ function inTransaction(db: Database, fn: () => void): void {
     }
 }
 
+/**
+ * How many paired items of a project the next pass still has to send: changed here after the sync cursor (the test a
+ * pass uses: not by a connector, not a new manual place), or held or failed by an earlier pass. A read; it says nothing
+ * about an item that has no pairing yet.
+ */
+export function waitingToSync(db: Database, connector: string, project: string): number {
+    const row = db
+        .query<{ waiting: number }, [string, string, string]>(
+            `SELECT COUNT(*) AS waiting FROM pairings p JOIN items i ON i.id = p.item
+            WHERE p.connector = ? AND i.project = ? AND (p.state IN ('held', 'failed') OR EXISTS (
+                SELECT 1 FROM changes c WHERE c.item = p.item
+                AND c.seq > COALESCE((SELECT seq FROM cursors WHERE consumer = ?), 0)
+                AND json_extract(c.origin, '$.via') <> 'connector' AND c.kind <> 'ranked'))`
+        )
+        .get(connector, project, CURSOR);
+    return row?.waiting ?? 0;
+}
+
 /** Takes the lease of the sync cursor; false when another runner holds it. */
 export function takeLease(db: Database, owner: string, now: string): boolean {
     const until = new Date(Date.parse(now) + LEASE_MS).toISOString();

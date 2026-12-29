@@ -1483,6 +1483,7 @@ describe("the key table", () => {
                 move: "M",
                 "set-state": "S",
                 "set-severity": "P",
+                "set-type": "⇧T",
                 "set-tags": "T",
                 assign: "A",
                 claim: undefined,

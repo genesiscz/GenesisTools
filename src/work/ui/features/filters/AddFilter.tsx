@@ -48,7 +48,7 @@ export function AddFilter({ specs, open, onOpenChange, onSearchChange }: AddFilt
             <PopoverTrigger asChild>
                 <Button variant="ghost" size="sm" data-filter-trigger="" data-e2e="work-add-filter">
                     <ListFilter className="size-3.5" aria-hidden="true" />
-                    Add filter
+                    Filter
                 </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-72 p-0">

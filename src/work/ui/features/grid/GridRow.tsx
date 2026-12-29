@@ -34,6 +34,7 @@ import { openPower } from "@app/work/ui/features/power/open";
 import { useFavorites } from "@app/work/ui/features/views/pins";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useKeptField } from "@app/work/ui/lib/drafts";
+import { keyHint } from "@app/work/ui/lib/keys";
 import { typeFace } from "@app/work/ui/lib/vocab";
 import { useDraggable } from "@dnd-kit/core";
 import {
@@ -41,6 +42,7 @@ import {
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuSeparator,
+    DropdownMenuShortcut,
     DropdownMenuSub,
     DropdownMenuSubContent,
     DropdownMenuSubTrigger,
@@ -91,7 +93,16 @@ const DROP_CLASS: Record<DropZone, string> = {
 const CARET_CLASS =
     "relative flex size-4 shrink-0 items-center justify-center rounded-sm text-vk-muted-foreground after:absolute after:-inset-x-0.5 after:-inset-y-2 after:content-[''] hover:bg-[var(--work-wash-strong)] hover:text-vk-foreground";
 
-export type RowVerb = "add-child" | "add-below" | "add-more" | "move" | "copy-link" | "unsnooze" | `type:${ItemType}`;
+export type RowVerb =
+    | "add-child"
+    | "add-below"
+    | "add-more"
+    | "move"
+    | "copy-link"
+    | "unsnooze"
+    | "set-state"
+    | "set-worker"
+    | `type:${ItemType}`;
 
 export interface ItemRowProps {
     row: Row<GridFeatures, GridItem>;
@@ -231,6 +242,19 @@ function RowVerbs({ item, onVerb }: { item: GridItem; onVerb: (item: GridItem, v
                     </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                    {!isProjectNode(node) && (
+                        <>
+                            <DropdownMenuItem onSelect={() => onVerb(item, "set-state")}>
+                                Change the state…
+                                <DropdownMenuShortcut>{keyHint("set-state")}</DropdownMenuShortcut>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => onVerb(item, "set-worker")}>
+                                Choose the worker…
+                                <DropdownMenuShortcut>{keyHint("assign")}</DropdownMenuShortcut>
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                        </>
+                    )}
                     <DropdownMenuItem onSelect={() => onVerb(item, "add-below")}>Add an item below</DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => onVerb(item, "add-child")}>Add an item under it</DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => onVerb(item, "add-more")}>

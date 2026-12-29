@@ -94,11 +94,12 @@ const CREATED_NOTE_ID = "work-created";
 const REVEAL_TRIES = 30;
 const REVEAL_PAUSE_MS = 100;
 
-export type CreateChipId = "state" | "severity" | "tags" | "parent" | "for" | "due";
+export type CreateChipId = "state" | "type" | "severity" | "tags" | "parent" | "for" | "due";
 
-/** The key of each chip, by its id in the one key table. The type chip has no key there. */
+/** The key of each chip, by its id in the one key table. */
 const CHIP_KEY: Record<CreateChipId, WorkKeyId> = {
     state: "set-state",
+    type: "set-type",
     severity: "set-severity",
     tags: "set-tags",
     parent: "move",
@@ -1167,9 +1168,11 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                             label="Type"
                             trigger={
                                 <CreateChip
+                                    ref={chipRef("type")}
                                     aria-label="Type"
                                     disabled={busy || quick.type !== undefined}
                                     title={setByToken("type")}
+                                    hint={hint("type")}
                                 >
                                     <LabelChip kind="type" value={merged.type} />
                                 </CreateChip>

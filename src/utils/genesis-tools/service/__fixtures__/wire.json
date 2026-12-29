@@ -21379,7 +21379,8 @@
           "enabled": true,
           "status": "fixture",
           "ways": [],
-          "settings": {}
+          "settings": {},
+          "waiting": 1
         },
         "diagnostics": [],
         "next": [],
@@ -21426,7 +21427,8 @@
               "needs": []
             }
           ],
-          "settings": {}
+          "settings": {},
+          "waiting": 1
         },
         "diagnostics": [
           {
@@ -21504,7 +21506,8 @@
               ]
             }
           ],
-          "settings": {}
+          "settings": {},
+          "waiting": 1
         },
         "diagnostics": [],
         "next": [],
@@ -21849,7 +21852,8 @@
           "enabled": true,
           "status": "fixture",
           "ways": [],
-          "settings": {}
+          "settings": {},
+          "waiting": 1
         },
         "diagnostics": [],
         "next": [],
@@ -21898,7 +21902,8 @@
               "needs": []
             }
           ],
-          "settings": {}
+          "settings": {},
+          "waiting": 1
         },
         "diagnostics": [
           {
@@ -21978,7 +21983,8 @@
               ]
             }
           ],
-          "settings": {}
+          "settings": {},
+          "waiting": 1
         },
         "diagnostics": [],
         "next": [],

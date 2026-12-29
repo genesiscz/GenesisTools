@@ -538,8 +538,9 @@ describe("a selection that names no single line", () => {
 
 describe("the create panel", () => {
     it("opens a chip by its key from the one key table", () => {
-        expect(["s", "p", "t", "l", "m", "a", "shift+d"].map(chipOfPress)).toEqual([
+        expect(["s", "shift+t", "p", "t", "l", "m", "a", "shift+d"].map(chipOfPress)).toEqual([
             "state",
+            "type",
             "severity",
             "tags",
             "tags",

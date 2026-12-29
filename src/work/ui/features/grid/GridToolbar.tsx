@@ -120,6 +120,8 @@ const NO_GROUP = "none";
 export interface GridToolbarProps {
     mode: "tree" | "list";
     count: number;
+    /** How many the view holds with no filter; undefined while none is on. */
+    total?: number;
     truncated: boolean;
     group: WorkGroup | undefined;
     then: WorkGroup | undefined;
@@ -398,6 +400,7 @@ function sameToolbar(prev: GridToolbarProps, next: GridToolbarProps): boolean {
         sameShare &&
         prev.mode === next.mode &&
         prev.count === next.count &&
+        prev.total === next.total &&
         prev.truncated === next.truncated &&
         prev.group === next.group &&
         prev.then === next.then &&
@@ -427,6 +430,7 @@ export const GridToolbar = memo(GridToolbarView, sameToolbar);
 function GridToolbarView({
     mode,
     count,
+    total,
     truncated,
     group,
     then,
@@ -472,7 +476,8 @@ function GridToolbarView({
                         </span>
                     )}
                     <span className="work-count px-2" aria-live="polite">
-                        {count} {count === 1 ? "item" : "items"}
+                        {total !== undefined && total > count ? `${count} of ${total}` : count}{" "}
+                        {(total ?? count) === 1 ? "item" : "items"}
                         {truncated ? ", cut at the read limit" : ""}
                     </span>
                 </>

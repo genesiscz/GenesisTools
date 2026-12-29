@@ -14,7 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Input } from "@ui/vitrinka/atoms/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { Check } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 export interface ItemPickerProps {
     /** The project the person works in; with no typing the picker lists its items. */
@@ -77,6 +77,9 @@ export function ItemPicker({
     const [q, setQ] = useState("");
     const [picked, setPicked] = useState<string[]>([]);
     const [error, setError] = useState<unknown>(null);
+    const [active, setActive] = useState(0);
+    // Enter came before the search for the typed words answered: the first hit is picked when it does.
+    const pending = useRef(false);
 
     // One read per pause in typing, not one per key.
     useEffect(() => {
@@ -88,6 +91,10 @@ export function ItemPicker({
     const found = useQuery(workQuery("list", q === "" ? { ...scope, limit: SHOWN } : { ...scope, q, limit: SHOWN }));
     const rows = matchesOf(found.data);
     const blocked = new Set(exclude ?? []);
+
+    const open = rows.filter((row) => !blocked.has(row.ref));
+    const current = open[Math.min(active, open.length - 1)]?.ref;
+    const stale = typed.trim() !== q || found.isPlaceholderData || found.isPending;
 
     const pick = async (ref: string): Promise<void> => {
         setError(null);
@@ -103,6 +110,39 @@ export function ItemPicker({
         }
     };
 
+    const first = open[0]?.ref;
+    useEffect(() => {
+        if (pending.current && !stale && ready) {
+            pending.current = false;
+
+            if (first !== undefined) {
+                void pick(first);
+            }
+        }
+    });
+
+    const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
+        if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey) {
+            return;
+        }
+
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            setActive((index) => Math.max(0, Math.min(open.length - 1, index + step)));
+        } else if (event.key === "Enter") {
+            event.preventDefault();
+            event.stopPropagation();
+
+            if (stale || !ready) {
+                pending.current = true;
+                setQ(typed.trim());
+            } else if (current !== undefined) {
+                void pick(current);
+            }
+        }
+    };
+
     return (
         <div className="flex flex-col gap-2" data-e2e="work-item-picker">
             <Input
@@ -111,7 +151,12 @@ export function ItemPicker({
                 aria-label={label}
                 autoFocus={autoFocus}
                 placeholder={allProjects ? "Search every project by title or ref" : "Search by title or ref"}
-                onChange={(event) => setTyped(event.target.value)}
+                onChange={(event) => {
+                    pending.current = false;
+                    setActive(0);
+                    setTyped(event.target.value);
+                }}
+                onKeyDown={onKeyDown}
             />
             {!ready ? (
                 <p className="px-1 text-xs text-muted-foreground">Reading what is below this item.</p>
@@ -138,7 +183,13 @@ export function ItemPicker({
                             <li key={row.ref}>
                                 <button
                                     type="button"
-                                    className="work-row gap-2 rounded disabled:cursor-not-allowed disabled:opacity-60"
+                                    className={`work-row gap-2 rounded disabled:cursor-not-allowed disabled:opacity-60 ${row.ref === current ? "bg-accent text-accent-foreground" : ""}`}
+                                    ref={
+                                        row.ref === current
+                                            ? (element) => element?.scrollIntoView({ block: "nearest" })
+                                            : undefined
+                                    }
+                                    data-active={row.ref === current || undefined}
                                     disabled={refused}
                                     aria-pressed={multi ? picked.includes(row.ref) : undefined}
                                     title={refused ? blockedNote : `${row.title}\n${row.ref}`}

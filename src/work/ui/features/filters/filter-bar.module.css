@@ -110,7 +110,7 @@
 /* `filterLine: "line"` (D27 c): the chips have a line of their own under the toolbar, only while a filter is on (the
    rule above hides the empty one), with "Clear all" at its end. */
 .ownLine > [role="group"] > div:first-of-type {
-    flex: 1 0 calc(100% - 7rem);
+    flex: 1 0 calc(100% - 15rem);
     order: 99;
     min-height: 2.125rem;
     align-content: center;
@@ -119,4 +119,10 @@
 .ownLine > [role="group"] > div:nth-of-type(2) > span {
     order: 100;
     margin-left: auto;
+}
+
+/* "Save as view" ends the filter line, after "Clear all". */
+.ownLine > [role="group"] > div:nth-of-type(2) > .saveAs {
+    order: 101;
+    align-self: center;
 }

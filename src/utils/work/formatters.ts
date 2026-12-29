@@ -20,6 +20,7 @@ import type { SyncReport } from "./connectors/sync";
 import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
 import type { CloseCheck, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
+import type { MovedPayload } from "./model/payloads";
 import type { RowPairings } from "./pairing-rows";
 import type { Person } from "./people/types";
 import type { ConnectorShown } from "./ports";
@@ -306,6 +307,28 @@ function blockerLines(blockers: readonly OutsideBlocker[] | undefined): string[]
     ]);
 }
 
+/** The proof of the newest finish, with its commits, while the item still counts as finished. */
+function proofLines({ item, log }: ShowResult): string[] {
+    if (item.state !== "fixed" && item.state !== "done") {
+        return [];
+    }
+
+    const payload = log
+        .map((change) => (change.kind === "moved" ? (change.payload as MovedPayload) : undefined))
+        .findLast((moved) => moved?.proof !== undefined);
+
+    if (payload?.proof === undefined) {
+        return [];
+    }
+
+    const { text, commits = [] } = payload.proof;
+    return [
+        "proof:",
+        ...text.split(/\r?\n/).map((line) => `  ${escapeTerminalControls(line)}`),
+        ...(commits.length > 0 ? [`  commits: ${commits.map(escapeTerminalControls).join(" ")}`] : []),
+    ];
+}
+
 function showText(data: ShowResult, section: string | undefined): string[] {
     const { item } = data;
     const head = [
@@ -354,6 +377,7 @@ function showText(data: ShowResult, section: string | undefined): string[] {
             return [
                 ...head,
                 ...waits,
+                ...proofLines(data),
                 ...(fieldLines.length > 0 ? ["fields:", ...fieldLines] : []),
                 ...(refs.length > 0 ? ["refs:", ...refs] : []),
                 ...(data.members && data.members.length > 0

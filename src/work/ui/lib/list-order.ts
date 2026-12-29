@@ -52,3 +52,14 @@ export function useListOrder(): ListOrderView {
     const refs = useSyncExternalStore(subscribe, listOrderRefs, listOrderRefs);
     return useMemo(() => ({ refs, index: (ref: string) => refs.indexOf(ref) }), [refs]);
 }
+
+let wanted: string | undefined;
+
+/** The ref a view must put its cursor on when it comes back (the item page's way back to its row). */
+export function wantRow(ref: string | undefined): void {
+    wanted = ref;
+}
+
+export function wantedRow(): string | undefined {
+    return wanted;
+}

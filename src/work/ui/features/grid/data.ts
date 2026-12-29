@@ -22,7 +22,7 @@ export function allOutlineParams(search: WorkSearch) {
  * project, so its filter bar, quick views and keys pass `project === ""`). The grid, the filter bar and the quick
  * views read through it, so their counts are counted from the same rows.
  */
-export function useGridOutline(project: string, search: WorkSearch, allProjects: boolean) {
+export function useGridOutline(project: string, search: WorkSearch, allProjects: boolean, enabled = true) {
     const { for: forWhom, dueFrom, dueTo } = search;
     // "Not judged" is no store severity, so a severity filter that holds it is applied here; joined, so a new array of
     // the same values keeps the select.
@@ -41,7 +41,7 @@ export function useGridOutline(project: string, search: WorkSearch, allProjects:
         ? workQuery("outline", allOutlineParams(search))
         : workQuery("outline", outlineParams(project, search), { project });
 
-    return useQuery({ ...query, select, placeholderData: keepPreviousData });
+    return useQuery({ ...query, select, placeholderData: keepPreviousData, enabled });
 }
 
 /**

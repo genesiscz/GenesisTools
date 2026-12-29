@@ -16,8 +16,8 @@ export const COLUMN_LABEL: Record<GridColumn, string> = {
     assignee: "Assignee",
     waiting: "Waiting for",
     tags: "Tags",
-    // The closed share below an item (done and dropped), in the Overview's word for the same measure (W-08).
-    progress: "Closed",
+    // The closed share below an item (done and dropped).
+    progress: "Progress",
     due: "Due",
     updated: "Updated",
     created: "Created",
@@ -27,7 +27,7 @@ export const COLUMN_LABEL: Record<GridColumn, string> = {
     stateSince: "In state",
     parent: "Parent",
     project: "Project",
-    // The day it closed; "Closed" is the share below an item.
+    // The day it closed.
     closed: "Closed on",
     waitingSince: "Waiting since",
     snoozedUntil: "Snoozed until",
@@ -40,8 +40,6 @@ export const COLUMN_LABEL: Record<GridColumn, string> = {
  * long the item waits, "Snoozed" over a day as the day it comes back.
  */
 export const COLUMN_HEAD: Partial<Record<GridColumn, string>> = {
-    // Beside the title's head, "Closed" read as a state or a day; the Columns menu and the CSV keep "Closed".
-    progress: "Progress",
     waitingSince: "Waiting",
     snoozedUntil: "Snoozed",
 };

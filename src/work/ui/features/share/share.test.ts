@@ -110,7 +110,7 @@ describe("exports", () => {
         );
 
         expect(head).toBe(
-            "Title,Assignee,Waiting for,Hours (h),Parent,Closed,Closed on,Waiting since,Snoozed until,Severity,Worker"
+            "Title,Assignee,Waiting for,Hours (h),Parent,Progress,Closed on,Waiting since,Snoozed until,Severity,Worker"
         );
         expect(line).toBe(
             "Title w_d,alice@example.com,bob: a review,3/8,Checkout redesign,5/29,2026-12-09T10:00:00Z,2026-12-05T09:00:00Z,,High,Owner · web"

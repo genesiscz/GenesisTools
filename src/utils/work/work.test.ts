@@ -2733,3 +2733,24 @@ describe("templates", () => {
         expect(templatesFor(saved, "Proj").filter((one) => one.id === builtIn.id)).toHaveLength(1);
     });
 });
+
+describe("show prints the proof of a finished item", () => {
+    test("the newest proof and its commits, and none while the item is open again", async () => {
+        const c = ctx("s1");
+        const id = await spotted(c);
+        const text = () => {
+            const shown = showItem(db, id);
+
+            if (shown === null) {
+                throw new Error("the item is gone");
+            }
+
+            return workFormatters().show.text(shown, { tty: false, width: 120 }).join("\n");
+        };
+        expect(text()).not.toContain("proof:");
+        await write(c, { verb: "finish", ref: id, proof: "bun test\nran here", commits: ["abc1234"] });
+        expect(text()).toContain("proof:\n  bun test\n  ran here\n  commits: abc1234");
+        await write(c, { verb: "reopen", ref: id, why: "it broke again" });
+        expect(text()).not.toContain("proof:");
+    });
+});
