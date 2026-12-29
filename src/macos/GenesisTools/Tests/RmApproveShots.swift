@@ -66,6 +66,16 @@ final class RmApproveShots: XCTestCase {
                                   reason: "Outside this session's scratch, its own files and the trusted folders"))
         try shot(many, failed, to: "\(prefix)-after-many-retry.png")
 
+        // A tree of clones lists 124.6 GB and frees 0.7 GB; an ordinary folder frees what it lists.
+        var clones = RmApproveItem(path: "/tmp/cc/shop/run-7/replays", kind: "dir", bytes: 124_600_000_000, empty: false, storedAt: nil,
+                                   reason: "Frees 720 MB. Outside this session's scratch", folderStats: RmApproveFolderStats(files: 337_000, newestAt: nil))
+        clones.freeable = 720_000_000
+        clones.plainReason = "Outside this session's scratch"
+        var plain = RmApproveItem(path: "\(base)/old-export", kind: "dir", bytes: 48_000_000, empty: false, storedAt: nil,
+                                  reason: "Outside this session's scratch", folderStats: RmApproveFolderStats(files: 12, newestAt: nil))
+        plain.freeable = 48_000_000
+        try shot([clones, plain], StillEvaluator(), to: "\(prefix)-clones.png")
+
         let noTouchID = StillEvaluator()
         noTouchID.unavailable = "Touch ID is not available on this Mac. Use your password."
         try shot(Array(twoItems.prefix(1)), noTouchID, to: "\(prefix)-after-password.png")
