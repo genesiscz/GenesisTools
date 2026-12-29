@@ -137,7 +137,8 @@ task, or denying a checked one, is refused unless `force: true`.
 | Verb | Allowed for |
 |---|---|
 | `claim`, `unclaim` | Any session with a session id |
-| `check_task`, `uncheck_task`, `deny_task`, `undeny_task`, `comment`, `attach_file` | A claimer or the poster |
+| `comment`, `attach_file` without a `taskId` | Any session, without a claim |
+| `check_task`, `uncheck_task`, `deny_task`, `undeny_task`, `attach_file` with a `taskId` | A claimer or the poster |
 | `finish_handoff` | A claimer |
 | `add_tasks`, `modify_task`, `modify_handoff`, `cancel_handoff` | The poster |
 | `reopen_handoff` | The poster, or the claimer whose own finish closed it |
@@ -231,7 +232,7 @@ tools scripts call genesis-tools.handoff_list '{"limit":5}'  # one call, the res
 - **"is not a folder on this Mac"**: the `--project` path does not exist. Pass an existing repository path or a
   project name.
 - **"Not a claimer of this handoff"**: claim first with `handoff_get { id, claim: true }` or a leading
-  `{ action: "claim" }`. Checking a denied task or denying a checked one also needs `force: true`.
+  `{ action: "claim" }`. To add evidence only, send a `comment`: it needs no claim. Checking a denied task or denying a checked one also needs `force: true`.
 - **"This session has no sessionId"**: a claim came from a process with no agent session. Claim from the agent's
   own session.
 - **`watch` by name shows nothing**: the handoff no longer carries that name, or you used `--once` without
