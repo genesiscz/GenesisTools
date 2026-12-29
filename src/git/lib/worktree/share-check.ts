@@ -33,7 +33,9 @@ export async function checkSharedSource(worktree: string, main: string): Promise
         executor.execOrThrow(["--no-optional-locks", "diff-files", "--name-only", "-z"], "git diff-files failed", {
             timeout: LISTS,
         }),
-        executor.exec(["config", "--type=bool", "core.fileMode"]),
+        executor.exec(["config", "--type=bool", "core.fileMode"], {
+            timeout: { ms: 10_000, reason: "it reads one value of the git config" },
+        }),
     ]);
     const visible = new Set(changed.stdout.split("\0"));
     const modeCounts = fileMode.stdout.trim() !== "false";
