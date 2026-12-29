@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { assertDiskFree, defaultMinFreeBytes, INDEX_DEFAULTS, progressEvent } from "./build";
+import { assertDiskFree, defaultMinFreeBytes, defaultWalkThreads, INDEX_DEFAULTS, progressEvent } from "./build";
 import { dbBytes, getMeta, openIndexDbForWrite, setMeta, sweepDeadScans } from "./db";
 import { DIR_FLAGS, SCHEMA_VERSION } from "./schema";
 import {
@@ -449,7 +449,7 @@ async function runUpdate(opts: UpdateOptions, targets: Target[], startedAt: numb
 
         const regionOwners = normalizeOwners([...owners.values()]);
         sweepDeadScans(db, startedAt);
-        const threads = opts.threads ?? 4;
+        const threads = opts.threads ?? defaultWalkThreads(getMeta(db, "private") !== "0");
         const scanId = startScan(db, {
             kind: "update",
             root: root.name,
