@@ -11090,6 +11090,26 @@ public struct WorkOutlineResultOption0ValueDataNodesItemChecks: Codable, Sendabl
     }
 }
 
+public struct WorkOutlineResultOption0ValueDataNodesItemPointer: Codable, Sendable {
+    public var `kind`: String
+    public var `target`: String
+    public init(`kind`: String, `target`: String) {
+        self.`kind` = `kind`
+        self.`target` = `target`
+    }
+    private enum CodingKeys: String, CodingKey { case `kind`; case `target` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`kind` = try box.decode(String.self, forKey: .`kind`)
+        self.`target` = try box.decode(String.self, forKey: .`target`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`kind`, forKey: .`kind`)
+        try box.encode(`target`, forKey: .`target`)
+    }
+}
+
 public enum WorkOutlineResultOption0ValueDataNodesItemWaitingWhat: String, Codable, Sendable {
     case value0 = "answer"
     case value1 = "review"
@@ -11165,9 +11185,11 @@ public struct WorkOutlineResultOption0ValueDataNodesItem: Codable, Sendable {
     public var `ready`: Bool
     public var `hours`: WorkOutlineResultOption0ValueDataNodesItemHours?
     public var `checks`: WorkOutlineResultOption0ValueDataNodesItemChecks?
+    public var `maker`: String?
+    public var `pointer`: WorkOutlineResultOption0ValueDataNodesItemPointer?
     public var `waiting`: WorkOutlineResultOption0ValueDataNodesItemWaiting?
     public var `triggers`: Int?
-    public init(`ref`: String, `state`: WorkOutlineResultOption0ValueDataNodesItemState, `type`: WorkOutlineResultOption0ValueDataNodesItemType, `severity`: WorkOutlineResultOption0ValueDataNodesItemSeverity? = nil, `worker`: String? = nil, `title`: String, `project`: String, `slot`: String? = nil, `parent`: String? = nil, `children`: Int, `assignee`: String? = nil, `outsideBlockers`: Int? = nil, `key`: String, `above`: String? = nil, `via`: WorkOutlineResultOption0ValueDataNodesItemVia, `depth`: Int, `rollup`: WorkOutlineResultOption0ValueDataNodesItemRollup, `match`: Bool, `rank`: String? = nil, `tags`: [String], `for`: String? = nil, `start`: String? = nil, `due`: String? = nil, `estimate`: Double? = nil, `updatedTs`: String, `createdTs`: String, `stateSinceTs`: String, `closedTs`: String? = nil, `blockedBy`: Int, `blocks`: Int, `ready`: Bool, `hours`: WorkOutlineResultOption0ValueDataNodesItemHours? = nil, `checks`: WorkOutlineResultOption0ValueDataNodesItemChecks? = nil, `waiting`: WorkOutlineResultOption0ValueDataNodesItemWaiting? = nil, `triggers`: Int? = nil) {
+    public init(`ref`: String, `state`: WorkOutlineResultOption0ValueDataNodesItemState, `type`: WorkOutlineResultOption0ValueDataNodesItemType, `severity`: WorkOutlineResultOption0ValueDataNodesItemSeverity? = nil, `worker`: String? = nil, `title`: String, `project`: String, `slot`: String? = nil, `parent`: String? = nil, `children`: Int, `assignee`: String? = nil, `outsideBlockers`: Int? = nil, `key`: String, `above`: String? = nil, `via`: WorkOutlineResultOption0ValueDataNodesItemVia, `depth`: Int, `rollup`: WorkOutlineResultOption0ValueDataNodesItemRollup, `match`: Bool, `rank`: String? = nil, `tags`: [String], `for`: String? = nil, `start`: String? = nil, `due`: String? = nil, `estimate`: Double? = nil, `updatedTs`: String, `createdTs`: String, `stateSinceTs`: String, `closedTs`: String? = nil, `blockedBy`: Int, `blocks`: Int, `ready`: Bool, `hours`: WorkOutlineResultOption0ValueDataNodesItemHours? = nil, `checks`: WorkOutlineResultOption0ValueDataNodesItemChecks? = nil, `maker`: String? = nil, `pointer`: WorkOutlineResultOption0ValueDataNodesItemPointer? = nil, `waiting`: WorkOutlineResultOption0ValueDataNodesItemWaiting? = nil, `triggers`: Int? = nil) {
         self.`ref` = `ref`
         self.`state` = `state`
         self.`type` = `type`
@@ -11201,10 +11223,12 @@ public struct WorkOutlineResultOption0ValueDataNodesItem: Codable, Sendable {
         self.`ready` = `ready`
         self.`hours` = `hours`
         self.`checks` = `checks`
+        self.`maker` = `maker`
+        self.`pointer` = `pointer`
         self.`waiting` = `waiting`
         self.`triggers` = `triggers`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `assignee`; case `outsideBlockers`; case `key`; case `above`; case `via`; case `depth`; case `rollup`; case `match`; case `rank`; case `tags`; case `for`; case `start`; case `due`; case `estimate`; case `updatedTs`; case `createdTs`; case `stateSinceTs`; case `closedTs`; case `blockedBy`; case `blocks`; case `ready`; case `hours`; case `checks`; case `waiting`; case `triggers` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `assignee`; case `outsideBlockers`; case `key`; case `above`; case `via`; case `depth`; case `rollup`; case `match`; case `rank`; case `tags`; case `for`; case `start`; case `due`; case `estimate`; case `updatedTs`; case `createdTs`; case `stateSinceTs`; case `closedTs`; case `blockedBy`; case `blocks`; case `ready`; case `hours`; case `checks`; case `maker`; case `pointer`; case `waiting`; case `triggers` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decode(String.self, forKey: .`ref`)
@@ -11240,6 +11264,8 @@ public struct WorkOutlineResultOption0ValueDataNodesItem: Codable, Sendable {
         self.`ready` = try box.decode(Bool.self, forKey: .`ready`)
         self.`hours` = try box.decodeIfPresent(WorkOutlineResultOption0ValueDataNodesItemHours.self, forKey: .`hours`)
         self.`checks` = try box.decodeIfPresent(WorkOutlineResultOption0ValueDataNodesItemChecks.self, forKey: .`checks`)
+        self.`maker` = try box.decodeIfPresent(String.self, forKey: .`maker`)
+        self.`pointer` = try box.decodeIfPresent(WorkOutlineResultOption0ValueDataNodesItemPointer.self, forKey: .`pointer`)
         self.`waiting` = try box.decodeIfPresent(WorkOutlineResultOption0ValueDataNodesItemWaiting.self, forKey: .`waiting`)
         self.`triggers` = try box.decodeIfPresent(Int.self, forKey: .`triggers`)
     }
@@ -11278,6 +11304,8 @@ public struct WorkOutlineResultOption0ValueDataNodesItem: Codable, Sendable {
         try box.encode(`ready`, forKey: .`ready`)
         try box.encodeIfPresent(`hours`, forKey: .`hours`)
         try box.encodeIfPresent(`checks`, forKey: .`checks`)
+        try box.encodeIfPresent(`maker`, forKey: .`maker`)
+        try box.encodeIfPresent(`pointer`, forKey: .`pointer`)
         try box.encodeIfPresent(`waiting`, forKey: .`waiting`)
         try box.encodeIfPresent(`triggers`, forKey: .`triggers`)
     }

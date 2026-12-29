@@ -6073,6 +6073,11 @@
                 "done": -9007199254740991,
                 "total": -9007199254740991
               },
+              "maker": "fixture",
+              "pointer": {
+                "kind": "fixture",
+                "target": "fixture"
+              },
               "waiting": {
                 "who": "fixture",
                 "what": "answer",
@@ -6233,6 +6238,11 @@
               "checks": {
                 "done": -9007199254740991,
                 "total": -9007199254740991
+              },
+              "maker": "fixture",
+              "pointer": {
+                "kind": "fixture",
+                "target": "fixture"
               },
               "waiting": {
                 "who": "fixture",
