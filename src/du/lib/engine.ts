@@ -11,7 +11,7 @@
 
 import { CString, dlopen, FFIType, ptr, suffix } from "bun:ffi";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -60,6 +60,21 @@ export function assertCanCompile(src: string, developerTools: () => boolean = ha
 }
 
 /**
+ * Compiles beside `out` and renames over it, so a program that runs or has loaded the old file keeps it. Writing
+ * into the file itself changes the code under a live `tools du`.
+ */
+function compileTo(out: string, args: string[]): void {
+    const partial = `${out}.${process.pid}.tmp`;
+
+    try {
+        execFileSync("clang", [...args, "-o", partial], { stdio: "pipe" });
+        renameSync(partial, out);
+    } finally {
+        rmSync(partial, { force: true });
+    }
+}
+
+/**
  * Ensure the non-variadic fcntl shim dylib exists (needed by the Bun engine's
  * FFI path — see scan-worker.ts). Compiled on demand and cached.
  */
@@ -69,7 +84,7 @@ export function ensureShim(): string {
     if (needBuild) {
         assertCanCompile(SHIM_SRC);
         logger.debug({ src: SHIM_SRC, out: SHIM }, "du: compiling l2p_shim.c");
-        execFileSync("clang", ["-O2", "-dynamiclib", "-o", SHIM, SHIM_SRC], { stdio: "pipe" });
+        compileTo(SHIM, ["-O2", "-dynamiclib", SHIM_SRC]);
     }
     return SHIM;
 }
@@ -86,7 +101,7 @@ export function ensureBinary(): string {
         assertCanCompile(SRC);
         logger.debug({ src: SRC, bin: BIN }, "du: compiling clonesize.c");
         try {
-            execFileSync("clang", ["-O2", "-pthread", "-o", BIN, SRC], { stdio: "pipe" });
+            compileTo(BIN, ["-O2", "-pthread", SRC]);
         } catch (err) {
             const detail = err instanceof Error ? err.message : String(err);
             throw new Error(
@@ -112,7 +127,7 @@ export function ensureDylib(): string {
         assertCanCompile(SRC);
         logger.debug({ src: SRC, dylib: DYLIB }, "du: compiling clonesize.c as dylib");
         try {
-            execFileSync("clang", ["-O2", "-pthread", "-dynamiclib", "-o", DYLIB, SRC], { stdio: "pipe" });
+            compileTo(DYLIB, ["-O2", "-pthread", "-dynamiclib", SRC]);
         } catch (err) {
             const detail = err instanceof Error ? err.message : String(err);
             throw new Error(

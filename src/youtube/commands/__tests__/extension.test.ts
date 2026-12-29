@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { toPosixPath } from "@genesiscz/utils/paths";
 
 const spawnCalls: string[][] = [];
 const spawnEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
@@ -42,7 +46,8 @@ describe("youtube extension command", () => {
         await env.testing.withOverrides(
             { NODE_ENV: "development", EXT_DEV: "parent", EXT_TARGET: "parent" },
             async () => {
-                const dist = await buildExtension({ devReload });
+                const outDir = mkdtempSync(join(tmpdir(), "yt-extension-"));
+                const dist = await buildExtension({ devReload, outDir });
 
                 expect(spawnCalls).toHaveLength(2);
                 expect(spawnEnvs).toHaveLength(2);
@@ -58,7 +63,7 @@ describe("youtube extension command", () => {
                 }
 
                 expect(env.get("NODE_ENV")).toBe("development");
-                expect(dist.endsWith("dist/extension")).toBe(true);
+                expect(dist).toBe(toPosixPath(outDir));
             }
         );
     });

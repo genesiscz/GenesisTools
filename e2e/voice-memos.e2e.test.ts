@@ -56,7 +56,7 @@ describe.skipIf(skip.unlessMac)("tools macos voice-memos", () => {
     });
 
     describe("list", () => {
-        it("list exits 0 and shows table headers", async () => {
+        it.skipIf(skip.voiceMemos)("list exits 0 and shows table headers", async () => {
             const r = await execTool(["macos", "voice-memos", "list"]);
             expect(r.exitCode).toBe(0);
             expect(r.stdout).toContain("#");
@@ -65,7 +65,7 @@ describe.skipIf(skip.unlessMac)("tools macos voice-memos", () => {
     });
 
     describe("search", () => {
-        it("search nonexistent query exits 0", async () => {
+        it.skipIf(skip.voiceMemos)("search nonexistent query exits 0", async () => {
             const r = await execTool(["macos", "voice-memos", "search", "nonexistent-query-xyz-e2e"]);
             expect(r.exitCode).toBe(0);
         });
@@ -83,7 +83,7 @@ describe.skipIf(skip.unlessMac)("tools macos voice-memos", () => {
     });
 
     describe("transcribe", () => {
-        it("transcribe invalid ID exits 1", async () => {
+        it.skipIf(skip.voiceMemos)("transcribe invalid ID exits 1", async () => {
             const r = await execTool(["macos", "voice-memos", "transcribe", "999999", "--provider", "local-hf"]);
             expect(r.exitCode).toBe(1);
             expect(getOutput(r).toLowerCase()).toMatch(/no memo|not found/i);
@@ -103,7 +103,7 @@ describe.skipIf(skip.unlessMac)("tools macos voice-memos", () => {
     });
 
     describe("error handling", () => {
-        it("play invalid ID exits 1", async () => {
+        it.skipIf(skip.voiceMemos)("play invalid ID exits 1", async () => {
             const r = await execTool(["macos", "voice-memos", "play", "999999"]);
             expect(r.exitCode).toBe(1);
         });

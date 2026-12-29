@@ -76,10 +76,28 @@ export function resolveUtf8Locale(): string {
  */
 export const TEST_SANDBOX_ENV_KEYS = ["GENESIS_TOOLS_HOME", "GENESIS_TEST_TMP_ROOT"] as const;
 
-/** Remove the sandbox redirect IN PLACE so a spawned terminal sees the real home. */
+// Only a whole `..` segment leaves the root: a child named `..cache` is still inside it. Both paths are resolved
+// first: a raw string compare let `root/../root-user` pass as inside, and on Windows a `/`-separated TMPDIR never
+// matched the `\` separator at all.
+function isInside(candidate: string, root: string): boolean {
+    const rel = relative(resolve(root), resolve(candidate));
+
+    return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * Remove the sandbox redirect IN PLACE so a spawned terminal sees the real home. It stays when tmux talks to the
+ * test's own private socket: that server dies with the run, and its terminals must not reach the real home.
+ */
 export function stripTestSandboxEnv(target: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     const tmpRoot = target.GENESIS_TEST_TMP_ROOT;
     const home = target.GENESIS_TOOLS_HOME;
+
+    // A set TMUX names a server whatever TMUX_TMPDIR says.
+    if (tmpRoot && !target.TMUX && target.TMUX_TMPDIR && isInside(target.TMUX_TMPDIR, tmpRoot)) {
+        return target;
+    }
+
     // Only a TEST run's home goes. A `GENESIS_TOOLS_HOME` set on purpose (a sandboxed root a
     // worktree build or a dev dashboard runs under) was stripped too, so every terminal it spawned
     // read and wrote the real config and vault. A test run is recognised by its markers: the
@@ -94,16 +112,6 @@ export function stripTestSandboxEnv(target: NodeJS.ProcessEnv): NodeJS.ProcessEn
             delete target[key];
         }
     }
-
-    // Declared here rather than at module scope so the rule sits beside its only caller. Both
-    // paths are resolved first: a raw string compare let `root/../root-user` pass as inside,
-    // and on Windows a `/`-separated TMPDIR never matched the `\` separator at all.
-    // Only a whole `..` segment leaves the root: a child named `..cache` is still inside it.
-    const isInside = (candidate: string, root: string): boolean => {
-        const rel = relative(resolve(root), resolve(candidate));
-
-        return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-    };
 
     // NODE_ENV/TMPDIR are legitimate variables in general, so only the test
     // values go: "test", and a TMPDIR that lives inside the sandbox root (which

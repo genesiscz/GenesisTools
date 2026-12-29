@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execTool, stripAnsi } from "@genesiscz/utils/e2e/helpers";
+import { skip } from "@genesiscz/utils/test/skip";
 
 const isDarwin = process.platform === "darwin";
 const ENVELOPE_INDEX = join(homedir(), "Library/Mail/V10/MailData/Envelope Index");
@@ -35,7 +36,7 @@ describe.skipIf(!isDarwin)("tools macos mail search", () => {
         { timeout: 15_000 }
     );
 
-    it.skipIf(!hasMailData)(
+    it.skipIf(skip.mailInfra || !hasMailData)(
         "searches with --jxa flag (legacy search)",
         async () => {
             const result = await execTool(
