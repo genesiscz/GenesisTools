@@ -653,10 +653,10 @@ private func runHeadlessJSON(_ render: @escaping () async throws -> [String: Any
         NSApp.setActivationPolicy(.prohibited)
         Task {
             do {
-                FileHandle.standardOutput.write(Data(jsonLine(try await render()).utf8))
+                AnswerPipe.write(Data(jsonLine(try await render()).utf8))
                 exit(0)
             } catch {
-                FileHandle.standardOutput.write(Data(jsonLine(["ok": false, "error": explained(error)]).utf8))
+                AnswerPipe.write(Data(jsonLine(["ok": false, "error": explained(error)]).utf8))
                 exit(1)
             }
         }
@@ -751,12 +751,12 @@ private func runHeadlessExport(source: String, out: String?, size: EditProject.O
                 let line = json
                     ? jsonLine(RecorderRenders.exportAnswer(result))
                     : "\(result.url.path) (\(ByteFormat.file(result.bytes)), \(String(format: "%.1f", result.seconds)) s)\n"
-                FileHandle.standardOutput.write(Data(line.utf8))
+                AnswerPipe.write(Data(line.utf8))
                 exit(0)
             } catch {
                 let message = explained(error)
                 HubPerf.log("recorder.export failed: \(message)")
-                FileHandle.standardOutput.write(Data((json ? jsonLine(["ok": false, "error": message]) : "error: \(message)\n").utf8))
+                AnswerPipe.write(Data((json ? jsonLine(["ok": false, "error": message]) : "error: \(message)\n").utf8))
                 exit(1)
             }
         }

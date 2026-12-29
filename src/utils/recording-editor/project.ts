@@ -1837,6 +1837,49 @@ function playedPart(project: EditProject, { fromUs, toUs, speed = 1 }: Omit<Edit
     return { id: newId("c"), fromUs, toUs: end, speed };
 }
 
+/**
+ * The parts so that no second of the source is in two of them, in their order. An excerpt that an earlier replay put in
+ * front goes, because the footage it was taken from holds it; the rest of that footage is never lost with it.
+ */
+function onceEach(parts: readonly EditClip[]): EditClip[] {
+    const isHeld = (part: EditClip, others: readonly EditClip[]) => {
+        let reached = part.fromUs;
+
+        for (const other of [...others].sort((a, b) => a.fromUs - b.fromUs)) {
+            reached = other.fromUs <= reached ? Math.max(reached, other.toUs) : reached;
+        }
+
+        return reached >= part.toUs;
+    };
+    let kept = [...parts];
+
+    // The shortest first, and of two that are equal the later one.
+    for (const part of [...parts].reverse().sort((a, b) => a.toUs - a.fromUs - (b.toUs - b.fromUs))) {
+        const others = kept.filter((other) => other !== part);
+        kept = isHeld(part, others) ? others : kept;
+    }
+
+    const taken: EditClip[] = [];
+
+    for (const part of kept) {
+        let free = [{ fromUs: part.fromUs, toUs: part.toUs }];
+
+        for (const { fromUs, toUs } of taken) {
+            free = free.flatMap((span) => [
+                { fromUs: span.fromUs, toUs: Math.min(span.toUs, fromUs) },
+                { fromUs: Math.max(span.fromUs, toUs), toUs: span.toUs },
+            ]);
+            free = free.filter((span) => span.toUs > span.fromUs);
+        }
+
+        taken.push(
+            ...free.filter((span) => span.toUs - span.fromUs >= MINIMUM_CLIP_US).map((span) => ({ ...part, ...span }))
+        );
+    }
+
+    return taken;
+}
+
 export function replayRange(
     project: EditProject,
     { fromUs, toUs, atUs, speed }: { fromUs: number; toUs: number; atUs: number; speed: number }
@@ -1849,22 +1892,25 @@ export function replayRange(
     }
 
     const split = splitAt(project, atUs);
-    const again: EditClip[] = [];
-
-    for (const clip of split.clips) {
-        const from = Math.max(clip.fromUs, fromUs);
-        const to = Math.min(clip.toUs, toUs);
-
-        if (to - from >= MINIMUM_CLIP_US && !again.some((part) => part.fromUs < to && part.toUs > from)) {
-            again.push({ ...clip, id: newId("c"), fromUs: from, toUs: to, speed });
-        }
-    }
+    const again = onceEach(
+        split.clips
+            .map((clip) => ({ ...clip, fromUs: Math.max(clip.fromUs, fromUs), toUs: Math.min(clip.toUs, toUs) }))
+            .filter((clip) => clip.toUs - clip.fromUs >= MINIMUM_CLIP_US)
+    ).map((clip) => ({ ...clip, id: newId("c"), speed }));
 
     if (again.length === 0) {
         throw new RangeError("the range to replay was cut out of the movie");
     }
 
-    const before = split.clips.findLastIndex((clip) => clip.toUs <= atUs) + 1;
+    // The movie plays in the order of the clips, which is not always the order of the source. The replay goes in front
+    // of the clip that reaches `atUs`; where no clip holds it, behind the one that ends closest before it.
+    const holds = split.clips.findIndex((clip) => clip.fromUs <= atUs && atUs < clip.toUs);
+    const nearest = split.clips.reduce(
+        (best, clip, index) =>
+            clip.toUs <= atUs && (best < 0 || clip.toUs >= (split.clips[best]?.toUs ?? 0)) ? index : best,
+        -1
+    );
+    const before = holds >= 0 ? holds : nearest + 1;
     return { ...split, clips: [...split.clips.slice(0, before), ...again, ...split.clips.slice(before)] };
 }
 

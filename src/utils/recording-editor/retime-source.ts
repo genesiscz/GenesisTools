@@ -143,7 +143,7 @@ export function retimeSource(
                 ? {
                       frame: {
                           ...edit.frame,
-                          layout: { ...layout, focusTrack: points("a point of the camera path", layout.focusTrack) },
+                          layout: withPath(layout, points("a point of the camera path", layout.focusTrack)),
                       },
                   }
                 : {}),
@@ -157,6 +157,12 @@ export function retimeSource(
             },
         }),
     };
+}
+
+/** A camera path of no point is none: an empty one is not a valid edit. */
+function withPath<T extends { focusTrack?: P[] }, P>(layout: T, path: P[] | undefined) {
+    const { focusTrack: _track, ...plain } = layout;
+    return path && path.length > 0 ? { ...plain, focusTrack: path } : plain;
 }
 
 /** Where a span of the old movie stands in the new one, cut to what is left of it; null when nothing is. */

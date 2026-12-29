@@ -5849,6 +5849,12 @@ describe("an instant replay", () => {
         ]);
     });
 
+    test("an excerpt that stands before its footage does not take the rest of the footage with it", () => {
+        const hook = applyOp(movie, { op: "speed", from: 5, to: 6, factor: 1, replayAt: 0 });
+        const next = applyOp(hook, { op: "speed", from: 2, to: 8, factor: 0.5, replayAt: 11 });
+        expect(played(next).filter(([, , speed]) => speed === 0.5)).toEqual([[2, 8, 0.5]]);
+    });
+
     test("can stand at the end of the movie, skips a cut, and refuses to stand inside its range", () => {
         const atTheEnd = applyOp(movie, { op: "speed", from: 8, to: 10, factor: 0.5, replayAt: 10 });
         expect(played(atTheEnd).at(-1)).toEqual([8, 10, 0.5]);
@@ -5860,6 +5866,19 @@ describe("an instant replay", () => {
         expect(() => applyOp(movie, { op: "speed", from: 2, to: 4, factor: 0.5, replayAt: 3 })).toThrow(
             "inside itself"
         );
+    });
+
+    test("stands where the movie reaches replayAt, in the order that the clips play", () => {
+        const split = applyOp(movie, { op: "split", at: 6 });
+        const moved = applyOp(split, { op: "moveClip", clip: split.clips[1]?.id ?? "", to: 0 });
+        // Source second 7 plays before the whole first part, which comes after it in the movie.
+        const next = applyOp(moved, { op: "speed", from: 2, to: 3, factor: 0.5, replayAt: 7 });
+        expect(played(next)).toEqual([
+            [6, 7, 1],
+            [2, 3, 0.5],
+            [7, 10, 1],
+            [0, 6, 1],
+        ]);
     });
 
     test("can come before its range, as a hook at the start", () => {

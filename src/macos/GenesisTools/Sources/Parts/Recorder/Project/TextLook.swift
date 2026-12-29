@@ -24,6 +24,8 @@ struct TextLook: Codable, Equatable {
         var spacing = 0.0
         var line = 1.12
         var slant = 0.0
+        /// false: no loud word of the captions is put into capitals. nil: the captions decide. The engine reads it.
+        var loud: Bool?
     }
 
     /// `to` makes it a gradient that runs along `angle`: 90 from top to bottom, 0 from left to right.

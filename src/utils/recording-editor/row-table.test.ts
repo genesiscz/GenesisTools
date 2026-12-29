@@ -32,6 +32,10 @@ describe("tables of one file per row", () => {
         expect(writeTables({ root, check: true })).toEqual([]);
     });
 
+    it("refuses two rows that would be imported under one name", () => {
+        expect(() => tableText("transitions", ["fade-in", "fade_in"])).toThrow("same name");
+    });
+
     it("lists rows by their order, then as they came", () => {
         const rows = inOrder([
             { ORDER: 20, ROW: "late" },

@@ -240,6 +240,13 @@ final class LookPageTests: XCTestCase {
         for (path, value) in LookStart.all { check(value, path) }
     }
 
+    func testTakingOutWhatIsNotThereChangesNothing() {
+        let look: LookValue = ["size": 0.1, "glow": .none, "outline": [["width": 0.1]]]
+        for path in ["size.value", "glow.color", "outline.0.width.more", "box.edge"] {
+            XCTAssertEqual(look.setting(path, to: nil), look, path)
+        }
+    }
+
     func testAValueGoesToItsPlaceAndANewPartIsWhole() throws {
         let look = try XCTUnwrap(try Self.library()["bar-plate"])
         XCTAssertEqual(look["rows.1.size"]?.number, 0.6)
@@ -400,6 +407,62 @@ final class LookPageTests: XCTestCase {
         XCTAssertEqual(asked, [["fixed", "s1", "s2", "s3"], ["hurá", "s1", "s2"]], "the fixed word first, then one call for what is seen")
         XCTAssertFalse(try XCTUnwrap(library.picture(of: styles[0])) === XCTUnwrap(library.picture(of: styles[0], word: "")))
         XCTAssertNotNil(library.picture(of: styles[2]), "a style that nobody saw keeps the fixed word")
+    }
+
+    /// A save that lands while a picture is drawn gives the style another revision; the old picture is not its picture.
+    func testAPictureOfAnOlderRevisionIsNotKeptForTheNewOne() async throws {
+        let look = try XCTUnwrap(try Self.library()["candy"]), png = FileManager.default.temporaryDirectory.appendingPathComponent("tile-\(UUID().uuidString).png")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: png)
+        defer { try? FileManager.default.removeItem(at: png) }
+        var revision = 1.0
+        let library = LookLibrary(.text) { method, _ in
+            guard method == "styles.pictures" else {
+                return ["styles": [["id": "mine", "title": "Mine", "owner": "own", "revision": .number(revision), "look": look]]]
+            }
+            try await Task.sleep(for: .milliseconds(150))
+            return ["pictures": ["mine": .text(png.path)]]
+        }
+        await library.load()
+        XCTAssertNil(library.picture(of: try XCTUnwrap(library.styles?.first)))
+        try await Task.sleep(for: .milliseconds(80))
+        revision = 2
+        await library.load()
+        let newer = try XCTUnwrap(library.styles?.first)
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertNil(library.picture(of: newer), "drawn from revision 1")
+    }
+
+    func testThePicturesOfOldWordsAndOfGoneStylesAreLetGo() async throws {
+        let look = try XCTUnwrap(try Self.library()["candy"]), png = FileManager.default.temporaryDirectory.appendingPathComponent("tile-\(UUID().uuidString).png")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: png)
+        defer { try? FileManager.default.removeItem(at: png) }
+        var revision = 1.0
+        let library = LookLibrary(.caption) { method, params in
+            guard method == "styles.pictures" else { return ["styles": .list([.group(["id": "s1", "title": "S", "owner": "own", "revision": .number(revision), "look": look])])] }
+            return ["pictures": .group(Dictionary(uniqueKeysWithValues: (params["ids"]?.list?.compactMap(\.text) ?? []).map { ($0, .text(png.path)) }))]
+        }
+        await library.load()
+        let styles = try XCTUnwrap(library.styles)
+        for index in 0..<LookLibrary.mostWords + 3 {
+            library.seen(styles, word: "word\(index)")
+            try await Task.sleep(for: .milliseconds(120))
+        }
+        XCTAssertEqual(library.pictureCount, LookLibrary.mostWords, "one style, and no more words than the library keeps")
+        revision = 2
+        await library.load()
+        XCTAssertEqual(library.pictureCount, 0, "the style was saved over")
+    }
+
+    func testTheArrowsReachTheRowOfTheWholeText() {
+        let ids = LookFontList.ids(["kanit", "system"], isOptional: true, isFinding: false)
+        XCTAssertEqual(ids.first, LookFontList.inherited)
+        XCTAssertEqual(LookFontList.step(from: "kanit", by: -1, in: ids), LookFontList.inherited)
+        XCTAssertEqual(LookFontList.step(from: LookFontList.inherited, by: -1, in: ids), LookFontList.inherited)
+        XCTAssertEqual(LookFontList.ids(["kanit"], isOptional: true, isFinding: true), ["kanit"])
     }
 
     func testTheStrongWordIsShortAndComesBack() {

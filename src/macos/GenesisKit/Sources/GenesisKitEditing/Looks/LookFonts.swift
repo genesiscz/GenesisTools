@@ -123,6 +123,20 @@ struct LookFontList: View {
     @State private var pointed: String?
     @FocusState private var types: Bool
 
+    /// The mark of the row "As the letters". No font has an empty id.
+    nonisolated static let inherited = ""
+
+    /// The rows that the arrows and Return go through, in the order in which they stand.
+    nonisolated static func ids(_ found: [String], isOptional: Bool, isFinding: Bool) -> [String] {
+        isOptional && !isFinding ? [inherited] + found : found
+    }
+
+    /// The row that is `by` rows from the pointed one; it stops at both ends.
+    nonisolated static func step(from pointed: String?, by: Int, in ids: [String]) -> String? {
+        let at = pointed.flatMap { ids.firstIndex(of: $0) } ?? -1
+        return ids.isEmpty ? pointed : ids[min(ids.count - 1, max(0, at + by))]
+    }
+
     private var found: [LookFont] { find.isEmpty ? LookFonts.shared.list : LookFonts.shared.list.filter { $0.title.localizedCaseInsensitiveContains(find) } }
 
     var body: some View {
@@ -130,7 +144,7 @@ struct LookFontList: View {
         VStack(spacing: 0) {
             TextField("Find a font", text: $find)
                 .textFieldStyle(.plain).font(.system(size: 13)).focused($types).padding(.horizontal, 14).frame(height: 38)
-                .onSubmit { if let id = pointed ?? found.first?.id { pick(id) } }
+                .onSubmit { if let id = pointed ?? found.first?.id { pick(id == Self.inherited ? nil : id) } }
                 .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                     step(press.key == .downArrow ? 1 : -1)
                     return .handled
@@ -139,7 +153,7 @@ struct LookFontList: View {
             ScrollViewReader { place in
                 ScrollView {
                     LazyVStack(spacing: 1) {
-                        if isOptional, find.isEmpty { row("As the letters", id: nil, font: .system(size: 14, weight: .medium)) }
+                        if isOptional, find.isEmpty { row("As the letters", id: nil, font: .system(size: 14, weight: .medium)).id(Self.inherited) }
                         ForEach(found) { font in row(font.title, id: font.id, font: LookFonts.shared.font(font.id, size: 17)).id(font.id) }
                         if found.isEmpty { Text("No font with this name").font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.vertical, 18) }
                     }
@@ -164,7 +178,7 @@ struct LookFontList: View {
                 if id == chosen { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)) }
             }
             .padding(.horizontal, 10).frame(height: 32)
-            .background(id != nil && id == pointed ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background((id ?? Self.inherited) == pointed ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.genHoverRow())
@@ -173,7 +187,6 @@ struct LookFontList: View {
     }
 
     private func step(_ by: Int) {
-        let ids = found.map(\.id), at = pointed.flatMap { ids.firstIndex(of: $0) } ?? -1
-        if !ids.isEmpty { pointed = ids[min(ids.count - 1, max(0, at + by))] }
+        pointed = Self.step(from: pointed, by: by, in: Self.ids(found.map(\.id), isOptional: isOptional, isFinding: !find.isEmpty))
     }
 }

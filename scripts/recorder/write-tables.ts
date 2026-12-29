@@ -41,6 +41,19 @@ export function tableText(folder: string, ids: readonly string[]): string {
     const table = tableModule(folder);
     const local = (id: string) => `row_${id.replace(/[^A-Za-z0-9]/g, "_")}`;
 
+    const names = new Map<string, string>();
+
+    for (const id of ids) {
+        const other = names.get(local(id));
+
+        // Two rows with one import name would be a module that does not load.
+        if (other !== undefined) {
+            throw new Error(`${folder}: the rows "${other}" and "${id}" get the same name. Rename one of them.`);
+        }
+
+        names.set(local(id), id);
+    }
+
     return [
         "// Written by scripts/recorder/write-tables.ts from the files of this folder. Do not edit it by hand.",
         "// biome-ignore-all format: generated, one row to a line",

@@ -125,7 +125,7 @@ public struct EditorSkin: Equatable, Sendable {
                 .spotlight: BlockLook(fill: Color(red: 1, green: 0.88, blue: 0.45), ink: dark),
                 .text: BlockLook(fill: Color(red: 0.3, green: 0.85, blue: 0.5), ink: dark),
                 .shape: BlockLook(fill: Color(red: 1, green: 0.45, blue: 0.35), ink: dark),
-                .speed: BlockLook(fill: Color(red: 0.7, green: 0.55, blue: 1), ink: .white),
+                .speed: BlockLook(fill: Color(red: 0.7, green: 0.55, blue: 1), ink: dark),
                 .cameraHide: BlockLook(fill: Color(red: 0.35, green: 0.78, blue: 0.95), ink: dark),
             ],
             shapes: Shapes(block: 7, smallBlock: 5, lane: 7, clip: 8, band: 6, restingBlock: 0.8, blockHeight: 30, rowHeight: 18, edge: 0),

@@ -75,6 +75,17 @@ describe("style library", () => {
         }
     });
 
+    it("keeps both of two titles that make the same id, and replaces only the same title", () => {
+        const first = saveStyle({ kind: "text", title: "Green!", look: look("#00FF00") });
+        const second = saveStyle({ kind: "text", title: "green", look: look("#FF0000") });
+        expect([first.id, second.id]).toEqual(["my-green", "my-green-2"]);
+        expect(colorOf(first.id)).toBe("#00FF00");
+
+        const again = saveStyle({ kind: "text", title: "green", look: look("#0000FF") });
+        expect([again.id, again.revision]).toEqual(["my-green-2", 2]);
+        expect(own().map((style) => style.title)).toEqual(["Green!", "green"]);
+    });
+
     it("raises the revision at each save and brings an old look back as a new one", () => {
         saveStyle({ kind: "text", title: "Green", look: look("#00FF00") });
         expect(saveStyle({ kind: "text", title: "Green", look: look("#FF0000") }).revision).toBe(2);

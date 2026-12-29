@@ -151,9 +151,26 @@ function ownLook(look: LookInput, title: string): TextLook {
     return textLookSchema.parse({ ...rest, title });
 }
 
+/** The own style that a save with no id replaces: the same title, kind and, for values, the same tool. */
+function sameTitle(input: StyleSave, title: string, file: LibraryFile): Style | undefined {
+    const same = file.styles.filter(
+        (style) =>
+            style.title === title &&
+            style.kind === input.kind &&
+            (style.kind !== "values" || input.kind !== "values" || style.of === input.of)
+    );
+    return same.find((style) => style.id === `my-${slugOf(title)}`) ?? same[0];
+}
+
 /** Saves an own style. The same id (by default: the same title) replaces the one before, with the next revision. */
 export function saveStyle(input: StyleSave): Style {
-    const id = newLookIdSchema.parse(input.id ?? `my-${slugOf(styleTitleSchema.parse(input.title))}`);
+    if (input.id === undefined) {
+        const title = styleTitleSchema.parse(input.title);
+        // Two titles can make the same id (capitals, signs, a long tail), so the title is what decides.
+        return storeStyle(input, (file) => sameTitle(input, title, file)?.id ?? freeId(title, file));
+    }
+
+    const id = newLookIdSchema.parse(input.id);
 
     if (builtIn(id)) {
         throw new Error(`"${id}" is built in. Copy it first, and change the copy.`);

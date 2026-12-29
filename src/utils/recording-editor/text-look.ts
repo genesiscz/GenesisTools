@@ -37,6 +37,8 @@ const typeSchema = z
         /** Times the size of the text. */
         size: z.number().min(0.4).max(3).default(1),
         case: z.enum(LOOK_CASES).default("typed"),
+        /** false: no loud word of the captions is put into capitals. Absent: the captions decide. */
+        loud: z.boolean().optional(),
         spacing: em(-0.1, 0.5).default(0),
         /** The height of a line. Accents above capitals always get their room. */
         line: em(0.7, 2).default(1.12),

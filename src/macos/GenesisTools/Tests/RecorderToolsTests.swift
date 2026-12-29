@@ -52,6 +52,22 @@ final class RecorderToolsTests: XCTestCase {
         XCTAssertNil(model.tool)
     }
 
+    /// A replay shows the same footage a second time: the playhead on the first pass is not on the replay.
+    func testChoosingAReplayGoesToItAlthoughItsFootagePlaysNow() throws {
+        var edit = project()
+        edit.clips = [.init(id: "a", fromUs: 0, toUs: 4_000_000), .init(id: "again", fromUs: 1_000_000, toUs: 3_000_000)]
+        let model = EditorModel.on(FakeServiceLink(project: edit), store: ProjectStore(url: folder.appendingPathComponent("edit.json")))
+        model.seek(2_000_000)
+        model.choose(ItemRef(kind: "piece", id: "again"))
+        XCTAssertEqual(model.clock.outUs, 4_000_000)
+        model.close()
+    }
+
+    func testATimeThatNoMovieHasIsAnErrorAndNotATrap() {
+        XCTAssertEqual(try RecorderRenders.microseconds(1.5), 1_500_000)
+        for seconds in [1e30, -1e30, Double.infinity, Double.nan] { XCTAssertThrowsError(try RecorderRenders.microseconds(seconds)) }
+    }
+
     // MARK: The picture
 
     func testAShapeIsClickedOnTheCopyOfTheMovieThatShowsIt() {

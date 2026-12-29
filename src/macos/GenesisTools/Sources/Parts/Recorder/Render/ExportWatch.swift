@@ -20,8 +20,9 @@ struct ExportPulse {
 
 /// Waits for an export session, and gives up on one that will never answer. The media services of macOS can stop in the
 /// middle of an export without a word: no error, no end, and no answer to a cancel (seen in a test run, 29 December 2026).
-@MainActor
-final class ExportWatch {
+/// An actor of its own: an export starts and goes on while a window keeps the main thread busy. Only the two closures of
+/// the caller run there.
+actor ExportWatch {
     enum End: Equatable {
         /// The session says itself how it ended.
         case answered
@@ -30,7 +31,7 @@ final class ExportWatch {
     }
 
     /// The first picture of a long edit can take a minute on a busy Mac, and so can the last step over a large file.
-    nonisolated static let patience = 180.0
+    static let patience = 180.0
     private var waiting: CheckedContinuation<End, Never>?
 
     func run(_ session: AVAssetExportSession, file: URL, patience: Double = ExportWatch.patience,
@@ -47,14 +48,15 @@ final class ExportWatch {
             while !Task.isCancelled {
                 try? await Task.sleep(for: ExportPulse.look)
                 guard !Task.isCancelled else { return }
-                if isAsked || isCancelled() {
+                let isStopped = isAsked ? true : await isCancelled()
+                if isStopped {
                     cancel()
                     if stopping.stands(progress: 0, bytes: 0) { return self.end(.silent(at: last)) }
                     continue
                 }
                 let progress = Double(session.progress)
                 last = progress
-                onProgress(progress)
+                await onProgress(progress)
                 let bytes = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
                 if pulse.stands(progress: progress, bytes: bytes) {
                     cancel()
@@ -65,7 +67,7 @@ final class ExportWatch {
         defer { looks.cancel() }
         return await withCheckedContinuation { continuation in
             waiting = continuation
-            session.exportAsynchronously { Task { @MainActor in self.end(.answered) } }
+            session.exportAsynchronously { Task { await self.end(.answered) } }
         }
     }
 

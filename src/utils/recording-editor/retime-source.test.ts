@@ -72,6 +72,21 @@ const spans = (items: ReadonlyArray<{ startUs: number; endUs: number }> | undefi
     (items ?? []).map((item) => [sec(item.startUs), sec(item.endUs)]);
 
 describe("an edit on a movie that was built again", () => {
+    test("a camera path with every point in a deleted stretch goes, and the edit stays valid", () => {
+        const walked = editProjectSchema.parse({
+            ...edit,
+            frame: { layout: { focusTrack: [{ atUs: 5 * s, x: 0.5, y: 0.5 }] } },
+        });
+        const deleted: Stretch[] = [
+            { was: [0, 4 * s], now: [0, 4 * s] },
+            { was: [4 * s, 8 * s], now: null },
+            { was: [8 * s, 12 * s], now: [4 * s, 8 * s] },
+        ];
+        const { edit: next, lost } = retimeSource(walked, deleted, { ...walked.source, durationUs: 8 * s });
+        expect(next.frame?.layout?.focusTrack).toBeUndefined();
+        expect(lost).toContain("a point of the camera path");
+    });
+
     test("everything moves with its sentence, and a corrected caption of changed words is named as lost", () => {
         const { edit: next, lost } = retimeSource(edit, LONGER, { ...edit.source, durationUs: 15.5 * s });
         expect(next.clips.map((clip) => [sec(clip.fromUs), sec(clip.toUs)])).toEqual([[0, 15.5]]);
