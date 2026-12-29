@@ -41,7 +41,7 @@ run against another one (`worktree` takes the long `--cwd <path>` only).
 | Report on history | `commits`, `configure-authors` (`authors`), `configure-workitem-patterns` (`patterns`), `changes` |
 | Read branch state | `merged`, `base` |
 | Move and reshape branches | `rebase-cascade`, `rebranch` (`interactive`, `plan`, `apply`, `verify`), `rename-commits` |
-| Set up a repository | `config` (`show`, `init`, `check`), `worktree` (`config`, `init`, `sync-plans`, `backup`), `fsmonitor` |
+| Set up a repository | `config` (`show`, `init`, `check`), `worktree` (`config`, `init`, `share`, `sync-plans`, `backup`), `fsmonitor` |
 | Score code health | `health`, `monster` |
 
 Options of the tool itself:
@@ -583,6 +583,25 @@ The `install` command and the plan copy run from git hooks, not from `init` itse
 
 GenesisTools carries both hooks in `.githooks/`. Another repository needs its own `post-checkout` and `post-commit`
 hooks that run these two commands; without them `init` creates the worktree but runs no install.
+
+##### `worktree share`
+
+Git writes every source file of a new worktree in full. `share` replaces them with clones of the main checkout's files,
+so a worktree of a 790 MB repository takes almost nothing until someone edits in it. Each clone is compared with the
+file git wrote and dropped when they differ. Run it only on a worktree that nobody works in at that moment.
+
+```bash
+tools git worktree share <path>              # one linked worktree, now
+tools git worktree share --everywhere on     # every new worktree of every repository on this Mac, from now on
+tools git worktree share --everywhere        # is it on?
+tools git worktree share --everywhere off
+```
+
+`--everywhere on` adds one hook to your global git config (`hook.gt-share-source.*`, Git 2.54 or later). It adds no file
+to any repository and runs next to the hooks a repository has. It is off until you turn it on. It ends at once unless a
+new linked worktree was just checked out, it leaves repositories with less than 20 MB of source alone, and a repository
+that sets `git.worktrees.shareSource` itself keeps its own choice. Sharing is part of `git worktree add`: 0.1 s for 26 MB,
+6 s for 718 MB in 14,860 files (2026-12-29).
 
 ##### `worktree backup`
 
