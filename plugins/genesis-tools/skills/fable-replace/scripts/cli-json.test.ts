@@ -97,6 +97,75 @@ afterAll(() => {
     fs.rmSync(base, { recursive: true, force: true });
 });
 
+describe("the CLI takes what the MCP tool takes", () => {
+    test("the whole input of a call: its edits, its cwd and its options, and a flag of the command line wins", async () => {
+        put("call/a.ts", "const a = 1;\n");
+        const dir = path.join(base, "call");
+        const call = {
+            cwd: dir,
+            edits: [{ path: "a.ts", old_string: "1", new_string: "2" }],
+            dryRun: true,
+            diff: "full",
+        };
+        const dry = await cli(["--edits", "-", "--json"], { cwd: base, stdin: JSON.stringify(call) });
+        expect([dry.status, reportOf(dry).dryRun]).toEqual([0, true]);
+        expect(reportOf(dry).files[0].diff).toContain("+ const a = 2;");
+        const flat = { cwd: dir, file: "a.ts", find: "1", replace: "2", diff: "full" };
+        const landed = await cli(["--edits", "-", "--json", "--diff", "none"], {
+            cwd: base,
+            stdin: JSON.stringify(flat),
+        });
+        expect(reportOf(landed).files[0].diff).toBeUndefined();
+        expect(fs.readFileSync(path.join(dir, "a.ts"), "utf8")).toBe("const a = 2;\n");
+    });
+
+    test("--dry-run is --dry, and --fix repairs a refused batch and saves it as a new file", async () => {
+        put("fix/a.ts", "const a = 1;\nconst b = 1;\n");
+        const dir = path.join(base, "fix");
+        const edits = [
+            { file: "a.ts", find: "a = 1", replace: "a = 2" },
+            { file: "a.ts", find: "b = 7", replace: "b = 8" },
+        ];
+        const dry = await cli(["--edits", "-", "--json", "--dry-run", "--cwd", dir], {
+            cwd: base,
+            stdin: JSON.stringify(edits),
+        });
+        expect(reportOf(dry)).toMatchObject({ dryRun: true, ok: false });
+        const miss = reportOf(
+            await cli(["--edits", "-", "--json", "--cwd", dir], { cwd: base, stdin: JSON.stringify(edits) })
+        );
+        const saved = miss.retry?.file ?? "";
+        const again = async (fix: object) =>
+            reportOf(
+                await cli(["--edits", saved, "--fix", "-", "--json", "--cwd", dir], {
+                    cwd: base,
+                    stdin: JSON.stringify(fix),
+                })
+            );
+        const second = await again({ "[1]": { find: "b = 6" } });
+        expect(second.ok).toBe(false);
+        expect(second.retry?.file).not.toBe(saved);
+        expect(JSON.parse(fs.readFileSync(second.retry?.file ?? "", "utf8"))[1].find).toBe("b = 6");
+        expect((await again({ "[1]": { find: "b = 1" } })).ok).toBe(true);
+        expect(fs.readFileSync(path.join(dir, "a.ts"), "utf8")).toBe("const a = 2;\nconst b = 8;\n");
+    });
+
+    test("a lockfile is refused, and a file outside of the folder is a warning", async () => {
+        put("lock/bun.lock", "{}\n");
+        put("beside.ts", "const a = 1;\n");
+        const dir = path.join(base, "lock");
+        const send = async (file: string) =>
+            reportOf(
+                await cli(["--edits", "-", "--json", "--cwd", dir], {
+                    cwd: base,
+                    stdin: JSON.stringify([{ file, append: "// x" }]),
+                })
+            );
+        expect((await send("bun.lock")).files[0].reason).toContain("a lockfile");
+        const outside = await send("../beside.ts");
+        expect([outside.ok, outside.warnings?.[0]]).toEqual([true, `../beside.ts: outside of cwd (${dir})`]);
+    });
+});
 describe("--edits - --json", () => {
     test("a find cannot invoke housekeeping and a JSON find preserves slash literals and comma roots", async () => {
         put("find,a/a.ts", "const a = '/utils/(old)';\n");
