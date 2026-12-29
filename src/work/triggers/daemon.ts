@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { logger } from "@genesiscz/utils/logger";
-import { callWorkHere } from "../doors/service";
+import { callWorkDoor } from "../doors";
 
 // The `work-triggers` daemon task (`tools work triggers-install`): one triggers pass through the service door, so the
 // notify pass runs after a firing, then exit. Each trigger carries its own next check, so most passes read nothing.
@@ -9,7 +9,8 @@ import { callWorkHere } from "../doors/service";
 const log = logger.child({ component: "work/triggers-daemon" });
 
 try {
-    const reply = await callWorkHere("triggersRun", {}, { quiet: true });
+    // Triggers belong to this machine, whatever store the project of the daemon's folder uses.
+    const reply = await callWorkDoor("triggersRun", {}, { quiet: true, store: "local" });
 
     if (reply.ok) {
         log.info({ report: reply.data }, "work triggers run");
