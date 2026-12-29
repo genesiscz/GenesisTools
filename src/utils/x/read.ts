@@ -26,7 +26,7 @@ export const DEFAULT_REPLIES = 40;
 const DEFAULT_CACHE_MS = 10 * 60_000;
 /** A read that got nothing waits this long at most for the first driver that takes requests again. */
 const DEFAULT_WAIT_MS = 30_000;
-/** Two independent sources that know no such post are believed. */
+/** Two sources that know no such post are believed, when at least one of them can tell a private post from none. */
 const GONE_VOTES = 2;
 const READS_AT_ONCE = 10;
 
@@ -88,6 +88,14 @@ function missing(tree: XTree, replies: number): XDepth {
     return tree.coverage.parents ? "post" : "first-replies";
 }
 
+/**
+ * How deep an answer went. A driver that gives every reply but stopped early counts as one that gives the first ones, so
+ * the next driver that gives every reply is still asked.
+ */
+function reached(rank: number, tree: XTree, replies: number): number {
+    return missing(tree, replies) === "all-replies" ? Math.min(rank, depthRank("first-replies")) : rank;
+}
+
 /** At most the asked number of replies; the store keeps the rest for the next question. */
 function cut(conversation: XConversation, replies: number): XConversation {
     if (conversation.replies.length <= replies) {
@@ -141,8 +149,8 @@ export class XReader {
     }
 
     /** Many posts at once, each with its own outcome: one that fails does not stop the others. */
-    readMany(inputs: string[], options: XReadOptions = {}): Promise<XReadOutcome[]> {
-        return mapPool({
+    async readMany(inputs: string[], options: XReadOptions = {}): Promise<XReadOutcome[]> {
+        const outcomes = await mapPool({
             items: inputs,
             jobs: READS_AT_ONCE,
             signal: this.signal,
@@ -162,11 +170,23 @@ export class XReader {
                 }
             },
         });
+        // An aborted pool gives what it has, which would read as an answer with posts left out.
+        this.signal.throwIfAborted();
+        return outcomes;
     }
 
     /** Releases what the drivers hold open. */
     async close(): Promise<void> {
-        await Promise.all(Object.values(this.deps.drivers).map((driver) => driver.close?.()));
+        await Promise.all(
+            Object.entries(this.deps.drivers).map(async ([id, driver]) => {
+                try {
+                    await driver.close?.();
+                } catch (error) {
+                    // The posts are read by now; a browser that does not close is no reason to lose them.
+                    log.warn({ error, driver: id }, "an X driver did not close");
+                }
+            })
+        );
     }
 
     private async load(ref: XRef, options: XReadOptions): Promise<XConversation> {
@@ -215,7 +235,8 @@ export class XReader {
             cached: false,
         };
 
-        if (!options.driver) {
+        // A text without its media would hide the media from the next ten minutes of questions.
+        if (!options.driver && conversation.coverage.media) {
             store.remember(conversation, replies, this.now());
         }
 
@@ -225,6 +246,7 @@ export class XReader {
     private async climb(ref: XRef, replies: number, options: XReadOptions): Promise<Climb> {
         const climb: Climb = { part: null, tree: null, depth: -1, used: [], skipped: [], gone: false, freeAt: null };
         let goneVotes = 0;
+        let goneForSure = false;
         let loginOnly = false;
 
         for (const [id, driver] of Object.entries(this.deps.drivers)) {
@@ -265,16 +287,22 @@ export class XReader {
                 climb.part = part;
                 climb.tree = tree;
                 climb.used.push(id);
-                climb.depth = Math.max(climb.depth, rank);
-                this.deps.store.answered(id);
+                climb.depth = Math.max(climb.depth, reached(rank, tree, replies));
+
+                if (got.stopped) {
+                    skip(
+                        `${got.stopped.message}; it takes requests again at ${formatLocalDateTimeStamp(this.restsUntil(id, got.stopped))}`
+                    );
+                } else {
+                    this.deps.store.answered(id);
+                }
             } catch (error) {
                 this.signal.throwIfAborted();
                 const message = error instanceof Error ? error.message : String(error);
                 log.debug({ error, driver: id, id: ref.id }, "an X driver did not answer");
 
                 if (error instanceof XBusyError || error instanceof XRefusedError) {
-                    const until =
-                        error instanceof XBusyError ? error.until : this.deps.store.refused(id, error, this.now());
+                    const until = this.restsUntil(id, error);
                     climb.freeAt = Math.min(climb.freeAt ?? until, until);
                     skip(`${message}; it takes requests again at ${formatLocalDateTimeStamp(until)}`);
                 } else if (error instanceof XLoginNeededError) {
@@ -284,6 +312,7 @@ export class XReader {
                     skip(message, error.fix);
                 } else if (error instanceof XGoneError) {
                     goneVotes++;
+                    goneForSure ||= error.tellsPrivate;
                     skip(message);
                 } else {
                     this.deps.store.stumbled(id, message, this.now());
@@ -291,13 +320,18 @@ export class XReader {
                 }
             }
 
-            if (!climb.tree && goneVotes >= GONE_VOTES) {
+            if (!climb.tree && goneForSure && goneVotes >= GONE_VOTES) {
                 climb.gone = true;
                 break;
             }
         }
 
         return climb;
+    }
+
+    /** When a driver takes requests again; a refusal by its source starts the cooldown that every process keeps. */
+    private restsUntil(id: string, error: XBusyError | XRefusedError): number {
+        return error instanceof XBusyError ? error.until : this.deps.store.refused(id, error, this.now());
     }
 
     private ready(id: string, driver: XDriver): Promise<XReady> {
@@ -362,10 +396,10 @@ export interface XDriverStatus {
     limit: XDriver["limit"];
 }
 
-/** What each driver would do now. Reads only: `store` is null when nothing was ever read. */
+/** What each driver would do now. Give it `XStore.snapshot()`, so that looking changes nothing. */
 export function driverStatuses(
     drivers: Record<string, XDriver>,
-    store: XStore | null,
+    store: XStore,
     now = Date.now()
 ): Promise<XDriverStatus[]> {
     return Promise.all(
@@ -375,12 +409,7 @@ export function driverStatuses(
             access: driver.access,
             gives: driver.gives,
             ready: await driver.ready(),
-            budget: store?.budget(id, driver.limit, now) ?? {
-                used: 0,
-                coolUntil: null,
-                windowEnds: null,
-                lastError: null,
-            },
+            budget: store.budget(id, driver.limit, now),
             limit: driver.limit,
         }))
     );

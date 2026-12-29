@@ -1,3 +1,4 @@
+import type { XBusyError, XRefusedError } from "./drivers/define";
 import type { XConversation, XPost, XQuotedPost } from "./types";
 
 /** What one driver read: posts in any order, and whether X has more replies than these. */
@@ -5,6 +6,8 @@ export interface XPart {
     posts: XPost[];
     /** true: these are all the replies X shows. false: there are more, or the driver cannot tell. */
     allReplies: boolean;
+    /** Why the driver stopped before it had as many replies as asked. A refusal rests it, as one at the start does. */
+    stopped?: XBusyError | XRefusedError;
 }
 
 function richer<T>(a: T | null, b: T | null): T | null {
@@ -137,4 +140,10 @@ export function arrange(id: string, part: XPart): XTree | null {
             repliesReported: reported,
         },
     };
+}
+
+/** How many of the posts answer the asked one, directly or further down. Its parents do not count. */
+export function replyCount(id: string, posts: XPost[]): number {
+    const tree = arrange(id, { posts, allReplies: false });
+    return tree ? tree.thread.length + tree.replies.length : 0;
 }

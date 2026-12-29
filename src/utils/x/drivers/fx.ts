@@ -1,4 +1,4 @@
-import type { XPart } from "../conversation";
+import { replyCount, type XPart } from "../conversation";
 import { fxPosts } from "../parse/fx";
 import { at, text } from "../parse/pick";
 import { defineDriver, XBusyError, XGoneError, XLoginNeededError, XRefusedError } from "./define";
@@ -19,7 +19,6 @@ export const fx = defineDriver({
     async read({ ref, replies }, ctx) {
         const posts: XPart["posts"] = [];
         let cursor: string | null = null;
-        let got = 0;
 
         for (;;) {
             const query: string = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
@@ -44,24 +43,27 @@ export const fx = defineDriver({
 
                 page = body;
             } catch (error) {
-                // Later pages are a bonus: a limit in the middle keeps what is already read.
-                if (posts.length > 0 && (error instanceof XBusyError || error instanceof XRefusedError)) {
-                    return { posts, allReplies: false };
+                ctx.signal.throwIfAborted();
+
+                if (posts.length === 0) {
+                    throw error;
                 }
 
-                throw error;
+                // Later pages are a bonus: a failure in the middle keeps what is already read.
+                const limited = error instanceof XBusyError || error instanceof XRefusedError;
+                return { posts, allReplies: false, ...(limited ? { stopped: error } : {}) };
             }
 
             const fresh = fxPosts(page).filter((post) => !posts.some((known) => known.id === post.id));
             posts.push(...fresh);
-            got += fresh.filter((post) => post.id !== ref.id).length;
             cursor = text(at(page, "cursor.bottom"));
 
-            if (!cursor || fresh.length === 0) {
+            if (!cursor) {
                 return { posts, allReplies: true };
             }
 
-            if (got >= replies) {
+            // A page with nothing new and one more cursor would go on for ever, and it proves no end.
+            if (fresh.length === 0 || replyCount(ref.id, posts) >= replies) {
                 return { posts, allReplies: false };
             }
         }

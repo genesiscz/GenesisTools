@@ -19,7 +19,7 @@ export const oembed = defineDriver({
 
         if (!post) {
             if (status === 404 || status === 403) {
-                throw new XGoneError(`X's embed door has no such post (HTTP ${status})`);
+                throw new XGoneError(`X's embed door has no such post (HTTP ${status})`, false);
             }
 
             throw new Error(`X's embed door did not give the post (HTTP ${status})`);

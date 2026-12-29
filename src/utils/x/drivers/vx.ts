@@ -23,7 +23,7 @@ export const vx = defineDriver({
 
             // For a deleted, private or suspended post it answers 200 with a page of its own.
             if (status === 404 || (status === 200 && body === undefined)) {
-                throw new XGoneError(`vxTwitter has no such post (${why})`);
+                throw new XGoneError(`vxTwitter has no such post (${why})`, false);
             }
 
             throw new Error(`vxTwitter did not give the post (${why})`);

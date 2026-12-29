@@ -1,5 +1,7 @@
-import { chmodSync, existsSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { dirname } from "node:path";
 import { BaseDatabase, type Migration, runMigrations } from "@genesiscz/utils/database";
+import { withDatabaseReadSnapshot } from "@genesiscz/utils/database/read-snapshot";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import type { XLimit } from "./drivers/define";
@@ -8,6 +10,8 @@ import { type XConversation, xConversationSchema } from "./types";
 /** The first cooldown after a refusal that named no end; each further refusal doubles it. */
 const FIRST_COOLDOWN_MS = 60_000;
 const LONGEST_COOLDOWN_MS = 15 * 60_000;
+/** A source may name a later end itself. Past a day it is a broken header, not a rule. */
+const LONGEST_NAMED_REST_MS = 24 * 60 * 60_000;
 /** Failures in a row (not refusals) after which a driver rests too. */
 const STUMBLES_BEFORE_REST = 3;
 const KEEP_POSTS_MS = 24 * 60 * 60_000;
@@ -45,6 +49,19 @@ interface BudgetRow {
     last_error: string | null;
 }
 
+interface AnswerRow {
+    id: string;
+    asked_replies: number;
+    read_at: number;
+    body: string;
+}
+
+interface MemoRow {
+    key: string;
+    value: string;
+    until: number;
+}
+
 /** What is left of a driver's budget now. */
 export interface XBudget {
     used: number;
@@ -61,17 +78,63 @@ export function xStorePath(): string {
 }
 
 /**
+ * Makes the file readable by its owner only, before SQLite opens it: posts read with an account can be private ones, and
+ * SQLite gives its two side files the mode that the main file has at that moment.
+ */
+function privateFile(path: string): string {
+    if (path === ":memory:") {
+        return path;
+    }
+
+    mkdirSync(dirname(path), { recursive: true });
+    closeSync(openSync(path, "a", 0o600));
+
+    for (const file of [path, `${path}-wal`, `${path}-shm`]) {
+        if (existsSync(file)) {
+            chmodSync(file, 0o600);
+        }
+    }
+
+    return path;
+}
+
+/**
  * One SQLite file for every process on this Mac, so ten agents share one budget per source, one cooldown after a
  * refusal and one copy of a post that was read a moment ago.
  */
 export class XStore extends BaseDatabase {
     constructor(path = xStorePath()) {
-        super(path);
+        super(privateFile(path));
+    }
 
-        if (path !== ":memory:") {
-            // Posts read with an account can be private ones.
-            chmodSync(path, 0o600);
+    /**
+     * A copy in memory of what the file holds now, for a caller that must change nothing: it knows the budgets, the
+     * cooldowns and the last answers, and what it writes is gone when it closes.
+     */
+    static snapshot(path = xStorePath()): XStore {
+        const copy = new XStore(":memory:");
+
+        if (existsSync(path)) {
+            withDatabaseReadSnapshot({
+                path,
+                initialize: (db) => runMigrations(db, MIGRATIONS, { tableName: "x" }),
+                read: (db) => {
+                    for (const row of db.query<BudgetRow, []>("SELECT * FROM budget").all()) {
+                        copy.save(row);
+                    }
+
+                    for (const row of db.query<AnswerRow, []>("SELECT * FROM answer").all()) {
+                        copy.saveAnswer(row);
+                    }
+
+                    for (const row of db.query<MemoRow, []>("SELECT * FROM memo").all()) {
+                        copy.setMemo(row.key, row.value, row.until);
+                    }
+                },
+            });
         }
+
+        return copy;
     }
 
     protected initSchema(): void {
@@ -120,7 +183,7 @@ export class XStore extends BaseDatabase {
     refused(driver: string, error: { message: string; until: number | null }, now: number): number {
         return this.change(driver, (row) => {
             const own = Math.min(LONGEST_COOLDOWN_MS, FIRST_COOLDOWN_MS * 2 ** row.strikes);
-            const until = Math.min(error.until ?? now + own, now + LONGEST_COOLDOWN_MS);
+            const until = Math.min(error.until ?? now + own, now + LONGEST_NAMED_REST_MS);
             const later = Math.max(until, row.cool_until);
             this.save({ ...row, cool_until: later, strikes: Math.min(row.strikes + 1, 8), last_error: error.message });
             return later;
@@ -131,7 +194,7 @@ export class XStore extends BaseDatabase {
     stumbled(driver: string, message: string, now: number): void {
         this.change(driver, (row) => {
             const strikes = row.strikes + 1;
-            const rest = strikes >= STUMBLES_BEFORE_REST ? now + FIRST_COOLDOWN_MS : row.cool_until;
+            const rest = Math.max(row.cool_until, strikes >= STUMBLES_BEFORE_REST ? now + FIRST_COOLDOWN_MS : 0);
             this.save({ ...row, strikes, cool_until: rest, last_error: message });
         });
     }
@@ -179,10 +242,19 @@ export class XStore extends BaseDatabase {
     remember(conversation: XConversation, replies: number, now: number): void {
         this.db.transaction(() => {
             this.db.query("DELETE FROM answer WHERE read_at < ?").run(now - KEEP_POSTS_MS);
-            this.db
-                .query("INSERT OR REPLACE INTO answer (id, asked_replies, read_at, body) VALUES (?, ?, ?, ?)")
-                .run(conversation.post.id, replies, now, SafeJSON.stringify(conversation));
+            this.saveAnswer({
+                id: conversation.post.id,
+                asked_replies: replies,
+                read_at: now,
+                body: SafeJSON.stringify(conversation),
+            });
         })();
+    }
+
+    private saveAnswer(row: AnswerRow): void {
+        this.db
+            .query("INSERT OR REPLACE INTO answer (id, asked_replies, read_at, body) VALUES (?, ?, ?, ?)")
+            .run(row.id, row.asked_replies, row.read_at, row.body);
     }
 
     memo(key: string, now: number): string | null {

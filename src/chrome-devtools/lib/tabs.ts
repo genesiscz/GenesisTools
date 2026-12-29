@@ -100,16 +100,24 @@ export async function openBackgroundTab(port: number, url: string): Promise<Targ
         }
 
         log.debug({ port, targetId }, "background tab opened");
-        for (let attempt = 0; attempt < 20; attempt++) {
-            const target = await tabTarget(port, targetId);
-            if (target) {
-                return target;
+        try {
+            for (let attempt = 0; attempt < 20; attempt++) {
+                const target = await tabTarget(port, targetId);
+                if (target) {
+                    return target;
+                }
+
+                await Bun.sleep(150);
             }
 
-            await Bun.sleep(150);
+            throw new Error(`The new tab ${targetId} never appeared in the target list`);
+        } catch (error) {
+            // The caller gets no id, so nobody else could close it.
+            await connection.send("Target.closeTarget", { targetId }).catch((closeError: unknown) => {
+                log.debug({ error: closeError, port, targetId }, "the lost tab could not be closed");
+            });
+            throw error;
         }
-
-        throw new Error(`The new tab ${targetId} never appeared in the target list`);
     } finally {
         connection.close();
     }

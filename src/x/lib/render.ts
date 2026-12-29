@@ -84,8 +84,8 @@ function replyLines({ post, thread, replies }: XConversation): string[] {
     return lines;
 }
 
-function skipLine({ driver, reason, fix }: XSkip): string {
-    return `${driver} was skipped: ${reason}${fix ? ` (${fix})` : ""}`;
+function skipLine({ driver, reason, fix }: XSkip, used: string[]): string {
+    return `${driver} ${used.includes(driver) ? "stopped early" : "was skipped"}: ${reason}${fix ? ` (${fix})` : ""}`;
 }
 
 function section(title: string, lines: string[]): string[] {
@@ -103,11 +103,14 @@ export function renderConversation(conversation: XConversation): string {
         ),
         ...section("Post", full(post)).slice(parents.length > 0 ? 0 : 1),
         ...section("Thread by the same author", thread.flatMap(full)),
-        ...section(`Replies (${replies.length} read${reported}; ${rest})`, replyLines(conversation)),
+        // Without replies the title still says how many there are, so nobody takes the post for one without answers.
+        ...(replies.length > 0 || !coverage.replies
+            ? ["", `## Replies (${replies.length} read${reported}; ${rest})`, "", ...replyLines(conversation)]
+            : []),
         "",
         ...(coverage.media ? [] : ["Only the text could be read: the post may have media and a quote."]),
         `Read by ${drivers.join(", ")}${cached ? " a moment ago" : ""}.`,
-        ...skipped.map(skipLine),
+        ...skipped.map((skip) => skipLine(skip, drivers)),
     ].join("\n");
 }
 

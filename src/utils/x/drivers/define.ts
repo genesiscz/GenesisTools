@@ -91,6 +91,14 @@ export class XRefusedError extends Error {
 /** The source says that there is no such post. */
 export class XGoneError extends Error {
     override name = "XGoneError";
+
+    constructor(
+        message: string,
+        /** false: the source gives the same answer for a private post, so an account may still read it. */
+        readonly tellsPrivate = true
+    ) {
+        super(message);
+    }
 }
 
 /** The post is there, but only a signed-in user may read it. */

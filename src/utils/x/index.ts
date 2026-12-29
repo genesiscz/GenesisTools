@@ -1,4 +1,4 @@
-export { arrange, mergeParts, mergePost, type XPart } from "./conversation";
+export { arrange, mergeParts, mergePost, replyCount, type XPart } from "./conversation";
 export {
     defineDriver,
     defineDrivers,
@@ -30,5 +30,5 @@ export {
     type XReadOutcome,
 } from "./read";
 export { isXHost, parseXRef, type XRef, xPostUrl, xStatusId } from "./ref";
-export { existingXStore, type XBudget, XStore, xStorePath } from "./store";
+export { type XBudget, XStore, xStorePath } from "./store";
 export * from "./types";

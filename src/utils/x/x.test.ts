@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { arrange } from "./conversation";
-import { defineDriver, type XDriver, type XFetch, XGoneError } from "./drivers/define";
+import { defineDriver, type XDriver, type XFetch, XGoneError, XRefusedError } from "./drivers/define";
 import { X_HTTP_DRIVERS } from "./drivers/index";
 import {
     classicTweet,
@@ -20,6 +20,7 @@ import { saveMedia } from "./media";
 import { fxPost, fxPosts } from "./parse/fx";
 import { graphqlPosts, hasMoreReplies, unavailableReason } from "./parse/graphql";
 import { oembedPost } from "./parse/oembed";
+import { count, isoTime } from "./parse/pick";
 import { vxPost } from "./parse/vx";
 import { XReader } from "./read";
 import { parseXRef } from "./ref";
@@ -139,6 +140,11 @@ describe("references and answers", () => {
         expect(unavailableReason(hidden)).toBe("Protected");
     });
 
+    test("a number or a time that cannot be one is left out and does not break the post", () => {
+        expect([count("123"), count("9".repeat(400)), count(Number.NaN), count("x")]).toEqual([123, null, null, null]);
+        expect([isoTime(1e16), isoTime("no date"), isoTime(null)]).toEqual([null, null, null]);
+    });
+
     test("posts are sorted into parents, the author's thread and replies", () => {
         const root = { id: "1", handle: "bob" };
         const post = { id: "3", handle: "alice", replyTo: { id: "2", handle: "carol" }, replies: 2 };
@@ -213,6 +219,55 @@ describe("the ladder", () => {
         expect(all.coverage.replies).toBe(true);
         await reader.read("1", { fresh: true, replies: 0 });
         expect(net.asked).toHaveLength(6);
+    });
+
+    const answers = (ids: number[], to = "3") =>
+        ids.map((id) => ({ id: String(id), handle: "bob", replyTo: { id: to, handle: "alice" } }));
+
+    test("parents are not taken for replies", async () => {
+        const root = { id: "1", handle: "carol" };
+        const post = { id: "3", handle: "alice", replyTo: root, replies: 1 };
+        const net = web({
+            "cursor=a": () => json(fxConversation(post, { replies: answers([4]) })),
+            fxtwitter: () => json(fxConversation(post, { thread: [root, post], cursor: "a" })),
+        });
+        const reader = new XReader({ drivers: X_HTTP_DRIVERS, store: storeAt(), fetch: net.fetch });
+        expect((await reader.read("3", { replies: 1 })).replies.map((one) => one.id)).toEqual(["4"]);
+
+        const detail = detailAnswer([classicTweet(root), classicTweet(post)]);
+        const guestNet = web({ ...guestRoutes("3"), "/TweetDetail": () => json(detail) });
+        const guest = new XReader({ drivers: X_HTTP_DRIVERS, store: storeAt(), fetch: guestNet.fetch });
+        expect((await guest.read("3", { driver: "guest" })).coverage).toMatchObject({ parents: true, replies: false });
+    });
+
+    test("a page that repeats itself ends the reading and proves nothing about the rest", async () => {
+        const page = fxConversation({ id: "3", handle: "alice", replies: 9 }, { replies: answers([4]), cursor: "a" });
+        const net = web({ fxtwitter: () => json(page) });
+        const reader = new XReader({ drivers: { fx: X_HTTP_DRIVERS.fx }, store: storeAt(), fetch: net.fetch });
+        const { coverage, replies } = await reader.read("3");
+        expect(replies).toHaveLength(1);
+        expect(coverage.replies).toBe(false);
+        expect(net.asked).toHaveLength(2);
+    });
+
+    test("a refusal in the middle keeps the replies, rests the driver and lets the next one go on", async () => {
+        const post = { id: "3", handle: "alice", replies: 9 };
+        const net = web({
+            "cursor=a": () => json({}, { status: 429 }),
+            fxtwitter: () => json(fxConversation(post, { replies: answers([4]), cursor: "a" })),
+        });
+        const next = pool("next", {
+            async read() {
+                return { posts: fxPosts(fxConversation(post, { replies: answers([4, 5]) })), allReplies: true };
+            },
+        });
+        const store = storeAt();
+        const drivers = { fx: X_HTTP_DRIVERS.fx, vx: X_HTTP_DRIVERS.vx, next: next.driver };
+        const result = await new XReader({ drivers, store, fetch: net.fetch }).read("3");
+        expect(result.drivers).toEqual(["fx", "next"]);
+        expect(result.replies.map((one) => one.id)).toEqual(["4", "5"]);
+        expect(result.skipped).toMatchObject([{ driver: "fx", reason: expect.stringContaining("HTTP 429") }]);
+        expect(store.budget("fx", drivers.fx.limit, Date.now()).coolUntil).toBeGreaterThan(Date.now());
     });
 
     test("a refused driver rests for every process, and the next pool answers", async () => {
@@ -304,6 +359,34 @@ describe("the ladder", () => {
         expect(mine.asked).toEqual([]);
     });
 
+    test("sources that cannot tell a private post from none do not keep an account from it", async () => {
+        const unsure = { read: () => Promise.reject(new XGoneError("no such post", false)) };
+        const busy = { read: () => Promise.reject(new XRefusedError("refused", Date.now() + 3_600_000)) };
+        const mine = pool("mine", { access: "account" });
+        const drivers = {
+            fx: pool("fx", busy).driver,
+            vx: pool("vx", unsure).driver,
+            oembed: pool("oembed", unsure).driver,
+            mine: mine.driver,
+        };
+        const reader = new XReader({ drivers, store: storeAt() });
+        expect((await reader.read("4")).drivers).toEqual(["mine"]);
+        await expect(reader.read("5", { account: false })).rejects.toThrow(/could not be read/);
+    });
+
+    test("a cancelled batch throws, and a driver that does not close loses no answer", async () => {
+        const stuck = pool("stuck", { close: () => Promise.reject(new Error("stuck")) });
+        const reader = new XReader({ drivers: { stuck: stuck.driver }, store: storeAt() });
+        expect((await reader.read("1")).post.id).toBe("1");
+        await reader.close();
+        const cancelled = new XReader({
+            drivers: { stuck: stuck.driver },
+            store: storeAt(),
+            signal: AbortSignal.abort(new Error("cancelled")),
+        });
+        await expect(cancelled.readMany(["1", "2"])).rejects.toThrow("cancelled");
+    });
+
     test("when only the text door is open, the answer says that media may be missing", async () => {
         const html = "<blockquote><p>hello</p></blockquote>";
         const net = web({ oembed: () => json({ html, author_name: "Alice", author_url: "https://x.com/alice" }) });
@@ -314,6 +397,8 @@ describe("the ladder", () => {
         expect(post.text).toBe("hello");
         expect(coverage.media).toBe(false);
         expect(skipped).toEqual([{ driver: "fx", reason: "closed", fix: null }]);
+        // Kept, it would hide the media for ten minutes after the other doors open again.
+        expect((await reader.read("6")).cached).toBe(false);
     });
 
     test("a driver that adds nothing is not asked", async () => {
@@ -392,6 +477,36 @@ describe("the store", () => {
         expect(a.refused("fx", refusal, 300_000)).toBe(360_000);
     });
 
+    test("the end that a source names counts, and a failure that comes later does not shorten it", () => {
+        const store = storeAt();
+        const halfHour = 30 * 60_000;
+        expect(store.refused("fx", { message: "no", until: halfHour }, 0)).toBe(halfHour);
+        store.stumbled("fx", "broken", 10);
+        store.stumbled("fx", "broken", 10);
+        expect(store.spend("fx", limit, 20)).toMatchObject({ ok: false, until: halfHour });
+        expect(store.refused("vx", { message: "no", until: 4_102_444_800_000 }, 0)).toBe(24 * 60 * 60_000);
+    });
+
+    test("only its owner can read the file and the two files beside it", () => {
+        const path = join(folder(), "x.db");
+        storeAt(path).setMemo("a", "b", 1);
+        const modes = ["", "-wal", "-shm"].map((end) => statSync(`${path}${end}`).mode & 0o777);
+        expect(modes).toEqual([0o600, 0o600, 0o600]);
+    });
+
+    test("a snapshot knows what the file knows, and nothing that it does reaches the file", () => {
+        const path = join(folder(), "x.db");
+        expect(XStore.snapshot(path).budget("fx", limit, 0).used).toBe(0);
+        expect(existsSync(path)).toBe(false);
+        const store = storeAt(path);
+        store.spend("fx", limit, 1000);
+        const copy = XStore.snapshot(path);
+        stores.push(copy);
+        expect(copy.spend("fx", limit, 1100)).toEqual({ ok: true });
+        expect(copy.spend("fx", limit, 1200)).toMatchObject({ ok: false });
+        expect(store.budget("fx", limit, 1300).used).toBe(1);
+    });
+
     test("one failure is no reason to rest, three in a row are", () => {
         const store = storeAt();
         store.stumbled("vx", "broken", 0);
@@ -432,6 +547,18 @@ describe("media", () => {
         expect(small.files[0]).toMatchObject({ height: 720, path: join(dir, "alice-100-1-720p.mp4"), via: "direct" });
     });
 
+    test("a name from outside cannot leave the folder, and a file is named by the height it has", async () => {
+        const dir = folder();
+        const net = web({ twimg: () => new Response("bytes") });
+        const outside = await conversationOf({ id: "11", handle: "../../evil", video: true });
+        const [a, b] = await Promise.all([
+            saveMedia(outside, { dir, fetch: net.fetch, maxHeight: 100 }),
+            saveMedia(outside, { dir, fetch: net.fetch, maxHeight: 100 }),
+        ]);
+        expect([...a.failed, ...b.failed]).toEqual([]);
+        expect(readdirSync(dir)).toEqual(["______evil-11-1-270p.mp4"]);
+    });
+
     test("a video that does not load directly goes to yt-dlp, and a cut download leaves no file", async () => {
         const dir = folder();
         const conversation = await conversationOf({ id: "9", handle: "alice", video: true });
@@ -455,5 +582,6 @@ describe("media", () => {
             run: () => Promise.reject(new Error("yt-dlp could not start")),
         });
         expect(broken).toMatchObject({ files: [], failed: [{ postId: "10", error: "yt-dlp could not start" }] });
+        expect(readdirSync(dir)).toEqual(["alice-9-1.mp4"]);
     });
 });

@@ -20,6 +20,8 @@ import { readMediaCache, writeMediaCache } from "./media-cache.ts";
 const { log } = logger.scoped("transcribe");
 
 const USER_AGENT = "GenesisTools transcribe/1.0";
+/** For all the drivers together, not for each. */
+const X_LOOKUP_TIMEOUT_MS = 30_000;
 /** A 38-minute 256 kbps MP4 is ~70 MB. Refuse a rendition that would fill the disk. */
 const MAX_BYTES = 512 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
@@ -58,11 +60,14 @@ export function remoteCacheKey(source: RemoteSource): string {
 }
 
 /** A post read in full would cost requests for replies that nobody hears. */
-async function readXVideo(statusId: string, fetchImpl: MediaFetch): Promise<XMedia> {
-    const store = new XStore();
-
+async function readXVideo(statusId: string, fetchImpl: MediaFetch, store: XStore): Promise<XMedia> {
     try {
-        const reader = new XReader({ drivers: X_HTTP_DRIVERS, store, fetch: fetchImpl });
+        const reader = new XReader({
+            drivers: X_HTTP_DRIVERS,
+            store,
+            fetch: fetchImpl,
+            signal: AbortSignal.timeout(X_LOOKUP_TIMEOUT_MS),
+        });
         const { post, coverage } = await reader.read(statusId, { replies: 0 });
         const video = [...post.media, ...(post.quote?.media ?? [])].find((item) => item.type !== "photo");
 
@@ -80,9 +85,9 @@ async function readXVideo(statusId: string, fetchImpl: MediaFetch): Promise<XMed
     }
 }
 
-/** Duration from the post's data. Does not download the video. */
+/** Duration from the post's data. Does not download the video, and writes nothing: a price is only a question. */
 export async function fetchXDurationSec(statusId: string, fetchImpl: MediaFetch = fetch): Promise<number> {
-    const { durationSec } = await readXVideo(statusId, fetchImpl);
+    const { durationSec } = await readXVideo(statusId, fetchImpl, XStore.snapshot());
 
     if (durationSec === null) {
         throw new Error(`X post ${statusId} has no video duration.`);
@@ -155,7 +160,7 @@ export async function acquireRemoteAudio(source: RemoteSource, deps: AcquireDeps
 }
 
 async function resolveXMedia(statusId: string, fetchImpl: MediaFetch): Promise<string> {
-    const video = await readXVideo(statusId, fetchImpl);
+    const video = await readXVideo(statusId, fetchImpl, new XStore());
     // Speech needs no large picture, so the smallest file is the right one.
     const file = pickMp4(video, { smallest: true });
     log.info({ statusId, bitrate: file?.bitrate ?? null }, "picked the X video file");

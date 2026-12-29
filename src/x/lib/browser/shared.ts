@@ -97,7 +97,11 @@ export async function closeBrowser(dir: string, port: number): Promise<void> {
     await requestBrowserClose(port);
     const deadline = Date.now() + CLOSE_WAIT_MS;
 
-    while (Date.now() < deadline && (await runningOn(dir))) {
+    while (await runningOn(dir)) {
+        if (Date.now() >= deadline) {
+            throw new Error(`the browser on port ${port} did not close within ${CLOSE_WAIT_MS / 1000} s`);
+        }
+
         await Bun.sleep(200);
     }
 }

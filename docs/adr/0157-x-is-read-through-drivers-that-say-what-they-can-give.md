@@ -29,9 +29,11 @@ Measured on 2026-12-29 with public posts, one of them with 849 replies and a vid
 1. **A driver declares what it gives** (`text`, `post`, `first-replies`, `all-replies`), who it reads as (`anonymous` or
    `account`) and its budget (`src/utils/x/drivers/define.ts`). The table's key order is the order of asking.
 2. **The reader asks a driver only while it can add something that is missing**, and merges what they give. The answer
-   names its drivers, the ones it passed with the reason and the command that opens them, and whether replies are missing.
+   names its drivers, the ones it passed with the reason and the command that opens them, and whether replies are missing. A driver that gives every reply but was stopped
+   early counts as one that gives the first ones, so the next one of its kind is still asked.
 3. **Budgets and cooldowns are in one SQLite file for the whole Mac.** A driver that is used up or was refused is passed at
-   once. A refusal rests it until the time the source named, else one minute that doubles up to 15.
+   once. A refusal rests it until the time the source named (at most a day), else one minute that doubles up to 15. A caller
+   that only asks (the driver list, the price of a transcription) gets a copy in memory and writes nothing.
 4. **A refusal is never worked around.** No new guest token is made to get past a limit; the other drivers are for that.
 5. **One headless browser per kind for the whole Mac**, on a kept profile. Processes join it under a lock and open tabs; the
    last one closes it. The user's own browser only ever gets background tabs, which are closed again.
@@ -42,6 +44,9 @@ Measured on 2026-12-29 with public posts, one of them with 849 replies and a vid
 Main disadvantage: three of the seven drivers depend on things that change without notice: two free services run by
 volunteers, and the query ids of X's web client. The ids are looked up again when X drops them, from a public list that a
 bot refreshes daily; when that list goes away, the ids need an edit in `guest-queries.ts`.
+
+A post is called gone when two sources say so and one of them can tell a private post from none (FxTwitter and X's own
+API can, vxTwitter and the embed door cannot). Otherwise the drivers with an account are still asked.
 
 ## Considered
 

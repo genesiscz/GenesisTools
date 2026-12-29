@@ -1,5 +1,6 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { replyCount } from "../conversation";
 import { graphqlPosts, hasMoreReplies, unavailableReason } from "../parse/graphql";
 import { at, list, text } from "../parse/pick";
 import { defineDriver, type XDriverContext, XGoneError, XLoginNeededError } from "./define";
@@ -120,7 +121,7 @@ export const guest = defineDriver({
         const post = posts.find((one) => one.id === ref.id);
 
         if (post) {
-            const replies = posts.length - 1;
+            const replies = replyCount(ref.id, posts);
             const all = !hasMoreReplies(conversation) && replies >= (post.counts.replies ?? Number.POSITIVE_INFINITY);
             return { posts, allReplies: all };
         }

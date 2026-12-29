@@ -3,8 +3,9 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { XBusyError, type XConversation, XReader, XStore } from "@genesiscz/utils/x";
 import { classicTweet, detailAnswer, type FakePost, fxConversation } from "@genesiscz/utils/x/fixtures";
 import { toolGroup } from "../mcp/genesis-tools";
-import { xApi } from "./api";
+import { driverRow, xApi } from "./api";
 import { readStatusPage, type StatusPage } from "./browser/read-page";
+import { BrowserSession } from "./browser/session";
 import { X_DRIVER_IDS, X_DRIVERS } from "./drivers";
 import { answerOf, renderConversation } from "./render";
 
@@ -86,6 +87,34 @@ describe("reading X's own page", () => {
         expect(all.allReplies).toBe(true);
     });
 
+    test("parents do not count as replies", async () => {
+        const post = { id: "1", handle: "alice", replies: 90, replyTo: { id: "0", handle: "carol" } };
+        const first = detailAnswer([classicTweet({ id: "0", handle: "carol" }), classicTweet(post)], { more: true });
+        const part = await readStatusPage(playPage([first, ...PAGES.slice(1)]).page, options(1));
+        expect(part.posts.map((one) => one.id)).toEqual(["0", "1", "12", "13"]);
+    });
+
+    test("a new read joins the browser only after the last close gave it up", async () => {
+        const order: string[] = [];
+        const session = new BrowserSession(async () => {
+            order.push("open");
+            return {
+                port: 1,
+                userAgent: null,
+                release: async () => {
+                    order.push("release");
+                    await Bun.sleep(20);
+                    order.push("released");
+                },
+            };
+        });
+        const read = () => session.withPage(new AbortController().signal, async () => {}).catch(() => {});
+        await read();
+        const closing = session.close();
+        await Promise.all([closing, read()]);
+        expect(order).toEqual(["open", "release", "released", "open"]);
+    });
+
     test("a budget that ends in the middle keeps what was read", async () => {
         let left = 2;
         const played = playPage(PAGES);
@@ -99,6 +128,7 @@ describe("reading X's own page", () => {
         );
         expect(part.posts).toHaveLength(5);
         expect(part.allReplies).toBe(false);
+        expect(part.stopped?.message).toBe("used up");
     });
 
     test("a browser that is not signed in, a refusal and a silent page each say so", async () => {
@@ -128,6 +158,21 @@ describe("the doors", () => {
         expect(Object.entries(entries).filter(([, entry]) => !entry.annotations?.readOnlyHint)).toMatchObject([
             ["x_media", {}],
         ]);
+    });
+
+    test("a driver without budget is not ready, and the list says when it is again", () => {
+        const { label, access, gives, limit } = X_DRIVERS.vx;
+        const budget = { used: limit.requests, coolUntil: null, windowEnds: 60_000, lastError: null };
+        const row = driverRow({ driver: "vx", label, access, gives, limit, budget, ready: { ok: true } });
+        expect(row).toMatchObject({
+            ready: false,
+            note: "its budget is used up",
+            restsUntil: "1970-01-01T00:01:00.000Z",
+        });
+        const open = { ...budget, used: 1 };
+        expect(driverRow({ driver: "vx", label, access, gives, limit, budget: open, ready: { ok: true } }).ready).toBe(
+            true
+        );
     });
 
     async function conversation(): Promise<XConversation> {
@@ -161,6 +206,11 @@ describe("the doors", () => {
         expect(text).toContain("## Replies (2 read, X counts 90; there are more)");
         expect(text).toMatch(/\n- @bob.*id 10\n {2}first\n {2}second line\n {2}- @alice.*id 11\n {4}thanks/);
         expect(text).toEndWith("Read by fx.");
+
+        const none = { ...(await conversation()), replies: [] };
+        expect(renderConversation(none)).toContain("## Replies (0 read, X counts 90; there are more)");
+        const stopped = { ...none, skipped: [{ driver: "fx", reason: "refused", fix: null }] };
+        expect(renderConversation(stopped)).toContain("fx stopped early: refused");
     });
 
     test("an answer with one good and one bad post is not an error for an MCP client, but the CLI fails", async () => {

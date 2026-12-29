@@ -3,7 +3,6 @@ import { toolDataDir } from "@genesiscz/utils/storage/root";
 import {
     DEFAULT_REPLIES,
     driverStatuses,
-    existingXStore,
     saveMedia,
     type XDriverStatus,
     type XFile,
@@ -149,8 +148,11 @@ async function withReader<T>(signal: AbortSignal | undefined, work: (reader: XRe
     try {
         return await work(reader);
     } finally {
-        await reader.close();
-        store.close();
+        try {
+            await reader.close();
+        } finally {
+            store.close();
+        }
     }
 }
 
@@ -159,18 +161,22 @@ function whyNot(outcome: { error: string; skipped: XSkip[] }): string {
     return fixes.length > 0 ? `${outcome.error}. To open another way: ${fixes.join("; ")}` : outcome.error;
 }
 
-function rowOf({ driver, label, access, gives, ready, budget, limit }: XDriverStatus): DriverRow {
+export function driverRow({ driver, label, access, gives, ready, budget, limit }: XDriverStatus): DriverRow {
+    const usedUp = budget.used >= limit.requests;
+    const rests = budget.coolUntil ?? (usedUp ? budget.windowEnds : null);
+    const resting = budget.coolUntil ? (budget.lastError ?? "it refused") : "its budget is used up";
+
     return {
         driver,
         label,
         access,
         gives,
-        ready: ready.ok && budget.coolUntil === null,
-        note: budget.coolUntil ? (budget.lastError ?? "it refused") : ready.ok ? (ready.note ?? null) : ready.reason,
+        ready: ready.ok && rests === null,
+        note: ready.ok ? (rests ? resting : (ready.note ?? null)) : ready.reason,
         fix: ready.ok ? null : ready.fix,
         used: budget.used,
         limit: `${limit.requests} per ${limit.windowMs / 60_000} min`,
-        restsUntil: budget.coolUntil ? new Date(budget.coolUntil).toISOString() : null,
+        restsUntil: rests ? new Date(rests).toISOString() : null,
     };
 }
 
@@ -207,12 +213,12 @@ const handlers: RpcHandlers<typeof xApi, XCallContext> = {
         }),
 
     drivers: async (): Promise<DriversResult> => {
-        const store = existingXStore();
+        const store = XStore.snapshot();
 
         try {
-            return { drivers: (await driverStatuses(X_DRIVERS, store)).map(rowOf) };
+            return { drivers: (await driverStatuses(X_DRIVERS, store)).map(driverRow) };
         } finally {
-            store?.close();
+            store.close();
         }
     },
 };

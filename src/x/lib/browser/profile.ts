@@ -109,7 +109,9 @@ export function signInToProfile({
             atomicWriteFileSync(signInPath(), SafeJSON.stringify({ browser, at: new Date().toISOString() }));
             return { ok: true, message: "signed in; the profile driver can read now" };
         } finally {
-            await closeBrowser(dir, port);
+            await closeBrowser(dir, port).catch((error: unknown) => {
+                log.warn({ error, port }, "the sign-in window did not close");
+            });
         }
     });
 }

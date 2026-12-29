@@ -5,6 +5,7 @@ import {
     graphqlPosts,
     hasMoreReplies,
     mergeParts,
+    replyCount,
     unavailableReason,
     XBusyError,
     type XDriverContext,
@@ -137,7 +138,8 @@ export async function readStatusPage(page: StatusPage, options: ReadPageOptions)
     const { ref, replies, ctx, signIn } = options;
     const answers = new Answers(page);
     const has = () => answers.part.posts.some((post) => post.id === ref.id);
-    const count = () => answers.part.posts.length - 1;
+    const count = () => replyCount(ref.id, answers.part.posts);
+    let stopped: XPart["stopped"];
     ctx.spend();
     page.on(answers.listen);
 
@@ -165,6 +167,7 @@ export async function readStatusPage(page: StatusPage, options: ReadPageOptions)
                 ctx.spend();
             } catch (error) {
                 if (error instanceof XBusyError) {
+                    stopped = error;
                     break;
                 }
 
@@ -178,14 +181,16 @@ export async function readStatusPage(page: StatusPage, options: ReadPageOptions)
                 ctx.signal
             );
 
-            if (!grew || answers.refusal) {
+            stopped = answers.refusal ?? undefined;
+
+            if (!grew || stopped) {
                 break;
             }
         }
 
         const reported = answers.part.posts.find((post) => post.id === ref.id)?.counts.replies ?? null;
         const all = answers.conversation && !answers.more && (signedIn || (reported !== null && count() >= reported));
-        return { posts: answers.part.posts, allReplies: all };
+        return { posts: answers.part.posts, allReplies: all && !stopped, ...(stopped ? { stopped } : {}) };
     } finally {
         page.off(answers.listen);
     }

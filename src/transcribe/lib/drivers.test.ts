@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { X_HTTP_DRIVERS, XStore } from "@genesiscz/utils/x";
 import { fxConversation } from "@genesiscz/utils/x/fixtures";
 
 import { acquireRemoteAudio, fetchXDurationSec, type MediaFetch } from "./acquire.ts";
@@ -69,6 +70,22 @@ describe("fetchXDurationSec", () => {
 
         expect(seconds).toBeCloseTo(21.6, 3);
         expect(fetched).toEqual(["https://api.fxtwitter.com/2/conversation/301"]);
+    });
+
+    it("writes nothing: a price takes no budget and keeps no post", async () => {
+        const store = new XStore();
+        const used = () => store.budget("fx", X_HTTP_DRIVERS.fx.limit, Date.now()).used;
+
+        try {
+            const before = used();
+            await fetchXDurationSec("307", async () =>
+                json(fxConversation({ id: "307", handle: "alice", video: true }))
+            );
+            expect(used()).toBe(before);
+            expect(store.recall({ id: "307", replies: 0, since: 0 })).toBeNull();
+        } finally {
+            store.close();
+        }
     });
 
     it("takes the video of the quoted post when the post has none, and says when there is no video", async () => {

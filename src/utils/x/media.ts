@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
@@ -89,15 +90,35 @@ async function download({ url, path, options }: { url: string; path: string; opt
         throw new Error(`it is ${Math.round(size / 1024 ** 2)} MB; ask for a smaller one with maxHeight`);
     }
 
-    // A download that stops half-way never leaves a file that looks whole.
-    const part = `${path}.part`;
-    const bytes = await Bun.write(part, response);
+    // A download that stops half-way never leaves a file that looks whole, and two at once never share a file.
+    const part = `${path}.${randomUUID()}.part`;
 
-    if (size > 0 && bytes !== size) {
-        throw new Error(`only ${bytes} of ${size} bytes came`);
+    try {
+        const bytes = await Bun.write(part, response);
+
+        if (size > 0 && bytes !== size) {
+            throw new Error(`only ${bytes} of ${size} bytes came`);
+        }
+
+        renameSync(part, path);
+    } catch (error) {
+        rmSync(part, { force: true });
+        throw error;
+    }
+}
+
+/** The part of a file name that comes from a source outside: it may hold no path. */
+function nameOf({ author, id }: XQuotedPost): string {
+    return `${author.handle}-${id}`.replace(/[^\w-]/g, "_");
+}
+
+/** What tells a copy with a height limit from the best one: its real height, or the limit when that is not known. */
+function heightMark(height: number | undefined, maxHeight: number | undefined): string {
+    if (maxHeight === undefined) {
+        return "";
     }
 
-    renameSync(part, path);
+    return height === undefined ? `-max${maxHeight}p` : `-${height}p`;
 }
 
 async function withYtDlp({ job, path, options }: { job: Job; path: string; options: SaveMediaOptions }) {
@@ -128,9 +149,8 @@ async function save(job: Job, options: SaveMediaOptions): Promise<XFile> {
     const url = media.type === "photo" ? media.url : (mp4?.url ?? media.url);
     const extension = media.type === "photo" ? extname(new URL(url).pathname) || ".jpg" : ".mp4";
     const size = mp4 ? variantSize(mp4.url) : null;
-    // The height is in the name: a smaller copy from an earlier call is not the best one.
-    const tall = size && options.maxHeight ? `-${Math.min(size.height, options.maxHeight)}p` : "";
-    const path = join(options.dir, `${post.author.handle}-${post.id}-${job.place}${tall}${extension}`);
+    const mark = media.type === "photo" ? "" : heightMark(size?.height, options.maxHeight);
+    const path = join(options.dir, `${nameOf(post)}-${job.place}${mark}${extension}`);
     let via: XFile["via"] = "present";
 
     if (!existsSync(path)) {

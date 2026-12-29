@@ -21,11 +21,8 @@ export function text(value: unknown): string | null {
 
 /** A finite number, also when the source sent it as digits in a string (X sends view counts that way). */
 export function count(value: unknown): number | null {
-    if (typeof value === "number") {
-        return Number.isFinite(value) ? value : null;
-    }
-
-    return typeof value === "string" && /^\d+$/.test(value) ? Number(value) : null;
+    const number = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+    return typeof number === "number" && Number.isFinite(number) ? number : null;
 }
 
 export function list(value: unknown): unknown[] {
@@ -35,5 +32,6 @@ export function list(value: unknown): unknown[] {
 /** ISO time from X's own date text, seconds or milliseconds. */
 export function isoTime(value: unknown): string | null {
     const ms = typeof value === "number" ? (value < 1e11 ? value * 1000 : value) : Date.parse(text(value) ?? "");
-    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+    const date = new Date(ms);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
