@@ -1,4 +1,5 @@
 import { defineApi, defineMethod, type RpcHandlers, toRpcTable } from "@genesiscz/utils/api-descriptor";
+import { mapPool } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
 import type { ProgressListener } from "@genesiscz/utils/progress";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
@@ -22,6 +23,8 @@ import { X_DRIVER_IDS, X_DRIVERS } from "./drivers";
 import { type DriverRow, driverRow, statusSchema } from "./status";
 
 const { log } = logger.scoped("x");
+/** Each look at a video starts two processes. */
+const PROBES_AT_ONCE = 3;
 
 const refs = z
     .array(z.string().min(1))
@@ -231,7 +234,14 @@ const handlers: RpcHandlers<typeof xApi, XCallContext> = {
                     signal,
                     onProgress: progress,
                 });
-                result.files.push(...(await Promise.all(saved.files.map((file) => lookedAt(file, signal)))));
+                const looked = await mapPool({
+                    items: saved.files,
+                    jobs: PROBES_AT_ONCE,
+                    signal,
+                    task: (file) => lookedAt(file, signal),
+                });
+                signal?.throwIfAborted();
+                result.files.push(...looked);
                 result.failed.push(...saved.failed.map(({ postId, error }) => ({ ref: postId, error })));
 
                 if (saved.files.length + saved.failed.length === 0) {

@@ -9,8 +9,14 @@ import { FrameDifferenceGuard, frameDifferenceSummary } from "./difference-guard
 import { prepareVideoEvidence } from "./evidence";
 import { LatestPreparation } from "./preparation";
 import { runVideoCommand } from "./process";
-import { locateVideoSamples, planVideoSamples, secondsToMicroseconds, signedSecondsToMicroseconds } from "./sampling";
-import { videoSettingsSchema } from "./types";
+import {
+    locateVideoSamples,
+    planVideoSamples,
+    secondsToMicroseconds,
+    signedSecondsToMicroseconds,
+    timesFromFirst,
+} from "./sampling";
+import { VIDEO_SAMPLING, videoSettingsSchema } from "./types";
 
 function pixels(changed: number): DecodedRgba {
     const data = new Uint8ClampedArray(10 * 4);
@@ -96,7 +102,12 @@ describe("image comparison and video difference guard", () => {
         expect(() =>
             compareImagePixels({ a: pixels(0), b: { ...pixels(0), data: new Uint8ClampedArray(0) } })
         ).toThrow();
-        expect(() => frameDifferenceSummary({ decisions: [], framesPerImage: 3 })).toThrow();
+        for (const framesPerImage of [0, 1.5, VIDEO_SAMPLING.maxFramesPerImage + 1]) {
+            expect(() => frameDifferenceSummary({ decisions: [], framesPerImage })).toThrow();
+        }
+
+        // A number between the presets of the picker is as good as a preset.
+        expect(frameDifferenceSummary({ decisions: [], framesPerImage: 12 })).toMatchObject({ images: 0 });
     });
 });
 
@@ -179,6 +190,16 @@ describe("video sample planning and preparation ownership", () => {
         expect(plan.timestampsUs.slice(0, 3)).toEqual([0, 10_000_000, 20_000_000]);
         const settings = { fps: 0.1, framesPerImage: 12, startUs: 7_200_000_000, endUs: 7_260_000_000 };
         expect(videoSettingsSchema.parse(settings)).toMatchObject(settings);
+        // A day at 60 fps is refused before a list of five million times is made.
+        expect(() => planVideoSamples({ durationUs: 24 * 3_600_000_000, fps: 60, framesPerImage: 16 })).toThrow(
+            "the most is 1000000"
+        );
+    });
+
+    it("a frame without a time keeps its number, so the frames after it are not mistaken", () => {
+        const sourceUs = timesFromFirst([null, 100, 200, null, 400]);
+        expect(sourceUs).toEqual([0, 0, 100, 100, 300]);
+        expect(locateVideoSamples({ requestedUs: [300], sourceUs })[0].sourceIndex).toBe(4);
     });
 
     it("keeps the sign of a negative first-frame timestamp so the shift to zero stays exact", () => {

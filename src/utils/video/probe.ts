@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import { runVideoCommand } from "./process";
-import { secondsToMicroseconds, signedSecondsToMicroseconds } from "./sampling";
+import { secondsToMicroseconds, signedSecondsToMicroseconds, timesFromFirst } from "./sampling";
 import type { VideoInfo } from "./types";
 
 const probeSchema = z.object({
@@ -149,24 +149,31 @@ export async function readVideoFrameTimes({
     untilUs?: number;
     onTime?: (timeUs: number) => void;
 }): Promise<number[]> {
-    const absolute: number[] = [];
+    const absolute: (number | null)[] = [];
     const decoder = new TextDecoder();
     let pending = "";
+    let start: number | null = null;
     let told = 0;
 
     const take = (line: string): void => {
         const value = line.split("|", 1)[0].trim();
 
-        if (value === "" || value === "N/A") {
+        if (value === "") {
+            return;
+        }
+
+        if (value === "N/A") {
+            absolute.push(null);
             return;
         }
 
         const time = signedSecondsToMicroseconds(value);
+        start ??= time;
         absolute.push(time);
 
-        if (time - absolute[0] >= told) {
-            told = time - absolute[0] + 1_000_000;
-            onTime?.(time - absolute[0]);
+        if (time - start >= told) {
+            told = time - start + 1_000_000;
+            onTime?.(time - start);
         }
     };
 
@@ -196,9 +203,9 @@ export async function readVideoFrameTimes({
     });
     take(pending);
 
-    if (absolute.length === 0) {
+    if (start === null) {
         throw new Error(`${input} has no video frame with a time`);
     }
 
-    return absolute.map((time) => time - absolute[0]);
+    return timesFromFirst(absolute);
 }

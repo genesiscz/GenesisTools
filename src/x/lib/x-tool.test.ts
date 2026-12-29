@@ -173,6 +173,14 @@ describe("the doors", () => {
             note: "its budget is used up",
             restsUntil: "1970-01-01T00:01:00.000Z",
         });
+        // A refusal that ends sooner does not bring the budget back sooner.
+        const both = { ...budget, coolUntil: 30_000, lastError: "it refused" };
+        expect(
+            driverRow({ driver: "vx", label, access, gives, limit, budget: both, ready: { ok: true } })
+        ).toMatchObject({
+            note: "its budget is used up",
+            restsUntil: "1970-01-01T00:01:00.000Z",
+        });
         const open = { ...budget, used: 1 };
         expect(driverRow({ driver: "vx", label, access, gives, limit, budget: open, ready: { ok: true } }).ready).toBe(
             true

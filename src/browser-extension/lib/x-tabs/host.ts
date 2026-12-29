@@ -43,19 +43,28 @@ export async function hostXTabs(
 ): Promise<XTabsHost | null> {
     const waiting = new Map<number, { done: (data: unknown) => void; fail: (error: Error) => void }>();
     const places = semaphore(X_TABS_AT_ONCE);
+    /** Opens that nobody waits for any more. A tab that comes of one is closed. */
+    const lateOpens = new Set<number>();
     let nextId = 0;
     let openTabs = 0;
 
-    const ask = (request: XTabRequest): Promise<unknown> => {
+    /** `taken` runs at once when the answer comes, before the next message of the same batch is read. */
+    const ask = (request: XTabRequest, taken?: (data: unknown) => void): Promise<unknown> => {
         const id = ++nextId;
         return new Promise<unknown>((done, fail) => {
             const timer = setTimeout(() => {
                 waiting.delete(id);
+
+                if (request.op === "open") {
+                    lateOpens.add(id);
+                }
+
                 fail(new Error(`the extension did not answer "${request.op}" within ${replyMs / 1000} s`));
             }, replyMs);
             waiting.set(id, {
                 done: (data) => {
                     clearTimeout(timer);
+                    taken?.(data);
                     done(data);
                 },
                 fail: (error) => {
@@ -93,7 +102,9 @@ export async function hostXTabs(
         let tab: unknown;
 
         try {
-            tab = await ask({ op: "open", post });
+            tab = await ask({ op: "open", post }, (data) => {
+                reader.tab = typeof data === "number" ? data : null;
+            });
 
             if (typeof tab !== "number") {
                 throw new Error("the extension opened no tab");
@@ -105,11 +116,14 @@ export async function hostXTabs(
         }
 
         if (left.aborted) {
-            await closeTab(tab);
+            // The end of the connection closes the tab too, when it came after the tab.
+            if (reader.tab !== null) {
+                reader.tab = null;
+                await closeTab(tab);
+            }
+
             throw new Error("the reader left while its tab opened");
         }
-
-        reader.tab = tab;
     };
 
     const call = async ({ method, params, connection, context }: RpcCall<Reader>): Promise<unknown> => {
@@ -178,6 +192,16 @@ export async function hostXTabs(
             if ("event" in message) {
                 const { event, ...answer } = message;
                 host.connections.find((one) => one.state.tab === message.tab)?.notify(event, answer);
+                return;
+            }
+
+            if (lateOpens.delete(message.id)) {
+                if (message.ok && typeof message.data === "number") {
+                    ask({ op: "close", tab: message.data }).catch((error: unknown) => {
+                        log.debug({ error }, "a tab that opened too late could not be closed");
+                    });
+                }
+
                 return;
             }
 

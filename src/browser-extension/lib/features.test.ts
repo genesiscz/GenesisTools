@@ -1219,7 +1219,7 @@ describe("extension freshness", () => {
 
 describe("X posts in background tabs", () => {
     /** Plays the extension: it opens a tab for each post, and tells what it was asked. */
-    async function playExtension() {
+    async function playExtension({ replyMs, silent = false }: { replyMs?: number; silent?: boolean } = {}) {
         const dir = makeTempDir("gt-x-");
         const asked: XTabAsk[] = [];
         let nextTab = 100;
@@ -1230,10 +1230,15 @@ describe("X posts in background tabs", () => {
                 }
 
                 asked.push(message);
+
+                if (silent && message.op === "open") {
+                    return;
+                }
+
                 const data = message.op === "open" ? nextTab++ : message.op === "signedIn" ? true : null;
                 queueMicrotask(() => host?.receive({ id: message.id, ok: true, data }));
             },
-            { dir }
+            { dir, replyMs }
         );
 
         if (!host) {
@@ -1330,6 +1335,37 @@ describe("X posts in background tabs", () => {
             await settle(() => played.of("close").length >= played.of("open").length);
             // Its place is free again.
             await (await played.open("100")).close();
+        } finally {
+            played.stop();
+        }
+    });
+
+    it("an answer in the same batch as its tab is not lost", async () => {
+        const played = await playExtension({ silent: true });
+
+        try {
+            const opening = played.open("1");
+            await settle(() => played.of("open").length === 1);
+            const answer = { name: "TweetDetail", status: 200, resetAt: null, body: "first" };
+            played.host.receive({ id: played.of("open")[0].id, ok: true, data: 7 });
+            played.host.receive({ event: "answer", tab: 7, ...answer });
+            const heard: XPageAnswer[] = [];
+            const tab = await opening;
+            tab.onAnswer((one) => heard.push(one));
+            expect(heard).toEqual([answer]);
+            await tab.close();
+        } finally {
+            played.stop();
+        }
+    });
+
+    it("a tab that opens after the host gave up is closed", async () => {
+        const played = await playExtension({ silent: true, replyMs: 20 });
+
+        try {
+            await expect(played.open("1")).rejects.toThrow(/did not answer "open"/);
+            played.host.receive({ id: played.of("open")[0].id, ok: true, data: 7 });
+            expect(played.of("close")).toMatchObject([{ tab: 7 }]);
         } finally {
             played.stop();
         }

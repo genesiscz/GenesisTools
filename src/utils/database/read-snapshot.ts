@@ -1,6 +1,6 @@
 import { constants, Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { statSync, unlinkSync } from "node:fs";
+import { closeSync, openSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -97,6 +97,8 @@ export function withDatabaseReadSnapshot<T>({
                 let bytes: Buffer | null = null;
                 try {
                     if (file) {
+                        // The copy can hold what the store keeps private. SQLite fills an empty file and keeps its mode.
+                        closeSync(openSync(file, "wx", 0o600));
                         source.run("VACUUM INTO ?", [file]);
                     } else {
                         bytes = source.serialize();

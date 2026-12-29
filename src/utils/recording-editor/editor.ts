@@ -21,7 +21,7 @@ import { ffmpegProgressReader } from "@genesiscz/utils/video/ffmpeg-progress";
 import { probeVideo, readVideoFrameTimes, WHOLE_VIDEO_TIMEOUT_MS } from "@genesiscz/utils/video/probe";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { locateVideoSamples } from "@genesiscz/utils/video/sampling";
-import type { VideoInfo } from "@genesiscz/utils/video/types";
+import { VIDEO_SAMPLING, type VideoInfo } from "@genesiscz/utils/video/types";
 import { concatList, exportFramesArgv, exportVideoArgv, speedArgv, trimArgv } from "./ffmpeg";
 import { type EditPlan, type EditPlanInput, type EditStep, parseEditPlan, stepWindow } from "./plan";
 import {
@@ -182,7 +182,7 @@ function frameLabel(mode: "time" | "sample" | "index" | "none", frame: EditFrame
 
 /** Timestamps at `fps` across the window, as the frame review samples them. */
 /** The most sample times one frames step may ask for: hours of range at a high rate would stall or run out of memory. */
-export const MAX_SAMPLE_TIMES = 1_000_000;
+export const MAX_SAMPLE_TIMES = VIDEO_SAMPLING.maxSamples;
 
 export function sampleTimes(options: { fromUs: number; toUs: number; fps: number }): number[] {
     const count = Math.ceil(((options.toUs - options.fromUs) * options.fps) / 1_000_000);
@@ -441,7 +441,7 @@ async function composeSheets(
 ): Promise<EditSheet[]> {
     const kept = (ctx.state.frames ?? []).filter((frame) => frame.kept);
     const perImage = Math.min(
-        32,
+        VIDEO_SAMPLING.maxFramesPerImage,
         step.cols && step.rows ? step.cols * step.rows : (step.perImage ?? (step.cols ?? 3) * (step.rows ?? 3))
     );
     const sheets: EditSheet[] = [];

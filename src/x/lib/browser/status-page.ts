@@ -37,7 +37,14 @@ export function devToolsPage(tab: DevToolsTab): StatusPage {
                     const reset = Number(new Headers(headers).get("x-rate-limit-reset")) * 1000;
 
                     if (name) {
-                        pending.set(id, { name, status: Number(status), resetAt: reset > 0 ? reset : null });
+                        const answer = { name, status: Number(status), resetAt: reset > 0 ? reset : null };
+
+                        // A refusal is complete with its headers, and its body may never come.
+                        if (answer.status === 429) {
+                            listener({ ...answer, body: "" });
+                        } else {
+                            pending.set(id, answer);
+                        }
                     }
                 }
 

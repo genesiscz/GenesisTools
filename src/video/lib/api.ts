@@ -95,6 +95,7 @@ export interface VideoCallContext {
 
 /** The steps of a preparation in words. */
 export const VIDEO_STEPS: Record<VideoProgress["phase"], string> = {
+    hashing: "checking the file",
     probing: "reading the video",
     extracting: "cutting frames",
     comparing: "comparing frames",

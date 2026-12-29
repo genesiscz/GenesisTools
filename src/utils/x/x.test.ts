@@ -459,8 +459,8 @@ describe("the guest driver", () => {
 });
 
 describe("a deep read", () => {
-    /** A post with two replies; every reply has one more answer, which only its own conversation gives. */
-    function endless({ refuseAfter = Number.POSITIVE_INFINITY } = {}) {
+    /** A post with two replies; an answered reply has `width` more answers, which only its own conversation gives. */
+    function endless({ refuseAfter = Number.POSITIVE_INFINITY, width = 1 } = {}) {
         let opened = 0;
         return web({
             ...guestRoutes("1"),
@@ -486,8 +486,15 @@ describe("a deep read", () => {
                     return json({}, { status: 429 });
                 }
 
-                const answer = { id: `${id}1`, handle: "dave", replies: 5, replyTo: { id, handle: "bob" } };
-                return json(detailAnswer([classicTweet(answer)]));
+                const answers = Array.from({ length: width }, (_, index) =>
+                    classicTweet({
+                        id: `${id}${index + 1}`,
+                        handle: "dave",
+                        replies: 5,
+                        replyTo: { id, handle: "bob" },
+                    })
+                );
+                return json(detailAnswer(answers));
             },
         });
     }
@@ -528,6 +535,16 @@ describe("a deep read", () => {
         const reader = new XReader({ drivers, store, fetch: endless({ refuseAfter: 2 }).fetch });
         const { replies, skipped } = await reader.read("1", { replies: 50, deep: true });
         expect(replies.map((reply) => reply.id)).toEqual(["10", "20", "101", "1011"]);
+        expect(skipped).toMatchObject([{ driver: "guest", reason: expect.stringContaining("HTTP 429") }]);
+        expect(deepCost(drivers, store, { posts: 1, replies: 50 })[0].left).toBe(0);
+    });
+
+    test("a refusal counts also when the agreed number ends with the same requests", async () => {
+        const store = storeAt();
+        const net = endless({ width: 2, refuseAfter: 59 });
+        const reader = new XReader({ drivers, store, fetch: net.fetch });
+        const { skipped } = await reader.read("1", { replies: 400, deep: true });
+        expect(net.count("/TweetDetail")).toBe(61);
         expect(skipped).toMatchObject([{ driver: "guest", reason: expect.stringContaining("HTTP 429") }]);
         expect(deepCost(drivers, store, { posts: 1, replies: 50 })[0].left).toBe(0);
     });

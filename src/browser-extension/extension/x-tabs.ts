@@ -54,7 +54,7 @@ function listenInPage(channel: string, wanted: string): void {
         }
     };
 
-    // X's page uses both ways to send a request, depending on whether somebody is signed in.
+    // X's page for a guest sends its requests with fetch. The other way is heard too, for a page of X that uses it.
     window.fetch = new Proxy(window.fetch, {
         apply(target, self, args: Parameters<typeof fetch>) {
             const sent: Promise<Response> = Reflect.apply(target, self, args);
@@ -64,7 +64,9 @@ function listenInPage(channel: string, wanted: string): void {
                 sent.then(async (response) => {
                     const copy = response.clone();
                     tell(url, copy.status, copy.headers.get("x-rate-limit-reset"), await copy.text());
-                }).catch(() => {});
+                }).catch((error: unknown) => {
+                    console.debug("[genesis-tools] an answer of X could not be read", error);
+                });
             }
 
             return sent;
@@ -146,6 +148,15 @@ async function close(tab: number): Promise<void> {
     }
 }
 
+/** For the end of the port: nobody is left to ask for our tabs. */
+function closeAll(): void {
+    for (const tab of [...tabs.keys()]) {
+        close(tab).catch((error: unknown) => {
+            console.debug("[genesis-tools] a tab for X could not be closed", error);
+        });
+    }
+}
+
 async function run<T>(tab: number, func: () => T): Promise<unknown> {
     if (!tabs.has(tab)) {
         throw new Error("the tab is closed");
@@ -169,12 +180,24 @@ async function carryOut(asked: Exclude<XTabAsk, { op: "open" }>): Promise<boolea
     }
 }
 
-async function answer(asked: XTabAsk, reply: (message: XTabMessage) => void): Promise<void> {
+/** Answers on the port that asked. A port that is closed by then gets nothing, and neither does the one after it. */
+async function answer(asked: XTabAsk, from: chrome.runtime.Port): Promise<void> {
     const { id } = asked;
+    const reply = (message: XTabMessage) => {
+        if (port === from) {
+            from.postMessage(message);
+        }
+    };
 
     try {
         if (asked.op === "open") {
             const tab = await openTab();
+
+            if (port !== from) {
+                await close(tab);
+                return;
+            }
+
             reply({ id, ok: true, data: tab });
             // After the reply, so the terminal knows the tab before its first answer comes.
             await ext.tabs.update(tab, { url: `https://x.com/i/status/${asked.post}` });
@@ -250,7 +273,9 @@ async function closeLeftTabs(): Promise<void> {
 
     for (const id of Array.isArray(left) ? left : []) {
         if (typeof id === "number" && !tabs.has(id)) {
-            await ext.tabs.remove(id).catch(() => {});
+            await ext.tabs.remove(id).catch((error: unknown) => {
+                console.debug("[genesis-tools] a tab that an earlier worker left is gone already", error);
+            });
         }
     }
 
@@ -286,7 +311,7 @@ export async function offerXTabs({ now = false }: { now?: boolean } = {}): Promi
         port = opened;
         opened.onMessage.addListener((message) => {
             if (isXTabAsk(message)) {
-                void answer(message, send);
+                void answer(message, opened);
                 return;
             }
 
@@ -298,10 +323,7 @@ export async function offerXTabs({ now = false }: { now?: boolean } = {}): Promi
         opened.onDisconnect.addListener(() => {
             console.info("[genesis-tools] the X port closed", ext.runtime.lastError?.message ?? "");
             port = null;
-            // Nobody is left to ask for them.
-            for (const tab of [...tabs.keys()]) {
-                void close(tab).catch(() => {});
-            }
+            closeAll();
 
             if (Date.now() - since >= STEADY_MS) {
                 void offerXTabs({ now: true });
@@ -316,10 +338,7 @@ export async function offerXTabs({ now = false }: { now?: boolean } = {}): Promi
 function stopXTabs(): void {
     port?.disconnect();
     port = null;
-
-    for (const tab of [...tabs.keys()]) {
-        void close(tab).catch(() => {});
-    }
+    closeAll();
 }
 
 /** Follows the user's choice in the options at once, and the last choice at each start of the worker. */

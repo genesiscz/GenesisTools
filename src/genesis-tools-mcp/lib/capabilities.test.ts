@@ -249,6 +249,14 @@ describe("the tool group table", () => {
             [1, "reading"],
             [1.5, "drawing"],
         ]);
+
+        // Two files that are saved side by side report in turns.
+        tell?.({ message: "reading", done: 3, total: 10 });
+        tell?.({ message: "drawing", done: 2, total: 2 });
+        const values = sent.map(({ progress }) => progress);
+        expect(values).toHaveLength(5);
+        expect(values.every((value, index) => index === 0 || value > values[index - 1])).toBe(true);
+        expect(sent.every(({ progress, total }, index) => index < 2 || progress <= total)).toBe(true);
     });
 
     test("a group loads once, and close calls every loaded group's close, even after one fails", async () => {

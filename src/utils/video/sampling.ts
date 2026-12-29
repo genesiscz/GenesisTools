@@ -31,6 +31,19 @@ export function signedSecondsToMicroseconds(value: string): number {
     return secondsToMicroseconds(value);
 }
 
+/**
+ * The times of frames counted from the first known one. A frame without a time keeps its place, because ffmpeg finds a
+ * frame by its number and numbers this one too; it is shown right after the frame before it, so it takes that time.
+ */
+export function timesFromFirst(absolute: readonly (number | null)[]): number[] {
+    const first = absolute.find((time) => time !== null) ?? 0;
+    let last = 0;
+    return absolute.map((time) => {
+        last = time === null ? last : time - first;
+        return last;
+    });
+}
+
 export function planVideoSamples({
     durationUs,
     fps,
@@ -48,7 +61,7 @@ export function planVideoSamples({
         throw new Error("The length of the video must be more than zero, in whole microseconds");
     }
 
-    const { minFps, maxFps, maxFramesPerImage } = VIDEO_SAMPLING;
+    const { minFps, maxFps, maxFramesPerImage, maxSamples } = VIDEO_SAMPLING;
 
     if (!(fps >= minFps && fps <= maxFps)) {
         throw new Error(`Choose ${minFps} to ${maxFps} frames per second (0.1 is one frame in 10 seconds)`);
@@ -69,6 +82,14 @@ export function planVideoSamples({
     }
 
     const count = Math.ceil(((endUs - startUs) * fps) / 1_000_000);
+
+    // Checked before the array exists: the allocation itself is what stalls.
+    if (count > maxSamples) {
+        throw new Error(
+            `That asks for ${count} frames, and the most is ${maxSamples}: shorten the range or lower the fps`
+        );
+    }
+
     return {
         timestampsUs: Array.from({ length: count }, (_, index) => startUs + (index * 1_000_000) / fps),
         candidates: count,

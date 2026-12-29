@@ -222,6 +222,9 @@ export async function saveMedia(conversation: XConversation, options: SaveMediaO
         },
     });
 
+    // A pool that was stopped gives what it has, which would read as a post with fewer files.
+    options.signal?.throwIfAborted();
+
     for (const outcome of outcomes) {
         if (outcome.file) {
             saved.files.push(outcome.file);

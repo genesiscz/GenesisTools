@@ -1,9 +1,11 @@
+import { logger } from "@genesiscz/utils/logger";
 import { replyCount, type XPart } from "../conversation";
 import { fxPosts } from "../parse/fx";
 import { at, text } from "../parse/pick";
 import { defineDriver, XBusyError, XGoneError, XLoginNeededError, XRefusedError } from "./define";
 import { askJson } from "./http";
 
+const { log } = logger.scoped("x");
 const API = "https://api.fxtwitter.com/2";
 
 /**
@@ -50,6 +52,7 @@ export const fx = defineDriver({
                 }
 
                 // Later pages are a bonus: a failure in the middle keeps what is already read.
+                log.debug({ error, id: ref.id, posts: posts.length }, "a later page of replies failed");
                 const limited = error instanceof XBusyError || error instanceof XRefusedError;
                 return { posts, allReplies: false, ...(limited ? { stopped: error } : {}) };
             }

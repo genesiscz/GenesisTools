@@ -146,7 +146,8 @@ async function openReplies({ ref, replies }: XWant, first: XPart, ctx: XDriverCo
     const opened = new Set([ref.id]);
     let part = first;
     let left = deepRequests(replies);
-    let end: Error | null = null;
+    let agreedUsed = false;
+    let stopped: XPart["stopped"];
     const paid: XDriverContext = {
         ...ctx,
         spend: () => {
@@ -159,7 +160,7 @@ async function openReplies({ ref, replies }: XWant, first: XPart, ctx: XDriverCo
         },
     };
 
-    while (!end && replyCount(ref.id, part.posts) < replies) {
+    while (!agreedUsed && !stopped && replyCount(ref.id, part.posts) < replies) {
         const next = unopened(ref, part.posts, opened).slice(0, DEEP_AT_ONCE);
 
         if (next.length === 0) {
@@ -181,8 +182,13 @@ async function openReplies({ ref, replies }: XWant, first: XPart, ctx: XDriverCo
 
             const { reason } = answer;
 
-            if (reason instanceof DeepEndError || reason instanceof XBusyError || reason instanceof XRefusedError) {
-                end = reason;
+            if (reason instanceof DeepEndError) {
+                agreedUsed = true;
+            } else if (reason instanceof XRefusedError) {
+                stopped = reason;
+            } else if (reason instanceof XBusyError) {
+                // A refusal says more than an empty budget: it starts the rest that every process keeps.
+                stopped ??= reason;
             } else {
                 log.debug({ error: reason, id: next[index].id }, "one reply could not be opened");
             }
@@ -190,8 +196,7 @@ async function openReplies({ ref, replies }: XWant, first: XPart, ctx: XDriverCo
     }
 
     // Answers to answers count here too, so the number of them never proves that every direct reply was seen.
-    const stopped = end instanceof XBusyError || end instanceof XRefusedError ? { stopped: end } : {};
-    return { posts: part.posts, allReplies: first.allReplies, ...stopped };
+    return { posts: part.posts, allReplies: first.allReplies, ...(stopped ? { stopped } : {}) };
 }
 
 /**
