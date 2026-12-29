@@ -157,7 +157,13 @@ export function planCards(rows: readonly PlanRow[]): PlanCard[] {
 
     for (const row of rows) {
         const key = `${row.clipId}@${Math.floor(Date.parse(row.at) / 60_000)}`;
-        cards.set(key, [...(cards.get(key) ?? []), row]);
+        const card = cards.get(key);
+
+        if (card) {
+            card.push(row);
+        } else {
+            cards.set(key, [row]);
+        }
     }
 
     return [...cards.values()].map((list) => ({
@@ -174,7 +180,13 @@ export function planDays(rows: readonly PlanRow[]): Array<{ day: string; cards: 
 
     for (const row of rows) {
         const day = new Date(row.at).toLocaleDateString("en-CA");
-        days.set(day, [...(days.get(day) ?? []), row]);
+        const list = days.get(day);
+
+        if (list) {
+            list.push(row);
+        } else {
+            days.set(day, [row]);
+        }
     }
 
     return [...days].map(([day, list]) => ({ day, cards: planCards(list) }));

@@ -8,7 +8,8 @@ import { type Built, ClipEffect } from "./clip-effect";
 import { shapeOf } from "./clip-shape";
 import { defineFact } from "./conditions";
 import { propose } from "./director";
-import { chatPunchline } from "./effects/chat-punchline";
+import { keptFor } from "./effect-fit";
+import { chatPunchline, saidAround } from "./effects/chat-punchline";
 import { chatStorm } from "./effects/chat-storm";
 import { cutOut } from "./effects/cut-out";
 import { freezeFrame, mayStop } from "./effects/freeze-frame";
@@ -663,4 +664,38 @@ describe("a replay of a moment that is talked over", () => {
 
         expect([why, ...moments.map((item) => item.why)].join(" ")).toContain("words are said");
     });
+});
+
+describe("what a pass over the clips keeps", () => {
+    test("a full cache takes no more, and a clip that is gone gives its room back", () => {
+        const kept = keptFor<number>(2);
+        for (const [index, id] of ["a", "b", "c"].entries()) {
+            kept.set(id, index);
+        }
+
+        expect(["a", "b", "c"].map((id) => kept.get(id))).toEqual([0, 1, undefined]);
+        kept.only(new Set(["b", "c"]));
+        kept.set("c", 2);
+        expect(["a", "b", "c"].map((id) => kept.get(id))).toEqual([undefined, 1, 2]);
+    });
+});
+
+test("finds the words around a second as a look at every word would", () => {
+    const words = Array.from({ length: 300 }, (_, index) => {
+        const fromSec = (index * 53) % 200;
+        return {
+            fromSec,
+            toSec: fromSec + (index % 3),
+            text: index % 4 === 0 ? "ano" : `slovo${"x".repeat(index % 5)}`,
+        };
+    });
+    const around = saidAround(words);
+
+    for (const atSec of [0, 7.5, 60, 199, 260]) {
+        const slow = words
+            .filter((word) => word.toSec <= atSec + 1 && word.fromSec >= atSec - 12)
+            .map((word) => word.text)
+            .filter((word) => word.length >= 5);
+        expect(around(atSec).sort()).toEqual(slow.sort());
+    }
 });

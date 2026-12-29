@@ -7,7 +7,7 @@ import { SCIENCE } from "../science";
 import { type ShotPlan, shotKey } from "../shots";
 import { sentence, videoWith } from "../test-video";
 import { ACTOR_IDS, ACTORS } from "./actors";
-import { viewerFaults } from "./check";
+import { liesOver, viewerFaults } from "./check";
 import { type Clock, guessedClock } from "./clock";
 import { type SceneValues, sceneValues } from "./data";
 import { EXAMPLES, PLAIN_SCENES } from "./guide";
@@ -300,6 +300,12 @@ describe("what a viewer would not like", () => {
                 actors: [{ ...drop, at: "high-right", size: 3 }],
             })
         ).toContain("cut by the edge");
+    });
+
+    test("a small label under a large one is found, whichever stands first", () => {
+        const large = { left: 0, right: 1000, top: 0, bottom: 200 };
+        const small = { left: 950, right: 1050, top: 50, bottom: 150 };
+        expect([liesOver(large, small), liesOver(small, large)]).toEqual([true, true]);
     });
 
     test("a label that flashes, four at once, an act after the end, and a picture in which nothing happens", () => {

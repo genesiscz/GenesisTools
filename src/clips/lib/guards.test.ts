@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import type { MethodDescriptor } from "@genesiscz/utils/api-descriptor";
+import { companionChanges } from "../commands/compilation";
+import { settingsFor } from "../commands/post";
+import { changesOf } from "../commands/typed-values";
+import { withOptions } from "../mcp/genesis-tools";
 import { fights } from "./claims";
 import { propose } from "./director";
 import { bandsOps, coveredBy, ownFace, theirFace } from "./effects/call-faces";
@@ -13,7 +18,7 @@ import { sponsorWarning } from "./effects/sponsor-warning";
 import type { Box, Fact } from "./facts";
 import { gameEnds } from "./games/said";
 import type { Paired } from "./pair";
-import { valueReader } from "./params";
+import { type EffectParam, valueReader } from "./params";
 import { textBox } from "./place-text";
 import { SAFE_ZONE } from "./safe-zone";
 import { contextWith, factsWith, HEAD, heads, speech } from "./test-facts";
@@ -55,6 +60,43 @@ describe("safe zones", () => {
     });
 });
 
+describe("what is typed", () => {
+    test("a setting of a card or of the music without its card or file is refused, not dropped", () => {
+        for (const [flags, missing] of [
+            [{ introLine: "two" }, "--intro"],
+            [{ endLink: "https://example.com", end: "none" }, "--end"],
+            [{ musicVolume: "0.5" }, "--music"],
+        ] as const) {
+            expect(() => companionChanges(flags)).toThrow(`needs ${missing} `);
+        }
+
+        expect(companionChanges({ intro: "Hello" })).toEqual([{ op: "intro", intro: { title: "Hello", seconds: 3 } }]);
+    });
+
+    test("a publisher setting with a misspelled platform is refused", () => {
+        expect(settingsFor("tiktok", ["way=direct", "youtube.way=manual"])).toEqual({ way: "direct" });
+        expect(() => settingsFor("tiktok", ["tikok.way=direct"])).toThrow("platform");
+        expect(() => settingsFor("tiktok", ["a.tiktok.way=direct"])).toThrow("platform");
+    });
+
+    test("options of the wrong kind reach the schema as they are", () => {
+        const method = { positional: ["from", "options"] } as unknown as MethodDescriptor;
+        expect(withOptions(method, { from: 1, dry: true, options: "yes" }).options).toBe("yes");
+        expect(withOptions(method, { from: 1, dry: true }).options).toEqual({ dry: true });
+    });
+
+    test("a number without its digits is refused, never read as zero", () => {
+        const params = [
+            { id: "turn", label: "Turn", kind: "number", min: -5, max: 5, step: 1, default: 1 },
+        ] as unknown as EffectParam[];
+        expect(changesOf(["turn=0"], params)).toEqual({ turn: 0 });
+
+        for (const typed of ["turn", "turn=", "turn= "]) {
+            expect(() => changesOf([typed], params)).toThrow("cannot take");
+        }
+    });
+});
+
 describe("private data", () => {
     test("finds keys, plates and addresses, and leaves scores and versions alone", () => {
         const labels = (text: string) => clipPrivateMatcher(text).map((match) => match.label);
@@ -63,6 +105,9 @@ describe("private data", () => {
         expect(labels("SPZ 1AB 2345")).toEqual(["Licence plate"]);
         expect(labels("BA 123 CD")).toEqual(["Licence plate"]);
         expect(labels("bydlím na Dlouhá 12/3")).toEqual(["Address"]);
+        // A JavaScript word boundary knows no accented first letter.
+        expect(labels("bydlím na Šafaříkova 123/4")).toEqual(["Address"]);
+        expect(labels("Čechova 12/3")).toEqual(["Address"]);
         expect(labels("110 00 Praha")).toEqual(["Address"]);
         expect(labels("120 kills 12/4/6 v1.2.3 · 14 500 Kč")).toEqual([]);
     });

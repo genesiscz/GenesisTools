@@ -111,6 +111,10 @@ export function placeOther({
     return { offsetSec: guessSec, by: "clock", score: there?.score ?? 0 };
 }
 
+/** `offsetSec` is the time in the other movie at the start of this one. */
+export const haveSharedTime = ({ offsetSec, ownSec, otherSec }: Record<"offsetSec" | "ownSec" | "otherSec", number>) =>
+    offsetSec < otherSec && offsetSec + ownSec > 0;
+
 async function alignOther({
     movie,
     ownSec,
@@ -147,6 +151,14 @@ async function alignOther({
     }
 
     const { offsetSec } = place;
+
+    // The allowance above is for the two clocks. A pair has to have some time in common.
+    if (!haveSharedTime({ offsetSec, ownSec, otherSec })) {
+        throw new Error(
+            `These clips share no time: the second recording lies ${Math.abs(offsetSec).toFixed(0)} s from this one`
+        );
+    }
+
     return {
         other: {
             movie: other,

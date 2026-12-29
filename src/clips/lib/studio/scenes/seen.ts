@@ -1,5 +1,5 @@
 import type { Box } from "./brush";
-import type { Stage } from "./stage";
+import type { Member, Stage } from "./stage";
 import { onScreen, type Point, type Size, type View, viewOf } from "./view";
 
 /** What a viewer sees of an actor at one moment, in the picture. For the places of the words and for the check. */
@@ -16,10 +16,21 @@ export interface Seen {
 /** From this size on a face is one that a viewer looks at; the small ones of a crowd are not. */
 const FACE_COUNTS = 34;
 
-export function seenAt(stage: Stage, at: number, view: View, size: Size): Seen[] {
-    return stage.members.flatMap((member, order) => {
-        const state = stage.stateOf(member, at);
+/**
+ * The order of painting: whoever is farther away first, and light before those it falls on; the others stay in the order
+ * of the list. The painter and the check share it, so both see the same actor in front.
+ */
+export function fartherFirst(
+    a: { member: Member; state: { depth: number } },
+    b: { member: Member; state: { depth: number } }
+): number {
+    return a.state.depth - b.state.depth || Number(b.member.role.is === "ray") - Number(a.member.role.is === "ray");
+}
 
+export function seenAt(stage: Stage, at: number, view: View, size: Size): Seen[] {
+    const there = stage.members.map((member) => ({ member, state: stage.stateOf(member, at) }));
+    const rank = new Map([...there].sort(fartherFirst).map(({ member }, index) => [member, index]));
+    return there.flatMap(({ member, state }) => {
         if (state.fade < 0.3 || state.size < 0.05 || member.role.is === "ray") {
             return [];
         }
@@ -47,7 +58,7 @@ export function seenAt(stage: Stage, at: number, view: View, size: Size): Seen[]
                 body: boxOf(member.actor.body),
                 face: seen && seen.right - seen.left > FACE_COUNTS ? seen : null,
                 middle,
-                order: order + (state.behind ? -1000 : 0),
+                order: (rank.get(member) ?? 0) + (state.behind ? -1000 : 0),
             },
         ];
     });

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { boxSchema } from "../facts";
 import { clipsDir } from "../paths";
@@ -74,7 +75,14 @@ export function readPieces(dir: string, stage: Stage): Piece[] {
     return names
         .flatMap((name) => {
             const raw: unknown = SafeJSON.parse(readFileSync(join(dir, name), "utf8"), { strict: true });
-            return versionSchema.parse(raw).version === STAGE_VERSION[stage] ? [pieceSchema.parse(raw)] : [];
+            const { version } = versionSchema.parse(raw);
+
+            if (version !== STAGE_VERSION[stage]) {
+                logger.debug({ dir, name, version }, "[clips] a saved piece of another version counts as not read");
+                return [];
+            }
+
+            return [pieceSchema.parse(raw)];
         })
         .sort((a, b) => a.fromSec - b.fromSec);
 }

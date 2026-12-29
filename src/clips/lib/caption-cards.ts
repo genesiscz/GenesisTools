@@ -223,7 +223,10 @@ export function cardsOf<W extends CardWord>(
         const start = group[0].fromSec;
         const end = Math.max(group.at(-1)?.toSec ?? start, start + LEAST_SEC);
         const usual = Math.min(next, next - end < SHORT_PAUSE_SEC ? next : end + AFTER_SEC, durationSec);
-        const card = { fromSec: start, toSec: Math.max(usual, start + LEAST_SEC), words: group };
+        // The shortest card never stands into the next one or past the clip. Words said at the same second keep it.
+        const bound = Math.min(next, durationSec);
+        const least = bound > start ? Math.min(start + LEAST_SEC, bound) : start + LEAST_SEC;
+        const card = { fromSec: start, toSec: Math.max(usual, least), words: group };
         const need = (now: readonly CardWord[]) => lettersOf(now) / READ_CHARS_PER_SEC;
 
         if (card.toSec - card.fromSec < need(group)) {

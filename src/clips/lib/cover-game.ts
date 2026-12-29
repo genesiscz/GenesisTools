@@ -81,7 +81,7 @@ export function lookAt(picture: Picture, crop: Box): { shows: number; light: num
 async function clearest(
     facts: FactsFile,
     { span, atSec, crop, signal }: { span: SceneSpan; atSec: number; crop: Box; signal?: AbortSignal }
-): Promise<{ sec: number; light: number }> {
+): Promise<{ sec: number; light: number } | null> {
     const range = {
         fromSec: Math.max(span.fromSec, atSec - REACH_SEC),
         toSec: Math.min(span.toSec, atSec + REACH_SEC, facts.durationSec),
@@ -90,14 +90,43 @@ async function clearest(
     const pictures = await readPictures({ movie: facts.movie, fps: FPS, range, signal });
     const [best] = pictures.list
         .map((picture, index) => ({ sec: secondOf(pictures, index), picture }))
-        .filter(({ sec }) => kept.some(({ fromSec, toSec }) => sec >= fromSec && sec <= toSec))
+        .filter(({ sec }) => keptAt(kept, sec) !== undefined)
         .map(({ sec, picture }) => {
             const near = 1 / (1 + Math.abs(sec - atSec) / 12);
             const { shows, light } = lookAt(picture, crop);
             return { sec, light, score: shows * (0.5 + 0.5 * near) };
         })
         .sort((a, b) => b.score - a.score);
-    return best ?? { sec: atSec, light: LIGHT };
+
+    if (best) {
+        return best;
+    }
+
+    const sec = nearestKept(kept, span, atSec);
+    return sec === null ? null : { sec, light: LIGHT };
+}
+
+type Kept = { fromSec: number; toSec: number };
+
+const keptAt = <K extends Kept>(kept: readonly K[], sec: number): K | undefined =>
+    kept.find(({ fromSec, toSec }) => sec >= fromSec && sec <= toSec);
+
+/** The second that plays in the clip and lies in the scene, nearest to the wanted one. Null: all of the scene is cut. */
+export function nearestKept(kept: readonly Kept[], span: Kept, atSec: number): number | null {
+    const seconds = kept.flatMap(({ fromSec, toSec }) => {
+        const from = Math.max(fromSec, span.fromSec);
+        const to = Math.min(toSec, span.toSec);
+        return to > from ? [clamp(atSec, from, to)] : [];
+    });
+    return seconds.sort((a, b) => Math.abs(a - atSec) - Math.abs(b - atSec))[0] ?? null;
+}
+
+/** Where to look for the picture: at the wanted second and around it, never outside the piece that plays. */
+export function looksAt(kept: readonly Kept[], span: Kept, atSec: number): number[] {
+    const piece = keptAt(kept, atSec) ?? span;
+    const from = Math.max(span.fromSec, piece.fromSec);
+    const to = Math.min(span.toSec, piece.toSec);
+    return LOOKS_SEC.map((off) => clamp(atSec + off, from, to));
 }
 
 /** The loudest second of the clip and the scene with a game that it lies in, else the longest one. */
@@ -131,7 +160,13 @@ export async function makeGameStill(facts: FactsFile, signal?: AbortSignal): Pro
     const source = { width: info.displayWidth || info.width, height: info.displayHeight || info.height };
     const seen = gameIn(facts, span, [span.boxes.camera], span.cutOut);
     const box = gameCut({ aspect: ASPECT, source, ...seen }).crop;
-    const { sec: atSec, light } = await clearest(facts, { ...place, crop: box, signal });
+    const found = await clearest(facts, { ...place, crop: box, signal });
+
+    if (!found) {
+        return null;
+    }
+
+    const { sec: atSec, light } = found;
     const lift = clamp(LIGHT / Math.max(1, light), 1, MOST_LIFT);
     const { x, y, width, height } = box;
     const crop = `crop=iw*${width}:ih*${height}:iw*${x}:ih*${y},scale=${WIDTH}:-2${lift > 1.05 ? `,eq=gamma=${lift.toFixed(2)}` : ""}`;
@@ -140,8 +175,10 @@ export async function makeGameStill(facts: FactsFile, signal?: AbortSignal): Pro
     mkdirSync(dir, { recursive: true });
     const made: string[] = [];
 
-    for (const [index, off] of LOOKS_SEC.entries()) {
-        const at = clamp(atSec + off, span.fromSec, Math.min(span.toSec, last));
+    const kept = spansNow({ movie: facts.movie, durationSec: facts.durationSec });
+
+    for (const [index, look] of looksAt(kept, span, atSec).entries()) {
+        const at = Math.min(look, last);
         const path = join(dir, `.game-${index}.jpg`);
         const picture = ["-frames:v", "1", "-vf", crop, "-q:v", "3", path];
         await runVideoCommand({

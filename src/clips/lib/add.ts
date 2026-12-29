@@ -126,6 +126,32 @@ async function finish(
     return { clip, words };
 }
 
+/** Whether two files hold the same bytes. Read in pieces, and the first difference ends it. */
+async function sameContent(one: string, other: string): Promise<boolean> {
+    if (!existsSync(other) || statSync(one).size !== statSync(other).size) {
+        return false;
+    }
+
+    const size = statSync(one).size;
+    const step = 4 * 1024 * 1024;
+
+    for (let from = 0; from < size; from += step) {
+        const [a, b] = await Promise.all(
+            [one, other].map((path) =>
+                Bun.file(path)
+                    .slice(from, from + step)
+                    .arrayBuffer()
+            )
+        );
+
+        if (!Buffer.from(a).equals(Buffer.from(b))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 async function addFile(options: AddOptions): Promise<CutResult> {
     const input = resolve(options.input);
     const stat = statSync(input);
@@ -136,8 +162,14 @@ async function addFile(options: AddOptions): Promise<CutResult> {
 
     const stem = basename(input, extname(input));
     const hash = createHash("sha1").update(`${input}:${stat.size}`).digest("hex").slice(0, 6);
-    const id = `${clipIdFrom(stem).slice(0, 40)}-${hash}`;
-    const known = savedClip(id);
+    let id = `${clipIdFrom(stem).slice(0, 40)}-${hash}`;
+    let known = savedClip(id);
+
+    // The same path and size can hold another export. A file that was written after the import is compared.
+    if (known && stat.mtimeMs > Date.parse(known.createdAt) && !(await sameContent(input, known.movie))) {
+        id = `${id}-${Math.round(stat.mtimeMs).toString(36)}`;
+        known = savedClip(id);
+    }
 
     if (known) {
         return finish(known, options);

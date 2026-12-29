@@ -306,6 +306,19 @@ describe("reaction first", () => {
         expect(takenBy(teaser.ops).some((text) => overlap(text.box, { ...PERSON, x: 0.3, width: 0.4 }))).toBe(false);
     });
 
+    test("a teaser that was moved is judged by the layout where it stands now", () => {
+        const [whole] = WHOLE_CLIP;
+        const layout = [
+            { ...whole, fromSec: 0, toSec: 12 },
+            { ...whole, fromSec: 12, toSec: 30 },
+        ];
+        const facts = factsWith([...face, laugh, loud]);
+        const scene = contextWith({ layout });
+        const moment = { fromSec: 18, toSec: 20, peakSec: 18.2, score: 1, sure: 1, say: "", parts: [] };
+        const own = { ...scene.values(reactionFirst.id, reactionFirst.params), when: { fromSec: 6, toSec: 8 } };
+        expect(reactionFirst.build(moment, own, { facts, context: scene })).toMatchObject({ fromSec: 0, toSec: 2 });
+    });
+
     test("a loud voice alone, a reaction at the start and a hidden face give none", () => {
         expect(reactionFirst.propose(factsWith([...face, loud]), context)).toEqual([]);
         const early = { ...laugh, fromSec: 2, toSec: 4 };

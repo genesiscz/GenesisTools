@@ -1,6 +1,7 @@
 import { mediaOffers } from "@genesiscz/utils/ai/catalog/media";
 import { voicesHeardIn } from "@genesiscz/utils/ai/media/voice-prints";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { shellWord } from "@genesiscz/utils/shell/quote";
 import type { Clip } from "../clip";
 import { type Extras, extrasIn, extrasOf, isAccepted } from "./extras";
 import { contentOf, type MadeFile, madeFile } from "./made-files";
@@ -39,7 +40,7 @@ function fileFault(video: StudioVideo, file: MadeFile | null, movie: string): Po
         return isAccepted(video, copyOf(movie))
             ? []
             : fault(
-                  `This file is a changed copy of the video "${video.question}", so nobody knows what it says now. Export the video again, or watch the copy and say yes to it in a terminal: ${toolCommand("clips studio check")} ${video.id} --ask --movie "${movie}"`
+                  `This file is a changed copy of the video "${video.question}", so nobody knows what it says now. Export the video again, or watch the copy and say yes to it in a terminal: ${toolCommand("clips studio check")} ${video.id} --ask --movie ${shellWord(movie)}`
               );
     }
 

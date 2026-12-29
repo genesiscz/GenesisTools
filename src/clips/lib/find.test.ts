@@ -1,7 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { CLIP_PROVIDERS } from "@app/video/clips/providers";
+import type { Vod } from "@app/video/clips/types";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
     type Candidate,
@@ -16,7 +19,7 @@ import { chatPathOf, chatStamp, isCandidatesOutdated, ratedWith } from "./chat-l
 import { messagesOf } from "./chat-messages";
 import { CHAT_DELAY_SEC, type ChatEvent, readChatEvents } from "./chat-signal";
 import { locateCandidate } from "./cut";
-import { mergeCandidates } from "./find";
+import { findCandidates, mergeCandidates } from "./find";
 import { findMoments } from "./find-score";
 import { momentsOfHeatmap } from "./heatmap";
 import { cutPointsOf } from "./measure/cut-points";
@@ -24,6 +27,7 @@ import { type SignalsFile, saveSignals } from "./measure/results";
 import { byStep, stepOf } from "./moment-order";
 import { clipsDir } from "./paths";
 import { addRangeCandidate } from "./range-candidate";
+import * as recordingTrack from "./reader/recording-track";
 import { mainReason, type Reason, type Why, whyFromWords } from "./reasons";
 import { goodChat, isStaleChat, noteChatFile, noteRecording, readRecording } from "./recording";
 import {
@@ -40,6 +44,7 @@ import { SIGNALS, type SignalId } from "./signals";
 import { Tracks } from "./signals/tracks";
 import type { SignalSpan } from "./signals/types";
 import { streamTitle } from "./stream-title";
+import * as viewerClips from "./viewer-clips";
 import { withoutStream } from "./viewer-moments";
 import { wordMatcher } from "./words";
 
@@ -680,5 +685,69 @@ describe("the edges of a proposed moment", () => {
             ["b", 2],
             ["a", 1],
         ]);
+    });
+});
+
+describe("a marker between two timed words", () => {
+    test("ends the word before it", () => {
+        const segs = [
+            { utf8: "one ", tOffsetMs: 0 },
+            { utf8: "[ __ ] ", tOffsetMs: 1000 },
+            { utf8: "two", tOffsetMs: 3000 },
+        ];
+        const events = [{ tStartMs: 1000, dDurationMs: 5000, segs }];
+        const [first] = parseJson3(SafeJSON.stringify({ events }, { strict: true }));
+        expect(first.words?.map(({ end }) => end)).toEqual([2, 6]);
+    });
+});
+
+test("a mark after the asked range gives no moment", () => {
+    const captions = { marks: [15], lines: [], language: "cs" };
+    const asked = { durationSec: 100, fromSec: 0, toSec: 10, limit: 5 };
+    expect(momentsOfCaptions({ captions, loudness: null, ...asked })).toEqual([]);
+});
+
+describe("a second that may not be a moment", () => {
+    test("takes no place under the limit", () => {
+        const events = [...calmChat(3600), ...burst(900, 16, ["laugh"]), ...burst(2400, 12, ["laugh"])].sort(
+            (a, b) => a.atSec - b.atSec
+        );
+        const input = { events, loudness: null, fromSec: 0, toSec: 3600, baselineFromSec: 0, limit: 1 };
+        const [best] = findMoments(input);
+        const next = findMoments({ ...input, isLeftOut: (atSec) => atSec === best.peakSec });
+        expect(next).toHaveLength(1);
+        expect(next[0].peakSec).not.toBe(best.peakSec);
+    });
+});
+
+describe("a search by words", () => {
+    test("asks for no clips of viewers", async () => {
+        const folder = mkdtempSync(join(tmpdir(), "clips-by-words-"));
+        const before = env.tools.getHome();
+        env.testing.set("GENESIS_TOOLS_HOME", folder);
+        const vod = {
+            ...{ id: "2700000001", title: "Night", channel: "streamer-a", durationSec: 600, live: false },
+            ...{ provider: "twitch", site: "twitch", pageUrl: "https://www.twitch.tv/videos/2700000001" },
+            startedAt: null,
+        };
+        const spies = [
+            spyOn(CLIP_PROVIDERS.twitch, "fetchVod").mockResolvedValue(vod as unknown as Vod),
+            spyOn(CLIP_PROVIDERS.twitch, "refusal").mockResolvedValue(null),
+            spyOn(recordingTrack, "trackOf").mockResolvedValue(null as never),
+        ];
+        const viewers = spyOn(viewerClips, "readViewerClips").mockRejectedValue(new Error("not asked"));
+
+        try {
+            const url = "https://www.twitch.tv/videos/2700000001";
+            await findCandidates({ url, by: "words", sound: false, limit: 5 });
+            expect(viewers).not.toHaveBeenCalled();
+        } finally {
+            for (const spy of [...spies, viewers]) {
+                spy.mockRestore();
+            }
+
+            env.testing.set("GENESIS_TOOLS_HOME", before);
+            rmSync(folder, { recursive: true, force: true });
+        }
     });
 });

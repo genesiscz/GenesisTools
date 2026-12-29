@@ -27,7 +27,7 @@ import {
     softerIn,
     touches,
 } from "./rude-words";
-import { saidAt } from "./said-rudely";
+import { saidFinder } from "./said-rudely";
 
 /** What a level, a click on one word or a new way to hide it changes about a clip. Each is one step of the undo. */
 
@@ -146,6 +146,7 @@ function chosenOf(state: ClipState, { ids = [], at = [] }: Which): Chosen[] {
 
         return word;
     });
+    const saidThere = saidFinder(facts, context);
     const said = at.map((atSec): Chosen => {
         const spoken = words.filter(({ kind }) => kind === "word");
         const known =
@@ -156,7 +157,7 @@ function chosenOf(state: ClipState, { ids = [], at = [] }: Which): Chosen[] {
             return known;
         }
 
-        const { word, text } = saidAt(facts, atSec, context);
+        const { word, text } = saidThere(atSec);
 
         if (!context.kept.some((part) => part.fromSec < word.toSec && part.toSec > word.fromSec)) {
             throw new Error(`${text ? `"${text}"` : "This second"} is cut out of the clip, so nobody hears it`);

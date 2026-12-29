@@ -90,6 +90,15 @@ function hiddenHere(
         wrote[hiddenKey(part.id)] = isUntouched ? shaOf(part) : (known ?? shaOf(part));
     }
 
+    // A part that left the clip leaves the shape too, unless he changed or added it here.
+    const atHome = new Set(home.map(({ id }) => id));
+
+    for (const [id, mine] of own) {
+        if (!atHome.has(id) && shaOf(mine) === before[hiddenKey(id)]) {
+            own.delete(id);
+        }
+    }
+
     return { list: [...own.values()], wrote };
 }
 

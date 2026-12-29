@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { requireRecorderPart, runFaceProcess } from "@app/recorder/lib/library";
 import { probeVideo } from "@genesiscz/utils/video/probe";
@@ -6,7 +6,7 @@ import type { Audience } from "../audience/levels";
 import { type ClipChannel, readChannels } from "../channels";
 import { checkMovie } from "../check-clip";
 import type { Clip } from "../clip";
-import { clipName } from "../clip-name";
+import { clipName, nameIfTitled } from "../clip-name";
 import { clipIdFrom } from "../cut";
 import { exportClip } from "../export-clip";
 import type { ExportLoudness } from "../export-loudness";
@@ -33,12 +33,25 @@ export interface CaptionOptions {
 }
 
 /** The text under the post: title, who it is, and the tags that his programme asks for. */
-export async function captionOf(clip: Clip, { title, channel, platform }: CaptionOptions = {}) {
+export async function captionOf(clip: Clip, options: CaptionOptions = {}) {
+    keepTitle(clip, options);
+    return writtenCaption(clip, options);
+}
+
+function keepTitle(clip: Clip, { title }: CaptionOptions): void {
     if (title !== undefined) {
         savePostChoice(clip.movie, { title });
     }
+}
 
-    const { caption, notes } = await postCaption({ clip, channel: channelOf(channel), platform: platform ?? null });
+/** The caption with the title of these options, before anything of it is saved. */
+async function writtenCaption(clip: Clip, { title, channel, platform }: CaptionOptions) {
+    const { caption, notes } = await postCaption({
+        clip,
+        channel: channelOf(channel),
+        platform: platform ?? null,
+        title,
+    });
     return { caption, notes };
 }
 
@@ -56,6 +69,8 @@ export interface ExportOptions extends CaptionOptions {
     signal?: AbortSignal;
 }
 
+const captionPathOf = (movie: string) => movie.replace(/\.mp4$/, ".txt");
+
 /** Renders the finished clip in full size and puts it with its caption into a folder. */
 export async function finishClip(clip: Clip, options: ExportOptions = {}) {
     const { to, name, replace = false, channel, platform } = options;
@@ -67,12 +82,17 @@ export async function finishClip(clip: Clip, options: ExportOptions = {}) {
         throw new Error(`Give the folder with its whole path, not "${to}"`);
     }
 
-    const { caption, notes } = await captionOf(clip, options);
-    const stem = clipIdFrom(name ?? clipName(clip).text).slice(0, 60);
+    const { caption, notes } = await writtenCaption(clip, options);
+    const { title } = options;
+    const called = name ?? (title === undefined ? clipName(clip).text : nameIfTitled(clip, title));
+    const stem = clipIdFrom(called).slice(0, 60);
     const target = to ? join(to, `${stem}.mp4`) : null;
 
-    if (target && existsSync(target) && !replace) {
-        throw new Error(`${target} is there already. Give another name, or replace: true`);
+    // The caption goes beside the movie, so a person's own file of that name counts too.
+    const taken = target && !replace ? [target, captionPathOf(target)].find((path) => existsSync(path)) : undefined;
+
+    if (taken) {
+        throw new Error(`${taken} is there already. Give another name, or replace: true`);
     }
 
     requireRecorderPart("export a clip");
@@ -90,16 +110,19 @@ export async function finishClip(clip: Clip, options: ExportOptions = {}) {
         signal,
     });
     const renderSec = Math.round((Date.now() - started) / 100) / 10;
+    // Only now: an export that was refused or failed leaves the title as it was.
+    keepTitle(clip, options);
     await markChangedPlans(LIVE_POSTING, clip.id, signal);
     const movie = target ?? made;
-    const words = movie.replace(/\.mp4$/, ".txt");
+    const words = captionPathOf(movie);
 
     if (target && to) {
         mkdirSync(to, { recursive: true });
-        copyFileSync(made, target);
+        // A file that came up while the movie rendered stays too.
+        copyFileSync(made, target, replace ? 0 : constants.COPYFILE_EXCL);
     }
 
-    writeFileSync(words, `${caption}\n`);
+    writeFileSync(words, `${caption}\n`, { flag: target && !replace ? "wx" : "w" });
     const facts = await probeVideo({ input: movie, hdr: "allow", signal });
     const rules = channel
         ? await checkMovie({ movie: made, channel: channelOf(channel), platform: platform ?? null, caption, signal })

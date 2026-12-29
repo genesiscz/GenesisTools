@@ -34,7 +34,12 @@ const HIDDEN = /\p{L}\*+\p{L}?/u;
 
 const round = (seconds: number) => Math.round(seconds * 1000) / 1000;
 
-function runs(words: readonly Spoken[], list: ReadonlySet<string>): LooseSpan[] {
+/** Fillers that follow each other are one span, unless `joins` says that something stands between them. */
+function runs(
+    words: readonly Spoken[],
+    list: ReadonlySet<string>,
+    joins: (run: LooseSpan, next: Spoken) => boolean
+): LooseSpan[] {
     const spans: LooseSpan[] = [];
     let isRun = false;
 
@@ -46,7 +51,7 @@ function runs(words: readonly Spoken[], list: ReadonlySet<string>): LooseSpan[] 
 
         const last = spans.at(-1);
 
-        if (isRun && last) {
+        if (isRun && last && joins(last, word)) {
             last.toSec = word.toSec;
             last.text = `${last.text} ${word.text}`;
         } else {
@@ -86,10 +91,13 @@ export function looseWords(
         sounds: Object.values(FILLER_WORDS).flatMap(({ sounds }) => sounds),
         words: [],
     };
+    // A run is cut out as one stretch, so it takes no long pause with it and reaches over no cut.
+    const joins = (run: LooseSpan, next: Spoken) =>
+        next.fromSec - run.toSec < pauseSec && isIn({ fromSec: run.fromSec, toSec: next.toSec });
     return {
         pauses,
-        sounds: runs(spoken, new Set(lists.sounds.map(foldWord))),
-        fillers: runs(spoken, new Set(lists.words.map(foldWord))),
+        sounds: runs(spoken, new Set(lists.sounds.map(foldWord)), joins),
+        fillers: runs(spoken, new Set(lists.words.map(foldWord)), joins),
         swears: spoken
             .filter(({ text }) => swearLevel(text) === "strong" || HIDDEN.test(text))
             .map(({ fromSec, toSec, text }) => ({ fromSec, toSec, text })),

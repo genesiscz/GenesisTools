@@ -1,5 +1,6 @@
 import { hashOf } from "@genesiscz/utils/ai/media/order";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { readResponseTextBounded } from "@genesiscz/utils/http/checked-response";
 import { htmlToText, titleOfHtml } from "@genesiscz/utils/markdown/html-to-text";
 import { loadSignal } from "@genesiscz/utils/process/child-scope";
 import { changeScript } from "./orders";
@@ -37,11 +38,9 @@ export const loadPage: LoadPage = async (url, signal) => {
         throw new Error(`${url} is ${type || "no text"}. Only a page with text can be a source for now.`);
     }
 
-    const html = await answer.text();
-
-    if (html.length > MOST_BYTES) {
-        throw new Error(`${url} is too large for a source`);
-    }
+    const html = await readResponseTextBounded({ response: answer, maxBytes: MOST_BYTES }).catch((error) => {
+        throw new Error(`${url} could not be taken as a source. ${error instanceof Error ? error.message : error}`);
+    });
 
     return { html, url: answer.url || url };
 };

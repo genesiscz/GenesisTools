@@ -508,7 +508,8 @@ function captionOf({
     const { words } = card;
     const z = Math.max(...words.map((word) => word.z));
     const { typed, speaker } = words[0];
-    const large = (own.capitals ?? "loud") === "loud" && look.type.case === "typed" && z >= LOUD_Z && !typed;
+    const loud = (own.capitals ?? "loud") === "loud" && look.type.loud !== false;
+    const large = loud && look.type.case === "typed" && z >= LOUD_Z && !typed;
     const said = words.map((word) => word.text).join(" ");
     const shown = typed ? said : said.replace(/[.,:;]+$/u, "");
     const usual = clamp(SIZE.usual + (own["loud-larger"] ? SIZE.perZ * z : 0), SIZE.min, SIZE.max);

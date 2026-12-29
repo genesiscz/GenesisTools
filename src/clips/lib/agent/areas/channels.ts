@@ -21,7 +21,20 @@ export interface ChannelRow {
     published: number;
 }
 
-function rowOf(channel: ClipChannel): ChannelRow {
+/** How many clips went out to each channel, from one read of the publications. */
+export function publishedByChannel(
+    publications: ReadonlyArray<{ channelId: string }> = listPublications()
+): ReadonlyMap<string, number> {
+    const counts = new Map<string, number>();
+
+    for (const { channelId } of publications) {
+        counts.set(channelId, (counts.get(channelId) ?? 0) + 1);
+    }
+
+    return counts;
+}
+
+function rowOf(channel: ClipChannel, published: ReadonlyMap<string, number>): ChannelRow {
     const { scope } = channel;
     return {
         id: channel.id,
@@ -32,20 +45,23 @@ function rowOf(channel: ClipChannel): ChannelRow {
             channel.accounts.flatMap(({ platform, audience }) => (audience ? [[platform, audience]] : []))
         ),
         signedIn: channel.accounts.filter((account) => account.connection).map((account) => account.platform),
-        published: listPublications().filter((item) => item.channelId === channel.id).length,
+        published: published.get(channel.id) ?? 0,
     };
 }
 
-const rows = () => readChannels().channels.map(rowOf);
+function rows(): ChannelRow[] {
+    const published = publishedByChannel();
+    return readChannels().channels.map((channel) => rowOf(channel, published));
+}
 
 function rowNamed(id: string): ChannelRow {
-    const row = rows().find((item) => item.id === id);
+    const channel = readChannels().channels.find((item) => item.id === id);
 
-    if (!row) {
+    if (!channel) {
         throw new Error(`The channel ${id} was not saved`);
     }
 
-    return row;
+    return rowOf(channel, publishedByChannel());
 }
 
 const accountsOf = (urls: Record<string, string> = {}) =>

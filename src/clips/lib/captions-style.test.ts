@@ -6,7 +6,7 @@ import { layoutCard } from "@genesiscz/utils/recording-editor/text-layout";
 import { textLookSchema } from "@genesiscz/utils/recording-editor/text-look";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { accentOf } from "./accent-word";
-import { type CardWord, cardsAround, cardsOf, groupWords, rateOf } from "./caption-cards";
+import { type CardWord, cardsAround, cardsOf, groupWords, rateOf, usualSize } from "./caption-cards";
 import { helped, helpFor, LEAST_CONTRAST, letterContrast } from "./caption-contrast";
 import { calmPath, pathAt } from "./caption-follow";
 import { captionStyles, readStyle, STYLE_PARAMS, styledLook, writeStyle } from "./caption-style";
@@ -488,5 +488,46 @@ describe("what a card may not do", () => {
         const words = [{ text: "Coffee" }, { text: "Guy," }];
         const viewers = new Set(["coffee_guy_99"]);
         expect(withoutViewers(words, { viewers }).map(({ text }) => text)).toEqual(["•••", "•••,"]);
+    });
+});
+
+describe("a part that is switched off", () => {
+    const look = textLookSchema.parse({ fill: { color: "#FFFFFF" } });
+
+    test("stays off when its saved shape or colour is applied too", () => {
+        const off = writeStyle(look, { box: "none", "box-color": "#123456", edge: 0, "edge-color": "#123456" });
+        expect(off.box).toBeUndefined();
+        expect(off.outline).toEqual([]);
+    });
+});
+
+test("capitals that he set to Nothing stay Nothing when the look is read again", () => {
+    const look = writeStyle(textLookSchema.parse(libraryLook("jumping-box")), { capitals: "none" });
+    expect(readStyle(look).capitals).toBe("none");
+    expect(readStyle(writeStyle(look, { capitals: "loud" })).capitals).toBe("loud");
+});
+
+describe("the end of a short card and a box that shows through", () => {
+    const said = (text: string, fromSec: number, speaker: number) => ({
+        ...{ text, fromSec, toSec: fromSec + 0.02, z: 0, speaker },
+    });
+
+    test("the shortest card stands into neither the next one nor past the clip", () => {
+        const { cards } = cardsOf([said("one", 1, 0), said("two", 1.05, 1), said("three", 9.96, 0)], usualSize(4), 10);
+        expect(cards.map(({ toSec }) => toSec)).toEqual([1.05, expect.any(Number), 10]);
+    });
+
+    test("a bright picture through a box counts against the letters", () => {
+        const half = (opacity: number) =>
+            textLookSchema.parse({
+                ...look("film"),
+                outline: [],
+                fill: { color: "#FFFFFF" },
+                box: { around: "line", shape: "round", color: "#101014", opacity, padX: 0.3, padY: 0.16 },
+            });
+        const white = { bright: 255, brightest: 255, darkest: 255, rough: 0 };
+        expect(letterContrast(half(1), white)).toBeGreaterThan(15);
+        expect(letterContrast(half(0.5), white) ?? 0).toBeLessThan(LEAST_CONTRAST);
+        expect(letterContrast(half(0.66), white) ?? 0).toBeGreaterThanOrEqual(LEAST_CONTRAST);
     });
 });

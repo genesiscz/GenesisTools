@@ -51,6 +51,10 @@ const savedSchema = z.object({ version: z.literal(1), key: z.string(), spans: z.
 
 const savedKey = (path: string) => readJsonFile(path, savedSchema)?.key;
 
+/** The spans that were saved with a preview when it was rendered; null for a movie that has none, such as an export. */
+export const savedSpansOf = (movie: string): PreviewSpan[] | null =>
+    readJsonFile(movie.replace(/\.mp4$/, ".json"), savedSchema)?.spans ?? null;
+
 export interface PreviewPlan {
     project: EditProject;
     spans: PreviewSpan[];

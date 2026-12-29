@@ -201,8 +201,10 @@ async function findInVod(
     const known = { id: key, site: source.site };
     const chat = chatPathOf({ vod: known, dir, durationSec, fromSec, toSec });
     const rated = ratedWith({ ...known, chat, streamer });
-    const events = rated.chatStamp ? readChatEvents(chat, matcherFor(streamer)) : null;
-    const clipped = await clippedMoments(source.site, source.id, dir, signal);
+    // A search by words ranks what is said alone, so it asks for no clips of viewers and scores no other signal.
+    const byWords = options.by === "words";
+    const events = rated.chatStamp && !byWords ? readChatEvents(chat, matcherFor(streamer)) : null;
+    const clipped = byWords ? [] : await clippedMoments(source.site, source.id, dir, signal);
     let loudness: Loudness | null = null;
 
     if (options.sound) {
@@ -214,17 +216,19 @@ async function findInVod(
         }
     }
 
-    const measured = readSignals(key);
-    const isStill = stillAt(measured);
+    const measured = byWords ? undefined : readSignals(key);
     // The sound and the chat of a stream that runs at another site, over a poster: nobody could show what they mean.
-    const heard = findMoments({
-        events,
-        loudness,
-        fromSec,
-        toSec,
-        baselineFromSec: historyFrom,
-        limit: options.limit,
-    }).filter(({ peakSec }) => !isStill(peakSec));
+    const heard = byWords
+        ? []
+        : findMoments({
+              events,
+              loudness,
+              fromSec,
+              toSec,
+              baselineFromSec: historyFrom,
+              limit: options.limit,
+              isLeftOut: stillAt(measured),
+          });
     const shown = measured ? momentsOfSignals(measured, { fromSec, toSec, limit: options.limit }) : [];
     const inside = clipped.filter((moment) => moment.peakSec >= fromSec && moment.peakSec < toSec);
     const hasChat = events !== null;
@@ -235,14 +239,13 @@ async function findInVod(
     );
     const levels = loudness?.fromSec === 0 ? loudness.db : null;
     const said = track?.from ? momentsOfTrack(key, track, { fromSec, toSec, limit: options.limit, levels }) : [];
-    const note = signalNote(hasChat, loudness !== null);
-    const all =
-        options.by === "words"
-            ? said
-            : joinMoments(joinWords({ others: joinSignals({ heard, shown, hasChat }), said, hasChat }), inside);
+    const note = byWords ? [] : signalNote(hasChat, loudness !== null);
+    const all = byWords
+        ? said
+        : joinMoments(joinWords({ others: joinSignals({ heard, shown, hasChat }), said, hasChat }), inside);
     const moments = asChosen(all, streamer)
         .slice(0, options.limit)
-        .map((moment) => ({ ...moment, reasons: [...moment.reasons, ...(options.by === "words" ? [] : note)] }));
+        .map((moment) => ({ ...moment, reasons: [...moment.reasons, ...note] }));
     return store(
         {
             words: track ? wordsNote(track) : undefined,

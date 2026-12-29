@@ -1,10 +1,21 @@
 import { join } from "node:path";
 import { transcriptCachePath } from "@genesiscz/utils/recording-editor/project";
+import { assertTestSafePath } from "@genesiscz/utils/storage/real-home-guard";
 import { inThisHome, toolDataDir } from "@genesiscz/utils/storage/root";
+import { isTestProcess } from "@genesiscz/utils/test-process";
 
-/** Everything the tool saves is below `~/.genesis-tools/clips/`. */
+/**
+ * Everything the tool saves is below `~/.genesis-tools/clips/`. The tool also makes folders and movies there itself, past
+ * the shared function that writes a file and its guard, so in a test the folder itself refuses to be the real one.
+ */
 export function clipsDir(...parts: string[]): string {
-    return toolDataDir("clips", ...parts);
+    const path = toolDataDir("clips", ...parts);
+
+    if (isTestProcess()) {
+        assertTestSafePath(path, "work in");
+    }
+
+    return path;
 }
 
 /** A path below the clips folder is saved as "~clips/clips/<id>/movie.mp4", so a copied or moved home still opens. */

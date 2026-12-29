@@ -168,6 +168,16 @@ describe("the words of a clip as they are now", () => {
         expect(saidLines(movie)?.[0].fixed).toBe(false);
     });
 
+    it("replaces nothing by itself where there is no dictionary to ask", () => {
+        const before = new Date(Date.now() - 60_000);
+        const transcriptPath = join(movie, "..", "movie.transcript.json");
+        learnWords("streamer-nodict", [{ was: "quer", now: "kver" }], { now: before });
+        learnWords("streamer-nodict", [{ was: "quer", now: "kver" }], { now: before });
+        expect(heardListFor("streamer-nodict", transcriptPath, "/nowhere/words")).toEqual([]);
+        learnWords("streamer-nodict", [{ was: "quer", now: "kver" }], { now: before, always: true });
+        expect(heardListFor("streamer-nodict", transcriptPath, "/nowhere/words")).toHaveLength(1);
+    });
+
     // The list of English words is a file of macOS.
     it.skipIf(!existsSync("/usr/share/dict/words"))(
         "never replace an English word that nobody asked to with always, and a correction back forgets",
@@ -205,6 +215,27 @@ it("lets a clip lose its pauses and fillers, and only what plays counts", () => 
     expect(loose.sounds.map((span) => span.text)).toEqual(["ehm"]);
     expect(loose.fillers).toEqual([{ fromSec: 0.4, toSec: 1, text: "jako Jako," }]);
     expect(looseWords(words, { plays, language: "xx", pauseSec: 5 })).toMatchObject({ pauses: [], fillers: [] });
+});
+
+describe("fillers that follow each other", () => {
+    it("stay two spans when a pause or a cut stands between them", () => {
+        const sounds = (words: SaidWord[], plays: Array<{ fromSec: number; toSec: number }>) =>
+            looseWords(words, { plays, language: "cs" }).sounds.map(({ fromSec, toSec }) => [fromSec, toSec]);
+        const whole = [{ fromSec: 0, toSec: 10 }];
+        expect(sounds([word("ehm", 1, 1.4), word("ehm", 5, 5.4)], whole)).toEqual([
+            [1, 1.4],
+            [5, 5.4],
+        ]);
+        const cut = [
+            { fromSec: 0, toSec: 1.5 },
+            { fromSec: 1.7, toSec: 10 },
+        ];
+        expect(sounds([word("ehm", 1, 1.4), word("ehm", 1.8, 2.2)], cut)).toEqual([
+            [1, 1.4],
+            [1.8, 2.2],
+        ]);
+        expect(sounds([word("ehm", 1, 1.4), word("ehm", 1.6, 2)], whole)).toEqual([[1, 2]]);
+    });
 });
 
 describe("which words a correction replaced", () => {

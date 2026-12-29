@@ -13,7 +13,7 @@ export class FakeX {
     /** So many parts arrive, but the answer is a 502. */
     cutUploads = 0;
     expiresAfterParts = -1;
-    /** The answer of the next post: "", "lost", "duplicate", "credits" or "forbidden". */
+    /** The answer of the next post: "", "lost", "unreadable", "duplicate", "credits" or "forbidden". */
     postFault = "";
     /** STATUS says it still works so many times. */
     pending = 0;
@@ -160,6 +160,12 @@ export class FakeX {
 
         const id = String(1_000_000_000_000_000_000n + BigInt(this.posts.length));
         this.posts.push({ id, body, key: request.headers.get("idempotency-key") });
+
+        // The post exists, but the answer is a page and not JSON.
+        if (fault === "unreadable") {
+            return new Response("<html>ok</html>", { status: 201 });
+        }
+
         // The post exists, but the answer never arrives.
         return fault === "lost"
             ? new Response("gateway", { status: 504 })

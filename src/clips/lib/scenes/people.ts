@@ -73,7 +73,7 @@ export function roomLikeness(a: View, b: View): number {
             x: x + (1 - size) * width * side,
             y: y + (1 - size) * height * 0.5,
             width: size * width,
-            height,
+            height: size * height,
         }))
     );
     return Math.max(...parts.map((part) => compare(smallCopy(b.usual, part))));

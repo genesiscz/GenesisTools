@@ -415,15 +415,20 @@ function registerConfig(program: Command): void {
         )
         .option("--json", "print as JSON")
         .action(async (flags: ConfigFlags) => {
+            // Every value is checked before the first one is saved.
+            if (flags.cleanChat !== undefined && flags.cleanChat !== "on" && flags.cleanChat !== "off") {
+                throw new Error("--clean-chat takes on or off");
+            }
+
+            if (flags.reader !== undefined && flags.reader !== "on" && flags.reader !== "off") {
+                throw new Error("--reader takes on or off");
+            }
+
             if (flags.profilesDir) {
                 await setProfilesDir(flags.profilesDir);
             }
 
             if (flags.cleanChat !== undefined) {
-                if (flags.cleanChat !== "on" && flags.cleanChat !== "off") {
-                    throw new Error("--clean-chat takes on or off");
-                }
-
                 await setCleanChat(flags.cleanChat === "on");
             }
 
@@ -432,10 +437,6 @@ function registerConfig(program: Command): void {
             }
 
             if (flags.reader !== undefined) {
-                if (flags.reader !== "on" && flags.reader !== "off") {
-                    throw new Error("--reader takes on or off");
-                }
-
                 await setReadsByItself(flags.reader === "on");
             }
 

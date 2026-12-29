@@ -119,19 +119,17 @@ export function shownIn(views: readonly View[], box: Box): Shown[] {
         const share = (at: (step: number) => boolean) =>
             Array.from({ length: POINTS }, (_, step) => at((step + 0.5) / POINTS)).filter(Boolean).length / POINTS;
         const middle = share((step) => visible(place.x + place.width * step, place.y + place.height / 2));
+        const rows = Array.from({ length: 5 }, (_, row) => place.y + (place.height * (row + 0.5)) / 5);
         const seenAt = Array.from(
             { length: POINTS },
             (_, step) => place.x + (place.width * (step + 0.5)) / POINTS
-        ).find((x) =>
-            Array.from({ length: 5 }, (_, row) => place.y + (place.height * (row + 0.5)) / 5).some((y) => visible(x, y))
-        );
+        ).find((x) => rows.some((y) => visible(x, y)));
         const down = seenAt === undefined ? 0 : share((step) => visible(seenAt, place.y + place.height * step));
+        // Where the middle is covered, the width is read on the rows that the probe for the height looks at.
         const across =
             middle > 0 || down === 0
                 ? middle
-                : share((step) =>
-                      visible(place.x + place.width * step, place.y + place.height * (down > 0.5 ? 0.5 : 0.9))
-                  );
+                : Math.max(...rows.map((y) => share((step) => visible(place.x + place.width * step, y))));
         return across > 0 && down > 0 ? [{ view, box: place, across, down }] : [];
     });
 }

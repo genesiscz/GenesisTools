@@ -68,7 +68,7 @@ const CLIP_ONLY: ReadonlyArray<{ label: string; pattern: RegExp }> = [
         pattern:
             /(?:ul\.|ulice|ulica|nám\.|náměstí|námestie|třída|tř\.) \p{Lu}[\p{L} .]{2,30}? [0-9]{1,4}(?:\/[0-9]{1,4})?/gu,
     },
-    { label: "Address", pattern: /\b\p{Lu}\p{Ll}{3,} [0-9]{2,4}\/[0-9]{1,3}\b/gu },
+    { label: "Address", pattern: /(?<![\p{L}\p{N}_])\p{Lu}\p{Ll}{3,} [0-9]{2,4}\/[0-9]{1,3}\b/gu },
     { label: "Address", pattern: /\b[0-9]{1,5} (?:\p{Lu}\p{Ll}+ ){1,3}(?:Street|Road|Avenue|Lane|Drive)\b/gu },
 ];
 
@@ -118,16 +118,30 @@ function hiddenIn(facts: FactsFile, aspect: number, typed: readonly string[] = [
     const lines = factsOf(facts, "screen-text").sort((a, b) => a.atSec - b.atSec);
     const found: Hidden[] = [];
 
-    for (const line of lines) {
-        const replaced = lines.find(
-            (later) =>
+    for (const [index, line] of lines.entries()) {
+        const matches = [...clipPrivateMatcher(line.text), ...typedIn(line.text, typed)];
+
+        // Only a line with something to hide asks when other text took its place.
+        if (matches.length === 0) {
+            continue;
+        }
+
+        let toSec = facts.durationSec;
+
+        for (let next = index + 1; next < lines.length; next++) {
+            const later = lines[next];
+
+            if (
                 later.atSec > line.atSec &&
                 covered(line.box, later.box) > 0.5 &&
                 sharedPairs(line.text, later.text) < OTHER_TEXT
-        );
-        const toSec = replaced?.atSec ?? facts.durationSec;
+            ) {
+                toSec = later.atSec;
+                break;
+            }
+        }
 
-        for (const match of [...clipPrivateMatcher(line.text), ...typedIn(line.text, typed)]) {
+        for (const match of matches) {
             const box = matchBox({ line: { text: line.text, ...line.box }, match, aspect });
             const same = found.find(
                 (item) => item.value === match.value && line.atSec <= item.toSec && covered(box, item.box) > 0.5

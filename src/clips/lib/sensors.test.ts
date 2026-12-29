@@ -12,7 +12,7 @@ import { makeMatte, matteMovieOf, mattePathFor } from "./matte";
 import { holesPathFor, knownHoles } from "./movie-holes";
 import { movieMark } from "./movie-mark";
 import * as nativeScan from "./native-scan";
-import { assertRan, scanReader } from "./native-scan";
+import { assertRan, readScan, scanReader } from "./native-scan";
 import { transcriptPathFor } from "./paths";
 import { canRun, chatSpikes, loudnessFacts, SENSORS } from "./sensors";
 import { factsWith, WEBCAM } from "./test-facts";
@@ -104,6 +104,14 @@ describe("the sensors on this side", () => {
         const line = new TextEncoder().encode('{"type":"error","error":"there is no movie at /x.mp4"}\n');
         expect(() => failed.push(line)).toThrow("there is no movie at /x.mp4");
         expect(() => failed.result()).toThrow("ended before");
+    });
+
+    test("a line that makes the result unusable ends the command and is the reason", async () => {
+        const after = join(mkdtempSync(join(tmpdir(), "clips-scan-")), "went-on");
+        const script = `echo '{"type":"error","error":"no movie"}'; sleep 3; touch "$1"`;
+
+        await expect(readScan({ command: ["sh", "-c", script, "sh", after] })).rejects.toThrow("no movie");
+        expect(existsSync(after)).toBe(false);
     });
 
     test("one sensor that gives up is named, and the facts of the others stay", () => {

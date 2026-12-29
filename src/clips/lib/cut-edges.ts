@@ -194,11 +194,15 @@ export function snapCut({
         from: Math.max(wanted - END.before, fromSec + 1),
         to: Math.min(within.toSec, wanted + END.after),
     };
-    const start = best(cuts, (cut) => cut.startSec, startNear) ?? best(spare, (cut) => cut.startSec, startNear);
+    const found = best(cuts, (cut) => cut.startSec, startNear) ?? best(spare, (cut) => cut.startSec, startNear);
     const end = best(cuts, (cut) => cut.endSec, endNear) ?? best(spare, (cut) => cut.endSec, endNear);
+    const endSec = end?.atSec ?? Math.max(toSec, wanted);
+    // The two edges are looked for apart, so a late start can pass an early end of a short part.
+    const start = found && found.atSec > endSec - 1 ? undefined : found;
     return {
-        fromSec: round(Math.max(within.fromSec, start?.atSec ?? fromSec)),
-        toSec: round(Math.min(within.toSec, end?.atSec ?? Math.max(toSec, wanted))),
+        // Rounded first, so that the rounding never carries an end past what may be cut.
+        fromSec: Math.max(within.fromSec, round(start?.atSec ?? fromSec)),
+        toSec: Math.min(within.toSec, round(endSec)),
         start: start?.edge ?? "rough",
         end: end?.edge ?? "rough",
     };

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addGameStill, lacksGame, makeCover, shownCover } from "./cover";
-import { lookAt } from "./cover-game";
+import { lookAt, looksAt, nearestKept } from "./cover-game";
 import {
     type CutoutInput,
     type CutoutReading,
@@ -273,4 +273,15 @@ describe("the head on the card", () => {
         expect(isPoster("cutout")).toBe(false);
         expect(isPoster("cutout", never)).toBe(false);
     });
+});
+
+it("the pictures of the game come from what still plays in the clip", () => {
+    const span = { fromSec: 0, toSec: 30 };
+    const kept = [
+        { fromSec: 0, toSec: 10 },
+        { fromSec: 20, toSec: 30 },
+    ];
+    expect([nearestKept(kept, span, 12), nearestKept(kept, span, 5), nearestKept([], span, 5)]).toEqual([10, 5, null]);
+    expect(looksAt(kept, span, 10)).toEqual([9.85, 10, 10]);
+    expect(looksAt(kept, span, 20)).toEqual([20, 20, 20.15]);
 });

@@ -41,6 +41,8 @@ export interface BuildRequest {
     quality: Quality;
     /** A person read what is lost. */
     confirmed?: boolean;
+    /** What that person read. Without it, what would be lost when the build starts. */
+    approved?: Pick<WorkQuestion, "lost" | "touched">;
     /** The level of the account that this movie is for. A clip that is stricter already stays so. */
     atLeast?: Audience;
     deps: { renderExport: RenderMovie };
@@ -181,9 +183,29 @@ const bare = ({ title: _title, lines: _lines, ...part }: PlacedPart): BuiltPart 
 const sameEdit = (a: EditProject, b: EditProject): boolean =>
     Bun.deepEquals({ ...a, revision: 0, updatedBy: undefined }, { ...b, revision: 0, updatedBy: undefined });
 
+/** A yes counts for what the person saw: everything that would go now was in it. */
+function isCovered(ask: WorkQuestion, seen: Pick<WorkQuestion, "lost" | "touched">): boolean {
+    const within = (now: readonly string[], then: readonly string[]) => {
+        const left = [...then];
+        return now.every((item) => {
+            const at = left.indexOf(item);
+            return at >= 0 && left.splice(at, 1).length > 0;
+        });
+    };
+    return within(ask.lost, seen.lost) && within(ask.touched, seen.touched);
+}
+
+/** The revision of the edit over the whole, so a change of it during a render is noticed. */
+const masterRevision = (compilation: Compilation): number | null => {
+    const master = masterOf(compilation);
+    return master ? readProject(master.path).revision : null;
+};
+
 /** Joins the parts and lays the edit over the whole. */
 async function writeWhole({
-    request: { id, quality, signal, confirmed = false },
+    request: { id, quality, signal },
+    yes,
+    seenRevision,
     format,
     parts,
     plans,
@@ -191,6 +213,9 @@ async function writeWhole({
 }: {
     request: BuildRequest;
     clock: Stopwatch;
+    /** What a person said yes to; null when nobody did. */
+    yes: Pick<WorkQuestion, "lost" | "touched"> | null;
+    seenRevision: number | null;
     /** The shape that the parts were rendered in. */
     format: string;
     parts: PlacedPart[];
@@ -218,7 +243,7 @@ async function writeWhole({
         const top = topFor({ ...now, format }, { quality, parts: withWords(now, parts) });
         const ask = questionOf(top);
 
-        if (ask && !confirmed) {
+        if (ask && !(yes && masterRevision(now) === seenRevision && isCovered(ask, yes))) {
             throw new WorkAsks(ask);
         }
 
@@ -280,17 +305,19 @@ const BUILD_WAIT_MS = 5_000;
  * order, a note and a transition render nothing.
  */
 export function buildCompilation(request: BuildRequest): Promise<BuildAnswer> {
-    const { id, quality, confirmed = false, atLeast, deps, signal, progress } = request;
+    const { id, quality, confirmed = false, approved, atLeast, deps, signal, progress } = request;
     const work = async (): Promise<BuildAnswer> => {
         const compilation = settled(id);
         const clips = await planParts(compilation, atLeast);
         refuseGone(clips);
         const plans = planWhole(compilation, clips);
         const format = formatNamed(compilation.format);
+        const seenRevision = masterRevision(compilation);
         const ask = questionOf(topFor(compilation, { quality, parts: placeParts(id, quality, plans, format.fps) }));
+        const yes = confirmed ? (approved ?? ask ?? { lost: [], touched: [] }) : null;
 
         // Before the first picture is rendered, so that nobody waits for a question.
-        if (ask && !confirmed) {
+        if (ask && !(yes && isCovered(ask, yes))) {
             throw new WorkAsks(ask);
         }
 
@@ -318,7 +345,7 @@ export function buildCompilation(request: BuildRequest): Promise<BuildAnswer> {
 
         progress?.(plans.length / (plans.length + 1), "Joining the clips");
         const parts = placeParts(id, quality, plans, format.fps);
-        const clip = await writeWhole({ request, format: format.id, parts, plans, clock });
+        const clip = await writeWhole({ request, yes, seenRevision, format: format.id, parts, plans, clock });
         const movie = movieOf(id, quality);
         return {
             ...{ clipId: clip.id, movie, seconds: parts.at(-1)?.toSec ?? 0, rendered },

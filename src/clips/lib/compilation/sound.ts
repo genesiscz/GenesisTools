@@ -35,10 +35,15 @@ export function spokenLines(parts: readonly SpokenPart[]): TranscriptSegment[] {
                     continue;
                 }
 
-                const words = line.words
-                    ?.filter((word) => word.end > play.fromSec && word.start < play.toSec)
-                    .map((word) => ({ ...word, start: moved(word.start), end: moved(word.end) }));
-                said.push({ ...line, start: moved(line.start), end: moved(line.end), ...(words ? { words } : {}) });
+                const kept = line.words?.filter((word) => word.end > play.fromSec && word.start < play.toSec);
+                const words = kept?.map((word) => ({ ...word, start: moved(word.start), end: moved(word.end) }));
+                said.push({
+                    ...line,
+                    text: textOf(line, { play, kept }),
+                    start: moved(line.start),
+                    end: moved(line.end),
+                    ...(words ? { words } : {}),
+                });
             }
 
             atSec += (play.toSec - play.fromSec) / play.speed;
@@ -46,6 +51,26 @@ export function spokenLines(parts: readonly SpokenPart[]): TranscriptSegment[] {
     }
 
     return said.sort((one, other) => one.start - other.start);
+}
+
+/** A line that a cut took words from says the ones that play. Without word times nobody knows which they are. */
+function textOf(
+    line: TranscriptSegment,
+    { play, kept }: { play: BuiltPart["plays"][number]; kept: TranscriptSegment["words"] }
+): string {
+    if (line.start >= play.fromSec && line.end <= play.toSec) {
+        return line.text;
+    }
+
+    if (!kept) {
+        return UNHEARD;
+    }
+
+    if (kept.length === line.words?.length) {
+        return line.text;
+    }
+
+    return kept.length > 0 ? kept.map((word) => ("word" in word ? word.word : word.text).trim()).join(" ") : UNHEARD;
 }
 
 /** The words that were heard in a movie, or none: a clip without them is not listened to here. */

@@ -51,6 +51,21 @@ describe("two people in the picture", () => {
         expect(splitStretches(twoPeople(quiet, 0.316), laughing)).toHaveLength(1);
     });
 
+    test("a wide head and a narrow one that fit stand in the middle of what both take", () => {
+        const head = (x: number, width: number) => ({
+            box: { x, y: 0.2, width, height: 0.2 },
+            mouthOpen: null,
+            atSec: 1,
+            kind: "head" as const,
+        });
+        const facts: FactsFile = { ...twoFacts(() => ({ left: false, right: false })), facts: [] };
+        facts.facts.push(head(0.3, 0.2), head(0.55, 0.02));
+        const [frame] = twoPeople(facts, 0.316);
+        expect(frame.fits).toBe(true);
+        // From 0.3 to 0.57: the mean of the two middles, 0.48, would cut the left one.
+        expect(followTalker([frame]).get(1)).toBeCloseTo(0.435, 3);
+    });
+
     test("two who fit into the crop are both kept in it", () => {
         const near = twoFacts(() => ({ left: false, right: false }));
         near.facts = near.facts.map((fact) =>

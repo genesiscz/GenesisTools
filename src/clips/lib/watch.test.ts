@@ -11,6 +11,7 @@ import { readAuto, setPaused } from "./auto";
 import { saveClip } from "./clip";
 import { decideClip, PERSON } from "./clip-decision";
 import { clipDir, clipsDir } from "./paths";
+import { loadSettings, saveLoadSettings } from "./prepare/settings";
 import { savePrepareFile } from "./prepare/state";
 import { isRealHome } from "./publishers/plan-task";
 import { readRecording, type SeenRecording } from "./recording";
@@ -482,4 +483,14 @@ test("the daily preparation becomes a watch for each name, once", async () => {
     await watchStreamer("alice", { after: "nothing" }, deps);
     await tick({ deps });
     expect(readStreamerMemory("alice").watch?.after).toBe("nothing");
+});
+
+test("a config key with the name of an object method does not stop the reading of the limits", async () => {
+    await new Storage("clips").setConfigValue("auto", { constructor: 1, dropDays: "x", outDays: 9 });
+    expect(await readAuto()).toMatchObject({ dropDays: 7, outDays: 9 });
+});
+
+test("two changes of how hard prepare may work keep each other", async () => {
+    await Promise.all([saveLoadSettings({ maxLoad: 50 }), saveLoadSettings({ threads: 2 })]);
+    expect(await loadSettings()).toEqual({ maxLoad: 50, threads: 2 });
 });

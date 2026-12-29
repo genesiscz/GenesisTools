@@ -1,8 +1,8 @@
 import type { FrameFormat } from "@genesiscz/utils/recording-editor/formats";
 import type { EditProject, EditTextNote } from "@genesiscz/utils/recording-editor/project";
-import { outputTimeOf } from "@genesiscz/utils/recording-editor/project";
 import { cardBox } from "@genesiscz/utils/recording-editor/text-layout";
 import type { TextLook } from "@genesiscz/utils/recording-editor/text-look";
+import { playingsOf } from "../agent/clock";
 import { textBox } from "../place-text";
 import type { TextBand } from "./types";
 
@@ -22,20 +22,20 @@ export function textBands(edit: EditProject, { full }: FrameFormat): TextBand[] 
     const looks = new Map(Object.entries(edit.looks ?? {}));
     const bands: TextBand[] = [];
 
-    for (const text of [...(edit.texts ?? [])].sort((a, b) => a.startUs - b.startUs)) {
-        const from = outputTimeOf(edit, text.startUs) ?? outputTimeOf(edit, (text.startUs + text.endUs) / 2);
+    // A text plays in the stretches of the finished clip that keep its seconds: cuts split it, and speed changes its length.
+    const shown = (edit.texts ?? [])
+        .flatMap((text) => {
+            const box = textBox(text, { x: text.x, y: text.y }, full, looks);
+            return playingsOf(edit, text.startUs / 1e6, text.endUs / 1e6).map(({ fromSec, toSec }) => ({
+                fromSec: round(fromSec),
+                toSec: round(toSec),
+                ...{ left: round(box.x), right: round(box.x + box.width) },
+                ...{ top: round(box.y), bottom: round(box.y + box.height) },
+            }));
+        })
+        .sort((a, b) => a.fromSec - b.fromSec);
 
-        if (from === undefined) {
-            continue;
-        }
-
-        const box = textBox(text, { x: text.x, y: text.y }, full, looks);
-        const band = {
-            fromSec: round(from / 1e6),
-            toSec: round((from + text.endUs - text.startUs) / 1e6),
-            ...{ left: round(box.x), right: round(box.x + box.width) },
-            ...{ top: round(box.y), bottom: round(box.y + box.height) },
-        };
+    for (const band of shown) {
         const last = bands.at(-1);
         const isSame =
             last &&

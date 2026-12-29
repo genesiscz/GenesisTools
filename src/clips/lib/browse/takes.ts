@@ -129,6 +129,15 @@ export async function runTake({
 
     for (const [at, item] of turn.entries()) {
         signal.throwIfAborted();
+
+        // Loaded before, and only the video did not take it: it is not loaded again.
+        if (item.state === "failed" && item.clipId) {
+            setItem(id, item.key, { state: "done", error: null });
+            came.push(item.clipId);
+            deps.changed();
+            continue;
+        }
+
         progress(at / turn.length, `${at + 1} of ${turn.length}: ${item.title}`);
         setItem(id, item.key, { state: "loading", error: null });
         deps.changed();
@@ -156,7 +165,11 @@ export async function runTake({
         deps.changed();
     }
 
-    if (take.want === "video" && came.length > 0) {
+    // The video that did not start last time has all of its clips already, so this run loads nothing and makes it.
+    const now = readTake(id);
+    const waits = now && !now.video && now.items.some((item) => item.state === "done" && item.clipId);
+
+    if (take.want === "video" && (came.length > 0 || waits)) {
         await makeVideo({ id, came, deps });
     }
 
@@ -175,7 +188,16 @@ async function makeVideo({ id, came, deps }: { id: string; came: string[]; deps:
     }
 
     if (take.video) {
-        await deps.addToVideo(take.video, came);
+        try {
+            await deps.addToVideo(take.video, came);
+        } catch (error) {
+            for (const item of take.items.filter(({ clipId }) => clipId && came.includes(clipId))) {
+                setItem(id, item.key, { state: "failed", error: "It did not get into the video." });
+            }
+
+            deps.changed();
+            throw error;
+        }
     } else {
         const order = take.items.flatMap((item) => (item.clipId ? [item.clipId] : []));
         const video = await deps.startVideo(order, { title: take.title, format: take.format });

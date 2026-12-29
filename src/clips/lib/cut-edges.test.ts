@@ -23,6 +23,13 @@ const levels = (silent: Array<[number, number]>, loud: Array<[number, number]> =
 const within = { fromSec: 0, toSec: 60 };
 
 describe("a clean cut", () => {
+    test("the rounding never carries an end past what may be cut", () => {
+        const narrow = { fromSec: 10.04, toSec: 30.06 };
+        const cut = snapCut({ fromSec: 10.04, toSec: 30.06, words: null, levels: null, within: narrow });
+        expect(cut.fromSec).toBeGreaterThanOrEqual(narrow.fromSec);
+        expect(cut.toSec).toBeLessThanOrEqual(narrow.toSec);
+    });
+
     test("starts and ends at a sentence when words exist", () => {
         const words = [
             ...sentence(8, "tohle je začátek věty"),
@@ -70,5 +77,17 @@ describe("a clean cut", () => {
             start: "rough",
             end: "rough",
         });
+    });
+});
+
+describe("a short part", () => {
+    test("the start does not pass the end", () => {
+        // The first sentence ends at 11.1 and the next one starts at 11.9, past that end.
+        const words = [
+            ...sentence(0.3, Array.from({ length: 31 }, () => "tak").join(" ")),
+            ...sentence(11.9, Array.from({ length: 40 }, () => "dál").join(" ")),
+        ];
+        const cut = snapCut({ fromSec: 10, toSec: 11, words, levels: null, within });
+        expect(cut.toSec).toBeGreaterThanOrEqual(cut.fromSec + 1);
     });
 });

@@ -93,7 +93,8 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
         const from = sec(own.when?.fromSec ?? Math.max(0, seen - TEASER_SEC.before));
         const to = sec(Math.min(facts.durationSec, own.when?.toSec ?? seen + TEASER_SEC.after));
         const meant = meantAt(facts, (from + to) / 2) ?? meantAt(facts, moment.peakSec);
-        const span = layoutAt(context.layout, moment.peakSec);
+        // The layout of the teaser as it stands now: a person may have moved it away from the reaction.
+        const span = layoutAt(context.layout, (from + to) / 2);
 
         if (!meant) {
             return refuse("his face is not in the picture then");

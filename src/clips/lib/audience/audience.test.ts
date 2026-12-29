@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { openProject } from "@app/recorder/lib/edit";
 import { applyEdit } from "@app/recorder/lib/movie-client";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
@@ -19,10 +20,16 @@ import {
     type EditProject,
     projectPathFor,
     readProject,
+    textNoteSchema,
     wholeProject,
     writeProject,
 } from "@genesiscz/utils/recording-editor/project";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
+import { Command } from "commander";
+import { registerAudienceCommands } from "../../commands/audience";
+import { registerPointCommand } from "../../commands/point";
+import { finishClip } from "../agent/finish";
+import { freePlace } from "../agent/place";
 import { saveChannels } from "../channels";
 import { type ClipInput, readClip, saveClip } from "../clip";
 import { exportsOf } from "../clip-exports";
@@ -37,13 +44,14 @@ import { type Fact, factsOf, saveFacts } from "../facts";
 import { planHook } from "../hook-plan";
 import { OWNERS_LOOK } from "../look";
 import type { ParamValues } from "../params";
-import { transcriptPathFor } from "../paths";
+import { clipDir, transcriptPathFor } from "../paths";
 import { type Proposal, readProposals, saveProposals } from "../proposals";
 import { previewPost } from "../publishers/post-preview";
 import { fakePosting } from "../publishers/test-posting";
 import { editChannel, setAccountAudience } from "../publishing";
 import { correctWords, replaceFix } from "../recorrect";
 import { ensureSounds, soundPath } from "../sounds";
+import { stageMovie } from "../stage-movie";
 import type { StreamerMemory } from "../streamer-memory";
 import { readStreamerMemory } from "../streamer-memory";
 import { factsWith, HEAD, heads, SOURCE, speech, WEBCAM } from "../test-facts";
@@ -108,7 +116,11 @@ beforeEach(() => {
     const folder = join(process.env.GENESIS_TOOLS_HOME, "clip");
     mkdirSync(folder, { recursive: true });
     movie = join(folder, "movie.mp4");
-    copyFileSync(TONE, movie);
+    // Without ffmpeg there is no sound, and the tests that need none run all the same.
+    if (existsSync(TONE)) {
+        copyFileSync(TONE, movie);
+    }
+
     writeProject(projectPathFor(movie), wholeProject({ video: movie, durationUs: 30_000_000, ...SOURCE }));
     const clip: ClipInput = {
         ...{ version: 1, id: "streamer-a-moment-1", title: "Streamer A", streamer: "streamer-a", language: "cs" },
@@ -593,7 +605,7 @@ describe("where it goes", () => {
         expect(exportsOf(clip().id)).toEqual([path]);
     });
 
-    withMovie("an account keeps who watches it when its address changes", () => {
+    test("an account keeps who watches it when its address changes", () => {
         const account = { platform: "youtube" as const, url: "https://www.youtube.com/@mixed.clips" };
         const channel = { id: "mixed", name: "Mixed", scope: { kind: "mixed" as const }, accounts: [account] };
         const asked = { channelId: "mixed", platform: "youtube", level: "every-app" as const };
@@ -602,6 +614,76 @@ describe("where it goes", () => {
         const [{ accounts }] = editChannel(file, "mixed", { accounts: [moved] }).channels;
         expect(accounts).toEqual([{ ...moved, audience: "every-app" }]);
         expect(() => setAccountAudience(file, { ...asked, platform: "tiktok" })).toThrow("no account on tiktok");
+    });
+
+    withMovie("the place of a text is looked for at the x that was named", async () => {
+        const shape = { text: "hi", size: 0.065, block: { width: 0.3 }, style: "plate" as const };
+        expect(await freePlace(movie, shape, { fromSec: 0, toSec: 2 }, 0.3)).toMatchObject({ x: 0.3 });
+    });
+
+    withMovie("a clip that nobody scanned gets a text below the one that is there", async () => {
+        const bare = join(FOLDER, `bare-${count}.mp4`);
+        copyFileSync(movie, bare);
+        const shape = { text: "hi", size: 0.065, block: { width: 0.3 }, style: "plate" as const };
+        const during = { fromSec: 0, toSec: 2 };
+        const first = await freePlace(bare, shape, during);
+        const { project, path } = await openProject(bare);
+        const note = textNoteSchema.parse({ id: "t1", text: "hi", startUs: 0, endUs: 2e6, ...first });
+        writeProject(path, { ...project, texts: [note] }, "editor");
+        const second = await freePlace(bare, shape, during);
+        expect(second?.y).toBeGreaterThan(first?.y ?? 1);
+    });
+
+    test("an export does not write over a caption of the same name", async () => {
+        const to = join(FOLDER, `export-${count}`);
+        mkdirSync(to, { recursive: true });
+        writeFileSync(join(to, "mine.txt"), "my own words");
+        await expect(finishClip(clip(), { to, name: "mine" })).rejects.toThrow("there already");
+        expect(readFileSync(join(to, "mine.txt"), "utf8")).toBe("my own words");
+    });
+
+    withMovie("a clip that nobody looked at is named beside the counts, not counted as clean", async () => {
+        const blind = { ...readClip("streamer-a-moment-1"), id: "streamer-a-moment-2" };
+        const other = join(dirname(movie), "blind.mp4");
+        copyFileSync(movie, other);
+        saveClip({ ...blind, movie: other });
+        const { id } = newCompilation({ title: "Week", format: "16x9", clipIds: [clip().id, blind.id] });
+        expect((await videoAudience(id)).say).toContain("1 clip could not be counted.");
+    });
+
+    withMovie("a clip with no streamer is refused before anything changes", async () => {
+        saveClip({ ...readClip("streamer-a-moment-1"), streamer: null });
+        const before = edit();
+        const program = new Command();
+        registerAudienceCommands(program);
+        const run = program.parseAsync(
+            ["audience", "streamer-a-moment-1", "--level", "with-children", "--remember", "creator"],
+            { from: "user" }
+        );
+        await expect(run).rejects.toThrow("no streamer");
+        expect(edit()).toEqual(before);
+    });
+
+    withMovie("forgetting the pointed things takes no new point with it", async () => {
+        const program = new Command();
+        registerPointCommand(program);
+        const run = program.parseAsync(["point", "streamer-a-moment-1", "--forget", "--at", "0.5,0.5,1"], {
+            from: "user",
+        });
+        await expect(run).rejects.toThrow("takes no --at");
+    });
+
+    test("an older export says nothing about cuts that nobody saved, a preview says the saved ones", async () => {
+        const exports = join(clipDir("streamer-a-moment-1"), "exports");
+        mkdirSync(exports, { recursive: true });
+        const old = join(exports, "old.mp4");
+        writeFileSync(old, "");
+        utimesSync(old, new Date(1000), new Date(1000));
+        expect(stageMovie(clip())).toMatchObject({ path: old, isNow: false, spans: null });
+
+        const spans = [{ atSec: 0, fromSec: 2, toSec: 9, speed: 1 }];
+        writeFileSync(join(exports, "old.json"), SafeJSON.stringify({ version: 1, key: "k", spans }));
+        expect(stageMovie(clip())?.spans).toEqual(spans);
     });
 
     withMovie(
@@ -702,7 +784,7 @@ describe("what he turns over again and again", () => {
     });
 });
 
-withMovie("each way to write a hidden word keeps what stands around it", () => {
+test("each way to write a hidden word keeps what stands around it", () => {
     const wish = { instead: null, language: "en" };
     expect(LETTER_WAYS.map((way) => way.write("Damned,", wish))).toEqual([
         "D••••,",

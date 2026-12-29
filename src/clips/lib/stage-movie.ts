@@ -10,7 +10,7 @@ import { fileMemory } from "./file-memory";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { clipDir } from "./paths";
 import { readDraft } from "./prepare/state";
-import { type PreviewPlan, type PreviewSpan, spansOf } from "./preview";
+import { type PreviewPlan, type PreviewSpan, savedSpansOf, spansOf } from "./preview";
 
 /**
  * The movie of a clip as it would be posted: cut, upright, with its captions and its hook. The pages play this one, and the
@@ -20,8 +20,8 @@ export interface StageMovie {
     path: string;
     /** Nothing was changed in the clip since it was drawn. */
     isNow: boolean;
-    /** Which part of the clip's own movie plays when. */
-    spans: PreviewSpan[];
+    /** Which part of the clip's own movie plays when. Null: this is an older movie and nobody saved its cuts. */
+    spans: PreviewSpan[] | null;
 }
 
 const MOST_CLIPS = 700;
@@ -67,7 +67,13 @@ export function stageMovie(clip: Pick<Clip, "id" | "movie" | "durationSec">): St
     const [newest] = [readDraft(clip.id)?.preview, ...exportsOf(clip.id).slice(0, 1)]
         .flatMap((path) => (path && existsSync(path) ? [{ path, at: changedAt(path) }] : []))
         .sort((a, b) => b.at - a.at);
-    return newest ? { path: newest.path, isNow: newest.at >= lastChange, spans: spansNow(clip) } : null;
+    if (!newest) {
+        return null;
+    }
+
+    const isNow = newest.at >= lastChange;
+    // The edit of today says nothing about a movie that was rendered before its last change.
+    return { path: newest.path, isNow, spans: isNow ? spansNow(clip) : savedSpansOf(newest.path) };
 }
 
 export const playedSec = (spans: readonly PreviewSpan[]): number =>

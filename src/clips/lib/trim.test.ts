@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { editPathOf, readUndoJournal, writeUndoJournal } from "@app/recorder/lib/edit";
@@ -339,6 +339,19 @@ describe("more of the recording", () => {
         });
         expect(readFileSync(transcriptPathFor(clip.movie), "utf8")).toContain('"start": 17');
         expect(readClip("a-clip").source.fromSec).toBe(88);
+    });
+
+    test("a write that fails puts the movie and every record back on the old clock", async () => {
+        const clip = made();
+        const files = [clip.movie, editPathOf(clip.movie), transcriptPathFor(clip.movie)];
+        const before = files.map((path) => readFileSync(path, "utf8"));
+        // A folder where the next transcript is written first, so that write fails after the edit was replaced.
+        mkdirSync(`${transcriptPathFor(clip.movie)}.next`);
+
+        await expect(moveInto(clip, longer(12, 42))).rejects.toThrow();
+        expect(files.map((path) => readFileSync(path, "utf8"))).toEqual(before);
+        expect(readClip(clip.id).source).toEqual(clip.source);
+        expect(existsSync(`${clip.movie}.before`)).toBe(false);
     });
 
     test("the clip in another shape moves with it, and what somebody did there stays", async () => {

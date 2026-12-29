@@ -17,6 +17,7 @@ export class FakeYouTube {
     cutUploads = 0;
     /** So many parts do not arrive at all. */
     lostUploads = 0;
+    unreadableEnd = false;
     /** After this many parts the access token stops being accepted until it is renewed. */
     expiresAfterParts = -1;
     processing = "succeeded";
@@ -141,7 +142,13 @@ export class FakeYouTube {
     private async part(request: Request, session: number): Promise<Response> {
         const range = request.headers.get("content-range") ?? "";
         const bytes = (await request.arrayBuffer()).byteLength;
-        const done = () => Response.json(this.video(), { status: 201 });
+        const done = () => {
+            const video = this.video();
+            // The video exists, but the answer is a page and not JSON.
+            return this.unreadableEnd
+                ? new Response("<html>ok</html>", { status: 201 })
+                : Response.json(video, { status: 201 });
+        };
 
         if (session !== this.sessions) {
             return new Response(null, { status: 404 });

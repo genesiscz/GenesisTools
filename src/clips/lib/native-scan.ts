@@ -227,19 +227,38 @@ async function scanNow(input: NativeScanInput): Promise<NativeScan> {
               ]
             : []),
     ];
-    const reader = scanReader(input.onProgress);
+    return readScan({ command, onProgress: input.onProgress, signal: input.signal });
+}
+
+/** Runs one scan command and reads what it prints. A line that makes the result unusable also ends the command. */
+export async function readScan({
+    command,
+    onProgress,
+    signal,
+}: {
+    command: string[];
+    onProgress?: (percent: number) => void;
+    signal?: AbortSignal;
+}): Promise<NativeScan> {
+    const reader = scanReader(onProgress);
+    const doomed = new AbortController();
     let refusal: unknown;
 
     try {
         await runVideoCommand({
             command,
-            signal: input.signal,
+            signal: signal ? AbortSignal.any([signal, doomed.signal]) : doomed.signal,
             timeoutMs: 60 * 60_000,
             onStdout: (chunk) => {
+                if (doomed.signal.aborted) {
+                    return;
+                }
+
                 try {
                     reader.push(chunk);
                 } catch (error) {
-                    refusal ??= error;
+                    refusal = error;
+                    doomed.abort();
                 }
             },
         });

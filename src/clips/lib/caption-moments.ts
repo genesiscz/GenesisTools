@@ -80,12 +80,26 @@ export function momentsOfCaptions({
     toSec: number;
     limit: number;
 }): Moment[] {
-    const signals = signalsOf(captions, loudness).sort((a, b) => a.atSec - b.atSec);
+    // A window reaches past the asked range, and what is said there belongs to nobody who asked.
+    const signals = signalsOf(captions, loudness)
+        .filter(({ atSec }) => atSec <= Math.min(toSec, durationSec))
+        .sort((a, b) => a.atSec - b.atSec);
     const windows: Array<{ atSec: number; score: number; counts: Record<Signal, number> }> = [];
+
+    // The signals of one window stand beside each other, and both of its edges only move on.
+    let [first, end] = [0, 0];
 
     for (let at = Math.max(0, fromSec); at < Math.min(toSec, durationSec); at += STEP_SEC) {
         const counts: Record<Signal, number> = { mark: 0, reaction: 0, exclaim: 0, loud: 0 };
-        const inside = signals.filter((item) => item.atSec >= at && item.atSec < at + WINDOW_SEC);
+        while (first < signals.length && signals[first].atSec < at) {
+            first++;
+        }
+
+        while (end < signals.length && signals[end].atSec < at + WINDOW_SEC) {
+            end++;
+        }
+
+        const inside = signals.slice(first, end);
 
         for (const item of inside) {
             counts[item.signal]++;

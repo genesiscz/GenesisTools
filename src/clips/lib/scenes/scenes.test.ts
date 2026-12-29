@@ -15,6 +15,7 @@ import { scenesIn, withoutGuesses } from "./find-scenes";
 import { withOwn } from "./for-format";
 import { blockedBy, LAYOUTS, type PartBoxes } from "./layouts";
 import { panelsIn } from "./panels";
+import { roomLikeness } from "./people";
 import { type Picture, type Pictures, SIZE } from "./pictures";
 import { type KnownScene, sceneSpans } from "./spans";
 import type { View } from "./views";
@@ -141,6 +142,21 @@ describe("a camera that is only a guess", () => {
         const left: Box = { x: 0.3, y: 0.6, width: 0.2, height: 0.3 };
         expect(withoutGuesses(stretches(0.41), [...facesAt(BELOW, 0, 26), ...facesAt(left, 26, 48)])).toHaveLength(2);
         expect(withoutGuesses(stretches(0.41), facesAt(BELOW, 0, 26))).toHaveLength(2);
+    });
+});
+
+describe("the room behind two cameras", () => {
+    const box: Box = { x: 0.2, y: 0.1, width: 0.5, height: 0.4 };
+    const view = (usual: Picture, seen: Box = box): View => ({
+        ...{ kind: "window", box: seen, usual, sure: 0.8, own: 0.5, seconds: 20 },
+        room: { points: new Uint32Array(0), values: new Float32Array(0), still: 0 },
+    });
+
+    test("a smaller part of it is a part with the same shape, inside the camera box", () => {
+        const picture = pictureOf(0, [{ box, seed: 1 }]);
+        // Four fifths of the camera, around its middle.
+        const part: Box = { x: 0.25, y: 0.14, width: 0.4, height: 0.32 };
+        expect(roomLikeness(view(picture, part), view(picture))).toBeCloseTo(1, 5);
     });
 });
 

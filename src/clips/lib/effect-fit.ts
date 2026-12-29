@@ -20,7 +20,31 @@ const filesOf = ({ movie, streamer }: Clip): string[] => [
 ];
 const MOST_CLIPS = 300;
 /** The page asks for each of about sixty effects, and a stage takes longer than all of its answers. */
-const known = new Map<string, { stamp: string; stage: Stage | null }>();
+const known = keptFor<{ stamp: string; stage: Stage | null }>(MOST_CLIPS);
+
+/**
+ * A cache for passes that walk the same ids in the same order each time. When it is full it takes nothing more: to make
+ * room by forgetting would drop each row just before it is asked for again. An id that is gone gives its room back.
+ */
+export function keptFor<T>(most: number) {
+    const rows = new Map<string, T>();
+
+    return {
+        get: (id: string): T | undefined => rows.get(id),
+        set(id: string, row: T): void {
+            if (rows.has(id) || rows.size < most) {
+                rows.set(id, row);
+            }
+        },
+        only(ids: ReadonlySet<string>): void {
+            for (const id of rows.keys()) {
+                if (!ids.has(id)) {
+                    rows.delete(id);
+                }
+            }
+        },
+    };
+}
 
 /** Null: nobody has looked at the clip yet. */
 async function stageOf(clip: Clip): Promise<Stage | null> {
@@ -35,10 +59,6 @@ async function stageOf(clip: Clip): Promise<Stage | null> {
 
     const stage = readFacts(clip.movie) ? setStage((await openClip(clip.movie)).input) : null;
 
-    if (known.size >= MOST_CLIPS) {
-        known.clear();
-    }
-
     known.set(clip.id, { stamp, stage });
     return stage;
 }
@@ -51,6 +71,7 @@ export async function effectFit(id: string): Promise<{ fits: number; of: number;
     const effect = effectOf(id);
     const clips = listClips().filter((clip) => decisionOf(clip)?.is !== "dropped");
     let [fits, of] = [0, 0];
+    known.only(new Set(clips.map((clip) => clip.id)));
 
     for (const clip of clips) {
         const stage = await stageOf(clip);

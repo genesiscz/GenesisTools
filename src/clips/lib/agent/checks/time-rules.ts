@@ -4,7 +4,7 @@ import { APPS_LUFS, MOST_GAIN_DB } from "../../export-loudness";
 import { factsOf } from "../../facts";
 import { isHeard } from "../../heard-words";
 import type { Proposal } from "../../proposals";
-import { clipSecondAt, lengthOf, playingsOf, playsAt } from "../clock";
+import { clipSecondAt, lengthOf, piecesOf, playingsOf, playsAt, STILL_SPEED } from "../clock";
 import { isWholeClip, titleOf } from "../on-screen";
 import { quietParts } from "../sound";
 import { changeOf, type Evidence, SOUND_STEP_SEC } from "./evidence";
@@ -263,11 +263,17 @@ export const musicSentence = (sec: number, project: Evidence["project"]) =>
 /** How many seconds of music the finished clip plays: what was cut away with its seconds blocks no post. */
 export function musicSec({ facts, project }: Pick<Evidence, "facts" | "project">): number | null {
     const music = facts ? factsOf(facts, "sound").filter(({ label }) => label === "music") : [];
-    const steps = Math.floor(project.source.durationUs / 250_000);
-    const heard = Array.from({ length: steps }, (_, step) => (step + 0.5) / 4).filter(
-        (sec) => playsAt(project, sec) !== null && music.some(({ fromSec, toSec }) => sec >= fromSec && sec < toSec)
-    );
-    return facts ? heard.length / 4 : null;
+    // Each quarter second of the finished clip: a slowed part counts as long as it plays, and a replay counts again.
+    const heard = piecesOf(project)
+        .filter(({ piece }) => piece.speed >= STILL_SPEED)
+        .reduce((sum, { fromSec, toSec }) => {
+            const quarters = Math.round((toSec - fromSec) * 4);
+            const hit = Array.from({ length: quarters }, (_, step) =>
+                clipSecondAt(project, fromSec + (step + 0.5) / 4)
+            ).filter((sec) => music.some((part) => sec >= part.fromSec && sec < part.toSec));
+            return sum + hit.length / 4;
+        }, 0);
+    return facts ? heard : null;
 }
 
 /** What the director warns about: a cut inside a word, music that can block the post, "do not clip this". */

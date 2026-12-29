@@ -276,7 +276,10 @@ export function findMoments({
     toSec,
     baselineFromSec,
     limit,
+    isLeftOut = () => false,
 }: {
+    /** A second that may not be a moment. It takes no place under the limit and pushes no other moment out. */
+    isLeftOut?: (peakSec: number) => boolean;
     /** Null while no chat is saved: then the sound alone decides. */
     events: readonly ChatEvent[] | null;
     loudness: Loudness | null;
@@ -290,7 +293,9 @@ export function findMoments({
     const moments = mergeHits(scoreWindows(windows, signals), toSec);
     const chosen: Moment[] = [];
 
-    for (const moment of moments.filter((m) => m.toSec > fromSec).sort((a, b) => b.score - a.score)) {
+    const inRange = moments.filter((m) => m.toSec > fromSec && !isLeftOut(m.peakSec));
+
+    for (const moment of inRange.sort((a, b) => b.score - a.score)) {
         if (chosen.length >= limit) {
             break;
         }

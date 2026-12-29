@@ -125,7 +125,9 @@ function entryView(whole: Whole, plan: PartPlan, index: number, chapters: Chapte
     const { entry, clip, key, lines, played } = plan;
     const isHis = (item: string) => byHand.some((row) => row.item === item);
     const place = finished.find((part) => part.entry === entry.id);
-    const before = finished.findLast((part) => finished.indexOf(part) < index);
+    // `finished` has the playable entries only, so the earlier ones are taken from the plan.
+    const earlier = new Set(whole.plans.slice(0, index).map((item) => item.entry.id));
+    const before = finished.findLast((part) => earlier.has(part.entry));
     const part = (quality: Quality) =>
         readPart(id, quality, key) ? "have" : (partState(id, quality, key) ?? "to-make");
     const chosen = transitionOf(compilation, entry);

@@ -42,6 +42,7 @@ import { overlap, takenBy } from "./place-text";
 import { worthTaking } from "./prepare/taste";
 import type { Proposal } from "./proposals";
 import { changeScenes, followFacts } from "./scenes/change";
+import { LAYOUTS } from "./scenes/layouts";
 import { shownLayouts, shownScenes } from "./scenes/shown";
 import { shownLook } from "./service/tune-handlers";
 import { saveChosen } from "./taste";
@@ -794,6 +795,17 @@ describe("a person changes a clip", () => {
         }
     });
 
+    test("a layout for all stretches leaves the chosen one where it cannot be", async () => {
+        await cameraShrinks();
+        const clip = { movie, streamer: "streamer-a" };
+        await changeScenes(clip, { span: "s0", layout: "camera-wide" });
+        const blocked = shownLayouts(await openClip(movie), "s0").layouts.find((row) => row.blocked !== null);
+        const layout = LAYOUTS.find(({ id }) => id === blocked?.id)?.id;
+        expect(layout).toBeDefined();
+        await changeScenes(clip, { span: "all", layout });
+        expect(shownScenes(await openClip(movie))[0]).toMatchObject({ layout: "camera-wide", chosen: true });
+    });
+
     test("a layout chosen for a stretch is there too when he added another one by hand", async () => {
         await cameraShrinks();
         await change(movie, (state) => planAdd(state, "head-center", 5));
@@ -872,6 +884,9 @@ describe("a person changes a clip", () => {
         expect(() => changeByFlags("silence-meter", { on: true, off: true })).toThrow("not both");
         expect(() => changeEffects("music-warning", { comes: "always" })).toThrow("cannot be in every clip");
         expect(() => changeEffects("bleep", { comes: "always" })).toThrow("cannot be in every clip");
+        // A command that is refused changes nothing, also the part of it that stands before the wrong flag.
+        expect(() => changeEffects("silence-meter", { comes: "always", reset: true })).toThrow("add --streamer");
+        expect(comes()).toBe("never");
     });
 
     test("the old switch leaves an effect in every clip that he wants there, and only off takes it out", () => {
@@ -987,5 +1002,18 @@ describe("a condition inside another one", () => {
         const moments = (...facts: Fact[]) => itHappened.find(sceneWith(...still, ...facts), read()).moments.length;
         expect(moments(shout)).toBe(0);
         expect(moments(shout, laugh(16, 18, 0.9))).toBe(1);
+    });
+});
+
+describe("a phrase that is said", () => {
+    test("is its words one after the other, never two words with a silence between them", () => {
+        const at = (second: number) =>
+            word("game over").find(
+                sceneWith(
+                    { kind: "word", fromSec: 4, toSec: 4.4, text: "game", estimated: false },
+                    { kind: "word", fromSec: second, toSec: second + 0.4, text: "over", estimated: false }
+                )
+            ).moments.length;
+        expect([at(4.6), at(20)]).toEqual([1, 0]);
     });
 });

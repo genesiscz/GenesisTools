@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ALIGN_WINDOW_SEC, findInRecording } from "./align";
-import { placeOther } from "./pair";
+import { haveSharedTime, placeOther } from "./pair";
 
 const PER_SEC = Math.round(1 / ALIGN_WINDOW_SEC);
 
@@ -107,4 +107,17 @@ describe("the place of the other recording", () => {
         expect(placed?.score).toBeLessThan(0.3);
         expect(placeOther({ levels: talk(20, 25), other, guessSec: null })).toBeNull();
     });
+});
+
+test("a pair has to share some time, whatever the clocks say", () => {
+    const share = (offsetSec: number) => haveSharedTime({ offsetSec, ownSec: 30, otherSec: 60 });
+    expect([share(0), share(59), share(-29), share(75), share(60), share(-30), share(-45)]).toEqual([
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+    ]);
 });

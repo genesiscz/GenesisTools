@@ -29,13 +29,28 @@ const LOOK_SEC = 8;
 
 const at = ({ fromSec, toSec }: Pick<ShownScene, "fromSec" | "toSec">, sec: number) => sec >= fromSec && sec < toSec;
 
+/** The stretch at a second. The very end of the clip belongs to the last one. */
+export function stretchFor<S extends Pick<ShownScene, "fromSec" | "toSec">>(
+    stretches: readonly S[],
+    sec: number
+): S | undefined {
+    const last = stretches.at(-1);
+    return (
+        stretches.find((stretch) => at(stretch, sec)) ?? (last && Math.abs(sec - last.toSec) < 0.01 ? last : undefined)
+    );
+}
+
 /** The stretch at a second. */
-async function stretchAt(movie: string, sec: number): Promise<ShownScene> {
+async function stretchAt(movie: string, sec: number | undefined): Promise<ShownScene> {
     const stretches = shownScenes(await openClip(movie));
-    const found = stretches.find((stretch) => at(stretch, sec)) ?? stretches.at(-1);
+    const found = sec === undefined ? stretches[0] : stretchFor(stretches, sec);
 
     if (!found) {
-        throw new Error("The clip was not scanned yet, so nobody knows how its picture is arranged. Run scan() first");
+        throw new Error(
+            stretches.length === 0
+                ? "The clip was not scanned yet, so nobody knows how its picture is arranged. Run scan() first"
+                : `No stretch at ${sec} s. The clip runs from ${stretches[0].fromSec} to ${stretches.at(-1)?.toSec} s`
+        );
     }
 
     return found;
@@ -87,7 +102,7 @@ export async function layoutsOf(movie: string, sec?: number) {
 
 /** A box that somebody read off a picture, with its sides on the edges of the window that stands there. */
 export async function snapTo(movie: string, box: Box, sec?: number, signal?: AbortSignal): Promise<Box> {
-    const { fromSec, toSec } = await stretchAt(movie, sec ?? 0);
+    const { fromSec, toSec } = await stretchAt(movie, sec);
     const middle = sec ?? (fromSec + toSec) / 2;
     const range = {
         fromSec: Math.max(fromSec, middle - LOOK_SEC / 2),

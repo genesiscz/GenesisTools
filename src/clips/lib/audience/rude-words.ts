@@ -7,7 +7,7 @@ import type { Proposal, ProposalsFile } from "../proposals";
 import type { SwearLevel } from "../swears";
 import type { Said, Span } from "./cover";
 import { type Audience, levelNamed } from "./levels";
-import { saidAt } from "./said-rudely";
+import { saidFinder } from "./said-rudely";
 import { screamsIn } from "./screams";
 
 /**
@@ -109,15 +109,16 @@ function wordsIn({ file, look, input }: Reads, level?: Audience): RudeWord[] {
     const rude: Said[] = rudeCovers(facts, context);
     const isKnown = (word: Span) =>
         rude.some((item) => holds(item.word, middleOf(word)) || holds(word, middleOf(item.word)));
+    const saidAt = saidFinder(facts, context);
     const chosen = (file.audience?.hand ?? [])
         .filter(({ kind }) => kind !== "scream")
-        .map(({ atSec }) => saidAt(facts, atSec + 0.001, context))
+        .map(({ atSec }) => saidAt(atSec + 0.001))
         .filter(({ word }) => !isKnown(word));
     const places = hidden.flatMap((item): Said[] => {
         const [span] = mutedBy(item);
         // An old sound that lies a little beside a word belongs to it, and it is no place of its own.
         const isOver = [...rude, ...chosen].some(({ word }) => touches(item, word));
-        return isOver || !span ? [] : [saidAt(facts, middleOf(span), context)];
+        return isOver || !span ? [] : [saidAt(middleOf(span))];
     });
     return [...rude, ...chosen, ...places.filter(({ word }) => !isKnown(word))]
         .filter(({ word }) => kept.some((part) => meet(part, word)))

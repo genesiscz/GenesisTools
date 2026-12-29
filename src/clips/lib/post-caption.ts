@@ -50,6 +50,8 @@ export async function postCaption(input: {
     clip: Clip;
     channel: ClipChannel;
     platform: Platform | null;
+    /** A title that he gives and that is not saved yet. */
+    title?: string;
 }): Promise<PostCaption> {
     const { clip, channel, platform } = input;
     const notes: string[] = [];
@@ -60,7 +62,8 @@ export async function postCaption(input: {
     const { audience } = channel.accounts.find((account) => account.platform === platform) ?? {};
     const level = audience ? stricter(audienceOf(clip), audience) : audienceOf(clip);
     // What he wrote himself is his; what a model wrote follows the level of the clip, or of the account.
-    const title = readPostChoice(clip.movie).title ?? (made === undefined ? null : cleanTitle(clip, made, level));
+    const typed = input.title === undefined ? readPostChoice(clip.movie).title : input.title.trim() || null;
+    const title = typed ?? (made === undefined ? null : cleanTitle(clip, made, level));
 
     if (!title) {
         notes.push("No title is saved. Write one, or ask Claude for titles first.");

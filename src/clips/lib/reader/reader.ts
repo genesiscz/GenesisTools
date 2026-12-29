@@ -126,7 +126,9 @@ export async function readRecordingWords(input: ReadInput): Promise<Reading> {
     const { vodId, lines, signal } = input;
     const system = readSystem(input.language);
     const pieces = piecesOf(lines, input);
-    const saved = savedReading(vodId);
+    const kept = savedReading(vodId);
+    // What another set of rules found is not taken again. What it cost stays counted.
+    const saved = kept && kept.rules !== READER_VERSION ? { ...kept, pieces: [], moments: null } : kept;
     const known = new Map((saved?.pieces ?? []).map((piece) => [piece.mark, piece]));
     let door: TitleDoor | null = null;
     const open = async () => {

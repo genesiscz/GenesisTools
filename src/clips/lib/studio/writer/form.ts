@@ -115,10 +115,11 @@ export function formFaults(scenes: readonly Scene[], language: string): string[]
 
     for (const scene of scenes) {
         const sec = secondsOfScene(scene);
+        const longest = Math.max(...scene.shots.map((_, shot) => clockOf(scene, shot).seconds));
 
-        if (sec / scene.shots.length > FORM.shotSec) {
+        if (longest > FORM.shotSec) {
             faults.push(
-                `${scene.id} takes about ${sec.toFixed(1)} s with ${scene.shots.length} shot(s). No picture stands longer than ${FORM.shotSec} s: give it ${Math.ceil(sec / FORM.shotSec)} shots or make it shorter.`
+                `${scene.id} takes about ${sec.toFixed(1)} s with ${scene.shots.length} shot(s), and one of them stands ${longest.toFixed(1)} s. No picture stands longer than ${FORM.shotSec} s: give it ${Math.ceil(sec / FORM.shotSec)} shots of one length or make it shorter.`
             );
         }
 

@@ -118,14 +118,20 @@ export function newCompilation({
 
 const same = (a: Plan, b: Plan): boolean => Bun.deepEquals(planOf(a), planOf(b));
 
-/** The steps as they lead to this plan. A plan that another way changed starts a new row of steps. */
+/**
+ * The steps as they lead to this plan. The steps are written before the plan, so after a write of the plan that did not
+ * finish the plan is the neighbour of the standing step. A plan that another way changed starts a new row of steps.
+ */
 function stepsTo(id: string, plan: Plan): Steps {
     const saved = readJsonFile(stepsPath(id), stepsSchema);
-    const standing = saved?.steps[saved.at];
-    return saved && standing && same(standing.plan, plan)
-        ? saved
+    const at = saved ? [0, -1, 1].map((by) => saved.at + by).find((n) => isPlanOf(saved.steps[n], plan)) : undefined;
+    return saved && at !== undefined
+        ? { ...saved, at }
         : { version: 1, at: 0, steps: [{ say: "", plan: planOf(plan) }] };
 }
+
+const isPlanOf = (step: Steps["steps"][number] | undefined, plan: Plan): boolean =>
+    step !== undefined && same(step.plan, plan);
 
 export interface StepNames {
     undo: string | null;
@@ -150,9 +156,8 @@ export function changePlan(id: string, { say, change }: { say: string; change(pl
 
         const { at, steps } = stepsTo(id, now);
         const kept = [...steps.slice(0, at + 1), { say, plan: next }].slice(-(MOST_STEPS + 1));
-        const saved = savePlan(now, next);
         writeJsonFile(stepsPath(id), stepsSchema, { version: 1, at: kept.length - 1, steps: kept });
-        return saved;
+        return savePlan(now, next);
     });
 }
 
@@ -169,9 +174,8 @@ function goStep(id: string, by: -1 | 1): Compilation {
             throw new Error(by < 0 ? "There is nothing to take back" : "There is nothing to do again");
         }
 
-        const saved = savePlan(now, step.plan);
         writeJsonFile(stepsPath(id), stepsSchema, { version: 1, at: at + by, steps });
-        return saved;
+        return savePlan(now, step.plan);
     });
 }
 

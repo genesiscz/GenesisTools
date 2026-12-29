@@ -5,14 +5,16 @@ import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { projectPathFor, readProject, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
 import { toolGroup } from "../../mcp/genesis-tools";
-import { saveClip } from "../clip";
+import { readClip, saveClip } from "../clip";
 import { proposeForMovie } from "../clip-proposals";
 import { switchEffect } from "../effect-settings";
 import { type Fact, saveFacts } from "../facts";
 import { overlap } from "../place-text";
+import { readPostChoice } from "../post-choice";
 import { closeness, factsWith, HEAD, heads, SOURCE, speech, WEBCAM } from "../test-facts";
 import { drawnTexts } from "./checks/evidence";
 import { saveCheck } from "./checks/saved";
+import { finishClip } from "./finish";
 import { type ClipHandle, clipHandle } from "./handle";
 import { shownIn, viewsAt } from "./views";
 
@@ -346,5 +348,15 @@ describe("an agent changes a clip", () => {
         );
         await clip.words.fix(2, "Ani já ne.");
         expect(await clip.words({ from: 7.5 })).toEqual([{ n: 2, from: 8, to: 10, text: "Ani já ne.", fixed: true }]);
+    });
+});
+
+describe("an export that is refused", () => {
+    it("leaves the title of the post as it was", async () => {
+        const to = mkdtempSync(join(tmpdir(), "clips-export-"));
+        writeFileSync(join(to, "taken.mp4"), "");
+        const asked = finishClip(readClip("streamer-a-1"), { to, name: "taken", title: "A new title" });
+        await expect(asked).rejects.toThrow("is there already");
+        expect(readPostChoice(movie).title).toBeNull();
     });
 });

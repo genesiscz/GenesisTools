@@ -180,9 +180,50 @@ interface Storm {
 function gustOf(lines: readonly ChatLine[], bestSec: number): { fromSec: number; toSec: number } {
     const starts = lines.map((line) => line.atSec);
     const late = starts.filter((atSec) => atSec >= bestSec);
-    const within = (fromSec: number) => starts.filter((atSec) => atSec >= fromSec && atSec < fromSec + GUST_SEC).length;
-    const [fromSec] = (late.length >= MIN_SHOWN ? late : starts).sort((a, b) => within(b) - within(a) || a - b);
+    const sorted = [...starts].sort((a, b) => a - b);
+    const candidates = (late.length >= MIN_SHOWN ? late : starts).sort((a, b) => a - b);
+    // The candidates stand in order, so both edges of the window only move on; the earliest of the fullest wins.
+    let [first, end, most, fromSec] = [0, 0, -1, candidates[0]];
+
+    for (const atSec of candidates) {
+        while (first < sorted.length && sorted[first] < atSec) {
+            first++;
+        }
+
+        while (end < sorted.length && sorted[end] < atSec + GUST_SEC) {
+            end++;
+        }
+
+        if (end - first > most) {
+            [most, fromSec] = [end - first, atSec];
+        }
+    }
+
     return { fromSec, toSec: fromSec + GUST_SEC };
+}
+
+/** The most of them that stand in the picture at one second of `during`. */
+export function mostAtOnce(items: readonly Taken[], during: { fromSec: number; toSec: number }): number {
+    const edges = items
+        .flatMap((item): Array<[atSec: number, step: number]> => {
+            const [from, to] = [Math.max(item.fromSec, during.fromSec), Math.min(item.toSec, during.toSec)];
+            return from < to
+                ? [
+                      [from, 1],
+                      [to, -1],
+                  ]
+                : [];
+        })
+        // One that ends at the second in which another begins does not stand beside it.
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let [now, most] = [0, 0];
+
+    for (const [, step] of edges) {
+        now += step;
+        most = Math.max(most, now);
+    }
+
+    return most;
 }
 
 const spikes = defineFact<Storm>({
@@ -313,7 +354,7 @@ function stormOf(
         };
         const live = shown.filter((item) => item.toSec > during.fromSec && item.fromSec < during.toSec);
 
-        if (live.length >= own.most || during.toSec - lastSec < MIN_LIVE_SEC) {
+        if (mostAtOnce(live, during) >= own.most || during.toSec - lastSec < MIN_LIVE_SEC) {
             continue;
         }
 

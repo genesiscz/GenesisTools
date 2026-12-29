@@ -172,7 +172,10 @@ test.skipIf(!here)(
         expect(ask?.touched).toEqual(['the text "look here"']);
         expect(ask?.lost).toEqual([]);
         await expect(buildVideo({ videoId: id, door })).rejects.toBeInstanceOf(HandEditAsks);
-        const built = await buildVideo({ videoId: id, door, confirmed: true });
+        const stale = buildVideo({ videoId: id, door, confirmed: true, reviewed: "another question" });
+        await expect(stale).rejects.toBeInstanceOf(HandEditAsks);
+        const { reviewed } = await planBuild({ videoId: id, door });
+        const built = await buildVideo({ videoId: id, door, confirmed: true, reviewed });
         const moved = ((built.video.built?.scenes[1]?.fromUs ?? 0) - (two?.fromUs ?? 0)) / 1e6;
         const edit = readProject(projectPathFor(clip.movie));
         const zoomAt = (edit.zooms[0]?.startUs ?? 0) / 1e6;

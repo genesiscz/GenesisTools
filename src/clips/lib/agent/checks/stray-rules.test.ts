@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { applyOp, type EditProject, wholeProject } from "@genesiscz/utils/recording-editor/project";
 import { proposalSchema } from "../../proposals";
 import { keptText } from "../clock";
+import { stretchFor } from "../layouts";
 import { onAt, timeOf } from "../on-screen";
 import { changeOf, drawnTexts, type Grey, SOURCE_LOOK } from "./evidence";
 import { strayEnds, textAgain } from "./stray-rules";
@@ -83,5 +84,32 @@ describe("seconds that come again", () => {
     it("says a frame that stands still in words", () => {
         const project = applyOp(whole(), { op: "speed", from: 4, to: 4.02, factor: 0.02 });
         expect(keptText(project)).toBe("0 to 4 s, 4 s stands still for 1 s, 4.02 to 20 s");
+    });
+});
+
+describe("what a cut leaves of an effect", () => {
+    it("counts a short piece between two seconds", () => {
+        const project = {
+            ...whole(),
+            clips: [
+                { id: "a", fromUs: 0, toUs: 3_000_000, speed: 1 },
+                { id: "b", fromUs: 3_100_000, toUs: 3_300_000, speed: 1 },
+                { id: "c", fromUs: 10_000_000, toUs: 20_000_000, speed: 1 },
+            ],
+        };
+        const item = proposalSchema.parse({ ...REPLAY, id: "x", effect: "punch-in", atSec: 3.05, toSec: 3.4, ops: [] });
+        expect(timeOf(item, project)).toBe("3.05 to 3.4 s");
+        expect(timeOf({ ...item, atSec: 5, toSec: 9 }, project)).toBeNull();
+    });
+});
+
+describe("the stretch at a second", () => {
+    it("is the last one only at the very end, never for a second that no stretch has", () => {
+        const stretches = [
+            { fromSec: 0, toSec: 10 },
+            { fromSec: 12, toSec: 20 },
+        ];
+        expect([stretchFor(stretches, 12), stretchFor(stretches, 20)]).toEqual([stretches[1], stretches[1]]);
+        expect([stretchFor(stretches, 11), stretchFor(stretches, 40)]).toEqual([undefined, undefined]);
     });
 });

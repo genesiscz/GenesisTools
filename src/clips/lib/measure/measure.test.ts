@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { Command } from "commander";
+import { registerMeasureCommand } from "../../commands/measure";
 import { KnownSoundSignal } from "../signals/blocks/known-sound";
 import { ZoneLookSignal } from "../signals/blocks/zone-look";
 import { firstNumber, ZoneNumberSignal } from "../signals/blocks/zone-number";
@@ -445,5 +447,17 @@ describe("saved pieces of an older version", () => {
         writeFileSync(join(dir, "listen-0-10.json"), SafeJSON.stringify({ version: 0, fromSec: 0, toSec: 10 }));
 
         expect(readPieces(dir, "listen")).toEqual([]);
+    });
+});
+
+describe("measure --learn-sound", () => {
+    test("has no dry run", async () => {
+        const program = new Command();
+        registerMeasureCommand(program);
+        const run = program.parseAsync(
+            ["measure", "https://example.com/v", "--learn-sound", "x", "--from", "1", "--to", "2", "--dry-run"],
+            { from: "user" }
+        );
+        await expect(run).rejects.toThrow("no --dry-run");
     });
 });

@@ -33,22 +33,29 @@ function ownGround(look: TextLook): string | null {
     return look.box && look.box.opacity >= OWN_BOX ? look.box.color : null;
 }
 
+const channels = (color: string) => [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
+
+/** The colour of a box that lets a grey of the picture through, mixed in the values of the movie as it is drawn. */
+function through(color: string, opacity: number, grey: number): string {
+    const mixed = channels(color).map((value) => Math.round(value * opacity + grey * (1 - opacity)));
+    return `#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+}
+
 /** The contrast of the letters with what they stand on, at the worst part of it. */
 export function letterContrast(look: TextLook, back: Backdrop | undefined, color?: string): number | null {
     const letters = colorLight(color ?? look.fill.color);
     const ground = ownGround(look);
+    // One bright spot does not hide a word, and an average hides the spot.
+    const worst = back && (back.bright + (isLight(look, color) ? back.brightest : back.darkest)) / 2;
 
     if (ground) {
-        return contrast(letters, colorLight(ground));
+        const [edge] = look.outline;
+        const isBox = !(edge && edge.width >= OWN_EDGE);
+        const seen = isBox && worst !== undefined && look.box ? through(ground, look.box.opacity, worst) : ground;
+        return contrast(letters, colorLight(seen));
     }
 
-    if (!back) {
-        return null;
-    }
-
-    // One bright spot does not hide a word, and an average hides the spot.
-    const worst = isLight(look, color) ? (back.bright + back.brightest) / 2 : (back.bright + back.darkest) / 2;
-    return contrast(letters, greyLight(worst));
+    return worst === undefined ? null : contrast(letters, greyLight(worst));
 }
 
 export function helpFor(look: TextLook, back: Backdrop | undefined, color?: string): Help | null {

@@ -1,3 +1,4 @@
+import { nextGreater } from "@genesiscz/utils/array";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
@@ -73,12 +74,13 @@ export function heardLines(lines: readonly HeardLine[], durationSec: number): Sp
         const words = wordsOf(text);
         return words.length > 0 && !words.every((word) => NO_VOWEL.test(word)) && !isLoop(text);
     });
+    const nexts = nextGreater(said.map(({ start }) => start));
     return said.flatMap(({ text, start, end }, index) => {
         if (start === null || start >= durationSec) {
             return [];
         }
 
-        const next = said.slice(index + 1).find((line) => line.start !== null && line.start > start)?.start;
+        const next = nexts[index];
         const guess = start + Math.max(1, wordsOf(text).length * WORD_SEC);
         const until = Math.min(end !== null && end > start ? end : guess, next ?? durationSec, durationSec);
         return [{ text: text.trim(), start, end: until }];

@@ -84,15 +84,23 @@ export function groupViewerClips<C extends ViewerClip>(clips: readonly C[]): Vie
 
 function peakOf(clips: readonly ViewerClip[]): number {
     const edges = [...new Set(clips.flatMap((clip) => [clip.atSec, endOf(clip)]))].sort((a, b) => a - b);
+    const starts = [...clips].sort((a, b) => a.atSec - b.atSec);
+    const ends = [...clips].sort((a, b) => endOf(a) - endOf(b));
     let best = { weight: 0, atSec: clips[0].atSec };
+    let [started, ended, weight] = [0, 0, 0];
 
+    // Between two edges stands every clip that started at the first or before it and has not ended there.
     for (let i = 0; i + 1 < edges.length; i++) {
-        const inside = (edges[i] + edges[i + 1]) / 2;
-        const weight = clips
-            .filter((clip) => clip.atSec <= inside && endOf(clip) >= inside)
-            .reduce((sum, clip) => sum + weightOf(clip), 0);
+        while (started < starts.length && starts[started].atSec <= edges[i]) {
+            weight += weightOf(starts[started++]);
+        }
 
-        if (weight > best.weight) {
+        while (ended < ends.length && endOf(ends[ended]) <= edges[i]) {
+            weight -= weightOf(ends[ended++]);
+        }
+
+        // What adding and taking away leaves behind is no second peak.
+        if (weight > best.weight + 1e-9) {
             best = { weight, atSec: edges[i] + PEAK_OF_ONE * (edges[i + 1] - edges[i]) };
         }
     }

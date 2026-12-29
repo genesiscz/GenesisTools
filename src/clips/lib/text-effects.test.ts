@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { changesOf } from "../commands/typed-values";
 import type { ArchiveEntry } from "./archive";
 import { type ChatLineFact, chatLineFacts } from "./chat-lines";
 import type { Clip } from "./clip";
@@ -10,7 +11,7 @@ import { EFFECTS, propose } from "./director";
 import { apartText, BeforeAfter, beforeAfter, saveBefore } from "./effects/before-after";
 import { calledIt } from "./effects/called-it";
 import { chatPunchline } from "./effects/chat-punchline";
-import { chatStorm } from "./effects/chat-storm";
+import { chatStorm, mostAtOnce } from "./effects/chat-storm";
 import { DictionaryCard } from "./effects/dictionary-card";
 import { emoteRain } from "./effects/emote-rain";
 import { ExcuseCounter, saidUpTo } from "./effects/excuse-counter";
@@ -435,5 +436,50 @@ describe("places and times that have to be the right ones", () => {
         expect(layer).toMatchObject({ endUs: 40_000_000 });
         // The crop is around the small head near the start, not the larger one at 30 s.
         expect(layer?.op === "layerAdd" ? (layer.crop?.x ?? 1) + (layer.crop?.width ?? 0) / 2 : 1).toBeLessThan(0.5);
+    });
+});
+
+describe("a switch that is typed", () => {
+    const params = [{ id: "hours", label: "Hours", kind: "switch" as const, default: true }];
+
+    test("takes on and off and refuses a typo", () => {
+        expect(changesOf(["hours=off"], params)).toEqual({ hours: false });
+        expect(changesOf(["hours=on"], params)).toEqual({ hours: true });
+        expect(() => changesOf(["hours=ture"], params)).toThrow("cannot take");
+    });
+});
+
+describe("counting over a long chat", () => {
+    test("the vote of the sliding window is the one that a look at every vote finds", () => {
+        const many = Array.from({ length: 400 }, (_, i) =>
+            line(Math.floor((i * 37) % 997) / 3, (i * 7) % 61, (i * 11) % 5 < 2 ? "2" : "1")
+        );
+        const sorted = [...many].sort((a, b) => a.atSec - b.atSec);
+        let best: { voters: number; from: number; votes: number } | null = null;
+
+        for (const [index, first] of sorted.entries()) {
+            const window = sorted.slice(index).filter((vote) => vote.atSec < first.atSec + 30);
+            const latest = new Map(window.map((vote) => [vote.by, vote.text]));
+            const two = [...latest.values()].filter((text) => text === "2").length;
+            const splits = latest.size >= 8 && Math.min(two, latest.size - two) >= Math.max(2, latest.size * 0.1);
+
+            if (splits && latest.size > (best?.voters ?? 0)) {
+                best = { voters: latest.size, from: first.atSec, votes: window.length };
+            }
+        }
+
+        const found = findVote(many, { voters: 8, smaller: 0.1 });
+        expect(found && { voters: found.voters, from: found.votes[0].atSec, votes: found.votes.length }).toEqual(best);
+    });
+
+    test("messages that follow each other do not stand in the picture at once", () => {
+        const shown = (fromSec: number, toSec: number) => ({
+            fromSec,
+            toSec,
+            box: { x: 0, y: 0, width: 1, height: 1 },
+        });
+        const during = { fromSec: 0, toSec: 10 };
+        expect(mostAtOnce([shown(0, 3), shown(3, 6), shown(6, 9)], during)).toBe(1);
+        expect(mostAtOnce([shown(0, 5), shown(4, 8), shown(7, 9)], during)).toBe(2);
     });
 });

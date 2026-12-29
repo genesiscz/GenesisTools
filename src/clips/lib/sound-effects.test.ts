@@ -468,6 +468,15 @@ describe("remix", () => {
     const said = [3, 6, 9].flatMap((at) => speech(at, "to není možné", 0.35));
     const facts = factsWith([...said, ...speech(12, "a tak dál")]);
 
+    test("a sentence that is cut out is not the refrain, the one that plays is", () => {
+        const other = [13, 16, 19].flatMap((at) => speech(at, "tak to je konec", 0.35));
+        const words = [...said, ...other].flatMap((fact) => (fact.kind === "word" ? [fact] : []));
+        const found = refrainOf(words, [{ fromSec: 0, toSec: 11 }]);
+        expect(found).toMatchObject({ times: 3, fromSec: 9 });
+        expect(found?.text).toContain("možné");
+        expect(refrainOf(words, [{ fromSec: 0, toSec: 6 }])).toBeUndefined();
+    });
+
     test("the sentence that comes back becomes a rhythm, only with a yes and heard times", () => {
         expect(refrainOf(said.flatMap((fact) => (fact.kind === "word" ? [fact] : [])))).toMatchObject({
             times: 3,

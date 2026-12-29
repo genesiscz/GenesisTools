@@ -54,18 +54,29 @@ const together = (a: Said, b: Said): Said => ({
 
 /** The word that is said at a second, whether it is rude or not; half a second when nobody speaks there. */
 export function saidAt(facts: FactsFile, atSec: number, knows: Knows): Said {
-    const rude = saidRudely(facts, knows).find(({ word }) => word.fromSec <= atSec + 0.02 && word.toSec > atSec);
-
-    if (rude) {
-        return rude;
-    }
-
-    const words = factsOf(facts, "word").filter((item) => item.text.trim() !== "");
-    const word =
-        words.find((item) => item.fromSec <= atSec + 0.001 && item.toSec > atSec) ??
-        words.find((item) => item.fromSec <= atSec + 0.15 && item.toSec >= atSec - 0.05);
-    const text = word?.text.trim() ?? "";
-    return word
-        ? { word: heardSpan(word, text.length), text, level: null, estimated: word.estimated, censored: false }
-        : { word: { fromSec: atSec, toSec: atSec + 0.5 }, text, level: null, estimated: false, censored: false };
+    return saidFinder(facts, knows)(atSec);
 }
+
+/** `saidAt` for many seconds of one clip: the rude words and the spoken ones are listed once for all of them. */
+export function saidFinder(facts: FactsFile, knows: Knows): (atSec: number) => Said {
+    let lists: { rude: Said[]; words: ReturnType<typeof spokenWords> } | undefined;
+
+    return (atSec) => {
+        lists ??= { rude: saidRudely(facts, knows), words: spokenWords(facts) };
+        const rude = lists.rude.find(({ word }) => word.fromSec <= atSec + 0.02 && word.toSec > atSec);
+
+        if (rude) {
+            return rude;
+        }
+
+        const word =
+            lists.words.find((item) => item.fromSec <= atSec + 0.001 && item.toSec > atSec) ??
+            lists.words.find((item) => item.fromSec <= atSec + 0.15 && item.toSec >= atSec - 0.05);
+        const text = word?.text.trim() ?? "";
+        return word
+            ? { word: heardSpan(word, text.length), text, level: null, estimated: word.estimated, censored: false }
+            : { word: { fromSec: atSec, toSec: atSec + 0.5 }, text, level: null, estimated: false, censored: false };
+    };
+}
+
+const spokenWords = (facts: FactsFile) => factsOf(facts, "word").filter((item) => item.text.trim() !== "");

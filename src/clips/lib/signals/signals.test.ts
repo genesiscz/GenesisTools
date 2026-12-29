@@ -124,6 +124,9 @@ describe("a laugh after a silence", () => {
         expect(quiet).toHaveLength(1);
         expect(quiet[0].say).toBe("nobody says a word for 12 s, and then he laughs");
         expect(measure(talk(laughs))["laugh-after-silence"]).toEqual([]);
+        // The last silent sample counts: exactly the least length of a silence is one.
+        const short = measure(talk({ ...laughs, speech: [[596, 600, 0]] }))["laugh-after-silence"];
+        expect(short.map((row) => row.say)).toEqual(["nobody says a word for 4 s, and then he laughs"]);
     });
 });
 
@@ -629,4 +632,10 @@ describe("readings that must not stand for more than they show", () => {
             new ShoulderShakeSignal().measure({ ...input(laughing), picture: picture(perSec), of: () => [] });
         expect(shakes(5)).toEqual([]);
     });
+});
+
+test("two faces at one place in one picture are one visit of it", () => {
+    const face = { box: { x: 0.4, y: 0.4, width: 0.1, height: 0.1 }, sure: 0.9 };
+    const frames = [0, 1].map((atSec) => ({ atSec, faces: [face, face] }));
+    expect(findHomes({ frames, seenSec: 0 })).toEqual([]);
 });

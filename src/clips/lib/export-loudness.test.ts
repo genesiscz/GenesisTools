@@ -117,6 +117,17 @@ describe("a movie whose name has no extension", () => {
     });
 });
 
+describe("a file beside the movie with the name of a scratch file", () => {
+    it("is neither written over nor removed", async () => {
+        const movie = madeAt("beside.mp4");
+        const mine = madeAt("beside.sound.mp4");
+        writeFileSync(movie, "movie");
+        writeFileSync(mine, "mine");
+        await evenSound({ movie, kept: null, signal });
+        expect(readFileSync(mine, "utf8")).toBe("mine");
+    });
+});
+
 describe.skipIf(!Bun.which("ffmpeg"))("a movie without sound", () => {
     it("has no levels", async () => {
         const movie = madeAt("mute.mp4");

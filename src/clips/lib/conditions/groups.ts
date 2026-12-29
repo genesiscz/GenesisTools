@@ -142,11 +142,38 @@ export class AnyCondition extends GroupCondition {
         const all = found.flatMap((part) => part.moments).sort((a, b) => a.fromSec - b.fromSec);
         const least = inMode(this.agree, scene.context.look.mode);
         // Three laughs in a row are one witness, and the strongest of them speaks for it.
-        const witnesses = (group: readonly Moment[]) =>
-            found.flatMap(({ moments }) => {
-                const own = moments.filter((moment) => group.includes(moment)).sort((a, b) => b.score - a.score);
-                return own.slice(0, 1);
-            });
+        // Each moment knows its condition and its place there, so a group looks at nothing but itself.
+        const origins = new Map<Moment, Array<{ part: number; at: number }>>();
+
+        for (const [part, { moments }] of found.entries()) {
+            for (const [at, moment] of moments.entries()) {
+                const own = origins.get(moment);
+
+                if (own) {
+                    own.push({ part, at });
+                } else {
+                    origins.set(moment, [{ part, at }]);
+                }
+            }
+        }
+
+        const witnesses = (group: readonly Moment[]) => {
+            const best = new Map<number, { moment: Moment; at: number }>();
+
+            for (const moment of new Set(group)) {
+                for (const { part, at } of origins.get(moment) ?? []) {
+                    const now = best.get(part);
+                    const isBetter =
+                        !now || moment.score > now.moment.score || (moment.score === now.moment.score && at < now.at);
+
+                    if (isBetter) {
+                        best.set(part, { moment, at });
+                    }
+                }
+            }
+
+            return [...best].sort(([a], [b]) => a - b).map(([, { moment }]) => moment);
+        };
         const agree = (group: readonly Moment[]) => witnesses(group).length >= least;
         const groups: Moment[][] = [];
 

@@ -94,9 +94,28 @@ function loopsOf(scene: Scene, mostWords: number): Pair[] {
                 !words.some((word) => word.fromSec < item.fromSec - 0.06 && word.toSec > start)
         )
         .sort((a, b) => cost(a) - cost(b))
-        .filter(
-            (pair, index, all) => !all.slice(0, index).some((other) => Math.abs(other.toSec - pair.toSec) < APART_SEC)
+        .filter(farFromBetter());
+}
+
+/** Keeps a place only when no better one, kept or not, stands within APART_SEC of its second. */
+function farFromBetter(): (pair: Pair) => boolean {
+    const seen = new Map<number, number[]>();
+
+    return ({ toSec }) => {
+        const cell = Math.floor(toSec / APART_SEC);
+        const isNear = [cell - 1, cell, cell + 1].some((at) =>
+            seen.get(at)?.some((other) => Math.abs(other - toSec) < APART_SEC)
         );
+        const own = seen.get(cell);
+
+        if (own) {
+            own.push(toSec);
+        } else {
+            seen.set(cell, [toSec]);
+        }
+
+        return !isNear;
+    };
 }
 
 const loops = defineFact<Pair[]>({

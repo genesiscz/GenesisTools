@@ -83,3 +83,15 @@ describe("the words of the whole movie", () => {
         expect(statSync(path).mtimeMs).toBe(at);
     });
 });
+
+test("a line that a cut took words from says only the words that play", () => {
+    const words = [
+        { start: 1, end: 2, word: "one" },
+        { start: 4, end: 5, word: "two" },
+    ];
+    const plays = [{ fromSec: 0, toSec: 3, speed: 1 }];
+    const [timed, untimed] = spokenLines([
+        { fromSec: 0, plays, lines: [{ start: 1, end: 5, text: "one two", words }, line(2, 6, "three four")] },
+    ]);
+    expect([timed.text, untimed.text]).toEqual(["one", "\u2063"]);
+});

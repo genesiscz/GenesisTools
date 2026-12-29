@@ -99,9 +99,10 @@ export function findHomes({ frames, seenSec }: { frames: readonly FrameNumbers[]
         // A face of one video can be the most seen one; it must not hide the next group, which comes back.
         const best = groupsOf(open)
             .filter(({ blocks }) => blocks.size >= leastBlocks)
-            .sort((a, b) => b.boxes.length - a.boxes.length)[0];
+            .sort((a, b) => b.frames.size - a.frames.size)[0];
 
-        if (!best || best.boxes.length < Math.max(3, LEAST_SHARE * frames.length)) {
+        // Frames and not faces: two faces at one place in one picture are one visit.
+        if (!best || best.frames.size < Math.max(3, LEAST_SHARE * frames.length)) {
             break;
         }
 
@@ -118,8 +119,14 @@ export function findHomes({ frames, seenSec }: { frames: readonly FrameNumbers[]
     return homes;
 }
 
-function groupsOf(frames: readonly FrameNumbers[]): Array<{ boxes: Box[]; blocks: Set<number> }> {
-    const groups: Array<{ boxes: Box[]; blocks: Set<number> }> = [];
+interface Group {
+    boxes: Box[];
+    blocks: Set<number>;
+    frames: Set<FrameNumbers>;
+}
+
+function groupsOf(frames: readonly FrameNumbers[]): Group[] {
+    const groups: Group[] = [];
 
     for (const frame of frames) {
         for (const { box } of frame.faces) {
@@ -128,8 +135,13 @@ function groupsOf(frames: readonly FrameNumbers[]): Array<{ boxes: Box[]; blocks
             if (group) {
                 group.boxes.push(box);
                 group.blocks.add(Math.floor(frame.atSec / BLOCK_SEC));
+                group.frames.add(frame);
             } else {
-                groups.push({ boxes: [box], blocks: new Set([Math.floor(frame.atSec / BLOCK_SEC)]) });
+                groups.push({
+                    boxes: [box],
+                    blocks: new Set([Math.floor(frame.atSec / BLOCK_SEC)]),
+                    frames: new Set([frame]),
+                });
             }
         }
     }

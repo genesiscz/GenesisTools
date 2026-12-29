@@ -50,8 +50,15 @@ export interface ClipWords {
 
 /** YouTube takes no < or > in a title and in a description. */
 const clean = (text: string): string => text.replace(/[<>]/gu, "").replace(/\s+/gu, " ").trim();
-const short = (text: string, most: number): string =>
-    text.length <= most ? text : `${text.slice(0, text.lastIndexOf(" ", most - 1) || most - 1).trim()}…`;
+const short = (text: string, most: number): string => {
+    if (text.length <= most) {
+        return text;
+    }
+
+    // -1 is a title of one long word: it is cut where the limit is.
+    const space = text.lastIndexOf(" ", most - 1);
+    return `${text.slice(0, space > 0 ? space : most - 1).trim()}…`;
+};
 
 function unique(texts: ReadonlyArray<string | null>, language: string): string[] {
     const seen = new Map<string, string>();

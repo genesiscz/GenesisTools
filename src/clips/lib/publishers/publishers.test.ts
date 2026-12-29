@@ -4,10 +4,13 @@ import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { testChildEnv } from "@genesiscz/utils/test/child-env";
+import { Command } from "commander";
+import { pickMethod } from "../../commands/publishers";
+import { registerPublishingCommands } from "../../commands/publishing";
 import { readChannels, saveChannels } from "../channels";
 import { readClip, saveClip } from "../clip";
 import { newCompilation } from "../compilation/store";
-import { setProfilesDir } from "../settings";
+import { profilesDir, setProfilesDir } from "../settings";
 import { connectAccount, disconnectAccount, listPublishers } from "./accounts";
 import { hashtagsOf, mentionsOf } from "./caption-parts";
 import { indexFirst } from "./clip-file";
@@ -19,7 +22,7 @@ import { finishByHand, forgetPost, type PostRun, refreshPosts, startPost } from 
 import { addViews, listPublications, recordPublished } from "./publications";
 import { CHANNEL_ID, CLIP_ID, fakePosting, saveTestClip, type TestPosting, testHome } from "./test-posting";
 import { quoteLongIds } from "./tiktok/api";
-import { nextPart, partRange, planParts } from "./tiktok/upload";
+import { nextPart, partRange, planParts, sendParts } from "./tiktok/upload";
 import type { Platform } from "./types";
 
 const signal = new AbortController().signal;
@@ -562,4 +565,97 @@ test("the preview of a video of many clips has no note about the title, the cred
     saveClip({ ...readClip(CLIP_ID), streamer: null, origin: { kind: "compilation", compilation: id } });
     // Nothing is in this video yet, so its text is empty, and that is all there is to say.
     expect(await notes()).toEqual(["the caption is empty"]);
+});
+
+describe("clips config", () => {
+    test("saves nothing when one of the values is wrong", async () => {
+        const program = new Command();
+        registerPublishingCommands(program);
+        const before = await profilesDir();
+        const run = program.parseAsync(["config", "--profiles-dir", "/tmp/elsewhere", "--clean-chat", "maybe"], {
+            from: "user",
+        });
+        await expect(run).rejects.toThrow("--clean-chat takes on or off");
+        expect(await profilesDir()).toBe(before);
+    });
+});
+
+test("a time without an offset is checked against the clock of this Mac, with a T too", () => {
+    const zone = env.get("TZ");
+    env.testing.set("TZ", "Europe/Prague");
+
+    try {
+        // That hour is skipped in the night of the change to summer time.
+        expect(() => parseTime("2027-03-28T02:30")).toThrow("is no time");
+        expect(() => parseTime("2027-03-28 02:30")).toThrow("is no time");
+        expect(parseTime("2027-03-28T02:30:00+01:00")).toBe("2027-03-28T01:30:00.000Z");
+        expect(parseTime("2027-03-28T04:00")).toBe("2027-03-28T02:00:00.000Z");
+    } finally {
+        if (zone === undefined) {
+            env.testing.unset("TZ");
+        } else {
+            env.testing.set("TZ", zone);
+        }
+    }
+});
+
+test("a login method that nobody has is refused, also when there is only one", async () => {
+    const methods = [{ id: "token", title: "Token", about: "", redirectUrl: null, fields: [] }];
+    await expect(pickMethod(methods, "oauth")).rejects.toThrow("Use one of: token");
+    await expect(pickMethod(methods, "token")).resolves.toBe(methods[0]);
+});
+
+test("a reconnect without a handle keeps the account that was connected", async () => {
+    saveTestClip(10);
+    await connect("tiktok");
+    posting.sites.tiktok.handle = undefined as unknown as string;
+    posting.sites.tiktok.openId = "open-2";
+    await expect(connect("tiktok")).rejects.toThrow("not the account that is connected");
+    expect(readChannels().channels[0]?.accounts.find((a) => a.platform === "tiktok")?.connection).toMatchObject({
+        accountId: "open-1",
+    });
+});
+
+test("one refused part opens one new upload, also when the question after it opened it already", async () => {
+    const path = join(home, "part.mp4");
+    writeFileSync(path, "0123456789");
+    let puts = 0;
+    let opened = 0;
+    const done = { status: "PROCESSING_UPLOAD", uploaded_bytes: 5 };
+    const http = async ({ method }: { method?: string }) => ({
+        status: method === "PUT" ? (++puts === 1 ? 403 : 201) : 200,
+        headers: new Headers(),
+        text: SafeJSON.stringify({ data: done, error: { code: "ok" } }),
+    });
+    const context = {
+        http,
+        signal,
+        host: { sleep: async () => {} },
+        withToken: <T>(call: (token: string) => Promise<T>) => call("token"),
+    };
+    const remote = { id: "p1", data: {}, secret: "https://upload.example/1" };
+
+    await sendParts({
+        context: context as unknown as Parameters<typeof sendParts>[0]["context"],
+        endpoints: { api: "https://api.example", isUploadUrl: () => true } as unknown as Parameters<
+            typeof sendParts
+        >[0]["endpoints"],
+        clip: { path, bytes: 10 } as Parameters<typeof sendParts>[0]["clip"],
+        remote,
+        io: {
+            resumed: false,
+            mayBeWhole: false,
+            progress: () => {},
+            moved: async () => {},
+            sending: async () => {},
+            refused: async () => {},
+            has: async () => {},
+        },
+        again: async () => {
+            opened++;
+            return { ...remote, id: "p2" };
+        },
+    });
+
+    expect([opened, puts]).toEqual([1, 2]);
 });

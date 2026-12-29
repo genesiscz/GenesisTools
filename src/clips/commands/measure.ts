@@ -134,6 +134,10 @@ export function registerMeasureCommand(program: Command): void {
             }
 
             if (flags.learnSound) {
+                if (flags.dryRun) {
+                    throw new Error("--learn-sound has no --dry-run: it reads the sound and makes the print");
+                }
+
                 const [fromSec, toSec] = [secondsOf(flags.from, "--from"), secondsOf(flags.to, "--to")];
 
                 if (fromSec === undefined || toSec === undefined) {

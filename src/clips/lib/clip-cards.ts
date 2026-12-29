@@ -118,7 +118,12 @@ function soundOf(movie: string, stage: StageMovie | null): number[] | null {
         return null;
     }
 
-    const cut = stage?.spans.map(({ fromSec, toSec, speed }) => `${fromSec}-${toSec}x${speed}`).join(" ") ?? "";
+    // An older movie without saved cuts gets no hill: neither the clip's own seconds nor today's edit are its seconds.
+    if (stage && !stage.spans) {
+        return null;
+    }
+
+    const cut = stage?.spans?.map(({ fromSec, toSec, speed }) => `${fromSec}-${toSec}x${speed}`).join(" ") ?? "";
     const saved = known.get(cut);
 
     if (saved !== undefined) {
@@ -126,7 +131,7 @@ function soundOf(movie: string, stage: StageMovie | null): number[] | null {
     }
 
     const levels = savedLevels(movie);
-    const db = levels && stage ? playedLevels(stage.spans, levels.db, levels.stepSec) : (levels?.db ?? []);
+    const db = levels && stage?.spans ? playedLevels(stage.spans, levels.db, levels.stepSec) : (levels?.db ?? []);
     const hill = db.length > 0 ? loudHill(db, BARS) : null;
     // One cut for each clip: the one of before is not asked for again.
     known.clear();
@@ -268,17 +273,24 @@ function cardOf(clip: Clip, prepared: MadeClip | undefined, posts: readonly Post
         [transcriptPathFor(movie), projectPathFor(movie)]
     );
     const there = (path: string | null | undefined) => (path && existsSync(path) ? path : null);
-    const marks = heard?.marks && stage ? playedMarks(stage.spans, heard.marks, sayMark) : heard?.marks;
+    // Seconds of the clip's own movie mean nothing on an older movie whose cuts nobody saved.
+    const spans = stage?.spans ?? null;
+    const unplaced = stage !== null && spans === null;
+    const marks = unplaced
+        ? undefined
+        : heard?.marks && spans
+          ? playedMarks(spans, heard.marks, sayMark)
+          : heard?.marks;
     const out = outOf(posts);
     const told = readTold(movie);
     const lost = movieLost(clip);
-    const quoteSec = !told ? null : stage ? secondIn(stage.spans, told.quoteSec) : told.quoteSec;
+    const quoteSec = !told || unplaced ? null : spans ? secondIn(spans, told.quoteSec) : told.quoteSec;
     return {
         clipId: clip.id,
         title: nameOf(clip),
         streamer: clip.streamer,
         durationSec: clip.durationSec,
-        playsSec: stage && playedSec(stage.spans),
+        playsSec: spans && playedSec(spans),
         stage: stageOf(decision, posts),
         ready: !gone && (!prepared || isReadyClip(prepared.moment)),
         ...(gone || !prepared ? { step: null, details: null, making: null } : stepOf(clip.id, prepared, queue)),

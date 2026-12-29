@@ -42,6 +42,10 @@ export function registerPointCommand(program: Command): void {
             const movie = movieOf(value);
             const quiet = flags.json || isQuietOutput("text");
 
+            if (flags.forget && flags.at !== undefined) {
+                throw new Error("--forget removes every thing, so it takes no --at. Run them one after the other");
+            }
+
             if (flags.forget) {
                 const forgotten = forgetTracked(movie);
 

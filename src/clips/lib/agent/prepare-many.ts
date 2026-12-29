@@ -1,6 +1,6 @@
 import { prepareClips } from "../prepare";
 import { LIVE_PREPARE } from "../prepare/live";
-import type { PrepareRun } from "../prepare/state";
+import { type PrepareRun, readPrepareFile } from "../prepare/state";
 import type { Eyes } from "./area";
 import { type ClipRow, clipRows, within } from "./start";
 
@@ -16,6 +16,13 @@ export interface Prepared {
     words?: string;
 }
 
+/** The clips that this run is about, also the ones that were there before it. */
+export function clipsOfRun(run: Pick<PrepareRun, "sourceId">, rows: readonly ClipRow[]): ClipRow[] {
+    const file = run.sourceId ? readPrepareFile(run.sourceId) : undefined;
+    const own = new Set(file?.clips.map(({ clipId }) => clipId));
+    return rows.filter((row) => own.has(row.id));
+}
+
 /** The chain of `tools clips prepare`, with one line for each step. */
 export async function prepareMany(
     source: string,
@@ -23,7 +30,6 @@ export async function prepareMany(
     eyes: Pick<Eyes, "say">
 ): Promise<Prepared> {
     const signal = within(PREPARE_MS);
-    const before = new Set(clipRows().map((row) => row.id));
     let last = "";
     const run = await prepareClips(
         { source, count, fromSec: from, toSec: to },
@@ -41,14 +47,12 @@ export async function prepareMany(
             signal,
         }
     );
-    const rows = clipRows();
-    const fresh = rows.filter((row) => !before.has(row.id));
     return {
         state: run.state,
         message: run.message,
         ready: run.ready,
         failed: run.failed,
-        clips: fresh.length > 0 ? fresh : rows.filter((row) => !run.streamer || row.streamer === run.streamer),
+        clips: clipsOfRun(run, clipRows()),
         ...(run.words
             ? {
                   words: `${run.words.clips} clips have no words (${Math.round(run.words.soundSec)} s of sound). Ask the owner before anybody transcribes them; his yes is this command: ${run.words.command}`,

@@ -29,7 +29,7 @@ export function siteSay({ error, site, channel }: { error: unknown; site: Browse
 }
 
 /** Answers of the last five minutes. A failure is not kept: the next look asks again. */
-class Kept<T> {
+export class Kept<T> {
     private readonly rows = new Map<string, { at: number; value: Promise<T> }>();
 
     constructor(private readonly now: () => number) {}
@@ -42,6 +42,9 @@ class Kept<T> {
         }
 
         const value = read();
+        this.forgetOld();
+        // Anew at the end, so the rows stand in the order of their age.
+        this.rows.delete(key);
         this.rows.set(key, { at: this.now(), value });
         value.catch(() => {
             if (this.rows.get(key)?.value === value) {
@@ -49,6 +52,21 @@ class Kept<T> {
             }
         });
         return value;
+    }
+
+    /** What is too old to be answered with takes no memory either, also when nobody asks for it again. */
+    private forgetOld(): void {
+        for (const [key, row] of this.rows) {
+            if (this.now() - row.at < KEPT_MS) {
+                break;
+            }
+
+            this.rows.delete(key);
+        }
+    }
+
+    get size(): number {
+        return this.rows.size;
     }
 }
 

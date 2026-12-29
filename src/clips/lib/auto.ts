@@ -51,7 +51,7 @@ function parsed(raw: unknown): Auto {
 
     const shape: Record<string, z.ZodType> = autoSchema.shape;
     const fitting = Object.fromEntries(
-        Object.entries(raw).filter(([key, value]) => shape[key]?.safeParse(value).success)
+        Object.entries(raw).filter(([key, value]) => Object.hasOwn(shape, key) && shape[key].safeParse(value).success)
     );
     const paused = "paused" in raw && raw.paused !== false;
     return { ...autoSchema.parse(fitting), paused };

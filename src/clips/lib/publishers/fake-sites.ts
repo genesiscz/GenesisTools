@@ -33,6 +33,7 @@ export class FakeSites {
     readonly x = new FakeX();
     tiktok = {
         handle: "mixed.one",
+        openId: "open-1",
         scopes: "user.info.basic,user.info.profile,video.upload,video.publish",
         initError: "",
         status: "PROCESSING_UPLOAD",
@@ -220,7 +221,7 @@ export class FakeSites {
         }
 
         if (path === "/v2/user/info/") {
-            return this.ok({ user: { open_id: "open-1", display_name: "Mixed One", username: tiktok.handle } });
+            return this.ok({ user: { open_id: tiktok.openId, display_name: "Mixed One", username: tiktok.handle } });
         }
 
         if (path === "/v2/post/publish/creator_info/query/") {

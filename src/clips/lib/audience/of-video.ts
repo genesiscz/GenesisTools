@@ -1,3 +1,4 @@
+import { logger } from "@genesiscz/utils/logger";
 import { projectPathFor } from "@genesiscz/utils/recording-editor/project";
 import { type Clip, knownClip, movieGone } from "../clip";
 import { nameOf } from "../clip-name";
@@ -73,14 +74,17 @@ function lookAt(clip: Clip): Promise<Look | null> {
 
 const sum = (counts: readonly Counted[], of: keyof Counted) => counts.reduce((all, count) => all + count[of], 0);
 
-function sayOf(counts: readonly Counted[]): string {
+function sayOf(counts: readonly Counted[], uncounted: number): string {
     const [hidden, heard, softer] = [sum(counts, "hidden"), sum(counts, "heard"), sum(counts, "softer")];
     const byHand = sum(counts, "byHand");
     const quiet = softer > 0 ? ` ${plural(softer, "scream")} softer.` : "";
     const why = byHand > 0 ? ` ${byHand} as you said in the ${byHand === 1 ? "clip" : "clips"}.` : "";
+    // A clip that nobody could look at is not a clean one.
+    const missing = uncounted > 0 ? ` ${plural(uncounted, "clip")} could not be counted.` : "";
+    const none = uncounted > 0 ? "the counted clips" : "these clips";
     return hidden + heard === 0
-        ? `Nobody says a rude word in these clips.${quiet}`
-        : `${plural(hidden, "word")} hidden, ${heard} heard.${quiet}${why}`;
+        ? `Nobody says a rude word in ${none}.${quiet}${missing}`
+        : `${plural(hidden, "word")} hidden, ${heard} heard.${quiet}${why}${missing}`;
 }
 
 export async function videoAudience(id: string): Promise<VideoAudience> {
@@ -93,7 +97,10 @@ export async function videoAudience(id: string): Promise<VideoAudience> {
 
         if (clip && look) {
             rows.push({ entry, clipId, title: nameOf(clip), look });
+            continue;
         }
+
+        logger.info({ video: id, clipId }, "[clips] a clip is not counted: its movie is gone or nobody looked at it");
     }
 
     const countsAt = (level: Audience | null) =>
@@ -103,9 +110,9 @@ export async function videoAudience(id: string): Promise<VideoAudience> {
         level: audience,
         levels: LEVELS.map((level) => ({
             ...{ id: level.id, title: level.title, about: level.about },
-            say: sayOf(countsAt(level.id)),
+            say: sayOf(countsAt(level.id), entries.length - rows.length),
         })),
-        say: sayOf(now),
+        say: sayOf(now, entries.length - rows.length),
         clips: rows.map(({ look, ...row }, index) => ({ ...row, level: audience ?? look.level, ...now[index] })),
     };
 }

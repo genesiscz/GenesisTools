@@ -533,6 +533,7 @@ describe("who can send", () => {
             await Bun.sleep(50);
         }
 
+        expect(saved()?.state).toBe("published");
         expect(posting.sites.x.posts.length).toBe(1);
         client.close();
     }, 30_000);

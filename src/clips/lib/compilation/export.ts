@@ -31,6 +31,11 @@ export interface WholeExport {
 export async function exportCompilation(request: Omit<BuildRequest, "quality">): Promise<WholeExport> {
     const { id, signal, deps, progress, atLeast, ...rest } = request;
     const plain = { ...rest, id, signal, deps, quality: "full" as const };
+    // A level is planned for the clip of the video, and a video that was never built has none yet.
+    if (atLeast && !knownClip(clipIdOf(id))) {
+        await buildCompilation({ ...plain, progress: (share, say) => progress?.(share * 0.35, say) });
+    }
+
     const own = knownClip(clipIdOf(id));
     const version = atLeast && own ? await planVersion(own, atLeast) : null;
     const before = readCompilation(id);

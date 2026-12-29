@@ -39,24 +39,28 @@ function musicOf(movie: string, stage: StageMovie | null, row: Raw): ClipCard["w
             return facts ? factsOf(facts, "sound").filter(({ label }) => label === "music") : [];
         }) ?? [];
 
-    if (!stage || parts.length === 0) {
+    const spans = stage?.spans;
+
+    if (!spans || parts.length === 0) {
         return [row];
     }
 
-    const heard = parts.flatMap((part) => playedAt(stage.spans, part));
+    const heard = parts.flatMap((part) => playedAt(spans, part));
     const sec = Math.round(heard.reduce((sum, { fromSec, toSec }) => sum + toSec - fromSec, 0));
-    const say = `Music plays for ${sec} of its ${Math.round(playedSec(stage.spans))} s. The app does not know which song. A known one can get the post muted or blocked.`;
+    const say = `Music plays for ${sec} of its ${Math.round(playedSec(spans))} s. The app does not know which song. A known one can get the post muted or blocked.`;
     return sec >= 1 ? [{ kind: MUSIC, short: `${sec} s of music`, say, atSec: heard[0].fromSec }] : [];
 }
 
 function onStage(row: Raw, stage: StageMovie | null): ClipCard["warnings"] {
-    if (!stage) {
+    const spans = stage?.spans;
+
+    if (!spans) {
         return [row];
     }
 
     const named = AT.exec(row.say)?.[1];
     const wanted = named === undefined ? row.atSec : Number(named);
-    const at = BESIDE.map((by) => secondIn(stage.spans, wanted + by)).find((sec) => sec !== null);
+    const at = BESIDE.map((by) => secondIn(spans, wanted + by)).find((sec) => sec !== null);
     return at === undefined || at === null ? [] : [{ ...row, atSec: at, say: row.say.replace(AT, ` at ${clock(at)}`) }];
 }
 
@@ -73,7 +77,7 @@ export function warningsOf(movie: string, stage: StageMovie | null, lost: MovieL
     );
     const holes = lost && {
         ...{ kind: "holes", short: `${lost.missingSec.toFixed(1)} s are missing`, say: lost.say },
-        atSec: stage ? secondIn(stage.spans, lost.atSec) : lost.atSec,
+        atSec: stage?.spans ? secondIn(stage.spans, lost.atSec) : lost.atSec,
     };
     return [
         ...(holes ? [holes] : []),

@@ -1,7 +1,7 @@
 import type { FactsFile } from "../facts";
 import type { ClipContext, HiddenSpan, ProposalsFile } from "../proposals";
 import { hiddenIn, isHiding, mutedBy } from "./rude-words";
-import { saidAt } from "./said-rudely";
+import { saidFinder } from "./said-rudely";
 
 const textOf = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
@@ -20,10 +20,11 @@ export function soundsHidden(
             .filter(([id]) => isHiding({ effect: id.replace(/-[\d.]+$/u, "") }))
             .flatMap(([, items]) => items.flatMap(({ kind, id }) => (kind === "mute" ? [id] : [])))
     );
+    const saidAt = saidFinder(facts, context);
     const hidden = hiddenIn(list).flatMap((item): HiddenSpan[] => {
         const { letters, instead, span } = item.values ?? {};
         const wordSec = item.momentSec ?? item.atSec;
-        const { text } = saidAt(facts, wordSec + 0.001, context);
+        const { text } = saidAt(wordSec + 0.001);
         return mutedBy(item).map((part) => ({
             ...part,
             ...{ wordSec, text, isWhole: span !== null && span !== undefined },

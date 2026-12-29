@@ -2,7 +2,7 @@ import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { shapeOf } from "../clip-shape";
 import { CHAT_DELAY_SEC, defineFact, type Moment, near, type Scene, signal } from "../conditions";
 import { signalSource } from "../conditions/signal-adapters";
-import type { FactOf, FactsFile } from "../facts";
+import type { FactOf } from "../facts";
 import { factsOf } from "../facts";
 import { layoutAt, partsOf } from "../layout";
 import { CHAT, STRONG } from "../modes";
@@ -48,11 +48,40 @@ const sentenceKey = (text: string) =>
         .replace(/[^\p{L}\p{N} ]/gu, "")
         .trim();
 
-function saidBefore(facts: FactsFile, atSec: number): string[] {
-    return factsOf(facts, "word")
-        .filter((word) => word.toSec <= atSec + 1 && word.fromSec >= atSec - 12)
-        .map((word) => foldChat(word.text).replace(/[^\p{L}]/gu, ""))
-        .filter((word) => word.length >= 5);
+/**
+ * The long words that he said from 12 s before a second up to 1 s after it, without a look at all of them each time.
+ * No word ends before it starts.
+ */
+export function saidAround(words: ReadonlyArray<{ fromSec: number; toSec: number; text: string }>) {
+    const byStart = words
+        .map(({ fromSec, toSec, text }) => ({ fromSec, toSec, stem: foldChat(text).replace(/[^\p{L}]/gu, "") }))
+        .filter(({ stem }) => stem.length >= 5)
+        .sort((a, b) => a.fromSec - b.fromSec);
+
+    return (atSec: number): string[] => {
+        let low = 0;
+        let high = byStart.length;
+
+        while (low < high) {
+            const middle = (low + high) >> 1;
+
+            if (byStart[middle].fromSec < atSec - 12) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        const said: string[] = [];
+
+        for (let at = low; at < byStart.length && byStart[at].fromSec <= atSec + 1; at++) {
+            if (byStart[at].toSec <= atSec + 1) {
+                said.push(byStart[at].stem);
+            }
+        }
+
+        return said;
+    };
 }
 
 /** What makes a line work alone on the screen: a sentence, not too long, best an answer to what he just said. */
@@ -106,7 +135,14 @@ function messagesOf(spike: FactOf<"chat-spike">, { facts, context }: Scene): Mes
     // Every message of the spike, not only the first of its sample, which is mostly one laugh repeated.
     const written: Array<{ text: string; atSec: number | null }> =
         spike.messages ?? spike.sample.map((text) => ({ text, atSec: null }));
-    const texts = written.map((message) => message.text);
+    const writers = new Map<string, number>();
+
+    for (const message of written) {
+        const key = sentenceKey(message.text);
+        writers.set(key, (writers.get(key) ?? 0) + 1);
+    }
+
+    const saidBefore = saidAround(factsOf(facts, "word"));
     const starts = READS.flatMap((id) => signalSource(id).spans(facts)).flatMap((span) =>
         span.score >= READ_OVER ? [span.fromSec] : []
     );
@@ -122,9 +158,9 @@ function messagesOf(spike: FactOf<"chat-spike">, { facts, context }: Scene): Mes
             }
 
             seen.add(key);
-            const line = lineScore(text, saidBefore(facts, atSec ?? spike.fromSec));
+            const line = lineScore(text, saidBefore(atSec ?? spike.fromSec));
             // Two people writing the same words make it the line of the room.
-            const shared = texts.filter((other) => sentenceKey(other) === key).length > 1;
+            const shared = (writers.get(key) ?? 0) > 1;
             const late = best === undefined || atSec === null ? null : atSec - best;
             const answers = late !== null && late >= ANSWER_SEC.from && late <= ANSWER_SEC.to;
             // His own swear words get a bleep. One in large letters would undo that.

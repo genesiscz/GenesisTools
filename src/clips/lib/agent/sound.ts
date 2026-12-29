@@ -22,12 +22,80 @@ const LEAST_SCALE_DB = 12;
 
 /** Bars from the quietest to the loudest of `all`, so that a loud moment stands out also where music plays all along. */
 export function barsOf(levels: readonly number[], all: readonly number[] = levels): string {
+    return barsAgainst(all)(levels);
+}
+
+/** The same bars for many rows of one track: its scale is worked out once. */
+export function barsAgainst(all: readonly number[]): (levels: readonly number[]) => string {
     const sorted = [...all].sort((a, b) => a - b);
     const at = (share: number) => sorted[Math.round(share * (sorted.length - 1))] ?? 0;
     const top = at(0.99);
     const low = Math.min(top - LEAST_SCALE_DB, Math.max(FLOOR_DB, at(0.05) - 2));
     const step = (top - low) / BARS.length;
-    return levels.map((db) => BARS[Math.max(0, Math.min(BARS.length - 1, Math.floor((db - low) / step)))]).join("");
+    return (levels) =>
+        levels.map((db) => BARS[Math.max(0, Math.min(BARS.length - 1, Math.floor((db - low) / step)))]).join("");
+}
+
+/** The words that begin from one second up to another, in the order they came in, without a look at all of them. */
+export function saidBetween(words: ReadonlyArray<{ fromSec: number; text: string }>) {
+    const byStart = words.map((word, at) => ({ ...word, at })).sort((a, b) => a.fromSec - b.fromSec);
+
+    return (from: number, to: number): string[] => {
+        let low = 0;
+        let high = byStart.length;
+
+        while (low < high) {
+            const middle = (low + high) >> 1;
+
+            if (byStart[middle].fromSec < from) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        let end = low;
+
+        while (end < byStart.length && byStart[end].fromSec < to) {
+            end++;
+        }
+
+        return byStart
+            .slice(low, end)
+            .sort((a, b) => a.at - b.at)
+            .map(({ text }) => text);
+    };
+}
+
+/** So far apart two loud seconds stand. */
+const APART_SEC = 2;
+
+/** The three loudest seconds that have no louder one right beside them. */
+export function loudestSeconds(samples: ReadonlyArray<{ db: number; sec: number }>): number[] {
+    const found: number[] = [];
+    /** Every louder second that was looked at, by its stretch of the movie, so only the near ones are compared. */
+    const louder = new Map<number, number[]>();
+
+    for (const { sec } of [...samples].sort((a, b) => b.db - a.db)) {
+        const stretch = Math.floor(sec / APART_SEC);
+        const isNear = [stretch - 1, stretch, stretch + 1].some((index) =>
+            louder.get(index)?.some((other) => Math.abs(other - sec) < APART_SEC)
+        );
+
+        if (!isNear) {
+            found.push(sec);
+        }
+
+        if (found.length === 3) {
+            break;
+        }
+
+        const here = louder.get(stretch) ?? [];
+        here.push(sec);
+        louder.set(stretch, here);
+    }
+
+    return found;
 }
 
 export interface QuietPart {
@@ -84,22 +152,17 @@ export async function soundOf(input: LookInput & AskedRange): Promise<SoundRepor
     const at = (index: number) => clipSecondAt(edit, range.fromSec + index * WINDOW_SEC);
     const lines = spokenLines(clip.movie, edit) ?? [];
     const perRow = ROW_SEC / WINDOW_SEC;
-    const words = lines.flatMap((line) => line.words);
+    const wordsIn = saidBetween(lines.flatMap((line) => line.words));
+    const bars = barsAgainst(levels);
     const rows = Array.from({ length: Math.ceil(levels.length / perRow) }, (_, row) => {
         const part = levels.slice(row * perRow, (row + 1) * perRow);
         const from = at(row * perRow);
         const to = clipSecondAt(edit, Math.min(range.toSec - 0.001, range.fromSec + (row + 1) * ROW_SEC));
-        const said = words.filter((word) => word.fromSec >= from && word.fromSec < to).map((word) => word.text);
-        return `${String(from).padStart(6)} s  ${barsOf(part, levels).padEnd(perRow)}  ${said.join(" ")}`.trimEnd();
+        return `${String(from).padStart(6)} s  ${bars(part).padEnd(perRow)}  ${wordsIn(from, to).join(" ")}`.trimEnd();
     });
     const heardAs = await movieLoudness(proof.movie, signal);
     const evens = whyKept(clip, await exportLoudness()) === null;
-    const loudest = levels
-        .map((db, index) => ({ db, sec: at(index) }))
-        .sort((a, b) => b.db - a.db)
-        .filter(({ sec }, index, sorted) => !sorted.slice(0, index).some((other) => Math.abs(other.sec - sec) < 2))
-        .slice(0, 3)
-        .map(({ sec }) => sec);
+    const loudest = loudestSeconds(levels.map((db, index) => ({ db, sec: at(index) })));
     const facts = readFacts(clip.movie);
     const heard = (facts ? factsOf(facts, "sound") : [])
         .filter((fact) => fact.label !== "silence" && fact.score >= 0.5)

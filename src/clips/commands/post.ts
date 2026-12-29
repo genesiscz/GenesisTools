@@ -67,10 +67,13 @@ export function settingsFor(platform: Platform, given: readonly string[]): Recor
 
     for (const item of given) {
         const at = item.indexOf("=");
-        const [name, only] = item.slice(0, at).split(".").reverse();
+        const parts = item.slice(0, Math.max(0, at)).split(".");
+        const [name, only] = [...parts].reverse();
 
-        if (at < 1 || !name) {
-            throw new Error(`--set "${item}" is not <choice>=<value> or <platform>.<choice>=<value>`);
+        if (!name || parts.length > 2 || (only !== undefined && !CLIP_PLATFORMS.some((known) => known === only))) {
+            throw new Error(
+                `--set "${item}" is not <choice>=<value> or <platform>.<choice>=<value>, with a platform of ${CLIP_PLATFORMS.join(", ")}`
+            );
         }
 
         if (!only || only === platform) {

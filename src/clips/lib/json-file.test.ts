@@ -12,7 +12,7 @@ import {
     utimesSync,
     writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { openProject } from "@app/recorder/lib/edit";
 import { env } from "@genesiscz/utils/env";
@@ -60,6 +60,25 @@ afterEach(() => {
 });
 
 const raw = (path: string) => SafeJSON.parse(readFileSync(path, "utf8"), { strict: true });
+
+test("the clips folder of a test is never the real one", () => {
+    env.testing.unset("GENESIS_TOOLS_HOME");
+
+    // Refused, or a throwaway home that the test process brings along. The account's own home is the one wrong answer.
+    for (const folder of [() => clipsDir(), () => clipDir("clip-a")]) {
+        let path = "";
+
+        try {
+            path = folder();
+        } catch (error) {
+            expect(String(error)).toContain("REAL ~/.genesis-tools");
+            continue;
+        }
+
+        expect(path).toContain("clips");
+        expect(path.startsWith(join(userInfo().homedir, ".genesis-tools"))).toBe(false);
+    }
+});
 
 describe("a saved file that several programs change", () => {
     test("two processes at once lose no answer", async () => {

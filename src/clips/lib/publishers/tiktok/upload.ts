@@ -184,10 +184,11 @@ export async function sendParts({
         }
 
         await host.sleep(1000 * 2 ** tries, signal);
+        const sentTo = remote;
         part = await ask();
 
-        // 403: the address has ended; 404: TikTok does not know it.
-        if (part < count && (status === 403 || status === 404)) {
+        // 403: the address has ended; 404: TikTok does not know it. The question above can have opened a new one already.
+        if (remote === sentTo && part < count && (status === 403 || status === 404)) {
             part = await restart();
         }
     }

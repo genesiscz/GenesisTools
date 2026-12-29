@@ -145,3 +145,11 @@ describe.skipIf(!here)("the post and the picture of a video on this Mac", () => 
         expect(existsSync(first.path)).toBe(true);
     });
 });
+
+describe("a title of one long word", () => {
+    test("is cut to the limit of a title", () => {
+        const long = "a".repeat(140);
+        const post = writePost({ title: long, language: "en" }, [], "");
+        expect(post.titles[0]).toHaveLength(100);
+    });
+});

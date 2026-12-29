@@ -36,8 +36,9 @@ function isOnCalendar([year, month, day, hour, minute]: number[], isLocal: boole
 
 /** "2026-12-29 18:00" is the time on this Mac; an ISO time with an offset stays what it says. */
 export function parseTime(value: string): string {
-    const isLocal = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value);
-    const time = new Date(isLocal ? value.replace(" ", "T") : value);
+    // Without an offset both forms mean the clock of this Mac.
+    const isLocal = !/(?:z|[+-]\d{2}(?::?\d{2})?)$/iu.test(value);
+    const time = new Date(value.replace(/^(\d{4}-\d{2}-\d{2}) /u, "$1T"));
     const written = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(value);
 
     if (!written || Number.isNaN(time.getTime()) || !isOnCalendar(written.slice(1).map(Number), isLocal)) {

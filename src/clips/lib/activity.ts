@@ -194,7 +194,8 @@ function chatRange(input: Extract<ActivityInput["chat"], { events: ChatEvent[] }
         return { toSec: input.toSec, endsAtSec: null };
     }
 
-    return { toSec: last + stepSec, endsAtSec: last };
+    // The range ends with the bucket of the last message; the bucket after it was not read.
+    return { toSec: (Math.floor(last / stepSec) + 1) * stepSec, endsAtSec: last };
 }
 
 /** How many different people wrote in each step, and how many of them laughed. */
@@ -270,9 +271,15 @@ function countLane(
     atSec: readonly number[],
     stepSec: number,
     steps: number,
-    { note = null, untilSec = Infinity }: { note?: string | null; untilSec?: number } = {}
+    {
+        note = null,
+        fromSec = -Infinity,
+        untilSec = Infinity,
+    }: { note?: string | null; fromSec?: number; untilSec?: number } = {}
 ): Lane {
-    const values: (number | null)[] = Array.from({ length: steps }, (_, i) => (i * stepSec < untilSec ? 0 : null));
+    const values: (number | null)[] = Array.from({ length: steps }, (_, i) =>
+        (i + 1) * stepSec > fromSec && i * stepSec < untilSec ? 0 : null
+    );
 
     for (const at of atSec) {
         const index = Math.floor(at / stepSec);
@@ -376,7 +383,10 @@ export function computeActivity(input: ActivityInput): Activity {
     const subs =
         "atSec" in input.subs
             ? countLane("subs", input.subs.atSec, stepSec, steps, {
-                  untilSec: "events" in input.chat ? chatRange(input.chat, stepSec).toSec : undefined,
+                  // The subs come from the same replay as the messages, so both its ends hold for them.
+                  ...("events" in input.chat
+                      ? { fromSec: input.chat.fromSec, untilSec: chatRange(input.chat, stepSec).toSec }
+                      : {}),
               })
             : missingLane("subs", input.subs.missing);
     const lanes = [...chatLanes(input.chat, stepSec, steps), loudnessLane(input.loudness, stepSec, steps), clips, subs];

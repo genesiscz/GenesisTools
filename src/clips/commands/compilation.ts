@@ -24,6 +24,65 @@ import {
 } from "./compilation-output";
 import { registerPost } from "./compilation-post";
 
+/** The settings of the cards and the music that need their card or file in the same command. */
+const COMPANIONS = {
+    introLine: "intro",
+    introSeconds: "intro",
+    endLink: "end",
+    endSeconds: "end",
+    musicVolume: "music",
+};
+
+const flagName = (key: string) => `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
+
+/** The cards and the music of `compilation set`. A setting whose card is not given is refused, never dropped. */
+export function companionChanges(flags: Readonly<Record<string, unknown>>): PlanChange[] {
+    const text = (key: string) => (typeof flags[key] === "string" ? (flags[key] as string) : undefined);
+    const [intro, end, music] = [text("intro"), text("end"), text("music")];
+
+    for (const [setting, needs] of Object.entries(COMPANIONS)) {
+        const owner = text(needs);
+
+        if (text(setting) !== undefined && (!owner || owner === "none")) {
+            throw new Error(`${flagName(setting)} needs ${flagName(needs)} with a value in the same command`);
+        }
+    }
+
+    const [introLine, endLink] = [text("introLine"), text("endLink")];
+    const card = intro && { title: intro, seconds: Number(text("introSeconds") ?? 3) };
+    const last = end && { text: end, seconds: Number(text("endSeconds") ?? 4) };
+    return [
+        ...(intro
+            ? [
+                  {
+                      op: "intro" as const,
+                      intro:
+                          intro === "none" || !card ? null : { ...card, ...(introLine ? { subtitle: introLine } : {}) },
+                  },
+              ]
+            : []),
+        ...(end
+            ? [
+                  {
+                      op: "end" as const,
+                      end: end === "none" || !last ? null : { ...last, ...(endLink ? { link: endLink } : {}) },
+                  },
+              ]
+            : []),
+        ...(music
+            ? [
+                  {
+                      op: "music" as const,
+                      music:
+                          music === "none"
+                              ? null
+                              : { file: resolve(music), volume: Number(text("musicVolume") ?? 0.2) },
+                  },
+              ]
+            : []),
+    ];
+}
+
 function registerPlan(compilation: Command): void {
     compilation
         .command("new")
@@ -196,65 +255,26 @@ function registerLook(compilation: Command): void {
         .option("--format [id]", `another shape: ${FORMAT_IDS.join(", ")}`)
         .option("--intro <text>", 'the title on a card before the video, or "none"')
         .option("--intro-line <text>", "the smaller line under it")
-        .option("--intro-seconds <n>", "how long that card stands", "3")
+        .option("--intro-seconds <n>", "how long that card stands (3)")
         .option("--end <text>", 'the text on a card after the video, or "none"')
         .option("--end-link <url>", "a link on that card")
-        .option("--end-seconds <n>", "how long that card stands", "4")
+        .option("--end-seconds <n>", "how long that card stands (4)")
         .option("--music <file>", 'a sound file under the whole video, or "none"')
-        .option("--music-volume <share>", "0 to 1", "0.2")
+        .option("--music-volume <share>", "0 to 1 (0.2)")
         .option("--lufs <n>", "the level of every clip; the apps play at -14")
         .option("--json", "print as JSON")
         .action(async (id: string, flags: JsonFlag & Record<string, string | undefined>) => {
-            const { title, intro, introLine, end, endLink, music } = flags;
+            const { title } = flags;
             const format = await oneOf("set", "--format", flags.format, FORMAT_IDS);
 
             if (format === null) {
                 return;
             }
 
-            const cardSec = (value: string | undefined) => Number(value);
             const changes: PlanChange[] = [
                 ...(title ? [{ op: "title" as const, title }] : []),
                 ...(format ? [{ op: "format" as const, format }] : []),
-                ...(intro
-                    ? [
-                          {
-                              op: "intro" as const,
-                              intro:
-                                  intro === "none"
-                                      ? null
-                                      : {
-                                            title: intro,
-                                            seconds: cardSec(flags.introSeconds),
-                                            ...(introLine ? { subtitle: introLine } : {}),
-                                        },
-                          },
-                      ]
-                    : []),
-                ...(end
-                    ? [
-                          {
-                              op: "end" as const,
-                              end:
-                                  end === "none"
-                                      ? null
-                                      : {
-                                            text: end,
-                                            seconds: cardSec(flags.endSeconds),
-                                            ...(endLink ? { link: endLink } : {}),
-                                        },
-                          },
-                      ]
-                    : []),
-                ...(music
-                    ? [
-                          {
-                              op: "music" as const,
-                              music:
-                                  music === "none" ? null : { file: resolve(music), volume: Number(flags.musicVolume) },
-                          },
-                      ]
-                    : []),
+                ...companionChanges(flags),
                 ...(flags.lufs ? [{ op: "loudness" as const, lufs: Number(flags.lufs) }] : []),
             ];
 

@@ -166,6 +166,17 @@ export async function connectAccount(
         );
     }
 
+    // Without a handle the site's own id is what tells two accounts apart. A new one needs a disconnect first.
+    const before = current?.connection;
+
+    if (!handle && before?.publisher === publisher.id && before.accountId !== result.account.accountId) {
+        throw new PublisherError(
+            `You signed in as ${name}, which is not the account that is connected to ${channel.name} for ${platform}. Nothing was saved. To change the account, disconnect it first.`,
+            "stop",
+            "other-account"
+        );
+    }
+
     if (!handle) {
         say(`${publisher.title} did not tell the handle. The shown name is ${name}: check that it is @${expected}.`);
     }

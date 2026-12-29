@@ -169,6 +169,9 @@ export function registerAudienceCommands(program: Command): void {
                 return;
             }
 
+            // Before anything changes or a sound is copied: it can refuse the whole command.
+            const clip = clipOfMovie(movie) ?? null;
+            const target = scopeOf(remember, clip);
             const values: ParamValues = {
                 ...checkValues(bleep.params, changesOf(flags.set, bleep.params)),
                 ...(flags.sound ? { sound: "own", file: keepYourSound(flags.sound) } : {}),
@@ -182,13 +185,11 @@ export function registerAudienceCommands(program: Command): void {
             const isChange = Boolean(
                 level || flags.back || flags.mix || hasValues || flags.hide.length || flags.hear.length
             );
-            const clip = clipOfMovie(movie) ?? null;
             const { warnings } = !isChange
                 ? { warnings: [] }
                 : clip
                   ? await inEveryShape({ clip }, (state) => planWish(state, wish))
                   : await change(movie, (state) => planWish(state, wish));
-            const target = scopeOf(remember, clip);
 
             if (target && level) {
                 saveLook(target, { audience: level });

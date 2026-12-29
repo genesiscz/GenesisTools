@@ -63,7 +63,14 @@ export interface Refrain {
 const bare = (text: string) => foldChat(text).replace(/[^\p{L}\p{N}]/gu, "");
 
 /** The longest group of words that he says again and again, with its last place. */
-export function refrainOf(words: readonly FactOf<"word">[]): Refrain | undefined {
+export function refrainOf(
+    words: readonly FactOf<"word">[],
+    /** The stretches that play: only what stands whole inside one of them is said. */
+    kept?: ReadonlyArray<{ fromSec: number; toSec: number }>
+): Refrain | undefined {
+    const plays = (fromSec: number, toSec: number) =>
+        !kept || kept.some((part) => part.fromSec <= fromSec && part.toSec >= toSec);
+
     for (let size = MAX_PHRASE; size >= 1; size--) {
         const groups = new Map<string, FactOf<"word">[][]>();
 
@@ -77,6 +84,7 @@ export function refrainOf(words: readonly FactOf<"word">[]): Refrain | undefined
             if (
                 !close ||
                 said.some((word) => word.estimated) ||
+                !plays(said[0].fromSec, said[size - 1].toSec) ||
                 joined.some((text) => !text) ||
                 joined.join("").length < MIN_LETTERS ||
                 seconds < PHRASE_SEC.min ||
@@ -116,10 +124,9 @@ const refrains = defineFact<Refrain>({
     phrase: "he says the same words three times or more, and their times were heard",
     none: "no sentence comes back often enough with times that were heard",
     find({ facts, context }) {
-        const refrain = refrainOf(factsOf(facts, "word").sort((a, b) => a.fromSec - b.fromSec));
-        const plays =
-            refrain && context.kept.some((part) => part.fromSec <= refrain.fromSec && part.toSec >= refrain.toSec);
-        return refrain && plays
+        const words = factsOf(facts, "word").sort((a, b) => a.fromSec - b.fromSec);
+        const refrain = refrainOf(words, context.kept);
+        return refrain
             ? [
                   {
                       fromSec: refrain.fromSec,
