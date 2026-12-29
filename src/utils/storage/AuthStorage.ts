@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
-import { homedir, platform } from "node:os";
+import { platform } from "node:os";
 import { dirname, join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
+import { isTestProcess } from "@genesiscz/utils/test-process";
 import { atomicWriteFileSync } from "./atomic-file";
 
 export interface AuthStorageKey {
@@ -86,7 +88,7 @@ export class FileBackend implements AuthStorageBackend {
     private readonly root: string;
 
     constructor(root?: string) {
-        this.root = root ?? join(homedir(), ".local", "share", "auth-storage");
+        this.root = root ?? join(env.paths.getHome(), ".local", "share", "auth-storage");
     }
 
     private pathFor(key: AuthStorageKey): string {
@@ -153,6 +155,11 @@ function shellSingleQuote(value: string): string {
 }
 
 function defaultBackend(): AuthStorageBackend {
+    // The login keychain belongs to the whole machine: a test that set no backend of its own wrote into the user's.
+    if (isTestProcess() && !env.isFlag("RUN_KEYCHAIN")) {
+        return new InMemoryBackend();
+    }
+
     return platform() === "darwin" ? new MacKeychainBackend() : new FileBackend();
 }
 

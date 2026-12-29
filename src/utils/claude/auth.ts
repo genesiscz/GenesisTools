@@ -2,6 +2,7 @@ import { generatePkcePair } from "@genesiscz/utils/ai/oauth/pkce";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { claudeJsonPath } from "@genesiscz/utils/providers/session-paths";
+import { claudeKeychainCli } from "./keychain-cli";
 
 export interface OAuthProfileAccount {
     uuid: string;
@@ -361,13 +362,12 @@ export async function getClaudeJsonAccount(): Promise<ClaudeJsonAccount | undefi
 
 export async function getKeychainCredentials(): Promise<KeychainCredentials | null> {
     try {
-        const proc = Bun.spawn({
-            cmd: ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
-            stdout: "pipe",
-            stderr: "pipe",
-        });
-        const text = await new Response(proc.stdout).text();
-        const exitCode = await proc.exited;
+        const { exitCode, stdout: text } = await claudeKeychainCli.run([
+            "find-generic-password",
+            "-s",
+            "Claude Code-credentials",
+            "-w",
+        ]);
         if (exitCode !== 0 || !text.trim()) {
             return null;
         }

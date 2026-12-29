@@ -1,8 +1,8 @@
 import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { ACCOUNT_PROVIDER_ALIASES, type AccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
 import { env } from "@genesiscz/utils/env";
+import { userHome } from "@genesiscz/utils/env/user-home";
 import { hasMembers, toolParts } from "@genesiscz/utils/harness/tool-parts";
 
 /**
@@ -83,7 +83,7 @@ export const HOME_LAYOUTS = toolParts<NativeHomeLayout>({
  * `tools codex run` starts accounts from, the home `tools codex migrate-home` merges its siblings into. Every other
  * caller asks `nativeHome`, which honours the overrides.
  */
-export function defaultNativeHome(kind: NativeSessionProvider, home = homedir()): string {
+export function defaultNativeHome(kind: NativeSessionProvider, home = userHome()): string {
     return join(home, HOME_LAYOUTS.of(kind).defaultFolder);
 }
 
@@ -92,7 +92,7 @@ export function defaultNativeHome(kind: NativeSessionProvider, home = homedir())
  * `GROK_HOME` or `~/.grok`. The one place that builds these roots; lint-rules `no-hand-built-claude-home` and
  * `no-hand-built-codex-grok-home` point here.
  */
-export function nativeHome(kind: NativeSessionProvider, home = homedir()): string {
+export function nativeHome(kind: NativeSessionProvider, home = userHome()): string {
     return HOME_LAYOUTS.of(kind).homeOverride() ?? defaultNativeHome(kind, home);
 }
 
@@ -107,7 +107,7 @@ export function nativeHomePath(kind: NativeSessionProvider, ...segments: string[
 }
 
 /** The default keychain service belongs to the default home, regardless of overrides. */
-export function defaultClaudeJsonPath(home = homedir()): string {
+export function defaultClaudeJsonPath(home = userHome()): string {
     return join(home, ".claude.json");
 }
 
@@ -117,7 +117,7 @@ export function defaultClaudeJsonPath(home = homedir()): string {
  * folder. On 2026-10-25 `src/utils/claude/auth.ts` read `~/.claude.json` while `launch-env.ts` honoured the
  * variable, so with it set the two read different files; this is the one answer.
  */
-export function claudeJsonPath(home = homedir()): string {
+export function claudeJsonPath(home = userHome()): string {
     const configDir = env.paths.getClaudeConfigDir();
     return configDir ? claudeJsonPathInConfigDir(configDir) : defaultClaudeJsonPath(home);
 }
@@ -143,7 +143,7 @@ export function claudeJsonPathInConfigDir(configDir: string): string {
  * every reader, which is the wrong trade: isolate what the worker READS, not
  * what we can find afterwards.
  */
-export function nativeSessionRoots(kind: NativeSessionProvider, home = homedir()): string[] {
+export function nativeSessionRoots(kind: NativeSessionProvider, home = userHome()): string[] {
     return HOME_LAYOUTS.of(kind).sessionRoots(home);
 }
 
@@ -198,7 +198,7 @@ export function sessionSourceHome(kind: NativeSessionProvider, transcriptPath: s
  * `GROK_HOME`, the home folder), as one string. A resident process that reads transcripts for a caller (the hub
  * server) answers it only when both strings are equal: a caller with another root reads other transcripts.
  */
-export function nativeRootsKey(home = homedir()): string {
+export function nativeRootsKey(home = userHome()): string {
     // Resolved against this process's folder: CODEX_HOME=./profile names another folder in another cwd.
     return ACCOUNT_PROVIDER_ALIASES.map((kind) =>
         [kind, ...[nativeHome(kind, home), ...nativeSessionRoots(kind, home)].map((path) => resolve(path))].join("\t")
@@ -248,13 +248,13 @@ export function codexHomesIn(root: string): string[] {
  * transcript lookup and title search all read these homes, so a session history lists is one `resolveTranscript`
  * finds. Only folder names are read, never a home's credentials.
  */
-export function codexHomesWithLegacy(root = homedir()): string[] {
+export function codexHomesWithLegacy(root = userHome()): string[] {
     const overrides = codexHomeOverrides();
     return [...new Set([...(overrides.length > 0 ? overrides : [nativeHome("codex", root)]), ...codexHomesIn(root)])];
 }
 
 /** History discovery includes legacy Codex profile homes without reading their credentials. */
-export function nativeSessionRootsWithLegacyHomes(kind: NativeSessionProvider, root = homedir()): string[] {
+export function nativeSessionRootsWithLegacyHomes(kind: NativeSessionProvider, root = userHome()): string[] {
     const roots = nativeSessionRoots(kind, root);
     const legacy = HOME_LAYOUTS.of(kind).legacyRoots(root);
     return legacy.length === 0 ? roots : [...new Set([...roots, ...legacy])];

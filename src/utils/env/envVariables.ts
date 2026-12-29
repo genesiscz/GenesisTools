@@ -16,7 +16,12 @@ import {
 } from "@genesiscz/utils/env/env-core";
 import { withScopedEnv } from "@genesiscz/utils/env/env-scoped";
 import { restoreEnv, setEnv, snapshotEnv, unsetEnv, withEnvOverrides } from "@genesiscz/utils/env/env-testing";
+import { refuseUnprotectedTestRun } from "@genesiscz/utils/env/unprotected-test-run";
+import { ALLOW_REAL_HOME_FLAG, userHome } from "@genesiscz/utils/env/user-home";
 import { env as envClient } from "@genesiscz/utils/env.client";
+
+// Almost every test file reaches this module, so this is where a run without the test preload ends.
+refuseUnprotectedTestRun();
 
 const XAI_API_KEYS = ["XAI_API_KEY", "X_AI_API_KEY"] as const;
 // HuggingFace local inference accepts either name depending on the library version.
@@ -88,14 +93,14 @@ export const env = {
     },
 
     grok: {
-        getHome: () => getWithDefault("GROK_HOME", `${homedir()}/.grok`),
+        getHome: () => getTrimmed("GROK_HOME") ?? `${userHome()}/.grok`,
         /** The raw override, with NO homedir fallback — callers that resolve their own home base. */
         getHomeOverride: () => getTrimmed("GROK_HOME"),
     },
 
     t3: {
         /** T3 Code's home (`T3CODE_HOME`), `~/.t3` by default. */
-        getHome: () => getWithDefault("T3CODE_HOME", `${homedir()}/.t3`),
+        getHome: () => getTrimmed("T3CODE_HOME") ?? `${userHome()}/.t3`,
         /** The `t3` CLI T3 Code writes into its home, or the one this process's T3 parent named. */
         getCliPath: () => getTrimmed("T3CODE_CLI_PATH"),
     },
@@ -236,11 +241,12 @@ export const env = {
     },
 
     tools: {
-        // NOTE: this FALLS BACK to homedir(), so it is never undefined. Asking it
+        // NOTE: this FALLS BACK to the user's home (in a test process to an empty folder, see
+        // `userHome`), so it is never undefined. Asking it
         // "is a sandbox configured?" always answers yes — that bug let worktree
         // builds migrate the user's real config. Use hasExplicitHome() for that
         // question.
-        getHome: () => getTrimmed("GENESIS_TOOLS_HOME") ?? homedir(),
+        getHome: () => getTrimmed("GENESIS_TOOLS_HOME") ?? userHome(),
         /** True only when GENESIS_TOOLS_HOME is actually set (a sandboxed root). */
         hasExplicitHome: () => isNonEmpty("GENESIS_TOOLS_HOME"),
         /**
@@ -248,7 +254,7 @@ export const env = {
          * does not follow GENESIS_TOOLS_HOME: a sandbox has data but no app of its own, and a window launched on one
          * built and registered a second app inside it (2026-11-07). The test preload points it at an empty folder.
          */
-        getAppHome: () => getTrimmed("GENESIS_TOOLS_APP_HOME") ?? homedir(),
+        getAppHome: () => getTrimmed("GENESIS_TOOLS_APP_HOME") ?? userHome(),
         /** fable-replace's own data root override (its journal lives under it); unset in normal use. */
         getFableReplaceHome: () => getTrimmed("FABLE_REPLACE_HOME"),
         /** Set by the GenesisTools.app launcher for its children: the TCC identity this process runs under. */
@@ -299,7 +305,7 @@ export const env = {
     },
 
     paths: {
-        getHome: () => getTrimmed("HOME") ?? homedir(),
+        getHome: () => userHome(),
         getUserProfile: () => getTrimmed("USERPROFILE"),
         getShell: (fallback = "/bin/sh") => getWithDefault("SHELL", fallback),
         /** Claude Code's config dir override; when set, `.claude.json` lives at `<dir>/.claude.json`. */
@@ -403,7 +409,7 @@ export const env = {
          * Opt a test process OUT of the throwaway `~/.genesis-tools` sandbox that
          * `preload-test-sandbox` installs. Nothing in the suite should need it.
          */
-        allowsRealHome: () => isFlag("GENESIS_TOOLS_TEST_ALLOW_REAL_HOME"),
+        allowsRealHome: () => isFlag(ALLOW_REAL_HOME_FLAG),
         /** `HARNESS_ORACLE=go`: the agent-harness twins run against the upstream Go coordinator. */
         isHarnessOracle: () => getTrimmed("HARNESS_ORACLE") === "go",
         /** `HARNESS_ORACLE_TRACE=1`: the oracle bridge prints every envelope to stderr. */
