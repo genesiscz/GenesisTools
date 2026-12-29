@@ -2477,12 +2477,27 @@ private struct HubPaletteHost: View {
     @Binding var isPresented: Bool
     let seed: String
     let toggleGlass: () -> Void
+    /// Counts what the Work screen published about the selected item: its detail can land after the palette opened.
+    /// Only those publishes rebuild the context, never the screen's loading states.
+    @State private var workReads = 0
 
     var body: some View {
+        let _ = workReads
         HubPaletteView(isPresented: $isPresented, context: model.paletteContext, initialQuery: seed) { action in
             model.runPalette(action) { toggleGlass() }
         }
         .onAppear { model.loadPRsIfNeeded() }
+        .onReceive(workItemChanges) { workReads += 1 }
+    }
+
+    /// What `paletteContext` reads of the Work screen, after the new value is in place.
+    private var workItemChanges: AnyPublisher<Void, Never> {
+        let screen = model.work.screen
+        return Publishers.Merge3(screen.$itemRef.removeDuplicates().map { _ in () },
+                                 screen.$itemDetail.removeDuplicates().map { _ in () },
+                                 screen.$webSettings.removeDuplicates().map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .eraseToAnyPublisher()
     }
 }
 

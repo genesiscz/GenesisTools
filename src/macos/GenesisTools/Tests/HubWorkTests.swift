@@ -827,6 +827,37 @@ extension HubWorkTests {
         XCTAssertFalse(HubPaletteEngine.suggestions(for: "claim", context: context).contains { $0.id == "none" })
     }
 
+    /// The item's detail can land while the palette is open and add the claim row above the highlighted one.
+    func testARowThatArrivesUnderThePaletteKeepsTheHighlightOnItsRow() {
+        var context = HubPaletteContext()
+        context.workItem = HubPaletteWorkItem(ref: "w_work0001", title: "Fix the list", keys: [.state, .due])
+        let before = HubPaletteEngine.suggestions(for: "", context: context)
+        XCTAssertEqual(HubPaletteEngine.selection(in: before), 1, "the heading is skipped")
+        context.workItem = HubPaletteWorkItem(ref: "w_work0001", title: "Fix the list", keys: [.state, .claim, .due])
+        let after = HubPaletteEngine.suggestions(for: "", context: context)
+        XCTAssertEqual(after[HubPaletteEngine.selection(in: after, from: before, at: 2)].id, "work-due")
+        XCTAssertEqual(HubPaletteEngine.selection(in: before, from: after, at: 2), 1, "a row that is gone gives the top")
+
+        let commands = HubPaletteEngine.suggestions(for: "", context: HubPaletteContext())
+        XCTAssertEqual(HubPaletteEngine.selection(in: before, from: commands, at: 0), 1,
+                       "the item that arrives takes the highlight nobody moved")
+    }
+
+    func testThePaletteRowsFollowTheClaimSettingAndTheOfferedKeys() {
+        var context = HubPaletteContext()
+        var item = HubPaletteWorkItem(ref: "w_work0001", title: "Fix the list", keys: [.state, .claim])
+        context.workItem = item
+        let first = context.signature
+        item.claimsAtOnce = true
+        context.workItem = item
+        XCTAssertNotEqual(context.signature, first, "the A hint moved to the claim row")
+        context.workItem = HubPaletteWorkItem(ref: "w_work0001", title: "Fix the list", keys: [.state, .move],
+                                              claimsAtOnce: true)
+        let claimable = context.signature
+        context.workItem = item
+        XCTAssertNotEqual(context.signature, claimable, "the same number of other keys")
+    }
+
     /// A click on the Worker's name shows the list filtered to that worker's session.
     func testTheWorkersNameInTheInspectorFiltersTheListToThatWorker() async throws {
         let source = FakeWorkSource()

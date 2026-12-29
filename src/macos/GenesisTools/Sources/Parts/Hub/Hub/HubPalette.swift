@@ -88,7 +88,7 @@ struct HubPaletteContext {
 
     /// Changes when anything the rows are built from changes.
     var signature: String {
-        "\(projects.count)|\(sessions.count)|\(prs.count)|\(prsLoaded)|\(worktrees.count)|\(currentPath ?? "")|\(glassAvailable)|\(look.id)|\(workItem?.ref ?? "")|\(workItem?.title ?? "")|\(workItem?.keys.count ?? 0)"
+        "\(projects.count)|\(sessions.count)|\(prs.count)|\(prsLoaded)|\(worktrees.count)|\(currentPath ?? "")|\(glassAvailable)|\(look.id)|\(workItem?.ref ?? "")|\(workItem?.title ?? "")|\(workItem?.keys.map(\.rawValue).joined(separator: ",") ?? "")|\(workItem?.claimsAtOnce ?? false)"
     }
 }
 
@@ -196,6 +196,25 @@ enum HubPaletteEngine {
         guard let best = scored.first?.1 else { return ([], false) }
         let top = scored.filter { $0.1 == best }
         return (scored.map(\.0), top.count > 1)
+    }
+
+    /// Where the highlight goes in new rows. It stays on the same row, so Return never runs a row that slid under it
+    /// (a claim row that arrives with the item's detail). A row that is gone gives the highlight back to the top.
+    static func selection(in rows: [HubPaletteSuggestion], from previous: [HubPaletteSuggestion] = [], at index: Int = 0) -> Int {
+        let heading = "work-item"
+        var next = 0
+        if previous.indices.contains(index) {
+            // The top row nobody moved from gives way to the work item when it arrives.
+            let headingArrived = index == 0 && rows.first?.id == heading && previous[0].id != heading
+            if !headingArrived {
+                next = rows.firstIndex { $0.id == previous[index].id } ?? 0
+            }
+        }
+        // The work item's own row is a heading: the first action is the best match.
+        if next == 0, rows.count > 1, rows[0].id == heading {
+            return 1
+        }
+        return next
     }
 
     /// The selected work item's rows: the item itself when nothing is typed, then each action whose words match.
@@ -530,11 +549,9 @@ struct HubPaletteView: View {
     /// New text starts at the best match again; only a change of the hub's state underneath keeps
     /// the row the keyboard moved to (Return must never run a row picked for an older query).
     private func refresh(resetSelection: Bool = false) {
-        rows = HubPaletteEngine.suggestions(for: query, context: context)
-        active = resetSelection ? 0 : min(active, max(0, rows.count - 1))
-        // The work item's own row is a heading: the first action is the best match. It can arrive after the palette
-        // opened, so this is not only for a new query.
-        if active == 0, rows.count > 1, rows[0].id == "work-item" { active = 1 }
+        let next = HubPaletteEngine.suggestions(for: query, context: context)
+        active = resetSelection ? HubPaletteEngine.selection(in: next) : HubPaletteEngine.selection(in: next, from: rows, at: active)
+        rows = next
     }
 
     private func move(_ delta: Int) {
