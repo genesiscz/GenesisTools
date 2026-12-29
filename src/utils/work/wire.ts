@@ -136,6 +136,10 @@ export const outlineNodeSchema = itemRowSchema.extend({
     ready: z.boolean(),
     hours: z.object({ estimate: z.number(), spent: z.number().optional(), left: z.number().optional() }).optional(),
     checks: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
+    /** The session or person that made it; absent on a project's node. */
+    maker: z.string().optional(),
+    /** Its newest pointer. */
+    pointer: z.object({ kind: z.string(), target: z.string() }).optional(),
     waiting: waitingRowSchema.optional(),
     /** How many triggers it holds. */
     triggers: z.number().int().optional(),
