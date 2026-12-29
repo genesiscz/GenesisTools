@@ -438,7 +438,8 @@ export const WORK_SETTINGS_DEFAULTS: WebSettings = parseSettings({});
 
 /** The saved shape under "web.settings". A reader accepts every older v. */
 export interface WebSettingsDoc {
-    v: 1;
+    /** 2: the move of a stored "drawer" to "page" has run (see {@link movedToPage}); a later choice stays. */
+    v: 2;
     global: WebSettings;
     projects: Record<string, Partial<WebSettings>>;
 }
@@ -459,21 +460,32 @@ function cleanOverrides(raw: unknown): Partial<WebSettings> {
     return Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => value !== undefined));
 }
 
+/**
+ * A v1 document holds every key, so its "drawer" is mostly the old default and would keep the new default "page" from
+ * ever arriving. It moves once: the result is v2, so a drawer picked after that stays. Project and personal overrides
+ * hold only what a person chose, so they stay.
+ */
+function movedToPage(global: WebSettings): WebSettings {
+    return global.detailPlacement === "drawer" ? { ...global, detailPlacement: "page" } : global;
+}
+
 /** Reads any saved form: the document, or the flat settings of an older build (they become the global ones). */
 export function parseSettingsDoc(raw: unknown): WebSettingsDoc {
     if (typeof raw !== "object" || raw === null) {
-        return { v: 1, global: WORK_SETTINGS_DEFAULTS, projects: {} };
+        return { v: 2, global: WORK_SETTINGS_DEFAULTS, projects: {} };
     }
 
     if (!("global" in raw)) {
-        return { v: 1, global: parseSettings(raw), projects: {} };
+        return { v: 2, global: movedToPage(parseSettings(raw)), projects: {} };
     }
 
     const projects = "projects" in raw && typeof raw.projects === "object" && raw.projects !== null ? raw.projects : {};
+    const migrated = "v" in raw && typeof raw.v === "number" && raw.v >= 2;
+    const global = parseSettings(raw.global);
 
     return {
-        v: 1,
-        global: parseSettings(raw.global),
+        v: 2,
+        global: migrated ? global : movedToPage(global),
         projects: Object.fromEntries(Object.entries(projects).map(([name, value]) => [name, cleanOverrides(value)])),
     };
 }

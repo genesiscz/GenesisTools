@@ -1565,11 +1565,11 @@ describe("the call record", () => {
 
 describe("new settings of the Linear-style screens", () => {
     test("a document saved before them reads with their defaults and keeps what it holds", () => {
-        const doc = parseSettingsDoc({ v: 1, global: { density: "comfortable", detailPlacement: "drawer" } });
+        const doc = parseSettingsDoc({ v: 1, global: { density: "comfortable", detailPlacement: "modal" } });
 
         expect(doc.global).toMatchObject({
             density: "comfortable",
-            detailPlacement: "drawer",
+            detailPlacement: "modal",
             assignKey: "menu",
             stateFollowUp: "menu",
             rowFacts: "agents",
@@ -1579,6 +1579,25 @@ describe("new settings of the Linear-style screens", () => {
             filterLine: "line",
         });
         expect(WORK_SETTINGS_DEFAULTS.detailPlacement).toBe("page");
+    });
+
+    test("a stored drawer of a v1 document moves to the page once; one picked afterwards stays", () => {
+        const old = parseSettingsDoc({
+            v: 1,
+            global: { detailPlacement: "drawer" },
+            projects: { atlas: { detailPlacement: "drawer" } },
+        });
+
+        expect(old.v).toBe(2);
+        expect(old.global.detailPlacement).toBe("page");
+        // An override holds only what a person chose, so it stays.
+        expect(old.projects.atlas.detailPlacement).toBe("drawer");
+        expect(parseSettingsDoc({ detailPlacement: "drawer" }).global.detailPlacement).toBe("page");
+
+        const picked = patchDoc(old, { detailPlacement: "drawer" }, "global");
+        const readAgain = parseSettingsDoc(SafeJSON.parse(SafeJSON.stringify(picked), { strict: true }));
+
+        expect(readAgain.global.detailPlacement).toBe("drawer");
     });
 });
 

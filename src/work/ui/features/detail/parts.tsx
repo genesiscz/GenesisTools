@@ -9,7 +9,7 @@ import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Input } from "@ui/vitrinka/atoms/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
-import { ChevronDown, Pencil } from "lucide-react";
+import { ChevronDown, Pencil, Plus } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import { middleSplit } from "./model";
 
@@ -43,6 +43,19 @@ export const AFFORDANCE =
 /** The kit's quiet picker in a cell: the cell's text size and line, so it is as tall as every other value. */
 export const COMBO_CELL =
     "-mx-1 h-auto w-[calc(100%+0.5rem)] rounded px-1 leading-5 [font:inherit] hover:bg-[var(--work-wash)]";
+
+/** The face of an empty property in the page's rail: "+ name", in one line with the others. */
+export const CHIP =
+    "inline-flex w-auto items-center gap-1 rounded-md border border-dashed border-[var(--work-hairline)] px-1.5 py-0.5 text-xs leading-5 text-muted-foreground hover:bg-[var(--work-wash)] hover:text-foreground focus-visible:outline-2";
+
+export function ChipWords({ name }: { name: string }) {
+    return (
+        <span className="inline-flex items-center gap-1">
+            <Plus className="size-3 flex-none" aria-hidden="true" />
+            {name}
+        </span>
+    );
+}
 
 /** A small labelled group of properties that belong together (the item, its people, its plan, its dates). */
 export function PropGroup({
@@ -130,19 +143,26 @@ export function PickerField({
     children,
     width = "w-72",
     icon,
+    chip,
 }: {
     label: string;
     shown: ReactNode;
     children: (close: () => void) => ReactNode;
     width?: string;
     icon?: ReactNode;
+    /** An empty property in the page's rail: the trigger is a "+ name" chip with these words. */
+    chip?: string;
 }) {
     const [open, setOpen] = useState(false);
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
-                {icon !== undefined ? (
+                {chip !== undefined ? (
+                    <button type="button" className={CHIP} aria-label={`${label}, add it`} aria-expanded={open}>
+                        <ChipWords name={chip} />
+                    </button>
+                ) : icon !== undefined ? (
                     <Button size="sm" variant="ghost" aria-expanded={open}>
                         {icon}
                         {shown}
@@ -197,6 +217,8 @@ interface InlineTextProps {
     onStart?: () => void;
     /** Shown under the open field, beside the store's words: a conflict, a hint. */
     note?: ReactNode;
+    /** An empty property in the page's rail: a "+ name" chip with these words until it is edited. */
+    chip?: string;
     /** A value in a property cell: the cell's whole width, with a pencil on hover and keyboard focus. */
     cell?: boolean;
 }
@@ -217,6 +239,7 @@ export function InlineText({
     onStart,
     note,
     cell = false,
+    chip,
 }: InlineTextProps) {
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(value);
@@ -255,6 +278,17 @@ export function InlineText({
             setSaving(false);
         }
     };
+
+    if (!editing && chip !== undefined && value.length === 0) {
+        return (
+            <>
+                <button type="button" className={CHIP} aria-label={`${label}, add it`} onClick={start}>
+                    <ChipWords name={chip} />
+                </button>
+                <InlineError error={error} />
+            </>
+        );
+    }
 
     if (!editing) {
         return (
