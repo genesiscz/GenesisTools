@@ -9,6 +9,7 @@ import { madeIds } from "../power/replies";
 import { rankSimilar, titleWords } from "../power/similar";
 import { linesInSelection, splitCalls, splitLines } from "../power/split";
 import { applyTemplate, newTemplateId, parseTemplates, templatesFor } from "../power/templates";
+import { chipOfPress, nextDraft, UNDO_CREATE_WHY } from "./CreateDialog";
 import {
     addParams,
     hasTypedWords,
@@ -532,5 +533,34 @@ describe("a selection that names no single line", () => {
             removeMoved: true,
         });
         expect(calls.at(-1)?.params).toMatchObject({ body: "    code\n\ntail" });
+    });
+});
+
+describe("the create panel", () => {
+    it("opens a chip by its key from the one key table", () => {
+        expect(["s", "p", "t", "l", "m", "a", "shift+d"].map(chipOfPress)).toEqual([
+            "state",
+            "severity",
+            "tags",
+            "tags",
+            "parent",
+            "for",
+            "due",
+        ]);
+        expect(chipOfPress("q")).toBeUndefined();
+        expect(chipOfPress("c")).toBeUndefined();
+    });
+
+    it("keeps the place and the chips for the next item, and drops the words, #tokens included", () => {
+        const draft = initialDraft({ project: "demo" }, parseLastUsed(null), undefined);
+        const typed = { ...draft, text: "Retry it #billing !high", body: "why", tags: ["perf"] };
+        const next = nextDraft(typed, mergeQuick(typed, parseQuickAdd(typed.text)), "w_aaaaaaaa");
+
+        expect(next).toMatchObject({ project: "demo", parent: "w_aaaaaaaa", severity: "high", text: "", body: "" });
+        expect([...next.tags].sort()).toEqual(["billing", "perf"]);
+    });
+
+    it("says why an undone create is dropped", () => {
+        expect(UNDO_CREATE_WHY).toBe("Undone right after create");
     });
 });

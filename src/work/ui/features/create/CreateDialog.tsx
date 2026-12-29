@@ -1,21 +1,16 @@
 /**
- * The one create dialog (M1-1, M1-2, M1-3). Every entry point calls `openCreate`: the top bar's New button, the
- * command menu, the c and Shift C keys, a board column's +, an empty view, the detail. The title field takes quick-add
- * tokens with a live preview; the fields follow the type and the project's field rules; a dry run of `add` checks
- * the item as it is typed, so the button never promises what the store will refuse.
+ * The one create panel (M1-1, M1-2, M1-3). Every entry point calls `openCreate`: the top bar's New button, the
+ * command menu, the c and Shift C keys, a board column's +, an empty view, the detail. It holds the place as two chips,
+ * the title, the text and one line of property chips, each opened by its key from `WORK_KEYS`. The title takes quick-add
+ * tokens; the extra fields follow the type and the project's field rules; a dry run of `add` checks the item as it is
+ * typed, so the button never promises what the store will refuse.
  */
 
 import { DraftLine } from "@app/work/ui/components/DraftLine";
 import { failureWords } from "@app/work/ui/components/Failure";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
-import {
-    DateField,
-    FieldTrigger,
-    ItemPickerPopover,
-    PersonPicker,
-    PickField,
-    TagPicker,
-} from "@app/work/ui/components/pickers";
+import { DateField, ItemPickerPopover, PersonPicker, TagPicker } from "@app/work/ui/components/pickers";
+import { useNumberPick } from "@app/work/ui/components/pickers/number-pick";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { isManyLines, openPower, SimilarItems, TemplateMenu } from "@app/work/ui/features/power";
 import { type FieldRule, recordOf, rulesOf } from "@app/work/ui/features/power/replies";
@@ -23,9 +18,11 @@ import { callWork, WorkCallError } from "@app/work/ui/lib/api";
 import type { CreatePrefill } from "@app/work/ui/lib/create";
 import { dayKey, formatDate } from "@app/work/ui/lib/dates";
 import { useItem, useStateVerb, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { isCharacterPress, keyHint, letterKeysOn, matchKeys, type WorkKeyId } from "@app/work/ui/lib/keys";
+import { typesText } from "@app/work/ui/lib/layers";
 import { parseWorkSearch, patchWorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import { UNDO_NOTE_MS, workUndo } from "@app/work/ui/lib/undo";
+import { pushUndo, UNDO_NOTE_MS, workUndo } from "@app/work/ui/lib/undo";
 import { severityFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Diagnostic } from "@genesiscz/utils/output/reply";
@@ -39,8 +36,30 @@ import { Button } from "@ui/vitrinka/atoms/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
-import { ChevronDown, X } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+    CalendarDays,
+    Check as CheckMark,
+    ChevronDown,
+    ChevronRight,
+    ClipboardList,
+    Flag,
+    FolderTree,
+    Tag,
+    User,
+    X,
+} from "lucide-react";
+import {
+    type ButtonHTMLAttributes,
+    type FormEvent,
+    forwardRef,
+    type KeyboardEvent,
+    type ReactNode,
+    useEffect,
+    useId,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import { toast } from "sonner";
 import {
     addParams,
@@ -53,6 +72,7 @@ import {
     type KeptCreate,
     LAST_USED_KEY,
     looksLikeRef,
+    type MergedDraft,
     mergeQuick,
     parseKeptCreate,
     parseLastUsed,
@@ -66,11 +86,255 @@ import {
 import { parseQuickAdd, type QuickToken, withoutToken } from "./quick-add";
 
 const DRY_RUN_DELAY_MS = 350;
+/** The reason the Undo of a new item drops it with: the store has no delete. */
+export const UNDO_CREATE_WHY = "Undone right after create";
+/** The new item's own note, apart from the undo stack's, so its card never stays under a later "Undone" note. */
+const CREATED_NOTE_ID = "work-created";
+/** How long the new row is looked for before the panel gives up selecting it. */
+const REVEAL_TRIES = 30;
+const REVEAL_PAUSE_MS = 100;
+
+export type CreateChipId = "state" | "severity" | "tags" | "parent" | "for" | "due";
+
+/** The key of each chip, by its id in the one key table. The type chip has no key there. */
+const CHIP_KEY: Record<CreateChipId, WorkKeyId> = {
+    state: "set-state",
+    severity: "set-severity",
+    tags: "set-tags",
+    parent: "move",
+    for: "assign",
+    due: "set-due",
+};
+
+/** The chip a press opens ("s", "shift+d", "l"), else undefined. */
+export function chipOfPress(press: string): CreateChipId | undefined {
+    const id = matchKeys(undefined, press).spec?.id;
+
+    for (const [chip, key] of Object.entries(CHIP_KEY)) {
+        if (key === id && isChipId(chip)) {
+            return chip;
+        }
+    }
+
+    return undefined;
+}
+
+function isChipId(value: string): value is CreateChipId {
+    return value in CHIP_KEY;
+}
+
+/** The draft of the next item with "Create more": the place and every chip stay, the words go. */
+export function nextDraft(draft: CreateDraft, merged: MergedDraft, parent: string | undefined): CreateDraft {
+    return {
+        ...draft,
+        type: merged.type,
+        severity: merged.severity,
+        tags: merged.tags,
+        for: merged.for,
+        due: merged.due,
+        parent,
+        text: "",
+        body: "",
+        acceptance: "",
+        where: "",
+        why: "",
+        userSees: "",
+        cost: "",
+        measured: "",
+    };
+}
+
+/** True while a dialog is on screen. */
+function dialogOnScreen(): boolean {
+    return [...document.querySelectorAll('[role="dialog"]')].some(
+        (element) => element.closest("[inert]") === null && element.getClientRects().length > 0
+    );
+}
+
+/** Selects the new row: once the panel is gone and the list has it, the row takes the focus. */
+function revealRow(ref: string, tries = REVEAL_TRIES): void {
+    const row = dialogOnScreen()
+        ? null
+        : document.querySelector<HTMLElement>(`.work-main [data-task-id="${CSS.escape(ref)}"]`);
+
+    if (row !== null) {
+        row.scrollIntoView({ block: "nearest" });
+        row.focus({ preventScroll: true });
+        return;
+    }
+
+    if (tries > 0) {
+        setTimeout(() => revealRow(ref, tries - 1), REVEAL_PAUSE_MS);
+    }
+}
+
+async function copyRef(ref: string): Promise<void> {
+    try {
+        await navigator.clipboard.writeText(ref);
+        toast(`Copied ${ref}`);
+    } catch (error) {
+        console.debug("[work] the clipboard refused", error);
+        toast.error(`The browser would not copy ${ref}.`);
+    }
+}
+
+/** The note of a new item: its ref, its title, Open, Copy ref and Undo. */
+function CreatedNote({ refId, title, onOpen }: { refId: string; title: string; onOpen: () => void }) {
+    const close = (): void => {
+        toast.dismiss(CREATED_NOTE_ID);
+    };
+
+    return (
+        <div
+            className="flex w-[356px] flex-col gap-2 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md"
+            data-e2e="work-created-note"
+        >
+            <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                    <p className="m-0 text-sm">
+                        Created <span className="work-ref">{refId}</span>
+                    </p>
+                    <p className="m-0 truncate text-xs text-muted-foreground">{title}</p>
+                </div>
+                <button
+                    type="button"
+                    aria-label="Dismiss"
+                    className="inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                    onClick={close}
+                >
+                    <X aria-hidden="true" className="size-3.5" />
+                </button>
+            </div>
+            <div className="flex gap-2">
+                <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                        close();
+                        onOpen();
+                    }}
+                >
+                    Open
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => void copyRef(refId)}>
+                    Copy ref
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => void workUndo.undo()}>
+                    Undo
+                </Button>
+            </div>
+        </div>
+    );
+}
+
+interface CreateChipProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+    /** True when the property has no value: the chip is drawn dashed. */
+    empty?: boolean;
+    /** The chip's key, printed on it while single-letter keys are on. */
+    hint?: string;
+}
+
+/** One property as a button: it opens the picker of that property. */
+const CreateChip = forwardRef<HTMLButtonElement, CreateChipProps>(function CreateChip(
+    { empty = false, hint, children, className = "", type = "button", ...props },
+    ref
+) {
+    return (
+        <button
+            ref={ref}
+            type={type}
+            className={`inline-flex h-7 max-w-64 items-center gap-1.5 rounded-md border px-2 text-xs hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-expanded:bg-muted/60 ${
+                empty ? "border-dashed border-border text-muted-foreground" : "border-border bg-muted/30"
+            } ${className}`}
+            {...props}
+        >
+            {children}
+            {hint !== undefined && (
+                <span aria-hidden="true" className="text-[0.6875rem] text-muted-foreground">
+                    {hint}
+                </span>
+            )}
+        </button>
+    );
+});
+
+/** A chip with its picker in a popover; the picker gets the function that closes it. */
+function ChipPopover({
+    label,
+    trigger,
+    children,
+}: {
+    label: string;
+    trigger: ReactNode;
+    children: (close: () => void) => ReactNode;
+}) {
+    const [open, setOpen] = useState(false);
+
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+            <PopoverContent align="start" className="flex w-80 flex-col gap-2 p-2" aria-label={label}>
+                {open && children(() => setOpen(false))}
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+interface MenuOption {
+    value: string;
+    label: string;
+    lead?: ReactNode;
+}
+
+/** A short list where 1 to 9 pick a row. */
+function NumberedList({
+    value,
+    options,
+    onPick,
+}: {
+    value: string;
+    options: readonly MenuOption[];
+    onPick: (value: string) => void;
+}) {
+    useNumberPick(options.length, (index) => {
+        const option = options[index];
+
+        if (option !== undefined) {
+            onPick(option.value);
+        }
+    });
+
+    return (
+        <ul className="m-0 flex list-none flex-col p-0">
+            {options.map((option, index) => (
+                <li key={option.value}>
+                    <button
+                        type="button"
+                        aria-pressed={option.value === value}
+                        className="flex h-7 w-full items-center gap-2 rounded px-2 text-start text-sm hover:bg-muted/60 focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-none"
+                        onClick={() => onPick(option.value)}
+                    >
+                        {option.lead}
+                        <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                        {option.value === value && <CheckMark aria-hidden="true" className="size-3.5" />}
+                        {index < 9 && (
+                            <span className="w-3 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
+                        )}
+                    </button>
+                </li>
+            ))}
+        </ul>
+    );
+}
 /** The code of a check that never reached the server: the button says so instead of "the store refuses it". */
 const UNREACHABLE = "unreachable";
 /** The id of the undo stack's note (lib/undo.ts), so the create note replaces it instead of stacking. */
 const UNDO_NOTE_ID = "work-undo";
 const NO_SEVERITY = "none";
+const STATE_OPTIONS = [
+    { value: "open", label: "Open" },
+    { value: "active", label: "Active, claimed by you" },
+];
 /** The fields that show their own diagnostics under them; any other diagnostic shows at the foot of the form. */
 const SHOWN_FIELDS: ReadonlySet<string> = new Set([
     "title",
@@ -243,7 +507,6 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
         () => kept?.draft ?? initialDraft(prefill, readLast(), pageProject)
     );
     const [asking, setAsking] = useState(false);
-    const [forOpen, setForOpen] = useState(false);
     const [another, setAnother] = useState(false);
     const [more, setMore] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -251,6 +514,10 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     const [template, setTemplate] = useState<string>();
     const titleRef = useRef<HTMLInputElement>(null);
     const projectRef = useRef<HTMLButtonElement>(null);
+    const formRef = useRef<HTMLFormElement>(null);
+    const chips = useRef<Partial<Record<CreateChipId, HTMLButtonElement | null>>>({});
+    // Set once the item is made and the panel closes: the focus then goes to the new row, not to the opener.
+    const revealing = useRef(false);
     // Create was pressed with no project: the Project field says so until one is picked.
     const [askProject, setAskProject] = useState(false);
     const ids = useId();
@@ -261,6 +528,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     const add = useWorkWrite("add");
     const claim = useStateVerb("claim", draft.project);
     const move = useWorkWrite("move");
+    const drop = useStateVerb("drop", draft.project);
 
     const set = (patch: Partial<CreateDraft>): void => setDraft((old) => ({ ...old, ...patch }));
 
@@ -364,6 +632,30 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
         onClose();
     };
 
+    // Escape in a field with words leaves the field, as everywhere in the dashboard, so the chip keys work; the next
+    // Escape closes. It runs before the dialog's own Escape.
+    useEffect(() => {
+        const onEscape = (event: globalThis.KeyboardEvent): void => {
+            const target = event.target;
+
+            if (event.key !== "Escape" || !(target instanceof Node) || !formRef.current?.contains(target)) {
+                return;
+            }
+
+            if (
+                (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) &&
+                typesText(target) &&
+                target.value !== ""
+            ) {
+                event.preventDefault();
+                formRef.current.focus({ preventScroll: true });
+            }
+        };
+
+        window.addEventListener("keydown", onEscape, true);
+        return () => window.removeEventListener("keydown", onEscape, true);
+    }, []);
+
     // The title takes the focus on every page, so typed words land in it; a missing project is asked for at Create (X-02).
     useEffect(() => {
         const timer = setTimeout(() => titleRef.current?.focus(), 0);
@@ -423,7 +715,11 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
         const title = merged.title;
 
         try {
-            const reply = await add.mutateAsync({ params: { title, type: merged.type, ...params }, call: { project } });
+            const reply = await add.mutateAsync({
+                params: { title, type: merged.type, ...params },
+                call: { project },
+                undo: false,
+            });
             const ref = createdRef(reply.data);
 
             // The item exists from here on. A later step that fails is reported and the draft still closes, so a second
@@ -450,13 +746,28 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
             }
 
             writeLast(rememberCreate(readLast(), { ...draft, type: merged.type }, parentRef));
-            // One note, not two: it takes the place of the undo stack's note and offers both Open and Undo.
-            toast.success(`Created "${title}"`, {
-                id: UNDO_NOTE_ID,
-                duration: UNDO_NOTE_MS,
-                action: ref === undefined ? undefined : { label: "Open", onClick: () => openItem(ref, project) },
-                cancel: ref === undefined ? undefined : { label: "Undo", onClick: () => void workUndo.undo() },
-            });
+
+            if (ref === undefined) {
+                toast.success(`Created "${title}"`, { duration: UNDO_NOTE_MS });
+            } else {
+                pushUndo({
+                    label: `Created "${title}"`,
+                    undo: async () => {
+                        toast.dismiss(CREATED_NOTE_ID);
+                        await drop.mutateAsync({
+                            params: { refs: [ref], why: UNDO_CREATE_WHY },
+                            call: { project },
+                            undo: false,
+                        });
+                    },
+                });
+                // One note, not two: this card stands for the undo stack's plain note.
+                toast.dismiss(UNDO_NOTE_ID);
+                toast.custom(() => <CreatedNote refId={ref} title={title} onOpen={() => openItem(ref, project)} />, {
+                    id: CREATED_NOTE_ID,
+                    duration: UNDO_NOTE_MS,
+                });
+            }
 
             if (notDone.length > 0) {
                 toast.warning(`"${title}" was created, but ${notDone.join("; ")}`);
@@ -464,11 +775,16 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
             setRestored(null);
 
             if (keepOpen) {
-                // The place and the kind stay; the words go, so the next item starts from the same spot.
-                set({ text: "", body: "", acceptance: "", where: "", why: "", userSees: "", cost: "", measured: "" });
+                setDraft(nextDraft(draft, merged, parentRef));
                 titleRef.current?.focus();
             } else {
                 writeKept(null);
+
+                if (ref !== undefined) {
+                    revealing.current = true;
+                    revealRow(ref);
+                }
+
                 onClose();
             }
         } catch (error) {
@@ -491,6 +807,35 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
         if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             void create(event.shiftKey || another);
+            return;
+        }
+
+        // A letter outside a text field is a chip's key. A popover of the panel is drawn outside the form: it keeps its
+        // own letters.
+        const target = event.target;
+
+        if (event.metaKey || event.ctrlKey || event.altKey || !(target instanceof Node)) {
+            return;
+        }
+
+        if (!event.currentTarget.contains(target) || typesText(target)) {
+            return;
+        }
+
+        const lower = event.key.toLowerCase();
+        const press = event.shiftKey && /^[a-z]$/.test(lower) ? `shift+${lower}` : lower;
+
+        if (!isCharacterPress(press)) {
+            return;
+        }
+
+        // The page behind the panel reads none of them.
+        event.stopPropagation();
+        const chip = letterKeysOn() ? chipOfPress(press) : undefined;
+
+        if (chip !== undefined) {
+            event.preventDefault();
+            chips.current[chip]?.click();
         }
     };
 
@@ -527,16 +872,11 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     };
 
     const planFields = (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" data-create-plan="">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-create-plan="">
             <div className="flex min-w-0 flex-col gap-1">
                 <SmallLabel>Start</SmallLabel>
                 <DateField value={draft.start} onChange={(value) => set({ start: value ?? undefined })} />
                 <FieldNote diagnostics={onField("start")} />
-            </div>
-            <div className="flex min-w-0 flex-col gap-1">
-                <SmallLabel>Due</SmallLabel>
-                <DateField value={merged.due} onChange={(value) => set({ due: value ?? undefined })} />
-                <FieldNote diagnostics={onField("due")} />
             </div>
             <Input
                 label="Estimate"
@@ -570,6 +910,22 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
         />
     );
 
+    const hint = (chip: CreateChipId): string | undefined => (letterKeysOn() ? keyHint(CHIP_KEY[chip]) : undefined);
+    const chipRef = (chip: CreateChipId) => (element: HTMLButtonElement | null) => {
+        chips.current[chip] = element;
+    };
+    const projectNote =
+        askProject && draft.project === "" ? (
+            <span className={toneClass("warn")} role="alert">
+                Pick or name a project for the new item, then press Create again.
+            </span>
+        ) : draft.project !== "" && projects.data !== undefined && !projectNames.includes(draft.project) ? (
+            "A new project starts with this item."
+        ) : undefined;
+    const active = draft.state === "active";
+    // A project rule that demands acceptance keeps it open; else it waits behind its chip.
+    const acceptanceRequired = ruleOf("acceptance")?.level === "required";
+
     return (
         <Modal
             open
@@ -579,12 +935,76 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                     requestClose();
                 }
             }}
+            onCloseAutoFocus={(event) => {
+                if (revealing.current) {
+                    event.preventDefault();
+                }
+            }}
             title="New item"
+            srOnlyTitle
             description="Type a title; #tag !high ^fri @person ~3h /bug >parent fill the fields."
             data-e2e="work-create-dialog"
         >
-            <form onSubmit={submit} onKeyDown={onKeyDown} className="flex min-h-0 flex-col" data-create-form="">
+            <form
+                ref={formRef}
+                tabIndex={-1}
+                onSubmit={submit}
+                onKeyDown={onKeyDown}
+                className="flex min-h-0 flex-col outline-none"
+                data-create-form=""
+            >
+                <div className="flex items-center gap-1.5 px-6 pt-1" data-create-place="">
+                    <Combobox
+                        label="Project"
+                        value={draft.project}
+                        options={projectOptions}
+                        allowCustom
+                        customWords="New project:"
+                        searchPlaceholder="Find or name a project"
+                        onChange={(value) => set({ project: value.trim(), parent: undefined, after: undefined })}
+                    >
+                        <CreateChip ref={projectRef} disabled={busy} empty={draft.project === ""} aria-label="Project">
+                            {draft.project === "" ? (
+                                "Pick a project"
+                            ) : (
+                                <LabelChip kind="project" value={draft.project} />
+                            )}
+                        </CreateChip>
+                    </Combobox>
+                    <ChevronRight aria-hidden="true" className="size-3.5 flex-none text-muted-foreground" />
+                    <ParentChip
+                        ref={chipRef("parent")}
+                        project={draft.project}
+                        value={parentRef}
+                        title={parentItem.data?.item.title}
+                        locked={parentQuery !== undefined}
+                        lockedWhy={setByToken("parent")}
+                        hint={hint("parent")}
+                        onPick={(ref) => set({ parent: ref })}
+                    />
+                    {draft.parent !== undefined && parentQuery === undefined && (
+                        <button
+                            type="button"
+                            aria-label="Move to the top level"
+                            title="Move to the top level"
+                            className="inline-flex size-6 flex-none items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                            onClick={() => set({ parent: undefined, after: undefined })}
+                        >
+                            <X aria-hidden="true" className="size-3" />
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        aria-label="Close"
+                        className="ms-auto inline-flex size-7 flex-none items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                        onClick={requestClose}
+                    >
+                        <X aria-hidden="true" className="size-4" />
+                    </button>
+                </div>
                 <ModalBody>
+                    {projectNote !== undefined && <p className="m-0 text-xs text-muted-foreground">{projectNote}</p>}
+                    <FieldNote diagnostics={onField("parent")} />
                     {asking && (
                         <div
                             role="group"
@@ -618,10 +1038,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                         />
                     )}
                     <div className="flex flex-col gap-1.5">
-                        <label htmlFor={`${ids}-title`} className="text-xs font-medium text-muted-foreground">
-                            Title
-                        </label>
-                        <div className="flex items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:ring-1 focus-within:ring-ring">
+                        <div className="flex items-center gap-2">
                             <TypeIcon
                                 aria-hidden="true"
                                 className={`size-4 flex-none ${toneClass(typeFaceNow.tone)}`}
@@ -631,9 +1048,10 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                                 id={`${ids}-title`}
                                 value={draft.text}
                                 autoComplete="off"
-                                aria-describedby={`${ids}-preview`}
+                                aria-label="Title"
+                                aria-describedby={quick.tokens.length > 0 ? `${ids}-preview` : undefined}
                                 placeholder="Retry the webhook on 502 #billing !high ^fri"
-                                className="h-10 min-w-0 flex-1 bg-transparent text-[0.9375rem] outline-none placeholder:text-muted-foreground/70"
+                                className="h-10 min-w-0 flex-1 bg-transparent text-xl font-semibold outline-none placeholder:font-normal placeholder:text-muted-foreground/70"
                                 disabled={busy}
                                 onChange={(event) => set({ text: event.target.value })}
                                 onPaste={(event) => {
@@ -689,16 +1107,16 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                                 ))}
                             </ul>
                         )}
-                        <p id={`${ids}-preview`} className="m-0 text-xs text-muted-foreground" data-create-preview="">
-                            {titled ? (
-                                <>
-                                    <span className="text-foreground">{merged.title}</span> · {preview}
-                                    {parentItem.data !== undefined ? ` · under ${parentItem.data.item.title}` : ""}
-                                </>
-                            ) : (
-                                "Enter creates. Cmd Enter with Shift keeps the dialog open for the next one."
-                            )}
-                        </p>
+                        {quick.tokens.length > 0 && titled && (
+                            <p
+                                id={`${ids}-preview`}
+                                className="m-0 text-xs text-muted-foreground"
+                                data-create-preview=""
+                            >
+                                <span className="text-foreground">{merged.title}</span> · {preview}
+                                {parentItem.data !== undefined ? ` · under ${parentItem.data.item.title}` : ""}
+                            </p>
+                        )}
                         {parentMissing && (
                             <p className={`m-0 flex flex-wrap items-baseline gap-x-2 text-xs ${toneClass("warn")}`}>
                                 No item matches "{parentQuery}".
@@ -715,188 +1133,197 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                         <SimilarItems project={draft.project} title={merged.title} />
                     </div>
 
-                    <TemplateMenu
-                        draft={draft}
-                        value={template}
-                        start={prefill.template}
-                        onApply={(next, id) => {
-                            setDraft(next);
-                            setTemplate(id);
-                        }}
-                    />
-
-                    {/* items-start: a note under one field never stretches or drops the field beside it (X-06). */}
-                    <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
-                        <PickField
-                            label="Project"
-                            note={
-                                askProject && draft.project === "" ? (
-                                    <span className={toneClass("warn")} role="alert">
-                                        Pick or name a project for the new item, then press Create again.
-                                    </span>
-                                ) : draft.project !== "" &&
-                                  projects.data !== undefined &&
-                                  !projectNames.includes(draft.project) ? (
-                                    "A new project starts with this item."
-                                ) : undefined
-                            }
-                        >
-                            {(labelId) => (
-                                <Combobox
-                                    label="Project"
-                                    value={draft.project}
-                                    options={projectOptions}
-                                    allowCustom
-                                    customWords="New project:"
-                                    searchPlaceholder="Find or name a project"
-                                    onChange={(value) =>
-                                        set({ project: value.trim(), parent: undefined, after: undefined })
-                                    }
-                                >
-                                    <FieldTrigger ref={projectRef} aria-labelledby={labelId} disabled={busy}>
-                                        {draft.project === "" ? (
-                                            <span className="text-[var(--arc-text-muted)]">Pick or name a project</span>
-                                        ) : (
-                                            <LabelChip kind="project" value={draft.project} />
-                                        )}
-                                    </FieldTrigger>
-                                </Combobox>
-                            )}
-                        </PickField>
-                        <PickField label="Type" note={setByToken("type")}>
-                            {(labelId) => (
-                                <Combobox
-                                    label="Type"
-                                    value={merged.type}
-                                    options={typeOptions}
-                                    searchPlaceholder="Find a type"
-                                    onChange={(value) => {
-                                        if (isItemType(value)) {
-                                            set({ type: value });
-                                        }
-                                    }}
-                                >
-                                    <FieldTrigger aria-labelledby={labelId} disabled={quick.type !== undefined}>
-                                        <LabelChip kind="type" value={merged.type} />
-                                    </FieldTrigger>
-                                </Combobox>
-                            )}
-                        </PickField>
-                    </div>
-
-                    <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
-                        <PickField label="Severity" note={setByToken("severity")}>
-                            {(labelId) => (
-                                <Combobox
-                                    label="Severity"
-                                    value={merged.severity ?? NO_SEVERITY}
-                                    options={severityOptions}
-                                    searchPlaceholder="Find a severity"
-                                    onChange={(value) => set({ severity: isSeverity(value) ? value : undefined })}
-                                >
-                                    <FieldTrigger aria-labelledby={labelId} disabled={quick.severity !== undefined}>
-                                        {merged.severity === undefined ? (
-                                            <span className="text-[var(--arc-text-muted)]">Not judged</span>
-                                        ) : (
-                                            <LabelChip kind="severity" value={merged.severity} />
-                                        )}
-                                    </FieldTrigger>
-                                </Combobox>
-                            )}
-                        </PickField>
-                        <PickField label="For" note={setByToken("for")}>
-                            {(labelId) => (
-                                <Popover open={forOpen} onOpenChange={setForOpen}>
-                                    <PopoverTrigger asChild>
-                                        <FieldTrigger
-                                            aria-labelledby={labelId}
-                                            aria-expanded={forOpen}
-                                            disabled={busy || quick.for !== undefined}
-                                        >
-                                            {merged.for === undefined ? (
-                                                <span className="text-[var(--arc-text-muted)]">Nobody</span>
-                                            ) : (
-                                                <WorkerName who={merged.for} />
-                                            )}
-                                        </FieldTrigger>
-                                    </PopoverTrigger>
-                                    <PopoverContent
-                                        align="start"
-                                        className="flex w-80 flex-col p-2"
-                                        aria-label="For whom"
-                                    >
-                                        {forOpen && (
-                                            <PersonPicker
-                                                project={draft.project === "" ? undefined : draft.project}
-                                                value={merged.for}
-                                                onChange={(next) => {
-                                                    set({ for: next ?? undefined });
-                                                    setForOpen(false);
-                                                }}
-                                            />
-                                        )}
-                                    </PopoverContent>
-                                </Popover>
-                            )}
-                        </PickField>
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                            <SmallLabel>Parent</SmallLabel>
-                            {draft.parent !== undefined && parentQuery === undefined && (
-                                <button
-                                    type="button"
-                                    className="work-link h-6 px-1 text-xs"
-                                    onClick={() => set({ parent: undefined, after: undefined })}
-                                >
-                                    Top level
-                                </button>
-                            )}
-                        </div>
-                        <ParentField
-                            project={draft.project}
-                            value={parentRef}
-                            title={parentItem.data?.item.title}
-                            locked={parentQuery !== undefined}
-                            onPick={(ref) => set({ parent: ref })}
-                        />
-                        {parentQuery !== undefined && (
-                            <span className="text-[length:var(--arc-text-xs)] text-[var(--arc-text-muted)]">
-                                {setByToken("parent")}
-                            </span>
-                        )}
-                        <FieldNote diagnostics={onField("parent")} />
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                        <SmallLabel>Tags</SmallLabel>
-                        <TagPicker
-                            project={draft.project === "" ? undefined : draft.project}
-                            value={merged.tags}
-                            onChange={(tags) => {
-                                // A tag removed in the picker that came from a #token leaves the title too.
-                                const kept = (tag: string) =>
-                                    tags.some((next) => next.toLowerCase() === tag.toLowerCase());
-                                const text = quick.tokens
-                                    .filter((token) => token.kind === "tag" && !kept(token.value))
-                                    .reduce((line, token) => withoutToken(line, token.token), draft.text);
-                                set({ tags: tags.filter((tag) => !quick.tags.includes(tag)), text });
-                            }}
-                        />
-                    </div>
-
-                    {shape.plan && planFields}
-                    {shape.seen && seenFields}
-                    {shape.acceptance && acceptanceField}
-
-                    <Textarea
-                        label="Text"
+                    <textarea
+                        aria-label="Text"
                         rows={3}
                         value={draft.body}
                         disabled={busy}
+                        placeholder="Add text, acceptance or a checklist…"
+                        className="resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
                         onChange={(event) => set({ body: event.target.value })}
                     />
+
+                    <div className="flex flex-wrap items-center gap-1.5" data-create-chips="">
+                        <ChipPopover
+                            label="State"
+                            trigger={
+                                <CreateChip ref={chipRef("state")} disabled={busy} hint={hint("state")}>
+                                    {active ? "Active" : "Open"}
+                                </CreateChip>
+                            }
+                        >
+                            {(close) => (
+                                <NumberedList
+                                    value={active ? "active" : "open"}
+                                    options={STATE_OPTIONS}
+                                    onPick={(value) => {
+                                        set({ state: value === "active" ? "active" : undefined });
+                                        close();
+                                    }}
+                                />
+                            )}
+                        </ChipPopover>
+                        <ChipPopover
+                            label="Type"
+                            trigger={
+                                <CreateChip
+                                    aria-label="Type"
+                                    disabled={busy || quick.type !== undefined}
+                                    title={setByToken("type")}
+                                >
+                                    <LabelChip kind="type" value={merged.type} />
+                                </CreateChip>
+                            }
+                        >
+                            {(close) => (
+                                <NumberedList
+                                    value={merged.type}
+                                    options={typeOptions}
+                                    onPick={(value) => {
+                                        if (isItemType(value)) {
+                                            set({ type: value });
+                                        }
+
+                                        close();
+                                    }}
+                                />
+                            )}
+                        </ChipPopover>
+                        <ChipPopover
+                            label="Severity"
+                            trigger={
+                                <CreateChip
+                                    ref={chipRef("severity")}
+                                    empty={merged.severity === undefined}
+                                    disabled={busy || quick.severity !== undefined}
+                                    title={setByToken("severity")}
+                                    hint={hint("severity")}
+                                >
+                                    {merged.severity === undefined ? (
+                                        <>
+                                            <Flag aria-hidden="true" className="size-3.5" />
+                                            Severity
+                                        </>
+                                    ) : (
+                                        <LabelChip kind="severity" value={merged.severity} />
+                                    )}
+                                </CreateChip>
+                            }
+                        >
+                            {(close) => (
+                                <NumberedList
+                                    value={merged.severity ?? NO_SEVERITY}
+                                    options={severityOptions}
+                                    onPick={(value) => {
+                                        set({ severity: isSeverity(value) ? value : undefined });
+                                        close();
+                                    }}
+                                />
+                            )}
+                        </ChipPopover>
+                        <ChipPopover
+                            label="Tags"
+                            trigger={
+                                <CreateChip
+                                    ref={chipRef("tags")}
+                                    empty={merged.tags.length === 0}
+                                    disabled={busy}
+                                    hint={hint("tags")}
+                                >
+                                    <Tag aria-hidden="true" className="size-3.5" />
+                                    <span className="truncate">
+                                        {merged.tags.length === 0 ? "Tags" : merged.tags.join(", ")}
+                                    </span>
+                                </CreateChip>
+                            }
+                        >
+                            {() => (
+                                <TagPicker
+                                    autoFocus
+                                    project={draft.project === "" ? undefined : draft.project}
+                                    value={merged.tags}
+                                    onChange={(tags) => {
+                                        // A tag removed in the picker that came from a #token leaves the title too.
+                                        const kept = (tag: string) =>
+                                            tags.some((next) => next.toLowerCase() === tag.toLowerCase());
+                                        const text = quick.tokens
+                                            .filter((token) => token.kind === "tag" && !kept(token.value))
+                                            .reduce((line, token) => withoutToken(line, token.token), draft.text);
+                                        set({ tags: tags.filter((tag) => !quick.tags.includes(tag)), text });
+                                    }}
+                                />
+                            )}
+                        </ChipPopover>
+                        <ChipPopover
+                            label="For whom"
+                            trigger={
+                                <CreateChip
+                                    ref={chipRef("for")}
+                                    empty={merged.for === undefined}
+                                    disabled={busy || quick.for !== undefined}
+                                    title={setByToken("for")}
+                                    hint={hint("for")}
+                                >
+                                    {merged.for === undefined ? (
+                                        <>
+                                            <User aria-hidden="true" className="size-3.5" />
+                                            Worker
+                                        </>
+                                    ) : (
+                                        <WorkerName who={merged.for} />
+                                    )}
+                                </CreateChip>
+                            }
+                        >
+                            {(close) => (
+                                <PersonPicker
+                                    project={draft.project === "" ? undefined : draft.project}
+                                    value={merged.for}
+                                    onChange={(next) => {
+                                        set({ for: next ?? undefined });
+                                        close();
+                                    }}
+                                />
+                            )}
+                        </ChipPopover>
+                        <ChipPopover
+                            label="Due day"
+                            trigger={
+                                <CreateChip
+                                    ref={chipRef("due")}
+                                    empty={merged.due === undefined}
+                                    disabled={busy || quick.due !== undefined}
+                                    title={setByToken("due")}
+                                    hint={hint("due")}
+                                >
+                                    <CalendarDays aria-hidden="true" className="size-3.5" />
+                                    {merged.due === undefined ? "Due day" : formatDate(merged.due, "day")}
+                                </CreateChip>
+                            }
+                        >
+                            {() => (
+                                <DateField value={merged.due} onChange={(value) => set({ due: value ?? undefined })} />
+                            )}
+                        </ChipPopover>
+                        {!acceptanceRequired && (
+                            <ChipPopover
+                                label="Acceptance"
+                                trigger={
+                                    <CreateChip empty={draft.acceptance.trim() === ""} disabled={busy}>
+                                        <ClipboardList aria-hidden="true" className="size-3.5" />
+                                        {draft.acceptance.trim() === "" ? "Acceptance" : "Acceptance set"}
+                                    </CreateChip>
+                                }
+                            >
+                                {() => <div className="flex flex-col">{acceptanceField}</div>}
+                            </ChipPopover>
+                        )}
+                    </div>
+                    <FieldNote diagnostics={onField("due")} />
+
+                    {shape.plan && planFields}
+                    {shape.seen && seenFields}
+                    {acceptanceRequired && acceptanceField}
 
                     <button
                         type="button"
@@ -910,11 +1337,22 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                         />
                         {more ? "Fewer fields" : "More fields"}
                     </button>
+                    {/* Hidden, not unmounted: it applies the template the panel was opened with. */}
+                    <div hidden={!more}>
+                        <TemplateMenu
+                            draft={draft}
+                            value={template}
+                            start={prefill.template}
+                            onApply={(next, id) => {
+                                setDraft(next);
+                                setTemplate(id);
+                            }}
+                        />
+                    </div>
                     {more && (
                         <div className="flex flex-col gap-3" data-create-more="">
                             {!shape.plan && planFields}
                             {!shape.seen && seenFields}
-                            {!shape.acceptance && acceptanceField}
                             {foldedExtras.map((field) => spottedField(field, false))}
                             <Checkbox
                                 label="A live user can hit it"
@@ -929,7 +1367,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                 <ModalFooter
                     hint={
                         <Checkbox
-                            label="Create another"
+                            label="Create more"
                             checked={another}
                             onCheckedChange={(checked) => setAnother(checked === true)}
                         />
@@ -948,7 +1386,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                         Cancel
                     </Button>
                     <Button type="submit" variant="primary" reason={blockReason} shortcut="⌘↵">
-                        {busy ? "Creating…" : draft.state === "active" ? "Create and claim" : "Create"}
+                        {busy ? "Creating…" : active ? "Create and claim" : "Create"}
                     </Button>
                 </ModalFooter>
             </form>
@@ -956,38 +1394,45 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     );
 }
 
-/** The parent as a button that opens the item picker; a >token in the title locks it. */
-function ParentField({
-    project,
-    value,
-    title,
-    locked,
-    onPick,
-}: {
-    project: string;
-    value: string | undefined;
-    title: string | undefined;
-    locked: boolean;
-    onPick: (ref: string) => void;
-}) {
+/** The parent as a chip that opens the item picker; a >token in the title locks it. */
+const ParentChip = forwardRef<
+    HTMLButtonElement,
+    {
+        project: string;
+        value: string | undefined;
+        title: string | undefined;
+        locked: boolean;
+        lockedWhy: string | undefined;
+        hint: string | undefined;
+        onPick: (ref: string) => void;
+    }
+>(function ParentChip({ project, value, title, locked, lockedWhy, hint, onPick }, ref) {
     return (
         <ItemPickerPopover
             label="Pick a parent"
             project={project === "" ? undefined : project}
             ready
             trigger={
-                <FieldTrigger disabled={locked} aria-label="Parent">
+                <CreateChip
+                    ref={ref}
+                    empty={value === undefined}
+                    disabled={locked}
+                    title={lockedWhy}
+                    hint={hint}
+                    aria-label="Parent"
+                >
+                    <FolderTree aria-hidden="true" className="size-3.5 flex-none" />
                     {value === undefined ? (
-                        <span className="text-[var(--arc-text-muted)]">Top level</span>
+                        "Top level"
                     ) : (
                         <>
-                            <span className="min-w-0 truncate">{title ?? ""}</span>
                             <span className="work-ref flex-none">{value}</span>
+                            <span className="min-w-0 truncate">{title ?? ""}</span>
                         </>
                     )}
-                </FieldTrigger>
+                </CreateChip>
             }
-            onPick={async (ref) => onPick(ref)}
+            onPick={async (picked) => onPick(picked)}
         />
     );
-}
+});
