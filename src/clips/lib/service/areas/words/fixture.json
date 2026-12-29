@@ -1,0 +1,40 @@
+{
+    "methods": {
+        "clip.words": {
+            "params": { "clipId": "clip-1" },
+            "result": {
+                "lines": [
+                    {
+                        "n": 1,
+                        "fromSec": 4.2,
+                        "toSec": 6,
+                        "text": "si vybíráš kvér",
+                        "fixed": true,
+                        "words": [
+                            { "fromSec": 4.2, "toSec": 4.4, "text": "si" },
+                            { "fromSec": 4.4, "toSec": 5.1, "text": "vybíráš" },
+                            { "fromSec": 5.1, "toSec": 6, "text": "kvér" }
+                        ]
+                    }
+                ]
+            }
+        },
+        "clip.words.loose": {
+            "params": { "clipId": "clip-1", "pauseSec": 0.6 },
+            "result": {
+                "pauses": [{ "fromSec": 6.12, "toSec": 7.4, "text": "" }],
+                "sounds": [{ "fromSec": 9, "toSec": 9.3, "text": "ehm" }],
+                "fillers": [],
+                "swears": []
+            }
+        },
+        "clip.words.set": {
+            "params": { "clipId": "clip-1", "n": 1, "text": "si vybíráš kvér" },
+            "result": { "lines": [], "renewed": ["acting-captions-0"], "warnings": [] }
+        },
+        "clip.words.replace": {
+            "params": { "clipId": "clip-1", "find": "quér", "replace": "kvér", "always": true },
+            "result": { "lines": [], "renewed": [], "warnings": [], "replaced": 2 }
+        }
+    }
+}

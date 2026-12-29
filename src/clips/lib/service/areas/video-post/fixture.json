@@ -1,0 +1,133 @@
+{
+    "methods": {
+        "compilation.post": {
+            "params": {
+                "id": "best-of-the-week"
+            },
+            "result": {
+                "id": "best-of-the-week",
+                "title": "The bridge goes first",
+                "titles": [
+                    "The bridge goes first",
+                    "A cat on the stage",
+                    "Nobody saw it coming"
+                ],
+                "text": "The bridge goes first\nA cat on the stage\n\n0:00 The bridge\n0:41 The cat\n1:20 The boss\n\nClips from:\nstreamer-a: https://kick.com/streamer-a/videos/1",
+                "made": {
+                    "title": "The bridge goes first",
+                    "text": "The bridge goes first"
+                },
+                "saved": false,
+                "chapters": "0:00 The bridge\n0:41 The cat\n1:20 The boss",
+                "credits": [
+                    "streamer-a: https://kick.com/streamer-a/videos/1"
+                ],
+                "source": "Made from the hooks, the names and the first sentences of the clips. No model is asked: change any word of it.",
+                "thumbnail": {
+                    "chosen": null,
+                    "proposals": [
+                        {
+                            "path": "/invented/clips/thumbnails/one.jpg",
+                            "choice": {
+                                "entry": "e1",
+                                "atSec": 12.4,
+                                "text": "The bridge goes first",
+                                "look": "split",
+                                "heads": [
+                                    "bridge"
+                                ]
+                            }
+                        },
+                        {
+                            "path": "/invented/clips/thumbnails/two.jpg",
+                            "choice": {
+                                "entry": "e2",
+                                "atSec": 4,
+                                "text": "A cat on the stage",
+                                "look": "banner",
+                                "heads": []
+                            }
+                        },
+                        {
+                            "path": "/invented/clips/thumbnails/three.jpg",
+                            "choice": {
+                                "entry": "e3",
+                                "atSec": 8.2,
+                                "text": "Nobody saw it coming",
+                                "look": "burst",
+                                "heads": [
+                                    "boss"
+                                ]
+                            }
+                        }
+                    ],
+                    "why": null,
+                    "looks": [
+                        {
+                            "id": "split",
+                            "title": "Words left",
+                            "color": "#FFD23F"
+                        },
+                        {
+                            "id": "banner",
+                            "title": "Band below",
+                            "color": "#FF86BB"
+                        },
+                        {
+                            "id": "burst",
+                            "title": "Burst",
+                            "color": "#66DDD0"
+                        }
+                    ],
+                    "colors": [
+                        "#FFD23F",
+                        "#FF86BB",
+                        "#66DDD0"
+                    ],
+                    "entries": [
+                        {
+                            "entry": "e1",
+                            "clipId": "bridge",
+                            "title": "The bridge",
+                            "durationSec": 41,
+                            "hasHead": true
+                        },
+                        {
+                            "entry": "e2",
+                            "clipId": "cat",
+                            "title": "The cat",
+                            "durationSec": 39,
+                            "hasHead": false
+                        }
+                    ]
+                }
+            }
+        },
+        "compilation.thumbnail": {
+            "params": {
+                "id": "best-of-the-week",
+                "choice": {
+                    "entry": "e1",
+                    "atSec": 12.4,
+                    "text": "The bridge goes first",
+                    "look": "split",
+                    "heads": [
+                        "bridge"
+                    ]
+                }
+            },
+            "result": {
+                "path": "/invented/clips/thumbnails/one.jpg",
+                "choice": {
+                    "entry": "e1",
+                    "atSec": 12.4,
+                    "text": "The bridge goes first",
+                    "look": "split",
+                    "heads": [
+                        "bridge"
+                    ]
+                }
+            }
+        }
+    }
+}

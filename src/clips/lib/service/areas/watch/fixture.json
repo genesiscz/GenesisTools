@@ -1,0 +1,557 @@
+{
+    "methods": {
+        "streamers.list": {
+            "params": {},
+            "result": {
+                "streamers": [
+                    {
+                        "slug": "streamer-a",
+                        "name": "Streamer A",
+                        "picture": "/invented/streamers/streamer-a.jpg",
+                        "mark": 0,
+                        "live": false,
+                        "watched": true,
+                        "after": "prepare",
+                        "count": 8,
+                        "waiting": 3,
+                        "verdict": "program",
+                        "program": "Example programme",
+                        "counts": {
+                            "clips": 14,
+                            "posts": 3
+                        }
+                    },
+                    {
+                        "slug": "streamer-b",
+                        "name": "Streamer B",
+                        "picture": null,
+                        "mark": 1,
+                        "live": true,
+                        "watched": true,
+                        "after": "nothing",
+                        "count": 5,
+                        "waiting": 0,
+                        "verdict": null,
+                        "program": null,
+                        "counts": {
+                            "clips": 2,
+                            "posts": 0
+                        }
+                    },
+                    {
+                        "slug": "streamer-c",
+                        "name": "Streamer C",
+                        "picture": null,
+                        "mark": 2,
+                        "live": false,
+                        "watched": false,
+                        "after": "nothing",
+                        "count": 5,
+                        "waiting": 1,
+                        "verdict": "unclear",
+                        "program": null,
+                        "counts": {
+                            "clips": 1,
+                            "posts": 0
+                        }
+                    }
+                ]
+            }
+        },
+        "streamer.watch": {
+            "params": {
+                "streamer": "streamer-b",
+                "after": "find"
+            },
+            "result": {
+                "streamers": [
+                    {
+                        "slug": "streamer-a",
+                        "name": "Streamer A",
+                        "picture": "/invented/streamers/streamer-a.jpg",
+                        "mark": 0,
+                        "live": false,
+                        "watched": true,
+                        "after": "prepare",
+                        "count": 8,
+                        "waiting": 3,
+                        "verdict": "program",
+                        "program": "Example programme",
+                        "counts": {
+                            "clips": 14,
+                            "posts": 3
+                        }
+                    },
+                    {
+                        "slug": "streamer-b",
+                        "name": "Streamer B",
+                        "picture": null,
+                        "mark": 1,
+                        "live": true,
+                        "watched": true,
+                        "after": "find",
+                        "count": 5,
+                        "waiting": 0,
+                        "verdict": null,
+                        "program": null,
+                        "counts": {
+                            "clips": 2,
+                            "posts": 0
+                        }
+                    },
+                    {
+                        "slug": "streamer-c",
+                        "name": "Streamer C",
+                        "picture": null,
+                        "mark": 2,
+                        "live": false,
+                        "watched": false,
+                        "after": "nothing",
+                        "count": 5,
+                        "waiting": 1,
+                        "verdict": "unclear",
+                        "program": null,
+                        "counts": {
+                            "clips": 1,
+                            "posts": 0
+                        }
+                    }
+                ]
+            }
+        },
+        "streamer.get": {
+            "params": {
+                "streamer": "streamer-a"
+            },
+            "result": {
+                "row": {
+                    "slug": "streamer-a",
+                    "name": "Streamer A",
+                    "picture": "/invented/streamers/streamer-a.jpg",
+                    "mark": 0,
+                    "live": false,
+                    "watched": true,
+                    "after": "prepare",
+                    "count": 8,
+                    "waiting": 3,
+                    "verdict": "program",
+                    "program": "Example programme",
+                    "counts": {
+                        "clips": 14,
+                        "posts": 3
+                    }
+                },
+                "sites": [
+                    "twitch",
+                    "kick"
+                ],
+                "last": {
+                    "at": "2026-01-01T20:00:00.000Z",
+                    "durationSec": 21600
+                },
+                "recordings": 26,
+                "may": {
+                    "say": "He likes fan clips, but he gave no clear yes.",
+                    "quote": "Go on, clip it, I do not mind.",
+                    "url": "https://www.twitch.tv/videos/1000001?t=1h2m3s",
+                    "date": "2026-01-01T12:00:00.000Z",
+                    "translation": null,
+                    "where": "speech",
+                    "atSec": 3723
+                },
+                "face": {
+                    "person": "/invented/clips/twitch-1000001-9042/cover.png",
+                    "head": {
+                        "x": 0.31,
+                        "y": 0.08,
+                        "width": 0.38
+                    },
+                    "quality": 0.86,
+                    "movie": "/invented/clips/twitch-1000001-9042/cover.mov",
+                    "game": "/invented/clips/twitch-1000001-9042/cover-game.jpg",
+                    "gameMovie": null,
+                    "poster": false
+                },
+                "neverCutOut": false
+            }
+        },
+        "streamer.recordings": {
+            "params": {
+                "streamer": "streamer-a"
+            },
+            "result": {
+                "recordings": [
+                    {
+                        "recordingId": "twitch-1000001",
+                        "title": "A long night",
+                        "startedAt": "2026-01-01T20:00:00.000Z",
+                        "durationSec": 21600,
+                        "chat": [
+                            0.15,
+                            0.18,
+                            0.2,
+                            0.23,
+                            0.24,
+                            0.25,
+                            0.26,
+                            0.33,
+                            0.55,
+                            0.7,
+                            0.5,
+                            0.23,
+                            0.13,
+                            0.1,
+                            0.07,
+                            0.06,
+                            0.05,
+                            0.05,
+                            0.06,
+                            0.07,
+                            0.1,
+                            0.13,
+                            0.19,
+                            0.36,
+                            0.71,
+                            0.93,
+                            0.74,
+                            0.43,
+                            0.28,
+                            0.24,
+                            0.23,
+                            0.2,
+                            0.18,
+                            0.15,
+                            0.12,
+                            0.1,
+                            0.07,
+                            0.06,
+                            0.05,
+                            0.05,
+                            0.06,
+                            0.07,
+                            0.1,
+                            0.12,
+                            0.15,
+                            0.18,
+                            0.2,
+                            0.23,
+                            0.24,
+                            0.25,
+                            0.25,
+                            0.24,
+                            0.23,
+                            0.2,
+                            0.18,
+                            0.15,
+                            0.12,
+                            0.1,
+                            0.07,
+                            0.06
+                        ],
+                        "moments": 19,
+                        "clips": 3,
+                        "note": null
+                    },
+                    {
+                        "recordingId": "twitch-1000002",
+                        "title": "Only for you",
+                        "startedAt": "2025-12-30T20:00:00.000Z",
+                        "durationSec": 14400,
+                        "chat": null,
+                        "moments": 0,
+                        "clips": 0,
+                        "note": "It is only for subscribers, so it is left alone."
+                    }
+                ]
+            }
+        },
+        "streamer.cutout": {
+            "params": {
+                "streamer": "streamer-a",
+                "never": true
+            },
+            "result": {
+                "row": {
+                    "slug": "streamer-a",
+                    "name": "Streamer A",
+                    "picture": "/invented/streamers/streamer-a.jpg",
+                    "mark": 0,
+                    "live": false,
+                    "watched": true,
+                    "after": "prepare",
+                    "count": 8,
+                    "waiting": 3,
+                    "verdict": "program",
+                    "program": "Example programme",
+                    "counts": {
+                        "clips": 14,
+                        "posts": 3
+                    }
+                },
+                "sites": [
+                    "twitch",
+                    "kick"
+                ],
+                "last": {
+                    "at": "2026-01-01T20:00:00.000Z",
+                    "durationSec": 21600
+                },
+                "recordings": 26,
+                "may": {
+                    "say": "He likes fan clips, but he gave no clear yes.",
+                    "quote": "Go on, clip it, I do not mind.",
+                    "url": "https://www.twitch.tv/videos/1000001?t=1h2m3s",
+                    "date": "2026-01-01T12:00:00.000Z",
+                    "translation": null,
+                    "where": "speech",
+                    "atSec": 3723
+                },
+                "face": {
+                    "person": "/invented/clips/twitch-1000001-9042/cover.png",
+                    "head": {
+                        "x": 0.31,
+                        "y": 0.08,
+                        "width": 0.38
+                    },
+                    "quality": 0.86,
+                    "movie": "/invented/clips/twitch-1000001-9042/cover.mov",
+                    "game": "/invented/clips/twitch-1000001-9042/cover-game.jpg",
+                    "gameMovie": null,
+                    "poster": false
+                },
+                "neverCutOut": true
+            }
+        },
+        "streamer.learned": {
+            "params": {
+                "streamer": "streamer-a"
+            },
+            "result": {
+                "learned": [
+                    {
+                        "key": "effect:chat-storm",
+                        "kind": "effect",
+                        "say": "\"Chat storm\" was kept once and taken out 5 times.",
+                        "so": "It does not come any more."
+                    },
+                    {
+                        "key": "camera",
+                        "kind": "camera",
+                        "say": "His camera stands at the top right.",
+                        "so": "Every new clip starts from there."
+                    },
+                    {
+                        "key": "word:quer kver",
+                        "kind": "word",
+                        "say": "He says \"kver\", not \"quer\".",
+                        "so": "Corrected once more, new clips have it right."
+                    }
+                ]
+            }
+        },
+        "streamer.forget": {
+            "params": {
+                "streamer": "streamer-a",
+                "key": "effect:chat-storm"
+            },
+            "result": {
+                "learned": [
+                    {
+                        "key": "camera",
+                        "kind": "camera",
+                        "say": "His camera stands at the top right.",
+                        "so": "Every new clip starts from there."
+                    },
+                    {
+                        "key": "word:quer kver",
+                        "kind": "word",
+                        "say": "He says \"kver\", not \"quer\".",
+                        "so": "Corrected once more, new clips have it right."
+                    }
+                ]
+            }
+        },
+        "streamer.join": {
+            "params": {
+                "streamer": "streamer-b-tv",
+                "into": "streamer-b"
+            },
+            "result": {
+                "streamers": [
+                    {
+                        "slug": "streamer-a",
+                        "name": "Streamer A",
+                        "picture": "/invented/streamers/streamer-a.jpg",
+                        "mark": 0,
+                        "live": false,
+                        "watched": true,
+                        "after": "prepare",
+                        "count": 8,
+                        "waiting": 3,
+                        "verdict": "program",
+                        "program": "Example programme",
+                        "counts": {
+                            "clips": 14,
+                            "posts": 3
+                        }
+                    },
+                    {
+                        "slug": "streamer-b",
+                        "name": "Streamer B",
+                        "picture": null,
+                        "mark": 1,
+                        "live": true,
+                        "watched": true,
+                        "after": "find",
+                        "count": 5,
+                        "waiting": 0,
+                        "verdict": null,
+                        "program": null,
+                        "counts": {
+                            "clips": 2,
+                            "posts": 0
+                        }
+                    },
+                    {
+                        "slug": "streamer-c",
+                        "name": "Streamer C",
+                        "picture": null,
+                        "mark": 2,
+                        "live": false,
+                        "watched": false,
+                        "after": "nothing",
+                        "count": 5,
+                        "waiting": 1,
+                        "verdict": "unclear",
+                        "program": null,
+                        "counts": {
+                            "clips": 1,
+                            "posts": 0
+                        }
+                    }
+                ]
+            }
+        },
+        "streamer.separate": {
+            "params": {
+                "streamer": "streamer-b-tv"
+            },
+            "result": {
+                "streamers": [
+                    {
+                        "slug": "streamer-a",
+                        "name": "Streamer A",
+                        "picture": "/invented/streamers/streamer-a.jpg",
+                        "mark": 0,
+                        "live": false,
+                        "watched": true,
+                        "after": "prepare",
+                        "count": 8,
+                        "waiting": 3,
+                        "verdict": "program",
+                        "program": "Example programme",
+                        "counts": {
+                            "clips": 14,
+                            "posts": 3
+                        }
+                    },
+                    {
+                        "slug": "streamer-b",
+                        "name": "Streamer B",
+                        "picture": null,
+                        "mark": 1,
+                        "live": true,
+                        "watched": true,
+                        "after": "find",
+                        "count": 5,
+                        "waiting": 0,
+                        "verdict": null,
+                        "program": null,
+                        "counts": {
+                            "clips": 2,
+                            "posts": 0
+                        }
+                    },
+                    {
+                        "slug": "streamer-c",
+                        "name": "Streamer C",
+                        "picture": null,
+                        "mark": 2,
+                        "live": false,
+                        "watched": false,
+                        "after": "nothing",
+                        "count": 5,
+                        "waiting": 1,
+                        "verdict": "unclear",
+                        "program": null,
+                        "counts": {
+                            "clips": 1,
+                            "posts": 0
+                        }
+                    }
+                ]
+            }
+        },
+        "streamer.apart": {
+            "params": {
+                "streamer": "streamer-b-tv",
+                "from": "streamer-b"
+            },
+            "result": {
+                "streamers": [
+                    {
+                        "slug": "streamer-a",
+                        "name": "Streamer A",
+                        "picture": "/invented/streamers/streamer-a.jpg",
+                        "mark": 0,
+                        "live": false,
+                        "watched": true,
+                        "after": "prepare",
+                        "count": 8,
+                        "waiting": 3,
+                        "verdict": "program",
+                        "program": "Example programme",
+                        "counts": {
+                            "clips": 14,
+                            "posts": 3
+                        }
+                    },
+                    {
+                        "slug": "streamer-b",
+                        "name": "Streamer B",
+                        "picture": null,
+                        "mark": 1,
+                        "live": true,
+                        "watched": true,
+                        "after": "find",
+                        "count": 5,
+                        "waiting": 0,
+                        "verdict": null,
+                        "program": null,
+                        "counts": {
+                            "clips": 2,
+                            "posts": 0
+                        }
+                    },
+                    {
+                        "slug": "streamer-c",
+                        "name": "Streamer C",
+                        "picture": null,
+                        "mark": 2,
+                        "live": false,
+                        "watched": false,
+                        "after": "nothing",
+                        "count": 5,
+                        "waiting": 1,
+                        "verdict": "unclear",
+                        "program": null,
+                        "counts": {
+                            "clips": 1,
+                            "posts": 0
+                        }
+                    }
+                ]
+            }
+        }
+    }
+}

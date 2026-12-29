@@ -1,0 +1,328 @@
+{
+    "methods": {
+        "recording.read": {
+            "params": {
+                "vodId": "youtube-abcdefghijk"
+            },
+            "result": {
+                "words": {
+                    "from": "captions",
+                    "say": "The words come from the automatic captions of YouTube.",
+                    "workSec": null,
+                    "share": 0.97
+                },
+                "plan": {
+                    "calls": 17,
+                    "inputTokens": 118000,
+                    "outputTokens": 12900,
+                    "isDone": false,
+                    "say": "Claude Sonnet reads the words of 3h 48m in 17 calls, about 118 thousand tokens in and 13 thousand out, on your Claude plan",
+                    "account": "work",
+                    "needs": null
+                },
+                "job": null
+            },
+            "otherResults": [
+                {
+                    "words": {
+                        "from": "transcript",
+                        "say": "The words come from a transcript that was made before.",
+                        "workSec": null,
+                        "share": 1
+                    },
+                    "plan": {
+                        "calls": 17,
+                        "inputTokens": 118000,
+                        "outputTokens": 12900,
+                        "isDone": false,
+                        "say": "Claude Sonnet reads the words of 3h 48m in 17 calls, about 118 thousand tokens in and 13 thousand out, on your Claude plan",
+                        "account": null,
+                        "needs": "No Claude account is chosen yet."
+                    },
+                    "job": null
+                },
+                {
+                    "words": {
+                        "from": null,
+                        "say": "This recording has no words. A transcription of its 5h 7m takes about 29m on this Mac, and it never starts by itself.",
+                        "workSec": 1766,
+                        "share": null
+                    },
+                    "plan": null,
+                    "job": null
+                }
+            ]
+        },
+        "recording.words": {
+            "params": {
+                "vodId": "twitch-1000001"
+            },
+            "result": {
+                "stepSec": 900,
+                "messages": 4812,
+                "words": [
+                    {
+                        "word": "KEKW",
+                        "who": "chat",
+                        "picture": "/clips/emotes/twitch/KEKW.png",
+                        "counts": [
+                            3,
+                            5,
+                            2,
+                            41,
+                            8,
+                            4,
+                            6,
+                            12,
+                            3,
+                            2,
+                            28,
+                            5
+                        ]
+                    },
+                    {
+                        "word": "67",
+                        "who": "chat",
+                        "picture": null,
+                        "counts": [
+                            0,
+                            0,
+                            1,
+                            2,
+                            0,
+                            0,
+                            33,
+                            4,
+                            0,
+                            0,
+                            1,
+                            0
+                        ]
+                    },
+                    {
+                        "word": "close",
+                        "who": "he",
+                        "picture": null,
+                        "counts": [
+                            1,
+                            0,
+                            2,
+                            9,
+                            0,
+                            1,
+                            0,
+                            3,
+                            0,
+                            0,
+                            6,
+                            1
+                        ]
+                    }
+                ]
+            }
+        },
+        "recording.near": {
+            "params": {
+                "vodId": "twitch-1000001",
+                "fromSec": 300,
+                "toSec": 360
+            },
+            "result": {
+                "sound": [
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.16,
+                    0.16,
+                    0.17,
+                    0.19,
+                    0.21,
+                    0.24,
+                    0.28,
+                    0.33,
+                    0.39,
+                    0.46,
+                    0.55,
+                    0.63,
+                    0.71,
+                    0.79,
+                    0.85,
+                    0.89,
+                    0.9,
+                    0.89,
+                    0.85,
+                    0.79,
+                    0.71,
+                    0.63,
+                    0.55,
+                    0.46,
+                    0.39,
+                    0.33,
+                    0.28,
+                    0.24,
+                    0.21,
+                    0.19,
+                    0.17,
+                    0.16,
+                    0.16,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15
+                ],
+                "chat": [
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.15,
+                    0.16,
+                    0.16,
+                    0.17,
+                    0.19,
+                    0.21,
+                    0.24,
+                    0.28,
+                    0.33,
+                    0.39,
+                    0.46,
+                    0.55,
+                    0.63,
+                    0.71,
+                    0.79,
+                    0.85,
+                    0.89,
+                    0.9,
+                    0.89,
+                    0.85,
+                    0.79,
+                    0.71,
+                    0.63,
+                    0.55,
+                    0.46,
+                    0.39,
+                    0.33,
+                    0.28,
+                    0.24,
+                    0.21,
+                    0.19,
+                    0.17,
+                    0.16,
+                    0.16,
+                    0.15,
+                    0.15,
+                    0.15
+                ],
+                "loading": false
+            },
+            "otherResults": [
+                {
+                    "sound": null,
+                    "chat": [
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.15,
+                        0.16,
+                        0.16,
+                        0.17,
+                        0.19,
+                        0.21,
+                        0.24,
+                        0.28,
+                        0.33,
+                        0.39,
+                        0.46,
+                        0.55,
+                        0.63,
+                        0.71,
+                        0.79,
+                        0.85,
+                        0.89,
+                        0.9,
+                        0.89,
+                        0.85,
+                        0.79,
+                        0.71,
+                        0.63,
+                        0.55,
+                        0.46,
+                        0.39,
+                        0.33,
+                        0.28,
+                        0.24,
+                        0.21,
+                        0.19,
+                        0.17,
+                        0.16,
+                        0.16,
+                        0.15,
+                        0.15,
+                        0.15
+                    ],
+                    "loading": true
+                }
+            ]
+        }
+    }
+}
+
