@@ -418,7 +418,7 @@ gitignored and not part of a clone.
 The hooks subsystem has nothing to do with the bus. It answers questions on every Bash call any coding agent makes,
 and on a few other harness events:
 
-1. **Would this command lie, or destroy work?** The shell guard (21 built-in rules plus your own).
+1. **Would this command lie, or destroy work?** The shell guard (22 built-in rules plus your own).
 2. **What did this command actually change?** The Bash diff, for the cases the harness's own renderer does not cover:
    a file outside the cwd repository, a second edit to the same file, an edit inside an untracked directory.
 3. **Did the reply ask the user something that never reached the inbox?** The decision checks at Stop.
@@ -484,7 +484,7 @@ tools agents hooks config set shadow false --write
 ### The shell guard
 
 Each rule was harvested from a real session where the command shape produced a confidently wrong answer or lost work.
-There are 21 built-in rules: 17 shell rules in `src/utils/shell/rules/` and 4 about GenesisTools' own commands in
+There are 22 built-in rules: 18 shell rules in `src/utils/shell/rules/` and 4 about GenesisTools' own commands in
 `src/agents/lib/hooks/tool-rules.ts` (those sit apart because the shell rules are copied into another repository
 where `tools` is a different binary). `tools agents hooks rules list` prints them all with their state.
 
@@ -495,7 +495,8 @@ where `tools` is a different binary). `tools agents hooks rules list` prints the
 - **git:** `git checkout --` and `git restore` over uncommitted work (see "Reverts" below), `git push --force` without
   a lease, a `git commit` piped into a filter with no `git log` after it.
 - **zsh:** `(N)` and `(#q…)` glob qualifiers, bare `log show` (the zsh builtin), an unquoted `$var` that holds a list.
-- **Tools:** a stale SwiftPM build plan, `docker volume rm` and prune, `biome --write --unsafe` deleting comments.
+- **Tools:** a stale SwiftPM build plan, `docker volume rm` and prune, `biome --write --unsafe` deleting comments,
+  `bun test` away from the `bunfig.toml` that isolates the tests, and `bun test --version`, which runs them.
 - **GenesisTools:** `tools rm` verbs that are the person's to run (`approve`, `roots add`, `config set`, profile
   changes, `drain --now`), plain `rm` instead of `tools rm`, loose scratch outside `/tmp/cc/<project>/<session>/`,
   and moving a file into scratch to skip the approval.
