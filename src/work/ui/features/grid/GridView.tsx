@@ -1,12 +1,14 @@
 /**
  * The grid of a workspace: one TanStack table in two modes. `tree` shows the outline with its levels (open and fold,
  * the open set kept per project); `list` shows the matches flat, sorted and grouped. Rows are windowed with the
- * kit, drawn with the kit's row face, and a drop on a row is one `move` of the store.
+ * kit, drawn as one flex line each (GridRow), and a drop on a row is one `move` of the store.
  */
 import { ReadError } from "@app/work/ui/components/Failure";
 import { type PathStep, pathSteps } from "@app/work/ui/components/item-path";
 import { LoadingRows } from "@app/work/ui/components/notes";
-import { CreateAction } from "@app/work/ui/features/create";
+import { useSessions } from "@app/work/ui/components/pickers/data";
+import { workerFace, workerText } from "@app/work/ui/components/worker-face";
+import { CreateAction, openCreate } from "@app/work/ui/features/create";
 import { clearChips, toggleIn } from "@app/work/ui/features/filters/filters";
 import {
     CELL_WIDTH,
@@ -14,8 +16,8 @@ import {
     gridColumns,
     gridFeatures,
     isProjectNode,
-    KIT_CELL,
-    TITLE_MIN_PX,
+    type RowFacts,
+    RowFactsContext,
 } from "@app/work/ui/features/grid/columns";
 import { GridContext, type GridContextValue } from "@app/work/ui/features/grid/context";
 import { useGridOutline, useProjectNames, useSnoozedHidden } from "@app/work/ui/features/grid/data";
@@ -58,10 +60,11 @@ import {
 import { TemplateStarts } from "@app/work/ui/features/power/TemplateStarts";
 import { ViewShareMenu } from "@app/work/ui/features/share/CopyMenus";
 import { queryWords } from "@app/work/ui/features/views/search-model";
+import { onWorkCall } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
-import { openCreate } from "@app/work/ui/lib/create";
 import { useMove, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { useWorkKeys } from "@app/work/ui/lib/keys";
+import { publishListOrder } from "@app/work/ui/lib/list-order";
 import { patchOutline } from "@app/work/ui/lib/outline";
 import { WORK_GROUPS, type WorkGroup } from "@app/work/ui/lib/search";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
@@ -75,7 +78,6 @@ import { type ExpandedState, functionalUpdate, type Row, useTable } from "@tanst
 import { EmptyState } from "@ui/arc/empty-state/empty-state";
 import { type DragNames, dropAnimation, useDragSensors, useDropWords } from "@ui/vitrinka/core/drag";
 import { useVirtualRows } from "@ui/vitrinka/core/virtual-rows";
-import { type TaskColumn, TaskList } from "@ui/vitrinka/domain/task-row";
 import { X } from "lucide-react";
 import {
     type CSSProperties,
@@ -112,24 +114,9 @@ const GROUP_COLUMN: Record<WorkGroup, GridColumn> = {
     estimate: "estimate",
 };
 
-/** The px of the fixed parts of a row beside its cells: the type slot, the gaps, the cells' gutter and the padding. */
-const ROW_CHROME_PX = 20 + 3 * 8 + 24 + 2 * 16 + 16;
-
 const SCROLL_KEY = "gt-work-grid-scroll";
 /** How many frames a restored scroll place waits for the rows to grow tall enough (about half a second). */
 const RESTORE_FRAMES = 30;
-const BASE_KEY = "gt-work-grid-base";
-
-/** The floor of the title track, 10 rem (the rule in grid.module.css), in pixels of this page. */
-function titleFloorPx(): number {
-    if (typeof document === "undefined") {
-        return 160;
-    }
-
-    const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-    return 10 * (Number.isFinite(root) && root > 0 ? root : 16);
-}
-
 function sessionRead(key: string): string | null {
     try {
         return typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(key);
@@ -171,7 +158,7 @@ const EMPTY_NODES: OutlineNode[] = [];
 
 /** The default widths of the kit's own cells, set on the grid's root over the kit's; a dragged width wins. */
 const CELL_FIT =
-    "[--row-col-state:6.25rem] [--row-col-pri:4.5rem] [--row-col-assignee:9.25rem] [--row-col-reporter:9.25rem] [--row-col-labels:10rem] [--row-col-progress:4rem] [--row-col-due:4rem] [--row-col-stamp:4rem]";
+    "[--row-col-state:6.25rem] [--row-col-pri:4.5rem] [--row-col-assignee:13rem] [--row-col-reporter:9.25rem] [--row-col-labels:10rem] [--row-col-progress:4rem] [--row-col-due:4rem] [--row-col-stamp:4rem]";
 
 /** Where the pointer is now: where the drag started plus how far it went. */
 function pointerAt(event: Pick<DragMoveEvent, "activatorEvent" | "delta">): { x: number; y: number } | undefined {
@@ -548,6 +535,8 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         () => rows.filter((row) => !row.getIsGrouped()).map((row) => row.original.node.ref),
         [rows]
     );
+    // The visible order, for the detail's "3 / 12" and its walk.
+    useEffect(() => publishListOrder(`${scope}:${mode}`, orderedRefs), [scope, mode, orderedRefs]);
     const rowHeight = settings.density === "compact" ? 32 : 40;
     const cursor = Math.min(focus, entries.length - 1);
     const virtual = useVirtualRows({
@@ -704,59 +693,36 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         ]
     );
 
+    // One map of worker faces per draw, so no row reads the sessions for itself.
+    const sessions = useSessions();
+    const rowFacts = useMemo<RowFacts>(() => {
+        const faces: Map<string, ReturnType<typeof workerFace>> = new Map();
+
+        for (const node of nodes) {
+            if (node.worker !== undefined && !faces.has(workerText(node.worker))) {
+                faces.set(workerText(node.worker), workerFace(node.worker, sessions.data));
+            }
+
+            if (node.maker !== undefined && !faces.has(node.maker)) {
+                faces.set(node.maker, workerFace(node.maker, sessions.data));
+            }
+        }
+
+        return { facts: settings.rowFacts, faces };
+    }, [nodes, sessions.data, settings.rowFacts]);
     const columnsKey = columns.join(" ");
     const longestRef = useMemo(
         () => refChars(mode === "tree" ? nodes : items.map((item) => item.node), mode),
         [nodes, items, mode]
     );
-    const trailing = columns.filter((name) => KIT_CELL[name] !== undefined);
-    const kitColumns = trailing.map((name) => KIT_CELL[name]).filter((cell): cell is TaskColumn => cell !== undefined);
     const showState = columns.includes("state");
     const refPx = columns.includes("ref") ? Math.ceil(longestRef * REF_CHAR_PX) + 4 : 0;
     const widthOf = useCallback(
         (name: GridColumn): number => states.find((column) => column.id === name)?.width ?? DEFAULT_WIDTH[name] ?? 64,
         [states]
     );
-    const cellsPx = trailing.reduce((sum, name) => sum + widthOf(name) + 8, 0);
-
-    // The title's width is set, not what the window leaves: opening the detail beside the grid scrolls the cells
-    // sideways instead of moving every column (W1-12). The width the grid had without the detail is the base.
-    const detailBeside = search.item !== undefined;
-    const [base, setBase] = useState<number>(() => Number(sessionRead(BASE_KEY)) || 0);
-    useLayoutEffect(() => {
-        const scroller = scrollRef.current;
-
-        if (scroller === null || typeof ResizeObserver === "undefined") {
-            return;
-        }
-
-        const measure = (): void => {
-            if (detailBeside && base > 0) {
-                return;
-            }
-
-            const width = scroller.clientWidth;
-
-            if (width > 0 && width !== base) {
-                setBase(width);
-
-                if (!detailBeside) {
-                    sessionWrite(BASE_KEY, String(width));
-                }
-            }
-        };
-        const observer = new ResizeObserver(measure);
-        observer.observe(scroller);
-        measure();
-        return () => observer.disconnect();
-    });
-    const ownTitle = states.find((column) => column.id === "title")?.width;
-    // The title track never narrows past 10 rem (grid.module.css); the model, the drag and the saved width agree with it.
-    const titleFloor = titleFloorPx();
-    const titlePx = Math.max(titleFloor, ownTitle ?? Math.max(TITLE_MIN_PX, base - ROW_CHROME_PX - refPx - cellsPx));
-    const rowMinWidth = `${ROW_CHROME_PX + refPx + cellsPx + titlePx}px`;
     const widthVars = useMemo(() => {
-        const vars: Record<string, string> = { "--grid-col-title": `${titlePx}px` };
+        const vars: Record<string, string> = {};
 
         for (const column of states) {
             const name = CELL_WIDTH[column.id];
@@ -767,23 +733,21 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         }
 
         return vars;
-    }, [states, titlePx]);
+    }, [states]);
 
     /** A dragged edge: the variable moves with the pointer, and the width is kept when it is let go. */
     const resize = (name: GridColumn, width: number | undefined, done: boolean): void => {
         const variable = CELL_WIDTH[name];
 
-        const least = name === "title" ? titleFloor : 40;
-
         if (!done) {
             if (variable !== undefined && width !== undefined) {
-                rootRef.current?.style.setProperty(variable, `${Math.max(least, Math.round(width))}px`);
+                rootRef.current?.style.setProperty(variable, `${Math.max(40, Math.round(width))}px`);
             }
 
             return;
         }
 
-        saveColumns(withWidth(states, name, name === "title" && width !== undefined ? Math.max(least, width) : width));
+        saveColumns(withWidth(states, name, width));
     };
 
     // The grid's scroll comes back after a reload, with the open row in view (W3-7).
@@ -918,8 +882,25 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
 
     const openRow = (ref: string): void => onOpenItem(ref);
 
+    /** C and Shift C: the create panel, or the add row in the list, as the settings say. */
     const startAdd = (child: boolean): void => {
         const row = focusedRow();
+
+        if (settings.createWith === "panel") {
+            const node = row === undefined || row.getIsGrouped() ? undefined : row.original.node;
+
+            if (node === undefined) {
+                openCreate(allProjects ? {} : { project });
+                return;
+            }
+
+            const parent = isProjectNode(node) ? undefined : child ? node.ref : parentOf(node);
+            openCreate({
+                project: node.project,
+                ...(parent !== undefined && !parent.startsWith("project:") ? { parent } : {}),
+            });
+            return;
+        }
 
         if (row === undefined || row.getIsGrouped()) {
             if (!allProjects) {
@@ -1105,6 +1086,60 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             }
         }
     }, [entries]);
+
+    // An item made through any surface (the create panel, the add row) takes the cursor, which scrolls it into the
+    // window: the panel cannot find a row that the window has not drawn.
+    const [addedSince, setAddedSince] = useState<number>();
+    useEffect(
+        () =>
+            onWorkCall((call) => {
+                if (call.ok && call.write && call.method === "add") {
+                    // One second of room: the store stamps the item, the browser measured the round trip.
+                    setAddedSince(Date.now() - call.ms - 1000);
+                }
+            }),
+        []
+    );
+    useEffect(() => {
+        if (addedSince === undefined) {
+            return;
+        }
+
+        // A filter can keep the new item out of the read: stop looking, so a later read does not move the cursor.
+        const giveUp = window.setTimeout(() => setAddedSince(undefined), 10_000);
+        return () => window.clearTimeout(giveUp);
+    }, [addedSince]);
+    useEffect(() => {
+        if (addedSince === undefined || adding !== undefined) {
+            return;
+        }
+
+        const made = nodes.findLast((node) => Date.parse(node.createdTs) >= addedSince);
+
+        if (made === undefined) {
+            return;
+        }
+
+        const at = entries.findIndex((entry) => entry.kind === "row" && entry.row.original?.node.key === made.key);
+
+        if (at >= 0) {
+            setAddedSince(undefined);
+            setFocus(at);
+            return;
+        }
+
+        // It sits under a folded row: open the rows above it, and the next draw finds it.
+        const steps = made.key.split(">");
+        const shut = steps.slice(1).map((_, depth) => steps.slice(0, depth + 1).join(">"));
+
+        if (mode === "tree" && shut.length > 0) {
+            const open = Object.fromEntries(shut.map((key) => [key, true]));
+
+            if (shut.some((key) => overrides[key] !== true)) {
+                setOverrides({ ...overrides, ...open });
+            }
+        }
+    }, [addedSince, adding, entries, nodes, mode, overrides, setOverrides]);
 
     // The rows are memoized, so they get one object of actions that always calls the latest handlers.
     const latest = useRef({
@@ -1382,283 +1417,275 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
 
     return (
         <GridContext.Provider value={context}>
-            <div
-                ref={rootRef}
-                className={cn("flex h-full min-h-0 flex-col", CELL_FIT, styles.grid)}
-                style={{ [REF_WIDTH]: `${refPx}px`, ...widthVars } as CSSProperties}
-            >
-                <GridToolbar
-                    mode={mode}
-                    share={
-                        <ViewShareMenu
-                            nodes={
-                                mode === "tree" ? nodes : table.getSortedRowModel().rows.map((row) => row.original.node)
-                            }
-                            columns={states.filter((state) => state.visible).map((state) => state.id)}
-                            titles={titles}
-                            scope={allProjects ? "all-projects" : project}
-                        />
-                    }
-                    count={mode === "tree" ? nodes.filter((node) => node.match).length : items.length}
-                    truncated={outline.data.truncated}
-                    group={group}
-                    then={then}
-                    sorting={sorting}
-                    states={states}
-                    hideContainers={settings.hideContainers}
-                    listPath={settings.listPath}
-                    timeText={settings.time.text}
-                    projects={
-                        allProjects
-                            ? {
-                                  all: projectNames.data ?? [],
-                                  picked: search.projects ?? [],
-                                  onChange: toolbar.onProjectsChange,
-                              }
-                            : undefined
-                    }
-                    {...toolbar}
-                />
-                {writeError !== undefined && (
-                    <div
-                        role="alert"
-                        className="work-tone-danger flex flex-none items-start gap-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-1.5 text-sm"
-                    >
-                        <span className="flex-1">
-                            {writeError instanceof Error ? writeError.message : String(writeError)}
-                        </span>
-                        <button
-                            type="button"
-                            aria-label="Dismiss"
-                            className="rounded-sm p-0.5 hover:bg-[var(--work-wash)]"
-                            onClick={() => setWriteError(undefined)}
-                        >
-                            <X className="size-3.5" />
-                        </button>
-                    </div>
-                )}
-                {outline.error !== null && (
-                    <ReadError
-                        what="The items"
-                        error={outline.error}
-                        onRetry={() => void outline.refetch()}
-                        kept
-                        className="flex-none border-b border-[var(--work-hairline)]"
+            <RowFactsContext.Provider value={rowFacts}>
+                <div
+                    ref={rootRef}
+                    className={cn("flex h-full min-h-0 flex-col", CELL_FIT, styles.grid)}
+                    style={{ [REF_WIDTH]: `${refPx}px`, ...widthVars } as CSSProperties}
+                >
+                    <GridToolbar
+                        mode={mode}
+                        share={
+                            <ViewShareMenu
+                                nodes={
+                                    mode === "tree"
+                                        ? nodes
+                                        : table.getSortedRowModel().rows.map((row) => row.original.node)
+                                }
+                                columns={states.filter((state) => state.visible).map((state) => state.id)}
+                                titles={titles}
+                                scope={allProjects ? "all-projects" : project}
+                            />
+                        }
+                        count={mode === "tree" ? nodes.filter((node) => node.match).length : items.length}
+                        truncated={outline.data.truncated}
+                        group={group}
+                        then={then}
+                        sorting={sorting}
+                        states={states}
+                        hideContainers={settings.hideContainers}
+                        listPath={settings.listPath}
+                        timeText={settings.time.text}
+                        projects={
+                            allProjects
+                                ? {
+                                      all: projectNames.data ?? [],
+                                      picked: search.projects ?? [],
+                                      onChange: toolbar.onProjectsChange,
+                                  }
+                                : undefined
+                        }
+                        {...toolbar}
                     />
-                )}
-                {entries.length === 0 ? (
-                    <GridEmpty
-                        project={project}
-                        allProjects={allProjects}
-                        pageName={pageName}
-                        search={search}
-                        snoozedHidden={snoozedHidden}
-                        onSearchChange={onSearchChange}
-                    />
-                ) : (
-                    <DndContext
-                        sensors={sensors}
-                        accessibility={{ announcements: dragWords.announcements }}
-                        onDragStart={(event) => {
-                            landing.current = undefined;
-                            setDrag({ key: String(event.active.id) });
-                        }}
-                        onDragMove={onDragMove}
-                        onDragEnd={onDragEnd}
-                        onDragCancel={() => {
-                            landing.current = undefined;
-                            setDrag(undefined);
-                        }}
-                    >
+                    {writeError !== undefined && (
                         <div
-                            ref={scrollerRef}
-                            onScroll={onScroll}
-                            className={cn(
-                                "min-h-0 flex-1 overflow-auto pb-12 [scrollbar-gutter:stable]",
-                                styles.scroller
-                            )}
+                            role="alert"
+                            className="work-tone-danger flex flex-none items-start gap-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-1.5 text-sm"
+                        >
+                            <span className="flex-1">
+                                {writeError instanceof Error ? writeError.message : String(writeError)}
+                            </span>
+                            <button
+                                type="button"
+                                aria-label="Dismiss"
+                                className="rounded-sm p-0.5 hover:bg-[var(--work-wash)]"
+                                onClick={() => setWriteError(undefined)}
+                            >
+                                <X className="size-3.5" />
+                            </button>
+                        </div>
+                    )}
+                    {outline.error !== null && (
+                        <ReadError
+                            what="The items"
+                            error={outline.error}
+                            onRetry={() => void outline.refetch()}
+                            kept
+                            className="flex-none border-b border-[var(--work-hairline)]"
+                        />
+                    )}
+                    {entries.length === 0 ? (
+                        <GridEmpty
+                            project={project}
+                            allProjects={allProjects}
+                            pageName={pageName}
+                            search={search}
+                            snoozedHidden={snoozedHidden}
+                            onSearchChange={onSearchChange}
+                        />
+                    ) : (
+                        <DndContext
+                            sensors={sensors}
+                            accessibility={{ announcements: dragWords.announcements }}
+                            onDragStart={(event) => {
+                                landing.current = undefined;
+                                setDrag({ key: String(event.active.id) });
+                            }}
+                            onDragMove={onDragMove}
+                            onDragEnd={onDragEnd}
+                            onDragCancel={() => {
+                                landing.current = undefined;
+                                setDrag(undefined);
+                            }}
                         >
                             <div
+                                ref={scrollerRef}
+                                onScroll={onScroll}
                                 className={cn(
-                                    showState ? "px-[var(--work-pad-x)]" : "pr-[var(--work-pad-x)] pl-8",
-                                    styles.wide
+                                    "min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-12 [scrollbar-gutter:stable]",
+                                    styles.scroller
                                 )}
-                                style={{ minWidth: rowMinWidth }}
                             >
-                                {/* The heads scroll sideways with the rows and stay on top. */}
-                                <div className="sticky top-0 z-20 bg-background">
-                                    <TaskList
-                                        aria-label="Column heads"
-                                        columns={kitColumns}
-                                        ordered
-                                        pin
-                                        semantics="table"
-                                        motion={false}
-                                    >
-                                        <GridHead
-                                            columns={trailing}
-                                            sorting={sorting}
-                                            onSort={
-                                                mode === "list"
-                                                    ? (name, more) =>
-                                                          onSearchChange({
-                                                              sort:
-                                                                  nextSort(sortText, name, more) ??
-                                                                  (settings.sort.length > 0 ? "manual" : undefined),
-                                                          })
-                                                    : undefined
-                                            }
-                                            widthOf={(name) => (name === "title" ? titlePx : widthOf(name))}
-                                            onResize={resize}
-                                            onMove={(name, before) => saveColumns(withMoved(states, name, before))}
-                                            select={{
-                                                checked: allTicked,
-                                                indeterminate: someTicked && !allTicked,
-                                                onChange: (checked) => selection.replace(checked ? orderedRefs : []),
-                                                label: "Select every row",
-                                            }}
-                                        />
-                                    </TaskList>
-                                    {/* Over the column heads, so the rows do not move when a drag starts. */}
-                                    {drag !== undefined && mode === "tree" && <TopZone active={drag.over === "top"} />}
-                                </div>
-                                <div ref={virtual.containerRef}>
-                                    <TaskList
-                                        aria-label={mode === "tree" ? `Tree of ${pageName}` : `Items of ${pageName}`}
-                                        columns={kitColumns}
-                                        ordered
-                                        semantics="table"
-                                        motion={false}
-                                        selecting={selected.size > 0}
-                                        pin
-                                    >
-                                        {virtual.paddingTop > 0 && (
-                                            <div aria-hidden="true" style={{ height: virtual.paddingTop }} />
+                                <div className="min-w-0 px-[var(--work-pad-x)]">
+                                    {/* Only the list sorts, so only it has heads; in the tree the sticky place holds the drop zone. */}
+                                    <div className="sticky top-0 z-20 bg-background">
+                                        {mode === "list" && (
+                                            <GridHead
+                                                columns={columns}
+                                                sorting={sorting}
+                                                onSort={(name, more) =>
+                                                    onSearchChange({
+                                                        sort:
+                                                            nextSort(sortText, name, more) ??
+                                                            (settings.sort.length > 0 ? "manual" : undefined),
+                                                    })
+                                                }
+                                                widthOf={widthOf}
+                                                onResize={resize}
+                                                onMove={(name, before) => saveColumns(withMoved(states, name, before))}
+                                                select={{
+                                                    checked: allTicked,
+                                                    indeterminate: someTicked && !allTicked,
+                                                    onChange: (checked) =>
+                                                        selection.replace(checked ? orderedRefs : []),
+                                                    label: "Select every row",
+                                                }}
+                                            />
                                         )}
-                                        {virtual.items.map((slot) => {
-                                            const entry = entries[slot.index];
-                                            const measure = virtual.rowProps(slot.index).ref;
-
-                                            if (entry === undefined) {
-                                                return null;
+                                        {/* Over the rows' top, so they do not move when a drag starts. */}
+                                        {drag !== undefined && mode === "tree" && (
+                                            <div className="relative h-8">
+                                                <TopZone active={drag.over === "top"} />
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div ref={virtual.containerRef}>
+                                        <div
+                                            role="table"
+                                            aria-label={
+                                                mode === "tree" ? `Tree of ${pageName}` : `Items of ${pageName}`
                                             }
+                                            className="relative flex min-w-0 flex-col"
+                                            data-selecting={selected.size > 0 || undefined}
+                                        >
+                                            {virtual.paddingTop > 0 && (
+                                                <div aria-hidden="true" style={{ height: virtual.paddingTop }} />
+                                            )}
+                                            {virtual.items.map((slot) => {
+                                                const entry = entries[slot.index];
+                                                const measure = virtual.rowProps(slot.index).ref;
 
-                                            if (entry.kind === "add") {
+                                                if (entry === undefined) {
+                                                    return null;
+                                                }
+
+                                                if (entry.kind === "add") {
+                                                    return (
+                                                        <AddRow
+                                                            key="grid-add"
+                                                            index={slot.index}
+                                                            depth={adding?.depth ?? 0}
+                                                            mode={mode}
+                                                            label={adding?.label ?? "Add an item"}
+                                                            pending={add.isPending}
+                                                            measure={measure}
+                                                            draftScope={`add:${adding?.project ?? (project === "" ? "all" : project)}`}
+                                                            onSubmit={submitAdd}
+                                                            onCancel={() => setAdding(undefined)}
+                                                            place={adding?.after}
+                                                        />
+                                                    );
+                                                }
+
+                                                const { row } = entry;
+
+                                                if (row.getIsGrouped()) {
+                                                    return (
+                                                        <GroupRow
+                                                            key={row.id}
+                                                            row={row}
+                                                            index={slot.index}
+                                                            titles={titles}
+                                                            measure={measure}
+                                                        />
+                                                    );
+                                                }
+
+                                                const { node } = row.original;
+                                                const over = drag?.over;
                                                 return (
-                                                    <AddRow
-                                                        key="grid-add"
-                                                        index={slot.index}
-                                                        depth={adding?.depth ?? 0}
-                                                        mode={mode}
-                                                        label={adding?.label ?? "Add an item"}
-                                                        pending={add.isPending}
-                                                        measure={measure}
-                                                        draftScope={`add:${adding?.project ?? (project === "" ? "all" : project)}`}
-                                                        onSubmit={submitAdd}
-                                                        onCancel={() => setAdding(undefined)}
-                                                        place={adding?.after}
-                                                    />
-                                                );
-                                            }
-
-                                            const { row } = entry;
-
-                                            if (row.getIsGrouped()) {
-                                                return (
-                                                    <GroupRow
+                                                    <ItemRow
                                                         key={row.id}
                                                         row={row}
+                                                        expanded={row.getIsExpanded()}
+                                                        canExpand={row.getCanExpand()}
+                                                        columnsKey={columnsKey}
                                                         index={slot.index}
-                                                        titles={titles}
+                                                        mode={mode}
+                                                        showType={columns.includes("type")}
+                                                        showRef={columns.includes("ref")}
+                                                        showState={showState}
+                                                        tick={ticks.get(row.id) ?? "none"}
+                                                        focused={slot.index === cursor}
+                                                        current={search.item === node.ref}
+                                                        editing={editing === row.id}
+                                                        dropZone={
+                                                            over !== undefined && over !== "top" && over.key === row.id
+                                                                ? over.zone
+                                                                : undefined
+                                                        }
+                                                        canDrag={
+                                                            mode === "tree" &&
+                                                            !allProjects &&
+                                                            node.via !== "member" &&
+                                                            !isProjectNode(node)
+                                                        }
+                                                        deeper={
+                                                            mode === "tree" &&
+                                                            filter === undefined &&
+                                                            node.children > 0 &&
+                                                            row.original.subRows.length === 0
+                                                        }
                                                         measure={measure}
+                                                        onOpen={actions.open}
+                                                        onFocusRow={setFocus}
+                                                        onTick={tickRow}
+                                                        onPick={actions.pick}
+                                                        onEditDone={actions.editDone}
+                                                        onDive={actions.dive}
+                                                        onVerb={actions.verb}
                                                     />
                                                 );
-                                            }
-
-                                            const { node } = row.original;
-                                            const over = drag?.over;
-                                            return (
-                                                <ItemRow
-                                                    key={row.id}
-                                                    row={row}
-                                                    expanded={row.getIsExpanded()}
-                                                    canExpand={row.getCanExpand()}
-                                                    columnsKey={columnsKey}
-                                                    index={slot.index}
-                                                    mode={mode}
-                                                    showType={columns.includes("type")}
-                                                    showRef={columns.includes("ref")}
-                                                    showState={showState}
-                                                    tick={ticks.get(row.id) ?? "none"}
-                                                    focused={slot.index === cursor}
-                                                    current={search.item === node.ref}
-                                                    editing={editing === row.id}
-                                                    dropZone={
-                                                        over !== undefined && over !== "top" && over.key === row.id
-                                                            ? over.zone
-                                                            : undefined
-                                                    }
-                                                    canDrag={
-                                                        mode === "tree" &&
-                                                        !allProjects &&
-                                                        node.via !== "member" &&
-                                                        !isProjectNode(node)
-                                                    }
-                                                    deeper={
-                                                        mode === "tree" &&
-                                                        filter === undefined &&
-                                                        node.children > 0 &&
-                                                        row.original.subRows.length === 0
-                                                    }
-                                                    measure={measure}
-                                                    onOpen={actions.open}
-                                                    onFocusRow={setFocus}
-                                                    onTick={tickRow}
-                                                    onPick={actions.pick}
-                                                    onEditDone={actions.editDone}
-                                                    onDive={actions.dive}
-                                                    onVerb={actions.verb}
-                                                />
-                                            );
-                                        })}
-                                        {virtual.paddingBottom > 0 && (
-                                            <div aria-hidden="true" style={{ height: virtual.paddingBottom }} />
-                                        )}
-                                    </TaskList>
-                                </div>
-                                {outline.data.truncated && (
-                                    <p className="work-note">
-                                        The read stops at its limit. Narrow the filter to see the rest.
-                                    </p>
-                                )}
-                                {snoozedHidden > 0 && (
-                                    <p
-                                        className="m-0 flex items-center gap-1 px-[var(--work-pad-x)] py-3 text-[0.8125rem] text-muted-foreground"
-                                        data-snoozed-hidden={snoozedHidden}
-                                    >
-                                        {snoozedWords(snoozedHidden)}{" "}
-                                        <button
-                                            type="button"
-                                            className="work-link"
-                                            onClick={() => onSearchChange({ snoozed: "show" })}
+                                            })}
+                                            {virtual.paddingBottom > 0 && (
+                                                <div aria-hidden="true" style={{ height: virtual.paddingBottom }} />
+                                            )}
+                                        </div>
+                                    </div>
+                                    {outline.data.truncated && (
+                                        <p className="work-note">
+                                            The read stops at its limit. Narrow the filter to see the rest.
+                                        </p>
+                                    )}
+                                    {snoozedHidden > 0 && (
+                                        <p
+                                            className="m-0 flex items-center gap-1 px-[var(--work-pad-x)] py-3 text-[0.8125rem] text-muted-foreground"
+                                            data-snoozed-hidden={snoozedHidden}
                                         >
-                                            Show them
-                                        </button>
-                                    </p>
-                                )}
-                            </div>
-                        </div>
-                        <DragOverlay dropAnimation={dropAnimation(false)}>
-                            {dragging !== undefined && (
-                                <div className="max-w-80 truncate rounded-md border border-border bg-popover px-2 py-1 text-sm text-popover-foreground shadow-md">
-                                    {dragging.title}
+                                            {snoozedWords(snoozedHidden)}{" "}
+                                            <button
+                                                type="button"
+                                                className="work-link"
+                                                onClick={() => onSearchChange({ snoozed: "show" })}
+                                            >
+                                                Show them
+                                            </button>
+                                        </p>
+                                    )}
                                 </div>
-                            )}
-                        </DragOverlay>
-                    </DndContext>
-                )}
-                <MoveDialog moving={moving} nodes={nodes} onMove={moveTo} onClose={() => setMoving(undefined)} />
-            </div>
+                            </div>
+                            <DragOverlay dropAnimation={dropAnimation(false)}>
+                                {dragging !== undefined && (
+                                    <div className="max-w-80 truncate rounded-md border border-border bg-popover px-2 py-1 text-sm text-popover-foreground shadow-md">
+                                        {dragging.title}
+                                    </div>
+                                )}
+                            </DragOverlay>
+                        </DndContext>
+                    )}
+                    <MoveDialog moving={moving} nodes={nodes} onMove={moveTo} onClose={() => setMoving(undefined)} />
+                </div>
+            </RowFactsContext.Provider>
         </GridContext.Provider>
     );
 }

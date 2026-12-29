@@ -7,8 +7,8 @@
 
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
 import { TimeCell } from "@app/work/ui/components/TimeCell";
-import { WorkerName } from "@app/work/ui/components/WorkerName";
-import { workerText } from "@app/work/ui/components/worker-face";
+import { WorkerFaceView, WorkerName } from "@app/work/ui/components/WorkerName";
+import { type WorkerFace, workerText } from "@app/work/ui/components/worker-face";
 import { COLUMN_DETAIL, COLUMN_LABEL } from "@app/work/ui/features/grid/column-words";
 import { useGridContext } from "@app/work/ui/features/grid/context";
 import { EditCell } from "@app/work/ui/features/grid/EditCell";
@@ -21,11 +21,11 @@ import {
     updatedBucket,
 } from "@app/work/ui/features/grid/rows";
 import { StateControl } from "@app/work/ui/features/grid/StateControl";
-import { GRID_COLUMNS } from "@app/work/ui/lib/settings";
+import { GRID_COLUMNS, type ROW_FACTS } from "@app/work/ui/lib/settings";
 import type { TimeKind } from "@app/work/ui/lib/time-tone";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
-import { ITEM_STATES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_STATES, SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import {
     columnGroupingFeature,
@@ -41,7 +41,8 @@ import {
     sortFn_text,
     tableFeatures,
 } from "@tanstack/react-table";
-import type { TaskColumn } from "@ui/vitrinka/domain/task-row";
+import { GitCommitHorizontal, GitPullRequest } from "lucide-react";
+import { type CSSProperties, createContext, useContext } from "react";
 
 export const gridFeatures = tableFeatures({
     rowExpandingFeature,
@@ -60,43 +61,36 @@ export type GridFeatures = typeof gridFeatures;
 /** The columns that stand in the row's lead slots, in the kit's fixed order. */
 export const LEAD_COLUMNS: readonly GridColumn[] = ["type", "ref", "title"];
 
+/** The columns the row draws in places of their own, so they are no cells at the row's end. */
+const PLACED_COLUMNS: ReadonlySet<GridColumn> = new Set<GridColumn>([...LEAD_COLUMNS, "state", "progress"]);
+
+/** The end of every row, in this order; the other shown columns stand before it, in their own order. */
+const TAIL_COLUMNS: readonly GridColumn[] = ["tags", "worker", "updated"];
+
+/** The shown columns that are cells at the row's end, in the order the row draws them. */
+export function rowCells(shown: readonly GridColumn[]): GridColumn[] {
+    const before = shown.filter((column) => !PLACED_COLUMNS.has(column) && !TAIL_COLUMNS.includes(column));
+    return [...before, ...TAIL_COLUMNS.filter((column) => shown.includes(column))];
+}
+
 /**
- * The kit cell each trailing column stands in. The kit names its cell widths by its own words, so "pri" holds the
- * severity, "assignee" the worker and "reporter" who the item is for: the widths fit, the words in the cells are ours.
- * A column the kit has no word for is a field cell.
+ * The width of a cell. The list holds every cell to its width, so its sort heads stand over it; the tree has no heads,
+ * so tags and the worker take only what their words need. A cell shrinks before anything scrolls sideways.
  */
-export const KIT_CELL: Partial<Record<GridColumn, TaskColumn>> = {
-    state: "state",
-    severity: "pri",
-    worker: "assignee",
-    for: "reporter",
-    assignee: "field:assignee",
-    waiting: "field:waiting",
-    tags: "labels",
-    progress: "progress",
-    due: "due",
-    updated: "updated",
-    created: "created",
-    start: "field:start",
-    estimate: "field:estimate",
-    hours: "field:hours",
-    stateSince: "field:stateSince",
-    parent: "field:parent",
-    project: "field:project",
-    closed: "field:closed",
-    waitingSince: "field:waitingSince",
-    snoozedUntil: "field:snoozedUntil",
-};
+export function cellStyle(column: GridColumn, mode: "tree" | "list"): CSSProperties {
+    const variable = CELL_WIDTH[column];
+    const width = variable === undefined ? undefined : `var(${variable})`;
+
+    if (mode === "tree" && (column === "tags" || column === "worker")) {
+        return { maxWidth: width };
+    }
+
+    return { width };
+}
 
 /** The grid column of a TanStack column id. */
 export function gridColumnOf(id: string): GridColumn | undefined {
     return GRID_COLUMNS.find((name) => name === id);
-}
-
-/** The kit cell a TanStack column stands in, or undefined for a lead column. */
-export function kitCellOf(id: string): TaskColumn | undefined {
-    const name = gridColumnOf(id);
-    return name === undefined ? undefined : KIT_CELL[name];
 }
 
 /**
@@ -129,13 +123,13 @@ export const CELL_WIDTH: Partial<Record<GridColumn, string>> = {
 
 /**
  * The default width of each trailing column, in px. Measured on the 1,404 rows of GenesisTools: the widest state with
- * its glyph is 97 px, a worker 148 px, a severity 70 px, a count, a day or an age 52 px. A head's words and its sort
+ * its glyph is 97 px, a worker 148 px (208 px keeps the harness beside the title), a severity 70 px, a count, a day or an age 52 px. A head's words and its sort
  * arrow fit too: "Estimate" and "Closed on" took 72 and 80 px for that (V-17).
  */
 export const DEFAULT_WIDTH: Partial<Record<GridColumn, number>> = {
     state: 100,
     severity: 72,
-    worker: 148,
+    worker: 208,
     for: 148,
     assignee: 148,
     waiting: 168,
@@ -154,9 +148,6 @@ export const DEFAULT_WIDTH: Partial<Record<GridColumn, number>> = {
     waitingSince: 72,
     snoozedUntil: 72,
 };
-
-/** The least width of the title, in px: below it the cells scroll sideways instead. */
-export const TITLE_MIN_PX = 240;
 
 export { COLUMN_DETAIL, COLUMN_LABEL };
 
@@ -200,6 +191,198 @@ function waitingSince(node: OutlineNode): string | undefined {
     return node.waiting === undefined || node.waiting.until !== undefined ? undefined : node.waiting.since;
 }
 
+/** What the row faces share: the worker faces (one map per draw of the grid) and how much a row says. */
+export interface RowFacts {
+    facts: (typeof ROW_FACTS)[number];
+    /** By the word that names the worker: `workerText` of a worker, the maker's label. */
+    faces: ReadonlyMap<string, WorkerFace>;
+}
+
+export const RowFactsContext = createContext<RowFacts>({ facts: "plain", faces: new Map() });
+
+function WorkerCell({ node }: { node: OutlineNode }) {
+    const { facts, faces } = useContext(RowFactsContext);
+    const { worker } = node;
+
+    if (worker === undefined) {
+        return null;
+    }
+
+    const face = faces.get(workerText(worker));
+    const live = facts === "agents";
+
+    // The session's name, and a link to the worker's card on the Workers page (M3-11, w_uj1byvlr).
+    return face === undefined ? (
+        <WorkerName who={worker} link live={live} />
+    ) : (
+        <WorkerFaceView face={face} link live={live} />
+    );
+}
+
+const SEVERITY_BARS: Record<Severity, number> = { low: 1, medium: 2, high: 3, critical: 3 };
+
+/** Severity at the row's start: one to three bars, a filled square with ! for critical, dots when nobody judged it. */
+export function SeverityBars({ severity }: { severity: Severity | undefined }) {
+    const face = severityFace(severity);
+    const label = face === undefined ? "No severity" : `Severity ${face.label.toLowerCase()}`;
+
+    if (severity === "critical") {
+        return (
+            <span
+                role="img"
+                aria-label={label}
+                title={label}
+                className="work-tone-danger flex size-3.5"
+                data-severity={severity}
+            >
+                <svg viewBox="0 0 14 14" className="size-3.5" aria-hidden="true">
+                    <rect x="1" y="1" width="12" height="12" rx="3" fill="currentColor" />
+                    <path d="M7 3.5v4.2M7 10.2v.1" stroke="var(--background)" strokeWidth="1.8" strokeLinecap="round" />
+                </svg>
+            </span>
+        );
+    }
+
+    const filled = severity === undefined ? 0 : SEVERITY_BARS[severity];
+
+    return (
+        <span
+            role="img"
+            aria-label={label}
+            title={label}
+            className="flex size-3.5 text-muted-foreground"
+            data-severity={severity ?? "none"}
+        >
+            <svg viewBox="0 0 14 14" className="size-3.5" aria-hidden="true">
+                {[0, 1, 2].map((bar) =>
+                    severity === undefined ? (
+                        <rect
+                            key={bar}
+                            x={1 + bar * 4.5}
+                            y="6.5"
+                            width="2.5"
+                            height="1.5"
+                            fill="currentColor"
+                            opacity="0.5"
+                        />
+                    ) : (
+                        <rect
+                            key={bar}
+                            x={1 + bar * 4.5}
+                            y={8 - bar * 3}
+                            width="3"
+                            height={5 + bar * 3}
+                            rx="0.5"
+                            fill="currentColor"
+                            className={bar < filled ? "text-foreground" : undefined}
+                            opacity={bar < filled ? 1 : 0.35}
+                        />
+                    )
+                )}
+            </svg>
+        </span>
+    );
+}
+
+const RING_LENGTH = 2 * Math.PI * 5;
+
+/** How many of the rows below are closed, as a ring and two numbers after the title. */
+export function ProgressRing({ node }: { node: OutlineNode }) {
+    const { rollup } = node;
+
+    if (rollup.total === 0) {
+        return null;
+    }
+
+    const closed = closedOf(node);
+    const words = `${closed} of ${rollup.total} below are done or dropped; ${rollup.open} are open`;
+
+    return (
+        <span
+            className="flex flex-none items-center gap-1 text-muted-foreground text-[0.75rem] tabular-nums"
+            title={words}
+        >
+            <svg viewBox="0 0 14 14" className="size-3 -rotate-90" aria-hidden="true">
+                <circle
+                    cx="7"
+                    cy="7"
+                    r="5"
+                    fill="none"
+                    stroke="var(--muted-foreground)"
+                    strokeOpacity="0.35"
+                    strokeWidth="2.5"
+                />
+                <circle
+                    cx="7"
+                    cy="7"
+                    r="5"
+                    fill="none"
+                    stroke="var(--work-tone-success)"
+                    strokeWidth="2.5"
+                    strokeDasharray={`${(closed / rollup.total) * RING_LENGTH} ${RING_LENGTH}`}
+                />
+            </svg>
+            {closed}/{rollup.total}
+        </span>
+    );
+}
+
+/** The newest commit or pull request of an item, or nothing for the other kinds of pointer. */
+function pointerWords(
+    pointer: NonNullable<OutlineNode["pointer"]>
+): { kind: "commit" | "pr"; text: string } | undefined {
+    if (pointer.kind === "commit") {
+        return { kind: "commit", text: pointer.target.slice(0, 10) };
+    }
+
+    const number =
+        pointer.kind === "pr" || pointer.kind === "url" ? /\/pull\/(\d+)/.exec(pointer.target)?.[1] : undefined;
+
+    return number === undefined ? undefined : { kind: "pr", text: `#${number}` };
+}
+
+/** What `rowFacts: "agents"` adds before the cells: the newest pointer, and who spotted a spotted item. */
+export function AgentChips({ node }: { node: OutlineNode }) {
+    const { facts, faces } = useContext(RowFactsContext);
+
+    if (facts !== "agents") {
+        return null;
+    }
+
+    const pointer = node.pointer === undefined ? undefined : pointerWords(node.pointer);
+    const maker = node.state === "spotted" && node.maker !== undefined ? faces.get(node.maker) : undefined;
+    const spotter = maker === undefined ? undefined : (maker.title ?? maker.label);
+
+    if (pointer === undefined && spotter === undefined) {
+        return null;
+    }
+
+    const Icon = pointer?.kind === "commit" ? GitCommitHorizontal : GitPullRequest;
+
+    return (
+        <span className="work-row-agent flex min-w-0 shrink-[20] items-center justify-end gap-2" data-agent-chips="">
+            {pointer !== undefined && (
+                <span
+                    className="inline-flex flex-none items-center gap-1 rounded-sm border border-[var(--work-hairline)] px-1 font-mono text-[0.6875rem] text-muted-foreground"
+                    title={node.pointer?.target}
+                    data-pointer-chip={pointer.kind}
+                >
+                    <Icon className="size-3" aria-hidden="true" />
+                    {pointer.text}
+                </span>
+            )}
+            {spotter !== undefined && (
+                <span
+                    className="min-w-0 max-w-64 truncate text-[0.75rem] text-muted-foreground"
+                    title={`Spotted by ${spotter}`}
+                >
+                    spotted by {spotter}
+                </span>
+            )}
+        </span>
+    );
+}
+
 function hoursText(hours: number): string {
     return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
 }
@@ -215,24 +398,6 @@ function ParentCell({ node }: { node: OutlineNode }) {
 
     const title = titles.get(parent) ?? parent;
     return <TextCell text={title} title={`${title} (${parent})`} />;
-}
-
-function ProgressCell({ node }: { node: OutlineNode }) {
-    const { rollup } = node;
-
-    if (rollup.total === 0) {
-        return null;
-    }
-
-    const closed = closedOf(node);
-    return (
-        <span
-            className="tabular-nums"
-            title={`${closed} of ${rollup.total} below are done or dropped; ${rollup.open} are open`}
-        >
-            {closed}/{rollup.total}
-        </span>
-    );
 }
 
 function HoursCell({ node }: { node: OutlineNode }) {
@@ -316,11 +481,7 @@ export const gridColumns = column.columns([
         sortFn: "text",
         sortUndefined: "last",
         getGroupingValue: (item) => (item.node.worker === undefined ? "" : workerText(item.node.worker)),
-        cell: ({ row }) => {
-            const { worker } = row.original.node;
-            // The session's name, and a link to the worker's card on the Workers page (M3-11, w_uj1byvlr).
-            return worker === undefined ? null : <WorkerName who={worker} link />;
-        },
+        cell: ({ row }) => <WorkerCell node={row.original.node} />,
     }),
     column.accessor((item) => item.node.for, {
         id: "for",
@@ -363,7 +524,7 @@ export const gridColumns = column.columns([
             sortFn: "basic",
             sortUndefined: "last",
             enableGrouping: false,
-            cell: ({ row }) => <ProgressCell node={row.original.node} />,
+            cell: ({ row }) => <ProgressRing node={row.original.node} />,
         }
     ),
     column.accessor((item) => item.node.due, {

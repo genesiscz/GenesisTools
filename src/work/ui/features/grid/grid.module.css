@@ -1,12 +1,9 @@
 /*
- * The grid's own geometry on top of the kit row: a title column of a set width (so opening the detail beside the
- * grid scrolls the cells instead of moving them, W1-12), a width variable per column (a dragged edge sets it on the
- * root), only the title held while the cells scroll sideways (W2-8), a scrollbar that shows (W3-51), and the phone
- * layout (M2-28).
+ * The grid's geometry: a row is one flex line and every cell fits the pane, so nothing scrolls sideways. The widths of
+ * the cells come from variables (a dragged edge of a list head sets one on the grid's root).
  */
 .grid {
-    /* GridView sets the title's width in px; this is its value before it does. */
-    --grid-col-title: 15rem;
+    container: work-grid / inline-size;
     --grid-col-created: 4rem;
     --grid-col-start: 4rem;
     --grid-col-estimate: 4.5rem;
@@ -21,14 +18,50 @@
     --grid-col-snoozedUntil: 4.5rem;
 }
 
-/* The title never narrows past 10 rem, also when its head is dragged that far: below it a title reads as one word
-   and its badges as nothing (X-03). The cells scroll sideways instead. */
-.grid :global(.kit-task) {
-    grid-template-columns: var(--row-col-type) var(--row-col-key) max(10rem, var(--grid-col-title)) auto;
+/* The row's grounds: hover and tick wash it, the cursor and the open item add a primary bar on the left. */
+.grid :global(.work-grid-row) {
+    border-radius: 4px;
+}
+.grid :global(.work-grid-row:hover),
+.grid :global(.work-grid-row[data-checked]) {
+    background: var(--work-wash);
+}
+.grid :global(.work-grid-row[data-focused]),
+.grid :global(.work-grid-row[data-selected]) {
+    background: var(--work-wash-strong);
+    box-shadow: inset 2px 0 0 0 var(--primary);
+}
+.grid :global(.work-grid-row[data-focused]),
+.grid :global(.work-grid-row[data-selected]),
+.grid :global(.work-grid-row:hover),
+.grid :global(.work-grid-row[data-checked]) {
+    --kit-row-bg: color-mix(in oklab, var(--foreground) 8%, var(--background));
 }
 
-/* The title cell (X-03): the title keeps its room first. The path after it takes only the room left (ItemPath drops
-   its far parents whole), the badges shorten to their glyph in a narrow cell (the words stay in their tooltip and are
+/* The tick shows on hover, on a keyboard focus, on a ticked row and while any row is ticked. */
+.grid :global(.work-row-pick input) {
+    width: 0.875rem;
+    height: 0.875rem;
+    accent-color: var(--primary);
+    opacity: 0;
+}
+.grid :global(.work-grid-row:hover .work-row-pick input),
+.grid :global(.work-grid-row:has(:focus-visible) .work-row-pick input),
+.grid :global(.work-grid-row[data-checked] .work-row-pick input),
+.grid :global([data-selecting] .work-row-pick input) {
+    opacity: 1;
+}
+
+/* The state column is the shape alone: the menu's button keeps its word for a screen reader only. */
+.grid :global(.work-row-state button > .truncate) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+/* The title cell (X-03): the badges shorten to their glyph in a narrow cell (the words stay in their tooltip and are
    read to a screen reader), and the row's verbs float over the cell's end instead of holding room at rest. */
 .grid :global(.work-title-cell) {
     position: relative;
@@ -40,48 +73,38 @@
     }
 }
 
-.grid :global(.kit-cell[data-cell="created"]) { width: var(--grid-col-created); }
-.grid :global(.kit-cell[data-cell="field:start"]) { width: var(--grid-col-start); font: var(--t-id); color: var(--text-3); }
-.grid :global(.kit-cell[data-cell="field:estimate"]) { width: var(--grid-col-estimate); font: var(--t-id); color: var(--text-3); }
-.grid :global(.kit-cell[data-cell="field:hours"]) { width: var(--grid-col-hours); font: var(--t-id); color: var(--text-3); }
-.grid :global(.kit-cell[data-cell="field:stateSince"]) { width: var(--grid-col-stateSince); font: var(--t-id); color: var(--text-3); }
-.grid :global(.kit-cell[data-cell="field:parent"]) { width: var(--grid-col-parent); }
-.grid :global(.kit-cell[data-cell="field:project"]) { width: var(--grid-col-project); }
-.grid :global(.kit-cell[data-cell="field:waiting"]) { width: var(--grid-col-waiting); }
-.grid :global(.kit-cell[data-cell="field:assignee"]) { width: var(--grid-col-assignee); }
-.grid :global(.kit-cell[data-cell="field:closed"]) { width: var(--grid-col-closed); font: var(--t-id); color: var(--text-3); }
-.grid :global(.kit-cell[data-cell="field:waitingSince"]) { width: var(--grid-col-waitingSince); font: var(--t-id); color: var(--text-3); }
-.grid :global(.kit-cell[data-cell="field:snoozedUntil"]) { width: var(--grid-col-snoozedUntil); font: var(--t-id); color: var(--text-3); }
-
-/* Only the title holds while the cells pass under it; the glyph and the ref scroll with the cells. They stay
-   relative, not static: the row's pick box is absolute inside the glyph cell, and with a static cell it covered the
-   whole row and took every click on a chip or a cell (W1-18). */
-.grid :global(.kit-tasks[data-pin] .kit-task > :is(.kit-task-type, .kit-task-key)) {
-    position: relative;
-    /* The kit's sticky offsets would push a relative cell sideways: the ref slid under the held title and lost its
-       last letters. */
-    inset-inline-start: 0;
-    box-shadow: none;
+/* The cells are one line each and never wrap; the mono columns read quiet. */
+.grid :global(.work-cell) {
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 0.8125rem;
 }
-.grid :global(.kit-tasks[data-pin] .kit-task > .kit-task-title) {
-    inset-inline-start: 0;
+.grid :global(.work-cell:is([data-cell="start"], [data-cell="estimate"], [data-cell="hours"], [data-cell="stateSince"],
+        [data-cell="updated"], [data-cell="created"], [data-cell="closed"], [data-cell="waitingSince"],
+        [data-cell="snoozedUntil"])) {
+    font: var(--t-id);
+    color: var(--text-3);
 }
 
-/* The selection box keeps its own place: the type glyph never gives way to it on the open row (W1-18). A click on
-   the title leaves the focus in the row, so only a keyboard focus (focus-visible) or the pointer shows the box. */
-.grid
-    :global(
-        .kit-task[data-selected]:not([data-checked]):not(:hover):not(:has(:focus-visible)) .kit-lead-pick
-    ) {
-    opacity: 0;
+/* A narrow worker cell keeps the title and the harness: the short id of a titled session goes first (it stays in the
+   tooltip), then the title is cut. A session with no title keeps its short id, which tells two of them apart. */
+.grid :global(.work-cell[data-cell="worker"] [data-worker-name] > .flex-wrap) {
+    flex-wrap: nowrap;
 }
-.grid
-    :global(
-        .kit-task[data-selected]:not([data-checked]):not(:hover):not(:has(:focus-visible))
-            .kit-task-type
-            > :not(.kit-lead-pick)
-    ) {
-    opacity: 1;
+.grid :global(.work-cell[data-cell="worker"] [data-worker-name] > .flex-wrap > :nth-child(3)) {
+    display: none;
+}
+
+/* Two tags, then "+n" (GridRow has no way to give the cell fewer tags without losing them in its editor). */
+.grid :global(.work-cell[data-cell="tags"] [title] > :nth-child(n + 3):not(svg)) {
+    display: none;
+}
+
+/* The agent chips (the newest pointer, the spotter) give way to the title in a narrow pane. */
+@container work-grid (max-width: 1099px) {
+    .grid :global(.work-row-agent) {
+        display: none;
+    }
 }
 
 /* The edge of a head that drags the column's width. */
@@ -105,7 +128,7 @@
     opacity: 0;
     transition: opacity 0.15s ease;
 }
-.grid :global(.kit-task-head:hover .work-col-edge::after) { opacity: 1; }
+.grid :global(.work-grid-head:hover .work-col-edge::after) { opacity: 1; }
 .grid :global(.work-col-edge:hover::after),
 .grid :global(.work-col-edge:focus-visible::after) {
     opacity: 1;
@@ -130,7 +153,7 @@
     cursor: grab;
     touch-action: none;
 }
-.grid :global(.kit-task:hover .work-row-grip),
+.grid :global(.work-grid-row:hover .work-row-grip),
 .grid :global(.work-row-grip:focus-visible) {
     opacity: 1;
 }
@@ -150,8 +173,8 @@
     pointer-events: none;
     transition: opacity 0.12s ease;
 }
-.grid :global(.kit-task:hover .work-row-verbs),
-.grid :global(.kit-task:focus-within .work-row-verbs),
+.grid :global(.work-grid-row:hover .work-row-verbs),
+.grid :global(.work-grid-row:focus-within .work-row-verbs),
 .grid :global(.work-row-verbs[data-open]) {
     opacity: 1;
     pointer-events: auto;
@@ -176,13 +199,10 @@
 
 /* A phone: the type, the title and the state only, and the title takes the width (M2-28). */
 @media (max-width: 720px) {
-    .grid :global(.kit-task) {
-        grid-template-columns: var(--row-col-type) 0 minmax(0, 1fr) auto;
-    }
-    .grid :global(.kit-task > .kit-task-key) { visibility: hidden; }
-    .grid :global(.kit-cell:not([data-cell="state"])) { display: none; }
+    .grid :global(.work-row-ref),
+    .grid :global(.work-cell),
+    .grid :global(.work-row-agent),
     .grid :global(.work-col-edge) { display: none; }
-    .wide { min-width: 0 !important; }
 }
 
 @media (prefers-reduced-motion: reduce) {

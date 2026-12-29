@@ -40,6 +40,8 @@ export const COLUMN_LABEL: Record<GridColumn, string> = {
  * long the item waits, "Snoozed" over a day as the day it comes back.
  */
 export const COLUMN_HEAD: Partial<Record<GridColumn, string>> = {
+    // Beside the title's head, "Closed" read as a state or a day; the Columns menu and the CSV keep "Closed".
+    progress: "Progress",
     waitingSince: "Waiting",
     snoozedUntil: "Snoozed",
 };
