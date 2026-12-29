@@ -19,12 +19,13 @@ import { formatDate } from "@app/work/ui/lib/dates";
 import { moveInOutline, type OutlineMove, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { resetWorkSettings } from "@app/work/ui/lib/settings";
-import { pushUndo, type UndoEntry, workUndo } from "@app/work/ui/lib/undo";
+import { pushUndo, type UndoEntry, type UndoResult, workUndo } from "@app/work/ui/lib/undo";
 import { type StateVerb, VERB_STATE } from "@app/work/ui/lib/verbs";
+import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
-import type { CloseCheck, WaitingFor } from "@genesiscz/utils/work/model/item";
+import type { CloseCheck, Item, WaitingFor } from "@genesiscz/utils/work/model/item";
 import { isNotSignedIn } from "@genesiscz/utils/work/remote/client";
 import type { SessionRow } from "@genesiscz/utils/work/sessions";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
@@ -266,53 +267,236 @@ function closeCheckBefore(check: CloseCheck | undefined): Record<string, unknown
         : { closeCheck: check.text, closeCheckCommand: check.command ?? null };
 }
 
-/** The value each edited key had before, or undefined when one of them cannot be put back. */
-export function editInverse(
-    shown: WorkResults["show"],
+/** The edit keys that cannot be cleared, so an item that had none cannot get its "none" back. */
+const NOT_CLEARABLE: ReadonlySet<string> = new Set(["severity", "for", "where", "why", "userSees", "cost"]);
+
+/** What the item holds for each edited key, as edit params (null for none); undefined for a key with no edit form. */
+function heldValues(
+    shown: Pick<WorkResults["show"], "item" | "ancestors">,
     params: Record<string, unknown>
 ): Record<string, unknown> | undefined {
     const item = shown.item;
     const fields = recordOf(item.fields);
-    const before: Record<string, unknown> = {};
+    const held: Record<string, unknown> = {};
 
     for (const key of Object.keys(params)) {
-        if (key === "ref") {
+        if (key === "ref" || key === "ifRev") {
             continue;
         }
 
-        if (key === "title" || key === "type") {
-            before[key] = item[key];
+        if (key === "title" || key === "type" || key === "severity" || key === "for") {
+            held[key] = item[key] ?? null;
         } else if (key === "tags") {
-            before.tags = [...item.tags];
+            held.tags = [...item.tags];
         } else if (key === "body" || key === "acceptance") {
-            before[key] = item[key] ?? null;
-        } else if (key === "start" || key === "due" || key === "estimate" || key === "assignee") {
-            before[key] = fields[key] ?? null;
+            held[key] = item[key] ?? null;
+        } else if (
+            key === "start" ||
+            key === "due" ||
+            key === "estimate" ||
+            key === "assignee" ||
+            key === "where" ||
+            key === "why" ||
+            key === "userSees" ||
+            key === "cost"
+        ) {
+            held[key] = fields[key] ?? null;
         } else if (key === "parent") {
-            before.parent = shown.ancestors.at(-1)?.ref ?? null;
-        } else if (key === "severity" || key === "for") {
-            // These cannot be cleared, so an item that had none cannot get its "none" back.
-            if (item[key] === undefined) {
-                return undefined;
-            }
-
-            before[key] = item[key];
-        } else if (key === "where" || key === "why" || key === "userSees" || key === "cost") {
-            if (fields[key] === undefined) {
-                return undefined;
-            }
-
-            before[key] = fields[key];
+            held.parent = shown.ancestors.at(-1)?.ref ?? null;
         } else if (WAIT_KEYS.has(key)) {
-            Object.assign(before, waitBefore(item.fields.waitingFor));
+            Object.assign(held, waitBefore(item.fields.waitingFor));
         } else if (CLOSE_CHECK_KEYS.has(key)) {
-            Object.assign(before, closeCheckBefore(item.fields.closeCheck));
+            Object.assign(held, closeCheckBefore(item.fields.closeCheck));
         } else {
             return undefined;
         }
     }
 
-    return before;
+    return held;
+}
+
+/** The value each edited key had before, or undefined when one of them cannot be put back. */
+export function editInverse(
+    shown: WorkResults["show"],
+    params: Record<string, unknown>
+): Record<string, unknown> | undefined {
+    const before = heldValues(shown, params);
+    const lost = Object.entries(before ?? {}).some(([key, value]) => value === null && NOT_CLEARABLE.has(key));
+    return lost ? undefined : before;
+}
+
+function isItem(value: unknown): value is Item {
+    const item = recordOf(value);
+    return typeof item.id === "string" && Array.isArray(item.tags) && typeof item.fields === "object";
+}
+
+/** The edited item as a write's reply shows it. */
+function repliedItem(data: unknown, ref: unknown): Item | undefined {
+    const items = recordOf(data).items;
+    const list = Array.isArray(items) ? items.filter(isItem) : [];
+    return list.find((item) => item.id === ref) ?? list[0];
+}
+
+/**
+ * What an edit left on the item, in the store's own form (a trimmed title, a day for a date word), from the write's
+ * reply; the sent params when the reply names no item. A parent is no field of the item, so it is the sent one.
+ */
+export function writtenValues(data: unknown, params: Record<string, unknown>): Record<string, unknown> {
+    const item = repliedItem(data, params.ref);
+    const held = item === undefined ? undefined : heldValues({ item, ancestors: [] }, params);
+
+    if (held === undefined) {
+        return params;
+    }
+
+    return "parent" in params ? { ...held, parent: params.parent } : held;
+}
+
+/** The keys that only go back together: a wait, a close check. */
+function groupOf(key: string): string {
+    if (WAIT_KEYS.has(key)) {
+        return "waitingFor";
+    }
+
+    return CLOSE_CHECK_KEYS.has(key) ? "closeCheck" : key;
+}
+
+/**
+ * The one rule of every undo and redo that writes a value: it goes back only while the item still holds what the write
+ * left there. A value that changed after the write stays, and is named in `kept`.
+ */
+export function heldFields({
+    written,
+    current,
+    restore,
+}: {
+    written: Record<string, unknown>;
+    current: Record<string, unknown>;
+    restore: Record<string, unknown>;
+}): { params: Record<string, unknown>; kept: string[] } {
+    const params: Record<string, unknown> = {};
+    const kept: string[] = [];
+
+    for (const group of new Set(Object.keys(restore).map(groupOf))) {
+        const of = (values: Record<string, unknown>) =>
+            SafeJSON.stringify(
+                Object.entries(values)
+                    .filter(([key]) => groupOf(key) === group)
+                    .sort(([left], [right]) => left.localeCompare(right))
+            );
+
+        // Already back, or a value the write did not change.
+        if (of(current) === of(restore) || of(written) === of(restore)) {
+            continue;
+        }
+
+        if (of(current) === of(written)) {
+            Object.assign(
+                params,
+                Object.fromEntries(Object.entries(restore).filter(([key]) => groupOf(key) === group))
+            );
+        } else {
+            kept.push(group);
+        }
+    }
+
+    return { params, kept };
+}
+
+const GROUP_WORDS: Record<string, string> = { waitingFor: "wait", closeCheck: "close check" };
+
+export interface HeldEdit {
+    ref: string;
+    /** What the write being taken back left on the item. */
+    written: Record<string, unknown>;
+    /** What to put back. */
+    restore: Record<string, unknown>;
+    call?: WorkCallOptions;
+}
+
+/**
+ * The edit that may still be sent to take a write back, read against the item now; none when nothing may go back. It
+ * names the revision read, so a write that lands in between is refused, not overwritten.
+ */
+export async function heldEdit({
+    ref,
+    written,
+    restore,
+    call = {},
+}: HeldEdit): Promise<{ params?: Record<string, unknown>; kept: string[] }> {
+    const shown = unwrapWork("show", await callWork("show", { ref }, call));
+    const { params, kept } = heldFields({ written, current: heldValues(shown, restore) ?? {}, restore });
+    const words = kept.map((group) => {
+        const field = GROUP_WORDS[group] ?? (FIELD_LABEL[group] ?? group).toLowerCase();
+        return `the ${field} of "${shown.item.title}"`;
+    });
+
+    return {
+        ...(Object.keys(params).length > 0 ? { params: { ref, ...params, ifRev: shown.item.rev } } : {}),
+        kept: words,
+    };
+}
+
+export async function restoreEdit(client: QueryClient, held: HeldEdit): Promise<UndoResult> {
+    const { params, kept } = await heldEdit(held);
+
+    if (params !== undefined) {
+        await writeWorkLoose(client, "edit", params, held.call);
+    }
+
+    return { kept };
+}
+
+/**
+ * The same rule for an inverse that is a whole write (a snooze, a machine setting): it runs only while the value is
+ * the one the write left, or already the one it puts back.
+ */
+export async function whileHeld({
+    now,
+    written,
+    target,
+    words,
+    run,
+}: {
+    now: unknown;
+    written: unknown;
+    target: unknown;
+    words: string;
+    run: () => Promise<void>;
+}): Promise<UndoResult> {
+    if (now !== written && now !== target) {
+        return { kept: [words] };
+    }
+
+    await run();
+    return undefined;
+}
+
+/**
+ * A move back (or again): only while the item still sits under `written`, or already under `params.parent`. An item
+ * someone moved elsewhere stays there.
+ */
+export async function restorePlace(
+    client: QueryClient,
+    {
+        written,
+        params,
+        call = {},
+    }: {
+        written: string | null;
+        params: Record<string, unknown> & { ref: string };
+        call?: WorkCallOptions;
+    }
+): Promise<UndoResult> {
+    const shown = unwrapWork("show", await callWork("show", { ref: params.ref }, call));
+    const now = shown.ancestors.at(-1)?.ref ?? null;
+
+    if (now !== written && now !== params.parent) {
+        return { kept: [`the place of "${shown.item.title}"`] };
+    }
+
+    await writeWorkLoose(client, "move", params, call);
+    return undefined;
 }
 
 /** The sessions any face of this tab has read, for the words of a notice; empty before the first read. */
@@ -365,7 +549,7 @@ function editLabel(
     params: Record<string, unknown>,
     words: (key: string, value: unknown) => string
 ): string {
-    const keys = Object.keys(params).filter((key) => key !== "ref");
+    const keys = Object.keys(params).filter((key) => key !== "ref" && key !== "ifRev");
     const only = keys.length === 1 ? keys[0] : undefined;
 
     if (keys.some((key) => WAIT_KEYS.has(key))) {
@@ -526,11 +710,14 @@ export async function planUndo(
         const before = editInverse(shown, params);
         return before === undefined
             ? undefined
-            : () => ({
-                  label: editLabel(shown.item.title, params, (key, value) => valueWords(client, key, value)),
-                  undo: write("edit", { ref, ...before }),
-                  redo,
-              });
+            : (reply) => {
+                  const written = writtenValues(reply.data, params);
+                  return {
+                      label: editLabel(shown.item.title, params, (key, value) => valueWords(client, key, value)),
+                      undo: () => restoreEdit(client, { ref, written, restore: before, call }),
+                      redo: () => restoreEdit(client, { ref, written: before, restore: written, call }),
+                  };
+              };
     }
 
     if (method === "move" && ref !== undefined) {
@@ -549,7 +736,12 @@ export async function planUndo(
                   ? { before: place.below }
                   : {}),
         };
-        return () => ({ label: `Moved "${place.title}"`, undo: write("move", back), redo });
+        const moved = typeof params.parent === "string" || params.parent === null ? params.parent : place.parent;
+        return () => ({
+            label: `Moved "${place.title}"`,
+            undo: () => restorePlace(client, { written: moved, params: back, call }),
+            redo: () => restorePlace(client, { written: place.parent, params: { ...params, ref }, call }),
+        });
     }
 
     if ((method === "link" || method === "unlink") && ref !== undefined) {
@@ -598,19 +790,34 @@ export async function planUndo(
         const shown = unwrapWork("show", await callWork("show", { ref }, call));
         const wait = shown.item.fields.waitingFor;
         const named = shown.item.title;
+        const previous = wait?.until;
         const before =
-            wait?.until === undefined
+            previous === undefined
                 ? write("unsnooze", { ref })
-                : write("snooze", { ref, until: wait.until, ...(wait.note !== undefined ? { note: wait.note } : {}) });
+                : write("snooze", { ref, until: previous, ...(wait?.note !== undefined ? { note: wait.note } : {}) });
 
-        if (method === "unsnooze") {
-            return wait?.until === undefined
-                ? undefined
-                : () => ({ label: `Unsnoozed "${named}"`, undo: before, redo });
+        if (method === "unsnooze" && previous === undefined) {
+            return undefined;
         }
 
-        const until = typeof params.until === "string" ? formatDate(params.until, "day") : "a day";
-        return () => ({ label: `Snoozed "${named}" until ${until}`, undo: before, redo });
+        const untilNow = async (): Promise<string | undefined> =>
+            unwrapWork("show", await callWork("show", { ref }, call)).item.fields.waitingFor?.until;
+
+        return (reply) => {
+            const asked = method === "unsnooze" ? undefined : String(params.until);
+            const replied = repliedItem(reply.data, ref);
+            const until = replied === undefined ? asked : replied.fields.waitingFor?.until;
+            const guarded =
+                (written: string | undefined, target: string | undefined, run: () => Promise<void>) => async () =>
+                    whileHeld({ now: await untilNow(), written, target, words: `the snooze of "${named}"`, run });
+            const day = typeof params.until === "string" ? formatDate(params.until, "day") : "a day";
+
+            return {
+                label: method === "unsnooze" ? `Unsnoozed "${named}"` : `Snoozed "${named}" until ${day}`,
+                undo: guarded(until, previous, before),
+                redo: guarded(previous, until, redo),
+            };
+        };
     }
 
     // An outside blocker comes back with its target, kind and note; its triggers are armed again (w_v164gb6b).
@@ -669,11 +876,41 @@ export async function planUndo(
         }
 
         if (before !== undefined) {
-            return () => ({
-                label: `Changed the sprint "${before.name}"`,
-                undo: write("sprintSet", { id: before.id, ...again(before) }),
-                redo,
-            });
+            const old = again(before);
+
+            return (reply) => {
+                const replied = recordOf(recordOf(reply.data).sprint);
+                const written = Object.fromEntries(
+                    Object.entries(old).map(([field, value]) => [field, replied[field] ?? params[field] ?? value])
+                );
+                const putBack = (from: Record<string, unknown>, to: Record<string, unknown>) => async () => {
+                    const words = `the sprint "${before.name}"`;
+                    const fresh = unwrapWork(
+                        "sprints",
+                        await callWork("sprints", project !== undefined ? { project } : {}, call)
+                    );
+                    const now = fresh.sprints.find((one) => one.id === before.id);
+
+                    if (now === undefined) {
+                        return { kept: [words] };
+                    }
+
+                    const current = again(now);
+                    const held = heldFields({ written: from, current, restore: to });
+
+                    if (Object.keys(held.params).length > 0) {
+                        await write("sprintSet", { id: before.id, ...current, ...held.params })();
+                    }
+
+                    return { kept: held.kept.map((field) => `the ${field} of ${words}`) };
+                };
+
+                return {
+                    label: `Changed the sprint "${before.name}"`,
+                    undo: putBack(written, old),
+                    redo: putBack(old, written),
+                };
+            };
         }
 
         return (reply) => {
@@ -701,12 +938,23 @@ export async function planUndo(
         const path = String(params.path);
         const words = MACHINE_SETTING_WORDS[path] ?? path;
         return (reply) => {
-            const from = recordOf(reply.data).from;
-            return {
-                label: `Changed ${words}`,
-                undo: write("machineSet", { path, value: from === undefined ? null : from }),
-                redo,
+            const from = recordOf(reply.data).from ?? null;
+            const to = recordOf(reply.data).to ?? null;
+            const putBack = (written: unknown, target: unknown) => async () => {
+                // A dry run writes nothing and answers the value the setting has now.
+                const probe = await callWorkLoose("machineSet", { path, value: target }, { ...call, dryRun: true });
+                const now = recordOf(unwrapWork("machineSet", probe)).from ?? null;
+
+                return whileHeld({
+                    now,
+                    written,
+                    target,
+                    words,
+                    run: write("machineSet", { path, value: target }),
+                });
             };
+
+            return { label: `Changed ${words}`, undo: putBack(to, from), redo: putBack(from, to) };
         };
     }
 

@@ -8,7 +8,7 @@ import { LoadingRows } from "@app/work/ui/components/notes";
 import { TagChip } from "@app/work/ui/components/pickers";
 import { useProjectNames } from "@app/work/ui/features/grid/data";
 import { callWork, unwrapWork, type WorkCallOptions } from "@app/work/ui/lib/api";
-import { workQuery, writeWork, writeWorkLoose } from "@app/work/ui/lib/hooks";
+import { heldFields, workQuery, writeWork, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
@@ -29,6 +29,7 @@ import {
     registryParams,
     renamePreview,
     restoreCalls,
+    sameFacts,
     TAG_COLORS,
     type TaggedItem,
     type TagShow,
@@ -65,8 +66,9 @@ async function restore(
     client: QueryClient,
     before: readonly TaggedItem[],
     project: string,
-    names: readonly string[]
-): Promise<void> {
+    names: readonly string[],
+    target: string | null
+): Promise<string[]> {
     // The tags as they are now: the undo takes back only its own write.
     const read = await callWork(
         "outline",
@@ -75,9 +77,37 @@ async function restore(
     );
     const now = new Map(unwrapWork("outline", read).nodes.map((node) => [node.ref, node.tags]));
 
-    for (const [project, calls] of restoreCalls(before, now, names)) {
+    const { groups, kept } = restoreCalls(before, now, names, target);
+
+    for (const [project, calls] of groups) {
         await writeWorkLoose(client, "batch", { calls }, { project });
     }
+
+    return kept === 0 ? [] : [`the tags of ${kept === 1 ? "1 item" : `${kept} items`}`];
+}
+
+/** The registry row of a tag as the store holds it now. */
+async function readRow(project: string, name: string, scope: string): Promise<TagRow | undefined> {
+    const read = await callWork("tags", project === EVERY ? { all: true } : { all: true, project }, callOf(project));
+    return unwrapWork("tags", read).tags.find((row) => row.scope === scope && tagKey(row.name) === tagKey(name));
+}
+
+/**
+ * Puts a registry row back, only while it holds what the write left (`written`) or already what it held before.
+ * Resolves the name of a row somebody changed since.
+ */
+async function restoreRow(
+    client: QueryClient,
+    { project, row, written }: { project: string; row: TagRow; written: TagRow | undefined }
+): Promise<string[]> {
+    const now = await readRow(project, row.name, row.scope);
+
+    if (!sameFacts(now, written) && !sameFacts(now, row)) {
+        return [`the tag "${row.name}"`];
+    }
+
+    await setRow(client, row);
+    return [];
 }
 
 async function setRow(client: QueryClient, row: TagRow): Promise<void> {
@@ -165,17 +195,27 @@ export function TagsPage() {
     };
     const rows = useMemo(() => visibleTags(tags.data?.tags ?? [], show, query), [tags.data, show, query]);
 
-    /** One registry fact of a row, with an undo that writes the old facts back. */
+    /** One registry fact of a row, with an undo that writes the old fact back unless it changed since. */
     const setFact = async (row: TagRow, fact: { saved?: boolean; color?: string | null }, label: string) => {
         try {
             await writeWork(client, "tagSet", { params: { name: row.name, scope: row.scope, ...fact } });
-            pushUndo({
-                label,
-                undo: () => setRow(client, row),
-                redo: async () => {
-                    await writeWork(client, "tagSet", { params: { name: row.name, scope: row.scope, ...fact } });
-                },
-            });
+            const old = {
+                ...(fact.saved !== undefined ? { saved: row.saved } : {}),
+                ...(fact.color !== undefined ? { color: row.color ?? null } : {}),
+            };
+            const swap = (written: Record<string, unknown>, target: Record<string, unknown>) => async () => {
+                const now = await readRow(project, row.name, row.scope);
+                const current = { saved: now?.saved ?? false, color: now?.color ?? null };
+                const held = heldFields({ written, current, restore: target });
+
+                if (Object.keys(held.params).length > 0) {
+                    const params = { name: row.name, scope: row.scope, ...held.params };
+                    await writeWorkLoose(client, "tagSet", params, callOf(project));
+                }
+
+                return { kept: held.kept.map((key) => `the ${key === "color" ? "colour" : key} of "${row.name}"`) };
+            };
+            pushUndo({ label, undo: swap(fact, old), redo: swap(old, fact) });
         } catch (error) {
             toast.error(messageOf(error));
         }
@@ -515,16 +555,19 @@ function RenameDialog({
             const old = names.find((other) => other !== row && tagKey(other.name) === tagKey(target));
             const reply = await writeWork(client, "tagRename", { params, call: callOf(project) });
             const sameKey = tagKey(row.name) === tagKey(target);
+            // The registry as the rename left it, so the undo can tell a row changed since from its own write.
+            const source = await readRow(project, row.name, row.scope);
+            const renamed = await readRow(project, target, old?.scope ?? row.scope);
             pushUndo({
                 label: reply.data.merged ? `Merge ${row.name} into ${target}` : `Rename ${row.name} to ${target}`,
                 undo: async () => {
-                    await setRow(client, row);
+                    const kept = await restoreRow(client, { project, row, written: source });
 
                     if (old !== undefined) {
-                        await setRow(client, old);
+                        kept.push(...(await restoreRow(client, { project, row: old, written: renamed })));
                     }
 
-                    await restore(client, before, project, [row.name, target]);
+                    kept.push(...(await restore(client, before, project, [row.name, target], target)));
 
                     if (!reply.data.merged && !sameKey) {
                         const params = project === EVERY ? { name: target } : { name: target, project };
@@ -533,11 +576,16 @@ function RenameDialog({
                             await callWork("tagDelete", params, { ...callOf(project), dryRun: true })
                         );
 
-                        // An item tagged with the new name since the rename keeps it, so the tag stays too.
-                        if (left.items === 0) {
+                        // An item tagged with the new name since the rename keeps it, so the tag stays too, and so
+                        // does a tag somebody coloured or saved since.
+                        const unchanged = sameFacts(await readRow(project, target, row.scope), renamed);
+
+                        if (left.items === 0 && unchanged) {
                             await writeWork(client, "tagDelete", { params, call: callOf(project) });
                         }
                     }
+
+                    return { kept };
                 },
                 redo: async () => {
                     // The next undo takes back what this run changes, which may be more items than the first one.
@@ -631,8 +679,9 @@ function DeleteDialog({ row, project, onClose }: { row: TagRow; project: string;
             pushUndo({
                 label: `Delete ${row.name}`,
                 undo: async () => {
-                    await setRow(client, row);
-                    await restore(client, before, project, [row.name]);
+                    const kept = await restoreRow(client, { project, row, written: undefined });
+                    kept.push(...(await restore(client, before, project, [row.name], null)));
+                    return { kept };
                 },
                 redo: async () => {
                     before = await snapshot(row.name, project);

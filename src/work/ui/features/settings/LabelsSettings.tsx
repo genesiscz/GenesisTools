@@ -31,13 +31,14 @@ import {
     labelKindTitle,
     labelLetters,
     labelWords,
+    parseOverride,
     putLabelOverride,
     resolveLabelStyle,
     savedLabel,
     setLabelOverride,
 } from "@app/work/ui/lib/labels";
 import { useWorkSettings, WORK_SETTING_DETAILS } from "@app/work/ui/lib/settings";
-import { pushUndo } from "@app/work/ui/lib/undo";
+import { pushUndo, putBack } from "@app/work/ui/lib/undo";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
 import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import { useQuery } from "@tanstack/react-query";
@@ -147,7 +148,16 @@ function LabelRow({
         void labelsStore().update((now) => putLabelOverride(now, kind, value, undefined));
         pushUndo({
             label: `${words} takes its generated look again`,
-            undo: () => labelsStore().update((now) => putLabelOverride(now, kind, value, before)),
+            undo: async () => {
+                let kept: string[] = [];
+                await labelsStore().update((now) => {
+                    // A look chosen since the reset stays.
+                    const back = putBack({ written: undefined, before, current: savedLabel(now, kind, value) });
+                    kept = back.kept.map((part) => `${words} ${part}`.trim());
+                    return putLabelOverride(now, kind, value, parseOverride(back.value));
+                });
+                return { kept };
+            },
         });
     };
 

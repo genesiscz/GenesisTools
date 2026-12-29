@@ -41,7 +41,11 @@ import {
     searchWords,
     useShownRows,
 } from "@app/work/ui/features/settings/parts";
-import { SETTINGS_DOCUMENTS, writeSettingsDoc } from "@app/work/ui/features/settings/settings-documents";
+import {
+    revertSettings,
+    SETTINGS_DOCUMENTS,
+    type SettingsChangeMade,
+} from "@app/work/ui/features/settings/settings-documents";
 import {
     buildSettingsFile,
     importNote,
@@ -220,17 +224,18 @@ export function SettingsPage({ query, onQueryChange }: { query: string; onQueryC
     const client = useQueryClient();
     const fileRef = useRef<HTMLInputElement>(null);
 
-    const reset = (): void => {
+    const reset = async (): Promise<void> => {
         const before = layer;
         setConfirming(false);
-        void workSettingsStore().update(
+        await workSettingsStore().update(
             { ...WORK_SETTINGS_DEFAULTS, savedViews: layer.global.savedViews },
             { scope: "global" }
         );
-        // A reset can be taken back (W2-47); the saved views stay either way.
+        const written = writeLayerOf(workSettingsStore().get());
+        // A reset can be taken back (W2-47); the saved views stay either way, and so does a setting changed since.
         pushUndo({
             label: "Settings reset to the defaults; saved views kept",
-            undo: () => writeSettingsDoc(before),
+            undo: async () => ({ kept: await revertSettings({ before, written }) }),
         });
     };
 
@@ -279,7 +284,7 @@ export function SettingsPage({ query, onQueryChange }: { query: string; onQueryC
             return;
         }
 
-        const before = new Map<string, unknown>();
+        const made = new Map<string, SettingsChangeMade>();
         const brought: string[] = [];
         const failed: string[] = [];
 
@@ -289,8 +294,16 @@ export function SettingsPage({ query, onQueryChange }: { query: string; onQueryC
             }
 
             try {
-                before.set(one.key, await (one.held ?? one.read)(client));
-                await one.write(read.documents[one.key], client);
+                const held = one.held ?? one.read;
+                const before = await held(client);
+
+                try {
+                    await one.write(read.documents[one.key], client);
+                } finally {
+                    // Also after a write the server took only in part: the undo takes back what did change.
+                    made.set(one.key, { before, written: await held(client) });
+                }
+
                 brought.push(one.describe(read.documents[one.key]));
             } catch (error) {
                 console.debug(`[work] ${one.key} not written from the file`, error);
@@ -298,15 +311,22 @@ export function SettingsPage({ query, onQueryChange }: { query: string; onQueryC
             }
         }
 
-        if (before.size > 0) {
+        if (made.size > 0) {
             pushUndo({
                 label: `Settings read from ${file.name}`,
                 undo: async () => {
+                    const kept: string[] = [];
+
                     for (const one of SETTINGS_DOCUMENTS) {
-                        if (before.has(one.key)) {
-                            await one.write(before.get(one.key), client);
+                        const change = made.get(one.key);
+
+                        if (change !== undefined) {
+                            const names = await one.revert(change, client);
+                            kept.push(...names.map((name) => `${one.words}: ${name}`));
                         }
                     }
+
+                    return { kept };
                 },
             });
         }
@@ -379,7 +399,7 @@ export function SettingsPage({ query, onQueryChange }: { query: string; onQueryC
                             <Button variant="quiet" size="sm" onClick={() => setConfirming(false)}>
                                 Keep them
                             </Button>
-                            <Button variant="danger" size="sm" onClick={reset}>
+                            <Button variant="danger" size="sm" onClick={() => void reset()}>
                                 Reset
                             </Button>
                         </span>

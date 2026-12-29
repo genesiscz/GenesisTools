@@ -12,9 +12,19 @@ import { changedNothing } from "@app/work/ui/features/board/board-model";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
 import { isItemType, isSeverity } from "@app/work/ui/features/create/draft";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
+import { callWork, unwrapWork } from "@app/work/ui/lib/api";
 import { clearDraft, draftScope, useKeptField, verbField } from "@app/work/ui/lib/drafts";
 import { Term } from "@app/work/ui/lib/glossary";
-import { useMove, useStateVerb, useWorkWrite, workQuery, writeWorkLoose } from "@app/work/ui/lib/hooks";
+import {
+    heldFields,
+    restoreEdit,
+    restorePlace,
+    useMove,
+    useStateVerb,
+    useWorkWrite,
+    workQuery,
+    writeWorkLoose,
+} from "@app/work/ui/lib/hooks";
 import { labelWords } from "@app/work/ui/lib/labels";
 import { selection, useIsSelected, useSelection } from "@app/work/ui/lib/selection";
 import { pushUndo, type UndoEntry, workUndo } from "@app/work/ui/lib/undo";
@@ -228,68 +238,99 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                     record: ({ accepted, clears, retitled, moved }) => {
                         const done = one(refs, accepted ? "Accepted" : "Cleared the severity of");
                         // One undo for the whole accept (W3-40): back to top level, the old type, severity and title,
-                        // then spotted.
-                        const takeBack = async (): Promise<void> => {
+                        // then spotted. A value or a place changed after the accept stays (`heldFields`).
+                        const call = { project };
+                        const changesOf = (row: TriageRow) => {
+                            const retitle = retitled && row.ref === single?.ref;
+                            const judged =
+                                accepted && choice.severity !== undefined && choice.severity !== row.severity;
+                            const newType = accepted && choice.type !== row.type;
+                            const old = {
+                                ...(newType ? { type: row.type } : {}),
+                                ...(clears || judged ? { severity: row.severity ?? null } : {}),
+                                ...(retitle ? { title: row.title } : {}),
+                            };
+                            const next = {
+                                ...(newType ? { type: choice.type } : {}),
+                                ...(clears || judged ? { severity: clears ? null : choice.severity } : {}),
+                                ...(retitle ? { title } : {}),
+                            };
+                            return { old, next };
+                        };
+                        const takeBack = async () => {
+                            const kept: string[] = [];
+
                             for (const row of before) {
                                 if (moved.has(row.ref)) {
-                                    await writeWorkLoose(client, "move", { ref: row.ref, parent: null }, { project });
+                                    const back = await restorePlace(client, {
+                                        written: choice.parent ?? null,
+                                        params: { ref: row.ref, parent: null },
+                                        call,
+                                    });
+                                    kept.push(...(back?.kept ?? []));
                                 }
 
-                                const judged =
-                                    accepted && choice.severity !== undefined && choice.severity !== row.severity;
-                                const restore = {
-                                    ...(accepted && choice.type !== row.type ? { type: row.type } : {}),
-                                    ...(clears || judged ? { severity: row.severity ?? null } : {}),
-                                    ...(retitled && row.ref === single?.ref ? { title: row.title } : {}),
-                                };
+                                const { old, next } = changesOf(row);
 
-                                if (Object.keys(restore).length > 0) {
-                                    await writeWorkLoose(client, "edit", { ref: row.ref, ...restore }, { project });
+                                if (Object.keys(old).length > 0) {
+                                    const held = { ref: row.ref, written: next, restore: old, call };
+                                    kept.push(...((await restoreEdit(client, held))?.kept ?? []));
                                 }
                             }
 
                             if (accepted) {
-                                await writeWorkLoose(client, "unaccept", { refs }, { project });
+                                await writeWorkLoose(client, "unaccept", { refs }, call);
                             }
 
                             setReceipt(null);
+                            return { kept };
                         };
                         const acceptedUndo: UndoEntry = {
                             label: accepted && single !== undefined ? `Accepted "${title}"` : done.text,
                             undo: takeBack,
                             redo: async () => {
-                                if (accepted) {
-                                    await writeWorkLoose(
-                                        client,
-                                        "accept",
-                                        {
-                                            refs,
+                                const kept: string[] = [];
+
+                                // One accept per item: it sets the type and the severity, so it names them only for an item
+                                // that still has the values the undo put back.
+                                for (const row of accepted ? before : []) {
+                                    const now = unwrapWork("show", await callWork("show", { ref: row.ref }, call)).item;
+                                    const held = heldFields({
+                                        written: { type: row.type, severity: row.severity ?? null },
+                                        current: { type: now.type, severity: now.severity ?? null },
+                                        restore: {
                                             type: choice.type,
                                             ...(choice.severity !== undefined ? { severity: choice.severity } : {}),
                                         },
-                                        { project }
-                                    );
+                                    });
+                                    kept.push(...held.kept.map((field) => `the ${field} of "${now.title}"`));
+                                    await writeWorkLoose(client, "accept", { refs: [row.ref], ...held.params }, call);
                                 }
 
-                                for (const ref of refs) {
-                                    const again = {
+                                for (const row of before) {
+                                    // The accept above set the type and the severity; only the rest is left.
+                                    const { old, next } = changesOf(row);
+                                    const rest = {
                                         ...(clears ? { severity: null } : {}),
-                                        ...(retitled && ref === single?.ref ? { title } : {}),
+                                        ...("title" in next ? { title: next.title } : {}),
                                     };
 
-                                    if (Object.keys(again).length > 0) {
-                                        await writeWorkLoose(client, "edit", { ref, ...again }, { project });
+                                    if (Object.keys(rest).length > 0) {
+                                        const held = { ref: row.ref, written: old, restore: rest, call };
+                                        kept.push(...((await restoreEdit(client, held))?.kept ?? []));
                                     }
 
                                     if (accepted && choice.parent !== undefined) {
-                                        await writeWorkLoose(
-                                            client,
-                                            "move",
-                                            { ref, parent: choice.parent },
-                                            { project }
-                                        );
+                                        const again = await restorePlace(client, {
+                                            written: null,
+                                            params: { ref: row.ref, parent: choice.parent },
+                                            call,
+                                        });
+                                        kept.push(...(again?.kept ?? []));
                                     }
                                 }
+
+                                return { kept };
                             },
                         };
                         pushUndo(acceptedUndo);

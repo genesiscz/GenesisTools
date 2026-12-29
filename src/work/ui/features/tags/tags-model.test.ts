@@ -41,7 +41,7 @@ describe("tag page model", () => {
             "perf"
         );
         const unchanged = new Map(before.map((item) => [item.ref, item.tags]));
-        expect(restoreCalls(before, unchanged, ["perf"])).toEqual([
+        expect(restoreCalls(before, unchanged, ["perf"], null).groups).toEqual([
             ["infra", [{ method: "edit", params: { ref: "w_a", tags: ["Perf", "ui"] } }]],
             ["atlas-web", [{ method: "edit", params: { ref: "w_c", tags: ["perf"] } }]],
         ]);
@@ -51,8 +51,27 @@ describe("tag page model", () => {
         const before = [{ ref: "w_a", project: "infra", tags: ["Perf", "ui", "old"] }];
         const now = new Map([["w_a", ["speed", "ui", "urgent"]]]);
 
-        expect(restoreCalls(before, now, ["perf", "speed"])).toEqual([
+        expect(restoreCalls(before, now, ["perf", "speed"], "speed").groups).toEqual([
             ["infra", [{ method: "edit", params: { ref: "w_a", tags: ["Perf", "ui", "urgent"] } }]],
         ]);
+    });
+
+    test("an undo of a rename leaves an item whose new tag was taken off or respelled since", () => {
+        const before = [
+            { ref: "w_a", project: "infra", tags: ["perf"] },
+            { ref: "w_b", project: "infra", tags: ["perf"] },
+        ];
+        const now = new Map([
+            ["w_a", ["ui"]],
+            ["w_b", ["speed"]],
+        ]);
+
+        expect(restoreCalls(before, now, ["perf", "speed"], "speed")).toEqual({
+            groups: [["infra", [{ method: "edit", params: { ref: "w_b", tags: ["perf"] } }]]],
+            kept: 1,
+        });
+        // A spelling change counts when the rename was one: "Perf" back to "perf" leaves a later "PERF".
+        const respelled = [{ ref: "w_a", project: "infra", tags: ["perf"] }];
+        expect(restoreCalls(respelled, new Map([["w_a", ["PERF"]]]), ["perf", "Perf"], "Perf").kept).toBe(1);
     });
 });

@@ -107,25 +107,66 @@ function restoredTags(before: readonly string[], now: readonly string[], affecte
 }
 
 /**
+ * True while an item's spellings of the written tags are what the write left (`target`; none after a delete), or
+ * already what they were before it. A tag added, removed or respelled since makes it false.
+ */
+function stillAsWritten(
+    before: readonly string[],
+    now: readonly string[],
+    affected: ReadonlySet<string>,
+    target: string | null
+): boolean {
+    const mine = (tags: readonly string[]) => tags.filter((tag) => affected.has(tagKey(tag)));
+    // A rename to another spelling of the same tag changes only the case, so there the case counts.
+    const exact = target !== null && affected.size === 1;
+    const words = (tags: readonly string[]) =>
+        tags
+            .map((tag) => (exact ? tag : tagKey(tag)))
+            .sort()
+            .join("\n");
+    const held = words(mine(now));
+    return held === words(target === null ? [] : [target]) || held === words(mine(before));
+}
+
+/**
  * The edit calls that take a tag write back, one group per project (the web door writes per project). `now` holds each
- * item's tags as read at the undo; `names` are the tags the write was about.
+ * item's tags as read at the undo; `names` are the tags the write was about and `target` the spelling it gave the
+ * items (none for a delete). An item whose tag changed since the write gets no call and is counted in `kept`.
  */
 export function restoreCalls(
     before: readonly TaggedItem[],
     now: ReadonlyMap<string, readonly string[]>,
-    names: readonly string[]
-): [string, { method: "edit"; params: { ref: string; tags: string[] } }[]][] {
+    names: readonly string[],
+    target: string | null
+): { groups: [string, { method: "edit"; params: { ref: string; tags: string[] } }[]][]; kept: number } {
     const affected = new Set(names.map(tagKey));
     const groups = new Map<string, { method: "edit"; params: { ref: string; tags: string[] } }[]>();
+    let kept = 0;
 
     for (const item of before) {
+        const current = now.get(item.ref);
+
+        if (current !== undefined && !stillAsWritten(item.tags, current, affected, target)) {
+            kept += 1;
+            continue;
+        }
+
         const group = groups.get(item.project) ?? [];
-        const tags = restoredTags(item.tags, now.get(item.ref) ?? item.tags, affected);
+        const tags = restoredTags(item.tags, current ?? item.tags, affected);
         group.push({ method: "edit", params: { ref: item.ref, tags } });
         groups.set(item.project, group);
     }
 
-    return [...groups.entries()];
+    return { groups: [...groups.entries()], kept };
+}
+
+/** True when two registry rows hold the same facts; no row is a tag nobody saved, coloured or noted. */
+export function sameFacts(left: TagRow | undefined, right: TagRow | undefined): boolean {
+    return (
+        (left?.saved ?? false) === (right?.saved ?? false) &&
+        (left?.color ?? null) === (right?.color ?? null) &&
+        (left?.note ?? null) === (right?.note ?? null)
+    );
 }
 
 /** The registry facts of a row, as the tagSet params that write them back. */
