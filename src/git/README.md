@@ -588,12 +588,16 @@ hooks that run these two commands; without them `init` creates the worktree but 
 
 Git writes every source file of a new worktree in full. `share` replaces them with clones of the main checkout's files,
 so a worktree of a 790 MB repository takes almost nothing until someone edits in it. Each clone is compared with the
-file git wrote and dropped when they differ. Run it only on a worktree that nobody works in at that moment.
+file git wrote and dropped when they differ. A replaced file keeps its modification time, and a file that changes during
+the comparison stays as it is, so an older worktree can be shared too. `share <path>` refuses while a program works in
+the folder, because a dev server would see every file replaced.
 
 ```bash
 tools git worktree share <path>              # one linked worktree, now
+tools git worktree share <path> --dependencies   # also equal files in node_modules and vendor
+tools git worktree share <path> --check      # changes nothing: is every file right, and how much is shared?
 tools git worktree share --everywhere on     # every new worktree of every repository on this Mac, from now on
-tools git worktree share --everywhere        # is it on?
+tools git worktree share --everywhere        # is it on, and what did the last runs do?
 tools git worktree share --everywhere off
 ```
 
@@ -602,6 +606,23 @@ to any repository and runs next to the hooks a repository has. It is off until y
 new linked worktree was just checked out, it leaves repositories with less than 20 MB of source alone, and a repository
 that sets `git.worktrees.shareSource` itself keeps its own choice. Sharing is part of `git worktree add`: 0.1 s for 26 MB,
 6 s for 718 MB in 14,860 files (2026-12-29).
+
+**When something about a worktree looks wrong**, look here, in this order:
+
+1. `tools git worktree share --everywhere` prints on or off, the hook's command and the last five runs. Every run is one
+   line in `~/.genesis-tools/git/worktree-share.jsonl`: the worktree, how it started (`hook`, `init`, `manual`), the
+   files shared and kept, the time, and the error if there was one. A worktree with no line was never touched by it.
+2. `tools git worktree share <path> --check` reads every tracked file and compares it with git's own hash. "Exactly the
+   content git has" means sharing is not the cause. A changed file is an edit in most cases: `git diff` shows it.
+3. `git worktree add` got slower: sharing is part of it, and `ms` in the log says how much of it.
+4. A worktree still looks big: `du` and Finder count a clone in full. `tools du clonesize --freeable <path>` gives what
+   the folder really holds. Deleting a shared worktree frees only that.
+5. Turn it off: `--everywhere off` for all repositories, `git.worktrees.shareSource: false` in one repository's
+   `genesis-tools.config.json`. Worktrees that share already stay correct: a clone is a normal file, and an edit on
+   either side never reaches the other.
+
+The code: `src/utils/git/share-source.ts` (the replacement), `src/git/lib/worktree/share-hook.sh` (what git calls),
+`share-everywhere.ts`, `share-journal.ts` and `share-check.ts` next to it.
 
 ##### `worktree backup`
 

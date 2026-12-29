@@ -26,6 +26,8 @@ setPromptBackend({
 });
 
 const { backupExitCode, parseMaxCopyMb, preWriteReasons, runConfig } = await import("./worktree");
+const { checkSharedSource } = await import("../lib/worktree/share-check");
+const { recentShareRuns } = await import("../lib/worktree/share-journal");
 const { gitRunsConfigHooks, setShareHook, shareHookCommand, shareHookStatus } = await import(
     "../lib/worktree/share-everywhere"
 );
@@ -267,6 +269,21 @@ describe("tools git worktree share --everywhere, one global hook", () => {
         expect(
             Bun.spawnSync(["git", "status", "--porcelain"], { cwd: target, env: process.env }).stdout.toString()
         ).toBe("");
+
+        const [run] = recentShareRuns(1);
+        expect(run).toMatchObject({ how: "hook", worktree: target, from: repo.dir, shared: 2, kept: 0 });
         git("worktree", "remove", target);
+    });
+
+    test("--check counts the shared files and names an edit that git status cannot see", async () => {
+        const target = join(dirname(repo.dir), "share-check-worktree");
+        git("worktree", "add", "-q", "--detach", target);
+        const [name] = git("ls-files").split("\n");
+        expect(await checkSharedSource(target, repo.dir)).toMatchObject({ different: [], missing: [], unchecked: [] });
+
+        Bun.spawnSync(["git", "update-index", "--assume-unchanged", name], { cwd: target, env: process.env });
+        writeFileSync(join(target, name), "damaged\n");
+        expect((await checkSharedSource(target, repo.dir)).different).toEqual([name]);
+        git("worktree", "remove", "--force", target);
     });
 });
