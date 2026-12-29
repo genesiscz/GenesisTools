@@ -190,14 +190,14 @@ export const HANDOFF_ACTION_DESCRIPTION =
     "Change a handoff, addressed by id or by readable name (same resolution rules as handoff_get) — tasks " +
     "and lifecycle (claim/unclaim also exist as a convenience on handoff_get; " +
     'identical effect). Ordered actions array; every action is an object { action: "<verb>", …verb fields } ' +
-    "(payload-less verbs may be bare strings). Claimer verbs (be claimed, or start with {action:'claim'}): " +
+    "(payload-less verbs may be bare strings). Any session, without a claim: comment {text, screenshots?}. Claimer verbs (be claimed, or start with {action:'claim'}): " +
     "claim, unclaim, check_task {taskId, proof:{answer, commitIds?, context?}}, uncheck_task {taskId} " +
     "(keeps prior proof on the task; clears checkedBy/checkedTs), " +
-    "deny_task {taskId, reason}, undeny_task {taskId}, comment {text}, finish_handoff (rejected unless every " +
+    "deny_task {taskId, reason}, undeny_task {taskId}, finish_handoff (rejected unless every " +
     "task is checked or denied — force: true overrides; undo via reopen_handoff). Poster verbs (from the " +
     "posting session, or with editId): add_tasks {tasks:[…]}, modify_task {taskId, text?, acceptanceCriteria?}, " +
     "modify_handoff {title?, name?, description?, target?, refs?, project?} (project moves the handoff to " +
-    "another project: a name or a repository path; the move is kept in its events as fromProject → project), deny_task, undeny_task, check_task, comment, " +
+    "another project: a name or a repository path; the move is kept in its events as fromProject → project), deny_task, undeny_task, check_task, " +
     "cancel_handoff, reopen_handoff (undoes finish OR cancel; also allowed for the claimer whose own finish " +
     "closed it). attach_file {path, taskId?, note?} attaches a local file (screenshot, log) to the handoff or " +
     "a task. Common short forms are accepted as aliases (done/finish→finish_handoff, check→check_task, " +
