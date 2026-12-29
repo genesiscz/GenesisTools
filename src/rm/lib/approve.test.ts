@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import {
     chmodSync,
+    constants,
+    copyFileSync,
     existsSync,
+    linkSync,
     mkdirSync,
     mkdtempSync,
     readdirSync,
@@ -12,6 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { hasDeveloperTools } from "@app/du/lib/engine";
 import { agentInstructionsHeader } from "@genesiscz/utils/ai/agent-instructions";
 import { toolCommand } from "@genesiscz/utils/cli";
 import { rmRequestHintLine } from "@genesiscz/utils/genesis-tools/tools/hints";
@@ -77,7 +82,8 @@ import {
     saveApproved,
     splitBySelection,
 } from "./approve";
-import { shortRmPath } from "./display";
+import { freesNote, shortRmPath } from "./display";
+import { measureFreeable } from "./freeable";
 import { renderLedger } from "./log-view";
 import { type NotifyDeps, notifyDrainFailure, notifyNewRequest, type RequestNotice } from "./notify";
 import {
@@ -809,6 +815,84 @@ describe("sizes measured with the request", () => {
         expect(await collect(rows)).toEqual([]);
     });
 
+    test("the pass saves what a delete frees, and a size saved without it is not walked again for it", async () => {
+        const request = inPlaceRequest("freeable");
+        await measureRmRequest(request.id, { freeable: async () => 0 });
+        expect(loadRmMeasurements(request.id)?.items[0]).toMatchObject({ bytes: expect.any(Number), freeable: 0 });
+
+        const rows = approvalRows(request, entriesOf(request), {
+            signal: new AbortController().signal,
+            deps: noWalk(),
+        });
+        expect(rows.items[0]?.reason).toStartWith("Frees 0 B. ");
+        await collect(rows);
+
+        const old = inPlaceRequest("freeable-old");
+        await measureRmRequest(old.id);
+        const asked: string[] = [];
+        const again = await measureRmRequest(old.id, {
+            freeable: async (location) => {
+                asked.push(location);
+                return 0;
+            },
+        });
+
+        expect(again).toMatchObject({ measured: 0, fresh: 1 });
+        expect(asked).toEqual([]);
+        expect(loadRmMeasurements(old.id)?.items[0]?.freeable).toBeUndefined();
+    });
+
+    test("a measurer that fails or cannot tell leaves the size alone", async () => {
+        const failing = [
+            async () => {
+                throw new Error("no engine");
+            },
+            async () => null,
+        ];
+
+        for (const [index, freeable] of failing.entries()) {
+            const request = inPlaceRequest(`freeable-fail-${index}`);
+            expect(await measureRmRequest(request.id, { freeable })).toMatchObject({ measured: 1 });
+            expect(loadRmMeasurements(request.id)?.items[0]?.bytes).toBeGreaterThan(0);
+            expect(loadRmMeasurements(request.id)?.items[0]?.freeable).toBeUndefined();
+        }
+
+        const dir = join(base, "freeable-fail-0", "cache");
+        const apfs = { platform: "darwin" as const, fsType: () => "apfs" };
+        expect(await measureFreeable(dir, { ...apfs, scan: async () => null })).toBeNull();
+        expect(await measureFreeable(dir, { platform: "linux" })).toBeNull();
+        expect(await measureFreeable(dir, { ...apfs, fsType: () => "exfat" })).toBeNull();
+    });
+
+    // The one test with the real engine: a clone held outside the tree frees nothing, also when two files share it.
+    test.skipIf(process.platform !== "darwin" || !hasDeveloperTools())(
+        "the engine's number drops the blocks a holder outside the tree keeps",
+        async () => {
+            const tree = join(base, "clones", "tree");
+            const outside = join(base, "clones", "outside");
+            mkdirSync(tree, { recursive: true });
+            mkdirSync(outside, { recursive: true });
+            const size = 1024 * 1024;
+            const write = (path: string) => writeFileSync(path, randomBytes(size));
+            const clone = (from: string, to: string) => copyFileSync(from, to, constants.COPYFILE_FICLONE_FORCE);
+            write(join(tree, "inside"));
+            clone(join(tree, "inside"), join(tree, "inside-clone"));
+            write(join(tree, "plain"));
+            write(join(outside, "once"));
+            clone(join(outside, "once"), join(tree, "once"));
+            write(join(outside, "twice"));
+            clone(join(outside, "twice"), join(tree, "twice-a"));
+            clone(join(outside, "twice"), join(tree, "twice-b"));
+            write(join(tree, "linked"));
+            linkSync(join(tree, "linked"), join(outside, "linked"));
+
+            expect(await measureFreeable(tree)).toBe(2 * size);
+            expect(await measureFreeable(join(tree, "plain"))).toBe(size);
+            expect(await measureFreeable(join(tree, "linked"))).toBe(0);
+        },
+        60_000
+    );
+
     test("a row without a fresh size opens as measuring and gets its size after the window opened", async () => {
         const request = inPlaceRequest("changed");
         await measureRmRequest(request.id);
@@ -1432,6 +1516,31 @@ describe("the requests listing", () => {
         const paths = renderRequestList(all, { now: NOW, caller: PERSON, paths: true }).map(stripAnsi);
         expect(paths.find((line) => line.includes("cc-old.json"))).toContain("approved");
         expect(paths.find((line) => line.includes("keep.txt"))).toContain("denied");
+    });
+
+    test("what a delete frees shows only below 90% of the size, as a floor for several paths", () => {
+        const GB = 1024 ** 3;
+        expect(freesNote([{ bytes: 100 * GB, freeable: GB }])).toBe("frees 1.0 GB");
+        expect(freesNote([{ bytes: 100 * GB, freeable: 90 * GB }])).toBeNull();
+        expect(freesNote([{ bytes: 100 * GB }])).toBeNull();
+        expect(freesNote([{ bytes: GB, freeable: 0 }, { bytes: GB }])).toBeNull();
+        expect(
+            freesNote([
+                { bytes: GB, freeable: 0 },
+                { bytes: GB, freeable: GB },
+            ])
+        ).toBe("frees at least 1.0 GB");
+
+        const freed = buildRequestViews(requests, {
+            present,
+            sizeOf: (request) => sizes[request.id],
+            freeableOf: (request) => (request.id === "lost33" ? 0 : undefined),
+        });
+        const lines = renderRequestList(freed, { now: NOW, caller: PERSON, sort: "size" }).map(stripAnsi);
+        const at = (id: string) => lines.findIndex((line) => line.trim().startsWith(id));
+        expect(lines[at("lost33")]).toMatch(/820\.0 KB +frees 0 B /);
+        // lost33 is the largest by size and frees nothing, so it sorts after the smaller aside1.
+        expect(at("aside1")).toBeLessThan(at("lost33"));
     });
 
     test("an agent reads the agent's footer", () => {

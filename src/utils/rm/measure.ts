@@ -38,6 +38,11 @@ export interface RmMeasuredItem {
     mtimeMs: number;
     /** Allocated bytes, the way `measureBytes` counts them. */
     bytes: number;
+    /**
+     * What deleting the path really gives back, when the measurement pass could tell: on APFS a clone counts in full
+     * in `bytes`, and frees nothing while another copy holds its blocks. Absent for measurements saved before it.
+     */
+    freeable?: number;
     /** A folder with nothing in it. */
     empty?: boolean;
     folderStats?: FolderStats;
@@ -58,6 +63,13 @@ export interface RmRequestMeasurements {
  * big tree is walked.
  */
 const YIELD_EVERY = 2000;
+
+/** How long the pass waits for another pass's scan before it leaves its own paths without a `freeable`. */
+const SCAN_LOCK_WAIT_MS = 10 * 60_000;
+const SCAN_LOCK_POLL_MS = 1000;
+
+/** What deleting `location` frees, or null when it cannot be told. The caller (`src/rm`) owns the engine. */
+export type FreeableMeasurer = (location: string) => Promise<number | null>;
 
 export function rmMeasurementsDir(requestsDir = rmRequestsDir()): string {
     return join(requestsDir, "measured");
@@ -449,6 +461,59 @@ export interface MeasureRequestResult {
 }
 
 /**
+ * Adds `freeable` to the entries this pass just saved, one scan at a time across every pass on the machine. A path
+ * the measurer cannot tell, or one that fails, keeps its size alone.
+ */
+async function saveFreeable(input: {
+    id: string;
+    items: readonly RmMeasuredItem[];
+    measure: FreeableMeasurer;
+    requestsDir: string;
+}): Promise<void> {
+    if (input.items.length === 0) {
+        return;
+    }
+
+    const release = await waitForScanLock(input.requestsDir);
+
+    if (!release) {
+        logger.debug({ id: input.id }, "rm: another scan held the lock too long; no freeable size");
+        return;
+    }
+
+    try {
+        for (const item of input.items) {
+            try {
+                const freeable = await input.measure(item.location);
+
+                if (freeable !== null) {
+                    saveRmMeasurement(input.id, { ...item, freeable }, input.requestsDir);
+                }
+            } catch (error) {
+                logger.debug({ location: item.location, error }, "rm: could not tell what a delete frees");
+            }
+        }
+    } finally {
+        release();
+    }
+}
+
+async function waitForScanLock(requestsDir: string): Promise<(() => void) | null> {
+    const file = join(rmMeasurementsDir(requestsDir), "freeable.lock");
+    const until = Date.now() + SCAN_LOCK_WAIT_MS;
+
+    while (true) {
+        const release = acquireDrainerLock(file);
+
+        if (release || Date.now() >= until) {
+            return release;
+        }
+
+        await Bun.sleep(SCAN_LOCK_POLL_MS);
+    }
+}
+
+/**
  * The measurement pass `tools rm` starts in the background when it opens a delete request: each aside copy gets
  * fresh times against macOS tmp_cleaner first (the aside move does not walk it, so a large tree never holds the
  * asking run), then each path that has no fresh entry is walked and saved at once, so `approve` reads what is done
@@ -457,7 +522,7 @@ export interface MeasureRequestResult {
  */
 export async function measureRmRequest(
     id: string,
-    options: { requestsDir?: string; now?: () => Date } = {}
+    options: { requestsDir?: string; now?: () => Date; freeable?: FreeableMeasurer } = {}
 ): Promise<MeasureRequestResult> {
     const requestsDir = options.requestsDir ?? rmRequestsDir();
     const request = loadRmRequest(id, requestsDir);
@@ -475,6 +540,8 @@ export async function measureRmRequest(
     }
 
     try {
+        const walked: RmMeasuredItem[] = [];
+
         for (const target of request.targets) {
             if (target.stored) {
                 // Real time, not `options.now`: the times must hold against the real cleaner's next run.
@@ -498,7 +565,13 @@ export async function measureRmRequest(
             if (item) {
                 recordRmMeasurement({ request, target, item, requestsDir });
                 result.measured++;
+                walked.push(item);
             }
+        }
+
+        // After every size is saved: a slow scan of one path never delays the size of the next.
+        if (options.freeable) {
+            await saveFreeable({ id, items: walked, measure: options.freeable, requestsDir });
         }
     } finally {
         release();

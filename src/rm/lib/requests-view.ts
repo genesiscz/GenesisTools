@@ -16,7 +16,16 @@ import {
 import { stripAnsi } from "@genesiscz/utils/string";
 import { type DotStatusKind, formatDotStatus, truncateDisplay } from "@genesiscz/utils/table";
 import pc from "picocolors";
-import { displayContext, formatAgeCell, LOST_COPY_CAUSE, middleCut, shortRmPath, tailCut } from "./display";
+import {
+    displayContext,
+    formatAgeCell,
+    freesNote,
+    LOST_COPY_CAUSE,
+    middleCut,
+    type SizedPath,
+    shortRmPath,
+    tailCut,
+} from "./display";
 
 /** One request as the listing shows it: its live state on disk, its sizes, and the other requests naming its paths. */
 export interface RequestView {
@@ -24,6 +33,8 @@ export interface RequestView {
     live: RmRequestLive;
     /** Bytes per entry of `request.targets`; undefined when not measured. */
     sizes: (number | undefined)[];
+    /** What deleting each entry frees, when the measurement pass could tell. */
+    freeable: (number | undefined)[];
     /** Other pending requests that name one of this request's in-place paths (none for a closed request). */
     alsoIn: string[];
     /** Paths of an open request that a rule covers now: the next sweep deletes them without a person. */
@@ -33,6 +44,7 @@ export interface RequestView {
 export interface RequestViewDeps {
     present?: (path: string) => boolean;
     sizeOf: (request: RmRequest, target: RmRequestTarget) => number | undefined;
+    freeableOf?: (request: RmRequest, target: RmRequestTarget) => number | undefined;
     /** Which paths of an open request a rule covers now (read only); none when absent. */
     coverage?: (request: RmRequest) => Array<{ path: string; rule: string; reason: string }>;
 }
@@ -46,6 +58,7 @@ export function buildRequestViews(requests: readonly RmRequest[], deps: RequestV
             request,
             live: requestLive(request, deps.present),
             sizes: request.targets.map((target) => deps.sizeOf(request, target)),
+            freeable: request.targets.map((target) => deps.freeableOf?.(request, target)),
             alsoIn: [...new Set([...also.values()].flat())].sort(),
             covered: request.status === "pending" ? (deps.coverage?.(request) ?? []) : [],
         };
@@ -77,6 +90,28 @@ function sum(values: readonly (number | undefined)[]): number | undefined {
 
 function sizeCell(bytes: number | undefined): string {
     return (bytes === undefined ? "-" : formatBytes(bytes)).padStart(9);
+}
+
+function sizedPaths(view: RequestView): SizedPath[] {
+    return view.sizes.map((bytes, index) => ({ bytes, freeable: view.freeable[index] }));
+}
+
+/** What a delete of the whole request frees, else its size: what `--sort size` orders by. */
+function freedSize(view: RequestView): number {
+    return sum(view.sizes.map((bytes, index) => view.freeable[index] ?? bytes)) ?? -1;
+}
+
+/** The "frees ..." column after a size, padded to the widest of the list; nothing when no row has one. */
+function noteCell(note: string | null, width: number): string {
+    return width === 0 ? "" : `  ${pc.yellow((note ?? "").padEnd(width))}`;
+}
+
+function pathNote(view: RequestView, index: number): string | null {
+    return freesNote([{ bytes: view.sizes[index], freeable: view.freeable[index] }]);
+}
+
+function widest(notes: readonly (string | null)[]): number {
+    return Math.max(0, ...notes.map((note) => note?.length ?? 0));
 }
 
 function ageCell(createdAt: string, now: Date): string {
@@ -205,7 +240,7 @@ function sessionKey(request: RmRequest): string {
     return request.caller?.sessionId ?? "person";
 }
 
-function requestRow(view: RequestView, now: Date, withSession: boolean): string {
+function requestRow(view: RequestView, now: Date, withSession: boolean, noteWidth: number): string {
     const { request } = view;
     const first = request.targets[0];
     const path = first ? shortRmPath(first.path, displayContext(request.caller), { max: PATH_MAX }) : "-";
@@ -213,8 +248,8 @@ function requestRow(view: RequestView, now: Date, withSession: boolean): string 
     const why = whyCell(view);
     const session = withSession ? `${sessionKey(request).slice(0, 8).padEnd(8)}  ` : "";
     return (
-        `    ${pc.bold(request.id)}  ${session}${ageCell(request.createdAt, now)}  ${sizeCell(sum(view.sizes))}  ` +
-        `${stateCell(view)}  ${path}${more}${why ? `  ${pc.dim(why)}` : ""}`
+        `    ${pc.bold(request.id)}  ${session}${ageCell(request.createdAt, now)}  ${sizeCell(sum(view.sizes))}` +
+        `${noteCell(freesNote(sizedPaths(view)), noteWidth)}  ${stateCell(view)}  ${path}${more}${why ? `  ${pc.dim(why)}` : ""}`
     );
 }
 
@@ -243,7 +278,8 @@ export function renderPickerRow({ view, now, columns }: PickerRowOptions): strin
     const age = formatAgeCell(request.createdAt, now);
     const ageText = `${age.text} ago`.padStart(8);
     const ageShown = age.level === "old" ? pc.red(ageText) : age.level === "day" ? pc.yellow(ageText) : ageText;
-    const head = `${pc.bold(request.id)}  ${ageShown}  ${sizeCell(sum(view.sizes))}  ${stateCell(view)}  `;
+    const frees = freesNote(sizedPaths(view));
+    const head = `${pc.bold(request.id)}  ${ageShown}  ${sizeCell(sum(view.sizes))}${noteCell(frees, frees?.length ?? 0)}  ${stateCell(view)}  `;
     const more = request.targets.length > 1 ? `  +${request.targets.length - 1} more` : "";
     const room = columns - PICKER_GUTTER - stripAnsi(head).length - more.length;
     const path = first
@@ -267,13 +303,13 @@ export function renderPickerLegend(views: readonly RequestView[]): string[] {
     ];
 }
 
-function pathRows(view: RequestView, now: Date): string[] {
+function pathRows(view: RequestView, now: Date, noteWidth: number): string[] {
     const { request } = view;
     return request.targets.map((target, index) => {
         const rule = target.rule === "default" ? "" : `  ${pc.dim(target.rule)}`;
         return (
-            `    ${pc.bold(request.id)}  ${ageCell(request.createdAt, now)}  ${sizeCell(view.sizes[index])}  ` +
-            `${targetStateCell(view, index)}  ${shortRmPath(target.path, displayContext(request.caller), { max: PATH_MAX })}${rule}`
+            `    ${pc.bold(request.id)}  ${ageCell(request.createdAt, now)}  ${sizeCell(view.sizes[index])}` +
+            `${noteCell(pathNote(view, index), noteWidth)}  ${targetStateCell(view, index)}  ${shortRmPath(target.path, displayContext(request.caller), { max: PATH_MAX })}${rule}`
         );
     });
 }
@@ -368,13 +404,21 @@ function footerLines(views: readonly RequestView[], caller: RmCaller): string[] 
 export function renderRequestList(views: readonly RequestView[], options: RequestListOptions): string[] {
     const { now } = options;
     const lines = [...summaryLines(views, now), ""];
+    const noteWidth = widest(
+        options.paths
+            ? views.flatMap((view) => view.sizes.map((_, index) => pathNote(view, index)))
+            : views.map((view) => freesNote(sizedPaths(view)))
+    );
+    const rows = (view: RequestView, withSession: boolean) =>
+        options.paths ? pathRows(view, now, noteWidth) : [requestRow(view, now, withSession, noteWidth)];
 
     if (options.sort) {
-        const bytes = (view: RequestView) => sum(view.sizes) ?? -1;
         const sorted = [...views].sort((a, b) =>
-            options.sort === "size" ? bytes(b) - bytes(a) : a.request.createdAt.localeCompare(b.request.createdAt)
+            options.sort === "size"
+                ? freedSize(b) - freedSize(a)
+                : a.request.createdAt.localeCompare(b.request.createdAt)
         );
-        lines.push(...sorted.flatMap((view) => (options.paths ? pathRows(view, now) : [requestRow(view, now, true)])));
+        lines.push(...sorted.flatMap((view) => rows(view, true)));
         lines.push("");
     } else {
         const groups = new Map<string, RequestView[]>();
@@ -390,12 +434,11 @@ export function renderRequestList(views: readonly RequestView[], options: Reques
             const title = middleCut(caller?.sessionTitle ?? "(no title)", 40);
             const size = sum(group.flatMap((view) => view.sizes));
             const count = `${group.length} request${group.length === 1 ? "" : "s"}`;
+            const frees = freesNote(group.flatMap(sizedPaths));
             lines.push(
-                `  ${pc.bold(key.slice(0, 8))} ${title} · ${who}   ${pc.dim(`${count} · ${size === undefined ? "-" : formatBytes(size)}`)}`
+                `  ${pc.bold(key.slice(0, 8))} ${title} · ${who}   ${pc.dim(`${count} · ${size === undefined ? "-" : formatBytes(size)}${frees ? `, ${frees}` : ""}`)}`
             );
-            lines.push(
-                ...group.flatMap((view) => (options.paths ? pathRows(view, now) : [requestRow(view, now, false)]))
-            );
+            lines.push(...group.flatMap((view) => rows(view, false)));
             lines.push("");
         }
     }
@@ -442,10 +485,19 @@ export function renderRequestDetail(view: RequestView, now: Date): string[] {
         lines.push(`  ruled    ${entry.path}: ${ruledLine(entry.rule, entry.reason)}`);
     }
 
+    const total = freesNote(sizedPaths(view));
+
+    if (total && request.targets.length > 1) {
+        lines.push(`  size     ${formatBytes(sum(view.sizes) ?? 0)}, ${total}`);
+    }
+
     lines.push("  paths");
+    const noteWidth = widest(request.targets.map((_, index) => pathNote(view, index)));
 
     request.targets.forEach((target, index) => {
-        lines.push(`    ${targetStateCell(view, index)} ${sizeCell(view.sizes[index])}  ${target.path}`);
+        lines.push(
+            `    ${targetStateCell(view, index)} ${sizeCell(view.sizes[index])}${noteCell(pathNote(view, index), noteWidth)}  ${target.path}`
+        );
         lines.push(pc.dim(`        ${target.rule}: ${target.reason}`));
 
         if (target.stored && request.status === "pending" && view.live.targets[index] === "copy-lost") {

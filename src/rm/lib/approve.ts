@@ -57,7 +57,7 @@ import {
     updateRmRequest,
 } from "@genesiscz/utils/rm";
 import pc from "picocolors";
-import { LOST_COPY_CAUSE } from "./display";
+import { freesNote, LOST_COPY_CAUSE } from "./display";
 import type { PersonAnswer, RunContext } from "./run";
 
 /** One target of a request with what is at its location now (the aside copy when it was moved). */
@@ -411,6 +411,10 @@ export function liveSizes(
     return updates;
 }
 
+function sentence(note: string | null): string | null {
+    return note ? `${note.charAt(0).toUpperCase()}${note.slice(1)}.` : null;
+}
+
 /**
  * The window's rows: what is known at once (the reason, the kind, the other requests naming the same path, and a
  * size the request's measurement pass saved that is still fresh), and the rest as updates that follow: each size not
@@ -444,7 +448,13 @@ export function approvalRows(
             path: wanted.path,
             kind: target.kind,
             storedAt: wanted.stored,
-            reason: cameBack(wanted) ? CAME_BACK_REASON : approvalItemReason(wanted.rule, wanted.reason),
+            reason: [
+                // The window has no field of its own for it; the reason is the row's free text.
+                sentence(freesNote([{ bytes: fresh?.bytes, freeable: fresh?.freeable }])),
+                cameBack(wanted) ? CAME_BACK_REASON : approvalItemReason(wanted.rule, wanted.reason),
+            ]
+                .filter(Boolean)
+                .join(" "),
             rule: wanted.rule,
             alsoIn: wanted.stored ? undefined : alsoIn.get(wanted.path),
         };
