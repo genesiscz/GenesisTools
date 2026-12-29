@@ -23,6 +23,8 @@ export const OFFLINE_AFTER_FAILURES = 3;
 
 /** What the connection mark says beside its state: since when the server has not answered, the tries, and a retry. */
 export interface LiveDetail {
+    /** The state of the stream, for a mark that has no hand in the live hook (the status bar). */
+    status: LiveStatus;
     downSince: number | null;
     failures: number;
     retry: () => void;
@@ -38,13 +40,20 @@ export function isOtherBuild(served: string | undefined, own: string | undefined
     return served !== undefined && own !== undefined && served !== own;
 }
 
-const DETAIL_NONE: LiveDetail = { downSince: null, failures: 0, retry: () => {}, newBuild: false };
+const DETAIL_NONE: LiveDetail = {
+    status: "connecting",
+    downSince: null,
+    failures: 0,
+    retry: () => {},
+    newBuild: false,
+};
 // One per tab: the live hook writes it, the mark reads it.
 let detailNow: LiveDetail = DETAIL_NONE;
 const detailListeners = new Set<() => void>();
 
 function setLiveDetail(next: LiveDetail): void {
     if (
+        next.status === detailNow.status &&
         next.downSince === detailNow.downSince &&
         next.failures === detailNow.failures &&
         next.retry === detailNow.retry &&
@@ -265,13 +274,20 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
             if (!navigator.onLine) {
                 downSince ??= Date.now();
                 setStatus("offline");
-                setLiveDetail({ downSince, failures, retry: retryNow, newBuild });
+                setLiveDetail({ status: "offline", downSince, failures, retry: retryNow, newBuild });
                 return;
             }
 
             const down = stream === "closed" || failures >= OFFLINE_AFTER_FAILURES;
-            setStatus(stream === "open" ? "live" : down ? "offline" : "connecting");
-            setLiveDetail({ downSince: stream === "open" ? null : downSince, failures, retry: retryNow, newBuild });
+            const status = stream === "open" ? "live" : down ? "offline" : "connecting";
+            setStatus(status);
+            setLiveDetail({
+                status,
+                downSince: stream === "open" ? null : downSince,
+                failures,
+                retry: retryNow,
+                newBuild,
+            });
         };
 
         // The browser says when the network goes and comes back; the stream itself can stay open for a while (W3-11).

@@ -31,6 +31,8 @@
     --work-bar-h: 2.5rem;
     /* The compact top bar of the shell: 44 px and its hairline. */
     --work-header-h: calc(2.75rem + 1px);
+    /* The status bar at the bottom; zero while the "statusBar" setting is off. */
+    --work-status-h: 0px;
     --work-hairline: color-mix(in oklch, var(--border) 70%, transparent);
     --work-wash: color-mix(in oklch, var(--foreground) 4%, transparent);
     --work-wash-strong: color-mix(in oklch, var(--foreground) 8%, transparent);
@@ -79,6 +81,20 @@
     --work-tone-danger: var(--destructive);
 }
 
+:root:has([data-status-bar]) {
+    --work-status-h: 1.75rem;
+}
+
+/* A short page still fills the window, so the status bar stands at its bottom edge. */
+[data-slot="sidebar-inset"] > div > .work-scroll {
+    min-height: calc(100svh - var(--work-header-h) - var(--work-status-h));
+}
+
+/* The toasts stand above the status bar. The library writes its offset inline, so this one needs the priority. */
+:root:has([data-status-bar]) [data-sonner-toaster] {
+    --offset-bottom: calc(var(--work-status-h) + 1rem) !important;
+}
+
 [data-density="comfortable"] {
     --work-row-h: 2.5rem;
     --work-pad-x: 1rem;
@@ -92,7 +108,7 @@
     .work-page {
         display: flex;
         flex-direction: column;
-        height: calc(100svh - var(--work-header-h));
+        height: calc(100svh - var(--work-header-h) - var(--work-status-h));
         min-height: 0;
     }
 
