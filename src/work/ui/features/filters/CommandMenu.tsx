@@ -9,12 +9,17 @@ import {
     viewPatch,
     viewsFor,
 } from "@app/work/ui/features/filters/filters";
+import { keyTarget } from "@app/work/ui/features/filters/ItemKeys";
 import { KeyCaps, KeySheet } from "@app/work/ui/features/filters/KeySheet";
 import { onPaletteRequest, type PaletteRequest } from "@app/work/ui/features/filters/palette";
+import { ItemChip, StateMenu } from "@app/work/ui/features/filters/StateMenu";
 import { useWebViews } from "@app/work/ui/features/filters/views-store";
-import { useCommands } from "@app/work/ui/lib/commands";
-import { workQuery } from "@app/work/ui/lib/hooks";
-import { useWorkKeys, WORK_KEYS, type WorkKeyId } from "@app/work/ui/lib/keys";
+import { WorkerMenu } from "@app/work/ui/features/filters/WorkerMenu";
+import { copyText } from "@app/work/ui/features/share/clipboard";
+import { currentCommands, runCommand, useCommands } from "@app/work/ui/lib/commands";
+import { openCreate } from "@app/work/ui/lib/create";
+import { useItem, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
+import { letterKeysOn, useWorkKeys, WORK_KEYS, type WorkKeyId } from "@app/work/ui/lib/keys";
 import { parseWorkSearch, patchWorkSearch, type WorkSearch, type WorkView } from "@app/work/ui/lib/search";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
@@ -28,9 +33,10 @@ import {
     CommandShortcut,
 } from "@genesiscz/utils/ui/components/command";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@genesiscz/utils/ui/components/dialog";
+import { ITEM_STATES } from "@genesiscz/utils/work/model/vocab";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface CommandMenuProps {
     /** The open project, when the page has one. */
@@ -43,21 +49,149 @@ const SEARCH_LIMIT = 12;
 /** The picked row takes the strong wash, not shadcn's accent: the dashboard keeps one accent, the primary. */
 const ITEM_CLASS = "data-[selected=true]:bg-[var(--work-wash-strong)] data-[selected=true]:text-foreground";
 
+/** The Item keys of the key table, which the menu offers for the item it acts on. */
+type ItemKeyId = Extract<(typeof WORK_KEYS)[number], { group: "Item" }>["id"];
+
+/** Their order in the menu: what changes the item leads, so Enter on an empty menu changes the state. */
+const ITEM_ACTION_ORDER: readonly ItemKeyId[] = [
+    "set-state",
+    "set-severity",
+    "set-tags",
+    "move",
+    "assign",
+    "claim",
+    "set-due",
+    "copy-ref",
+    "edit",
+    "create",
+    "create-child",
+    "select",
+    "order-up",
+    "order-down",
+];
+
+/** More words that find an action: "done" finds the state menu, "me" finds the worker menu. */
+const ACTION_WORDS: Partial<Record<ItemKeyId, string>> = {
+    "set-state": `${ITEM_STATES.join(" ")} finish confirm drop reopen accept release status`,
+    assign: "choose assign worker me",
+    "set-severity": "priority",
+    "set-tags": "labels",
+};
+
+const ACTIONS_GROUP = "Actions for this item";
+
+/** The command id each action has in the registry, kept on its row. */
+const ITEM_COMMAND_OF: Partial<Record<ItemKeyId, string>> = {
+    "set-state": "item-state",
+    "set-severity": "item-severity",
+    "set-tags": "item-tags",
+    assign: "item-assign",
+    claim: "item-claim",
+    "set-due": "item-due",
+};
+
+/** The commands the item keys register; the menu lists these actions itself, so it skips them. */
+const ITEM_COMMAND_IDS = new Set(Object.values(ITEM_COMMAND_OF));
+
+interface Pointed {
+    /** The item a key would act on. */
+    keys?: string;
+    /** The grid row the cursor is on. */
+    row?: string;
+}
+
+interface ItemPicker {
+    kind: "state" | "worker";
+    ref: string;
+}
+
+/** The item of the URL: the item page's ref, else the open detail of a view. */
+function openItemOf(pathname: string, search: unknown): string | undefined {
+    const page = /^\/item\/([^/]+)/.exec(pathname)?.[1];
+
+    if (page !== undefined) {
+        return decodeURIComponent(page);
+    }
+
+    const item = typeof search === "object" && search !== null && "item" in search ? search.item : undefined;
+    return typeof item === "string" && item !== "" ? item : undefined;
+}
+
+/** Sends a key of the table to the page, so an action that only the grid can run goes through its own handler. */
+function pressKeys(keys: string): void {
+    const parts = keys.split("+");
+    const last = parts.pop() ?? "";
+    const shiftKey = parts.includes("shift");
+    const named: Record<string, string> = { arrowup: "ArrowUp", arrowdown: "ArrowDown" };
+
+    window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+            key: named[last] ?? (shiftKey ? last.toUpperCase() : last),
+            shiftKey,
+            altKey: parts.includes("alt"),
+            bubbles: true,
+            cancelable: true,
+        })
+    );
+}
+
+/** The ref of the grid row the cursor is on, when a grid is on screen. */
+function cursorRowRef(): string | undefined {
+    return document.querySelector<HTMLElement>(".work-main [data-focused] [data-task-id]")?.dataset.taskId;
+}
+
 /** The command menu (`.` and mod+k) and the key sheet (`?`). Mounted once in the shell, on every page. */
 export function CommandMenu({ project }: CommandMenuProps) {
     const [open, setOpen] = useState(false);
     const [sheet, setSheet] = useState(false);
     const [request, setRequest] = useState<PaletteRequest>({});
+    const [picker, setPicker] = useState<ItemPicker>();
+    // Read when the menu opens, while the page still has the focus: what the item keys and the grid cursor point at.
+    const [pointed, setPointed] = useState<Pointed>({});
+    // A key press to send once the menu has closed, so the dialog it opens does not lose the focus to the menu.
+    const afterClose = useRef<(() => void) | undefined>(undefined);
     const navigate = useNavigate();
+    const location = useRouterState({ select: (state) => state.location });
+    const openItem = openItemOf(location.pathname, location.search);
+
+    /** The item a key would act on now; read before the menu takes the focus. */
+    const itemNow = (): string | undefined => {
+        // Only a view with item keys has a grid cursor; elsewhere a remembered row would be a stale one.
+        const hasKeys = currentCommands().some((command) => command.id === "item-state");
+        return hasKeys && !location.pathname.startsWith("/item/") ? keyTarget(openItem) : openItem;
+    };
+
+    const withItem = (next: PaletteRequest): PaletteRequest => {
+        if (next.only !== undefined) {
+            return next;
+        }
+
+        const live = itemNow();
+        setPointed({ keys: live, row: cursorRowRef() });
+        return { ...next, item: next.item ?? live };
+    };
+
+    const withItemRef = useRef(withItem);
+    withItemRef.current = withItem;
 
     useWorkKeys({
         palette: () => {
-            setRequest({});
+            setRequest(withItem({}));
             setOpen(true);
         },
         "palette-mod": () => {
-            setRequest({});
+            if (!open) {
+                setRequest(withItem({}));
+            }
+
             setOpen((was) => !was);
+        },
+        "copy-ref": () => {
+            const ref = itemNow();
+
+            if (ref !== undefined) {
+                void copyText(ref, `Copied ${ref}`);
+            }
         },
         help: () => setSheet((was) => !was),
         // The places: here, in the shell, so they work on every page, not only where the filter bar is.
@@ -76,7 +210,7 @@ export function CommandMenu({ project }: CommandMenuProps) {
     useEffect(
         () =>
             onPaletteRequest((next) => {
-                setRequest(next);
+                setRequest(withItemRef.current(next));
                 setOpen(true);
             }),
         []
@@ -89,6 +223,15 @@ export function CommandMenu({ project }: CommandMenuProps) {
                     showCloseButton={false}
                     className="top-[18%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl"
                     data-e2e="work-command-menu"
+                    onCloseAutoFocus={() => {
+                        const run = afterClose.current;
+                        afterClose.current = undefined;
+
+                        // After the dialog has put the focus back on the page.
+                        if (run !== undefined) {
+                            setTimeout(run, 0);
+                        }
+                    }}
                     // Escape closes the menu only; without the mark the bulk bar would also clear the selection.
                     onEscapeKeyDown={(event) => {
                         event.preventDefault();
@@ -102,7 +245,12 @@ export function CommandMenu({ project }: CommandMenuProps) {
                     <Palette
                         project={project}
                         request={request}
+                        pointed={pointed}
                         onDone={() => setOpen(false)}
+                        onPick={setPicker}
+                        onAfterClose={(run) => {
+                            afterClose.current = run;
+                        }}
                         onShowKeys={() => {
                             setOpen(false);
                             setSheet(true);
@@ -110,6 +258,12 @@ export function CommandMenu({ project }: CommandMenuProps) {
                     />
                 </DialogContent>
             </Dialog>
+            {picker?.kind === "state" && (
+                <StateMenu key={picker.ref} refs={[picker.ref]} onDone={() => setPicker(undefined)} />
+            )}
+            {picker?.kind === "worker" && (
+                <WorkerMenu key={picker.ref} refs={[picker.ref]} onDone={() => setPicker(undefined)} />
+            )}
             <KeySheet open={sheet} onOpenChange={setSheet} />
         </>
     );
@@ -119,6 +273,8 @@ interface PaletteCommand {
     id: string;
     group: string;
     label: string;
+    /** More words that find the row. */
+    words?: string;
     keys?: string;
     run: () => void;
 }
@@ -148,11 +304,15 @@ function useSettled(value: string, ms: number): string {
 interface PaletteProps {
     project?: string;
     request: PaletteRequest;
+    pointed: Pointed;
     onDone: () => void;
+    onPick: (picker: ItemPicker) => void;
+    /** Runs a step when the menu is gone from the page. */
+    onAfterClose: (run: () => void) => void;
     onShowKeys: () => void;
 }
 
-function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
+function Palette({ project, request, pointed, onDone, onPick, onAfterClose, onShowKeys }: PaletteProps) {
     const navigate = useNavigate();
     const pathname = useRouterState({ select: (state) => state.location.pathname });
     const { settings } = useWorkSettings();
@@ -171,6 +331,12 @@ function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
         placeholderData: keepPreviousData,
     });
     const onWorkspace = project !== undefined && /^\/p\/[^/]+\/?$/.test(pathname);
+    const rawSearch = useRouterState({ select: (state) => state.location.search });
+    const itemRef = request.only === undefined ? request.item : undefined;
+    const acted = useItem(itemRef).data?.item;
+    const itemProject = acted?.project ?? project;
+    const itemSettings = useWorkSettings(itemProject).settings;
+    const claim = useWorkWrite("claim");
 
     const goWorkspace = (patch: Partial<WorkSearch>): void => {
         if (project === undefined) {
@@ -200,10 +366,84 @@ function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
         });
     };
 
-    const commands: PaletteCommand[] = [];
+    const actions: PaletteCommand[] = itemRef === undefined ? [] : itemActions(itemRef);
 
-    // The registry's commands first (New item, Undo): every view and the shell register what they can do now.
+    function itemActions(ref: string): PaletteCommand[] {
+        const claimsOnAssign = itemSettings.assignKey === "claim";
+        const view = onWorkspace ? (parseWorkSearch(rawSearch).view ?? itemSettings.defaultView) : undefined;
+        const onRow = pointed.row === ref;
+
+        /** An action only the item keys can open: it runs their command, which acts on the item a key would. */
+        const byCommand = (id: string): (() => void) | undefined =>
+            pointed.keys === ref && registered.some((command) => command.id === id)
+                ? () => void runCommand(id)
+                : undefined;
+
+        /** An action only the grid can run: its own key, sent once the menu is gone. */
+        const byGridKey = (id: ItemKeyId): (() => void) | undefined => {
+            const keys = keysOf(id);
+
+            if (!onRow || keys === undefined || (!keys.includes("+") && !letterKeysOn())) {
+                return undefined;
+            }
+
+            return () => onAfterClose(() => pressKeys(keys));
+        };
+
+        const ordering = (id: ItemKeyId) => (view === "tree" ? byGridKey(id) : undefined);
+        const runs: Record<ItemKeyId, (() => void) | undefined> = {
+            "set-state": () => onPick({ kind: "state", ref }),
+            "set-severity": byCommand("item-severity"),
+            "set-tags": byCommand("item-tags"),
+            "set-due": byCommand("item-due"),
+            assign: () => onPick({ kind: "worker", ref }),
+            claim: () => claim.mutate({ params: { ref }, call: { project: itemProject } }),
+            "copy-ref": () => void copyText(ref, `Copied ${ref}`),
+            move: byGridKey("move"),
+            edit: byGridKey("edit"),
+            create: byGridKey("create"),
+            "create-child": byGridKey("create-child") ?? (() => openCreate({ project: itemProject, parent: ref })),
+            select: byGridKey("select"),
+            "order-up": ordering("order-up"),
+            "order-down": ordering("order-down"),
+        };
+        // With the claim setting the A key claims, so it is the claim row's key.
+        const keyed: Partial<Record<ItemKeyId, ItemKeyId | undefined>> = claimsOnAssign
+            ? { assign: undefined, claim: "assign" }
+            : {};
+
+        return ITEM_ACTION_ORDER.flatMap((id) => {
+            const run = runs[id];
+            const spec = WORK_KEYS.find((entry) => entry.id === id);
+
+            if (run === undefined || spec === undefined) {
+                return [];
+            }
+
+            const keyOf = id in keyed ? keyed[id] : id;
+
+            return [
+                {
+                    id: ITEM_COMMAND_OF[id] ?? `item-${id}`,
+                    group: ACTIONS_GROUP,
+                    label: spec.label,
+                    words: ACTION_WORDS[id],
+                    keys: keyOf === undefined ? undefined : keysOf(keyOf),
+                    run,
+                },
+            ];
+        });
+    }
+
+    const commands: PaletteCommand[] = [...actions];
+
+    // The registry's commands next (New item, Undo): every view and the shell register what they can do now.
     for (const command of registered) {
+        // The actions above already list what the item keys and the create host register for the item.
+        if (actions.length > 0 && (ITEM_COMMAND_IDS.has(command.id) || command.id === "create-child")) {
+            continue;
+        }
+
         if (command.when?.() !== false) {
             commands.push({
                 id: command.id,
@@ -266,7 +506,13 @@ function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
     }
 
     commands.push(
-        { id: "go-overview", group: "Go to", label: "Overview", run: () => void navigate({ to: "/" }) },
+        {
+            id: "go-overview",
+            group: "Go to",
+            label: "Overview",
+            keys: keysOf("go-overview"),
+            run: () => void navigate({ to: "/" }),
+        },
         {
             id: "go-my-work",
             group: "Go to",
@@ -302,16 +548,48 @@ function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
     const shown = commands.filter(
         (command) =>
             (request.only === undefined || command.group === request.only) &&
-            matchesQuery(`${command.label} ${command.group}`, query)
+            matchesQuery(`${command.label} ${command.group} ${command.words ?? ""}`, query)
     );
     const named = [...new Set(shown.map((command) => command.group))];
-    // The recent places lead the menu (M2-18): they are what an empty query most often looks for.
-    const groups = named.includes("Recent") ? ["Recent", ...named.filter((group) => group !== "Recent")] : named;
+    // With an item the menu reads: its actions, then the places. Without one, the recent places lead (M2-18):
+    // they are what an empty query most often looks for.
+    const leading = itemRef === undefined ? ["Recent"] : [ACTIONS_GROUP, "Go to", "View"];
+    const groups = [
+        ...leading.filter((group) => named.includes(group)),
+        ...named.filter((group) => !leading.includes(group)),
+    ];
     const found = searching ? foundItems(items.data ?? []) : [];
     const rows = [...found.filter((row) => row.project === project), ...found.filter((row) => row.project !== project)];
 
+    const itemsGroup = rows.length > 0 && (
+        <CommandGroup heading="Items in every project">
+            {rows.map((row) => (
+                <CommandItem
+                    className={ITEM_CLASS}
+                    key={row.ref}
+                    value={`item-${row.ref}`}
+                    data-ref={row.ref}
+                    onSelect={() => {
+                        openItem(row.ref, row.project);
+                        onDone();
+                    }}
+                >
+                    {row.state !== undefined && <StateGlyph state={row.state} />}
+                    <span className="work-row-title">{row.title}</span>
+                    {row.project !== undefined && <span className="work-ref">{row.project}</span>}
+                    <span className="work-ref">{row.ref}</span>
+                </CommandItem>
+            ))}
+        </CommandGroup>
+    );
+
     return (
         <Command shouldFilter={false} loop className="bg-background">
+            {itemRef !== undefined && (
+                <div className="flex min-w-0 flex-col border-border border-b px-3 py-2" data-e2e="work-command-item">
+                    <ItemChip refs={[itemRef]} title={acted?.title} state={acted?.state} />
+                </div>
+            )}
             <CommandInput
                 placeholder={
                     request.only === "Projects" ? "Jump to a project" : "Find an item in any project, or run a command"
@@ -351,27 +629,7 @@ function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
                 {searching && items.isPending && (
                     <p className="px-4 py-2 text-muted-foreground text-xs">Searching items…</p>
                 )}
-                {rows.length > 0 && (
-                    <CommandGroup heading="Items in every project">
-                        {rows.map((row) => (
-                            <CommandItem
-                                className={ITEM_CLASS}
-                                key={row.ref}
-                                value={`item-${row.ref}`}
-                                data-ref={row.ref}
-                                onSelect={() => {
-                                    openItem(row.ref, row.project);
-                                    onDone();
-                                }}
-                            >
-                                {row.state !== undefined && <StateGlyph state={row.state} />}
-                                <span className="work-row-title">{row.title}</span>
-                                {row.project !== undefined && <span className="work-ref">{row.project}</span>}
-                                <span className="work-ref">{row.ref}</span>
-                            </CommandItem>
-                        ))}
-                    </CommandGroup>
-                )}
+                {itemRef === undefined && itemsGroup}
                 {groups.map((group) => (
                     <CommandGroup key={group} heading={group}>
                         {shown
@@ -400,6 +658,7 @@ function Palette({ project, request, onDone, onShowKeys }: PaletteProps) {
                             ))}
                     </CommandGroup>
                 ))}
+                {itemRef !== undefined && itemsGroup}
                 {/* Typed words always have a next step: the search page, with every project and the text (round 4). */}
                 {request.only === undefined && query.trim() !== "" && (
                     <CommandGroup heading="Search">
