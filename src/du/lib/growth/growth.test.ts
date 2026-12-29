@@ -245,6 +245,45 @@ describe.if(process.platform === "darwin")("an incremental index", () => {
         expect(growthLines(report).join("\n")).toContain("+5.2 MB");
     });
 
+    it("compares with the snapshot nearest to --since, and refuses a moment it cannot read", async () => {
+        fresh("nearest");
+        const root: GrowthRoot = { path: tree, db: join(work, "n.db") };
+        const now = Date.now();
+        const at = async (hoursAgo: number, bytes: number): Promise<void> => {
+            oldFile(join(tree, `b/${hoursAgo}`), bytes);
+            await buildIndex({
+                db: root.db,
+                root: tree,
+                minDirBytes: 0,
+                snapshotFloor: 0,
+                minFreeBytes: 0,
+                now: () => now - hoursAgo * HOUR,
+            });
+        };
+        await at(190, MB);
+        await at(2, 2 * MB);
+        await at(0, 4 * MB);
+        const since = (when: string) => readGrowth([root], { since: when, limit: 5, minDelta: 0, now: () => now });
+
+        expect(since("1h").since_ms).toBe(now - 2 * HOUR);
+        expect(since("1h").rows[0]).toMatchObject({ path: join(tree, "b"), delta: 4 * MB });
+        rmSync(join(tree, "disk"), { recursive: true });
+        await buildIndex({
+            db: root.db,
+            root: tree,
+            minDirBytes: 0,
+            snapshotFloor: 0,
+            minFreeBytes: 0,
+            now: () => now,
+        });
+        expect(since("1h").rows).toContainEqual(
+            expect.objectContaining({ path: join(tree, "disk"), status: "shrunk", private_delta: -2 * MB })
+        );
+        expect(since("7d").since_ms).toBe(now - 190 * HOUR);
+        expect(since("7d").rows[0]).toMatchObject({ path: join(tree, "b"), delta: 6 * MB });
+        expect(() => since("yesterday-ish")).toThrow("--since takes");
+    });
+
     it("refreshes each root into its own database and keeps the snapshot", async () => {
         fresh("roots");
         const roots = ["a", "c"].map((name) => ({ path: join(tree, name), db: join(work, `${name}.db`) }));

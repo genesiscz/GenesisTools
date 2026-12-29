@@ -203,7 +203,8 @@ export function diffIndex(opts: DiffOptions): DiffResult {
                 status: "shrunk",
                 files_delta: -before.files,
                 approx: true,
-                ...privateDelta(before.private_bytes, null),
+                // Gone, or below the floor: at most this much real space came back.
+                ...privateDelta(before.private_bytes, 0),
             });
         }
 

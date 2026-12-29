@@ -44,6 +44,7 @@ Every verb runs on macOS only. On another platform each one exits 2 with an expl
 | `index update` | Re-walk only the regions that hold the given paths |
 | `index query` | One directory with its children and largest files, a global top list, or `--info` |
 | `index diff` | What grew and shrank between two snapshots |
+| `growth` | What filled the disk since a snapshot, in real bytes; `growth roots`, `growth schedule` (off until you turn it on) |
 | `index schedule` | Register or remove the nightly index build with `tools daemon` (02:15) |
 | `bench [dir]` | Time the C engine, the Bun engine and `du -sh`, with a byte-for-byte cross-check |
 
@@ -418,7 +419,7 @@ Folders that grew, shrank, appeared or went, between two snapshots.
 What filled the disk since an earlier moment, up to now.
 
 ```bash
-tools du growth                     # since the newest snapshot that is at least a day old
+tools du growth                     # since the snapshot nearest to a day ago
 tools du growth --since 3h          # since this morning
 tools du growth --no-refresh        # answer from the last snapshot in half a second, without looking at the disk
 tools du growth roots --add /opt    # watch one more folder

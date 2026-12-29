@@ -76,6 +76,10 @@ export function growthLines(report: GrowthReport): string[] {
         )
     );
 
+    if (report.rows.some((row) => realCell(row) === "?")) {
+        lines.push(pc.dim("? : the older snapshot did not store real bytes yet."));
+    }
+
     if (report.truncated) {
         lines.push(pc.dim("More folders changed; raise --limit or lower --min-delta."));
     }
@@ -143,7 +147,7 @@ export function registerGrowthCommands(program: Command): void {
     const growth = program
         .command("growth")
         .description("What filled the disk since a snapshot, up to now: real bytes per folder, clones not counted")
-        .option("--since <when>", "Compare with the newest snapshot at or before this: 3h, 2d, or an ISO date", "24h")
+        .option("--since <when>", "Compare with the snapshot nearest to this: 3h, 2d, or an ISO date", "24h")
         .option("--no-refresh", "Answer from the last snapshot at once, without looking at the disk")
         .option("--full", "List every folder again, not only the changed ones")
         .option("--limit <n>", "At most this many folders", intOpt("--limit", { min: 1 }), 25)
