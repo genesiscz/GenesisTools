@@ -19,6 +19,7 @@ interface SideRow {
     dir_id: number;
     alloc_bytes: number;
     files: number;
+    private_bytes: number | null;
 }
 
 export interface DiffOptions {
@@ -31,6 +32,8 @@ export interface DiffOptions {
     limit?: number;
     /** `leaf` drops an ancestor row when one descendant row explains at least 80% of its delta. */
     attribute?: "leaf" | "all";
+    /** Also compare private bytes (`private_delta`), which tell real growth from clones. */
+    withPrivate?: boolean;
     now?: () => number;
 }
 
@@ -86,6 +89,14 @@ function pickSnapshot(all: SnapshotRow[], spec: string | undefined, now: number,
     return atOrBefore[atOrBefore.length - 1] ?? all[0];
 }
 
+/** An index this build has not written yet has snapshots without the column; its private side is then unknown. */
+function snapshotsHavePrivate(db: Database): boolean {
+    return db
+        .query<{ name: string }, []>("SELECT name FROM pragma_table_info('snapshot_dirs')")
+        .all()
+        .some((column) => column.name === "private_bytes");
+}
+
 function sideMap(rows: SideRow[]): Map<number, SideRow> {
     return new Map(rows.map((r) => [r.dir_id, r]));
 }
@@ -112,22 +123,27 @@ export function diffIndex(opts: DiffOptions): DiffResult {
             live ? Number(getMeta(db, "min_dir_bytes") ?? INDEX_DEFAULTS.minDirBytes) : 0
         );
 
+        const storedPrivate = snapshotsHavePrivate(db) ? "private_bytes" : "NULL";
+        const privateDelta = (before: number | null, after: number | null): Pick<DiffRowOut, "private_delta"> =>
+            opts.withPrivate ? { private_delta: before === null || after === null ? null : after - before } : {};
         const fromRows = sideMap(
             db
-                .query<SideRow, [number]>("SELECT dir_id, alloc_bytes, files FROM snapshot_dirs WHERE snapshot_id = ?")
+                .query<SideRow, [number]>(
+                    `SELECT dir_id, alloc_bytes, files, ${storedPrivate} AS private_bytes FROM snapshot_dirs WHERE snapshot_id = ?`
+                )
                 .all(fromSnap.id)
         );
         const toRows = sideMap(
             live
                 ? db
                       .query<SideRow, [number, number]>(
-                          `SELECT id AS dir_id, alloc_bytes, files FROM dirs WHERE (flags & ${DIR_FLAGS.gone}) = 0
+                          `SELECT id AS dir_id, alloc_bytes, files, private_bytes FROM dirs WHERE (flags & ${DIR_FLAGS.gone}) = 0
                            AND (alloc_bytes >= ? OR id IN (SELECT dir_id FROM snapshot_dirs WHERE snapshot_id = ?))`
                       )
                       .all(floor, fromSnap.id)
                 : db
                       .query<SideRow, [number]>(
-                          "SELECT dir_id, alloc_bytes, files FROM snapshot_dirs WHERE snapshot_id = ?"
+                          `SELECT dir_id, alloc_bytes, files, ${storedPrivate} AS private_bytes FROM snapshot_dirs WHERE snapshot_id = ?`
                       )
                       .all(toSnap?.id ?? 0)
         );
@@ -153,6 +169,7 @@ export function diffIndex(opts: DiffOptions): DiffResult {
                     status: delta > 0 ? "grown" : "shrunk",
                     files_delta: after.files - before.files,
                     approx: false,
+                    ...privateDelta(before.private_bytes, after.private_bytes),
                 });
                 continue;
             }
@@ -167,6 +184,7 @@ export function diffIndex(opts: DiffOptions): DiffResult {
                 status: isNew ? "new" : "grown",
                 files_delta: after.files,
                 approx: !isNew,
+                ...privateDelta(isNew ? 0 : null, after.private_bytes),
             });
         }
 
@@ -185,6 +203,7 @@ export function diffIndex(opts: DiffOptions): DiffResult {
                 status: "shrunk",
                 files_delta: -before.files,
                 approx: true,
+                ...privateDelta(before.private_bytes, null),
             });
         }
 

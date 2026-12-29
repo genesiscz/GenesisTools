@@ -365,6 +365,10 @@ export function registerIndexCommands(program: Command): void {
             "Snapshot folders of at least this size (default 64 MiB)",
             intOpt("--snapshot-floor", { min: 0 })
         )
+        .option(
+            "--incremental",
+            "List only the folders that changed since the last walk, from a state file beside the database (about 75 bytes per folder); everything once a week"
+        )
         .option("--reset", "Drop the existing rows first (needed to change the root of a database)")
         .option("--stop-on-stdin", "Cancel when stdin reaches EOF")
         .addOption(stallOption())
@@ -383,6 +387,7 @@ export function registerIndexCommands(program: Command): void {
                     includeCloud?: boolean;
                     snapshot: boolean;
                     snapshotFloor?: number;
+                    incremental?: boolean;
                     reset?: boolean;
                     stopOnStdin?: boolean;
                     minFreeGb?: string;
@@ -406,6 +411,7 @@ export function registerIndexCommands(program: Command): void {
                                     includeCloud: opts.includeCloud,
                                     snapshot: opts.snapshot,
                                     snapshotFloor: opts.snapshotFloor,
+                                    incremental: opts.incremental ? {} : undefined,
                                     reset: opts.reset,
                                     stallSeconds: opts.stallSeconds,
                                     minFreeBytes:

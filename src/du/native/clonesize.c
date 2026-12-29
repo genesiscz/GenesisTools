@@ -2974,7 +2974,9 @@ typedef struct {
     uint64_t compressed_files, compressed_logical, compressed_alloc;
     uint64_t max_file;          // largest datalength in the subtree
     int64_t  newest_mtime_s;    // newest file mtime in the subtree
+    int64_t  ctime_ns;          // the directory's own change time, read before its listing (--state-out)
     uint8_t  stored;
+    uint8_t  reusable;          // its listing may stand in for the next walk (see the state file)
 } INode;
 
 #define IDX_F_DENIED     1u
@@ -3015,8 +3017,8 @@ typedef struct {
 } IdxOut;
 typedef struct { char *name; uint64_t fileid; } IdxKeep;
 
-static struct attrlist g_idx_al;
-static uint64_t g_idx_alopt;
+static struct attrlist g_idx_al, g_idx_al_plain;   // with PRIVATESIZE when asked for, and always without
+static uint64_t g_idx_alopt, g_idx_alopt_plain;
 static int      g_idx_private = 1;
 static uint64_t g_idx_min_dir = 1048576;
 static uint64_t g_idx_big_floor = 8388608;
@@ -3034,6 +3036,47 @@ static pthread_mutex_t g_idx_lastmtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_idx_progmtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  g_idx_progcv  = PTHREAD_COND_INITIALIZER;
 static int      g_idx_walking = 0;
+
+// Directory state (--state-in / --state-out), what makes a repeated walk cheap.
+//
+// A directory's change time moves when an entry is added, removed or renamed in it, and nothing sets it back. So a
+// walk that finds the change time of the last listing takes that listing's sums and subdirectory names from the state
+// file, and pays one lstat() instead of open + getattrlistbulk over every file.
+//
+// What the change time does NOT show is a file that grows in place. A directory is therefore listed every time when
+//   - a file in it was written within IDX_HOT_S before its listing (a log that is being written now), or
+//   - it holds a file of IDX_STATE_MAX_FILE or more (a database, a disk image, a finished log that is opened again).
+// A small old file that starts to grow is missed until its directory changes or a walk without --state-in runs, which
+// is why the caller makes a full walk once a week. Private sizes cost more than the rest of a listing together, so a
+// directory that is only listed again for a growing file keeps its private sum and adds what its files grew: bytes
+// written in place are shared with nobody. A clone made or deleted elsewhere changes private sizes without touching
+// this directory; that too waits for the full walk.
+//
+// The file is a header, fixed records in node order (a parent before its children) and the names. It is only valid for
+// the same root, volume, excludes, private and cloud setting (`key`), and it is read on the Mac that wrote it.
+#define IDX_STATE_MAGIC    0x3153444c44554754ull   // "TGUDLDS1"
+#define IDX_STATE_MAX_FILE 1048576ull
+#define IDX_HOT_S          86400
+#define IDX_BLOCK          4096ull
+typedef struct { uint64_t magic, key, fsid, nrec, names; int64_t written_s; } IdxStateHead;
+typedef struct {
+    uint64_t fileid;
+    int64_t  ctime_ns;
+    uint64_t dlen;
+    uint32_t alloc_blk, priv_blk, files, max_file;
+    int32_t  newest_s, parent;
+    uint32_t name;             // offset into the names
+    uint32_t flags;            // IDX_REC_* bits
+} IdxStateRec;
+#define IDX_REC_REUSABLE 1u    // stands in for the listing while the change time holds
+#define IDX_REC_SUMS     2u    // the sums fit their fields
+static const char *g_idx_state_in = NULL, *g_idx_state_out = NULL;
+static const IdxStateRec *g_srec = NULL;
+static const char *g_snames = NULL;
+static uint32_t  g_nsrec = 0, *g_sslot = NULL, g_smask = 0;   // open addressing by fileid; a slot holds record + 1
+static int32_t  *g_sfirst = NULL, *g_snext = NULL;            // each record's children
+static uint64_t  g_idx_reused = 0;
+static const char *g_idx_state_note = "off";                  // what became of --state-in, for the last line
 
 // Stall watchdog. macOS can hold an open() of another app's data (a container under
 // ~/Library/Containers) until the user answers a privacy prompt; measured 2026-10-13:
@@ -3174,9 +3217,11 @@ static void idx_setup_attrlist(void) {
     memset(&g_idx_al, 0, sizeof g_idx_al);
     g_idx_al.bitmapcount = ATTR_BIT_MAP_COUNT;
     g_idx_al.commonattr  = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE |
-                           ATTR_CMN_MODTIME | ATTR_CMN_FLAGS | ATTR_CMN_FILEID;
+                           ATTR_CMN_MODTIME | ATTR_CMN_CHGTIME | ATTR_CMN_FLAGS | ATTR_CMN_FILEID;
     g_idx_al.fileattr    = ATTR_FILE_LINKCOUNT | ATTR_FILE_ALLOCSIZE | ATTR_FILE_DATALENGTH;
     g_idx_alopt = FSOPT_PACK_INVAL_ATTRS | FSOPT_NOFOLLOW;
+    g_idx_al_plain = g_idx_al;
+    g_idx_alopt_plain = g_idx_alopt;
     if (g_idx_private) {
         // PRIVATESIZE doubles the kernel cost per entry (see --bigfiles), so it is opt-out.
         g_idx_al.forkattr = ATTR_CMNEXT_PRIVATESIZE;
@@ -3258,12 +3303,156 @@ static void idx_big_offer(IdxOut *t, IdxBig candidate) {
     t->big[pos] = candidate;
 }
 
+static uint64_t idx_mix(uint64_t x) { x ^= x >> 33; x *= 0xff51afd7ed558ccdull; x ^= x >> 33; return x; }
+
+static uint64_t idx_fnv(uint64_t h, const char *s) {
+    for (; *s; s++) { h ^= (uint8_t)*s; h *= 1099511628211ull; }
+    return (h ^ 0xff) * 1099511628211ull;
+}
+
+/** What a state file must agree on with this walk: anything that changes which directories are seen or what is summed. */
+static uint64_t idx_state_key(const char *root) {
+    uint64_t h = idx_fnv(14695981039346656037ull, root);
+    h = idx_fnv(h, g_idx_private ? "private" : "plain");
+    h = idx_fnv(h, g_skip_cloud ? "skip-cloud" : "cloud");
+    for (int i = 0; i < g_nexcludes; i++) h = idx_fnv(h, g_excludes[i]);
+    return h;
+}
+
+/** Maps the state file and builds its lookup. Any mismatch leaves the walk full and says why in the last line. */
+static void idx_load_state(const char *root, uint64_t fsid) {
+    int fd = open(g_idx_state_in, O_RDONLY);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0) { g_idx_state_note = "missing"; if (fd >= 0) close(fd); return; }
+    if ((uint64_t)st.st_size < sizeof(IdxStateHead)) { g_idx_state_note = "damaged"; close(fd); return; }
+    const char *map = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (map == MAP_FAILED) { g_idx_state_note = "unreadable"; return; }
+    const IdxStateHead *h = (const IdxStateHead *)map;
+    if (h->magic != IDX_STATE_MAGIC || h->nrec >= INT32_MAX || h->names > UINT32_MAX ||
+        (uint64_t)st.st_size != sizeof(*h) + h->nrec * sizeof(IdxStateRec) + h->names) { g_idx_state_note = "damaged"; return; }
+    if (h->key != idx_state_key(root) || h->fsid != fsid) { g_idx_state_note = "other-options"; return; }
+    const IdxStateRec *rec = (const IdxStateRec *)(map + sizeof(*h));
+    const char *names = (const char *)(rec + h->nrec);
+    uint32_t n = (uint32_t)h->nrec, slots = 1024;
+    if (h->names == 0 || names[h->names - 1] != '\0') { g_idx_state_note = "damaged"; return; }
+    while (slots < n * 2u && slots < (1u << 31)) slots <<= 1;
+    g_sslot = calloc(slots, sizeof(uint32_t));
+    g_sfirst = malloc((size_t)n * sizeof(int32_t));
+    g_snext = malloc((size_t)n * sizeof(int32_t));
+    if (!g_sslot || !g_sfirst || !g_snext) { g_idx_state_note = "no-memory"; return; }
+    g_smask = slots - 1;
+    memset(g_sfirst, 0xff, (size_t)n * sizeof(int32_t));
+    for (uint32_t i = 0; i < n; i++) {
+        g_snext[i] = -1;
+        if (rec[i].name >= h->names || rec[i].parent >= (int32_t)i) { g_idx_state_note = "damaged"; return; }
+        if (rec[i].parent >= 0) { g_snext[i] = g_sfirst[rec[i].parent]; g_sfirst[rec[i].parent] = (int32_t)i; }
+        uint32_t s = (uint32_t)idx_mix(rec[i].fileid) & g_smask;
+        while (g_sslot[s]) s = (s + 1) & g_smask;
+        g_sslot[s] = i + 1;
+    }
+    g_nsrec = n;
+    g_snames = names;
+    g_srec = rec;
+    g_idx_state_note = "used";
+}
+
+/** The state's record of a directory that carries every bit of `flags`, or -1. */
+static int32_t idx_state_rec(uint64_t fileid, uint32_t flags) {
+    uint32_t s = (uint32_t)idx_mix(fileid) & g_smask;
+    while (g_sslot[s] && g_srec[g_sslot[s] - 1].fileid != fileid) s = (s + 1) & g_smask;
+    return g_sslot[s] && (g_srec[g_sslot[s] - 1].flags & flags) == flags ? (int32_t)(g_sslot[s] - 1) : -1;
+}
+
+/** Copies a record's sums into `me` and counts the directory. The caller holds the worker's lock. */
+static void idx_take_rec(IdxOut *t, INode *me, const IdxStateRec *rec) {
+    me->ctime_ns = rec->ctime_ns;
+    me->alloc = rec->alloc_blk * IDX_BLOCK;
+    me->priv = rec->priv_blk * IDX_BLOCK;
+    me->dlen = rec->dlen;
+    me->files = rec->files;
+    me->max_file = rec->max_file;
+    me->newest_mtime_s = rec->newest_s;
+    me->reusable = 1;
+    t->dirs++;
+    __atomic_add_fetch(&g_idx_files, me->files, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_idx_dirs, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_idx_bytes, me->alloc, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_idx_reused, 1, __ATOMIC_RELAXED);
+}
+
+/** The same for a child seen in its parent's listing, when it has no subdirectories. The caller holds the worker's lock. */
+static int idx_reuse_leaf(IdxOut *t, int node, int64_t ctime_ns) {
+    INode *me = inode(node);
+    int32_t r = idx_state_rec(me->fileid, IDX_REC_REUSABLE);
+    if (r < 0 || g_sfirst[r] >= 0 || g_srec[r].ctime_ns != ctime_ns) return 0;
+    idx_take_rec(t, me, &g_srec[r]);
+    return 1;
+}
+
+/** Fills `node` from the state when its directory has not changed since it was listed. Returns 0 to list it. */
+static int idx_reuse_dir(IdxOut *t, const char *dirpath, int node) {
+    INode *me = inode(node);
+    int32_t r = idx_state_rec(me->fileid, IDX_REC_REUSABLE);
+    if (r < 0) return 0;
+    const IdxStateRec *rec = &g_srec[r];
+    // One lstat() per subdirectory beats listing this one for their change times: 35 s against 51 s for 1.66 million
+    // folders, because a listing pays for every file in it too (2026-12-29, benchmarks-du.md).
+    struct stat st;
+    if (lstat(dirpath, &st) != 0 || !S_ISDIR(st.st_mode) || (uint64_t)st.st_ino != rec->fileid || (st.st_flags & SF_DATALESS)) return 0;
+    int64_t ctime_ns = (int64_t)st.st_ctimespec.tv_sec * 1000000000ll + st.st_ctimespec.tv_nsec;
+    if (ctime_ns != rec->ctime_ns) return 0;
+    if (!idx_claim(t)) return 0;   // given up meanwhile: the listing path sees it too and ends the worker
+    me->dir_mtime_ms = (int64_t)st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000;
+    idx_take_rec(t, me, rec);
+    for (int32_t c = g_sfirst[r]; c >= 0; c = g_snext[c]) {
+        const char *name = g_snames + g_srec[c].name;
+        char *sub = idx_child_path(dirpath, name);
+        uint32_t fl = g_nforeign && idx_in_list(sub, g_foreign_mounts, g_nforeign) ? IDX_F_MOUNT : 0;
+        int child = idx_intern(node, name, g_srec[c].fileid, 0, fl);
+        if (fl) { free(sub); continue; }
+        if (__atomic_load_n(&g_idx_ngated, __ATOMIC_ACQUIRE) && idx_is_gated(node)) { idx_report_blocked(child, sub, 0); free(sub); continue; }
+        q_push(sub, -1, child, 0, 0);
+    }
+    t->state = 0;
+    pthread_mutex_unlock(&t->mtx);
+    return 1;
+}
+
+/** Writes every node's own sums (before the roll-up). Returns 0, and leaves no file, when it cannot be written. */
+static int idx_save_state(const char *root, uint64_t fsid) {
+    FILE *f = fopen(g_idx_state_out, "w");
+    if (!f) { fprintf(stderr, "index state %s: %s\n", g_idx_state_out, strerror(errno)); return 0; }
+    setvbuf(f, NULL, _IOFBF, 1 << 20);
+    int nn = g_inn;
+    IdxStateHead h = { IDX_STATE_MAGIC, idx_state_key(root), fsid, (uint64_t)nn, 0, (int64_t)time(NULL) };
+    for (int id = 0; id < nn; id++) h.names += strlen(inode(id)->name) + 1;
+    int ok = h.names <= UINT32_MAX && fwrite(&h, sizeof h, 1, f) == 1;
+    uint32_t at = 0;
+    for (int id = 0; ok && id < nn; id++) {
+        const INode *n = inode(id);
+        uint64_t ab = n->alloc / IDX_BLOCK, pb = n->priv / IDX_BLOCK;
+        int fits = ab <= UINT32_MAX && pb <= UINT32_MAX && ab * IDX_BLOCK == n->alloc && pb * IDX_BLOCK == n->priv
+            && n->files <= UINT32_MAX && n->max_file <= UINT32_MAX && n->newest_mtime_s <= INT32_MAX && n->newest_mtime_s >= INT32_MIN;
+        IdxStateRec r = { n->fileid, n->ctime_ns, n->dlen, (uint32_t)ab, (uint32_t)pb, (uint32_t)n->files, (uint32_t)n->max_file,
+                          (int32_t)n->newest_mtime_s, n->parent, at,
+                          (n->reusable && fits ? IDX_REC_REUSABLE : 0) | (fits ? IDX_REC_SUMS : 0) };
+        at += (uint32_t)strlen(n->name) + 1;
+        ok = fwrite(&r, sizeof r, 1, f) == 1;
+    }
+    for (int id = 0; ok && id < nn; id++) ok = fwrite(inode(id)->name, strlen(inode(id)->name) + 1, 1, f) == 1;
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) { fprintf(stderr, "index state %s: %s\n", g_idx_state_out, strerror(errno)); unlink(g_idx_state_out); }
+    return ok;
+}
+
 // Entry layout: the --bigfiles layout, plus privatesize at offset 84 when private is on.
 // A dataless folder is flagged as a skipped cloud folder (IDX_F_CLOUD) and not entered:
 // entering it makes the File Provider fetch its listing. Files are never opened here.
 // Returns 1 when the watchdog gave the directory up (the worker must then exit).
 static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
     INode *me = inode(node);
+    if (g_srec && idx_reuse_dir(t, dirpath, node)) return 0;
     if (g_idx_test_block && strcmp(dirpath, g_idx_test_block) == 0) for (;;) sleep(3600);
     if (g_idx_test_busy && strcmp(dirpath, g_idx_test_busy) == 0) {
         // A slow listing that works the whole time (as PRIVATESIZE over big fragmented files does).
@@ -3286,12 +3475,24 @@ static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
         return 0;
     }
     pthread_mutex_unlock(&t->mtx);
+    // Before the listing: a change during it then moves the change time past the one kept.
+    struct stat dst;
+    int keep_state = g_idx_state_out && fstat(dfd, &dst) == 0, skipped_child = 0;
+    if (keep_state) {
+        me->ctime_ns = (int64_t)dst.st_ctimespec.tv_sec * 1000000000ll + dst.st_ctimespec.tv_nsec;
+        // A child named by the state file has no mtime from its parent's listing.
+        me->dir_mtime_ms = (int64_t)dst.st_mtimespec.tv_sec * 1000 + dst.st_mtimespec.tv_nsec / 1000000;
+    }
+    int32_t same = keep_state && g_srec ? idx_state_rec(me->fileid, IDX_REC_SUMS) : -1;
+    if (same >= 0 && g_srec[same].ctime_ns != me->ctime_ns) same = -1;
+    int with_priv = g_idx_private && same < 0;
     uint64_t alloc_sum = 0, dlen_sum = 0, priv_sum = 0, files = 0, max_file = 0;
     uint64_t compressed_files = 0, compressed_logical = 0, compressed_alloc = 0;
     int64_t newest = 0;
     char buf[64 * 1024];
     for (;;) {
-        int n = getattrlistbulk(dfd, &g_idx_al, buf, sizeof buf, g_idx_alopt);
+        int n = with_priv ? getattrlistbulk(dfd, &g_idx_al, buf, sizeof buf, g_idx_alopt)
+                          : getattrlistbulk(dfd, &g_idx_al_plain, buf, sizeof buf, g_idx_alopt_plain);
         int list_err = errno;
         if (!idx_claim(t)) { close(dfd); return 1; }
         if (n < 0) {
@@ -3314,13 +3515,17 @@ static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
             memcpy(&mtime, entry + off, 8);
             memcpy(&mnsec, entry + off + 8, 8);
             off += 16;
+            int64_t csec, cnsec;
+            memcpy(&csec, entry + off, 8);
+            memcpy(&cnsec, entry + off + 8, 8);
+            off += 16;
             uint32_t fflags; memcpy(&fflags, entry + off, 4); off += 4;
             uint64_t fileid; memcpy(&fileid, entry + off, 8); off += 8;
             uint32_t nlink;  memcpy(&nlink,  entry + off, 4); off += 4;
             off_t alloc; memcpy(&alloc, entry + off, 8); off += 8;
             off_t dlen;  memcpy(&dlen,  entry + off, 8); off += 8;
             off_t priv = 0;
-            if (g_idx_private) { memcpy(&priv, entry + off, 8); off += 8; }
+            if (with_priv) { memcpy(&priv, entry + off, 8); off += 8; }
             p += len;
 
             if (objtype == VDIR) {
@@ -3334,13 +3539,15 @@ static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
                 else if (g_skip_cloud && (fflags & SF_DATALESS)) { fl = IDX_F_CLOUD; note_cloud_root(sub); }
                 int64_t mms = mtime * 1000 + mnsec / 1000000;
                 int child = idx_intern(node, name, fileid, mms, fl);
-                if (fl) { free(sub); continue; }   // a skipped root keeps its node (zero bytes, flagged)
+                if (fl) { skipped_child = 1; free(sub); continue; }   // a skipped root keeps its node (zero bytes, flagged)
                 // A gated folder's children are given up without an open() that would block too.
                 if (__atomic_load_n(&g_idx_ngated, __ATOMIC_ACQUIRE) && idx_is_gated(node)) {
                     idx_report_blocked(child, sub, 0);
                     free(sub);
                     continue;
                 }
+                // An unchanged folder without subfolders needs no call of its own: this listing carries its change time.
+                if (g_srec && idx_reuse_leaf(t, child, csec * 1000000000ll + cnsec)) { free(sub); continue; }
                 q_push(sub, -1, child, 0, 0);
                 continue;
             }
@@ -3379,10 +3586,17 @@ static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
     me->compressed_files = compressed_files;
     me->compressed_logical = compressed_logical;
     me->compressed_alloc = compressed_alloc;
+    if (g_idx_private && !with_priv) {
+        int64_t grown = (int64_t)alloc_sum - (int64_t)(g_srec[same].alloc_blk * IDX_BLOCK);
+        int64_t kept = (int64_t)(g_srec[same].priv_blk * IDX_BLOCK) + grown;
+        priv_sum = kept > 0 ? (uint64_t)kept : 0;
+    }
     me->priv = priv_sum;
     me->files = files;
     me->max_file = max_file;
     me->newest_mtime_s = newest;
+    me->reusable = keep_state && !skipped_child && !compressed_files && !(me->flags & IDX_F_KEEP)
+        && max_file < IDX_STATE_MAX_FILE && newest < (int64_t)time(NULL) - IDX_HOT_S;
     t->dirs++;
     __atomic_add_fetch(&g_idx_files, files, __ATOMIC_RELAXED);
     __atomic_add_fetch(&g_idx_dirs, 1, __ATOMIC_RELAXED);
@@ -3631,6 +3845,7 @@ static int run_index(const char *root, int nthreads) {
     collect_foreign_mounts(root);
     int64_t root_mtime_ms = (int64_t)st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000;
     int rootnode = idx_intern(-1, root, (uint64_t)st.st_ino, root_mtime_ms, 0);
+    if (g_idx_state_in) idx_load_state(root, fsid);
 
     g_idx_walking = 1;
     pthread_t prog;
@@ -3657,6 +3872,7 @@ static int run_index(const char *root, int nthreads) {
     pthread_mutex_unlock(&g_idx_progmtx);
     pthread_join(prog, NULL);
     double walk_s = now_s() - t0;
+    int state_saved = g_idx_state_out ? idx_save_state(root, fsid) : 0;
 
     // Roll-up: children carry higher ids than their parent, so a descending pass
     // finishes every subtree before adding it to its parent.
@@ -3724,13 +3940,13 @@ static int run_index(const char *root, int nthreads) {
     INode *r = inode(0);
     printf("{\"t\":\"e\",\"files\":%llu,\"dirs\":%llu,\"stored\":%llu,\"folded\":%llu,\"big\":%zu,\"big_total\":%zu,"
            "\"denied\":%llu,\"vanished\":%llu,\"errors\":%llu,\"blocked\":%llu,\"walk_ms\":%llu,\"threads\":%d,"
-           "\"workers\":%d,\"private\":%d,\"root_errno\":%d,\"fsid\":\"%016llx\"}\n",
+           "\"workers\":%d,\"private\":%d,\"root_errno\":%d,\"fsid\":\"%016llx\",\"reused\":%llu,\"state\":\"%s\",\"state_saved\":%d}\n",
            (unsigned long long)r->files, (unsigned long long)r->dirs, (unsigned long long)stored,
            (unsigned long long)((uint64_t)nn - stored), emit_big, nbig,
            (unsigned long long)g_idx_denied, (unsigned long long)g_idx_vanished, (unsigned long long)g_read_errors,
            (unsigned long long)g_idx_blocked, (unsigned long long)(walk_s * 1000.0), nthreads, nw, g_idx_private,
            g_idx_root_errno,
-           (unsigned long long)fsid);
+           (unsigned long long)fsid, (unsigned long long)g_idx_reused, g_idx_state_note, state_saved);
     fflush(stdout);
     if (g_profile) fprintf(stderr, "[index] walk %.2fs nodes=%d stored=%llu big=%zu threads=%d\n",
                            walk_s, nn, (unsigned long long)stored, nbig, nthreads);
@@ -3767,6 +3983,8 @@ static void usage(const char *me) {
         "  --big-file-limit N   with --index: keep at most N big files, largest first (default 50000)\n"
         "  --no-private         with --index: skip ATTR_CMNEXT_PRIVATESIZE (half the kernel cost)\n"
         "  --region             with --index: the dir is one stored region (index update)\n"
+        "  --state-in F         with --index: take unchanged directories from this state file\n"
+        "  --state-out F        with --index: write the state file for the next walk\n"
         "  --keep-file F        with --region: \"fileid<TAB>path\" lines of children not to enter\n"
         "  --stall-seconds S    with --index: give up a folder with no progress for S s (default 10, 0 = never)\n"
         "  --quiet              omit the per-group table\n"
@@ -3810,6 +4028,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--dusize"))                 dusize = 1;
         else if (!strcmp(a, "--region"))                 g_idx_region = 1;
         else if (!strcmp(a, "--keep-file") && i + 1 < argc) keep_file = argv[++i];
+        else if (!strcmp(a, "--state-in") && i + 1 < argc)  g_idx_state_in = argv[++i];
+        else if (!strcmp(a, "--state-out") && i + 1 < argc) g_idx_state_out = argv[++i];
         else if (!strcmp(a, "--min-dir-bytes") && i + 1 < argc) g_idx_min_dir = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(a, "--big-file-floor") && i + 1 < argc) g_idx_big_floor = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(a, "--big-file-limit") && i + 1 < argc) g_idx_big_limit = strtoull(argv[++i], NULL, 10);

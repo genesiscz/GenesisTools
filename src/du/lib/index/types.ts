@@ -152,6 +152,17 @@ export interface BuildResult {
     ingest_ms: number;
     elapsed_ms: number;
     db_bytes: number;
+    /** Only for a build with `incremental`; the app's contract does not have it. */
+    incremental?: IncrementalOutcome;
+}
+
+/** What an incremental build saved. */
+export interface IncrementalOutcome {
+    /** False when every directory was listed: no fitting state yet, or the weekly full walk was due. */
+    used: boolean;
+    reused_dirs: number;
+    /** Why a full walk ran, or `used`. */
+    state: string;
 }
 
 export interface RegionDelta {
@@ -335,6 +346,8 @@ export interface DiffRowOut {
     files_delta: number;
     /** True when one side is below the floor, so `delta` is an estimate. */
     approx: boolean;
+    /** Only with `withPrivate`: the change of the bytes no other file shares, or null when a side has none stored. */
+    private_delta?: number | null;
 }
 
 export interface DiffResult {

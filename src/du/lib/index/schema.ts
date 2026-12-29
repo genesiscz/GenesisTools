@@ -153,4 +153,13 @@ export const INDEX_MIGRATIONS: Migration[] = [
             }
         },
     },
+    {
+        id: "2026-12-du-index-snapshot-real",
+        description:
+            "Snapshots keep private bytes per folder and the free space, so growth can tell real bytes from clones",
+        apply(db: Database) {
+            db.run("ALTER TABLE snapshot_dirs ADD COLUMN private_bytes INTEGER");
+            db.run("ALTER TABLE snapshots ADD COLUMN free_bytes INTEGER");
+        },
+    },
 ];
