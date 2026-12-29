@@ -197,9 +197,14 @@ which has no shell heredoc and should parse no human text.
   `bun plugins/genesis-tools/skills/fable-replace/scripts/cli.ts --json` in `cwd`, with the payload on stdin, as the
   leader of its own process group. A cancelled call or the 16-minute deadline ends the whole group, the verify command
   included.
+- Each `tools/list` that offers `genesis_replace` adds one row to `~/.genesis-tools/fable-replace/tool-text.jsonl`: the session, an
+  id of the text it was given (description and schema) and the plugin version. A session keeps that text until it connects again,
+  while the code behind the tool changes at once, so the effect of a new text is measured by session.
 - `genesis_replace` takes `cwd` (absolute, required) and exactly one door: one flat edit
   (`{cwd, file, find, replace}`, with `at`, `expected`, `insertAfter`, `insertBefore`, `append` and the like beside
-  `file`), `edits` (FileEdit objects, a RegExp field as `{source, flags}`), `spec` (FRSPEC text), `renameModule`
+  `file`, a place by name as `symbol` or `heading` with `part` and `was`, the `imports` of the file, or a `move` to another
+  file), `edits` (an array of those, a RegExp field as `{source, flags}`), `retry` with `fix` (a refused batch with some
+  keys changed), `spec` (FRSPEC text), `renameModule`
   (`{file, symbol, to, roots}`), `undo` (the token of an earlier answer), `conflicts: true` (list the merge conflicts
   under `cwd`) or `resolve` (one choice per conflict id). An unknown argument, a relative `cwd` or a second door is
   refused before anything runs, and the refusal names the key that was meant.
@@ -216,7 +221,8 @@ which has no shell heredoc and should parse no human text.
 - The backup goes to the calling session's scratch folder: the child gets `FABLE_REPLACE_SESSION` (the gateway's
   caller; the `sessionId` input counts only when the caller is unknown) and `FABLE_REPLACE_HARNESS` (the caller's harness).
 - The shell guard reads the commands of a call (`verify`, `temporarily`, the test of `prove`) as it reads a typed one.
-- `genesis_replace_find` takes `cwd`, `pattern`, `regex`, `flags`, `roots` (default `["."]`) and `exts`, and
+- `genesis_replace_find` with `file` and `symbol` (or `heading`, and `part`) answers the text of that place, its lines
+  and the `was` token of a replace by name. With `pattern`, `regex`, `flags`, `roots` (default `["."]`) and `exts` it
   answers the report `{v, pattern, roots, total, files: [{file, count, declares}]}`. It writes nothing.
 
 ### Groups from other tools
