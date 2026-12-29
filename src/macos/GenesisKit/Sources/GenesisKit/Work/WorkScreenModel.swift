@@ -1019,6 +1019,12 @@ public final class WorkScreenModel: ObservableObject {
 
     public func closeMenu() { menu = nil }
 
+    /// A key press on the selected item. With the web's `assignKey` "claim", A claims at once.
+    @discardableResult
+    public func pressKey(_ key: WorkItemKey) -> Bool {
+        press(key == .assign && webSettings.claimsAtOnce ? .claim : key)
+    }
+
     /// What a state verb would do, in the item's own project.
     public func dryRun(_ action: WorkScreenAction) async -> WorkDryAnswer {
         let project = itemDetail?.item.id == action.ref ? itemDetail?.item.project ?? self.project : self.project

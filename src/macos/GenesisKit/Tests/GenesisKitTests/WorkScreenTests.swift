@@ -1900,8 +1900,20 @@ extension WorkScreenTests {
             WorkSessionValue(sessionId: "one", harness: "codex", project: "App", live: true, items: 0),
             WorkSessionValue(sessionId: "two", harness: "codex", project: "Other", live: true, items: 0),
             WorkSessionValue(sessionId: "three", harness: "codex", project: "App", live: false, items: 0),
+            WorkSessionValue(sessionId: "four", harness: "codex", project: "Other", live: true, items: 1,
+                             projects: ["App"]),
         ]
-        XCTAssertEqual(WorkWorkerMenu.live(sessions, project: "App").map(\.sessionId), ["one"])
+        XCTAssertEqual(WorkWorkerMenu.live(sessions, project: "App").map(\.sessionId), ["one", "four"],
+                       "a session whose items name the project counts, as on the web")
+    }
+
+    func testTheWebSettingsChooseWhatTheAKeyAndAStateChangeDo() {
+        XCTAssertFalse(WorkWebSettings.defaults.claimsAtOnce)
+        XCTAssertFalse(WorkWebSettings.defaults.asksInDialog)
+        let chosen = WorkWebSettings(jsonData: Data(#"{"global":{"assignKey":"claim","stateFollowUp":"dialog"}}"#.utf8))
+        XCTAssertTrue(chosen.claimsAtOnce)
+        XCTAssertTrue(chosen.asksInDialog)
+        XCTAssertEqual(WorkStateRow.commits(" abc1234, def5678  9f9f9f9"), ["abc1234", "def5678", "9f9f9f9"])
     }
 
     func testAKeyOpensTheMenuOfTheSelectedItemAndAnotherItemClosesIt() async throws {
@@ -1923,7 +1935,9 @@ extension WorkScreenTests {
         let view = WorkStateMenu(model: WorkScreenModel(source: FakeWorkSource(planFixture().0)),
                                  drafts: WorkItemInspectorDrafts(), item: item,
                                  answers: ["spotted": WorkDryAnswer(refusal: "Only an accepted item goes back."),
-                                           "open": WorkDryAnswer(), "done": WorkDryAnswer()])
+                                           "active": WorkDryAnswer(), "fixed": WorkDryAnswer(becomes: "done"),
+                                           "done": WorkDryAnswer(), "dropped": WorkDryAnswer(),
+                                           "reopened": WorkDryAnswer(refusal: "Only a closed item reopens.")])
             .frame(width: 440)
         let text = try render(view, name: "work-state-menu")
         for word in ["Spotted", "unaccept", "Only an accepted item goes back.", "Dropped", "drop", "now"] {

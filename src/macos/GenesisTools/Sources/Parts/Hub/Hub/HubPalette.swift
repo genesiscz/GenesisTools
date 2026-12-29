@@ -46,6 +46,16 @@ struct HubPaletteWorkItem: Equatable {
     let ref: String
     let title: String
     let keys: [WorkItemKey]
+    /// The A key claims (the web's `assignKey`), so it is the claim row's key and not the worker row's.
+    var claimsAtOnce = false
+
+    func cap(_ key: WorkItemKey) -> String? {
+        switch key {
+        case .assign: return claimsAtOnce ? nil : key.cap
+        case .claim: return claimsAtOnce ? WorkItemKey.assign.cap : nil
+        default: return key.cap
+        }
+    }
 }
 
 struct HubPaletteSuggestion: Identifiable, Equatable {
@@ -195,7 +205,7 @@ enum HubPaletteEngine {
         let actions = item.keys.filter { key in words.allSatisfy { key.title.lowercased().contains($0) } }
             .map { key in
                 HubPaletteSuggestion(id: "work-\(key.rawValue)", title: key.title, subtitle: nil, symbol: "return",
-                                     action: .workKey(key), key: key.cap.isEmpty ? nil : key.cap)
+                                     action: .workKey(key), key: item.cap(key))
             }
         guard words.isEmpty else { return actions }
         return [HubPaletteSuggestion(id: "work-item", title: item.title, subtitle: item.ref, symbol: "checklist")] + actions

@@ -1992,7 +1992,8 @@ final class HubModel {
             guard key == .claim || key == .move else { return true }
             return item.map { key.isOffered(state: $0.state, claimed: claimed) } ?? false
         }
-        return HubPaletteWorkItem(ref: ref, title: item?.title ?? ref, keys: keys)
+        return HubPaletteWorkItem(ref: ref, title: item?.title ?? ref, keys: keys,
+                                  claimsAtOnce: screen.webSettings.claimsAtOnce)
     }
 
     /// A history hit: the session in the list, or, when it is older than the list's window, a row made
