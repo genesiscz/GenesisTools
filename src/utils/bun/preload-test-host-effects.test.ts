@@ -327,16 +327,21 @@ describe("host-effect preload (the surfaces that cannot refuse by themselves)", 
         });
 
         test.skipIf(skip.unlessMac)("the real system clipboard is never written", async () => {
-            const sentinel = `genesis-tools-host-effect-${Date.now()}`;
-            await copyToClipboard(sentinel, { silent: true });
+            const path = env.get("PATH");
+            // The real package spawns `pbcopy` and `pbpaste` by name, so with no executables it fails here
+            // without ever reaching the user's clipboard.
+            env.testing.set("PATH", emptyBin());
 
-            const proc = Bun.spawn(["pbpaste"], { stdout: "pipe", stderr: "ignore", env: process.env });
-            const real = await new Response(proc.stdout).text();
-
-            // Compared as a boolean on purpose: a failing `toBe` would print the
-            // user's actual clipboard contents into the test log.
-            expect(real === sentinel).toBe(false);
-            expect(await readFromClipboard()).toBe(sentinel);
+            try {
+                await copyToClipboard("third value", { silent: true });
+                expect(await readFromClipboard()).toBe("third value");
+            } finally {
+                if (path === undefined) {
+                    env.testing.unset("PATH");
+                } else {
+                    env.testing.set("PATH", path);
+                }
+            }
         });
     });
 

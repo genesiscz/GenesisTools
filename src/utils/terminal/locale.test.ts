@@ -80,6 +80,21 @@ describe("terminal locale", () => {
         expect(spawned.PATH).toBe("/bin");
     });
 
+    test("buildTerminalSpawnEnv keeps the sandbox for a terminal on the test's private tmux socket", () => {
+        const sandbox = {
+            GENESIS_TOOLS_HOME: "/tmp/gt-test-tmp-abc/gt-test-home-xyz",
+            GENESIS_TEST_TMP_ROOT: "/tmp/gt-test-tmp-abc",
+            TMPDIR: "/tmp/gt-test-tmp-abc",
+        };
+
+        expect(buildTerminalSpawnEnv({ ...sandbox, TMUX_TMPDIR: "/tmp/gt-test-tmp-abc" })).toMatchObject(sandbox);
+        expect(buildTerminalSpawnEnv({ ...sandbox, TMUX_TMPDIR: "/tmp" }).GENESIS_TOOLS_HOME).toBeUndefined();
+        expect(
+            buildTerminalSpawnEnv({ ...sandbox, TMUX_TMPDIR: "/tmp/gt-test-tmp-abc", TMUX: "/tmp/tmux-1/default,1,0" })
+                .GENESIS_TOOLS_HOME
+        ).toBeUndefined();
+    });
+
     test("buildTerminalSpawnEnv keeps a real TMPDIR and a non-test NODE_ENV", () => {
         const spawned = buildTerminalSpawnEnv({
             PATH: "/bin",

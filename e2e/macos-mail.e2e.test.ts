@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { ALL_COLUMN_KEYS } from "@app/macos/lib/mail/columns";
 import { execTool, extractJson, getOutput, stripAnsi } from "@genesiscz/utils/e2e/helpers";
+import { skip } from "@genesiscz/utils/test/skip";
 
 describe("tools macos mail", () => {
     describe("help", () => {
@@ -41,7 +42,7 @@ describe("tools macos mail", () => {
     });
 
     describe("invalid column", () => {
-        it("list --columns invalid_col should warn about unknown column", async () => {
+        it.skipIf(skip.mailInfra)("list --columns invalid_col should warn about unknown column", async () => {
             const r = await execTool(["macos", "mail", "list", "--columns", "invalid_col"]);
             expect(getOutput(r)).toContain("Unknown column");
         });
@@ -60,18 +61,22 @@ describe("tools macos mail", () => {
     });
 
     describe("format flag", () => {
-        it("list --format json --limit 1 accepts the format flag", async () => {
-            const r = await execTool(["macos", "mail", "list", "--format", "json", "--limit", "1"], 30_000);
+        it.skipIf(skip.mailInfra)(
+            "list --format json --limit 1 accepts the format flag",
+            async () => {
+                const r = await execTool(["macos", "mail", "list", "--format", "json", "--limit", "1"], 30_000);
 
-            // If mail DB is accessible, we get valid JSON output.
-            // If not (e.g. no Full Disk Access), we still verify the flags are accepted
-            // by checking it doesn't fail with "unknown option".
-            expect(getOutput(r)).not.toContain("unknown option");
+                // If mail DB is accessible, we get valid JSON output.
+                // If not (e.g. no Full Disk Access), we still verify the flags are accepted
+                // by checking it doesn't fail with "unknown option".
+                expect(getOutput(r)).not.toContain("unknown option");
 
-            if (r.exitCode === 0 && r.stdout.trim().length > 0) {
-                const parsed = extractJson<unknown[]>(r.stdout);
-                expect(Array.isArray(parsed)).toBe(true);
-            }
-        }, 30_000);
+                if (r.exitCode === 0 && r.stdout.trim().length > 0) {
+                    const parsed = extractJson<unknown[]>(r.stdout);
+                    expect(Array.isArray(parsed)).toBe(true);
+                }
+            },
+            30_000
+        );
     });
 });

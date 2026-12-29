@@ -158,9 +158,11 @@ export function registerExtensionCommand(program: Command): void {
         });
 }
 
-export async function buildExtension(opts: { devReload?: boolean; targets?: string[] } = {}): Promise<string> {
+export async function buildExtension(
+    opts: { devReload?: boolean; targets?: string[]; outDir?: string } = {}
+): Promise<string> {
     const root = resolve(import.meta.dirname, "..", "extension");
-    const dist = resolve(import.meta.dirname, "..", "..", "..", "dist", "extension");
+    const dist = opts.outDir ?? resolve(import.meta.dirname, "..", "..", "..", "dist", "extension");
     const targets = opts.targets ?? ["modules", "content-script"];
     // Two-pass: MV3 content scripts don't support ES module imports, so it
     // has to build as a self-contained IIFE. Background + popup can share

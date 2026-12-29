@@ -14,8 +14,9 @@ import { isProcessAlive } from "../process-alive";
  * Notes are left behind deliberately. Each is a few bytes, there is one per guarded process,
  * and /tmp is swept by the OS; deleting one would mean racing a live worker for no gain.
  */
+// The variable is for the guard's own tests, whose probe processes must not write into the shared folder.
 // lint-rules-ignore: a fixed path is the point (see above); win32 returns before this is read
-const NOTE_DIR = "/tmp/genesis-orphan-guard";
+const NOTE_DIR = process.env.GENESIS_TOOLS_TEST_ORPHAN_NOTE_DIR || "/tmp/genesis-orphan-guard";
 
 /**
  * 5s, not 1s. The condition this catches is a worker orphaned for hours (2026-09-08: 1d12h),
