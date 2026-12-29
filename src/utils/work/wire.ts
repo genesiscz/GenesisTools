@@ -525,6 +525,8 @@ export const connectorShownSchema = z.object({
     ways: z.array(connectorWaySchema),
     /** The connector's settings; a secure reference is `{ type: "secure", saved }`, never its value. */
     settings: z.record(z.string(), z.unknown()),
+    /** Paired items of the project that wait to be sent; absent while the sync is off. */
+    waiting: z.number().optional(),
 });
 
 export const connectorCheckSchema = z.object({

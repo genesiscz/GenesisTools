@@ -39251,19 +39251,22 @@ public struct WorkConnectorShowResultOption0ValueData: Codable, Sendable {
     public var `status`: String
     public var `ways`: [WorkConnectorShowResultOption0ValueDataWaysItem]
     public var `settings`: [String: GenesisToolsJSON]
-    public init(`enabled`: Bool, `status`: String, `ways`: [WorkConnectorShowResultOption0ValueDataWaysItem], `settings`: [String: GenesisToolsJSON]) {
+    public var `waiting`: Double?
+    public init(`enabled`: Bool, `status`: String, `ways`: [WorkConnectorShowResultOption0ValueDataWaysItem], `settings`: [String: GenesisToolsJSON], `waiting`: Double? = nil) {
         self.`enabled` = `enabled`
         self.`status` = `status`
         self.`ways` = `ways`
         self.`settings` = `settings`
+        self.`waiting` = `waiting`
     }
-    private enum CodingKeys: String, CodingKey { case `enabled`; case `status`; case `ways`; case `settings` }
+    private enum CodingKeys: String, CodingKey { case `enabled`; case `status`; case `ways`; case `settings`; case `waiting` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`enabled` = try box.decode(Bool.self, forKey: .`enabled`)
         self.`status` = try box.decode(String.self, forKey: .`status`)
         self.`ways` = try box.decode([WorkConnectorShowResultOption0ValueDataWaysItem].self, forKey: .`ways`)
         self.`settings` = try box.decode([String: GenesisToolsJSON].self, forKey: .`settings`)
+        self.`waiting` = try box.decodeIfPresent(Double.self, forKey: .`waiting`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -39271,6 +39274,7 @@ public struct WorkConnectorShowResultOption0ValueData: Codable, Sendable {
         try box.encode(`status`, forKey: .`status`)
         try box.encode(`ways`, forKey: .`ways`)
         try box.encode(`settings`, forKey: .`settings`)
+        try box.encodeIfPresent(`waiting`, forKey: .`waiting`)
     }
 }
 
@@ -40145,19 +40149,22 @@ public struct WorkConnectorUseResultOption0ValueData: Codable, Sendable {
     public var `status`: String
     public var `ways`: [WorkConnectorUseResultOption0ValueDataWaysItem]
     public var `settings`: [String: GenesisToolsJSON]
-    public init(`enabled`: Bool, `status`: String, `ways`: [WorkConnectorUseResultOption0ValueDataWaysItem], `settings`: [String: GenesisToolsJSON]) {
+    public var `waiting`: Double?
+    public init(`enabled`: Bool, `status`: String, `ways`: [WorkConnectorUseResultOption0ValueDataWaysItem], `settings`: [String: GenesisToolsJSON], `waiting`: Double? = nil) {
         self.`enabled` = `enabled`
         self.`status` = `status`
         self.`ways` = `ways`
         self.`settings` = `settings`
+        self.`waiting` = `waiting`
     }
-    private enum CodingKeys: String, CodingKey { case `enabled`; case `status`; case `ways`; case `settings` }
+    private enum CodingKeys: String, CodingKey { case `enabled`; case `status`; case `ways`; case `settings`; case `waiting` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`enabled` = try box.decode(Bool.self, forKey: .`enabled`)
         self.`status` = try box.decode(String.self, forKey: .`status`)
         self.`ways` = try box.decode([WorkConnectorUseResultOption0ValueDataWaysItem].self, forKey: .`ways`)
         self.`settings` = try box.decode([String: GenesisToolsJSON].self, forKey: .`settings`)
+        self.`waiting` = try box.decodeIfPresent(Double.self, forKey: .`waiting`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -40165,6 +40172,7 @@ public struct WorkConnectorUseResultOption0ValueData: Codable, Sendable {
         try box.encode(`status`, forKey: .`status`)
         try box.encode(`ways`, forKey: .`ways`)
         try box.encode(`settings`, forKey: .`settings`)
+        try box.encodeIfPresent(`waiting`, forKey: .`waiting`)
     }
 }
 

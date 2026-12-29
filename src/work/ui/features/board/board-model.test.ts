@@ -76,7 +76,7 @@ describe("the lanes of the board", () => {
             { folded: true, empty: false },
         ]);
 
-        expect(tracks).toBe("minmax(150px, 1fr) 8px 168px 8px 40px");
+        expect(tracks).toBe("minmax(var(--board-lane-min, 150px), 1fr) 8px 168px 8px 40px");
     });
 
     test("the setting folds a column until the reader opens it in this visit", () => {

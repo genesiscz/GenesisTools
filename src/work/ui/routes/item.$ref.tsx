@@ -4,7 +4,7 @@ import { PageReadingColumn } from "@app/work/ui/features/detail/sizing";
 import { ItemPageKeys } from "@app/work/ui/features/filters/ItemKeys";
 import { useItem } from "@app/work/ui/lib/hooks";
 import { keyHint, useWorkKeys } from "@app/work/ui/lib/keys";
-import { useListOrder } from "@app/work/ui/lib/list-order";
+import { useListOrder, wantRow } from "@app/work/ui/lib/list-order";
 import { createFileRoute, Link, useCanGoBack, useRouter } from "@tanstack/react-router";
 import { Breadcrumb } from "@ui/arc/breadcrumb/breadcrumb";
 import { IconButton } from "@ui/vitrinka/atoms/button";
@@ -30,6 +30,8 @@ const ROW_FRAMES = 120;
  * focus. It waits for the list to come back; a row the list no longer draws (filtered out, or far off) is left alone.
  */
 function returnToRow(ref: string): void {
+    // A windowed list has not drawn a row far from where it was left: it takes the ref and draws it.
+    wantRow(ref);
     let frames = 0;
     const find = (): void => {
         const row = document.querySelector<HTMLElement>(`.work-main [data-task-id="${CSS.escape(ref)}"]`);

@@ -9,7 +9,9 @@ import { LoadingRows } from "@app/work/ui/components/notes";
 import { useSessions } from "@app/work/ui/components/pickers/data";
 import { workerFace, workerText } from "@app/work/ui/components/worker-face";
 import { CreateAction, openCreate } from "@app/work/ui/features/create";
-import { clearChips, toggleIn } from "@app/work/ui/features/filters/filters";
+import { clearChips, filterChips, toggleIn } from "@app/work/ui/features/filters/filters";
+import { StateMenu } from "@app/work/ui/features/filters/StateMenu";
+import { WorkerMenu } from "@app/work/ui/features/filters/WorkerMenu";
 import {
     CELL_WIDTH,
     DEFAULT_WIDTH,
@@ -64,7 +66,7 @@ import { onWorkCall } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useMove, useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { useWorkKeys } from "@app/work/ui/lib/keys";
-import { publishListOrder } from "@app/work/ui/lib/list-order";
+import { publishListOrder, wantedRow, wantRow } from "@app/work/ui/lib/list-order";
 import { patchOutline } from "@app/work/ui/lib/outline";
 import { WORK_GROUPS, type WorkGroup } from "@app/work/ui/lib/search";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
@@ -363,6 +365,8 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     const [overrides, setOverrides] = useOpenRows(scope, filter);
     const [groupsOpen, setGroupsOpen] = useState<ExpandedState>(true);
     const [focus, setFocus] = useState(-1);
+    // The state or worker menu a row's own menu opened; the S and A keys open theirs in ItemKeys.
+    const [asking, setAsking] = useState<{ menu: "set-state" | "set-worker"; ref: string } | undefined>();
     const [editing, setEditing] = useState<string>();
     const [adding, setAdding] = useState<Adding>();
     const [moving, setMoving] = useState<GridItem>();
@@ -386,6 +390,29 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     const pendingFocus = useRef<string | undefined>(undefined);
 
     const hideContainers = mode === "list" && settings.hideContainers;
+    // "<shown> of <total>": the same read with the filters and the words off, only while one is on. Closed and snoozed
+    // widen what a read holds, so they stay as they are.
+    const narrowed =
+        search.q !== undefined || filterChips(search).some(({ id }) => id !== "closed" && id !== "snoozed");
+    const whole = useGridOutline(
+        project,
+        { ...search, ...clearChips(), q: undefined, closed: search.closed, snoozed: search.snoozed },
+        allProjects,
+        narrowed
+    );
+    const total = useMemo(() => {
+        if (!narrowed || whole.data === undefined) {
+            return undefined;
+        }
+
+        if (mode === "tree") {
+            return whole.data.nodes.filter((node) => node.match).length;
+        }
+
+        return listItems(whole.data.nodes).filter(
+            (item) => !hideContainers || isProjectNode(item.node) || levelOf(item.node.type as ItemType) !== "container"
+        ).length;
+    }, [narrowed, whole.data, mode, hideContainers]);
     const items = useMemo(() => {
         if (mode === "tree") {
             return treeItems(nodes);
@@ -593,6 +620,22 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         // The cursor is read, not followed: a move of the cursor alone must not run this again.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [search.item, entries]);
+
+    // Coming back from an item's page: the row of that item takes the cursor, also when the window has not drawn it.
+    useEffect(() => {
+        const ref = wantedRow();
+
+        if (ref === undefined) {
+            return;
+        }
+
+        const at = entries.findIndex((entry) => entry.kind === "row" && entry.row.original?.node.ref === ref);
+
+        if (at >= 0) {
+            wantRow(undefined);
+            setFocus(at);
+        }
+    }, [entries]);
 
     // The open item leaves the rows when it changes elsewhere (dropped or finished in another session, W2-18): say so,
     // so the row does not vanish without a word. The drawer stays open on the item.
@@ -999,6 +1042,11 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             return;
         }
 
+        if (verb === "set-state" || verb === "set-worker") {
+            setAsking({ menu: verb, ref: node.ref });
+            return;
+        }
+
         if (verb === "copy-link") {
             void navigator.clipboard
                 .writeText(`${window.location.origin}/item/${encodeURIComponent(node.ref)}`)
@@ -1215,7 +1263,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                 }
             },
         },
-        { enabled: editing === undefined && adding === undefined && moving === undefined }
+        { enabled: editing === undefined && adding === undefined && moving === undefined && asking === undefined }
     );
 
     /** A key pressed in the grid or with nothing focused, not one pressed in a panel beside it. */
@@ -1404,9 +1452,10 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         onColumnsChange: saveColumns,
         onTimeTextChange: (text) =>
             writeSettings({ time: { ...settings.time, text } }, allProjects ? "project" : "global"),
+        // "Add an item" follows the same setting as C does.
         onAdd: () => {
-            if (allProjects) {
-                openCreate({});
+            if (allProjects || settings.createWith === "panel") {
+                openCreate(allProjects ? {} : { project });
                 return;
             }
 
@@ -1438,6 +1487,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                             />
                         }
                         count={mode === "tree" ? nodes.filter((node) => node.match).length : items.length}
+                        total={total}
                         truncated={outline.data.truncated}
                         group={group}
                         then={then}
@@ -1684,6 +1734,12 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                         </DndContext>
                     )}
                     <MoveDialog moving={moving} nodes={nodes} onMove={moveTo} onClose={() => setMoving(undefined)} />
+                    {asking?.menu === "set-state" && (
+                        <StateMenu key={asking.ref} refs={[asking.ref]} onDone={() => setAsking(undefined)} />
+                    )}
+                    {asking?.menu === "set-worker" && (
+                        <WorkerMenu key={asking.ref} refs={[asking.ref]} onDone={() => setAsking(undefined)} />
+                    )}
                 </div>
             </RowFactsContext.Provider>
         </GridContext.Provider>

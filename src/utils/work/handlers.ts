@@ -38,6 +38,7 @@ import {
     type SyncDeps,
     type SyncReport,
     unpairItem,
+    waitingToSync,
 } from "./connectors/sync";
 import { originFor, type Pairing } from "./connectors/types";
 import { type ContextReport, stampOf } from "./context";
@@ -2987,7 +2988,17 @@ export const workHandlers: WorkHandlers = {
 
         const show = port.show.bind(port);
         const shown = await viaPort("connectorShow", () => show({ connector: p.connector, project: p.project }));
-        return "refused" in shown ? shown.refused : okReply("connectorShow", shown.value);
+
+        if ("refused" in shown) {
+            return shown.refused;
+        }
+
+        const { value } = shown;
+        const waiting =
+            value.enabled && p.project !== undefined
+                ? waitingToSync(session.ctx.db, p.connector, p.project)
+                : undefined;
+        return okReply("connectorShow", { ...value, ...(waiting === undefined ? {} : { waiting }) });
     },
 
     async connectorCheck(p, session) {

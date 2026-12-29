@@ -20,6 +20,7 @@ import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useWorkKeys } from "@app/work/ui/lib/keys";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
+import { Button } from "@ui/arc/button/button";
 import { FilterToolbar } from "@ui/arc/filter-toolbar/filter-toolbar";
 import { SearchField } from "@ui/arc/search-field/search-field";
 import { LoaderCircle } from "lucide-react";
@@ -41,6 +42,7 @@ export function FilterBar(props: FilterBarProps) {
     const { settings } = useWorkSettings();
     const { specs, underName } = useFilterFields(project, search);
     const [adding, setAdding] = useState(false);
+    const [viewsOpen, setViewsOpen] = useState(false);
     const chips = filterChips(search, { under: underName });
     const allProjects = project === "";
     const rows = useGridOutline(project, search, allProjects);
@@ -98,7 +100,24 @@ export function FilterBar(props: FilterBarProps) {
                     <AddFilter specs={specs} open={adding} onOpenChange={setAdding} onSearchChange={onSearchChange} />
                     <DueRange search={search} onSearchChange={onSearchChange} />
                     <ToolbarSlot name="count" className={styles.count} />
-                    <SavedViews project={project} search={search} onSearchChange={onSearchChange} />
+                    <SavedViews
+                        open={viewsOpen}
+                        onOpenChange={setViewsOpen}
+                        project={project}
+                        search={search}
+                        onSearchChange={onSearchChange}
+                    />
+                    {settings.filterLine === "line" && chips.length > 0 && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className={styles.saveAs}
+                            data-e2e="work-save-as-view"
+                            onClick={() => setViewsOpen(true)}
+                        >
+                            Save as view
+                        </Button>
+                    )}
                 </FilterToolbar>
             </div>
             <ToolbarSlot name="display" className={styles.display} />

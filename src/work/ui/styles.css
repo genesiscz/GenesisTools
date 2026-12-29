@@ -95,6 +95,15 @@
     --offset-bottom: calc(var(--work-status-h) + 1rem) !important;
 }
 
+/* While the bulk bar shows, the toasts stand above it too: a refusal would else cover its right end. */
+:root:has([data-e2e="work-bulk-bar"]) [data-sonner-toaster] {
+    --offset-bottom: 4.5rem !important;
+}
+
+:root:has([data-status-bar]):has([data-e2e="work-bulk-bar"]) [data-sonner-toaster] {
+    --offset-bottom: calc(var(--work-status-h) + 4.5rem) !important;
+}
+
 [data-density="comfortable"] {
     --work-row-h: 2.5rem;
     --work-pad-x: 1rem;

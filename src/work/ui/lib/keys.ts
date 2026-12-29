@@ -29,6 +29,7 @@ export const WORK_KEYS = [
     { id: "move", keys: "m", label: "Move to another parent", group: "Item" },
     { id: "set-state", keys: "s", label: "Change the state", group: "Item" },
     { id: "set-severity", keys: "p", label: "Set the severity", group: "Item" },
+    { id: "set-type", keys: "shift+t", label: "Set the type of a new item", group: "Item" },
     { id: "set-tags", keys: "t", alias: "l", label: "Edit the tags", group: "Item" },
     { id: "assign", keys: "a", label: "Give it to a worker; Me is first", group: "Item" },
     // No key of its own: it runs from the worker menu and the command menu.

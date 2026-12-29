@@ -68,6 +68,30 @@
 .tracks {
     grid-template-columns: var(--board-tracks) !important;
 }
+@media (max-width: 40rem) {
+    .frame {
+        --board-lane-min: 200px;
+    }
+}
+
+/* A narrow lane: smaller gaps, and the count never gives way; the name does. */
+.lanes :global(.kit-lane-head .kit-section-head),
+.lanes :global(.kit-lane-head h2),
+.lanes :global(.kit-lane-head .kit-section-fold) {
+    gap: 4px;
+}
+.lanes :global(.kit-lane-head .kit-section-fold > span.truncate) {
+    display: flex;
+}
+.lanes :global(.kit-lane-head .kit-section-fold > span.truncate > span:first-child) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.lanes :global(.kit-lane-head .kit-section-fold > span.truncate > .kit-count) {
+    flex: none;
+}
+
 /* With no gutter the chevron the kit hangs into it lands on the previous lane's +. */
 .lanes :global(.kit-lane-head .kit-section-fold) {
     margin-inline-start: 0;

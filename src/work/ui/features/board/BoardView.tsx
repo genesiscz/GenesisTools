@@ -722,11 +722,12 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                           ? labelColorCss(resolveLabelStyle(labels, labelKind, column.id, labelFill).color)
                           : undefined,
                 items: column.cards,
+                // An empty lane says how many are hidden under its head (LaneTail), so the narrow head keeps its count.
                 count: columnCount({
                     cards: column.cards.length,
                     hours: estimateOf(column.cards),
                     limit,
-                    hiddenClosed: hidden,
+                    hiddenClosed: column.cards.length === 0 && board.count > 0 ? undefined : hidden,
                 }),
                 folded: isFolded(column.id),
                 headOnly: board.count === 0,
@@ -888,7 +889,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                     />
                 }
             />
-            <div className="min-h-0 flex-1 px-[var(--work-pad-x)] pt-3" style={tracks}>
+            <div className={cn("min-h-0 flex-1 px-[var(--work-pad-x)] pt-3", styles.frame)} style={tracks}>
                 <Kanban
                     // An empty board is the kit's own: its lanes share the frame.
                     className={cn(styles.lanes, board.count > 0 && styles.tracks)}

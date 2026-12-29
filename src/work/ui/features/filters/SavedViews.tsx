@@ -24,9 +24,12 @@ import { Button } from "@ui/arc/button/button";
 import { Input } from "@ui/arc/input/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/arc/popover/popover";
 import { Bookmark, Check, Pencil, RefreshCw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 interface SavedViewsProps {
+    /** True while the popover shows; the filter line's "Save as view" opens it too. */
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
     project: string;
     search: WorkSearch;
     onSearchChange: (patch: Partial<WorkSearch>) => void;
@@ -85,10 +88,10 @@ export function removeWithUndo(
 const VIEW_NAME_FIELD = formField("view-name");
 
 /** The built-in views and the saved views of this store. Applying one replaces the filter in the URL. */
-export function SavedViews({ project, search, onSearchChange }: SavedViewsProps) {
+export function SavedViews({ open, onOpenChange, project, search, onSearchChange }: SavedViewsProps) {
     const [settings, setSettings] = useWorkSettings(project);
     const { views, source, update } = useWebViews();
-    const [open, setOpen] = useState(false);
+    const nameRef = useRef<HTMLInputElement>(null);
     // The name typed for a new view waits as a draft of this page, so a reload or another page does not lose it.
     const [name, setName, clearName] = useKeptText(`views:${project === "" ? "all" : project}`, VIEW_NAME_FIELD);
     const [onlyHere, setOnlyHere] = useState(false);
@@ -114,7 +117,7 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
             }
         }
 
-        setOpen(false);
+        onOpenChange(false);
     };
 
     const write = (id: string): void => {
@@ -152,7 +155,7 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
         <Popover
             open={open}
             onOpenChange={(next) => {
-                setOpen(next);
+                onOpenChange(next);
                 setReplacing(undefined);
                 setRenaming(undefined);
             }}
@@ -169,7 +172,17 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
                     <span className="max-w-40 truncate">{current ?? "Views"}</span>
                 </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-96">
+            <PopoverContent
+                align="end"
+                className="w-96"
+                // With a filter on, the name field is what a person came for.
+                onOpenAutoFocus={(event) => {
+                    if (filtered && nameRef.current !== null) {
+                        event.preventDefault();
+                        nameRef.current.focus();
+                    }
+                }}
+            >
                 <div className="-mx-4 -mt-4 flex max-h-[60vh] flex-col overflow-auto pb-2" data-e2e="work-views-list">
                     <p className="px-4 pt-3 pb-1 text-muted-foreground text-xs">Built in</p>
                     <BuiltinViews project={project} search={search} onApply={(view) => apply(view)} />
@@ -310,6 +323,7 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
                         <div className="flex items-end gap-2">
                             <div className="min-w-0 flex-1">
                                 <Input
+                                    ref={nameRef}
                                     label="Save this view as"
                                     value={name}
                                     onChange={(event) => setName(event.target.value)}

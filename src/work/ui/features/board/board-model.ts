@@ -382,7 +382,8 @@ export interface LaneShape {
 
 const RAIL_TRACK = "40px";
 const EMPTY_TRACK = "168px";
-const OPEN_TRACK = "minmax(150px, 1fr)";
+// The floor is a variable: a phone screen needs wider lanes to keep the lane name beside its count.
+const OPEN_TRACK = "minmax(var(--board-lane-min, 150px), 1fr)";
 const GAP_TRACK = "8px";
 
 /**

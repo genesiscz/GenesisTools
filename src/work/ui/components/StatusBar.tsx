@@ -103,8 +103,8 @@ export function StatusBar(): ReactNode {
 }
 
 /**
- * Whether the project syncs with its tracker, with the connector's own status in the tooltip. No count of changes that
- * wait: an edit of a paired item does not mark its pairing until a sync pass, so no read gives that number.
+ * Whether the project syncs with its tracker, with the connector's own status in the tooltip, and how many paired items
+ * wait to be sent (read again after every write, like every read).
  */
 function TrackerState({ project }: { project: string }) {
     const canShow = useCan({ method: "connectorShow" });
@@ -120,6 +120,7 @@ function TrackerState({ project }: { project: string }) {
     return (
         <span title={tracker.data.status} data-tracker-sync="">
             Tracker sync {tracker.data.enabled ? "on" : "off"}
+            {(tracker.data.waiting ?? 0) > 0 && ` · ${tracker.data.waiting} to send`}
         </span>
     );
 }

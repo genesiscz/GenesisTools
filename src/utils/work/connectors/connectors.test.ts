@@ -27,6 +27,7 @@ import {
     resolveDrift,
     runSyncOnce,
     type SyncDeps,
+    waitingToSync,
 } from "./sync";
 import { type Connector, type ConnectorContext, type PushIntent, pairingLinkFor, type RemoteItem } from "./types";
 
@@ -1286,6 +1287,17 @@ describe("what a push makes outside", () => {
         expect(fake.pushed).toEqual([]);
         expect(db.query("SELECT * FROM cursors").all()).toEqual(cursors);
         expect(selectPairings(db, { item: fresh })).toEqual([]);
+    });
+});
+
+describe("what waits to be sent (the status bar)", () => {
+    test("counts a paired item changed here since the last pass, and nothing once the pass ran", async () => {
+        const id = await spot("s1", "epic");
+        await runSyncOnce(deps());
+        expect(waitingToSync(db, "fake", "App")).toBe(0);
+        await write(ctx("s1"), { verb: "comment", ref: id, text: "a note" });
+        expect(waitingToSync(db, "fake", "App")).toBe(1);
+        expect(waitingToSync(db, "other", "App")).toBe(0);
     });
 });
 

@@ -19,6 +19,8 @@ import {
     stateInverse,
     useBulkHandler,
 } from "@app/work/ui/features/filters/bulk";
+import { StateMenu } from "@app/work/ui/features/filters/StateMenu";
+import { WorkerMenu } from "@app/work/ui/features/filters/WorkerMenu";
 import { openPower } from "@app/work/ui/features/power/open";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import { clearDraft, draftScope, formField, useKeptField, useKeptText, verbField } from "@app/work/ui/lib/drafts";
@@ -133,6 +135,8 @@ export function BulkActions({ project }: { project: string }) {
     // A note belongs to the selection it was about: a new selection hides it.
     const [note, setNote] = useState<BulkNote | undefined>();
     const [asking, setAsking] = useState<Asking | undefined>();
+    // The state and worker menus of the whole selection, with the refs it held when the menu opened.
+    const [menu, setMenu] = useState<{ kind: "state" | "worker"; refs: string[] } | undefined>();
     const shownNote = note !== undefined && note.about === selected ? note : undefined;
     // The selected items as the grid shows them, to know what each verb can act on.
     const nodes = useMemo(() => [...nodesFromCache(client, selected).values()], [client, selected]);
@@ -449,6 +453,23 @@ export function BulkActions({ project }: { project: string }) {
                     ) : undefined
                 }
             >
+                {(["state", "worker"] as const).map((kind) => (
+                    <button
+                        key={kind}
+                        type="button"
+                        data-verb={`menu-${kind}`}
+                        className={kitButtonClass({ variant: "ghost", size: "sm" })}
+                        disabled={running !== undefined}
+                        title={
+                            kind === "state"
+                                ? "Change the state of every selected item"
+                                : "Choose the worker of every selected item"
+                        }
+                        onClick={() => setMenu({ kind, refs: [...selection.get()] })}
+                    >
+                        {kind === "state" ? "State…" : "Worker…"}
+                    </button>
+                ))}
                 {STATE_BULK_VERBS.map((verb) => stateButton(verb))}
                 <button
                     type="button"
@@ -536,6 +557,8 @@ export function BulkActions({ project }: { project: string }) {
                     });
                 }}
             />
+            {menu?.kind === "state" && <StateMenu refs={menu.refs} onDone={() => setMenu(undefined)} />}
+            {menu?.kind === "worker" && <WorkerMenu refs={menu.refs} onDone={() => setMenu(undefined)} />}
             <TagDialog
                 open={asking === "tag"}
                 count={selected.size}
