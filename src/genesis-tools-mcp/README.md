@@ -196,6 +196,9 @@ which has no shell heredoc and should parse no human text.
   `bun plugins/genesis-tools/skills/fable-replace/scripts/cli.ts --json` in `cwd`, with the payload on stdin, as the
   leader of its own process group. A cancelled call or the 16-minute deadline ends the whole group, the verify command
   included.
+- Each `tools/list` that offers `genesis_replace` adds one row to `~/.genesis-tools/fable-replace/tool-text.jsonl`: the session, an
+  id of the text it was given (description and schema) and the plugin version. A session keeps that text until it connects again,
+  while the code behind the tool changes at once, so the effect of a new text is measured by session.
 - `genesis_replace` takes `cwd` (absolute, required) and exactly one door: one flat edit
   (`{cwd, file, find, replace}`, with `at`, `expected`, `insertAfter`, `insertBefore`, `append` and the like beside
   `file`, a place by name as `symbol` or `heading` with `part` and `was`, the `imports` of the file, or a `move` to another

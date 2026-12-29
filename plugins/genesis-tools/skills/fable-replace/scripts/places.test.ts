@@ -8,7 +8,7 @@ import { FableReplaceError } from "./internal";
 import { showPlace } from "./places";
 import { editsFromJson } from "./report-json";
 import { run } from "./sweep-many-files";
-import type { OpResult, PlaceOp } from "./types";
+import type { OpResult, PlaceOp, PlacePart } from "./types";
 
 // Edits by name: which text each part is, the proof a replace needs, what the answer warns about, and the repair of one
 // part of a refused batch. Pure text in, text out, except the last group, which runs in one temp folder.
@@ -227,6 +227,55 @@ describe("what the answer says about a replace by name", () => {
         expect(whole("/** Reads. */\nexport function readRow(): void {\n}")).toContain(
             "does not declare parseRow any more"
         );
+    });
+
+    const save = [
+        "export class Model {",
+        "    /** Keeps the row. */",
+        '    @logged("save")',
+        "    save(): void {",
+        "        // Order matters here.",
+        "        this.a();",
+        '        this.b("https://example.com");',
+        "    }",
+        "}",
+        "",
+    ].join("\n");
+    const warned = (part: PlacePart, replace: string, text = save, symbol = "Model.save") =>
+        put(text, { symbol, part, replace, was: text }).result.warning;
+
+    test("a whole names each thing it drops, also under a new name", () => {
+        const all = warned("whole", "save(): void {\n    this.a();\n}");
+        expect(all).toContain("the doc comment of Model.save is gone");
+        expect(all).toContain("@logged of Model.save is gone");
+        expect(all).toContain("a comment inside Model.save is gone: // Order matters here.");
+        const renamed = warned("whole", "store(): void {\n    // Order matters here.\n    this.a();\n}");
+        expect(renamed).toContain("does not declare Model.save any more");
+        expect(renamed).toContain("the doc comment of Model.save is gone");
+        expect(renamed).not.toContain("a comment inside");
+    });
+
+    test("a comment inside a body is quoted when the new body has none, and a removal or a new comment says nothing", () => {
+        expect(warned("body", 'this.b("https://example.com");')).toContain(
+            "a comment inside Model.save is gone: // Order matters here."
+        );
+        expect(warned("body", "// a comes first, b reads it.\nthis.a();\nthis.b();")).toBeUndefined();
+        expect(warned("body", "")).toBeUndefined();
+        expect(warned("whole", "")).toBeUndefined();
+        const two = save.replace("        this.b", "        /* Never twice. */\n        this.b");
+        expect(warned("body", "this.a();", two)).toContain(
+            "2 comments inside Model.save are gone, the first: // Order matters here."
+        );
+    });
+
+    test("nothing is lost when the comment and the attribute come along", () => {
+        const kept = '/** Keeps it. */\n@logged("save")\nsave(): void {\n    // Order matters here.\n    this.b();\n}';
+        expect(warned("whole", kept)).toBeUndefined();
+        const swift = "/// Draws.\n@MainActor\nfunc draw() -> Int {\n    return 1\n}\n";
+        const drawn = (replace: string) =>
+            put(swift, { symbol: "draw", part: "whole", replace, was: swift }, "a.swift").result.warning;
+        expect(drawn("@MainActor\n/// Draws.\nfunc draw() -> Int {\n    return 2\n}")).toBeUndefined();
+        expect(drawn("func draw() -> Int {\n    return 2\n}")).toContain("@MainActor of draw is gone");
     });
 });
 

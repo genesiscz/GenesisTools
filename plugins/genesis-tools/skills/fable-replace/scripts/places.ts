@@ -223,6 +223,54 @@ const insert = (content: string, place: FoundPlace, op: PlaceOp): Placed => {
         : splice(content, whole.from, whole.from, `${text}${gap}`);
 };
 
+/** The comments, attributes and decorators in front of a declaration. */
+const LEAD = /^(?:\s*(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*|@[\w.]+(?:\([^\n]*\))?))*/;
+/** A block comment, or a run of line comments. `https://` in a string is none. */
+const COMMENT = /\/\*[\s\S]*?\*\/|(?<=^|\s)\/\/[^\n]*(?:\n[ \t]*\/\/[^\n]*)*/gm;
+const QUOTED = 80;
+
+const commentsIn = (text: string): string[] =>
+    [...text.matchAll(COMMENT)].map(([comment]) => comment.replace(/\s+/g, " ").trim());
+
+/** What a new text drops without a word: the comment above, attributes, and comments between the lines. */
+const lostWith = (content: string, place: FoundPlace, part: PlacePart, text: string): string[] => {
+    const { doc, signature } = place.parts;
+    const range = partOf(place, part);
+    const lost: string[] = [];
+    let before = content.slice(range.from, range.to);
+    let after = text;
+    if (part === "whole" && doc !== undefined && signature !== undefined) {
+        const lead = LEAD.exec(text)?.[0] ?? "";
+        if (doc.to > doc.from && !/\/\*|\/\/|#(?!\[)/.test(lead)) {
+            lost.push(`the doc comment of ${place.name} is gone: "whole" replaces it too`);
+        }
+
+        const attributes = content.slice(doc.to, signature.from).match(/(?<=^|\s)(?:@[\w.]+|#\[\s*[\w\\]+)/g) ?? [];
+        const gone = attributes.filter((name) => !text.includes(name));
+        if (gone.length > 0) {
+            lost.push(`${gone.join(", ")} of ${place.name} is gone: "whole" replaces it too`);
+        }
+
+        before = content.slice(signature.from, range.to);
+        after = text.slice(lead.length);
+    }
+
+    const kept = commentsIn(after);
+    const were = commentsIn(before);
+    const count = were.length - kept.length;
+    const first = were.find((comment) => !kept.includes(comment));
+    if (count > 0 && first !== undefined) {
+        const quote = first.length > QUOTED ? `${first.slice(0, QUOTED)}…` : first;
+        lost.push(
+            count === 1
+                ? `a comment inside ${place.name} is gone: ${quote}`
+                : `${count} comments inside ${place.name} are gone, the first: ${quote}`
+        );
+    }
+
+    return lost;
+};
+
 const replace = (content: string, place: FoundPlace, op: PlaceOp, file: string): Placed => {
     const part = op.part ?? "whole";
     const range = partOf(place, part);
@@ -243,19 +291,22 @@ const replace = (content: string, place: FoundPlace, op: PlaceOp, file: string):
         problems.push(`${what} went from ${before} lines to ${after}`);
     }
 
-    const doc = place.parts.doc;
     if (part === "whole" && text !== "" && place.kind !== "section") {
+        let declared: string | undefined;
         try {
-            const next = findPlace(placed.content, { ...op, atLine: undefined }, file);
-            const left = next.parts.doc;
-            if (next.name !== place.name) {
-                problems.push(`the new text does not declare ${place.name} any more`);
-            } else if (doc !== undefined && doc.to > doc.from && left !== undefined && left.to === left.from) {
-                problems.push(`the doc comment of ${place.name} is gone: "whole" replaces it too`);
-            }
+            declared = findPlace(placed.content, { ...op, atLine: undefined }, file).name;
         } catch {
+            declared = undefined;
+        }
+
+        if (declared !== place.name) {
             problems.push(`the new text does not declare ${place.name} any more`);
         }
+    }
+
+    // An empty text is a removal: the caller asked for it.
+    if ((part === "whole" || part === "body") && text.trim() !== "" && place.kind !== "section") {
+        problems.push(...lostWith(content, place, part, text));
     }
 
     return {

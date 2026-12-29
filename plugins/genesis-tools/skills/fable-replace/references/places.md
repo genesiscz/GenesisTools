@@ -24,7 +24,10 @@ export async function parseRow(     signature  from the first modifier to the te
 - **`body` leaves the comment, the header and the braces.** Send only what goes between them; with braces around it, it is the
   same. The text takes the indentation of its place, so write it from column 0. Of `const f = (n) => n * 2` the body is `n * 2`.
 - `doc` takes the whole comment with its marks. Of a declaration that has none, it adds one. `replace: ""` removes it.
-- `whole` loses the comment when your text has none; the answer warns.
+- `whole` loses the comment and the attributes when your text has none. The answer warns and names them, also when you give the
+  declaration a new name.
+- A comment between the lines that your `body` or `whole` leaves out is quoted in the warning: `⚠️ a comment inside save is gone: // Order matters here.`
+  Put it back when it still holds. An empty text is a removal, so it gives no such warning.
 - `part` has no default. A value (`const LIMIT = 3`) has only `signature`, `doc` and `whole`.
 - **The name:** `parseRow`, or with what holds it: `Model.reset`, `api.save`, `Money::add`, `outer.inner`. A name at the top level wins
   over the same name inside of something. Declared more than once: the refusal lists the lines, and `at: <line>` picks one.
