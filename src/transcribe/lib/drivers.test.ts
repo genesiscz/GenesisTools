@@ -3,9 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { fxConversation } from "@genesiscz/utils/x/fixtures";
 
 import { acquireRemoteAudio, fetchXDurationSec, type MediaFetch } from "./acquire.ts";
-import { classifySource, pickMp4Variant, xDurationSec, xSyndicationUrl } from "./drivers.ts";
+import { classifySource } from "./drivers.ts";
 
 const POTETO = "https://x.com/poteto/status/2102050467505430555";
 const dirs: string[] = [];
@@ -57,79 +58,24 @@ describe("classifySource", () => {
     });
 });
 
-describe("xDurationSec", () => {
-    it("reads duration_millis and does not need a media url", () => {
-        expect(
-            xDurationSec({
-                mediaDetails: [{ video_info: { duration_millis: 2_281_984, variants: [] } }],
-            })
-        ).toBeCloseTo(2281.984, 3);
-        expect(xDurationSec({ video: { durationMs: 2_281_984 } })).toBeCloseTo(2281.984, 3);
-        expect(xDurationSec({ mediaDetails: [{ type: "photo" }] })).toBeNull();
-    });
-
-    it("fetches only the post json", async () => {
+describe("fetchXDurationSec", () => {
+    it("reads the length from the post's data and does not load the video", async () => {
         const fetched: string[] = [];
-        const seconds = await fetchXDurationSec("2102050467505430555", async (input) => {
+        const seconds = await fetchXDurationSec("301", async (input) => {
             fetched.push(String(input));
 
-            return json({ mediaDetails: [{ video_info: { duration_millis: 2_281_984 } }] });
+            return json(fxConversation({ id: "301", handle: "alice", video: true }));
         });
 
-        expect(seconds).toBeCloseTo(2281.984, 3);
-        expect(fetched).toEqual([xSyndicationUrl("2102050467505430555")]);
-    });
-});
-
-describe("pickMp4Variant", () => {
-    it("picks the lowest bitrate mp4 and ignores the hls playlist", () => {
-        const picked = pickMp4Variant({
-            mediaDetails: [
-                {
-                    type: "video",
-                    video_info: {
-                        variants: [
-                            { content_type: "application/x-mpegURL", url: "https://video.twimg.com/pl/x.m3u8" },
-                            { bitrate: 25_128_000, content_type: "video/mp4", url: "https://video.twimg.com/4k.mp4" },
-                            { bitrate: 256_000, content_type: "video/mp4", url: "https://video.twimg.com/small.mp4" },
-                            { bitrate: 832_000, content_type: "video/mp4", url: "https://video.twimg.com/mid.mp4" },
-                        ],
-                    },
-                },
-            ],
-        });
-
-        expect(picked).toEqual({ url: "https://video.twimg.com/small.mp4", bitrate: 256_000 });
+        expect(seconds).toBeCloseTo(21.6, 3);
+        expect(fetched).toEqual(["https://api.fxtwitter.com/2/conversation/301"]);
     });
 
-    it("picks within the first video, never another video's smaller rendition", () => {
-        const picked = pickMp4Variant({
-            mediaDetails: [
-                {
-                    type: "video",
-                    video_info: {
-                        variants: [
-                            { bitrate: 832_000, content_type: "video/mp4", url: "https://video.twimg.com/a.mp4" },
-                        ],
-                    },
-                },
-                {
-                    type: "video",
-                    video_info: {
-                        variants: [
-                            { bitrate: 256_000, content_type: "video/mp4", url: "https://video.twimg.com/b.mp4" },
-                        ],
-                    },
-                },
-            ],
-        });
-
-        expect(picked).toEqual({ url: "https://video.twimg.com/a.mp4", bitrate: 832_000 });
-    });
-
-    it("returns null when the post has no video", () => {
-        expect(pickMp4Variant({ mediaDetails: [{ type: "photo" }] })).toBeNull();
-        expect(pickMp4Variant(null)).toBeNull();
+    it("takes the video of the quoted post when the post has none, and says when there is no video", async () => {
+        const quoting = { id: "302", handle: "alice", quote: { id: "303", handle: "bob", video: true } };
+        expect(await fetchXDurationSec("302", async () => json(fxConversation(quoting)))).toBeCloseTo(21.6, 3);
+        const plain = { id: "304", handle: "alice", photo: true };
+        await expect(fetchXDurationSec("304", async () => json(fxConversation(plain)))).rejects.toThrow(/has no video/);
     });
 });
 
@@ -139,34 +85,15 @@ describe("acquireRemoteAudio", () => {
         const fetched: string[] = [];
         const converted: string[] = [];
         const acquired = await acquireRemoteAudio(
-            { driver: "x", statusId: "2102050467505430555", url: POTETO },
+            { driver: "x", statusId: "305", url: "https://x.com/alice/status/305" },
             {
                 dir,
                 fetch: async (input) => {
                     const url = String(input);
                     fetched.push(url);
 
-                    if (url === xSyndicationUrl("2102050467505430555")) {
-                        return json({
-                            mediaDetails: [
-                                {
-                                    video_info: {
-                                        variants: [
-                                            {
-                                                bitrate: 256_000,
-                                                content_type: "video/mp4",
-                                                url: "https://video.twimg.com/small.mp4",
-                                            },
-                                            {
-                                                bitrate: 10_000_000,
-                                                content_type: "video/mp4",
-                                                url: "https://video.twimg.com/huge.mp4",
-                                            },
-                                        ],
-                                    },
-                                },
-                            ],
-                        });
+                    if (url.includes("fxtwitter")) {
+                        return json(fxConversation({ id: "305", handle: "alice", video: true }));
                     }
 
                     return new Response(new Uint8Array([1, 2, 3, 4]), {
@@ -182,8 +109,8 @@ describe("acquireRemoteAudio", () => {
             }
         );
 
-        expect(fetched[0]).toBe(xSyndicationUrl("2102050467505430555"));
-        expect(fetched[1]).toBe("https://video.twimg.com/small.mp4");
+        expect(fetched).toHaveLength(2);
+        expect(fetched[1]).toEndWith("/480x270/small.mp4");
         expect(converted).toHaveLength(1);
         expect(await Bun.file(acquired.audioPath).text()).toBe("audio");
         await acquired.cleanup();
@@ -232,22 +159,8 @@ describe("acquireRemoteAudio", () => {
             fetches += 1;
             const url = String(input);
 
-            if (url === xSyndicationUrl("2102050467505430555")) {
-                return json({
-                    mediaDetails: [
-                        {
-                            video_info: {
-                                variants: [
-                                    {
-                                        bitrate: 256_000,
-                                        content_type: "video/mp4",
-                                        url: "https://video.twimg.com/small.mp4",
-                                    },
-                                ],
-                            },
-                        },
-                    ],
-                });
+            if (url.includes("fxtwitter")) {
+                return json(fxConversation({ id: "306", handle: "alice", video: true }));
             }
 
             return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "video/mp4" } });
@@ -257,7 +170,7 @@ describe("acquireRemoteAudio", () => {
 
             return output;
         };
-        const source = { driver: "x" as const, statusId: "2102050467505430555", url: POTETO };
+        const source = { driver: "x" as const, statusId: "306", url: "https://x.com/alice/status/306" };
         const first = await acquireRemoteAudio(source, { dir: work, cacheDir: cache, fetch: fetchImpl, convert });
 
         expect(fetches).toBe(2);
