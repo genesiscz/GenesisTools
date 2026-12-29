@@ -1,7 +1,7 @@
 import { median } from "@genesiscz/utils/math";
 import type { Moment } from "./find-score";
 import type { Reason, Why } from "./reasons";
-import { robustZ } from "./signal";
+import { scaleOf } from "./signal";
 import { wordMatcher } from "./words";
 import type { downloadCaptions } from "./youtube";
 
@@ -39,9 +39,10 @@ function signalsOf(captions: Captions, loudness: readonly number[] | null): Arra
 
     if (loudness && loudness.length > 0) {
         const usual = median([...loudness]) ?? 0;
+        const scale = scaleOf(loudness, 3);
 
         for (const [second, db] of loudness.entries()) {
-            if (db > usual && robustZ(db, loudness, 3).z >= LOUD_Z) {
+            if (db > usual && scale(db).z >= LOUD_Z) {
                 found.push({ atSec: second, signal: "loud" });
             }
         }
@@ -104,7 +105,7 @@ export function momentsOfCaptions({
 
     for (const window of windows.sort((a, b) => b.score - a.score || a.atSec - b.atSec)) {
         const from = Math.max(0, Math.round(window.atSec - BEFORE_SEC));
-        const to = Math.min(Math.round(durationSec), Math.round(window.atSec + AFTER_SEC));
+        const to = Math.min(durationSec, Math.round(window.atSec + AFTER_SEC));
 
         if (chosen.length >= limit) {
             break;

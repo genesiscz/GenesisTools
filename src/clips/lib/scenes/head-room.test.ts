@@ -3,8 +3,8 @@ import { planCamera } from "../camera-path";
 import type { Box, Fact, FactOf } from "../facts";
 import { type LayoutSpan, onCanvas, personsCutBy, planLayout } from "../layout";
 import { openZones, textBox, textRoom } from "../place-text";
-import { contextWith, factsWith, HEAD, heads, SOURCE, WEBCAM } from "../test-facts";
-import { arrange, type PlacedPart, partsOf } from "./arrange";
+import { contextWith, factsWith, HEAD, heads, SOURCE, speech, WEBCAM } from "../test-facts";
+import { arrange, type PlacedPart, partsOf, placedOn } from "./arrange";
 import { closerCamera } from "./camera-closer";
 import { cutTexts, roomFor } from "./head-room";
 import { layoutRow } from "./layouts";
@@ -443,5 +443,46 @@ describe("the window of a camera", () => {
             canvas: { width: 1920, height: 1080 },
         });
         expect(partsOf(stack)[0]?.source).toMatchObject({ width: 1, height: 0.75 });
+    });
+});
+
+describe("what stays free of a text", () => {
+    const stack = {
+        kind: "stack" as const,
+        fromSec: 0,
+        toSec: 30,
+        seam: 0.41,
+        webcam: { x: 0.67, y: 0.75, width: 0.19, height: 0.25 },
+        game: { x: 0.137, y: 0, width: 0.536, height: 1 },
+    };
+    const during = { fromSec: 2, toSec: 6 };
+
+    test("a caption of the source that stands in the game is kept off", () => {
+        const caption = { x: 0.3, y: 0.56, width: 0.2, height: 0.04 };
+        const said = speech(2, "dneska konečně vyhrajeme celou tuhle partii kluci moji");
+        const lines = [2, 3, 4].map((atSec, i): Fact => {
+            const text = ["dneska konečně", "vyhrajeme celou", "tuhle partii"][i] ?? "";
+            return { kind: "screen-text", atSec, text, box: caption };
+        });
+        const context = contextWith({ layout: [stack] });
+        const at = placedOn(partsOf(stack), caption) ?? FULL;
+
+        expect(textRoom({ facts: factsWith(said), context }).placeBox([at], during)).toEqual(at);
+        expect(textRoom({ facts: factsWith([...said, ...lines]), context }).placeBox([at], during)).toBeUndefined();
+    });
+
+    test("his window is kept off while his face is not found, also by a caller that may cover other faces", () => {
+        const camera: PlacedPart = {
+            part: "camera",
+            source: WEBCAM,
+            canvas: { x: 0, y: 0, width: 1, height: 0.3 },
+            shape: "rect",
+        };
+        const context = contextWith({
+            layout: [{ kind: "parts", fromSec: 0, toSec: 30, parts: [camera] } as LayoutSpan],
+        });
+        const at = { x: 0.3, y: 0.15, width: 0.4, height: 0.05 };
+
+        expect(textRoom({ facts: factsWith([]), context }).placeBox([at], during)).toBeUndefined();
     });
 });

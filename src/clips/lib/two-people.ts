@@ -79,13 +79,15 @@ export function followTalker(frames: readonly TwoFrame[]): Map<number, number> {
     let wanted: { side: "left" | "right"; fromSec: number } | undefined;
 
     for (const frame of frames) {
+        const louder = frame.talk.right > frame.talk.left ? "right" : "left";
+        const speaks = Math.max(frame.talk.left, frame.talk.right) >= TALKING ? louder : undefined;
+
         if (frame.fits) {
+            // Also while both are seen, the other one has to talk on without a break.
+            wanted = wanted?.side === speaks ? wanted : undefined;
             targets.set(frame.atSec, (middleOf(frame.left.box).x + middleOf(frame.right.box).x) / 2);
             continue;
         }
-
-        const louder = frame.talk.right > frame.talk.left ? "right" : "left";
-        const speaks = Math.max(frame.talk.left, frame.talk.right) >= TALKING ? louder : undefined;
 
         if (side === undefined) {
             side = speaks ?? (frame.left.box.height >= frame.right.box.height ? "left" : "right");

@@ -205,6 +205,7 @@
         },
         {
             "id": "death",
+            "ends": true,
             "title": "His deaths",
             "noun": "death of his own",
             "phrase": "he dies",
@@ -247,6 +248,7 @@
         },
         {
             "id": "ace",
+            "ends": true,
             "title": "Aces",
             "noun": "ace",
             "phrase": "a whole team dies",
@@ -1112,6 +1114,7 @@
         },
         {
             "id": "victory",
+            "ends": true,
             "title": "Wins",
             "noun": "win of a match",
             "phrase": "he wins the match",
@@ -1160,6 +1163,7 @@
         },
         {
             "id": "defeat",
+            "ends": true,
             "title": "Losses",
             "noun": "lost match",
             "phrase": "he loses the match",

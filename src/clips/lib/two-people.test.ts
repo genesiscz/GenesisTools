@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { planCamera } from "./camera-path";
 import type { FactsFile } from "./facts";
-import { followTalker, splitStretches, twoPeople } from "./two-people";
+import { followTalker, splitStretches, type TwoFrame, twoPeople } from "./two-people";
 
 const screen = { source: { width: 1920, height: 1080 }, canvas: { width: 1080, height: 1920 } };
 
@@ -81,5 +81,47 @@ describe("another camera angle of the source", () => {
         const keys = planCamera({ facts: file, shown: 0.316, spans: [] })?.keys ?? [];
         expect(keys).toHaveLength(2);
         expect(keys.at(1)).toMatchObject({ atUs: 4_000_000, ease: "cut" });
+    });
+});
+
+describe("a switch that both being seen interrupts", () => {
+    const person = (x: number) => ({
+        kind: "head" as const,
+        atSec: 0,
+        box: { x, y: 0.2, width: 0.1, height: 0.18 },
+        mouthOpen: null,
+    });
+    const frame = (atSec: number, left: number, right: number, fits = false): TwoFrame => ({
+        atSec,
+        left: person(0.15),
+        right: person(0.72),
+        fits,
+        talk: { left, right },
+    });
+
+    test("starts to count again", () => {
+        const targets = followTalker([
+            frame(0, 0.5, 0),
+            frame(1.3, 0, 0.5),
+            frame(1.5, 0.5, 0, true),
+            frame(2, 0, 0.5),
+        ]);
+
+        expect(targets.get(2)).toBeCloseTo(0.2, 2);
+    });
+});
+
+describe("a short shot of the source", () => {
+    test("keeps the camera on its head, and is cut to and from", () => {
+        const facts: FactsFile["facts"] = Array.from({ length: 40 }, (_, i) => {
+            const atSec = i * 0.2;
+            const x = atSec >= 3 && atSec < 3.5 ? 0.75 : 0.15;
+            return { kind: "head", atSec, box: { x, y: 0.2, width: 0.1, height: 0.18 }, mouthOpen: null };
+        });
+        const file = { version: 1 as const, movie: "/tmp/a.mp4", durationSec: 8, sensors: [], facts };
+        const keys = planCamera({ facts: file, shown: 0.316, spans: [] })?.keys ?? [];
+
+        expect(keys.map((key) => key.ease)).toEqual([undefined, "cut", "cut"]);
+        expect(keys[1].x).toBeGreaterThan(0.6);
     });
 });

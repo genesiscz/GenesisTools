@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
     type ArchiveEntry,
@@ -13,9 +13,10 @@ import {
     search,
     sentencesOf,
     setTranscriptsDir,
+    transcriptsDir,
 } from "./archive";
 import { refusalOf } from "./archive-fetch";
-import { indexArchive, oppositeCandidates } from "./archive-opposite";
+import { indexArchive, oppositeCandidates, sameRecording } from "./archive-opposite";
 import { negationsOf, stemOf } from "./archive-words";
 import { SaidBefore } from "./effects/said-before";
 import type { Fact, FactsFile } from "./facts";
@@ -190,5 +191,28 @@ describe("the archive's files", () => {
             ["two", null],
         ]);
         expect(loadEntries("streamer-b")).toEqual([]);
+    });
+});
+
+describe("the edges of the archive", () => {
+    test("a link with a part behind # is still the same recording", () => {
+        const url = "https://youtu.be/abcdefghijk#part";
+        expect(sameRecording(url, linkAt(url, 10))).toBe(true);
+        expect(sameRecording(url, "https://youtu.be/abcdefghijl#part")).toBe(false);
+    });
+
+    test("a full stop that stands alone ends a sentence", () => {
+        const found = sentencesOf({ ...OLD, segments: [{ start: 1, end: 5, text: "Prvni veta . Druha veta ." }] });
+        expect(found.map(({ text }) => text)).toEqual(["Prvni veta", "Druha veta"]);
+    });
+
+    test("the folder of transcripts is a folder, and it is saved as an absolute path", async () => {
+        const folder = mkdtempSync(join(tmpdir(), "clips-transcripts-"));
+        const file = join(folder, "a.txt");
+        writeFileSync(file, "x");
+        await expect(setTranscriptsDir(file)).rejects.toThrow("is not a folder");
+        await setTranscriptsDir(relative(process.cwd(), folder));
+        expect(transcriptsDir()).toBe(folder);
+        rmSync(folder, { recursive: true, force: true });
     });
 });

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
@@ -66,14 +66,20 @@ export function takeSeconds(path: string): number | null {
     return take && take.span.toSec - take.span.fromSec;
 }
 
-/** Makes the takes that these operations play and that are not there yet. */
+/** A sound of the person that was brought again under the same name is newer than what was cut from it. */
+const isOutdated = (made: string, sound: string | null) => {
+    const kept = sound ? statSync(sound, { throwIfNoEntry: false }) : undefined;
+    return kept !== undefined && kept.mtimeMs > statSync(made).mtimeMs;
+};
+
+/** Makes the takes that these operations play and that are not there yet, or are of an older sound. */
 export async function ensureTakes(ops: readonly EditOp[], movie: string, signal?: AbortSignal): Promise<void> {
     const source = movieBehind(movie);
 
     for (const op of ops) {
-        const take = op.op === "voiceover" && op.file && !existsSync(op.file) ? takeIn(op.file) : null;
+        const take = op.op === "voiceover" && op.file ? takeIn(op.file) : null;
 
-        if (op.op !== "voiceover" || !op.file || !take) {
+        if (op.op !== "voiceover" || !op.file || !take || (existsSync(op.file) && !isOutdated(op.file, take.file))) {
             continue;
         }
 

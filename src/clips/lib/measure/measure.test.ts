@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { KnownSoundSignal } from "../signals/blocks/known-sound";
 import { ZoneLookSignal } from "../signals/blocks/zone-look";
 import { firstNumber, ZoneNumberSignal } from "../signals/blocks/zone-number";
@@ -15,7 +16,7 @@ import type { NativeMeasureInput, printOfSound } from "./native-measure";
 import { reactionSegments } from "./reactions";
 import type { Recording, Rendition } from "./recording";
 import { loadParts, type Parts, type Segment } from "./segments";
-import { measureDir } from "./store";
+import { measureDir, readPieces } from "./store";
 import { atTheirPlace, SheetLayout } from "./text-sheets";
 
 const words = { noun: "end", phrase: "he dies", none: "he never dies" };
@@ -435,5 +436,14 @@ describe.skipIf(!Bun.which("ffmpeg"))("the sound of parts as the sites serve the
         } finally {
             site.mockRestore();
         }
+    });
+});
+
+describe("saved pieces of an older version", () => {
+    test("count as unread, whatever they lack", () => {
+        const dir = mkdtempSync(join(tmpdir(), "pieces-"));
+        writeFileSync(join(dir, "listen-0-10.json"), SafeJSON.stringify({ version: 0, fromSec: 0, toSec: 10 }));
+
+        expect(readPieces(dir, "listen")).toEqual([]);
     });
 });

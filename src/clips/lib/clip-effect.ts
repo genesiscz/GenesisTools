@@ -279,7 +279,11 @@ export abstract class ClipEffect<P extends readonly EffectParam[] = readonly Eff
         }
 
         const atSec = Math.max(0, built.fromSec ?? moment.fromSec);
-        const plays = context.kept.some((part) => part.fromSec < facts.durationSec && part.toSec > atSec);
+        const toSec = Math.max(built.toSec ?? moment.toSec, atSec + 0.05);
+        // Some of its own seconds have to play: a part that is kept later does not show what stands in a cut. A guard may
+        // have cut these seconds itself, and it has to stay in the list so that a person can take that back.
+        const until = this.guard ? facts.durationSec : Math.min(toSec, facts.durationSec);
+        const plays = context.kept.some((part) => part.fromSec < until && part.toSec > atSec);
 
         if (!plays) {
             return refuse("that part is cut away");
@@ -289,7 +293,7 @@ export abstract class ClipEffect<P extends readonly EffectParam[] = readonly Eff
             effect: this.id,
             momentSec: moment.peakSec,
             atSec,
-            toSec: Math.max(built.toSec ?? moment.toSec, atSec + 0.05),
+            toSec,
             size: this.size,
             score: this.worth * (0.4 + 0.6 * moment.score) * (0.6 + 0.4 * moment.sure) * (built.quality ?? 1),
             reason: `${built.reason ?? `${built.does}, because ${moment.say}.`}${built.note ? ` ${built.note}` : ""}`,

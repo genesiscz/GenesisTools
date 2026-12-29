@@ -125,7 +125,9 @@ export class CalledIt extends ClipEffect<typeof PARAMS> {
             return refuse("no message says before that second what is going to happen");
         }
 
-        const lead = message && own["says-when"] ? Math.round(message.leadSec) : null;
+        // Words that a person typed instead are not what was written then, so no time is claimed for them.
+        const quoted = message && text === message.text ? message : undefined;
+        const lead = quoted && own["says-when"] ? Math.round(quoted.leadSec) : null;
         const shown = `💬 „${text}“`;
         const again = lead === null ? shown : `${shown}\n${label(context.language, "writtenBefore", { n: lead })}`;
         const written = [
@@ -155,8 +157,8 @@ export class CalledIt extends ClipEffect<typeof PARAMS> {
         return {
             ops: made.map((item) => item.op),
             does: "",
-            reason: message
-                ? `"${text}" was written ${Math.round(message.leadSec)} s before the moment at ${moment.peakSec.toFixed(1)} s. Check that it means this moment.`
+            reason: quoted
+                ? `"${text}" was written ${Math.round(quoted.leadSec)} s before the moment at ${moment.peakSec.toFixed(1)} s. Check that it means this moment.`
                 : `Show "${text}" at ${moment.peakSec.toFixed(1)} s.`,
             fromSec: own["at-start"] ? 0.2 : moment.peakSec,
             toSec: Math.min(facts.durationSec, moment.peakSec + own.stay),

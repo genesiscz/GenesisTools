@@ -10,7 +10,15 @@ import { type CardWord, cardsAround, cardsOf, groupWords, rateOf } from "./capti
 import { helped, helpFor, LEAST_CONTRAST, letterContrast } from "./caption-contrast";
 import { calmPath, pathAt } from "./caption-follow";
 import { captionStyles, readStyle, STYLE_PARAMS, styledLook, writeStyle } from "./caption-style";
-import { cutLongWords, splitLine, twoInPicture, withSpeakers, withTyped } from "./caption-text";
+import {
+    cutLongWords,
+    hideTyped,
+    splitLine,
+    twoInPicture,
+    withoutViewers,
+    withSpeakers,
+    withTyped,
+} from "./caption-text";
 import { propose } from "./director";
 import type { Box, Fact } from "./facts";
 import { partsOf } from "./layout";
@@ -432,5 +440,53 @@ describe("who says it", () => {
                 .split(" ")
                 .map((word) => word.length)
         ).toEqual([2, 25, 25, 25, 25]);
+    });
+});
+
+describe("what a card may not do", () => {
+    test("a hanging letter stays with the voice that said it", () => {
+        const words = [...said("tak v", 0.3).map((word) => ({ ...word, speaker: 0 })), ...said("Praze", 0.3, 0.6)];
+        expect(texts(groupWords([words[0], words[1], { ...words[2], speaker: 1 }]))).toEqual(["tak v", "Praze"]);
+    });
+
+    test("a lonely word joins its neighbour only while the card holds their letters", () => {
+        const words = said("extraordinary circumstances", 0.6);
+        expect(texts(groupWords(words))).toEqual(["extraordinary", "circumstances"]);
+    });
+
+    test("help takes the colour of the letters as they are shown", () => {
+        const white = textLookSchema.parse({ fill: { color: "#FFFFFF" } });
+        expect(helped(white, "edge").outline[0].color).toBe("#101014");
+        expect(helped(white, "edge", "#101014").outline[0].color).toBe("#FFFFFF");
+    });
+
+    test("in a typed line the word goes at the place where it was bleeped", () => {
+        const spoken = said("kurva to je kurva", 0.5).map((word) => ({ ...word, estimated: false }));
+        const [typed] = withTyped(spoken, [{ fromSec: 0, toSec: 2, text: "kurva to je kurva" }], () => 0);
+        const context = { ...contextWith(), muted: [{ fromSec: 1.5, toSec: 2 }] };
+        expect(hideTyped([typed], spoken, context)[0].text).toBe("kurva to je k••••");
+        // He left one of them out, so nobody knows which one stayed: it goes.
+        const [shorter] = withTyped(spoken, [{ fromSec: 0, toSec: 2, text: "to je kurva ale" }], () => 0);
+        expect(hideTyped([shorter], spoken, context)[0].text).toBe("to je k•••• ale");
+    });
+
+    test("a camera cut during a glide moves the words at the cut", () => {
+        const at = (atSec: number, x: number) => ({ atSec, x, y: 0.5 });
+        const points = [
+            ...[0, 0.1, 0.2, 0.3].map((sec) => at(sec, 0.2)),
+            ...[0.35, 0.45, 0.55, 0.66, 0.7].map((sec) => at(sec, 0.3)),
+            ...[0.8, 0.82, 0.84].map((sec) => at(sec, 0.8)),
+            ...[0.9, 1, 1.1].map((sec) => at(sec, 0.3)),
+        ];
+        const keys = calmPath(points);
+        const times = keys.map(({ atSec }) => atSec);
+        expect(times).toEqual([...times].sort((a, b) => a - b));
+        expect(pathAt(keys, 0.82).x).toBeCloseTo(0.8);
+    });
+
+    test("a spoken name goes also without the digits and the signs of the login", () => {
+        const words = [{ text: "Coffee" }, { text: "Guy," }];
+        const viewers = new Set(["coffee_guy_99"]);
+        expect(withoutViewers(words, { viewers }).map(({ text }) => text)).toEqual(["•••", "•••,"]);
     });
 });

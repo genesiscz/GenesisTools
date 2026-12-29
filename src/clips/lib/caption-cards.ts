@@ -82,7 +82,8 @@ export function groupWords<W extends CardWord>(words: readonly W[], size: CardSi
 
     return joinLonely(
         groups.filter((group) => group.length > 0),
-        most
+        most,
+        letters
     );
 }
 
@@ -91,6 +92,7 @@ const isHanging = (last: CardWord, next: CardWord) =>
     (/^\p{L}$/u.test(last.text) || (/^\p{Lu}[\p{L}\p{N}]*$/u.test(last.text) && /^\p{N}+\P{L}*$/u.test(next.text))) &&
     !last.typed &&
     !next.typed &&
+    next.speaker === last.speaker &&
     next.fromSec - last.toSec < PAUSE_SEC;
 
 /** The words with whatever hangs on them at the end of the group before: "v", "z GTA". */
@@ -112,8 +114,9 @@ const GIVES_FROM = 3;
  * One quiet word alone blinks. It joins the group before or after it when no pause stands between them, or it gets the
  * last word of a full one.
  */
-function joinLonely<W extends CardWord>(groups: W[][], most: number): W[][] {
+function joinLonely<W extends CardWord>(groups: W[][], most: number, letters: number): W[][] {
     const joinedGroups: W[][] = [];
+    const fits = (words: readonly W[]) => [...joined(words)].length <= letters;
 
     for (const group of groups) {
         const before = joinedGroups.at(-1);
@@ -128,21 +131,38 @@ function joinLonely<W extends CardWord>(groups: W[][], most: number): W[][] {
         const lonely = (group.length === 1 && group[0].z < LOUD_Z) || (before?.length === 1 && before[0].z < LOUD_Z);
         const sameVoice = last && last.z >= LOUD_Z === group[0].z >= LOUD_Z;
 
-        if (near && lonely && sameVoice && (before?.length ?? 0) + group.length <= most && !endsSentence(last.text)) {
+        if (
+            near &&
+            lonely &&
+            sameVoice &&
+            before.length + group.length <= most &&
+            fits([...before, ...group]) &&
+            !endsSentence(last.text)
+        ) {
             before.push(...group);
-        } else if (
+            continue;
+        }
+
+        const gives =
             near &&
             sameVoice &&
             group.length === 1 &&
             group[0].z < LOUD_Z &&
             before.length >= GIVES_FROM &&
-            !endsSentence(last.text)
-        ) {
-            before.pop();
-            joinedGroups.push(takenOff(before, [last, ...group]));
-        } else {
-            joinedGroups.push([...group]);
+            !endsSentence(last.text);
+
+        if (gives) {
+            const rest = before.slice(0, -1);
+            const moved = takenOff(rest, [last, ...group]);
+
+            if (fits(moved)) {
+                before.length = rest.length;
+                joinedGroups.push(moved);
+                continue;
+            }
         }
+
+        joinedGroups.push([...group]);
     }
 
     return joinedGroups;

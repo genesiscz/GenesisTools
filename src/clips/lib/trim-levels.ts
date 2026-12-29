@@ -1,14 +1,14 @@
-import { statSync } from "node:fs";
 import { z } from "zod";
 import type { Levels } from "./cut-edges";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { soundLevels } from "./loudness";
 import { holesStamp, movieHoles } from "./movie-holes";
+import { movieMark } from "./movie-mark";
 
 const levelsSchema = z.object({
     version: z.literal(1),
-    /** The size of the movie that was heard; another movie is heard again. */
-    bytes: z.number(),
+    /** The size and the time of the movie that was heard (movie-mark.ts); absent in an older file, which is heard again. */
+    mark: z.string().optional(),
     stepSec: z.number(),
     /** The holes that the movie had when it was heard: levels without it ran on over them. */
     input: z.string().optional(),
@@ -26,15 +26,15 @@ export function savedLevels(movie: string): z.infer<typeof levelsSchema> | undef
 
 /** How loud the clip is, ten times a second. It is heard once and saved beside the movie. */
 export async function levelsOf(movie: string, signal?: AbortSignal): Promise<Levels> {
-    const bytes = statSync(movie).size;
+    const mark = movieMark(movie) ?? undefined;
     await movieHoles(movie, signal);
     const saved = savedLevels(movie);
 
-    if (saved?.bytes === bytes) {
+    if (saved && saved.mark === mark) {
         return { fromSec: 0, ...saved };
     }
 
     const db = await soundLevels({ path: movie, windowSec: LEVEL_STEP_SEC, signal });
-    const next = { version: 1 as const, bytes, stepSec: LEVEL_STEP_SEC, input: holesStamp(movie), db };
+    const next = { version: 1 as const, mark, stepSec: LEVEL_STEP_SEC, input: holesStamp(movie), db };
     return { fromSec: 0, ...writeJsonFile(levelsPathFor(movie), levelsSchema, next) };
 }

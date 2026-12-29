@@ -12,7 +12,21 @@ import { captionsAfterCut } from "./captions-after-cut";
 import { type ClipInput, readClip, saveClip } from "./clip";
 import { acceptProposals, dropProposals, proposeForMovie } from "./clip-proposals";
 import { nameStep, openClip, redoStep, stepNames, undoStep } from "./clip-state";
-import { all, any, type Condition, itIsHim, layout, near, not, reaction, type Scene, signal } from "./conditions";
+import {
+    all,
+    any,
+    type Condition,
+    defineFact,
+    itHappened,
+    itIsHim,
+    layout,
+    near,
+    not,
+    reaction,
+    type Scene,
+    signal,
+    word,
+} from "./conditions";
 import { propose } from "./director";
 import { effectFit } from "./effect-fit";
 import { changeByFlags, changeEffects, effectRows } from "./effect-rows";
@@ -31,6 +45,7 @@ import { changeScenes, followFacts } from "./scenes/change";
 import { shownLayouts, shownScenes } from "./scenes/shown";
 import { shownLook } from "./service/tune-handlers";
 import { saveChosen } from "./taste";
+import { crash } from "./test-cases";
 import { closeness, contextWith, factsWith, HEAD, heads, of, SOURCE, speech, WEBCAM } from "./test-facts";
 import { ChangedInEditor, change, planAdd, planLook, planScenes, planSeen, planTune, planWhen, tryWhen } from "./tune";
 import { answerWebcam } from "./webcam";
@@ -931,4 +946,46 @@ test("each effect says in one sentence why it came or not", () => {
     });
     expect(of("acting-captions")).toMatchObject({ came: false, why: "This clip has no words." });
     expect(of("face-over-game")?.notByHand).toBe("no webcam window was found in this clip");
+});
+
+describe("a condition inside another one", () => {
+    test("agreement is asked for also when it is only checked at a moment", () => {
+        const two = any(signal("laugh"), signal("shout")).agreeing(2);
+        const at = (...facts: Fact[]) =>
+            all(word("go"), two).find(
+                sceneWith({ kind: "word", fromSec: 4, toSec: 4.4, text: "go", estimated: false }, ...facts),
+                read()
+            ).moments.length;
+        expect(at(laugh(4, 5, 0.9))).toBe(0);
+        expect(at(laugh(4, 5, 0.9), laugh(4, 5, 0.9, "shout"))).toBe(1);
+    });
+
+    test("a fact that is checked beside its lead keeps what it found", () => {
+        const counted = defineFact<number>({
+            id: "counted",
+            phrase: "it counts",
+            none: "nothing",
+            find: () => [{ fromSec: 4, toSec: 5, peakSec: 4, score: 1, sure: 1, say: "counted", data: 7 }],
+        });
+        const scene = sceneWith(
+            { kind: "word", fromSec: 4, toSec: 4.4, text: "go", estimated: false },
+            { kind: "word", fromSec: 5, toSec: 5.4, text: "yes", estimated: false }
+        );
+        const [moment] = all(word("go"), near(counted, word("yes"), 2)).find(scene, read()).moments;
+        expect(counted.of(moment)).toBe(7);
+    });
+
+    test("a word with punctuation is found", () => {
+        const scene = sceneWith({ kind: "word", fromSec: 4, toSec: 4.4, text: "Can't!", estimated: false });
+        expect(word("can't").find(scene).moments).toHaveLength(1);
+        expect(word("...").find(scene).moments).toEqual([]);
+    });
+
+    test("one shout is not both the sound of what happened and how he shows it", () => {
+        const still = crash.filter((fact) => fact.kind !== "loudness" && fact.kind !== "sound");
+        const shout = laugh(14.5, 15.8, 0.9, "shout");
+        const moments = (...facts: Fact[]) => itHappened.find(sceneWith(...still, ...facts), read()).moments.length;
+        expect(moments(shout)).toBe(0);
+        expect(moments(shout, laugh(16, 18, 0.9))).toBe(1);
+    });
 });

@@ -181,19 +181,34 @@ export function hideTyped<W extends SpokenWord>(
         const [now] = withoutBleeped([word], context);
         return now.text === word.text ? [] : [{ word, now: now.text }];
     });
-    return words.map((line) =>
-        line.typed
-            ? gone
-                  .filter(({ word }) => word.fromSec < line.toSec && word.toSec > line.fromSec)
-                  .reduce((now, { word, now: hidden }) => {
-                      const tokens = now.text.split(/(\s+)/u);
-                      const at = tokens.findIndex((token) => bare(token) === bare(word.text));
-                      return at < 0
-                          ? now
-                          : { ...now, text: tokens.map((token, index) => (index === at ? hidden : token)).join("") };
-                  }, line)
-            : line
-    );
+    const isDuring = (word: Pick<SpokenWord, "fromSec" | "toSec">, line: Pick<SpokenWord, "fromSec" | "toSec">) =>
+        word.fromSec < line.toSec && word.toSec > line.fromSec;
+    return words.map((line) => {
+        const during = line.typed ? gone.filter(({ word }) => isDuring(word, line)) : [];
+
+        if (during.length === 0) {
+            return line;
+        }
+
+        const tokens = line.text.split(/(\s+)/u);
+
+        for (const key of new Set(during.map(({ word }) => bare(word.text)))) {
+            const inLine = [...tokens.keys()].filter((index) => bare(tokens[index]) === key);
+            const heard = said.filter((word) => isDuring(word, line) && bare(word.text) === key);
+
+            // Said as often as it is written: each goes where it stands. Otherwise nobody knows which one was
+            // hidden, and then every one goes.
+            for (const [nth, index] of inLine.entries()) {
+                const hidden =
+                    heard.length === inLine.length
+                        ? during.find(({ word }) => word === heard[nth])
+                        : during.find(({ word }) => bare(word.text) === key);
+                tokens[index] = hidden?.now ?? tokens[index];
+            }
+        }
+
+        return { ...line, text: tokens.join("") };
+    });
 }
 
 /** One mouth has to move so much more than the other before the words are his. */

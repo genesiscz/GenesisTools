@@ -12,7 +12,7 @@ import { foldChat, REACTION_KINDS, type WordMatcher, wordMatcher } from "./words
 type Choice = z.infer<typeof reasonChoiceSchema>;
 export type Layer = "app" | "all" | "streamer";
 export type Speaker = "chat" | "he";
-type Taste = Pick<StreamerMemory, "reasons" | "words" | "said" | "wordsOff">;
+type Taste = Pick<StreamerMemory, "reasons" | "words" | "said" | "wordsOff" | "wordsOn">;
 
 /** How much each reason counts before anybody chose, and what usually stands around its peak. */
 const APP: Record<Reason, Choice & { title: string }> = {
@@ -121,10 +121,25 @@ export function matcherFor(streamer: string | null): WordMatcher {
     return wordMatcher(extra, offWords(layers, "chat"));
 }
 
+/** The later layer wins: what it switches on is on, whatever stands before it. */
+function offKeys(layers: readonly Taste[]): Set<string> {
+    const off = new Set<string>();
+
+    for (const { wordsOff, wordsOn } of layers) {
+        for (const key of wordsOn) {
+            off.delete(key);
+        }
+
+        for (const key of wordsOff) {
+            off.add(key);
+        }
+    }
+
+    return off;
+}
+
 const offWords = (layers: readonly Taste[], who: Speaker): string[] =>
-    layers
-        .flatMap(({ wordsOff }) => wordsOff)
-        .flatMap((key) => (key.startsWith(`${who}:`) ? [key.slice(who.length + 1)] : []));
+    [...offKeys(layers)].flatMap((key) => (key.startsWith(`${who}:`) ? [key.slice(who.length + 1)] : []));
 
 /** Other ways in which he or his chat asks for a clip. */
 export function clipPhrasesFor(streamer: string | null): string[] {
@@ -172,17 +187,21 @@ export function chooseWord(streamer: string | null, word: string, who: Speaker, 
             ? wordMatcher().kindsOf(word, []).length > 0 ||
               ownWords(streamer).some((own) => own.who === who && isSame(own.word))
             : ownWords(streamer).some((own) => own.who === who && isSame(own.word));
-    change(streamer, ({ words, said, wordsOff }) => {
+    const isOffBelow = streamer !== null && offKeys(layersOf(null)).has(key);
+    change(streamer, ({ words, said, wordsOff, wordsOn }) => {
         const others = wordsOff.filter((item) => item !== key);
+        const forced = wordsOn.filter((item) => item !== key);
 
         if (on === null) {
-            return {
-                words: Object.fromEntries(
-                    Object.entries(words).map(([kind, list]) => [kind, list.filter((item) => !isSame(item))])
-                ),
-                said: said.filter((item) => !isSame(item)),
-                wordsOff: others,
-            };
+            const gone =
+                who === "he"
+                    ? { said: said.filter((item) => !isSame(item)) }
+                    : {
+                          words: Object.fromEntries(
+                              Object.entries(words).map(([kind, list]) => [kind, list.filter((item) => !isSame(item))])
+                          ),
+                      };
+            return { ...gone, wordsOff: others, wordsOn: forced };
         }
 
         const added = isKnown
@@ -190,12 +209,23 @@ export function chooseWord(streamer: string | null, word: string, who: Speaker, 
             : who === "he"
               ? { said: [...said, word.trim()] }
               : { words: { ...words, [NEW_WORD]: [...(words[NEW_WORD] ?? []), word.trim()] } };
-        return { ...added, wordsOff: on ? others : [...others, key] };
+        return {
+            ...added,
+            wordsOff: on ? others : [...others, key],
+            wordsOn: on && isOffBelow ? [...forced, key] : forced,
+        };
     });
 }
 
 /** Names what was chosen, so that a list of moments knows whether it was made with it. */
 export function tasteStamp(streamer: string | null): string {
-    const chosen = layersOf(streamer).map(({ reasons, words, said, wordsOff }) => [reasons, words, said, wordsOff]);
+    // `wordsOn` only when it says something, so that a list made before it existed is not old now.
+    const chosen = layersOf(streamer).map(({ reasons, words, said, wordsOff, wordsOn }) => [
+        reasons,
+        words,
+        said,
+        wordsOff,
+        ...(wordsOn.length > 0 ? [wordsOn] : []),
+    ]);
     return Bun.hash(SafeJSON.stringify(chosen)).toString(36);
 }

@@ -73,24 +73,35 @@ export function steadyMatte(facts: FactsFile, fromSec: number, toSec: number): F
     return factsOf(facts, "matte").find((fact) => fact.fromSec <= fromSec && fact.toSec >= toSec);
 }
 
-/** The names under which a matte is made before it takes the place of the old one. */
-function freshMatte(movie: string) {
+/** The names under which a matte is made before it takes the place of the old one. `empty`: there is nobody to cut out. */
+function freshMatte(movie: string, empty: boolean) {
     const path = mattePathFor(movie);
     const fresh = join(dirname(path), `new.${basename(path)}`);
     const grey = (file: string) => file.replace(/\.json$/u, ".mov");
     return {
         fresh,
         place: () => {
+            if (empty) {
+                for (const file of [path, grey(path)]) {
+                    rmSync(file, { force: true });
+                }
+
+                return;
+            }
+
             const made = readJsonFile(fresh, z.looseObject({ movie: z.string() }));
 
             if (made && existsSync(grey(fresh))) {
+                // The old file names the movie that changes now, so it goes first. A stop in between leaves no matte.
+                rmSync(path, { force: true });
                 renameSync(grey(fresh), grey(path));
                 writeFileSync(`${path}.next`, SafeJSON.stringify({ ...made, movie: basename(grey(path)) }, null, 2));
                 renameSync(`${path}.next`, path);
             }
         },
         drop: () => {
-            for (const file of [fresh, grey(fresh)]) {
+            // The third is what a stopped scan leaves of the movie that it was writing.
+            for (const file of [fresh, grey(fresh), grey(fresh).replace(/\.mov$/u, ".part.mov")]) {
                 rmSync(file, { force: true });
             }
         },
@@ -106,20 +117,23 @@ export async function makeMatte(
     options: Pick<NativeScanInput, "maxLoad" | "onProgress" | "signal">
 ): Promise<{ facts: FactsFile; native: NativeScan["stats"] | null; place: () => void; drop: () => void }> {
     const spans = matteSpans(facts);
-    const made = freshMatte(facts.movie);
-    const scan =
-        spans.length > 0
-            ? await runNativeScan({
-                  ...options,
-                  movie: facts.movie,
-                  sensors: ["matte"],
-                  webcamBox: null,
-                  matte: { path: made.fresh, spans },
-              })
-            : undefined;
+    const made = freshMatte(facts.movie, spans.length === 0);
+    let scan: NativeScan | undefined;
 
-    if (scan) {
-        assertRan(scan, "matte", "The mask of the person");
+    try {
+        if (spans.length > 0) {
+            scan = await runNativeScan({
+                ...options,
+                movie: facts.movie,
+                sensors: ["matte"],
+                webcamBox: null,
+                matte: { path: made.fresh, spans },
+            });
+            assertRan(scan, "matte", "The mask of the person");
+        }
+    } catch (error) {
+        made.drop();
+        throw error;
     }
 
     return {

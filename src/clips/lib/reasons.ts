@@ -41,6 +41,8 @@ export const momentKeys = {
     said: z.array(z.string()).default([]),
     /** Words that are switched off, as "chat:gg" and "he:clip it". */
     wordsOff: z.array(z.string()).default([]),
+    /** Words that are on here although the layer before switches them off, written like "wordsOff". */
+    wordsOn: z.array(z.string()).default([]),
 };
 
 /** The sentences of files from before 2026-12-28, which say the reason and its number in words only. */

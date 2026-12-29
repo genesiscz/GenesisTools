@@ -1,6 +1,6 @@
 import { median } from "@genesiscz/utils/math";
 import type { Moment } from "./find-score";
-import { robustZ } from "./signal";
+import { scaleOf } from "./signal";
 
 interface Span {
     startSec: number;
@@ -32,8 +32,9 @@ export function momentsOfHeatmap({
     const body = spans.filter((span) => span.startSec >= durationSec * INTRO_SHARE);
     const values = body.map((span) => span.value);
     const usual = median(values) ?? 0;
+    const scale = scaleOf(values, 0.02);
     const peaks = body
-        .map((span, i) => ({ span, z: robustZ(span.value, values, 0.02).z, i }))
+        .map((span, i) => ({ span, z: scale(span.value).z, i }))
         .filter(
             ({ span, z, i }) =>
                 z >= MIN_Z && span.value >= (body[i - 1]?.value ?? 0) && span.value >= (body[i + 1]?.value ?? 0)
@@ -44,7 +45,7 @@ export function momentsOfHeatmap({
     for (const { span, z } of peaks) {
         const mid = (span.startSec + span.endSec) / 2;
         const from = Math.max(0, Math.round(mid - CLIP_SEC / 2));
-        const to = Math.round(Math.min(durationSec, from + CLIP_SEC));
+        const to = Math.min(durationSec, Math.round(from + CLIP_SEC));
 
         if (chosen.length >= limit) {
             break;

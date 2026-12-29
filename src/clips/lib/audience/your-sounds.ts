@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, utimesSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { clipsDir } from "../paths";
 
@@ -26,5 +26,8 @@ export function keepYourSound(path: string): string {
     const kept = `${name || "sound"}${ending}`;
     mkdirSync(dirname(yourSoundPath(kept)), { recursive: true });
     copyFileSync(path, yourSoundPath(kept));
+    // A copy can carry the time of the original, and what was cut from the sound before has to count as older.
+    const now = new Date();
+    utimesSync(yourSoundPath(kept), now, now);
     return kept;
 }

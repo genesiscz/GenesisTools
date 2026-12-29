@@ -10,7 +10,7 @@ type Knows = Pick<ClipContext, "streamer" | "swears">;
 
 /** How rude a word is for this streamer: what a person said himself goes before the lists. */
 export const rudeness = (text: string, { streamer, swears }: Knows): SwearLevel | undefined =>
-    swearLevel(text, swears?.always ?? streamer?.words.swear, swears?.never);
+    swearLevel(text, swears?.always ?? streamer?.words.swear, swears?.never ?? streamer?.words["no-swear"]);
 
 /** Every rude word of the clip by itself, in the order in which they are said, also the ones that YouTube left out. */
 export function saidRudely(facts: FactsFile, knows: Knows): Said[] {
@@ -33,13 +33,24 @@ export function saidRudely(facts: FactsFile, knows: Knows): Said[] {
             const last = all.at(-1);
 
             if (!last || item.word.fromSec - last.word.fromSec >= ONE_WORD_SEC) {
-                return [...all, item];
+                all.push(item);
+            } else {
+                all[all.length - 1] = together(last, item);
             }
 
-            const toSec = Math.max(last.word.toSec, item.word.toSec);
-            return [...all.slice(0, -1), { ...last, word: { ...last.word, toSec } }];
+            return all;
         }, []);
 }
+
+/** Two readings of one word: what is worse about it in either one counts. */
+const together = (a: Said, b: Said): Said => ({
+    ...a,
+    text: a.text || b.text,
+    level: a.level === "strong" || b.level === "strong" ? "strong" : (a.level ?? b.level),
+    censored: a.censored || b.censored,
+    estimated: a.estimated || b.estimated,
+    word: { fromSec: a.word.fromSec, toSec: Math.max(a.word.toSec, b.word.toSec) },
+});
 
 /** The word that is said at a second, whether it is rude or not; half a second when nobody speaks there. */
 export function saidAt(facts: FactsFile, atSec: number, knows: Knows): Said {

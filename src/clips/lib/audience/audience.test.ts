@@ -1,5 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+    copyFileSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { applyEdit } from "@app/recorder/lib/movie-client";
@@ -25,6 +35,7 @@ import { madeItems } from "../edit-takes";
 import { exportClip } from "../export-clip";
 import { type Fact, factsOf, saveFacts } from "../facts";
 import { planHook } from "../hook-plan";
+import { OWNERS_LOOK } from "../look";
 import type { ParamValues } from "../params";
 import { transcriptPathFor } from "../paths";
 import { type Proposal, readProposals, saveProposals } from "../proposals";
@@ -33,10 +44,12 @@ import { fakePosting } from "../publishers/test-posting";
 import { editChannel, setAccountAudience } from "../publishing";
 import { correctWords, replaceFix } from "../recorrect";
 import { ensureSounds, soundPath } from "../sounds";
+import type { StreamerMemory } from "../streamer-memory";
 import { readStreamerMemory } from "../streamer-memory";
 import { factsWith, HEAD, heads, SOURCE, speech, WEBCAM } from "../test-facts";
 import { change, planAdd, planLook, planTune } from "../tune";
 import { FIRST_SEC } from "./app-rules";
+import { cleanText } from "./clean-texts";
 import { noteAsked, noteTurned } from "./learned-words";
 import { LETTER_WAYS, letterWay } from "./letter-ways";
 import type { Audience } from "./levels";
@@ -44,13 +57,16 @@ import { planMixPreview } from "./mix-preview";
 import { videoAudience } from "./of-video";
 import { judgeWord } from "./own-swears";
 import { planDue, planGiveBack, planHow, planTurn, type Which } from "./plan";
+import { rudeness, saidRudely } from "./said-rudely";
 import { forgetSet, listSets, MIX_SETS, saveSet, setNamed, valuesOfSet } from "./sets";
 import { shownAudience } from "./shown";
 import { splitBleeps } from "./split-old";
 import { stillHeard } from "./still-heard";
 import { audienceOf, cleanTitle, sayOfApp } from "./title";
 import { planVersion } from "./versions";
+import { ensureTakes, takePath } from "./voice-takes";
 import { type AudienceWish, planWish } from "./wish";
+import { keepYourSound, yourSoundPath } from "./your-sounds";
 
 const FOLDER = mkdtempSync(join(tmpdir(), "clips-audience-"));
 const TONE = join(FOLDER, "tone.mp4");
@@ -697,4 +713,64 @@ withMovie("each way to write a hidden word keeps what stands around it", () => {
         "beep,",
     ]);
     expect(letterWay("emoji").write("(oh)", { ...wish, instead: "🦆" })).toBe("(🦆)");
+});
+
+describe("texts and words as a person chose them", () => {
+    const rude = { words: { "no-swear": ["kurva"] } };
+
+    test("a word that nobody hid is not written the way of an unrelated hidden one", () => {
+        const hidden = [
+            { fromSec: 1, toSec: 2, wordSec: 1, text: "slovo", isWhole: false, letters: "word", instead: "banana" },
+        ];
+        const text = cleanText("kurva", {
+            hidden,
+            language: "cs",
+            streamer: null,
+            look: { ...OWNERS_LOOK, audience: "with-children" },
+        });
+
+        expect(text).toBe(letterWay("dots").write("kurva", { instead: null, language: "cs" }));
+    });
+
+    test("the streamer's own list of words that are not rude counts without a list from the context", () => {
+        expect(rudeness("kurva", { streamer: rude as unknown as StreamerMemory })).toBeUndefined();
+    });
+
+    test("two readings of one word keep the worse of both", () => {
+        const facts = factsWith([
+            ...speech(1, "hovno", 0.3),
+            { kind: "censored", fromSec: 1.05, toSec: 1.4, estimated: false },
+        ]);
+
+        expect(saidRudely(facts, { streamer: null })).toMatchObject([{ level: "strong", censored: true }]);
+    });
+
+    test("a sound brought again under its name is newer than what was cut before", () => {
+        const source = join(FOLDER, "horn.wav");
+        writeFileSync(source, "old");
+        utimesSync(source, new Date(0), new Date(0));
+        const name = keepYourSound(source);
+
+        expect(statSync(yourSoundPath(name)).mtimeMs).toBeGreaterThan(Date.now() - 60_000);
+    });
+
+    withMovie("a take of a sound that changed is cut again", async () => {
+        const source = join(FOLDER, "beep.wav");
+        const make = (hz: number) =>
+            runVideoCommand({
+                command: ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", `sine=f=${hz}:d=1`, source],
+            });
+        await make(400);
+        const name = keepYourSound(source);
+        const file = takePath({ kind: "own", movie, span: { fromSec: 1, toSec: 1.5 }, file: name });
+        const op = { op: "voiceover" as const, file } as Parameters<typeof ensureTakes>[0][number];
+        await ensureTakes([op], movie);
+        const first = readFileSync(file);
+        utimesSync(file, new Date(0), new Date(0));
+        await make(900);
+        keepYourSound(source);
+        await ensureTakes([op], movie);
+
+        expect(readFileSync(file).equals(first)).toBe(false);
+    });
 });

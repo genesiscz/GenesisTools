@@ -3,9 +3,8 @@ import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { UPRIGHT_ONLY } from "../clip-format";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { factsOf } from "../facts";
-import { cameraIn } from "../layout";
 import { defineParams, type ValuesOf } from "../params";
-import { bandsOps, CLOSER, coveredBy, LIPS, ownFace } from "./call-faces";
+import { bandsOps, CLOSER, coveredBy, LIPS, ownFace, theirFace } from "./call-faces";
 import { portraitFrame } from "./portrait";
 import { spanOf } from "./text-parts";
 
@@ -83,7 +82,7 @@ export class EveryoneReacts extends ClipEffect<typeof PARAMS> {
         });
         const others = (pair ? [pair, ...(pair.more ?? [])] : [])
             .filter((other) => {
-                const covered = coveredBy(other, facts.durationSec);
+                const covered = coveredBy(other, facts.durationSec, own.lips);
                 return covered.fromSec <= wanted.fromSec && covered.toSec >= wanted.toSec;
             })
             .slice(0, own.people - 1);
@@ -98,18 +97,17 @@ export class EveryoneReacts extends ClipEffect<typeof PARAMS> {
 
         const share = 1 / (others.length + 1);
         const mine = ownFace(facts, context, wanted.fromSec, wanted.toSec);
-        const stacked = context.layout.some((span) => cameraIn(span) !== null);
         const ops = bandsOps({
             context,
             ...wanted,
             closer: own.closer,
             lips: own.lips,
             bands: [
-                { name: "Everyone reacts: me", share, face: mine, window: stacked },
+                { name: "Everyone reacts: me", share, face: mine.box, window: mine.isWindow },
                 ...others.map((other, index) => ({
                     name: `Everyone reacts: ${index + 2}`,
                     share,
-                    face: other.turns.find((turn) => turn.face)?.face ?? null,
+                    face: theirFace(other.turns, wanted.fromSec, wanted.toSec),
                     window: false,
                     other: { pair: other, fromSec: wanted.fromSec },
                 })),

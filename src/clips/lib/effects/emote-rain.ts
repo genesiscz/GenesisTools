@@ -82,11 +82,19 @@ export function landing(head: { x: number; y: number; width: number; height: num
 
 type Art = FactOf<"emote-art">;
 
+const commonFactor = (a: number, b: number): number => (b === 0 ? a : commonFactor(b, a % b));
+
 /** Next to each other along the bottom, in an order that looks thrown. */
-const onFloor = (k: number, drops: number) => ({
-    x: clamp((((k * 7) % drops) + 0.5) / drops, 0.06, 0.94),
-    y: 0.86 - (k % 3) * 0.02,
-});
+function onFloor(k: number, drops: number) {
+    // A step that shares a factor with the count would land many drops in one place.
+    let step = 7;
+
+    while (commonFactor(step, drops) !== 1) {
+        step++;
+    }
+
+    return { x: clamp((((k * step) % drops) + 0.5) / drops, 0.06, 0.94), y: 0.86 - (k % 3) * 0.02 };
+}
 
 const walls = defineFact<Art[]>({
     id: "emote-wall",

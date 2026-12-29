@@ -529,3 +529,31 @@ describe("the music of an edit", () => {
         expect(asked).toHaveLength(2);
     });
 });
+
+describe("ends that keep to the words and to what is left", () => {
+    test("a rewind turns round before the next word starts", () => {
+        const word = (fromSec: number, toSec: number, text: string) =>
+            ({ kind: "word", fromSec, toSec, text, estimated: false }) as const;
+        const facts = factsWith([
+            word(8, 8.5, "já"),
+            word(8.5, 9, "jsem"),
+            word(9, 9.94, "nepil."),
+            word(10.3, 10.8, "fakt"),
+            loud(9.5),
+            laugh(9.5),
+        ]);
+        const made = rewind.byHand(9.5, { facts, context: contextWith() });
+
+        expect("refused" in made ? {} : (made.values ?? {})).toMatchObject({ when: { toSec: 10.3 } });
+    });
+
+    test("a reaction that is cut away already stops no loop", () => {
+        const frames = Array.from({ length: 200 }, (_, index) =>
+            new Uint8Array(64).fill(index < 170 ? 100 + 80 * Math.sin((index / 160) * 2 * Math.PI) : 20)
+        );
+        const facts = factsWith([...loopPairs(frames, 8), ...speech(8, "tak to je konec"), loud(24), laugh(24)], 25);
+        const [proposal] = perfectLoop.propose(facts, contextWith({ kept: [{ fromSec: 0, toSec: 22 }] }));
+
+        expect(proposal).toBeDefined();
+    });
+});

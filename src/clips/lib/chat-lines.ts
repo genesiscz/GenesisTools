@@ -66,10 +66,11 @@ export function chatLineFacts({
             const by = people.get(who) ?? people.size;
             people.set(who, by);
             const at = row.offsetSec - fromSec;
+            // Rounding must not move a message out of its side of the start, or past the end of the clip.
             return {
                 kind: "chat-line",
-                atSec: round(Math.max(0, at)),
-                ...(at < 0 ? { earlierSec: round(-at) } : {}),
+                atSec: at < 0 ? 0 : Math.max(0, Math.min(round(at), round(toSec - fromSec - 0.001))),
+                ...(at < 0 ? { earlierSec: Math.max(0.001, round(-at)) } : {}),
                 text: row.text,
                 by,
                 emotes: row.emotes.flatMap(({ id, name }) => (id ? [{ id, name }] : [])),

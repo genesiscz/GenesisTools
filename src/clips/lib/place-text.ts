@@ -320,7 +320,17 @@ export function textRoom({
             .flatMap((zoom) => plain.map((box) => zoomed(box, zoom)));
         return { atSec: head.atSec, boxes: [...plain, ...close].map((box) => grown(box, headTop)) };
     });
-    const burned = lines.map((line) => ({ atSec: line.atSec, boxes: inPicture(line.box, line.atSec) }));
+    // A caption of the source is read wherever a part shows it, in the game as well as in the webcam. The rule that
+    // leaves out a face of the game is for faces.
+    const captionAt = (box: Box, atSec: number): Box[] => {
+        const parts = partsOf(layoutAt(layout, atSec));
+        return parts.length === 0
+            ? inPicture(box, atSec)
+            : parts.flatMap((part) =>
+                  !part.role && overlap(box, part.source) ? (placedOn([part], box, part.part) ?? []) : []
+              );
+    };
+    const burned = lines.map((line) => ({ atSec: line.atSec, boxes: captionAt(line.box, line.atSec) }));
 
     /** The camera, or the places before and after, for the seconds in which his face was not found. */
     const hidden = ({ fromSec, toSec }: Span): Box[] => {
@@ -344,15 +354,23 @@ export function textRoom({
             (head) => head.atSec >= fromSec - HEAD_NEAR_SEC && head.atSec <= toSec + HEAD_NEAR_SEC
         );
         const nearest = during.length > 0 ? undefined : headNear(facts, middleOfSpan(fromSec, toSec), 2);
-        return [
-            ...(nearest ? heads.filter((head) => head.atSec === nearest.atSec) : during),
-            ...burned.filter((line) => line.atSec >= fromSec - LINE_NEAR_SEC && line.atSec <= toSec + LINE_NEAR_SEC),
-        ]
-            .flatMap((item) => item.boxes)
-            .concat(
-                layout.filter((span) => span.fromSec < toSec && fromSec < span.toSec).flatMap((span) => cardsOf(span))
-            )
-            .concat(others === "avoid" ? [...strangeIn({ fromSec, toSec }), ...hidden({ fromSec, toSec })] : []);
+        return (
+            [
+                ...(nearest ? heads.filter((head) => head.atSec === nearest.atSec) : during),
+                ...burned.filter(
+                    (line) => line.atSec >= fromSec - LINE_NEAR_SEC && line.atSec <= toSec + LINE_NEAR_SEC
+                ),
+            ]
+                .flatMap((item) => item.boxes)
+                .concat(
+                    layout
+                        .filter((span) => span.fromSec < toSec && fromSec < span.toSec)
+                        .flatMap((span) => cardsOf(span))
+                )
+                // His own place counts for every caller; only the faces of others may be covered when nothing else is free.
+                .concat(hidden({ fromSec, toSec }))
+                .concat(others === "avoid" ? strangeIn({ fromSec, toSec }) : [])
+        );
     };
     const textsIn = (during: Span): Box[] =>
         [...taken, ...(context.standing ?? [])]

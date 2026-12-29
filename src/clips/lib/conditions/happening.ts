@@ -30,10 +30,24 @@ const LED_SEC = 2;
 
 const strongest = (spans: readonly SignalSpan[]) => [...spans].sort((a, b) => b.score - a.score)[0];
 
-function near(facts: FactsFile, ids: readonly SignalId[], fromSec: number, toSec: number, over: number): SignalSpan[] {
-    return ids
-        .flatMap((id) => signalSource(id).spans(facts))
-        .filter((span) => span.score >= over && span.fromSec <= toSec && span.toSec >= fromSec);
+/** Each signal is read once, so that the sound and what shows it can be told apart as the same span or two. */
+function spansIn(facts: FactsFile): (id: SignalId) => readonly SignalSpan[] {
+    const read = new Map<SignalId, readonly SignalSpan[]>();
+    return (id) => {
+        const spans = read.get(id) ?? signalSource(id).spans(facts);
+        read.set(id, spans);
+        return spans;
+    };
+}
+
+function near(
+    spans: (id: SignalId) => readonly SignalSpan[],
+    ids: readonly SignalId[],
+    fromSec: number,
+    toSec: number,
+    over: number
+): SignalSpan[] {
+    return ids.flatMap(spans).filter((span) => span.score >= over && span.fromSec <= toSec && span.toSec >= fromSec);
 }
 
 export const itHappened = new FactCondition<Happening>({
@@ -42,6 +56,7 @@ export const itHappened = new FactCondition<Happening>({
     none: "the game never stops at a moment that he reacts to",
     find({ facts }) {
         const isOver = gameWordReader();
+        const spans = spansIn(facts);
         const lines = [
             // A signal of the game says it better than a line that was only read.
             ...gameSignalsIn(facts).map((fact) => ({ atSec: fact.fromSec, say: fact.say })),
@@ -50,10 +65,10 @@ export const itHappened = new FactCondition<Happening>({
                 .map((line) => ({ atSec: line.atSec, say: `the game writes "${line.text.trim()}"` })),
         ];
         return gameStops(facts).flatMap((atSec) => {
-            const sound = strongest(near(facts, SOUNDS, atSec - SOUND_SEC.before, atSec + SOUND_SEC.after, SOUND_OVER));
+            const sound = strongest(near(spans, SOUNDS, atSec - SOUND_SEC.before, atSec + SOUND_SEC.after, SOUND_OVER));
             const written = lines.find((line) => line.atSec >= atSec - 3 && line.atSec <= atSec + WRITES_SEC);
             const shows = strongest(
-                near(facts, SHOWN, atSec - SHOWN_SEC.before, atSec + SHOWN_SEC.after, SHOWN_OVER).filter(
+                near(spans, SHOWN, atSec - SHOWN_SEC.before, atSec + SHOWN_SEC.after, SHOWN_OVER).filter(
                     (span) => span !== sound && span.fromSec >= atSec - SOUND_SEC.before
                 )
             );

@@ -11,6 +11,7 @@ import { LockTimeoutError, withFileLock } from "@genesiscz/utils/storage/file-lo
 
 /** A change takes a second or two. What loads or asks a model does that before it takes the line. */
 const LONGEST_WAIT_MS = 30_000;
+const BUSY = "Somebody else changes this clip at the moment. Try it again.";
 
 /** The clips whose line this piece of work has. A turn that is over does not count for work that it left behind. */
 const held = new AsyncLocalStorage<ReadonlyMap<string, { isOpen: boolean }>>();
@@ -20,16 +21,19 @@ const newest = new Map<string, Promise<void>>();
 const holds = (movie: string): boolean => held.getStore()?.get(movie)?.isOpen === true;
 
 /** Runs a change of a clip when it is its turn. A change that calls another one of the same clip does not wait for itself. */
-export function onClip<T>(movie: string, work: () => Promise<T>): Promise<T> {
+export function onClip<T>(
+    movie: string,
+    work: () => Promise<T>,
+    { waitMs = LONGEST_WAIT_MS }: { waitMs?: number } = {}
+): Promise<T> {
     if (holds(movie)) {
         return work();
     }
 
-    const mine = (newest.get(movie) ?? Promise.resolve()).then(() => locked(movie, work));
-    const over = mine.then(
-        () => undefined,
-        () => undefined
-    );
+    const before = newest.get(movie) ?? Promise.resolve();
+    const mine = turnAfter(before, { movie, waitMs }).then(() => locked(movie, work));
+    // Also a change that gave up: the next one still waits for what it waited for.
+    const over = Promise.allSettled([before, mine]).then(() => undefined);
     newest.set(movie, over);
     void over.then(() => {
         if (newest.get(movie) === over) {
@@ -37,6 +41,20 @@ export function onClip<T>(movie: string, work: () => Promise<T>): Promise<T> {
         }
     });
     return mine;
+}
+
+/** Waits for the changes before this one. One that waited too long gives up, and then it never runs. */
+function turnAfter(before: Promise<void>, { movie, waitMs }: { movie: string; waitMs: number }): Promise<void> {
+    return new Promise((resolve, reject) => {
+        const deadline = setTimeout(() => {
+            logger.warn({ movie, waitMs }, "[clips] the line of a clip did not get free");
+            reject(new Error(BUSY));
+        }, waitMs);
+        void before.then(() => {
+            clearTimeout(deadline);
+            resolve();
+        });
+    });
 }
 
 async function locked<T>(movie: string, work: () => Promise<T>): Promise<T> {
@@ -62,7 +80,7 @@ async function locked<T>(movie: string, work: () => Promise<T>): Promise<T> {
         }
 
         logger.warn({ error, movie }, "[clips] the line of a clip did not get free");
-        throw new Error("Somebody else changes this clip at the moment. Try it again.", { cause: error });
+        throw new Error(BUSY, { cause: error });
     }
 }
 

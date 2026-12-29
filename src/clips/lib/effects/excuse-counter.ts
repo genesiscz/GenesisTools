@@ -1,4 +1,4 @@
-import { type ArchiveEntry, loadEntries, sentencesOf } from "../archive";
+import { type ArchiveEntry, loadEntries } from "../archive";
 import { sameRecording } from "../archive-opposite";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { type Condition, defineFact, type FactCondition, type Moment, type Scene } from "../conditions";
@@ -11,7 +11,7 @@ import { decimal, label, plainWord, wordsOf } from "./words-of";
 const EXCUSES = ["kamo", "lag", "laguje", "bug", "nahoda", "ping"];
 
 const PARAMS = defineParams([
-    { ...WORDS, label: "What is counted" },
+    { ...WORDS, label: "Name on the counter" },
     ...TEXT_LOOK,
     { id: "hours", label: "Say in how many hours", kind: "switch", default: true },
     {
@@ -51,11 +51,17 @@ function recordingOf(context: ClipContext): { entry: ArchiveEntry; fromSec: numb
     return entry ? { entry, fromSec: source.fromSec } : null;
 }
 
-/** How often the word stands in the sentences of the recording before this second of it. */
+/**
+ * How often the word stands in the captions of the recording before this second of it. A caption that runs over that
+ * second is split: each of its words has its own share of its time.
+ */
 export function saidUpTo(entry: ArchiveEntry, word: string, beforeSec: number): number {
-    return sentencesOf(entry)
-        .filter((said) => said.sec !== null && said.sec < beforeSec)
-        .flatMap((said) => said.text.split(/\s+/))
+    return entry.segments
+        .filter((segment) => segment.end > 0)
+        .flatMap(({ start, end, text }) => {
+            const words = text.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token));
+            return words.filter((_, index) => start + ((end - start) * index) / words.length < beforeSec);
+        })
         .filter((token) => plainWord(token) === word).length;
 }
 

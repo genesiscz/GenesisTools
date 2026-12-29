@@ -142,4 +142,15 @@ export function changeCandidates(
 
 /** Puts a whole list in the place of the saved one. */
 export const saveCandidates = (file: z.input<typeof candidatesFileSchema>): CandidatesFile =>
-    changeCandidates(file.vod.id, () => candidatesFileSchema.parse(file));
+    changeCandidates(file.vod.id, (now) => {
+        const next = candidatesFileSchema.parse(file);
+        // A list that was made without numbers must not take the number from a moment that has one.
+        const numbers = new Map(now?.candidates.map((candidate) => [candidate.id, candidate.number]));
+        return {
+            ...next,
+            candidates: next.candidates.map((candidate) => ({
+                ...candidate,
+                number: candidate.number ?? numbers.get(candidate.id),
+            })),
+        };
+    });

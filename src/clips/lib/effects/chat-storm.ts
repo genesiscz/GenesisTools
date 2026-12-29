@@ -145,10 +145,15 @@ function stepsOf(times: readonly number[]): Array<{ atSec: number; count: number
     }
 
     // It comes when the first one was written, also when the next number follows soon.
-    return [first, ...steps.filter((atSec) => atSec - first >= COUNT_STEP.leastSec)].map((atSec) => ({
+    const counted = [first, ...steps.filter((atSec) => atSec - first >= COUNT_STEP.leastSec)].map((atSec) => ({
         atSec,
         count: times.filter((time) => time <= atSec).length,
     }));
+
+    // A row that ends before the number may change still ends with all of them, as soon as it may.
+    return (counted.at(-1)?.count ?? 0) < times.length
+        ? [...counted, { atSec: first + COUNT_STEP.leastSec, count: times.length }]
+        : counted;
 }
 
 const withCount = (text: string, count: number) => (count > 1 ? `${text}\u00A0×${count}` : text);

@@ -20,7 +20,7 @@ const BUSY = 42;
 
 export type Help = "edge" | "box";
 
-const isLight = (look: TextLook, color?: string) => colorLight(color ?? look.fill.color) > 0.3;
+export const isLight = (look: TextLook, color?: string) => colorLight(color ?? look.fill.color) > 0.3;
 
 /** The colour that the letters stand on by the look itself, or null when they stand on the picture. */
 function ownGround(look: TextLook): string | null {
@@ -62,8 +62,8 @@ export function helpFor(look: TextLook, back: Backdrop | undefined, color?: stri
 }
 
 /** The look with a stronger edge, or on a dense box, in the colour that its letters are not. */
-export function helped(look: TextLook, help: Help): TextLook {
-    const color = isLight(look) ? DARK : LIGHT;
+export function helped(look: TextLook, help: Help, letters?: string): TextLook {
+    const color = isLight(look, letters) ? DARK : LIGHT;
     const change =
         help === "edge"
             ? { outline: [{ color, width: 0.08 }, ...look.outline.slice(0, 2)] }

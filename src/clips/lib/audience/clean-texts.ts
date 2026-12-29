@@ -40,8 +40,8 @@ export function cleanText(text: string, context: Knows, during?: Span): string {
                 return token;
             }
 
-            const way = own ?? hidden[0];
-            return letterWay(way?.letters ?? "dots").write(token, { instead: way?.instead ?? null, language });
+            // A word that nobody hid gets the usual dots, never the way or the other word of an unrelated one.
+            return letterWay(own?.letters ?? "dots").write(token, { instead: own?.instead ?? null, language });
         })
         .join("");
 }

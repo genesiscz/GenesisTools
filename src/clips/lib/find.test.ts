@@ -10,6 +10,7 @@ import {
     movedToClipStart,
     saveCandidates,
 } from "./candidates";
+import { momentsOfCaptions } from "./caption-moments";
 import { cutCaptions, parseJson3 } from "./captions";
 import { chatPathOf, chatStamp, isCandidatesOutdated, ratedWith } from "./chat-load";
 import { messagesOf } from "./chat-messages";
@@ -625,5 +626,59 @@ describe("captions whose lines overlap", () => {
             expect(end).toBeGreaterThanOrEqual(start);
             expect(end).toBeLessThanOrEqual(Math.max(start, 2.5));
         }
+    });
+});
+
+describe("the edges of a proposed moment", () => {
+    test("a video whose length is no whole second gives no moment past its end", () => {
+        const spans = [0.1, 1, 0.1].map((value, index) => ({ startSec: 2 + index * 2, endSec: 4 + index * 2, value }));
+        const range = { durationSec: 10.6, fromSec: 0, toSec: 10.6, limit: 5 };
+        expect(momentsOfHeatmap({ spans, ...range }).map(({ toSec }) => toSec)).toEqual([10.6]);
+        const captions = { marks: [5], lines: [], language: "cs" };
+        expect(momentsOfCaptions({ captions, loudness: null, ...range }).map(({ toSec }) => toSec)).toEqual([10.6]);
+    });
+
+    test("of two laughs close together the stronger one gives the second and the words", () => {
+        const span = (peakSec: number, score: number, say: string): SignalSpan => ({
+            ...{ fromSec: peakSec - 1, toSec: peakSec + 1, peakSec, score, sure: 0.8, say },
+        });
+        const spans: Partial<Record<SignalId, SignalSpan[]>> = {
+            laugh: [span(100, 0.8, "a short laugh"), span(105, 1, "a long laugh")],
+            loud: [span(105, 1, "loud")],
+        };
+        const found = momentsOfSignals(
+            {
+                vod: { id: "v", url: "", title: "", channel: "streamer-a", durationSec: 3000 },
+                signals: SIGNALS.map((signal) => ({
+                    ...{ id: signal.id, title: signal.title, group: signal.group, reason: signal.reason },
+                    ...{ version: 1, weight: signal.weight, missing: null, offBecause: signal.offBecause },
+                    spans: spans[signal.id] ?? [],
+                })),
+            },
+            { fromSec: 0, toSec: 3000, limit: 10 }
+        );
+        expect(found.map(({ peakSec }) => peakSec)).toEqual([105]);
+    });
+
+    test("a list that comes back without its numbers keeps the ones that were given", () => {
+        const moment = (id: string, fromSec: number): Candidate => ({
+            ...{ id, vodUrl: "https://kick.com/streamer-a/videos/x", fromSec, toSec: fromSec + 30 },
+            ...{ score: 1, reasons: [], why: [], state: "new" },
+        });
+        const file = {
+            version: 1 as const,
+            vod: {
+                ...{ id: "kick-renumber", url: "https://kick.com/streamer-a/videos/x", site: "kick" as const },
+                ...{ title: "t", streamer: "streamer-a", durationSec: 600, chat: null },
+            },
+            foundAt: "2026-01-01",
+            candidates: [moment("a", 10), moment("b", 100)],
+        };
+        saveCandidates(file);
+        const again = saveCandidates({ ...file, candidates: [moment("b", 100), moment("a", 10)] });
+        expect(again.candidates.map(({ id, number }) => [id, number])).toEqual([
+            ["b", 2],
+            ["a", 1],
+        ]);
     });
 });

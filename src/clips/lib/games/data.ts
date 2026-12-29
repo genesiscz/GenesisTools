@@ -18,7 +18,8 @@ const box = z.object({
 /** A string is compared loosely, a fifth of the letters may be misread; a pattern is read as it is written. */
 const text = z.union([z.string(), z.object({ pattern: z.string() })]);
 
-const eventSchema = z.object({
+/** An event without what stands in for a missing field, so that a person's file says only what it names. */
+const eventFields = {
     id: z.string(),
     title: z.string(),
     noun: z.string(),
@@ -34,13 +35,21 @@ const eventSchema = z.object({
     /** Ids of effects that suit it, best first. */
     suits: z.array(z.string()),
     /** "text" reads the words of the zone; "number" reads a number there and answers its jumps. */
-    reads: z.enum(["text", "number"]).default("text"),
+    reads: z.enum(["text", "number"]),
     /** The smallest change of a number that says something. */
     leastChange: z.number().optional(),
     /** By language of the game client. */
-    texts: z.record(z.string(), z.array(text)).default({}),
+    texts: z.record(z.string(), z.array(text)),
+    /** True: its words and signals say how something ended, so a clip can stop there. */
+    ends: z.boolean(),
     /** Why it is off until a person switches it on: it was not right often enough, or nobody has seen it. */
     off: z.string().optional(),
+};
+const eventSchema = z.object({
+    ...eventFields,
+    reads: eventFields.reads.default("text"),
+    texts: eventFields.texts.default({}),
+    ends: eventFields.ends.default(false),
 });
 
 export const gameDataSchema = z.object({
@@ -63,7 +72,7 @@ export type GameEventData = GameData["events"][number];
 const overrideSchema = z.object({
     categories: z.array(z.string()).optional(),
     zones: z.record(z.string(), box).optional(),
-    events: z.array(eventSchema.partial().extend({ id: z.string() })).optional(),
+    events: z.array(z.object(eventFields).partial().extend({ id: z.string() })).optional(),
     suits: z.record(z.string(), z.array(z.string())).optional(),
 });
 
@@ -78,10 +87,16 @@ export function gameData(game: string, base: unknown): GameData {
         return data;
     }
 
-    const own = readJsonFile(path, overrideSchema);
+    let own: z.infer<typeof overrideSchema> | undefined;
+
+    try {
+        own = readJsonFile(path, overrideSchema);
+    } catch (error) {
+        logger.warn({ error, game, path }, "The own data of a game was not read");
+        return data;
+    }
 
     if (!own) {
-        logger.warn({ game, path }, "The own data of a game was not read");
         return data;
     }
 

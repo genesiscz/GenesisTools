@@ -76,8 +76,15 @@ const FULL_WEIGHT = 12;
 
 /** The same recording, whatever second its link opens at. */
 export function sameRecording(a: string, b: string): boolean {
-    const bare = (url: string) =>
-        URL.canParse(url) ? url.replace(/([?&])t=[^&#]*&?/, "$1").replace(/[?&#]$/, "") : url;
+    const bare = (url: string) => {
+        if (!URL.canParse(url)) {
+            return url;
+        }
+
+        const link = new URL(url);
+        link.searchParams.delete("t");
+        return link.toString().replace(/#$/, "");
+    };
     return bare(a) === bare(b);
 }
 

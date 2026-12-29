@@ -134,6 +134,8 @@ function hiddenIn(facts: FactsFile, aspect: number, typed: readonly string[] = [
             );
 
             if (same) {
+                // A value that was read a little beside its last place has to stay covered at both.
+                same.box = union(same.box, box);
                 same.toSec = Math.max(same.toSec, toSec);
             } else {
                 found.push({ label: match.label, value: match.value, fromSec: line.atSec, toSec, box });
@@ -151,20 +153,28 @@ function typedIn(text: string, typed: readonly string[]): ReturnType<LineMatcher
         .map((letter) => foldChat(letter)[0] ?? letter)
         .join("");
     return typed.flatMap((word) => {
-        const start = plain.indexOf(word);
-        return start < 0
-            ? []
-            : [
-                  {
-                      kind: "text" as const,
-                      label: "Your own text",
-                      value: text.slice(start, start + word.length),
-                      start,
-                      end: start + word.length,
-                  },
-              ];
+        const matches: ReturnType<LineMatcher> = [];
+
+        // Every place of it on the line: one that stays readable gives the whole value away.
+        for (let start = plain.indexOf(word); start >= 0; start = plain.indexOf(word, start + 1)) {
+            const end = start + word.length;
+            matches.push({ kind: "text", label: "Your own text", value: text.slice(start, end), start, end });
+        }
+
+        return matches;
     });
 }
+
+const union = (a: Box, b: Box): Box => {
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    return {
+        x,
+        y,
+        width: Math.max(a.x + a.width, b.x + b.width) - x,
+        height: Math.max(a.y + a.height, b.y + b.height) - y,
+    };
+};
 
 /** The share of `a` that `b` covers. */
 function covered(a: Box, b: Box): number {

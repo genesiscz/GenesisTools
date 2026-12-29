@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { testChildEnv } from "@genesiscz/utils/test/child-env";
 import { readChannels, saveChannels } from "../channels";
 import { readClip, saveClip } from "../clip";
 import { newCompilation } from "../compilation/store";
@@ -541,7 +542,7 @@ describe("publications", () => {
         const write = (half: number) => {
             const list = SafeJSON.stringify(ids.filter((_, at) => at % 2 === half));
             const code = `const { recordPublished } = await import(${SafeJSON.stringify(script)}); for (const clipId of ${list}) { recordPublished({ ...${SafeJSON.stringify(where)}, clipId, url: null }); await Bun.sleep(2); }`;
-            return Bun.spawn([process.execPath, "-e", code], { env: { ...process.env, GENESIS_TOOLS_HOME: home } })
+            return Bun.spawn([process.execPath, "-e", code], { env: testChildEnv({ GENESIS_TOOLS_HOME: home }) })
                 .exited;
         };
         expect(await Promise.all([write(0), write(1)])).toEqual([0, 0]);

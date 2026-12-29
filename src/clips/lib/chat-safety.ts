@@ -44,16 +44,18 @@ const HATE = matcherOf(blocklist.hate);
 const SWEARING = matcherOf(blocklist.swearing);
 const PHRASES = blocklist.phrases.map(foldChat);
 
+/** A word with letters in it, its look-alike digits and signs read as letters. */
+const inLetters = (word: string, leet: Record<string, string>) =>
+    /\p{L}/u.test(word) ? word.replace(/[01345789@$!|]/gu, (sign) => leet[sign] ?? sign) : word;
+
 /** The words of a message as they are read, with look-alike digits turned into letters. */
-function readings(message: string): string[][] {
+function readings(message: string): Array<{ leet: Record<string, string>; tokens: string[] }> {
     const folded = foldChat(message);
     const tokens = folded.split(/[^\p{L}\p{N}@$!|]+/u).filter(Boolean);
-    return LEET.map((leet) =>
-        tokens.map((token) => {
-            const bare = token.replace(/^[!|]+|[!|]+$/gu, "");
-            return /\p{L}/u.test(bare) ? bare.replace(/[01345789@$!|]/gu, (sign) => leet[sign] ?? sign) : bare;
-        })
-    );
+    return LEET.map((leet) => ({
+        leet,
+        tokens: tokens.map((token) => inLetters(token.replace(/^[!|]+|[!|]+$/gu, ""), leet)),
+    }));
 }
 
 /** Every word, and every run of neighbours that can be one word broken apart ("n i g", "ci gan"). */
@@ -84,7 +86,7 @@ export function mayShow(message: string, { clean = false }: { clean?: boolean } 
         return false;
     }
 
-    return readings(message).every((tokens) => {
+    return readings(message).every(({ leet, tokens }) => {
         const sentence = ` ${tokens.join(" ")} `;
         const raw = ` ${foldChat(message).replace(/[^\p{L}\p{N}]+/gu, " ")} `;
 
@@ -92,6 +94,8 @@ export function mayShow(message: string, { clean = false }: { clean?: boolean } 
             return false;
         }
 
-        return !candidates(tokens).some((word) => HATE.test(word) || (clean && SWEARING.test(word)));
+        const isListed = (word: string) => HATE.test(word) || (clean && SWEARING.test(word));
+        // A digit that stood alone becomes a letter only once it is joined to its word. The number itself stays too.
+        return !candidates(tokens).some((word) => isListed(word) || isListed(inLetters(word, leet)));
     });
 }

@@ -9,6 +9,7 @@ import { descendantPids } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import { wholeProject } from "@genesiscz/utils/recording-editor/project";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
+import { testChildEnv } from "@genesiscz/utils/test/child-env";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
 import { setPaused } from "../auto";
@@ -598,7 +599,7 @@ const services: Bun.Subprocess[] = [];
 async function startService(stepMs: number) {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "test-service.ts"), String(stepMs)], {
         cwd: join(import.meta.dir, "../../../.."),
-        env: { ...process.env, GENESIS_TOOLS_HOME: join(folder, "home") },
+        env: testChildEnv({ GENESIS_TOOLS_HOME: join(folder, "home") }),
         stdout: "pipe",
         stderr: "ignore",
     });

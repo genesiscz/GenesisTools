@@ -7,7 +7,7 @@ import type { TextLook } from "@genesiscz/utils/recording-editor/text-look";
 import { accentOf } from "../accent-word";
 import { burnedCaptions } from "../burned-captions";
 import { type CaptionCard, cardsAround, LOUD_Z } from "../caption-cards";
-import { type Help, helped, helpFor } from "../caption-contrast";
+import { type Help, helped, helpFor, isLight } from "../caption-contrast";
 import {
     FOLLOWS,
     type FollowId,
@@ -444,16 +444,19 @@ function versionsFor(
     const needed = helps.filter((help) => help !== null);
     const common: Help = needed.includes("box") ? "box" : "edge";
     const all = needed.length / cards.length >= OFTEN ? common : null;
-    const versions = new Map<Help, StyledLook>();
-    return helps.map((own) => {
+    // A card with a colour of its own can need the dark edge where the others need the light one.
+    const versions = new Map<string, StyledLook>();
+    return helps.map((own, index) => {
         const help = all ?? own;
 
         if (!help) {
             return styled;
         }
 
-        const version = versions.get(help) ?? namedLook(styled.id, helped(styled.look, help));
-        versions.set(help, version);
+        const { color } = cards[index].op;
+        const key = `${help}:${isLight(styled.look, color)}`;
+        const version = versions.get(key) ?? namedLook(styled.id, helped(styled.look, help, color));
+        versions.set(key, version);
         return version;
     });
 }

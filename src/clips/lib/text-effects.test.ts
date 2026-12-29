@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -7,13 +7,13 @@ import type { ArchiveEntry } from "./archive";
 import { type ChatLineFact, chatLineFacts } from "./chat-lines";
 import type { Clip } from "./clip";
 import { EFFECTS, propose } from "./director";
-import { BeforeAfter } from "./effects/before-after";
+import { apartText, BeforeAfter, beforeAfter, saveBefore } from "./effects/before-after";
 import { calledIt } from "./effects/called-it";
 import { chatPunchline } from "./effects/chat-punchline";
 import { chatStorm } from "./effects/chat-storm";
 import { DictionaryCard } from "./effects/dictionary-card";
 import { emoteRain } from "./effects/emote-rain";
-import { ExcuseCounter } from "./effects/excuse-counter";
+import { ExcuseCounter, saidUpTo } from "./effects/excuse-counter";
 import { FactCheck } from "./effects/fact-check";
 import { InnerVoice } from "./effects/inner-voice";
 import { moodLine } from "./effects/mood-line";
@@ -23,8 +23,9 @@ import { speechBubble } from "./effects/speech-bubble";
 import { unfinishedEnd } from "./effects/unfinished-end";
 import { barText, findVote, voteBar, voteOf } from "./effects/vote-bar";
 import { emotePeak } from "./emote-art";
-import type { Fact } from "./facts";
+import { type Fact, saveFacts } from "./facts";
 import type { LayoutSpan } from "./layout";
+import { valueReader } from "./params";
 import { takenBy } from "./place-text";
 import type { Proposal } from "./proposals";
 import { contextWith, factsWith, HEAD, heads, speech, WEBCAM } from "./test-facts";
@@ -128,6 +129,21 @@ describe("chat facts", () => {
         expect(facts.map((fact) => [fact.atSec, fact.earlierSec, fact.by])).toEqual([
             [0, 5, 0],
             [3, undefined, 1],
+        ]);
+    });
+});
+
+describe("chat facts at the edges of a clip", () => {
+    test("rounding moves no message past the start or the end", () => {
+        const path = join(tmpdir(), `clips-chat-edges-${process.pid}.jsonl`);
+        const row = (offsetSec: number, name: string) => SafeJSON.stringify({ offsetSec, user: { name }, text: "a" });
+        writeFileSync(path, [row(9.9999, "alice"), row(10.9999, "bob")].join("\n"));
+
+        const facts = chatLineFacts({ path, fromSec: 10, toSec: 11 });
+
+        expect(facts.map((fact) => [fact.atSec, fact.earlierSec])).toEqual([
+            [0, 0.001],
+            [0.999, undefined],
         ]);
     });
 });
@@ -307,5 +323,117 @@ describe("start and end", () => {
 
         expect(texts([proposal])).toEqual(["PŘED\no 2 h 14 min dřív", "PO"]);
         expect(EFFECTS.some((effect) => effect.id === "before-after")).toBe(true);
+    });
+});
+
+describe("places and times that have to be the right ones", () => {
+    const tuned = (effect: string, values: Record<string, string | number | boolean>) =>
+        contextWith({ values: valueReader((id) => (id === effect ? [values] : [])) });
+
+    test("words that a person typed get no time at which they were written", () => {
+        const facts = factsWith([
+            line(3, 1, "to bude lítat peří"),
+            { kind: "chat-spike", fromSec: 20, toSec: 25, people: 20, z: 6, sample: [] },
+        ]);
+        const [proposal] = calledIt.propose(facts, tuned("called-it", { text: "tohle jsem nečekal" }));
+
+        expect(texts([proposal]).join(" ")).not.toContain("napsáno");
+        expect(proposal.reason).not.toContain("before the moment");
+    });
+
+    test("a row of one word that ends at once still shows how many wrote it", () => {
+        const same = Array.from({ length: 6 }, (_, index): [number, string] => [10 + index * 0.1, "gg"]);
+        const wild = contextWith({ look: { ...contextWith().look, mode: "wild" } });
+        const spike: Fact = {
+            kind: "chat-spike",
+            fromSec: 8,
+            toSec: 16,
+            people: 30,
+            z: 8,
+            sample: [],
+            messages: [...same, [11, "to snad ne"] as const, [11.2, "ahoj"] as const].map(([atSec, text]) => ({
+                atSec,
+                text,
+            })),
+        };
+        const [storm] = chatStorm.propose(factsWith([...heads(0, 30, () => HEAD), spike]), wild);
+
+        expect(texts([storm])).toContain("gg\u00A0×6");
+    });
+
+    test("a card waits for a time at which the rare word is said with nobody laughing", () => {
+        const facts = factsWith([
+            ...speech(4, "tracheotomii"),
+            ...speech(20, "tracheotomii"),
+            { kind: "sound", label: "laugh", fromSec: 3, toSec: 7, score: 0.9 },
+            ...heads(0, 30, () => HEAD),
+        ]);
+        const cards = [{ word: "tracheotomii", gloss: "otvor" }];
+        const found = new DictionaryCard(() => cards).propose(facts, contextWith());
+
+        expect(found.map((item) => item.atSec)).toEqual([20]);
+    });
+
+    test("emotes that fall to the floor do not land on each other", () => {
+        const art: Fact = { kind: "emote-art", atSec: 8, name: "KEKW", file: "/cache/1.png", people: 9, uses: 7 };
+        const [proposal] = emoteRain.propose(
+            factsWith([art, ...heads(0, 30, () => HEAD)]),
+            tuned("emote-rain", { land: "floor", drops: 7 })
+        );
+        const columns = new Set(proposal.ops.map((op) => (op.op === "layerAdd" ? op.x : 0)));
+
+        expect(columns.size).toBe(7);
+    });
+
+    test("a word that a caption says after the start of the clip is not counted before it", () => {
+        const recording = entry("abc", []);
+        recording.segments = [{ start: 9, end: 13, text: "no to ten lag" }];
+
+        expect(saidUpTo(recording, "lag", 10)).toBe(0);
+        expect(saidUpTo(recording, "lag", 13)).toBe(1);
+    });
+
+    test("a thought waits until the word that is on is over", () => {
+        const facts = factsWith([
+            { kind: "word", fromSec: 4, toSec: 5.8, text: "nooo", estimated: false },
+            ...speech(9.5, "tak"),
+        ]);
+        const [thought] = new InnerVoice(() => [{ atSec: 5, text: "Mlč." }]).propose(facts, contextWith());
+
+        expect(thought.atSec).toBeGreaterThanOrEqual(5.8);
+    });
+
+    test("the minutes between two tries never read sixty", () => {
+        expect(apartText(7199)).toBe("2 h 0 min");
+        expect(apartText(3599)).toBe("1 h 0 min");
+        expect(apartText(20)).toBe("1 min");
+    });
+
+    test("the earlier half shows the person of that part and ends where the earlier recording ends", () => {
+        const folder = mkdtempSync(join(tmpdir(), "clips-before-"));
+        const earlier = join(folder, "earlier.mp4");
+        const movie = join(folder, "now.mp4");
+        writeFileSync(earlier, "");
+        const early = { x: 0.1, y: 0.1, width: 0.05, height: 0.1 };
+        const late = { x: 0.6, y: 0.4, width: 0.2, height: 0.3 };
+        const kept = [...heads(0, 6, () => early), ...heads(30, 36, () => late)];
+        saveFacts({ ...factsWith(kept, 40), movie: earlier });
+        saveBefore(movie, {
+            version: 1,
+            earlierMovie: earlier,
+            earlierFromSec: 0,
+            fromSec: 0,
+            seconds: 6,
+            apartSec: null,
+            source: { width: 1920, height: 1080 },
+        });
+        const facts = { ...factsWith([], 90), movie };
+        const values = valueReader((id) => (id === "before-after" ? [{ when: { fromSec: 0, toSec: 60 } }] : []));
+        const [proposal] = beforeAfter.propose(facts, contextWith({ values, kept: [{ fromSec: 0, toSec: 90 }] }));
+        const layer = proposal.ops.find((op) => op.op === "layerAdd" && op.name === "Before");
+
+        expect(layer).toMatchObject({ endUs: 40_000_000 });
+        // The crop is around the small head near the start, not the larger one at 30 s.
+        expect(layer?.op === "layerAdd" ? (layer.crop?.x ?? 1) + (layer.crop?.width ?? 0) / 2 : 1).toBeLessThan(0.5);
     });
 });

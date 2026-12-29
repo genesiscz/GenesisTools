@@ -68,7 +68,11 @@ function loopsOf(scene: Scene, mostWords: number): Pair[] {
     const words = factsOf(facts, "word");
     const inWord = (atSec: number) => words.some((word) => word.fromSec < atSec - 0.06 && word.toSec > atSec + 0.06);
     const most = closeEnough(facts);
-    const moments = findMoments(facts).filter((moment) => moment.score >= 0.2);
+    // A reaction that is cut away already is nothing that a loop could lose.
+    const { kept } = scene.context;
+    const isKept = ({ atSec, toSec }: { atSec: number; toSec: number }) =>
+        kept.length === 0 || kept.some((part) => part.fromSec < toSec && part.toSec > atSec);
+    const moments = findMoments(facts).filter((moment) => moment.score >= 0.2 && isKept(moment));
     const cost = (pair: Pair) =>
         0.5 * jump(pair) + (CUT_COST * (pair.fromSec - start + (end - pair.toSec))) / Math.max(1, end - start);
     return factsOf(facts, "loop")

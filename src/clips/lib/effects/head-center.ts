@@ -14,6 +14,8 @@ import { portraitFrame } from "./portrait";
 
 /** Fewer sampled frames than this with a head are a chance hit and no person to follow. */
 const MIN_HEADS = 5;
+/** A shorter piece of two speakers above each other is a flash and nothing to see. */
+const LEAST_SPLIT_SEC = 0.5;
 
 const PARAMS = defineParams([
     {
@@ -203,10 +205,14 @@ export class HeadCenter extends ClipEffect<typeof PARAMS> {
             (fact) => (fact.label === "laugh" || fact.label === "shout") && fact.score >= 0.5
         );
         const both = own.both ? splitStretches(twoPeople(facts, shown), { ...context, reactions }) : [];
-        const splits = both.flatMap((split) => {
-            const inHead = spans.find((span) => split.fromSec >= span.fromSec && split.fromSec < span.toSec);
-            return inHead ? [{ ...split, toSec: Math.min(split.toSec, inHead.toSec) }] : [];
-        });
+        // A stretch can run over several layouts, and it is shown in each part that has a head.
+        const splits = both.flatMap((split) =>
+            spans.flatMap((span) => {
+                const fromSec = Math.max(split.fromSec, span.fromSec);
+                const toSec = Math.min(split.toSec, span.toSec);
+                return toSec - fromSec >= LEAST_SPLIT_SEC ? [{ ...split, fromSec, toSec }] : [];
+            })
+        );
         const closer = headViewOf(context.layout)?.closer ?? 1;
         const how = path.moves > 0 ? `moves ${path.moves} ${path.moves === 1 ? "time" : "times"}` : "stands still";
         const two = splits.length > 0 ? " Where both speak and do not fit, one is shown above the other." : "";

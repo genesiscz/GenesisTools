@@ -105,3 +105,19 @@ test("a list of moments is made again after he chose something else, and an olde
     expect(isOutdated(vod, made)).toBe(true);
     expect(isOutdated(vod, { chatStamp: null })).toBe(false);
 });
+
+test("a word of the chat and the same word of his go away each on its own", () => {
+    chooseWord(null, "zoinks", "chat", true);
+    chooseWord(null, "zoinks", "he", true);
+    chooseWord(null, "zoinks", "chat", null);
+    expect(ownWords(null)).toEqual([{ word: "zoinks", who: "he", on: true }]);
+});
+
+test("a word that is off for all can be on for one streamer", () => {
+    chooseWord(null, "kekw", "chat", false);
+    chooseWord("alice", "kekw", "chat", true);
+    expect(matcherFor("alice").kindsOf("KEKW", [])).toEqual(["laugh"]);
+    expect(matcherFor("bob").kindsOf("KEKW", [])).toEqual([]);
+    chooseWord("alice", "kekw", "chat", false);
+    expect(matcherFor("alice").kindsOf("KEKW", [])).toEqual([]);
+});

@@ -21,10 +21,12 @@ import { logger } from "@genesiscz/utils/logger";
 import { wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
 import { textLookSchema } from "@genesiscz/utils/recording-editor/text-look";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { testChildEnv } from "@genesiscz/utils/test/child-env";
 import { z } from "zod";
 import { splitBleeps } from "./audience/split-old";
 import { pausedNow, readAuto, setPaused } from "./auto";
 import { clipRows, listClips, readClip, saveClip } from "./clip";
+import { onClip } from "./clip-line";
 import { acceptProposals, dropProposals, proposeForMovie } from "./clip-proposals";
 import { editMarks, readSteps, saveSteps, standingStep } from "./clip-state";
 import { coverPathFor, readCover } from "./cover";
@@ -73,7 +75,7 @@ describe("a saved file that several programs change", () => {
             // A child gets the environment of the start of this process, so the home of the test is named again.
             Bun.spawn([process.execPath, "-e", code], {
                 cwd: join(import.meta.dir, "../../.."),
-                env: { ...process.env, GENESIS_TOOLS_HOME: join(folder, "home") },
+                env: testChildEnv({ GENESIS_TOOLS_HOME: join(folder, "home") }),
                 stderr: "inherit",
             })
         );
@@ -317,7 +319,7 @@ describe("one clip that two change at once", () => {
             }`;
         const child = Bun.spawn([process.execPath, "-e", code], {
             cwd: join(import.meta.dir, "../../.."),
-            env: { ...process.env, GENESIS_TOOLS_HOME: join(folder, "home") },
+            env: testChildEnv({ GENESIS_TOOLS_HOME: join(folder, "home") }),
             stdout: "pipe",
             stderr: "inherit",
         });
@@ -473,4 +475,21 @@ describe("a saved list of before, split in memory", () => {
             [12.07, 0.1],
         ]);
     });
+});
+
+test("a change that waited too long for the line of its clip gives up and never runs", async () => {
+    const movie = join(folder, "line.mp4");
+    const first = Promise.withResolvers<void>();
+    const ran: string[] = [];
+    const stuck = onClip(movie, () => first.promise);
+    const late = onClip(movie, async () => void ran.push("late"), { waitMs: 20 });
+    // Raced: a change that waits for ever must fail this test, not hang it.
+    await expect(Promise.race([late, Bun.sleep(2000)])).rejects.toThrow("Somebody else changes this clip");
+    const next = onClip(movie, async () => void ran.push("next"));
+    // The one that gave up does not open the line for the one behind it.
+    await Bun.sleep(20);
+    expect(ran).toEqual([]);
+    first.resolve();
+    await Promise.all([stuck, next]);
+    expect(ran).toEqual(["next"]);
 });

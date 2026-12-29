@@ -366,6 +366,23 @@ describe("it happened here", () => {
         expect(cuts(...silent, again)).toContainEqual({ op: "cut", from: 20.3, to: 22.7 });
     });
 
+    test("a silent hole is never cut out of the best moment", () => {
+        const silent = Array.from(
+            { length: 13 },
+            (_, index): Fact => ({ kind: "loudness", atSec: 15 + index / 4, z: -4 })
+        );
+        const laugh: Fact = { kind: "sound", label: "laugh", fromSec: 18, toSec: 20, score: 0.8 };
+        const others = crash.filter(
+            (fact) => fact.kind !== "sound" && !(fact.kind === "loudness" && fact.atSec >= 15 && fact.atSec <= 18)
+        );
+        const [part] = goodPart.propose(
+            factsWith([...others, ...silent, laugh], 60),
+            contextWith({ kept: [{ fromSec: 0, toSec: 60 }] })
+        );
+
+        expect(part.ops.filter((op) => op.op === "cut")).toHaveLength(2);
+    });
+
     test("the quiet ride before it goes, a story does not, and nothing that happens later is lost", () => {
         const cuts = (...more: Fact[]) =>
             goodPart.propose(factsWith([...crash, ...more], 60), contextWith({ kept: [{ fromSec: 0, toSec: 60 }] }))[0]
