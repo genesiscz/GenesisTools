@@ -47,6 +47,7 @@ import {
     parentOf,
     refChars,
     shownColumns,
+    snoozedWords,
     sortingOf,
     sortParam,
     stepMove,
@@ -214,13 +215,6 @@ type ToolbarActions = Pick<
     | "onAdd"
 > & { onProjectsChange: (picked: string[]) => void };
 
-/** The snoozed items the read leaves out until their day (w_5ijkz4x5), in words. */
-function snoozedWords(count: number): string {
-    return count === 1
-        ? "One snoozed item is hidden until its day."
-        : `${count} snoozed items are hidden until their day.`;
-}
-
 /** Done and dropped: what a project holds when it has no open item. */
 const CLOSED_STATES = ["done", "dropped"] as const;
 
@@ -235,6 +229,7 @@ function GridEmpty({
     pageName,
     search,
     snoozedHidden,
+    snoozedCut,
     onSearchChange,
 }: {
     project: string;
@@ -242,6 +237,7 @@ function GridEmpty({
     pageName: string;
     search: WorkViewProps["search"];
     snoozedHidden: number;
+    snoozedCut: boolean;
     onSearchChange: WorkViewProps["onSearchChange"];
 }) {
     // Showing closed or snoozed items narrows nothing, so it does not count as a filter here.
@@ -261,7 +257,7 @@ function GridEmpty({
                 className="flex items-center gap-1 text-[0.8125rem] text-muted-foreground"
                 data-snoozed-hidden={snoozedHidden}
             >
-                {snoozedWords(snoozedHidden)}
+                {snoozedWords(snoozedHidden, snoozedCut)}
                 <button type="button" className="work-link" onClick={() => onSearchChange({ snoozed: "show" })}>
                     Show them
                 </button>
@@ -335,7 +331,7 @@ function GridEmpty({
 
 export function GridView({ project, search, mode, onSearchChange, onOpenItem, allProjects = false }: GridViewProps) {
     const outline = useGridOutline(project, search, allProjects);
-    const snoozedHidden = useSnoozedHidden(project, search, allProjects);
+    const { count: snoozedHidden, cut: snoozedCut } = useSnoozedHidden(project, search, allProjects);
     const words = useMemo(() => queryWords(search.q ?? ""), [search.q]);
     const scope = allProjects ? ALL_PROJECTS_SCOPE : project;
     const [settings, writeSettings] = useWorkSettings(scope);
@@ -1498,6 +1494,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                         }
                         count={mode === "tree" ? nodes.filter((node) => node.match).length : items.length}
                         total={total}
+                        totalCut={whole.data?.truncated === true}
                         truncated={outline.data.truncated}
                         group={group}
                         then={then}
@@ -1551,6 +1548,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                             pageName={pageName}
                             search={search}
                             snoozedHidden={snoozedHidden}
+                            snoozedCut={snoozedCut}
                             onSearchChange={onSearchChange}
                         />
                     ) : (
@@ -1577,143 +1575,149 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                                 )}
                             >
                                 <div className="min-w-0 px-[var(--work-pad-x)]">
-                                    {/* Only the list sorts, so only it has heads; in the tree the sticky place holds the drop zone. */}
-                                    <div className="sticky top-0 z-20 bg-background">
-                                        {mode === "list" && (
-                                            <GridHead
-                                                columns={columns}
-                                                sorting={sorting}
-                                                onSort={(name, more) =>
-                                                    onSearchChange({
-                                                        sort:
-                                                            nextSort(sortText, name, more) ??
-                                                            (settings.sort.length > 0 ? "manual" : undefined),
-                                                    })
-                                                }
-                                                widthOf={widthOf}
-                                                onResize={resize}
-                                                onMove={(name, before) => saveColumns(withMoved(states, name, before))}
-                                                select={{
-                                                    checked: allTicked,
-                                                    indeterminate: someTicked && !allTicked,
-                                                    onChange: (checked) =>
-                                                        selection.replace(checked ? orderedRefs : []),
-                                                    label: "Select every row",
-                                                }}
-                                            />
-                                        )}
-                                        {/* Over the rows' top, so they do not move when a drag starts. */}
-                                        {drag !== undefined && mode === "tree" && (
-                                            <div className="relative h-0">
-                                                {/* A pill, so the first row still takes a drop on both sides of it. Opaque: the active
-                                                    zone's wash is see-through. */}
-                                                <div className="absolute start-1/2 top-0 h-7 w-65 -translate-x-1/2 rounded-full bg-background">
-                                                    <TopZone active={drag.over === "top"} />
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                    <div ref={virtual.containerRef}>
-                                        <div
-                                            role="table"
-                                            aria-label={
-                                                mode === "tree" ? `Tree of ${pageName}` : `Items of ${pageName}`
-                                            }
-                                            className="relative flex min-w-0 flex-col"
-                                            data-selecting={selected.size > 0 || undefined}
-                                        >
-                                            {virtual.paddingTop > 0 && (
-                                                <div aria-hidden="true" style={{ height: virtual.paddingTop }} />
+                                    {/* One table owns the head row and the item rows. */}
+                                    <div
+                                        role="table"
+                                        aria-label={mode === "tree" ? `Tree of ${pageName}` : `Items of ${pageName}`}
+                                    >
+                                        {/* Only the list sorts, so only it has heads; in the tree the sticky place holds the drop zone. */}
+                                        <div className="sticky top-0 z-20 bg-background">
+                                            {mode === "list" && (
+                                                <GridHead
+                                                    columns={columns}
+                                                    sorting={sorting}
+                                                    onSort={(name, more) =>
+                                                        onSearchChange({
+                                                            sort:
+                                                                nextSort(sortText, name, more) ??
+                                                                (settings.sort.length > 0 ? "manual" : undefined),
+                                                        })
+                                                    }
+                                                    widthOf={widthOf}
+                                                    onResize={resize}
+                                                    onMove={(name, before) =>
+                                                        saveColumns(withMoved(states, name, before))
+                                                    }
+                                                    select={{
+                                                        checked: allTicked,
+                                                        indeterminate: someTicked && !allTicked,
+                                                        onChange: (checked) =>
+                                                            selection.replace(checked ? orderedRefs : []),
+                                                        label: "Select every row",
+                                                    }}
+                                                />
                                             )}
-                                            {virtual.items.map((slot) => {
-                                                const entry = entries[slot.index];
-                                                const measure = virtual.rowProps(slot.index).ref;
+                                            {/* Over the rows' top, so they do not move when a drag starts. */}
+                                            {drag !== undefined && mode === "tree" && (
+                                                <div className="relative h-0" aria-hidden="true">
+                                                    {/* A pill, so the first row still takes a drop on both sides of it. Opaque: the active
+                                                        zone's wash is see-through. */}
+                                                    <div className="absolute start-1/2 top-0 h-7 w-65 -translate-x-1/2 rounded-full bg-background">
+                                                        <TopZone active={drag.over === "top"} />
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div ref={virtual.containerRef}>
+                                            <div
+                                                className="relative flex min-w-0 flex-col"
+                                                data-selecting={selected.size > 0 || undefined}
+                                            >
+                                                {virtual.paddingTop > 0 && (
+                                                    <div aria-hidden="true" style={{ height: virtual.paddingTop }} />
+                                                )}
+                                                {virtual.items.map((slot) => {
+                                                    const entry = entries[slot.index];
+                                                    const measure = virtual.rowProps(slot.index).ref;
 
-                                                if (entry === undefined) {
-                                                    return null;
-                                                }
+                                                    if (entry === undefined) {
+                                                        return null;
+                                                    }
 
-                                                if (entry.kind === "add") {
+                                                    if (entry.kind === "add") {
+                                                        return (
+                                                            <AddRow
+                                                                key="grid-add"
+                                                                index={slot.index}
+                                                                depth={adding?.depth ?? 0}
+                                                                mode={mode}
+                                                                label={adding?.label ?? "Add an item"}
+                                                                pending={add.isPending}
+                                                                measure={measure}
+                                                                draftScope={`add:${adding?.project ?? (project === "" ? "all" : project)}`}
+                                                                onSubmit={submitAdd}
+                                                                onCancel={() => setAdding(undefined)}
+                                                                place={adding?.after}
+                                                            />
+                                                        );
+                                                    }
+
+                                                    const { row } = entry;
+
+                                                    if (row.getIsGrouped()) {
+                                                        return (
+                                                            <GroupRow
+                                                                key={row.id}
+                                                                row={row}
+                                                                index={slot.index}
+                                                                titles={titles}
+                                                                measure={measure}
+                                                            />
+                                                        );
+                                                    }
+
+                                                    const { node } = row.original;
+                                                    const over = drag?.over;
                                                     return (
-                                                        <AddRow
-                                                            key="grid-add"
-                                                            index={slot.index}
-                                                            depth={adding?.depth ?? 0}
-                                                            mode={mode}
-                                                            label={adding?.label ?? "Add an item"}
-                                                            pending={add.isPending}
-                                                            measure={measure}
-                                                            draftScope={`add:${adding?.project ?? (project === "" ? "all" : project)}`}
-                                                            onSubmit={submitAdd}
-                                                            onCancel={() => setAdding(undefined)}
-                                                            place={adding?.after}
-                                                        />
-                                                    );
-                                                }
-
-                                                const { row } = entry;
-
-                                                if (row.getIsGrouped()) {
-                                                    return (
-                                                        <GroupRow
+                                                        <ItemRow
                                                             key={row.id}
                                                             row={row}
+                                                            expanded={row.getIsExpanded()}
+                                                            canExpand={row.getCanExpand()}
+                                                            columnsKey={columnsKey}
                                                             index={slot.index}
-                                                            titles={titles}
+                                                            mode={mode}
+                                                            showType={columns.includes("type")}
+                                                            showRef={columns.includes("ref")}
+                                                            showState={showState}
+                                                            tick={ticks.get(row.id) ?? "none"}
+                                                            focused={slot.index === cursor}
+                                                            current={search.item === node.ref}
+                                                            editing={editing === row.id}
+                                                            dropZone={
+                                                                over !== undefined &&
+                                                                over !== "top" &&
+                                                                over.key === row.id
+                                                                    ? over.zone
+                                                                    : undefined
+                                                            }
+                                                            canDrag={
+                                                                mode === "tree" &&
+                                                                !allProjects &&
+                                                                node.via !== "member" &&
+                                                                !isProjectNode(node)
+                                                            }
+                                                            deeper={
+                                                                mode === "tree" &&
+                                                                filter === undefined &&
+                                                                node.children > 0 &&
+                                                                row.original.subRows.length === 0
+                                                            }
                                                             measure={measure}
+                                                            onOpen={actions.open}
+                                                            onFocusRow={setFocus}
+                                                            onTick={tickRow}
+                                                            onPick={actions.pick}
+                                                            onEditDone={actions.editDone}
+                                                            onDive={actions.dive}
+                                                            onVerb={actions.verb}
                                                         />
                                                     );
-                                                }
-
-                                                const { node } = row.original;
-                                                const over = drag?.over;
-                                                return (
-                                                    <ItemRow
-                                                        key={row.id}
-                                                        row={row}
-                                                        expanded={row.getIsExpanded()}
-                                                        canExpand={row.getCanExpand()}
-                                                        columnsKey={columnsKey}
-                                                        index={slot.index}
-                                                        mode={mode}
-                                                        showType={columns.includes("type")}
-                                                        showRef={columns.includes("ref")}
-                                                        showState={showState}
-                                                        tick={ticks.get(row.id) ?? "none"}
-                                                        focused={slot.index === cursor}
-                                                        current={search.item === node.ref}
-                                                        editing={editing === row.id}
-                                                        dropZone={
-                                                            over !== undefined && over !== "top" && over.key === row.id
-                                                                ? over.zone
-                                                                : undefined
-                                                        }
-                                                        canDrag={
-                                                            mode === "tree" &&
-                                                            !allProjects &&
-                                                            node.via !== "member" &&
-                                                            !isProjectNode(node)
-                                                        }
-                                                        deeper={
-                                                            mode === "tree" &&
-                                                            filter === undefined &&
-                                                            node.children > 0 &&
-                                                            row.original.subRows.length === 0
-                                                        }
-                                                        measure={measure}
-                                                        onOpen={actions.open}
-                                                        onFocusRow={setFocus}
-                                                        onTick={tickRow}
-                                                        onPick={actions.pick}
-                                                        onEditDone={actions.editDone}
-                                                        onDive={actions.dive}
-                                                        onVerb={actions.verb}
-                                                    />
-                                                );
-                                            })}
-                                            {virtual.paddingBottom > 0 && (
-                                                <div aria-hidden="true" style={{ height: virtual.paddingBottom }} />
-                                            )}
+                                                })}
+                                                {virtual.paddingBottom > 0 && (
+                                                    <div aria-hidden="true" style={{ height: virtual.paddingBottom }} />
+                                                )}
+                                            </div>
                                         </div>
                                     </div>
                                     {outline.data.truncated && (
@@ -1726,7 +1730,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                                             className="m-0 flex items-center gap-1 px-[var(--work-pad-x)] py-3 text-[0.8125rem] text-muted-foreground"
                                             data-snoozed-hidden={snoozedHidden}
                                         >
-                                            {snoozedWords(snoozedHidden)}{" "}
+                                            {snoozedWords(snoozedHidden, snoozedCut)}{" "}
                                             <button
                                                 type="button"
                                                 className="work-link"

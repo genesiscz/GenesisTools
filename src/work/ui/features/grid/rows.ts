@@ -680,3 +680,24 @@ export function movedColumns(columns: readonly GridColumn[], column: GridColumn,
     [next[at], next[to]] = [next[to], next[at]];
     return next;
 }
+
+/**
+ * The toolbar's count, "3 of 12 items". The total comes from a read of its own, so its limit can cut it while the
+ * shown rows are whole: a cut total is a lower bound and says so ("3 of 5000+ items").
+ */
+export function itemCountWords(count: number, total: number | undefined, totalCut: boolean): string {
+    const whole = total !== undefined && total > count ? total : undefined;
+    const words = whole === undefined ? `${count}` : `${count} of ${whole}${totalCut ? "+" : ""}`;
+    return `${words} ${(whole ?? count) === 1 && !(whole !== undefined && totalCut) ? "item" : "items"}`;
+}
+
+/** The snoozed items the read leaves out until their day (w_5ijkz4x5), in words. A cut read counts a lower bound. */
+export function snoozedWords(count: number, cut: boolean): string {
+    if (cut) {
+        return `At least ${count} snoozed ${count === 1 ? "item is hidden until its" : "items are hidden until their"} day.`;
+    }
+
+    return count === 1
+        ? "One snoozed item is hidden until its day."
+        : `${count} snoozed items are hidden until their day.`;
+}

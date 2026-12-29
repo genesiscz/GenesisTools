@@ -364,7 +364,11 @@ export function AgentChips({ node }: { node: OutlineNode }) {
     const Icon = pointer?.kind === "commit" ? GitCommitHorizontal : GitPullRequest;
 
     return (
-        <span className="work-row-agent flex min-w-0 shrink-[20] items-center justify-end gap-2" data-agent-chips="">
+        <span
+            role="cell"
+            className="work-row-agent flex min-w-0 shrink-[20] items-center justify-end gap-2"
+            data-agent-chips=""
+        >
             {pointer !== undefined && (
                 <span
                     className="inline-flex flex-none items-center gap-1 rounded-sm border border-[var(--work-hairline)] px-1 font-mono text-[0.6875rem] text-muted-foreground"

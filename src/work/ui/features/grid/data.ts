@@ -9,6 +9,24 @@ import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
 
+/** The filters the store does not apply (for, the due range, "not judged"), as one select over an outline read. */
+function useBrowserFilters(search: WorkSearch): (data: OutlineResult) => OutlineResult {
+    const { for: forWhom, dueFrom, dueTo } = search;
+    // "Not judged" is no store severity, so a severity filter that holds it is applied here; joined, so a new array of
+    // the same values keeps the select.
+    const severities = search.severity?.includes("none") ? search.severity.join(",") : undefined;
+    return useCallback(
+        (data: OutlineResult) =>
+            refineOutline(data, {
+                for: forWhom,
+                dueFrom,
+                dueTo,
+                severity: severities === undefined ? undefined : parseWorkSearch({ severity: severities }).severity,
+            }),
+        [forWhom, dueFrom, dueTo, severities]
+    );
+}
+
 /** The read of the page across projects: every project, or the ones the URL keeps, each under its project row. */
 export function allOutlineParams(search: WorkSearch) {
     const { project: _one, ...rest } = outlineParams("", search);
@@ -23,20 +41,7 @@ export function allOutlineParams(search: WorkSearch) {
  * views read through it, so their counts are counted from the same rows.
  */
 export function useGridOutline(project: string, search: WorkSearch, allProjects: boolean, enabled = true) {
-    const { for: forWhom, dueFrom, dueTo } = search;
-    // "Not judged" is no store severity, so a severity filter that holds it is applied here; joined, so a new array of
-    // the same values keeps the select.
-    const severities = search.severity?.includes("none") ? search.severity.join(",") : undefined;
-    const select = useCallback(
-        (data: OutlineResult) =>
-            refineOutline(data, {
-                for: forWhom,
-                dueFrom,
-                dueTo,
-                severity: severities === undefined ? undefined : parseWorkSearch({ severity: severities }).severity,
-            }),
-        [forWhom, dueFrom, dueTo, severities]
-    );
+    const select = useBrowserFilters(search);
     const query = allProjects
         ? workQuery("outline", allOutlineParams(search))
         : workQuery("outline", outlineParams(project, search), { project });
@@ -46,20 +51,29 @@ export function useGridOutline(project: string, search: WorkSearch, allProjects:
 
 /**
  * How many items the read leaves out because they are snoozed (w_5ijkz4x5), so the list can say so. The same read with
- * only the snoozed ones; nothing is read while the snoozed are shown anyway.
+ * only the snoozed ones, through the same browser filters as the grid, so "Show them" shows as many as it says; nothing is
+ * read while the snoozed are shown anyway. `cut` says that the read stopped at its limit, so the count is a lower bound.
  */
-export function useSnoozedHidden(project: string, search: WorkSearch, allProjects: boolean): number {
+export function useSnoozedHidden(
+    project: string,
+    search: WorkSearch,
+    allProjects: boolean
+): { count: number; cut: boolean } {
     const hidden = search.snoozed === undefined;
+    const refine = useBrowserFilters(search);
     const query = allProjects
         ? workQuery("outline", { ...allOutlineParams(search), snoozed: "only" })
         : workQuery("outline", { ...outlineParams(project, search), snoozed: "only" }, { project });
     const read = useQuery({
         ...query,
-        select: (data: OutlineResult) => data.nodes.filter((node) => node.match && node.type !== "project").length,
+        select: (data: OutlineResult) => ({
+            count: refine(data).nodes.filter((node) => node.match && node.type !== "project").length,
+            cut: data.truncated,
+        }),
         enabled: hidden,
     });
 
-    return hidden ? (read.data ?? 0) : 0;
+    return (hidden ? read.data : undefined) ?? { count: 0, cut: false };
 }
 
 /** Every project the store knows, for the projects menu. */
