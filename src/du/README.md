@@ -413,6 +413,41 @@ Folders that grew, shrank, appeared or went, between two snapshots.
 - `leaf` drops a folder when one folder below it explains at least 80% of its change. So "Library grew 9 GB" does not
   crowd out the subfolder that grew 8.5 GB of it. `all` keeps every row.
 
+### `growth`
+
+What filled the disk since an earlier moment, up to now.
+
+```bash
+tools du growth                     # since the newest snapshot that is at least a day old
+tools du growth --since 3h          # since this morning
+tools du growth --no-refresh        # answer from the last snapshot in half a second, without looking at the disk
+tools du growth roots --add /opt    # watch one more folder
+tools du growth schedule --on       # snapshots in quiet moments, in the background
+```
+
+- **REAL** counts the bytes that no other file shares. A new worktree or a copied store full of clones lists many GB and
+  is almost nothing here. **LISTED** is what `du` shows. The rows are ordered by REAL.
+- The first line compares the free space then and now. When the folders do not explain the difference, look at swap,
+  APFS snapshots, or a folder that is not watched.
+- It watches your home folder, `/private/tmp`, your temp folder below `/private/var/folders` and `/Library/Developer`.
+  Each has an index of its own; the home folder uses the default one, so the Disk Manager is current too.
+- Every run records a snapshot, so the next run can compare with it. Snapshots of the last 24 hours are all kept, then
+  one a day for two weeks and one a week for eight.
+
+The first run lists everything: 5.6 minutes for 2.3 million folders and 16 million files on a busy Mac. Later runs take
+about 40 s, because they list only what changed (`index build --incremental`): a folder's change time moves when an entry
+is added, removed or renamed in it, so an unchanged folder keeps its sums from a state file beside the database (about 70
+bytes per folder). A folder with a file written in the last day, or with a file of 1 MB or more, is listed every time,
+because growth in place does not move that time. What still slips through, a small old file that starts to grow, waits
+for the full walk that runs once a week.
+
+**`growth schedule` is off until you turn it on.** The task looks every two hours and mostly does nothing:
+
+- While you use the Mac it takes a snapshot only when the last one is six hours old.
+- With more than one waiting process per core it waits, until the last snapshot is a day old.
+- The first and the weekly full walk wait until the screen is locked or nobody touched the Mac for 10 minutes.
+- It runs at background priority with two threads, and the power rules of `tools macos battery` can hold it.
+
 ### `index schedule`
 
 ```bash
