@@ -54,10 +54,16 @@ import { GLOSSARY } from "@app/work/ui/lib/glossary";
 import { useWorkWrite, workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
 import {
+    ASSIGN_KEY_CHOICES,
     BOARD_CARD_FIELDS,
+    CREATE_SURFACES,
     DETAIL_PLACEMENTS,
+    FILTER_LINES,
     followGlobalPatch,
+    ROW_FACTS,
     type SettingsScope,
+    STATE_FOLLOW_UPS,
+    STATUS_BARS,
     useWorkSettings,
     type WebSettings,
     type WebSettingsDoc,
@@ -77,7 +83,7 @@ import { Switch } from "@genesiscz/utils/ui/components/switch";
 import type { DashboardThemeName } from "@genesiscz/utils/ui/dashboards";
 import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
-import type { ItemType } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_STATES, type ItemType } from "@genesiscz/utils/work/model/vocab";
 import type { NotifyAction, NotifyLevel } from "@genesiscz/utils/work/rules/config";
 import {
     type MachineSettingPath,
@@ -107,6 +113,16 @@ const PLACEMENT_LABEL: Record<WorkUiSettings["detailPlacement"], string> = {
     page: "Own page",
     modal: "Dialog",
 };
+
+const ASSIGN_KEY_LABEL: Record<WebSettings["assignKey"], string> = { menu: "Open the worker menu", claim: "Claim" };
+const STATE_FOLLOW_UP_LABEL: Record<WebSettings["stateFollowUp"], string> = { menu: "In the menu", dialog: "A dialog" };
+const ROW_FACTS_LABEL: Record<WebSettings["rowFacts"], string> = { plain: "The item", agents: "With agent facts" };
+const CREATE_SURFACE_LABEL: Record<WebSettings["createWith"], string> = {
+    panel: "Create panel",
+    row: "Row in the list",
+};
+const STATUS_BAR_LABEL: Record<WebSettings["statusBar"], string> = { off: "Off", on: "On", hints: "With next keys" };
+const FILTER_LINE_LABEL: Record<WebSettings["filterLine"], string> = { inline: "In the toolbar", line: "Own line" };
 
 const CARD_FIELD_LABEL: Record<(typeof BOARD_CARD_FIELDS)[number], string> = {
     type: "Type",
@@ -503,6 +519,73 @@ function SettingsGroups() {
                     />
                 </Setting>
                 <Setting
+                    name="assignKey"
+                    label="The A key"
+                    detail="Open the worker menu with Me first, or claim the item at once."
+                    keywords="assign claim worker shortcut"
+                >
+                    <Choice
+                        label="The A key"
+                        list={ASSIGN_KEY_CHOICES}
+                        labels={ASSIGN_KEY_LABEL}
+                        value={settings.assignKey}
+                        onChange={(assignKey) => updateSettings({ assignKey })}
+                    />
+                </Setting>
+                <Setting
+                    name="stateFollowUp"
+                    label="Proof and reason of a state change"
+                    detail="Asked inside the state menu, under the picked state, or in a dialog."
+                >
+                    <Choice
+                        label="Proof and reason of a state change"
+                        list={STATE_FOLLOW_UPS}
+                        labels={STATE_FOLLOW_UP_LABEL}
+                        value={settings.stateFollowUp}
+                        onChange={(stateFollowUp) => updateSettings({ stateFollowUp })}
+                    />
+                </Setting>
+                <Setting
+                    name="createWith"
+                    label="C creates in"
+                    detail="A create panel, or the add row inside the list."
+                    keywords="new item"
+                >
+                    <Choice
+                        label="C creates in"
+                        list={CREATE_SURFACES}
+                        labels={CREATE_SURFACE_LABEL}
+                        value={settings.createWith}
+                        onChange={(createWith) => updateSettings({ createWith })}
+                    />
+                </Setting>
+                <Setting
+                    name="rowFacts"
+                    label="List rows show"
+                    detail="The item alone, or also the agent session, the newest commit or PR and who spotted it."
+                >
+                    <Choice
+                        label="List rows show"
+                        list={ROW_FACTS}
+                        labels={ROW_FACTS_LABEL}
+                        value={settings.rowFacts}
+                        onChange={(rowFacts) => updateSettings({ rowFacts })}
+                    />
+                </Setting>
+                <Setting
+                    name="statusBar"
+                    label="Status bar"
+                    detail="The bar at the bottom with the last action and the sync state, with or without the next keys."
+                >
+                    <Choice
+                        label="Status bar"
+                        list={STATUS_BARS}
+                        labels={STATUS_BAR_LABEL}
+                        value={settings.statusBar}
+                        onChange={(statusBar) => updateSettings({ statusBar })}
+                    />
+                </Setting>
+                <Setting
                     name="treeOpenLevels"
                     label="Tree opens"
                     detail="How many levels of the tree are open when a project loads."
@@ -841,6 +924,19 @@ function SettingsGroups() {
 
             <Group title="Filters">
                 <Setting
+                    name="filterLine"
+                    label="Filter chips"
+                    detail="In the toolbar, or on their own line while a filter is on."
+                >
+                    <Choice
+                        label="Filter chips"
+                        list={FILTER_LINES}
+                        labels={FILTER_LINE_LABEL}
+                        value={settings.filterLine}
+                        onChange={(filterLine) => updateSettings({ filterLine })}
+                    />
+                </Setting>
+                <Setting
                     name="quickViews"
                     label="Quick view tabs"
                     detail="The built-in views that show as tabs above the list, in this order."
@@ -875,6 +971,19 @@ function SettingsGroups() {
                         onChange={(board) => writeScoped({ board })}
                         hiddenContainers={0}
                         columns={WIP_STATES.map((id) => ({ id, title: stateFace(id).label }))}
+                    />
+                </Setting>
+                <Setting
+                    name="boardFolded"
+                    label="Folded board columns"
+                    detail="These columns are narrow rails with a name and a count; a click opens one."
+                    wide
+                >
+                    <ChipGroup
+                        label="Folded board columns"
+                        options={ITEM_STATES.map((id) => ({ value: id, label: stateFace(id).label }))}
+                        value={settings.boardFolded}
+                        onValueChange={(boardFolded) => updateSettings({ boardFolded })}
                     />
                 </Setting>
                 <Setting

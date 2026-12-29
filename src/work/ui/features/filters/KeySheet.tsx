@@ -1,5 +1,6 @@
 import { Kbd } from "@app/work/ui/arc-pro/kbd/kbd";
 import { keySteps, keysByGroup } from "@app/work/ui/features/filters/filters";
+import { WORK_KEYS } from "@app/work/ui/lib/keys";
 import {
     Dialog,
     DialogContent,
@@ -21,6 +22,20 @@ export function KeyCaps({ keys }: { keys: string }) {
             ))}
         </span>
     );
+}
+
+/** The key groups with what a press can reach: an action with no key is left out, and a second key joins its row. */
+function sheetGroups() {
+    return keysByGroup().map(({ group, rows }) => ({
+        group,
+        rows: rows.flatMap((row) => {
+            const aliases = WORK_KEYS.flatMap((spec) =>
+                "alias" in spec && spec.label === row.label ? [spec.alias] : []
+            );
+            const keys = [...row.keys, ...aliases].filter((value) => value !== "");
+            return keys.length === 0 ? [] : [{ ...row, keys }];
+        }),
+    }));
 }
 
 interface KeySheetProps {
@@ -57,7 +72,7 @@ export function KeySheet({ open, onOpenChange }: KeySheetProps) {
                     </DialogDescription>
                 </DialogHeader>
                 <div className="max-h-[70vh] overflow-auto pb-2">
-                    {keysByGroup().map(({ group, rows }) => (
+                    {sheetGroups().map(({ group, rows }) => (
                         <section key={group} aria-label={group}>
                             <h3 className="px-4 pt-3 pb-1 font-medium text-muted-foreground text-xs">{group}</h3>
                             {rows.map((row) => (

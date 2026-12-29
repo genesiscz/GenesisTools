@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { numberPickIndex } from "@app/work/ui/components/pickers/number-pick";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
 import { gateView, mineQuery, personChanged, personJoined } from "@app/work/ui/features/people/AccountSettings";
 import {
@@ -9,7 +10,7 @@ import {
 } from "@app/work/ui/features/settings/settings-file";
 import { createUiDocStore } from "@app/work/ui/features/views/ui-doc";
 import { buildTables, TABLE_FILES, tablePath } from "@app/work/ui/lib/__fixtures__/make";
-import { callWorkLoose } from "@app/work/ui/lib/api";
+import { callWork, callWorkLoose, onWorkCall, WORK_READ_METHODS, type WorkCallRecord } from "@app/work/ui/lib/api";
 import { backendTarget, type PathChoices, pathLinkView } from "@app/work/ui/lib/backend-links";
 import { currentCommands, registerCommands, runCommand } from "@app/work/ui/lib/commands";
 import { onCreateRequest, openCreate } from "@app/work/ui/lib/create";
@@ -35,7 +36,7 @@ import {
 } from "@app/work/ui/lib/drafts";
 import { Term } from "@app/work/ui/lib/glossary";
 import { CONNECTION_KEY, editInverse, MINE_KEY, signedOut, workKeys, workQueryClient } from "@app/work/ui/lib/hooks";
-import { matchKeys } from "@app/work/ui/lib/keys";
+import { keyHint, matchKeys, WORK_KEYS } from "@app/work/ui/lib/keys";
 import {
     colorsOfKinds,
     emptyLabelsDoc,
@@ -54,6 +55,7 @@ import {
     setLabelOverride,
 } from "@app/work/ui/lib/labels";
 import { createEscapeStack, escapeRoute } from "@app/work/ui/lib/layers";
+import { listOrderRefs, publishListOrder } from "@app/work/ui/lib/list-order";
 import { accessFollower } from "@app/work/ui/lib/live";
 import { createOtherTabs, type StoredText } from "@app/work/ui/lib/other-tabs";
 import { decodedSegment, patchWorkSearch } from "@app/work/ui/lib/search";
@@ -75,6 +77,7 @@ import { TIME_DEFAULTS, type TimeKind, timeMark, timeText, timeTip, timeVerdict 
 import { createUndoStack, type UndoEntry, type UndoNotifier, workUndo } from "@app/work/ui/lib/undo";
 import type { PathLinkFacts } from "@genesiscz/utils/app-links/path-links";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { workMethods } from "@genesiscz/utils/work/api";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
 import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import { NOT_SIGNED_IN, WorkCallError } from "@genesiscz/utils/work/remote/client";
@@ -1458,5 +1461,145 @@ describe("a session that ends while the shell is open", () => {
             .catch(() => undefined);
 
         expect(client.getQueryData<unknown>(MINE_KEY)).toEqual(signedIn);
+    });
+});
+
+describe("the key table", () => {
+    test("keyHint draws one face for every action that has a key", () => {
+        const real = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+        Object.defineProperty(globalThis, "navigator", { configurable: true, value: { platform: "MacIntel" } });
+
+        try {
+            expect(Object.fromEntries(WORK_KEYS.map((spec) => [spec.id, keyHint(spec.id)]))).toEqual({
+                next: "J",
+                previous: "K",
+                open: "↵",
+                "focus-detail": "I",
+                close: "Esc",
+                select: "X",
+                create: "C",
+                "create-child": "⇧C",
+                edit: "E",
+                move: "M",
+                "set-state": "S",
+                "set-severity": "P",
+                "set-tags": "T",
+                assign: "A",
+                claim: undefined,
+                "set-due": "⇧D",
+                "copy-ref": "⌘.",
+                "order-up": "⌥↑",
+                "order-down": "⌥↓",
+                "view-tree": "G then T",
+                "view-list": "G then L",
+                "view-board": "G then B",
+                "view-timeline": "G then D",
+                "toggle-board": "⌘B",
+                "go-overview": "G then O",
+                "go-my-work": "G then I",
+                "go-recent": "G then R",
+                "go-project": "G then P",
+                filter: "/",
+                "add-filter": "F",
+                palette: ".",
+                "palette-mod": "⌘K",
+                help: "?",
+            });
+        } finally {
+            if (real !== undefined) {
+                Object.defineProperty(globalThis, "navigator", real);
+            }
+        }
+    });
+
+    test("a second key runs the same action, and no press runs an action without a key", () => {
+        expect(matchKeys(undefined, "l").spec?.id).toBe("set-tags");
+        expect(matchKeys("g", "l").spec?.id).toBe("view-list");
+        expect(matchKeys(undefined, "a").spec?.id).toBe("assign");
+        expect(matchKeys(undefined, "").spec?.keys).toBe("");
+    });
+});
+
+describe("the call record", () => {
+    const answers = (reply: object): typeof fetch =>
+        Object.assign(async () => Response.json(reply), { preconnect: () => undefined });
+    const envelope = { v: 1, diagnostics: [], next: [] };
+
+    test("a read and a refused write each tell the listeners once", async () => {
+        const heard: WorkCallRecord[] = [];
+        const stop = onWorkCall((call) => heard.push(call));
+
+        try {
+            globalThis.fetch = answers({ ...envelope, verb: "show", ok: true, data: {} });
+            await callWork("show", { ref: "w_a" });
+            globalThis.fetch = answers({
+                ...envelope,
+                verb: "claim",
+                ok: false,
+                diagnostics: [{ code: "BLOCKED", severity: "error", message: "w_b blocks it" }],
+            });
+            await callWork("claim", { ref: "w_a" }, { request: "web_1" });
+        } finally {
+            stop();
+        }
+
+        expect(heard).toEqual([
+            { method: "show", refs: ["w_a"], ms: expect.any(Number), ok: true, write: false, request: "" },
+            {
+                method: "claim",
+                refs: ["w_a"],
+                ms: expect.any(Number),
+                ok: false,
+                write: true,
+                request: "web_1",
+                reason: "w_b blocks it",
+            },
+        ]);
+    });
+
+    test("the read methods are those of the method table", () => {
+        const reads = Object.values(workMethods).flatMap((method) => (method.effect === "read" ? [method.name] : []));
+        expect([...WORK_READ_METHODS].sort()).toEqual(reads.sort());
+    });
+});
+
+describe("new settings of the Linear-style screens", () => {
+    test("a document saved before them reads with their defaults and keeps what it holds", () => {
+        const doc = parseSettingsDoc({ v: 1, global: { density: "comfortable", detailPlacement: "drawer" } });
+
+        expect(doc.global).toMatchObject({
+            density: "comfortable",
+            detailPlacement: "drawer",
+            assignKey: "menu",
+            stateFollowUp: "menu",
+            rowFacts: "agents",
+            createWith: "panel",
+            boardFolded: ["dropped"],
+            statusBar: "on",
+            filterLine: "line",
+        });
+        expect(WORK_SETTINGS_DEFAULTS.detailPlacement).toBe("page");
+    });
+});
+
+describe("list order and number pick", () => {
+    test("the last view that published wins, and a view that goes away cannot wipe it", () => {
+        publishListOrder("grid", ["w_a", "w_b"]);
+        publishListOrder("board", []);
+        expect(listOrderRefs()).toEqual(["w_a", "w_b"]);
+        publishListOrder("board", ["w_c"]);
+        expect(listOrderRefs()).toEqual(["w_c"]);
+        publishListOrder("board", []);
+        expect(listOrderRefs()).toEqual([]);
+    });
+
+    test("a digit picks a row of the menu, never past its rows or with a modifier", () => {
+        const press = (key: string, more: object = {}) => ({ key, target: null, ...more });
+
+        expect(numberPickIndex(press("1"), 3)).toBe(0);
+        expect(numberPickIndex(press("9"), 12)).toBe(8);
+        expect(numberPickIndex(press("4"), 3)).toBeUndefined();
+        expect(numberPickIndex(press("0"), 3)).toBeUndefined();
+        expect(numberPickIndex(press("1", { metaKey: true }), 3)).toBeUndefined();
     });
 });
