@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { dominantEol, FableReplaceError } from "./internal";
+import { dominantEol, FableReplaceError, LOCKFILES } from "./internal";
 import { blockEnd } from "./move-blocks";
 import { maskNonCode } from "./move-imports-ts";
 import { looksGenerated, simpleDiff } from "./sweep-many-files";
@@ -101,24 +101,6 @@ const SHOWN_LINES = 60;
 /** More closing lines than this under a block are not the end of what the block holds. */
 const MAX_SHARED_END = 4;
 const BOM = "\uFEFF";
-
-const LOCKFILES = new Set([
-    "Cargo.lock",
-    "Gemfile.lock",
-    "Package.resolved",
-    "Pipfile.lock",
-    "Podfile.lock",
-    "bun.lock",
-    "bun.lockb",
-    "composer.lock",
-    "go.sum",
-    "npm-shrinkwrap.json",
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "poetry.lock",
-    "uv.lock",
-    "yarn.lock",
-]);
 
 const SCRIPT_FILE = /\.([cm]?[jt]sx?|swift|php)$/;
 const ANY_DECLARATION =

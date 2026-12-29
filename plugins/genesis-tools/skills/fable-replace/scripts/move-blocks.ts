@@ -356,7 +356,7 @@ const ATTRIBUTE_LINE = /^(?:#\[|@[A-Za-z_])/;
  * declaration: a cut that left `#[Attr]` behind broke the source file and stripped the class.
  * An attribute over several lines counts from its opening line down to its closing `)` or `]`.
  */
-function attributesStart(lines: string[], line: number): number {
+export function attributesStart(lines: string[], line: number): number {
     let first = line;
     while (first > 0) {
         const previous = lines[first - 1].trim();

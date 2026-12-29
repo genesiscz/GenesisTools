@@ -3,10 +3,13 @@
  * importer; here they join the caller's own edits of the same files.
  */
 
+import * as fs from "node:fs";
 import * as path from "node:path";
+import { applyOps } from "./edit-one-file";
 import { FableReplaceError } from "./internal";
 import { expandMoves } from "./move-blocks";
 import { MoveError } from "./move-imports-shared";
+import { maskNonCode } from "./move-imports-ts";
 import type { EditRequest } from "./report-json";
 import { mergeFileEdits } from "./sweep-many-files";
 import type { FileEdit, Op } from "./types";
@@ -41,6 +44,31 @@ const inJson = (message: string): string =>
         ? `${message}\nIn the JSON form one marker is one item: { move: { from, symbol }, to, visibility: "widen" }.`
         : message;
 
+/**
+ * A split ends with `{ file: "util.ts", delete: true }`: the moves cut everything out of that file, and then it goes. The cuts
+ * are left out, because a file is either edited or deleted, but only when nothing but imports and comments would stay behind.
+ */
+const withoutEmptied = (moved: FileEdit[], edits: FileEdit[], cwd: string): FileEdit[] => {
+    const goes = new Set(edits.filter((edit) => edit.delete === true).map((edit) => path.resolve(cwd, edit.file)));
+    for (const abs of goes) {
+        const ops = moved.filter((edit) => path.resolve(cwd, edit.file) === abs).flatMap((edit) => edit.ops ?? []);
+        if (ops.length === 0) {
+            continue;
+        }
+
+        const { content } = applyOps(fs.readFileSync(abs, "utf8"), ops, abs);
+        const left = maskNonCode(content)
+            .replace(/^\s*(?:import\b[^;]*?(?:from\s*)?(['"])[^'"]*\1|(?:import|use|namespace)\b[^\n;]*)[ \t]*;?/gm, "")
+            .trim();
+        if (left !== "") {
+            throw new Error(
+                `${path.relative(cwd, abs)} is to be deleted, but the moves leave code in it: "${left.split("\n")[0].slice(0, 80)}". Move that too, or do not delete the file`
+            );
+        }
+    }
+
+    return moved.filter((edit) => !goes.has(path.resolve(cwd, edit.file)));
+};
 /** The file edits of a JSON request: its moves first, then its own edits, one entry per file. */
 export const editsOfRequest = (
     { edits, moves }: EditRequest,
@@ -60,7 +88,7 @@ export const editsOfRequest = (
             moves.map(({ move }) => move),
             { cwd, files, isHandled: handledBy(edits, cwd), onWarning: (message) => onWarning(inJson(message)) }
         );
-        return mergeFileEdits([...moved, ...edits], { cwd });
+        return mergeFileEdits([...withoutEmptied(moved, edits, cwd), ...edits], { cwd });
     } catch (error) {
         const at = error instanceof MoveError ? (moves[error.index]?.at ?? "") : "";
         const message = error instanceof Error ? error.message : String(error);

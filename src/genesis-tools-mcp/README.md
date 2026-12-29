@@ -198,7 +198,9 @@ which has no shell heredoc and should parse no human text.
   included.
 - `genesis_replace` takes `cwd` (absolute, required) and exactly one door: one flat edit
   (`{cwd, file, find, replace}`, with `at`, `expected`, `insertAfter`, `insertBefore`, `append` and the like beside
-  `file`), `edits` (FileEdit objects, a RegExp field as `{source, flags}`), `spec` (FRSPEC text), `renameModule`
+  `file`, a place by name as `symbol` or `heading` with `part` and `was`, the `imports` of the file, or a `move` to another
+  file), `edits` (an array of those, a RegExp field as `{source, flags}`), `retry` with `fix` (a refused batch with some
+  keys changed), `spec` (FRSPEC text), `renameModule`
   (`{file, symbol, to, roots}`), `undo` (the token of an earlier answer), `conflicts: true` (list the merge conflicts
   under `cwd`) or `resolve` (one choice per conflict id). An unknown argument, a relative `cwd` or a second door is
   refused before anything runs, and the refusal names the key that was meant.
@@ -215,7 +217,8 @@ which has no shell heredoc and should parse no human text.
 - The backup goes to the calling session's scratch folder: the child gets `FABLE_REPLACE_SESSION` (the gateway's
   caller; the `sessionId` input counts only when the caller is unknown) and `FABLE_REPLACE_HARNESS` (the caller's harness).
 - The shell guard reads the commands of a call (`verify`, `temporarily`, the test of `prove`) as it reads a typed one.
-- `genesis_replace_find` takes `cwd`, `pattern`, `regex`, `flags`, `roots` (default `["."]`) and `exts`, and
+- `genesis_replace_find` with `file` and `symbol` (or `heading`, and `part`) answers the text of that place, its lines
+  and the `was` token of a replace by name. With `pattern`, `regex`, `flags`, `roots` (default `["."]`) and `exts` it
   answers the report `{v, pattern, roots, total, files: [{file, count, declares}]}`. It writes nothing.
 
 ### Groups from other tools

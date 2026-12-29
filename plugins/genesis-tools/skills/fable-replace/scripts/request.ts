@@ -37,9 +37,14 @@ export const FLAT_OP_KEYS = [
     "scope",
     "content",
     "expectSha256",
+    "symbol",
+    "heading",
+    "part",
+    "was",
 ] as const;
 
-const HINTS: Record<string, string> = {
+/** The words of other edit tools, and the usual slips. Each has one meaning here, so it is taken for that. */
+const OP_ALIASES: Record<string, string> = {
     old: "find",
     oldText: "find",
     oldString: "find",
@@ -51,19 +56,23 @@ const HINTS: Record<string, string> = {
     new_string: "replace",
     replacement: "replace",
     with: "replace",
-    op: "ops",
-    changes: "ops",
-    path: "file",
-    filePath: "file",
-    file_path: "file",
     after: "insertAfter",
     before: "insertBefore",
     line: "at",
-    create: "createWith",
-    rename: "renameTo",
     replaceAll: "all",
     replace_all: "all",
+    soft: "optional",
 };
+const FILE_ALIASES: Record<string, string> = {
+    path: "file",
+    filePath: "file",
+    file_path: "file",
+    edits: "ops",
+    changes: "ops",
+    create: "createWith",
+    rename: "renameTo",
+};
+const HINTS: Record<string, string> = { ...OP_ALIASES, ...FILE_ALIASES, op: "ops" };
 
 /** The key a caller most likely meant, as the end of a refusal; empty when nothing is close. */
 export const keyHint = (key: string): string => (Object.hasOwn(HINTS, key) ? `; did you mean "${HINTS[key]}"?` : "");
@@ -89,13 +98,54 @@ const rename = (op: JsonObject, { from, to, path }: { from: string; to: string; 
     delete op[from];
 };
 
+/** The words of `aliases` as the keys they stand for. */
+const plainKeys = (value: JsonObject, aliases: Record<string, string>, path: string): JsonObject => {
+    const plain: JsonObject = { ...value };
+    for (const [from, to] of Object.entries(aliases)) {
+        rename(plain, { from, to, path });
+    }
+
+    return plain;
+};
+
+/** `{ symbol, part, replace }`, `{ heading, append }` and `{ insertBefore: { symbol }, text }` as one op of a named place. */
+const expandPlace = (op: JsonObject, path: string): JsonObject | null => {
+    const side = (["insertBefore", "insertAfter"] as const).find((key) => isObject(op[key]));
+    if (op.symbol === undefined && op.heading === undefined && side === undefined) {
+        return null;
+    }
+
+    if (op.kind !== undefined || op.find !== undefined) {
+        refuse(path, "names a place (symbol or heading) and also another op: one op does one thing, so write two ops");
+    }
+
+    const place: JsonObject = { ...op, kind: "place" };
+    rename(place, { from: "at", to: "atLine", path });
+    if (side === undefined) {
+        return place;
+    }
+
+    const { symbol, heading, at, ...unknown } = op[side] as JsonObject;
+    if (Object.keys(unknown).length > 0 || (symbol === undefined) === (heading === undefined)) {
+        refuse(`${path}.${side}`, "takes the text of a line, { symbol } or { heading }");
+    }
+
+    delete place[side];
+    delete place.text;
+    return { ...place, symbol, heading, atLine: at, [side === "insertBefore" ? "before" : "after"]: op.text };
+};
 /** One op in the short form, as the op object with a `kind` that the strict reader knows. */
 const expandOp = (value: unknown, path: string): unknown => {
     if (!isObject(value)) {
         return value;
     }
 
-    const op: JsonObject = { ...value };
+    const op = plainKeys(value, OP_ALIASES, path);
+    const place = expandPlace(op, path);
+    if (place !== null) {
+        return place;
+    }
+
     for (const side of ["insertAfter", "insertBefore"] as const) {
         // A `kind: "insertAfter"` op carries `anchor`; only the key form is short.
         if (op[side] === undefined) {
@@ -176,7 +226,7 @@ const expandItem = (value: unknown, path: string): unknown => {
 
     const file: JsonObject = {};
     const op: JsonObject = {};
-    for (const [key, field] of Object.entries(value)) {
+    for (const [key, field] of Object.entries(plainKeys(plainKeys(value, FILE_ALIASES, path), OP_ALIASES, path))) {
         const flat = FLAT_OP_KEYS.some((known) => known === key);
         (flat ? op : file)[key] = field;
     }

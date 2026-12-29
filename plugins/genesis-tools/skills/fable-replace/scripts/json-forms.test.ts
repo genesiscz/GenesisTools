@@ -160,6 +160,29 @@ describe("move: a block that goes to another file", () => {
         expect(read(dir, "user.ts")).toStartWith('import { has } from "./a";\nimport { notesDir } from "./b";\n');
     });
 
+    test("a file whose code all moves away can be deleted in the same batch, and one that keeps code cannot", async () => {
+        const dir = project(FILES);
+        const away = [
+            { move: { from: "a.ts", symbol: "notesDir" }, to: "b.ts" },
+            { move: { from: "a.ts", symbol: "has" }, to: "b.ts" },
+        ];
+        expect(await refusal(dir, [away[0], { file: "a.ts", delete: true }])).toContain(
+            'the moves leave code in it: "export const has'
+        );
+        await send(dir, [...away, { file: "a.ts", delete: true }]);
+        expect(fs.existsSync(path.join(dir, "a.ts"))).toBe(false);
+        expect(read(dir, "user.ts")).toStartWith('import { has, notesDir } from "./b";\n');
+    });
+
+    test("an importer of nothing else keeps no bare import, also when the module has a rest parameter", async () => {
+        const dir = project({
+            "a.ts": 'export const one = 1;\nexport const join = (...parts: string[]): string => parts.map(String).join("/");\n',
+            "user.ts": 'import { one } from "./a";\n\nexport const u = one;\n',
+        });
+        await send(dir, [{ move: { from: "a.ts", symbol: "one" }, to: "b.ts" }]);
+        expect(read(dir, "user.ts")).toBe('import { one } from "./b";\n\nexport const u = one;\n');
+    });
+
     test("imports none moves the bytes alone and names the files that need a change", async () => {
         const dir = project(FILES);
         const warnings = await send(dir, [{ move: { from: "a.ts", lines: "3-6" }, to: "b.ts", imports: "none" }]);

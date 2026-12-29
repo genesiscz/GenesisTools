@@ -244,6 +244,27 @@ const blankBlock = (code: string, open: number): { code: string; end: number } =
 };
 
 /**
+ * The parameters of the arrow function at `arrow` run when it is called: a rest parameter is no spread, and a default value is
+ * no call at load. `code` without them.
+ */
+const blankArrowParameters = (code: string, arrow: number): string => {
+    const close = code.lastIndexOf(")", arrow);
+    // Between the parameters and the arrow stands a return type or nothing.
+    if (close === -1 || !/^\)\s*(?::[^=;]*)?$/.test(code.slice(close, arrow))) {
+        return code;
+    }
+
+    let depth = 0;
+    for (let open = close; open >= 0; open--) {
+        depth += code[open] === ")" ? 1 : code[open] === "(" ? -1 : 0;
+        if (depth === 0) {
+            return `${code.slice(0, open + 1)}${" ".repeat(close - open - 1)}${code.slice(close)}`;
+        }
+    }
+
+    return code;
+};
+/**
  * Whether a top-level `const`, `let` or `var` statement (masked) runs code while its module loads: a call, `new`,
  * `await`, a tagged template, or a read that can call a getter (a property or index access, a spread, destructuring).
  * The bodies of the functions, methods and classes it defines run only when called, so they are blanked first. A
@@ -305,6 +326,7 @@ const initializerRuns = (statement: string): boolean => {
         }
 
         code = `${code.slice(0, arrow + 2)}${" ".repeat(end - arrow - 2)}${code.slice(end)}`;
+        code = blankArrowParameters(code, arrow);
     }
 
     // Destructuring reads properties, and a property read or a spread can run a getter.
@@ -1512,6 +1534,38 @@ export const textReader: TsReader = {
     },
 };
 
+let loaded: { ts?: typeof TS; problem?: string } | undefined;
+
+/** The `typescript` module of a GenesisTools checkout, or why there is none. */
+export const loadTypeScript = (): { ts?: typeof TS; problem?: string } => {
+    if (loaded !== undefined) {
+        return loaded;
+    }
+
+    // Loaded, not imported: these scripts also run copied on their own, without the plugin's lib/.
+    const locatorFile = path.join(import.meta.dir, "..", "..", "..", "lib", "locate-genesis-tools.ts");
+    if (!fs.existsSync(locatorFile)) {
+        loaded = { problem: `the plugin's lib/ folder is not beside these scripts (${locatorFile})` };
+        return loaded;
+    }
+
+    const locator = createRequire(import.meta.url)(
+        locatorFile
+    ) as typeof import("../../../lib/locate-genesis-tools.ts");
+    const install = locator.locateGenesisTools();
+    if (install === null) {
+        loaded = { problem: "no GenesisTools checkout with node_modules/typescript was found" };
+        return loaded;
+    }
+
+    try {
+        loaded = { ts: locator.requireTypeScript(install) as typeof TS };
+    } catch (error) {
+        loaded = { problem: `loading typescript from ${install.root} failed: ${String(error)}` };
+    }
+
+    return loaded;
+};
 let selected: { reader: TsReader; fallback?: string } | undefined;
 
 /**
@@ -1529,31 +1583,8 @@ export const selectTsReader = (): { reader: TsReader; fallback?: string } => {
         return selected;
     }
 
-    // Loaded, not imported: these scripts also run copied on their own, without the plugin's lib/.
-    const locatorFile = path.join(import.meta.dir, "..", "..", "..", "lib", "locate-genesis-tools.ts");
-    if (!fs.existsSync(locatorFile)) {
-        selected = {
-            reader: textReader,
-            fallback: `the plugin's lib/ folder is not beside these scripts (${locatorFile})`,
-        };
-        return selected;
-    }
-
-    const locator = createRequire(import.meta.url)(
-        locatorFile
-    ) as typeof import("../../../lib/locate-genesis-tools.ts");
-    const install = locator.locateGenesisTools();
-    if (install === null) {
-        selected = { reader: textReader, fallback: "no GenesisTools checkout with node_modules/typescript was found" };
-        return selected;
-    }
-
-    try {
-        selected = { reader: compilerReader(locator.requireTypeScript(install) as typeof TS) };
-    } catch (error) {
-        selected = { reader: textReader, fallback: `loading typescript from ${install.root} failed: ${String(error)}` };
-    }
-
+    const { ts, problem } = loadTypeScript();
+    selected = ts === undefined ? { reader: textReader, fallback: problem } : { reader: compilerReader(ts) };
     return selected;
 };
 

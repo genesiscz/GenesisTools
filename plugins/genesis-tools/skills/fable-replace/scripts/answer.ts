@@ -53,14 +53,16 @@ export interface ShortAnswer {
 const capped = (lines: string[], max = MAX_LINES): string[] =>
     lines.length <= max ? lines : [...lines.slice(0, max), `and ${lines.length - max} more`];
 
-const fileLine = ({ file, renamedTo, action, changedLines, diffStat }: FileJson): string => {
+const fileLine = ({ file, renamedTo, action, changedLines, diffStat, ops }: FileJson): string => {
     const name = renamedTo === undefined ? file : `${file} → ${renamedTo}`;
     const stat = diffStat === undefined ? "" : ` +${diffStat.added} -${diffStat.removed}`;
     if (action === "created" || action === "deleted") {
         return `${name} ${action}${stat}`;
     }
 
-    return `${name}${changedLines === undefined || changedLines === "" ? "" : `:${changedLines}`}${stat}`;
+    // On the line itself, because a script often prints no more than what was written.
+    const look = ops.some((op) => op.warning !== undefined) ? " ⚠️ see warnings" : "";
+    return `${name}${changedLines === undefined || changedLines === "" ? "" : `:${changedLines}`}${stat}${look}`;
 };
 
 const noteLine = ({ file, line, text }: CheckNote): string => `${file}${line === undefined ? "" : `:${line}`} ${text}`;
@@ -70,7 +72,11 @@ const missedLines = (files: FileJson[]): string[] =>
         ...(entry.reason === undefined ? [] : [`${entry.file}: ${entry.reason}`]),
         ...entry.ops
             .filter((op) => op.status === "MISS")
-            .map((op) => `${entry.file}: ${op.desc}: ${op.reason ?? "no reason given"}`),
+            .map((op) => {
+                const place = op.place === undefined ? "" : `${op.place} `;
+                const what = op.noop ? "found, but the edit changes nothing: " : "";
+                return `${entry.file}: ${place}${op.desc}: ${what}${op.reason ?? "no reason given"}`;
+            }),
         ...entry.postConditionFailures.map((failure) => `${entry.file}: ${failure}`),
     ]);
 

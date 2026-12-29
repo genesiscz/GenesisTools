@@ -22,6 +22,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { placeInRequest } from "./amend";
 import {
     backupDirInUse,
     markChangedDuringVerify,
@@ -35,7 +36,7 @@ import { type AfterWriteChecks, afterWriteChecks, prewriteChecks } from "./check
 import type { CheckNote } from "./checks/types";
 import { scanComments } from "./comments";
 import { applyOps } from "./edit-one-file";
-import { COLORS, changedOnDisk, FableReplaceError, paint, preview, timeLeft } from "./internal";
+import { COLORS, changedOnDisk, FableReplaceError, LOCKFILES, paint, preview, timeLeft } from "./internal";
 import { expandMoves } from "./move-blocks";
 import { leftovers } from "./recon";
 import type {
@@ -526,7 +527,7 @@ export interface ExternalParseError {
 
 const MAX_FAULTS = 3;
 
-/** The one op of the file whose text holds the broken line, as " (op 3)"; empty when none or several do. */
+/** The one op of the file whose text holds the broken line, as " (op [2].ops[0])"; empty when none or several do. */
 const opOf = (fault: ParseFault, ops: Op[]): string => {
     const line = fault.text?.trim() ?? "";
     if (line === "" || ops.length < 2) {
@@ -535,7 +536,9 @@ const opOf = (fault: ParseFault, ops: Op[]): string => {
 
     const holders = ops.flatMap((op, index) => {
         const texts = ["replace", "text", "content"].map((key): unknown => Reflect.get(op, key));
-        return texts.some((text) => typeof text === "string" && text.includes(line)) ? [index + 1] : [];
+        return texts.some((text) => typeof text === "string" && text.includes(line))
+            ? [placeInRequest(op) ?? index + 1]
+            : [];
     });
     return holders.length === 1 ? ` (op ${holders[0]})` : "";
 };
@@ -804,6 +807,8 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
     const preflightErrors: string[] = [...moveErrors];
     // A refusal that names one file is data too: the report lists that file as "refused" with its reason.
     const refusedFiles = new Map<string, string[]>();
+    /** Files outside of the folder the caller works in: often on purpose, sometimes the wrong checkout. */
+    const outside: string[] = [];
     const refuseFile = (file: string, reason: string): void => {
         preflightErrors.push(`${file}: ${reason}`);
         refusedFiles.set(file, [...(refusedFiles.get(file) ?? []), reason]);
@@ -858,6 +863,18 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
                 );
             }
         }
+        if (opts.allowGenerated !== true && edit.allowGenerated !== true && LOCKFILES.has(path.basename(abs))) {
+            refuseFile(
+                edit.file,
+                "refusing to edit a lockfile: change the manifest and run the package manager's install, or pass allowGenerated: true."
+            );
+        }
+
+        const inside = path.relative(cwd, abs);
+        if (inside.startsWith("..") || path.isAbsolute(inside)) {
+            outside.push(edit.file);
+        }
+
         const structural = validateEdit(edit);
         if (structural) {
             refuseFile(edit.file, structural);
@@ -942,6 +959,12 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             );
         }
     }
+    if (outside.length > 0) {
+        warn(
+            `${outside.slice(0, 5).join(", ")}${outside.length > 5 ? ` and ${outside.length - 5} more` : ""}: outside of cwd (${cwd})`
+        );
+    }
+
     if (opts.verifyCommand !== undefined) {
         const { refusal, warning } = checkVerifyCommand(opts.verifyCommand);
         if (refusal !== undefined) {
@@ -1006,6 +1029,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         hunks: Hunk[] | null;
     }
     const planned: Planned[] = [];
+    const opWarnings: string[] = [];
 
     for (const edit of allEdits) {
         const abs = resolve(edit.file);
@@ -1102,7 +1126,17 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         }
 
         const { content: after, results } = applyOps(before, edit.ops ?? [], resolve(edit.renameTo ?? edit.file));
-        fileResult.ops = results;
+        fileResult.ops = results.map((result, index) => {
+            const op = edit.ops?.[index];
+            const place = op === undefined ? undefined : placeInRequest(op);
+            return place === undefined ? result : { ...result, place };
+        });
+        for (const { warning } of results) {
+            if (warning !== undefined) {
+                opWarnings.push(`⚠️ ${edit.renameTo ?? edit.file}: ${warning}`);
+            }
+        }
+
         fileResult.changed = after !== before || fileResult.action === "created" || Boolean(edit.renameTo);
         if (fileResult.action !== "created") {
             fileResult.action = edit.renameTo ? "renamed" : fileResult.changed ? "edited" : "unchanged";
@@ -1145,6 +1179,11 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         }
 
         planned.push({ edit, abs, result: fileResult, before: diffBefore, after, diskBefore, hunks });
+    }
+
+    // First in the list: what the tool did against the letter of the request.
+    for (const warning of opWarnings) {
+        warn(warning);
     }
 
     // ── phase 1b: the checks that may change the content or refuse it ──────

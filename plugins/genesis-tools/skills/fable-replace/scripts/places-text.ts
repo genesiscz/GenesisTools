@@ -1,0 +1,90 @@
+/**
+ * fable-replace — TEXT THAT GOES TO A PLACE. The caller does not know how deep the place is indented, so a new text
+ * takes the indentation of the place it goes to. Shared by the edits by name and the match that ignores white space.
+ */
+
+import { createHash } from "node:crypto";
+
+export const indentOf = (line: string): string => /^[ \t]*/.exec(line)?.[0] ?? "";
+
+/** Whether each line starts inside a string that spans lines: its spaces are content, and no shift may touch them. */
+const insideString = (lines: string[]): boolean[] => {
+    let ticks = 0;
+    let triples = 0;
+    return lines.map((line) => {
+        const inside = ticks % 2 === 1 || triples % 2 === 1;
+        ticks += line.match(/(?<!\\)`/g)?.length ?? 0;
+        triples += line.match(/"""/g)?.length ?? 0;
+        return inside;
+    });
+};
+
+const shift = (text: string, from: string, to: string): string => {
+    if (from === to) {
+        return text;
+    }
+
+    const lines = text.split("\n");
+    const inside = insideString(lines);
+    return lines
+        .map((line, index) =>
+            inside[index] || line.trim() === "" || !line.startsWith(from) ? line : `${to}${line.slice(from.length)}`
+        )
+        .join("\n");
+};
+
+/** `text` with its least indented line at `indent`; line ends as LF, without empty lines around it. */
+export const fitTo = (text: string, indent: string): string => {
+    const lines = text
+        .replace(/\r\n/g, "\n")
+        .replace(/^(?:[ \t]*\n)+/, "")
+        .replace(/\s+$/, "")
+        .split("\n");
+    const inside = insideString(lines);
+    const depths = lines.flatMap((line, index) => (line.trim() === "" || inside[index] ? [] : [indentOf(line)]));
+    const least = depths.reduce((min, one) => (one.length < min.length ? one : min), depths[0] ?? "");
+    return shift(lines.join("\n"), least, indent);
+};
+
+/** `text` was written for a place at `from` and goes to one at `to`. */
+export const reindent = shift;
+
+/** The text a guard compares: line ends, trailing spaces and empty lines around it are nobody's change. */
+export const settled = (text: string): string =>
+    text
+        .replace(/\r\n/g, "\n")
+        .replace(/[ \t]+$/gm, "")
+        .replace(/^\n+|\s+$/g, "");
+
+/** Eight hex characters that stand for this text. */
+export const tokenOf = (text: string): string => createHash("sha256").update(settled(text)).digest("hex").slice(0, 8);
+
+export const countLines = (text: string): number => {
+    const body = settled(text);
+    return body === "" ? 0 : body.split("\n").length;
+};
+
+/** What differs between two texts, without the lines both share at their start and end; at most `max` lines a side. */
+export const changedLines = (before: string, after: string, max = 12): string => {
+    const old = settled(before).split("\n");
+    const now = settled(after).split("\n");
+    let head = 0;
+    while (head < old.length && head < now.length && old[head] === now[head]) {
+        head += 1;
+    }
+
+    let tail = 0;
+    while (tail < old.length - head && tail < now.length - head && old.at(-1 - tail) === now.at(-1 - tail)) {
+        tail += 1;
+    }
+
+    const side = (lines: string[], mark: string): string[] => {
+        const middle = lines.slice(head, lines.length - tail);
+        const more = middle.length - max;
+        return [
+            ...middle.slice(0, max).map((line) => `${mark} ${line}`),
+            ...(more > 0 ? [`${mark} … ${more} more`] : []),
+        ];
+    };
+    return [...side(old, "-"), ...side(now, "+")].join("\n");
+};

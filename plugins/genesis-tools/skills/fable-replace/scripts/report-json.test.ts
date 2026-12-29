@@ -276,16 +276,14 @@ describe("the short form of an edit", () => {
     });
 
     test("a key of another editor is refused with the key that is meant", () => {
-        const meant: [string, string][] = [
-            ["old_string", "find"],
-            ["new", "replace"],
-            ["path", "file"],
-            ["op", "ops"],
-        ];
-        for (const [wrong, right] of meant) {
-            const { message } = refusal({ file: "a", find: "x", replace: "y", [wrong]: "z" });
-            expect(message).toContain(`[0].${wrong}`);
-            expect(message).toContain(`did you mean "${right}"`);
+        const { message } = refusal({ file: "a", find: "x", replace: "y", op: "z" });
+        expect(message).toContain("[0].op");
+        expect(message).toContain('did you mean "ops"');
+        // One with a single meaning is taken for it, and a second value for the same thing is not.
+        for (const wrong of ["old_string", "new", "path"]) {
+            expect(refusal({ file: "a", find: "x", replace: "y", [wrong]: "z" }).message).toContain(
+                `and ${wrong} ("z"): keep one`
+            );
         }
     });
 });

@@ -5,11 +5,22 @@
  * contract a caller parses; RunReport itself holds functions and grows freely.
  */
 
+import { rememberPlace } from "./amend";
 import { FableReplaceError } from "./internal";
 import type { MoveAnchor, MoveSpec } from "./move-blocks";
 import { importLanguage } from "./move-imports-shared";
 import { expandEdits, keyHint } from "./request";
-import type { DiffLevel, FileEdit, FileResult, Op, OpResult, RunReport, RunReportJson, VerifyResult } from "./types";
+import type {
+    DiffLevel,
+    FileEdit,
+    FileResult,
+    Op,
+    OpResult,
+    PlaceOp,
+    RunReport,
+    RunReportJson,
+    VerifyResult,
+} from "./types";
 
 type JsonObject = Record<string, unknown>;
 
@@ -30,6 +41,7 @@ const OP_KINDS = [
 ] as const;
 const DIFF_LEVELS: readonly DiffLevel[] = ["none", "stat", "full"];
 const COMMENT_SCOPES = ["line", "block", "both"] as const;
+const PARTS = ["whole", "doc", "signature", "params", "body"] as const;
 const FILE_EDIT_KEYS = [
     "file",
     "ops",
@@ -324,6 +336,26 @@ const opFromJson = (value: unknown, path: string): Op => {
                 label: f.optStr("label"),
             });
         }
+        case "place": {
+            const f = fieldsFor(["symbol", "heading", "atLine", "part", "replace", "append", "before", "after", "was"]);
+            if ((f.object.symbol === undefined) === (f.object.heading === undefined)) {
+                return refuse(path, "names a place by symbol or by heading, by one of the two");
+            }
+
+            return compact({
+                kind,
+                symbol: f.optStr("symbol"),
+                heading: f.optStr("heading"),
+                atLine: f.optInt("atLine"),
+                part: f.optOneOf("part", PARTS),
+                replace: f.optStr("replace"),
+                append: f.optStr("append"),
+                before: f.optStr("before"),
+                after: f.optStr("after"),
+                was: f.optStr("was"),
+                label: f.optStr("label"),
+            });
+        }
         default:
             return refuse(`${path}.kind`, `must be one of ${OP_KINDS.join(", ")} (got ${JSON.stringify(kind)})`);
     }
@@ -347,7 +379,8 @@ const importsFromJson = (value: unknown, path: string): Op[] => {
     });
     return imports.length === 0 ? [] : [{ kind: "imports", imports }];
 };
-const fileEditFromJson = (value: unknown, path: string): FileEdit => {
+/** `flat`: the one op of the item stands beside `file`, so the item is its place. */
+const fileEditFromJson = (value: unknown, path: string, flat = false): FileEdit => {
     const f = readFields(value, path, FILE_EDIT_KEYS, "a file edit");
     const ops = f.object.ops;
     if (ops !== undefined && !Array.isArray(ops)) {
@@ -361,7 +394,12 @@ const fileEditFromJson = (value: unknown, path: string): FileEdit => {
         ops:
             ops === undefined && imports.length === 0
                 ? undefined
-                : [...(ops ?? []).map((op, index) => opFromJson(op, `${path}.ops[${index}]`)), ...imports],
+                : [
+                      ...(ops ?? []).map((op, index) =>
+                          rememberPlace(opFromJson(op, `${path}.ops[${index}]`), flat ? path : `${path}.ops[${index}]`)
+                      ),
+                      ...imports.map((op) => rememberPlace(op, path)),
+                  ],
         delete: f.optBool("delete"),
         renameTo: f.optStr("renameTo"),
         overwrite: f.optBool("overwrite"),
@@ -449,6 +487,19 @@ const moveFromJson = (value: JsonObject, path: string): MoveSpec => {
     });
 };
 
+/** The places a `find` by name asks for: `symbol` or `heading` may be a list, so one call proves several edits. */
+export const placesFromJson = (
+    value: unknown
+): ({ file: string } & Pick<PlaceOp, "symbol" | "heading" | "atLine" | "part">)[] => {
+    const f = readFields(value, "find", ["file", "symbol", "heading", "at", "part"], "a named place");
+    const shared = { file: f.str("file"), atLine: f.optInt("at"), part: f.optOneOf("part", PARTS) };
+    const listed = (key: "symbol" | "heading"): string[] =>
+        (Array.isArray(f.object[key]) ? f.optStrings(key) : [f.optStr(key)])?.flatMap((name) => name ?? []) ?? [];
+    return [
+        ...listed("symbol").map((symbol) => compact({ ...shared, symbol })),
+        ...listed("heading").map((heading) => compact({ ...shared, heading })),
+    ];
+};
 /** What `edits` holds: the edits of files, and the moves of blocks between them. */
 export interface EditRequest {
     edits: FileEdit[];
@@ -468,7 +519,9 @@ export const requestFromJson = (value: unknown): EditRequest => {
         if (isObject(item) && item.move !== undefined) {
             request.moves.push({ at, move: moveFromJson(item, at) });
         } else {
-            request.edits.push(fileEditFromJson(item, at));
+            const given = Array.isArray(value) ? value[index] : value;
+            const flat = isObject(given) && !["ops", "edits", "changes"].some((key) => given[key] !== undefined);
+            request.edits.push(fileEditFromJson(item, at, flat));
         }
     }
 
@@ -491,7 +544,10 @@ export const editsFromJson = (value: unknown): FileEdit[] => {
 const opResultToJson = (op: OpResult): RunReportJson["files"][number]["ops"][number] => {
     return compact({
         status: op.status === "NOOP" ? "MISS" : op.status,
+        noop: op.status === "NOOP" ? true : undefined,
         desc: op.desc,
+        place: op.place,
+        warning: op.warning,
         found: op.found,
         expected: op.expected,
         reason: op.reason,

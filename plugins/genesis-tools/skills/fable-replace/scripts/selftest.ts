@@ -2041,10 +2041,10 @@ console.log("round 3: error payload and recon guards");
         stringifyJson(read("ind.ts"))
     );
     const over = await run({
-        edits: [{ file: f("ind.ts"), ops: [{ find: "      const v = 2;", replace: "x" }] }],
+        edits: [{ file: f("ind.ts"), ops: [{ find: "      const v = 2;", replace: "x", count: "all" }] }],
     }).catch((e: FableReplaceError) => e);
     check(
-        "an over-indented literal needle MISSes with the whitespace hint",
+        "an over-indented needle of every place MISSes with the whitespace hint (one of one place is taken, loose-match.test.ts)",
         read("ind.ts").includes("    const v = 2;"),
         String(over)
     );
