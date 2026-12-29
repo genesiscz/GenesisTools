@@ -37,6 +37,8 @@ let allParts: [AppPart] = [
     AppPart(id: "recorder", target: "GenesisToolsRecorder", path: "Sources/Parts/Recorder", requires: ["features"],
             kits: ["GenesisKitCamera", "GenesisKitEditing"]),
     AppPart(id: "meetings", target: "GenesisToolsMeetings", path: "Sources/Parts/Meetings", requires: ["features"]),
+    // The Clips window (`--clips`) and the clips' sensors (`--clips-scan`).
+    AppPart(id: "clips", target: "GenesisToolsClips", path: "Sources/Parts/Clips", kits: ["GenesisKitEditing"]),
 ]
 
 func part(_ id: String) -> AppPart? {

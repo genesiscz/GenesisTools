@@ -13,6 +13,7 @@
  * launcher (`tools hub`) adds its part when the installed app lacks it.
  */
 
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 
 /** A bundle step that only some parts need; the host build skips all of them. */
@@ -114,6 +115,17 @@ const PARTS = [
         bundleSteps: [],
         requires: ["features"],
         summary: "the Meetings window and the Meetings settings pages",
+    },
+    {
+        id: "clips",
+        // The scan reads one movie, prints its findings and ends, so nothing reopens or names it.
+        faces: [
+            { flag: "--clips", window: true, reopen: "clips", quit: { name: "Clips", order: 70 } },
+            { flag: "--clips-scan", window: false },
+        ],
+        // Its list of fonts shows each name in its own letters.
+        bundleSteps: ["text-fonts"],
+        summary: `the Clips window, and the sensors of ${toolCommand("clips")}: webcam box, heads, text, sounds and beats of a clip`,
     },
 ] as const satisfies readonly AppPart[];
 

@@ -1,0 +1,108 @@
+import XCTest
+@testable import GenesisToolsClips
+
+/// What the page of a recording says about his words, and that nothing reads them before a person's click.
+@MainActor
+final class ClipsReaderTests: ClipsWindowCase {
+    private static func reading(share: Double? = 0.95, from: String? = "captions", isDone: Bool = false, account: String? = "work", needs: String? = nil, job: [String: Any]? = nil) -> [String: Any] {
+        let words: [String: Any] = ["from": from ?? NSNull(), "say": "The words come from the captions.", "workSec": NSNull(), "share": share ?? NSNull()]
+        let plan: [String: Any] = ["calls": 9, "inputTokens": 1000, "outputTokens": 100, "isDone": isDone, "say": "Claude reads", "account": account ?? NSNull(), "needs": needs ?? NSNull()]
+        return ["words": words, "plan": from == nil ? NSNull() : plan, "job": job ?? NSNull()]
+    }
+
+    private static func job(_ state: String, message: String? = nil) -> [String: Any] {
+        ["id": "read-1", "kind": "recording.read", "label": "Reading the words", "progress": 0.5, "state": state, "message": message ?? NSNull(), "target": ["vodId": "rec-1"], "result": NSNull()]
+    }
+
+    private static func story(_ number: Int, _ from: Double, score: Double, state: String = "new") -> [String: Any] {
+        let told: [String: Any] = ["quote": "It is a real one", "quoteSec": from + 5, "hook": "A real one", "context": "", "parts": [Any]()]
+        return ["id": "m-\(number)", "fromSec": from, "toSec": from + 40, "state": state, "number": number, "score": score, "reasons": ["He finds a sword in his post"], "told": told]
+    }
+
+    private func open(_ reading: [String: Any], _ stories: [[String: Any]] = []) async throws -> (ShellModel, RecordingModel, FixtureBackend) {
+        let spikes = [ClipsRecordingTests.spike(1, 600, score: 9), ClipsRecordingTests.spike(2, 4000, score: 5)]
+        let saved: [String: Any] = ["candidate": ["id": "m-1", "fromSec": 600, "toSec": 640, "state": "dropped"]]
+        let (shell, backend) = try await openShell([], more: ["recording.activity": ClipsRecordingTests.activity(spikes), "recording.candidates": ["candidates": stories], "recording.read": reading, "candidate.set": saved])
+        shell.open(recording: "rec-1")
+        let recording = try XCTUnwrap(shell.recording)
+        try await until("his words") { recording.isInFront && recording.reading.answer != nil }
+        return (shell, recording, backend)
+    }
+
+    func testThePageSaysWhoReadsAndReadsNothingByItself() async throws {
+        let (_, recording, backend) = try await open(Self.reading())
+        XCTAssertEqual(recording.reading.state, .offer(account: "work"))
+        XCTAssertTrue(StoryStrip.shows(recording))
+        XCTAssertEqual(StoryStrip.reach(0.95), "Claude reads 95% of the evening and picks what a stranger understands.")
+        XCTAssertEqual(StoryStrip.reach(0.99), "Claude reads the whole evening and picks what a stranger understands.")
+        await recording.read()
+        XCTAssertEqual(backend.calls.filter { $0 == "recording.read" }.count, 1, "news of the page do not ask again")
+        recording.reading.start()
+        XCTAssertEqual(recording.reading.state, .reads(nil), "the click answers at once")
+        try await until("the call") { backend.calls.filter { $0 == "recording.read" }.count == 2 }
+    }
+
+    func testWithoutAnAccountOrWithoutWordsNobodyCanStartIt() async throws {
+        let (_, needs, _) = try await open(Self.reading(account: nil, needs: "No Claude account is chosen yet."))
+        XCTAssertEqual(needs.reading.state, .needs("No Claude account is chosen yet."))
+        let (_, silent, _) = try await open(Self.reading(share: nil, from: nil))
+        XCTAssertEqual(silent.reading.state, .nothing)
+        XCTAssertFalse(StoryStrip.shows(silent), "a recording without words keeps its page as it was")
+    }
+
+    func testTheReadingEndsWithItsStoriesTheBestFirst() async throws {
+        let (shell, recording, backend) = try await open(Self.reading(isDone: true, job: Self.job("running", message: "Reading piece 2 of 9")), [Self.story(1, 600, score: 12), Self.story(2, 4000, score: 20)])
+        guard case .reads(let job) = recording.reading.state else { return XCTFail("it reads") }
+        XCTAssertEqual(job?.message, "Reading piece 2 of 9")
+        XCTAssertEqual(recording.stories.map(\.id), ["m-2", "m-1"])
+        shell.open(story: recording.stories[0])
+        XCTAssertEqual(recording.moment, "m-2")
+        XCTAssertEqual(recording.told?.hook, "A real one")
+        let ended = try JSONDecoder().decode(ClipsJob.self, from: JSONSerialization.data(withJSONObject: Self.job("failed", message: "GenesisTools may not use your Claude account yet, so nothing was read.")))
+        shell.hear(.job(ended))
+        guard case .failed(let failure) = recording.reading.state else { return XCTFail("it says why") }
+        XCTAssertEqual(failure.sentence, "GenesisTools may not use your Claude account yet, so nothing was read.")
+        XCTAssertGreaterThan(backend.calls.count, 0)
+    }
+
+    func testASkippedStoryLeavesThePageAndComesBackWithUndo() async throws {
+        let (shell, recording, _) = try await open(Self.reading(isDone: true), [Self.story(1, 600, score: 12), Self.story(2, 4000, score: 20)])
+        shell.open(story: recording.stories[1])
+        XCTAssertTrue(ShellKey.drop.run(on: shell))
+        XCTAssertEqual(recording.stories.map(\.id), ["m-2"])
+        shell.undo()
+        XCTAssertEqual(recording.stories.map(\.id), ["m-2", "m-1"])
+    }
+
+    func testALongLookSaysFirstHowLongItTakes() async throws {
+        let backend = try fixture()
+        backend.pages = nil
+        let model = MeasureModel(vod: "rec-1", backend: backend)
+        XCTAssertEqual(model.names, ["voice"])
+        model.toggle(.game)
+        model.toggle(.faces)
+        XCTAssertEqual(model.names, ["voice", "faces", "game"], "the same choice is the same call")
+        for group in MeasureModel.Group.allCases { model.toggle(group) }
+        XCTAssertTrue(model.names.isEmpty)
+        XCTAssertNil(model.plan, "nothing to start without a choice")
+    }
+
+    func testHisWordsSayWhereAndWhen() {
+        func place(_ url: String?, _ how: String?, _ day: String?, at second: Double? = nil) -> String { ClipsStreamerPage.May(say: "", quote: "x", url: url, date: day.map { $0 + "T12:00:00.000Z" }, translation: nil, where: how, atSec: second).place }
+        XCTAssertEqual(place("https://www.youtube.com/watch?v=abc", "page", "2026-11-10"), "He wrote it under a video on YouTube, 10 November 2026.")
+        XCTAssertEqual(place("https://kick.com/alice/clips/1", "speech", "2026-06-04", at: 9), "He said it at 0:09 of a video on Kick, 4 June 2026.")
+        XCTAssertEqual(place("https://example.com/rules", "page", nil), "He wrote it on a page of example.com. Nobody noted the day.")
+        XCTAssertEqual(PagePicture.video(URL(string: "https://youtu.be/abc")!), "abc")
+        XCTAssertNil(PagePicture.video(URL(string: "https://example.com/watch?v=abc")!))
+    }
+
+    func testLooksIsAboutTheClipOnItsStage() async throws {
+        var faceless = ClipsShellTests.card("faceless", at: 100), other = ClipsShellTests.card("other", at: 900)
+        faceless["cover"] = NSNull()
+        other["cover"] = ["person": "/invented/head.png", "head": ["x": 0.3, "y": 0.1, "width": 0.4], "quality": 0.9] as [String: Any]
+        let (shell, _) = try await openShell([faceless, other])
+        shell.choose("faceless", plays: false)
+        XCTAssertEqual(shell.sample?.id, "other", "the tiles borrow a head")
+        XCTAssertEqual(shell.looked?.id, "faceless", "and the stage shows the clip whose name stands over it")
+    }
+}

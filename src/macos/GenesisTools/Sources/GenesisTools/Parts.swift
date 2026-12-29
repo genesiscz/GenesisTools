@@ -14,7 +14,7 @@ import GenesisToolsHub
 
 @objc(GenesisKitHostAdapter)
 final class GenesisKitHostAdapter: HubKitAdapter {}
-#elseif GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS
+#elseif GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS || GENESIS_PART_CLIPS
 import GenesisKit
 
 @objc(GenesisKitHostAdapter)
@@ -48,8 +48,12 @@ import GenesisToolsRecorder
 import GenesisToolsMeetings
 #endif
 
+#if GENESIS_PART_CLIPS
+import GenesisToolsClips
+#endif
+
 func registerLinkedParts() {
-    #if GENESIS_PART_HUB || GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS
+    #if GENESIS_PART_HUB || GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS || GENESIS_PART_CLIPS
     FailureCapture.enable()
     #endif
     #if GENESIS_PART_FEATURES
@@ -70,6 +74,7 @@ func registerLinkedParts() {
     #endif
     #if GENESIS_PART_RECORDER
     AppParts.register(part: "recorder", faces: ["--recorder": runRecorder])
+    MainActor.assumeIsolated { registerRecorderDesk() }
     #if GENESIS_PART_WIDGET
     MainActor.assumeIsolated {
         AppMenuBar.recorderMenu = makeRecorderAppSubmenu
@@ -79,6 +84,9 @@ func registerLinkedParts() {
     #endif
     #if GENESIS_PART_MEETINGS
     AppParts.register(part: "meetings", faces: ["--meetings": runMeetings])
+    #endif
+    #if GENESIS_PART_CLIPS
+    AppParts.register(part: "clips", faces: ["--clips": runClipsWindow, "--clips-scan": runClipsScan])
     #endif
     registerSettingsPlugins()
 }

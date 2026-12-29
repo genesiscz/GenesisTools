@@ -39,7 +39,7 @@ final class HubWorkModeBench: XCTestCase {
         let host = try XCTUnwrap(rig.window.contentView as? NSHostingView<AnyView>)
         rig.settle(0.5)
         if env["WORK_MODE_AX"] == "1" {
-            print("WORKMODE ax elements=\(HubBenchAccessibilityClient.start())")
+            print("WORKMODE ax elements=\(BenchAccessibilityClient.start())")
             rig.settle(0.5)
         }
         RenderProbe.enabled = true

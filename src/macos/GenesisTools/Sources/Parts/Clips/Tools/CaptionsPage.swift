@@ -1,0 +1,217 @@
+import SwiftUI
+
+/// The captions: the styles of the library, every value of the look, and for whom a value is: all lines or the chosen one.
+struct CaptionsPage: View {
+    let model: ClipsWindowModel
+    @Environment(\.clipsSkin) private var skin
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.captionsPage")
+        let isOff = model.look?.captions.value == "off", item = model.chosenLine
+        Group {
+            if let question = model.wordsQuestion, question.clip == model.clipID {
+                ToolPage(.captions) { WordsBanner(question: question) { model.confirmTranscription() }.foregroundStyle(skin(.ink)) } chosen: { EmptyView() }
+            } else {
+                LookPage(model.captionShelf) {
+                    Toggle("Captions", isOn: .init(get: { !isOff }, set: { model.turnCaptions(on: $0) })).toggleStyle(ClipsSwitch()).labelsHidden()
+                        .instantTooltip(isOff ? "Show what he says" : "No captions in this clip")
+                }
+            }
+        }
+        .task { if model.captionShelf.styles == nil { await model.captionShelf.library.load() } }
+        .task(id: Read(item: item, undo: model.clip.value?.undo, redo: model.clip.value?.redo)) {
+            model.captionShelf.read(item)
+            // The look of all lines comes with the styles.
+            model.gallery.read(model.clipID)
+        }
+    }
+
+    private struct Read: Equatable { let item: ClipsItem?; let undo: String?; let redo: String? }
+}
+
+/// Every line beside the clip. A click goes to it and chooses it.
+struct CaptionLines: View {
+    let model: ClipsWindowModel
+    @State private var find = ""
+    @State private var replace = ""
+    @State private var asksToReplace = false
+    /// The stretches that are cut out and that a person wants to see.
+    @State private var opened: Set<String> = []
+    @Environment(\.clipsSkin) private var skin
+    @Environment(\.toolListPlace) private var place
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.captionLines")
+        let all = model.captionItems, words = find.trimmingCharacters(in: .whitespaces), lines = words.isEmpty ? all : all.filter { $0.title.localizedCaseInsensitiveContains(words) }
+        VStack(alignment: .leading, spacing: 0) {
+            DeskHead(all.isEmpty ? "No captions" : words.isEmpty ? Plural.count(all.count, "line") : "\(lines.count) of \(all.count) lines") {
+                if !all.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .bold)).foregroundStyle(skin(.second))
+                        TextField("Find", text: $find, prompt: Text("Find")).textFieldStyle(.plain).font(ClipsFont.read(13)).frame(width: 96)
+                    }
+                    .padding(.horizontal, 9).frame(height: 27).background(Color.roomPlate, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    Button("Replace…") {
+                        HubMainBusy.measure("clips.captions.replaceSheet")
+                        asksToReplace = true
+                    }.buttonStyle(.clipsKey(.room)).disabled(words.isEmpty).instantTooltip("The found words in the whole clip")
+                        .popover(isPresented: $asksToReplace, arrowEdge: .bottom) { replacing(words) }
+                }
+            }
+            if all.isEmpty {
+                StreamPart(model: model).padding(.top, 14)
+            } else {
+                // Beside the picture the list follows him. At the end of a page it would pull the whole page along.
+                let heard = model.captionNow
+                VStack(spacing: 0) {
+                    // lint-rules-ignore: short list (the lines of one clip, and what is cut out is one row)
+                    ForEach(Self.stretches(lines, plays: { model.plays(($0.fromSec + $0.toSec) / 2) })) { stretch in
+                        if stretch.isOut, words.isEmpty, !opened.contains(stretch.id) {
+                            FoldedLines(count: stretch.lines.count, from: stretch.lines[0].fromSec) { opened.insert(stretch.id) }
+                        } else {
+                            // lint-rules-ignore: short list (the same lines)
+                            ForEach(stretch.lines) { line in CaptionRow(model: model, item: line).background { if line.id == heard, place == .desk { ScrollHere(token: model.clipID ?? "") } } }
+                        }
+                    }
+                }
+                .padding(.top, 5).padding(.horizontal, -2)
+            }
+        }
+        .padding(3)
+        .padding(.bottom, 8)
+    }
+
+    struct Stretch: Identifiable, Equatable { let lines: [ClipsItem]; let isOut: Bool; var id: String { lines[0].id } }
+
+    /// Lines that play and lines that are cut out, in turns.
+    static func stretches(_ lines: [ClipsItem], plays: (ClipsItem) -> Bool) -> [Stretch] {
+        lines.reduce(into: []) { all, line in
+            let isOut = !plays(line)
+            if let last = all.last, last.isOut == isOut { all[all.count - 1] = Stretch(lines: last.lines + [line], isOut: isOut) } else { all.append(Stretch(lines: [line], isOut: isOut)) }
+        }
+    }
+
+    private func replacing(_ words: String) -> some View {
+        HStack(spacing: 8) {
+            Text(verbatim: "“\(words)” becomes").font(ClipsFont.strong(13))
+            TextField("New words", text: $replace, prompt: Text("New words")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 170).onSubmit { change(words) }
+            Button("Replace") { change(words) }.keyboardShortcut(.defaultAction)
+        }
+        .padding(14)
+    }
+
+    private func change(_ words: String) {
+        model.replace(words: words, with: replace.trimmingCharacters(in: .whitespaces))
+        (find, replace, asksToReplace) = ("", "", false)
+    }
+}
+
+/// Lines that nobody hears in the clip. A click shows them.
+private struct FoldedLines: View {
+    let count: Int
+    let from: Double
+    let open: () -> Void
+    @State private var isPointed = false
+    @Environment(\.clipsSkin) private var skin
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.foldedLines")
+        // lint-rules-ignore: short list (one row for each piece that is cut out of a clip)
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Text(verbatim: ClipsTime.clock(from)).monospacedDigit().frame(width: 38, alignment: .leading)
+                Text(verbatim: count == 1 ? "1 line is cut out" : "\(count) lines are cut out")
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .heavy))
+            }
+            .font(ClipsFont.label(12.5)).foregroundStyle(skin(.second))
+            .padding(.horizontal, 11).frame(height: 31)
+            .background(skin(.text).opacity(isPointed ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isPointed = $0 }
+        .instantTooltip("Show them")
+    }
+}
+
+/// Brings its row into view once, when the list opens.
+private struct ScrollHere: NSViewRepresentable {
+    let token: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { view.scrollToVisible(view.bounds.insetBy(dx: 0, dy: -90)) }
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+private struct CaptionRow: View {
+    let model: ClipsWindowModel
+    let item: ClipsItem
+    @State private var isPointed = false
+    @Environment(\.clipsSkin) private var skin
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.captionRow")
+        let isOn = model.isChosen(item), isOut = !model.plays((item.fromSec + item.toSec) / 2), color = ToolNames[.captions].color
+        Button { model.choose(item.ref) } label: {
+            HStack(spacing: 12) {
+                Text(verbatim: ClipsTime.clock(item.fromSec)).font(ClipsFont.label(12.5)).monospacedDigit().foregroundStyle(isOn ? skin(.inkSecond) : skin(.second)).frame(width: 38, alignment: .leading)
+                Text(verbatim: item.title).font(ClipsFont.label(14)).foregroundStyle(isOn ? skin(.ink) : skin(.text)).lineLimit(1)
+                if item.by.who == .you {
+                    Text("yours").font(ClipsFont.name(11)).foregroundStyle(isOn ? .white : skin(.ink)).padding(.horizontal, 7).padding(.vertical, 2).background(isOn ? skin(.ink) : color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                Spacer(minLength: 4)
+                Text(verbatim: isOut ? "cut out" : ClipsWindowModel.seconds(item.toSec - item.fromSec)).font(ClipsFont.label(12)).monospacedDigit().foregroundStyle(isOn ? skin(.inkSecond) : skin(.second))
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 31)
+            .background(isOn ? color : skin(.text).opacity(isPointed ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(alignment: .leading) { NowMark(player: model.player, item: item) }
+            .opacity(isOut ? 0.4 : 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isPointed = $0 }
+        .accessibilityLabel("\(item.title), \(ClipsTime.clock(item.fromSec))")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    /// The line that is on the picture now. It alone reads the running second.
+    private struct NowMark: View {
+        let player: ClipsPlayer
+        let item: ClipsItem
+
+        var body: some View { if item.holds(player.second) { Capsule().fill(ToolNames[.captions].color).frame(width: 3, height: 17) } }
+    }
+}
+
+/// A word in the chosen style, for the row of the captions in the list of all tools.
+struct CaptionGlance: View {
+    let model: ClipsWindowModel
+
+    var body: some View {
+        if let style = model.captionShelf.chosenStyle, let image = model.captionShelf.picture(of: style) {
+            Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit).padding(.horizontal, 6).frame(width: 86, height: 38)
+                .background(Color(red: 0.067, green: 0.067, blue: 0.078), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+}
+
+extension ClipsWindowModel {
+    /// The line that is heard when the list opens: the chosen one, or the one at the playhead, or the next one.
+    var captionNow: String? { chosenLine?.id ?? captionItems.first { $0.toSec > player.second }?.id }
+
+    /// The same words everywhere in the clip, as one step.
+    func replace(words: String, with next: String) {
+        guard !words.isEmpty, words != next else { return }
+        let always = edit.keepsWords
+        change("“\(words)” to “\(next)”") { [weak self, backend] clip in
+            let answer = try await backend.call(ClipsAPI.ReplaceWords.self, .init(clipId: clip, find: words, replace: next, always: always ? true : nil))
+            await self?.readWords(clip)
+            return .init(warnings: answer.warnings)
+        }
+    }
+}
