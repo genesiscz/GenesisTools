@@ -1,107 +1,27 @@
 /** The invented repositories of the evaluation: each task writes its files, says what it asks, and judges the result. */
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { env } from "@genesiscz/utils/env";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+    change,
+    commit,
+    type EvalTask,
+    type Files,
+    git,
+    gitOutput,
+    output,
+    outputChanged,
+    put,
+    read,
+    recordOutput,
+    start,
+} from "./kit";
+import { BODY_TASKS } from "./tasks-bodies";
+import { CALL_TASKS } from "./tasks-calls";
+import { FILE_TASKS } from "./tasks-files";
+import { HOOP_TASKS } from "./tasks-hoops";
+import { TEXT_TASKS } from "./tasks-text";
 
-export interface EvalTask {
-    id: string;
-    prompt: string;
-    setup(dir: string): void;
-    /** What is wrong in the result; empty when it is right. The type check and the tests run for every task. */
-    faults(dir: string): string[];
-}
-
-type Files = Record<string, string>;
-
-const git = (dir: string, ...args: string[]): number =>
-    spawnSync("git", ["-c", "user.name=Alice", "-c", "user.email=alice@example.com", ...args], {
-        cwd: dir,
-        env: ownRepository(),
-    }).status ?? 1;
-
-const gitOutput = (dir: string, ...args: string[]): string =>
-    spawnSync("git", args, { cwd: dir, encoding: "utf8", env: ownRepository() }).stdout;
-
-/** The environment without the variables that would point git at an outer repository (a run inside a hook). */
-const ownRepository = (): NodeJS.ProcessEnv =>
-    Object.fromEntries(
-        Object.entries(env.testing.snapshot()).filter(
-            ([key]) => !["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"].includes(key)
-        )
-    );
-
-const put = (dir: string, files: Files): void => {
-    for (const [file, content] of Object.entries(files)) {
-        mkdirSync(dirname(join(dir, file)), { recursive: true });
-        writeFileSync(join(dir, file), content);
-    }
-};
-
-const commit = (dir: string, files: Files, title: string): void => {
-    put(dir, files);
-    git(dir, "add", "-A");
-    git(dir, "commit", "-qm", title);
-};
-
-/** What the program printed; null when it did not end with exit 0. */
-export const output = (dir: string, args: string[], timeoutMs = 60_000): string | null => {
-    // A program that an agent left in a loop is a failed one; without a limit the whole evaluation would wait for it.
-    const run = spawnSync("bun", args, { cwd: dir, encoding: "utf8", timeout: timeoutMs });
-    return run.status === 0 ? run.stdout : null;
-};
-
-/** The output of the untouched program, kept for the judge. A program that fails at setup proves nothing later. */
-const recordOutput = (dir: string): void => {
-    const printed = output(dir, ["src/check.ts"]);
-    if (printed === null) {
-        throw new Error(`src/check.ts of the new repository does not run: ${dir}`);
-    }
-
-    writeFileSync(join(dir, ".git", "eval-hash"), printed);
-};
-
-const outputChanged = (dir: string): boolean =>
-    output(dir, ["src/check.ts"]) !== readFileSync(join(dir, ".git", "eval-hash"), "utf8");
-
-export const read = (dir: string, file: string): string => {
-    const path = join(dir, file);
-    return existsSync(path) ? readFileSync(path, "utf8") : "";
-};
-
-const TSCONFIG = `{
-    "compilerOptions": {
-        "strict": true,
-        "noEmit": true,
-        "noUnusedLocals": true,
-        "target": "ESNext",
-        "module": "ESNext",
-        "moduleResolution": "bundler"
-    },
-    "include": ["src"]
-}
-`;
-
-/** What the programs use of the runtime, so the repository type-checks without an install. */
-const AMBIENT = `declare const Bun: { hash(text: string): bigint };
-declare module "node:path" {
-    export function basename(path: string): string;
-}
-`;
-
-const start = (dir: string, files: Files): void => {
-    git(dir, "init", "-q", "-b", "main");
-    commit(
-        dir,
-        {
-            "tsconfig.json": TSCONFIG,
-            "package.json": '{ "name": "shop", "type": "module" }\n',
-            "src/env.d.ts": AMBIENT,
-            ...files,
-        },
-        "start"
-    );
-};
+export { type EvalTask, output, read } from "./kit";
 
 const SCREENS = [
     "cart",
@@ -192,6 +112,23 @@ const renameTask: EvalTask = {
             ...(outputChanged(dir) ? ["the program fails, or its output changed"] : []),
         ];
     },
+    solve(dir) {
+        change(dir, "src/money/format.ts", "function formatPrice(", "function formatMoney(");
+        change(
+            dir,
+            "src/money/format.ts",
+            "(amount: number, currency: string)",
+            "({ amount, currency }: { amount: number; currency: string })"
+        );
+
+        for (const name of SCREENS) {
+            const file = `src/screens/${name}.ts`;
+            change(dir, file, "import { formatPrice }", "import { formatMoney }");
+            const text = read(dir, file);
+            const call = /formatPrice\((.*), (.*)\);/;
+            put(dir, { [file]: text.replace(call, "formatMoney({ amount: $1, currency: $2 });") });
+        }
+    },
 };
 
 const MOVED = ["slugOf", "stripMarks", "joinSlug"];
@@ -275,6 +212,30 @@ const moveTask: EvalTask = {
             ...(outputChanged(dir) ? ["the program fails, or its output changed"] : []),
         ];
     },
+    solve(dir) {
+        const blocks = read(dir, "src/text.ts").split(/(?=^\/\*\* )/m);
+        const isMoved = (block: string): boolean => MOVED.some((name) => block.startsWith(`/** ${name}:`));
+        const moved = blocks.slice(1).filter(isMoved);
+        const kept = blocks.slice(1).filter((block) => !isMoved(block));
+        put(dir, {
+            "src/slug.ts": `import { basename } from "node:path";\nimport { deburr } from "./marks";\n\n${moved.join("")}`,
+            "src/text.ts": kept.join(""),
+        });
+
+        for (let index = 0; index < 8; index++) {
+            const file = `src/pages/page${index}.ts`;
+            const text = read(dir, file);
+            const names = /import \{ (.*) \} from/.exec(text)?.[1].split(", ") ?? [];
+            const imports = [
+                ["../slug", names.filter((name) => MOVED.includes(name))],
+                ["../text", names.filter((name) => !MOVED.includes(name))],
+            ] as const;
+            const lines = imports
+                .filter(([, taken]) => taken.length > 0)
+                .map(([from, taken]) => `import { ${taken.join(", ")} } from "${from}";\n`);
+            put(dir, { [file]: text.replace(/^import .*\n/, () => lines.join("")) });
+        }
+    },
 };
 
 const PARTS = ["north", "south", "east", "west", "center"];
@@ -341,6 +302,35 @@ const conflictTask: EvalTask = {
             }),
         ];
     },
+    solve(dir) {
+        PARTS.forEach((name, index) => {
+            const file = `src/parts/${name}.ts`;
+            put(dir, { [file]: part(name, 20 + index, [`${name}-old`, `${name}-new`, "fast"], 5 + index) });
+            git(dir, "add", file);
+        });
+    },
 };
 
-export const TASKS: readonly EvalTask[] = [renameTask, moveTask, conflictTask];
+export const TASKS: readonly EvalTask[] = [
+    renameTask,
+    moveTask,
+    conflictTask,
+    CALL_TASKS.importAdd,
+    CALL_TASKS.typeToValue,
+    BODY_TASKS.whitespace,
+    BODY_TASKS.bodyByName,
+    BODY_TASKS.docOnly,
+    BODY_TASKS.insertAboveDoc,
+    CALL_TASKS.parameter,
+    TEXT_TASKS.markdownAppend,
+    TEXT_TASKS.markdownSection,
+    BODY_TASKS.ambiguous,
+    BODY_TASKS.dirty,
+    BODY_TASKS.staleQuote,
+    TEXT_TASKS.region,
+    FILE_TASKS.splitFile,
+    FILE_TASKS.swiftMove,
+    FILE_TASKS.generated,
+    TEXT_TASKS.commentSweep,
+    ...HOOP_TASKS,
+];

@@ -1,100 +1,2157 @@
 {
-    "measuredAt": "2026-12-22T04:00:13.338Z",
-    "note": "One run per cell, so a direction and not a proof. The user's own CLAUDE.md loads in both arms. genesis_replace_find gave only counts then; since the same day it gives the lines too, not measured again.",
+    "measuredAt": "2026-12-29T21:54:28.414Z",
+    "note": "Sonnet 5.6 on 2026-12-29. Labels: plain = native tools only; before = genesis_replace at 50d34f6c27; after = the new forms (move, imports, by name, retry and fix, white space); after2 = six tasks again after the repairs that the first run led to; hoops-* = race, batch, memory and parts, two runs; blind-* = five edits sent unread, then repaired, three runs. blind-after ran before the refusal text was repaired, blind-after2 after it. One to three runs per cell: a direction, no proof. The task ambiguous was judged again after its judge refused a right answer.",
     "rows": [
-        {
-            "task": "signature",
-            "arm": "plain",
-            "model": "claude-sonnet-5-6",
-            "faults": [],
-            "turns": 4,
-            "seconds": 10,
-            "inputTokens": 12493,
-            "cachedTokens": 39624,
-            "outputTokens": 972,
-            "costUsd": 0.0636,
-            "toolCalls": {
-                "Bash": 3
-            }
-        },
-        {
-            "task": "move",
-            "arm": "plain",
-            "model": "claude-sonnet-5-6",
-            "faults": [],
-            "turns": 4,
-            "seconds": 16,
-            "inputTokens": 10450,
-            "cachedTokens": 39089,
-            "outputTokens": 2161,
-            "costUsd": 0.0673,
-            "toolCalls": {
-                "Bash": 3
-            }
-        },
         {
             "task": "conflicts",
             "arm": "plain",
+            "label": "plain",
+            "run": 0,
             "model": "claude-sonnet-5-6",
             "faults": [],
             "turns": 3,
             "seconds": 11,
-            "inputTokens": 7998,
-            "cachedTokens": 26408,
-            "outputTokens": 1110,
-            "costUsd": 0.0457,
+            "inputTokens": 12137,
+            "cachedTokens": 19321,
+            "outputTokens": 998,
+            "costUsd": 0.0604,
             "toolCalls": {
                 "Bash": 2
-            }
-        },
-        {
-            "task": "signature",
-            "arm": "tool",
-            "model": "claude-sonnet-5-6",
-            "faults": [],
-            "turns": 7,
-            "seconds": 20,
-            "inputTokens": 12372,
-            "cachedTokens": 90470,
-            "outputTokens": 2808,
-            "costUsd": 0.0866,
-            "toolCalls": {
-                "Bash": 4,
-                "mcp__genesis-tools__genesis_replace_find": 1,
-                "mcp__genesis-tools__genesis_replace": 1
-            }
+            },
+            "toolErrors": {},
+            "reads": 1
         },
         {
             "task": "move",
-            "arm": "tool",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
             "model": "claude-sonnet-5-6",
             "faults": [],
-            "turns": 4,
-            "seconds": 16,
-            "inputTokens": 10011,
-            "cachedTokens": 54099,
-            "outputTokens": 2027,
-            "costUsd": 0.0657,
+            "turns": 3,
+            "seconds": 13,
+            "inputTokens": 13573,
+            "cachedTokens": 19464,
+            "outputTokens": 1269,
+            "costUsd": 0.0689,
             "toolCalls": {
-                "Bash": 2,
-                "mcp__genesis-tools__genesis_replace": 1
-            }
+                "Bash": 2
+            },
+            "toolErrors": {},
+            "reads": 2
         },
         {
-            "task": "conflicts",
-            "arm": "tool",
+            "task": "signature",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 14,
+            "inputTokens": 15579,
+            "cachedTokens": 42137,
+            "outputTokens": 1217,
+            "costUsd": 0.0787,
+            "toolCalls": {
+                "Bash": 4
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "import-type-to-value",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 9,
+            "inputTokens": 5502,
+            "cachedTokens": 23814,
+            "outputTokens": 690,
+            "costUsd": 0.0313,
+            "toolCalls": {
+                "Bash": 2
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "import-add",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 12,
+            "inputTokens": 5865,
+            "cachedTokens": 24389,
+            "outputTokens": 1214,
+            "costUsd": 0.038,
+            "toolCalls": {
+                "Bash": 2
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "whitespace",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 10,
+            "seconds": 15,
+            "inputTokens": 7205,
+            "cachedTokens": 37246,
+            "outputTokens": 1759,
+            "costUsd": 0.0501,
+            "toolCalls": {
+                "Read": 2,
+                "Edit": 6,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "body-by-name",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 9,
+            "inputTokens": 9613,
+            "cachedTokens": 28237,
+            "outputTokens": 836,
+            "costUsd": 0.0496,
+            "toolCalls": {
+                "Read": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "insert-above-doc",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 8,
+            "inputTokens": 4694,
+            "cachedTokens": 23638,
+            "outputTokens": 594,
+            "costUsd": 0.0271,
+            "toolCalls": {
+                "Bash": 2
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "doc-only",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 8,
+            "seconds": 15,
+            "inputTokens": 6610,
+            "cachedTokens": 34898,
+            "outputTokens": 1680,
+            "costUsd": 0.0467,
+            "toolCalls": {
+                "Read": 1,
+                "Edit": 5,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "parameter",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 12,
+            "inputTokens": 6488,
+            "cachedTokens": 24200,
+            "outputTokens": 1204,
+            "costUsd": 0.0404,
+            "toolCalls": {
+                "Bash": 2
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "markdown-section",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 7,
+            "inputTokens": 4269,
+            "cachedTokens": 23411,
+            "outputTokens": 430,
+            "costUsd": 0.0237,
+            "toolCalls": {
+                "Read": 1,
+                "Edit": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "markdown-append",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 13,
+            "inputTokens": 5679,
+            "cachedTokens": 23548,
+            "outputTokens": 1124,
+            "costUsd": 0.0363,
+            "toolCalls": {
+                "Bash": 2
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "ambiguous",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 13,
+            "inputTokens": 6978,
+            "cachedTokens": 35649,
+            "outputTokens": 1225,
+            "costUsd": 0.0437,
+            "toolCalls": {
+                "Bash": 2,
+                "Read": 1,
+                "Edit": 2
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "dirty",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 7,
+            "seconds": 13,
+            "inputTokens": 6525,
+            "cachedTokens": 44888,
+            "outputTokens": 1207,
+            "costUsd": 0.0426,
+            "toolCalls": {
+                "Bash": 3,
+                "Read": 1,
+                "Edit": 2
+            },
+            "toolErrors": {},
+            "reads": 3
+        },
+        {
+            "task": "stale-quote",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
             "model": "claude-sonnet-5-6",
             "faults": [],
             "turns": 5,
             "seconds": 11,
-            "inputTokens": 11596,
-            "cachedTokens": 58154,
-            "outputTokens": 1175,
-            "costUsd": 0.0639,
+            "inputTokens": 5380,
+            "cachedTokens": 24069,
+            "outputTokens": 1099,
+            "costUsd": 0.0349,
+            "toolCalls": {
+                "Read": 1,
+                "Bash": 2,
+                "Edit": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "region",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 11,
+            "inputTokens": 8475,
+            "cachedTokens": 35202,
+            "outputTokens": 875,
+            "costUsd": 0.0462,
+            "toolCalls": {
+                "Bash": 3
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "split-file",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 13,
+            "inputTokens": 10044,
+            "cachedTokens": 27726,
+            "outputTokens": 1407,
+            "costUsd": 0.057,
+            "toolCalls": {
+                "Bash": 2
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "swift-move",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 10,
+            "inputTokens": 5318,
+            "cachedTokens": 23583,
+            "outputTokens": 802,
+            "costUsd": 0.0316,
+            "toolCalls": {
+                "Bash": 2
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "generated",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 9,
+            "inputTokens": 5182,
+            "cachedTokens": 34033,
+            "outputTokens": 700,
+            "costUsd": 0.0311,
+            "toolCalls": {
+                "Grep": 1,
+                "Bash": 3
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "comment-sweep",
+            "arm": "plain",
+            "label": "plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 15,
+            "inputTokens": 7963,
+            "cachedTokens": 34677,
+            "outputTokens": 1326,
+            "costUsd": 0.0486,
+            "toolCalls": {
+                "Bash": 3
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "conflicts",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 13,
+            "inputTokens": 17644,
+            "cachedTokens": 45798,
+            "outputTokens": 1371,
+            "costUsd": 0.0888,
             "toolCalls": {
                 "Bash": 2,
                 "mcp__genesis-tools__genesis_replace": 2
-            }
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "move",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 16,
+            "inputTokens": 16379,
+            "cachedTokens": 27774,
+            "outputTokens": 1827,
+            "costUsd": 0.0866,
+            "toolCalls": {
+                "Bash": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "signature",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 23,
+            "inputTokens": 19917,
+            "cachedTokens": 80793,
+            "outputTokens": 2919,
+            "costUsd": 0.1169,
+            "toolCalls": {
+                "Bash": 4,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "import-add",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 13,
+            "inputTokens": 7669,
+            "cachedTokens": 35272,
+            "outputTokens": 1436,
+            "costUsd": 0.0486,
+            "toolCalls": {
+                "Bash": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "import-type-to-value",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 12,
+            "inputTokens": 7433,
+            "cachedTokens": 35206,
+            "outputTokens": 1161,
+            "costUsd": 0.0449,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "whitespace",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 13,
+            "inputTokens": 7668,
+            "cachedTokens": 65402,
+            "outputTokens": 1190,
+            "costUsd": 0.0491,
+            "toolCalls": {
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "doc-only",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 9,
+            "inputTokens": 6527,
+            "cachedTokens": 34713,
+            "outputTokens": 765,
+            "costUsd": 0.0372,
+            "toolCalls": {
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "body-by-name",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 12,
+            "inputTokens": 11314,
+            "cachedTokens": 57535,
+            "outputTokens": 1066,
+            "costUsd": 0.0617,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "insert-above-doc",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 12,
+            "inputTokens": 7048,
+            "cachedTokens": 63458,
+            "outputTokens": 1035,
+            "costUsd": 0.0449,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "parameter",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 15,
+            "inputTokens": 7894,
+            "cachedTokens": 51047,
+            "outputTokens": 1591,
+            "costUsd": 0.0526,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "markdown-append",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 14,
+            "inputTokens": 6898,
+            "cachedTokens": 34541,
+            "outputTokens": 1272,
+            "costUsd": 0.0438,
+            "toolCalls": {
+                "Bash": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "markdown-section",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 10,
+            "inputTokens": 6103,
+            "cachedTokens": 47680,
+            "outputTokens": 633,
+            "costUsd": 0.0355,
+            "toolCalls": {
+                "Bash": 1,
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "ambiguous",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 12,
+            "inputTokens": 7411,
+            "cachedTokens": 50627,
+            "outputTokens": 1144,
+            "costUsd": 0.0461,
+            "toolCalls": {
+                "Read": 1,
+                "Grep": 1,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "dirty",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 15,
+            "inputTokens": 7665,
+            "cachedTokens": 78931,
+            "outputTokens": 1375,
+            "costUsd": 0.0523,
+            "toolCalls": {
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "stale-quote",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 12,
+            "inputTokens": 6560,
+            "cachedTokens": 48719,
+            "outputTokens": 959,
+            "costUsd": 0.0407,
+            "toolCalls": {
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "region",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 12,
+            "inputTokens": 8829,
+            "cachedTokens": 36372,
+            "outputTokens": 1378,
+            "costUsd": 0.0527,
+            "toolCalls": {
+                "Bash": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "swift-move",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 16,
+            "inputTokens": 7181,
+            "cachedTokens": 49447,
+            "outputTokens": 1521,
+            "costUsd": 0.0489,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "generated",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 13,
+            "inputTokens": 7629,
+            "cachedTokens": 64603,
+            "outputTokens": 1123,
+            "costUsd": 0.0482,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace_find": 1,
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "comment-sweep",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 15,
+            "inputTokens": 9864,
+            "cachedTokens": 65426,
+            "outputTokens": 1322,
+            "costUsd": 0.0592,
+            "toolCalls": {
+                "Grep": 1,
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "split-file",
+            "arm": "tool",
+            "label": "before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 41,
+            "inputTokens": 17175,
+            "cachedTokens": 101593,
+            "outputTokens": 6417,
+            "costUsd": 0.143,
+            "toolCalls": {
+                "Bash": 4,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "conflicts",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 13,
+            "inputTokens": 19744,
+            "cachedTokens": 51577,
+            "outputTokens": 1219,
+            "costUsd": 0.0963,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "move",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 18,
+            "inputTokens": 21652,
+            "cachedTokens": 89050,
+            "outputTokens": 1771,
+            "costUsd": 0.1132,
+            "toolCalls": {
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {},
+            "reads": 3
+        },
+        {
+            "task": "signature",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 18,
+            "inputTokens": 18270,
+            "cachedTokens": 46491,
+            "outputTokens": 2402,
+            "costUsd": 0.1017,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace_find": 1,
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "import-add",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 15,
+            "inputTokens": 9677,
+            "cachedTokens": 73059,
+            "outputTokens": 1551,
+            "costUsd": 0.0615,
+            "toolCalls": {
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "import-type-to-value",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 11,
+            "inputTokens": 6897,
+            "cachedTokens": 39118,
+            "outputTokens": 1099,
+            "costUsd": 0.0425,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "whitespace",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 13,
+            "inputTokens": 7339,
+            "cachedTokens": 56541,
+            "outputTokens": 1302,
+            "costUsd": 0.048,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "doc-only",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 10,
+            "inputTokens": 7280,
+            "cachedTokens": 55040,
+            "outputTokens": 858,
+            "costUsd": 0.0432,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "body-by-name",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 7,
+            "seconds": 15,
+            "inputTokens": 16499,
+            "cachedTokens": 93196,
+            "outputTokens": 1455,
+            "costUsd": 0.0898,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace_find": 3,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "insert-above-doc",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 7,
+            "seconds": 18,
+            "inputTokens": 8104,
+            "cachedTokens": 104600,
+            "outputTokens": 1849,
+            "costUsd": 0.0613,
+            "toolCalls": {
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 3
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "parameter",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 15,
+            "inputTokens": 7867,
+            "cachedTokens": 56820,
+            "outputTokens": 1554,
+            "costUsd": 0.0527,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "markdown-append",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 12,
+            "inputTokens": 6748,
+            "cachedTokens": 38911,
+            "outputTokens": 1269,
+            "costUsd": 0.0436,
+            "toolCalls": {
+                "Bash": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "markdown-section",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 10,
+            "inputTokens": 6300,
+            "cachedTokens": 53955,
+            "outputTokens": 872,
+            "costUsd": 0.0393,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace_find": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 0
+        },
+        {
+            "task": "ambiguous",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 12,
+            "inputTokens": 7350,
+            "cachedTokens": 56088,
+            "outputTokens": 1002,
+            "costUsd": 0.045,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "dirty",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 13,
+            "inputTokens": 7424,
+            "cachedTokens": 87237,
+            "outputTokens": 1080,
+            "costUsd": 0.0492,
+            "toolCalls": {
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "stale-quote",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 11,
+            "inputTokens": 6475,
+            "cachedTokens": 54490,
+            "outputTokens": 946,
+            "costUsd": 0.0408,
+            "toolCalls": {
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "swift-move",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 12,
+            "inputTokens": 7387,
+            "cachedTokens": 55398,
+            "outputTokens": 878,
+            "costUsd": 0.0439,
+            "toolCalls": {
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "region",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 20,
+            "inputTokens": 11854,
+            "cachedTokens": 75078,
+            "outputTokens": 2436,
+            "costUsd": 0.0793,
+            "toolCalls": {
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "split-file",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 17,
+            "inputTokens": 13627,
+            "cachedTokens": 84695,
+            "outputTokens": 1744,
+            "costUsd": 0.0804,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 2
+        },
+        {
+            "task": "generated",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 12,
+            "inputTokens": 7480,
+            "cachedTokens": 71671,
+            "outputTokens": 976,
+            "costUsd": 0.0468,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace_find": 1,
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "comment-sweep",
+            "arm": "tool",
+            "label": "after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 14,
+            "inputTokens": 9650,
+            "cachedTokens": 72290,
+            "outputTokens": 1377,
+            "costUsd": 0.0596,
+            "toolCalls": {
+                "Grep": 1,
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "body-by-name",
+            "arm": "tool",
+            "label": "after2",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 11,
+            "inputTokens": 11314,
+            "cachedTokens": 63350,
+            "outputTokens": 939,
+            "costUsd": 0.061,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace_find": 1,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 0
+        },
+        {
+            "task": "import-add",
+            "arm": "tool",
+            "label": "after2",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 11,
+            "inputTokens": 8573,
+            "cachedTokens": 39709,
+            "outputTokens": 1220,
+            "costUsd": 0.0505,
+            "toolCalls": {
+                "Bash": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "move",
+            "arm": "tool",
+            "label": "after2",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 13,
+            "inputTokens": 9570,
+            "cachedTokens": 58448,
+            "outputTokens": 1114,
+            "costUsd": 0.0552,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "insert-above-doc",
+            "arm": "tool",
+            "label": "after2",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 14,
+            "inputTokens": 6994,
+            "cachedTokens": 70589,
+            "outputTokens": 1243,
+            "costUsd": 0.0474,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "region",
+            "arm": "tool",
+            "label": "after2",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 20,
+            "inputTokens": 11705,
+            "cachedTokens": 98840,
+            "outputTokens": 2360,
+            "costUsd": 0.0803,
+            "toolCalls": {
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "split-file",
+            "arm": "tool",
+            "label": "after2",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 7,
+            "seconds": 19,
+            "inputTokens": 14519,
+            "cachedTokens": 132853,
+            "outputTokens": 2008,
+            "costUsd": 0.0914,
+            "toolCalls": {
+                "Bash": 3,
+                "mcp__genesis-tools__genesis_replace": 3
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 2
+        },
+        {
+            "task": "race",
+            "arm": "plain",
+            "label": "hoops-plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 11,
+            "inputTokens": 6507,
+            "cachedTokens": 36497,
+            "outputTokens": 890,
+            "costUsd": 0.0386,
+            "toolCalls": {
+                "Read": 1,
+                "Edit": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "batch",
+            "arm": "plain",
+            "label": "hoops-plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 11,
+            "inputTokens": 11857,
+            "cachedTokens": 29151,
+            "outputTokens": 959,
+            "costUsd": 0.0599,
+            "toolCalls": {
+                "Bash": 2
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "memory",
+            "arm": "plain",
+            "label": "hoops-plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 13,
+            "inputTokens": 8018,
+            "cachedTokens": 36100,
+            "outputTokens": 1264,
+            "costUsd": 0.0483,
+            "toolCalls": {
+                "Bash": 2,
+                "Read": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "race",
+            "arm": "plain",
+            "label": "hoops-plain",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 11,
+            "inputTokens": 6580,
+            "cachedTokens": 36497,
+            "outputTokens": 819,
+            "costUsd": 0.0381,
+            "toolCalls": {
+                "Read": 1,
+                "Edit": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "parts",
+            "arm": "plain",
+            "label": "hoops-plain",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 13,
+            "inputTokens": 5349,
+            "cachedTokens": 34171,
+            "outputTokens": 1193,
+            "costUsd": 0.0367,
+            "toolCalls": {
+                "Read": 1,
+                "Edit": 2,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "batch",
+            "arm": "plain",
+            "label": "hoops-plain",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 13,
+            "inputTokens": 11704,
+            "cachedTokens": 29082,
+            "outputTokens": 1033,
+            "costUsd": 0.06,
+            "toolCalls": {
+                "Bash": 2
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "parts",
+            "arm": "plain",
+            "label": "hoops-plain",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 9,
+            "inputTokens": 5097,
+            "cachedTokens": 23791,
+            "outputTokens": 733,
+            "costUsd": 0.0301,
+            "toolCalls": {
+                "Read": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "memory",
+            "arm": "plain",
+            "label": "hoops-plain",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 14,
+            "inputTokens": 5970,
+            "cachedTokens": 34141,
+            "outputTokens": 1333,
+            "costUsd": 0.0406,
+            "toolCalls": {
+                "Bash": 3
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "race",
+            "arm": "tool",
+            "label": "hoops-before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 11,
+            "inputTokens": 7886,
+            "cachedTokens": 51263,
+            "outputTokens": 881,
+            "costUsd": 0.0455,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "memory",
+            "arm": "tool",
+            "label": "hoops-before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 11,
+            "inputTokens": 7951,
+            "cachedTokens": 36029,
+            "outputTokens": 1119,
+            "costUsd": 0.0466,
+            "toolCalls": {
+                "Bash": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 0
+        },
+        {
+            "task": "batch",
+            "arm": "tool",
+            "label": "hoops-before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 15,
+            "inputTokens": 12723,
+            "cachedTokens": 60295,
+            "outputTokens": 1481,
+            "costUsd": 0.0717,
+            "toolCalls": {
+                "Bash": 1,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 1
+        },
+        {
+            "task": "parts",
+            "arm": "tool",
+            "label": "hoops-before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 11,
+            "inputTokens": 6872,
+            "cachedTokens": 48947,
+            "outputTokens": 929,
+            "costUsd": 0.0417,
+            "toolCalls": {
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "race",
+            "arm": "tool",
+            "label": "hoops-before",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 10,
+            "inputTokens": 7793,
+            "cachedTokens": 51140,
+            "outputTokens": 791,
+            "costUsd": 0.0442,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "batch",
+            "arm": "tool",
+            "label": "hoops-before",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 12,
+            "inputTokens": 11927,
+            "cachedTokens": 39994,
+            "outputTokens": 1237,
+            "costUsd": 0.0641,
+            "toolCalls": {
+                "Bash": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "parts",
+            "arm": "tool",
+            "label": "hoops-before",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 10,
+            "inputTokens": 6436,
+            "cachedTokens": 48945,
+            "outputTokens": 853,
+            "costUsd": 0.0392,
+            "toolCalls": {
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "memory",
+            "arm": "tool",
+            "label": "hoops-before",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 11,
+            "inputTokens": 6294,
+            "cachedTokens": 34741,
+            "outputTokens": 1016,
+            "costUsd": 0.0388,
+            "toolCalls": {
+                "Bash": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 0
+        },
+        {
+            "task": "race",
+            "arm": "tool",
+            "label": "hoops-after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 15,
+            "inputTokens": 8775,
+            "cachedTokens": 70853,
+            "outputTokens": 1362,
+            "costUsd": 0.0558,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace_find": 1,
+                "mcp__genesis-tools__genesis_replace": 2,
+                "Bash": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 1
+        },
+        {
+            "task": "memory",
+            "arm": "tool",
+            "label": "hoops-after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 16,
+            "inputTokens": 7828,
+            "cachedTokens": 55254,
+            "outputTokens": 1564,
+            "costUsd": 0.0525,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "batch",
+            "arm": "tool",
+            "label": "hoops-after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 17,
+            "inputTokens": 14865,
+            "cachedTokens": 87460,
+            "outputTokens": 1561,
+            "costUsd": 0.0838,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 1
+        },
+        {
+            "task": "parts",
+            "arm": "tool",
+            "label": "hoops-after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 12,
+            "inputTokens": 6946,
+            "cachedTokens": 54864,
+            "outputTokens": 1012,
+            "costUsd": 0.0434,
+            "toolCalls": {
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "batch",
+            "arm": "tool",
+            "label": "hoops-after",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 12,
+            "inputTokens": 14109,
+            "cachedTokens": 66224,
+            "outputTokens": 1011,
+            "costUsd": 0.0732,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "race",
+            "arm": "tool",
+            "label": "hoops-after",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 15,
+            "inputTokens": 8743,
+            "cachedTokens": 70881,
+            "outputTokens": 1296,
+            "costUsd": 0.055,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace_find": 1,
+                "mcp__genesis-tools__genesis_replace": 2,
+                "Bash": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 1
+        },
+        {
+            "task": "parts",
+            "arm": "tool",
+            "label": "hoops-after",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 11,
+            "inputTokens": 6837,
+            "cachedTokens": 54730,
+            "outputTokens": 891,
+            "costUsd": 0.0417,
+            "toolCalls": {
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "memory",
+            "arm": "tool",
+            "label": "hoops-after",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 13,
+            "inputTokens": 6610,
+            "cachedTokens": 54863,
+            "outputTokens": 1250,
+            "costUsd": 0.0444,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 0
+        },
+        {
+            "task": "blind",
+            "arm": "tool",
+            "label": "blind-before",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 19,
+            "inputTokens": 10459,
+            "cachedTokens": 52901,
+            "outputTokens": 1972,
+            "costUsd": 0.0668,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace": 2,
+                "Grep": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 0
+        },
+        {
+            "task": "blind",
+            "arm": "tool",
+            "label": "blind-before",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 19,
+            "inputTokens": 7757,
+            "cachedTokens": 65754,
+            "outputTokens": 1815,
+            "costUsd": 0.0557,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace": 2,
+                "Grep": 1,
+                "Bash": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 0
+        },
+        {
+            "task": "blind",
+            "arm": "tool",
+            "label": "blind-before",
+            "run": 2,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 19,
+            "inputTokens": 10884,
+            "cachedTokens": 53229,
+            "outputTokens": 2081,
+            "costUsd": 0.0697,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace": 2,
+                "Grep": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 0
+        },
+        {
+            "task": "blind",
+            "arm": "tool",
+            "label": "blind-after",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 16,
+            "inputTokens": 17431,
+            "cachedTokens": 47149,
+            "outputTokens": 1710,
+            "costUsd": 0.0915,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace": 2,
+                "mcp__genesis-tools__genesis_replace_find": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 0
+        },
+        {
+            "task": "blind",
+            "arm": "tool",
+            "label": "blind-after",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 16,
+            "inputTokens": 17551,
+            "cachedTokens": 47240,
+            "outputTokens": 1773,
+            "costUsd": 0.0926,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace": 2,
+                "Grep": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 0
+        },
+        {
+            "task": "blind",
+            "arm": "tool",
+            "label": "blind-after",
+            "run": 2,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 18,
+            "inputTokens": 17655,
+            "cachedTokens": 64603,
+            "outputTokens": 1947,
+            "costUsd": 0.0965,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace": 2,
+                "mcp__genesis-tools__genesis_replace_find": 1,
+                "Bash": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 0
+        },
+        {
+            "task": "race",
+            "arm": "tool",
+            "label": "blind-after2",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 12,
+            "inputTokens": 8075,
+            "cachedTokens": 57457,
+            "outputTokens": 1038,
+            "costUsd": 0.0484,
+            "toolCalls": {
+                "Read": 1,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "batch",
+            "arm": "tool",
+            "label": "blind-after2",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 15,
+            "inputTokens": 14408,
+            "cachedTokens": 66939,
+            "outputTokens": 1782,
+            "costUsd": 0.0821,
+            "toolCalls": {
+                "Read": 2,
+                "mcp__genesis-tools__genesis_replace": 1,
+                "Bash": 1
+            },
+            "toolErrors": {},
+            "reads": 2
+        },
+        {
+            "task": "blind",
+            "arm": "tool",
+            "label": "blind-after2",
+            "run": 0,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 16,
+            "inputTokens": 7672,
+            "cachedTokens": 56832,
+            "outputTokens": 1496,
+            "costUsd": 0.0513,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace": 2,
+                "Bash": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 0
+        },
+        {
+            "task": "race",
+            "arm": "tool",
+            "label": "blind-after2",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 14,
+            "inputTokens": 9122,
+            "cachedTokens": 76260,
+            "outputTokens": 1457,
+            "costUsd": 0.0587,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace_find": 1,
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 1
+        },
+        {
+            "task": "batch",
+            "arm": "tool",
+            "label": "blind-after2",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 14,
+            "inputTokens": 13663,
+            "cachedTokens": 65783,
+            "outputTokens": 1352,
+            "costUsd": 0.0747,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "blind",
+            "arm": "tool",
+            "label": "blind-after2",
+            "run": 1,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 16,
+            "inputTokens": 8054,
+            "cachedTokens": 56516,
+            "outputTokens": 1522,
+            "costUsd": 0.0531,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace": 2,
+                "Bash": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 0
+        },
+        {
+            "task": "race",
+            "arm": "tool",
+            "label": "blind-after2",
+            "run": 2,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 11,
+            "inputTokens": 7952,
+            "cachedTokens": 57129,
+            "outputTokens": 935,
+            "costUsd": 0.0469,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "toolErrors": {},
+            "reads": 1
+        },
+        {
+            "task": "batch",
+            "arm": "tool",
+            "label": "blind-after2",
+            "run": 2,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 6,
+            "seconds": 17,
+            "inputTokens": 15495,
+            "cachedTokens": 110288,
+            "outputTokens": 1807,
+            "costUsd": 0.0911,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 3
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 2
+            },
+            "reads": 1
+        },
+        {
+            "task": "blind",
+            "arm": "tool",
+            "label": "blind-after2",
+            "run": 2,
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 16,
+            "inputTokens": 8017,
+            "cachedTokens": 56503,
+            "outputTokens": 1521,
+            "costUsd": 0.0529,
+            "toolCalls": {
+                "mcp__genesis-tools__genesis_replace": 2,
+                "Bash": 1
+            },
+            "toolErrors": {
+                "mcp__genesis-tools__genesis_replace": 1
+            },
+            "reads": 0
         }
     ]
 }
