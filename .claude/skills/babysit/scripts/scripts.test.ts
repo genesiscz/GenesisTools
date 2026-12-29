@@ -53,6 +53,7 @@ import {
     ownBuildOutput,
     ownSessionDirs,
     recentOpenFiles,
+    recentPending,
 } from "./tmp-reclaim";
 import { behindReport, behindUnified, lacksChanges } from "./unified-behind";
 import {
@@ -1571,6 +1572,48 @@ describe("round 1 regression guards", () => {
         expect(await recent()).toBe(first);
         clock += 1;
         expect(await recent()).not.toBe(first);
+        expect(reads).toBe(2);
+    });
+
+    test("a slow listing serves ten times as long as it took, so a busy Mac does not read one per entry", async () => {
+        let clock = 0;
+        let reads = 0;
+        const recent = recentOpenFiles(
+            5_000,
+            async () => {
+                reads++;
+                const takenAt = clock;
+                clock += 8_000;
+                return new OpenFiles([], takenAt);
+            },
+            () => clock
+        );
+        await recent();
+        clock = 80_000;
+        await recent();
+        expect(reads).toBe(1);
+        clock = 80_001;
+        await recent();
+        expect(reads).toBe(2);
+    });
+
+    test("recentPending shares one reading of the pending requests until it is too old", () => {
+        let clock = 0;
+        let reads = 0;
+        const pending = recentPending(
+            2_000,
+            () => {
+                reads++;
+                return [];
+            },
+            () => clock
+        );
+        pending();
+        clock = 2_000;
+        pending();
+        expect(reads).toBe(1);
+        clock = 2_001;
+        pending();
         expect(reads).toBe(2);
     });
 

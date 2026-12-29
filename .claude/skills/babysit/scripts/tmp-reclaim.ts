@@ -374,20 +374,55 @@ export async function openFiles(): Promise<OpenFiles> {
  */
 export const OPEN_FILES_MAX_AGE_MS = 5_000;
 
-/** The listing to judge with now: the last one while it is at most `maxAgeMs` old, else a new one. */
+/**
+ * A listing stays good for this many times the time it took. On a busy Mac, or at a low priority, one listing takes
+ * longer than {@link OPEN_FILES_MAX_AGE_MS}: it was then too old when it arrived, every entry read a new one, and an
+ * apply of 38,000 entries moved about 1,000 in 20 minutes (2026-12-29).
+ */
+const OPEN_FILES_AGE_PER_READ = 10;
+
+/**
+ * The listing to judge with now: the last one while it is at most `maxAgeMs` old (longer after a slow read), else a
+ * new one.
+ */
 export function recentOpenFiles(
     maxAgeMs: number,
     read: () => Promise<OpenFiles> = openFiles,
     now: () => number = Date.now
 ): () => Promise<OpenFiles> {
     let last: OpenFiles | null = null;
+    let goodForMs = maxAgeMs;
 
     return async () => {
-        if (!last || now() - last.takenAt > maxAgeMs) {
+        if (!last || now() - last.takenAt > goodForMs) {
             last = await read();
+            goodForMs = Math.max(maxAgeMs, (now() - last.takenAt) * OPEN_FILES_AGE_PER_READ);
         }
 
         return last;
+    };
+}
+
+/** How long one reading of the pending `tools rm` requests serves the moves; the check after the last move reads anew. */
+export const PENDING_MAX_AGE_MS = 2_000;
+
+/**
+ * The pending aside folders, read again once the last reading is `maxAgeMs` old. A reading parses every request file,
+ * and two per entry made an apply of 33,000 entries move about 5 a second (sampled 2026-12-29).
+ */
+export function recentPending(
+    maxAgeMs: number,
+    read: () => PendingAside[] = pendingAsideDirs,
+    now: () => number = Date.now
+): () => PendingAside[] {
+    let last: { at: number; dirs: PendingAside[] } | null = null;
+
+    return () => {
+        if (!last || now() - last.at > maxAgeMs) {
+            last = { at: now(), dirs: read() };
+        }
+
+        return last.dirs;
     };
 }
 
@@ -895,8 +930,9 @@ export function judgeOwn(
  * Why apply must not move `path` now, or null, for both plan kinds: scanning earlier candidates may take minutes, and
  * a `tools rm` run can put an aside copy under the entry or a process can open a file in it meanwhile. `open` is a
  * listing at most {@link OPEN_FILES_MAX_AGE_MS} old, which the caller reads; the move it clears is undone when the
- * listing after the last move shows a file open in the entry. The pending asides are read here, fresh, so they are
- * the last thing read before the rename; both the lexical and the canonical path are checked. A failed lsof listing
+ * listing after the last move shows a file open in the entry. The pending asides are at most
+ * {@link PENDING_MAX_AGE_MS} old and are read anew after the last move, which undoes a move the same way; both the
+ * lexical and the canonical path are checked. A failed lsof listing
  * throws in the caller's read and stops apply: an old snapshot cannot authorize a deletion. Tests pass `pending`.
  */
 export function moveBlocker(
@@ -1151,6 +1187,7 @@ async function main(): Promise<void> {
     // agent's transcript folders).
     const protection = own ? null : protectedEntries();
     const open = recentOpenFiles(OPEN_FILES_MAX_AGE_MS);
+    const pending = recentPending(PENDING_MAX_AGE_MS);
     let freed = 0;
     let removed = 0;
     const refused: Record<string, number> = {};
@@ -1196,7 +1233,7 @@ async function main(): Promise<void> {
                       open: await open(),
                       minAgeMinutes: own.minAgeMinutes,
                   })
-                : judge(planned.path, protection ?? protectedEntries(), await open());
+                : judge(planned.path, protection ?? protectedEntries(), await open(), pending());
 
             if (typeof now === "string" || now.ino !== planned.ino) {
                 const why = typeof now === "string" ? now : "replaced";
@@ -1210,7 +1247,11 @@ async function main(): Promise<void> {
             // reads a new listing.
             const plannedSt = lstatSync(planned.path, { throwIfNoEntry: false });
             const leftBehind = !own && plannedSt !== undefined && isRegularQuarantine(planned.path, plannedSt);
-            const blocker = moveBlocker(planned.path, { open: leftBehind ? await openFiles() : await open() });
+            const blocker = moveBlocker(
+                planned.path,
+                // A left-behind quarantine is deleted at once, with no move to undo: its check reads both lists anew.
+                leftBehind ? { open: await openFiles() } : { open: await open(), pending: pending() }
+            );
             if (blocker) {
                 refused[blocker] = (refused[blocker] ?? 0) + 1;
                 continue;
@@ -1253,13 +1294,20 @@ async function main(): Promise<void> {
         // The listing after the last move clears the delete. lsof names a file by its current path, so a file opened
         // in a moved entry since that entry's check shows inside the quarantine, and the entry goes back to its place.
         const after = await openFiles();
+        const pendingAfter = pendingAsideDirs();
 
         for (const entry of moved) {
-            if (after.holds(entry.to)) {
+            const why = after.holds(entry.to)
+                ? "open-file"
+                : pendingAsideFor(entry.from, pendingAfter)
+                  ? "aside-pending"
+                  : null;
+
+            if (why) {
                 putBack(entry);
                 removed--;
                 freed -= entry.bytes;
-                refused["open-file"] = (refused["open-file"] ?? 0) + 1;
+                refused[why] = (refused[why] ?? 0) + 1;
             }
         }
 
