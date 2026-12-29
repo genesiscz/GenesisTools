@@ -185,8 +185,8 @@ function TopZone({ active }: { active: boolean }) {
             data-top-zone="true"
             className={
                 active
-                    ? "absolute inset-0 z-10 flex items-center justify-center border border-dashed border-[var(--primary)] bg-[var(--work-wash-strong)] text-xs text-foreground"
-                    : "absolute inset-0 z-10 flex items-center justify-center border border-dashed border-[var(--work-hairline)] bg-background text-xs text-muted-foreground"
+                    ? "absolute inset-0 z-10 flex items-center justify-center rounded-full border border-dashed border-[var(--primary)] bg-[var(--work-wash-strong)] text-xs text-foreground"
+                    : "absolute inset-0 z-10 flex items-center justify-center rounded-full border border-dashed border-[var(--work-hairline)] bg-background text-xs text-muted-foreground"
             }
         >
             Drop here to take it out of its parent
@@ -1594,8 +1594,12 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                                         )}
                                         {/* Over the rows' top, so they do not move when a drag starts. */}
                                         {drag !== undefined && mode === "tree" && (
-                                            <div className="relative h-8">
-                                                <TopZone active={drag.over === "top"} />
+                                            <div className="relative h-0">
+                                                {/* A pill, so the first row still takes a drop on both sides of it. Opaque: the active
+                                                    zone's wash is see-through. */}
+                                                <div className="absolute start-1/2 top-0 h-7 w-65 -translate-x-1/2 rounded-full bg-background">
+                                                    <TopZone active={drag.over === "top"} />
+                                                </div>
                                             </div>
                                         )}
                                     </div>

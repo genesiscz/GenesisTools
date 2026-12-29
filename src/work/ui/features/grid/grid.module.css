@@ -202,7 +202,9 @@
     .grid :global(.work-row-ref),
     .grid :global(.work-cell),
     .grid :global(.work-row-agent),
-    .grid :global(.work-col-edge) { display: none; }
+    .grid :global(.work-col-edge),
+    /* The heads go with their cells: a head with no cell under it was cut at the screen's edge. */
+    .grid :global(.work-grid-head [data-cell]) { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
