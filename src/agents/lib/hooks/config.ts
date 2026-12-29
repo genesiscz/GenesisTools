@@ -22,6 +22,7 @@ import type { FillMode, Highlighter, HighlightMode } from "./sections/diff";
 import { DIFF_HOOK_SECTION, diffForHarness } from "./sections/diff";
 import { GUARD_HOOK_SECTION } from "./sections/guard";
 import { MODS_HOOK_SECTION } from "./sections/mods";
+import { REPLACE_NUDGE_HOOK_SECTION, type ReplaceNudgeConfig } from "./sections/replace-nudge";
 import { UNPUSHED_HOOK_SECTION, type UnpushedConfig } from "./sections/unpushed";
 
 export { defaultLogPath } from "./sections/core";
@@ -567,6 +568,7 @@ export interface HooksConfig extends CoreHooksConfig {
     questions: QuestionsConfig;
     agentsTalk: AgentsTalkConfig;
     areaRules: AreaRulesConfig;
+    replaceNudge: ReplaceNudgeConfig;
     mods: ModsConfig;
     unpushed: UnpushedConfig;
 }
@@ -596,6 +598,7 @@ export const HOOK_SECTION_NAMES = [
     "questions",
     "agentsTalk",
     "areaRules",
+    "replaceNudge",
     "decisions",
     "unpushed",
     "mods",
@@ -616,6 +619,7 @@ export const HOOK_CONFIG_SECTIONS: {
     questions: QUESTIONS_HOOK_SECTION,
     agentsTalk: AGENTS_TALK_HOOK_SECTION,
     areaRules: AREA_RULES_HOOK_SECTION,
+    replaceNudge: REPLACE_NUDGE_HOOK_SECTION,
     decisions: DECISIONS_HOOK_SECTION,
     unpushed: UNPUSHED_HOOK_SECTION,
     mods: MODS_HOOK_SECTION,
@@ -643,6 +647,10 @@ const SECTION_SLOTS: {
     questions: { get: (config) => config.questions, put: (config, questions) => ({ ...config, questions }) },
     agentsTalk: { get: (config) => config.agentsTalk, put: (config, agentsTalk) => ({ ...config, agentsTalk }) },
     areaRules: { get: (config) => config.areaRules, put: (config, areaRules) => ({ ...config, areaRules }) },
+    replaceNudge: {
+        get: (config) => config.replaceNudge,
+        put: (config, replaceNudge) => ({ ...config, replaceNudge }),
+    },
     decisions: { get: (config) => config.decisions, put: (config, decisions) => ({ ...config, decisions }) },
     unpushed: { get: (config) => config.unpushed, put: (config, unpushed) => ({ ...config, unpushed }) },
     mods: { get: (config) => config.mods, put: (config, mods) => ({ ...config, mods }) },
@@ -735,6 +743,7 @@ export const DEFAULT_HOOKS_CONFIG: HooksConfig = {
     questions: QUESTIONS_HOOK_SECTION.defaults(),
     agentsTalk: AGENTS_TALK_HOOK_SECTION.defaults(),
     areaRules: AREA_RULES_HOOK_SECTION.defaults(),
+    replaceNudge: REPLACE_NUDGE_HOOK_SECTION.defaults(),
     mods: MODS_HOOK_SECTION.defaults(),
     unpushed: UNPUSHED_HOOK_SECTION.defaults(),
     ...CORE_HOOK_SECTION.defaults(),
@@ -799,6 +808,7 @@ export function mergeStoredConfig(stored: Record<string, unknown>): HooksConfig 
         questions: QUESTIONS_HOOK_SECTION.merge(part(QUESTIONS_HOOK_SECTION), lastProblems),
         agentsTalk: AGENTS_TALK_HOOK_SECTION.merge(part(AGENTS_TALK_HOOK_SECTION), lastProblems),
         areaRules: AREA_RULES_HOOK_SECTION.merge(part(AREA_RULES_HOOK_SECTION), lastProblems),
+        replaceNudge: REPLACE_NUDGE_HOOK_SECTION.merge(part(REPLACE_NUDGE_HOOK_SECTION), lastProblems),
         mods: MODS_HOOK_SECTION.merge(part(MODS_HOOK_SECTION), lastProblems),
         unpushed: UNPUSHED_HOOK_SECTION.merge(part(UNPUSHED_HOOK_SECTION), lastProblems),
         ...CORE_HOOK_SECTION.merge(part(CORE_HOOK_SECTION), lastProblems),

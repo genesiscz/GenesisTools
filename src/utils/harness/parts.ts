@@ -341,6 +341,11 @@ export interface HookFacts {
     /** It runs the hook entries of Claude's `settings.json`, so a feature wired there reaches its sessions too. */
     readonly runsClaudeSettingsHooks: boolean;
     /**
+     * Set when it fires a SubagentStart hook whose `additionalContext` reaches the new subagent. `readOnlyTypes` are its
+     * built-in agent types that change no project file.
+     */
+    readonly subagentStart: { readonly readOnlyTypes: readonly string[] } | null;
+    /**
      * The SessionStart reminder of how its agents talk to each other while they work (the plugin's
      * `agents-talk-hint.ts` prints it). `tool` names a `tools …` command (`toolCommand`, passed by the generator),
      * because a util names no command of its own.

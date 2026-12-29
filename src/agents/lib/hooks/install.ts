@@ -138,6 +138,13 @@ const HOOK_ENTRIES: { readonly [Kind in HookEntryKind]: (script: Script) => { ev
             { event: "SessionEnd", entry: { hooks } },
         ];
     },
+    // The edit nudge for a new subagent (`replaceNudge`). The harness waits for it, hence the short timeout.
+    "subagent-start": (script) => [
+        {
+            event: "SubagentStart",
+            entry: { hooks: [{ type: "command", command: script("hook-subagent-start.ts"), timeout: 5 }] },
+        },
+    ],
 };
 
 /** The entries of `kinds`, in the installer's order. */

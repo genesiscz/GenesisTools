@@ -102,6 +102,13 @@ import {
     parseHookPayload,
 } from "./payload";
 import { rmRequestNotice } from "./rm-requests";
+import {
+    decideReplaceNudge,
+    REPLACE_NUDGE_HOOK_SECTION,
+    REPLACE_NUDGE_TEXT,
+    type ReplaceNudgeFacts,
+    toolsOfDefinition,
+} from "./sections/replace-nudge";
 import { applySetting, describeSetting, SETTABLE_KEYS, setHooksConfig } from "./set-config";
 import {
     bumpContextCounts,
@@ -684,6 +691,9 @@ describe("the hook sections", () => {
             "questions per harness",
             "agentsTalk.hint",
             "areaRules",
+            "replaceNudge.harnesses.claude.subagentStart",
+            "replaceNudge.harnesses.codex.subagentStart",
+            "replaceNudge.harnesses.grok.subagentStart",
             "decisions.stopHook",
             "decisions.questionNudge",
             "decisions.chatAnswers",
@@ -3270,6 +3280,7 @@ describe("HARNESS_HOOK_FACTS", () => {
             rendersAnsiDiffs: true,
             turnIsPromptId: true,
             runsClaudeSettingsHooks: true,
+            subagentStart: { readOnlyTypes: expect.arrayContaining(["Explore", "Plan"]) },
             agentsTalkHint: expect.any(Function),
             promisesFileTracking: true,
             compactBoundaryRows: true,
@@ -3293,6 +3304,7 @@ describe("HARNESS_HOOK_FACTS", () => {
             rendersAnsiDiffs: false,
             turnIsPromptId: false,
             runsClaudeSettingsHooks: true,
+            subagentStart: null,
             agentsTalkHint: expect.any(Function),
             promisesFileTracking: false,
             compactBoundaryRows: false,
@@ -3316,6 +3328,7 @@ describe("HARNESS_HOOK_FACTS", () => {
             rendersAnsiDiffs: true,
             turnIsPromptId: false,
             runsClaudeSettingsHooks: false,
+            subagentStart: null,
             agentsTalkHint: expect.any(Function),
             promisesFileTracking: false,
             compactBoundaryRows: false,
@@ -3559,5 +3572,116 @@ describe("the genesis_replace MCP tool reaches the diff hooks as a fable-replace
         );
 
         expect(payload?.command).toBe("'fable-replace' '--cwd' '/work/repo' 'src/a.ts' 'src/b.ts'");
+    });
+});
+
+describe("the subagent edit nudge", () => {
+    const OFF = { subagentStart: false };
+    const ON = { harnesses: { claude: { subagentStart: true }, codex: OFF, grok: OFF } };
+    const speaking: ReplaceNudgeFacts = {
+        caller: "claude",
+        settings: ON,
+        agentType: "general-purpose",
+        agentTools: null,
+        server: "configured",
+    };
+
+    it("is off by default, turns on per harness, and drops a broken value", () => {
+        const key = "replaceNudge.harnesses.claude.subagentStart";
+
+        expect(DEFAULT_HOOKS_CONFIG.replaceNudge.harnesses.claude.subagentStart).toBe(false);
+        expect(applySetting(DEFAULT_HOOKS_CONFIG, key, "on").replaceNudge).toEqual(ON);
+        expect(() => applySetting(DEFAULT_HOOKS_CONFIG, "replaceNudge.harnesses.codex.subagentStart", "on")).toThrow(
+            "not supported"
+        );
+
+        const problems: string[] = [];
+        const merged = REPLACE_NUDGE_HOOK_SECTION.merge(
+            { harnesses: { claude: { subagentStart: "yes" }, grok: { subagentStart: true } } },
+            problems
+        );
+
+        expect(merged.harnesses.claude.subagentStart).toBe(false);
+        expect(problems).toHaveLength(2);
+    });
+
+    it("wires SubagentStart only while on", () => {
+        const events = (config: typeof DEFAULT_HOOKS_CONFIG) =>
+            entriesFor("/dist", wantedEntryKinds(config, {})).map((item) => item.event);
+
+        expect(events(DEFAULT_HOOKS_CONFIG)).not.toContain("SubagentStart");
+        expect(events({ ...DEFAULT_HOOKS_CONFIG, replaceNudge: ON })).toContain("SubagentStart");
+    });
+
+    it("speaks with one marked line that names the tool and asks for no checks", () => {
+        const verdict = decideReplaceNudge(speaking);
+
+        expect(verdict).toEqual({ speak: true, text: REPLACE_NUDGE_TEXT });
+        expect(REPLACE_NUDGE_TEXT.startsWith("[genesis_replace] ")).toBe(true);
+        expect(REPLACE_NUDGE_TEXT).toContain("mcp__genesis-tools__genesis_replace");
+        expect(REPLACE_NUDGE_TEXT).not.toMatch(/\n|check|test/i);
+    });
+
+    it.each<[string, Partial<ReplaceNudgeFacts>]>([
+        ["another harness", { caller: "grok" }],
+        ["the setting off", { settings: DEFAULT_HOOKS_CONFIG.replaceNudge }],
+        ["a read-only built-in type", { agentType: "Explore" }],
+        ["a tool list without the tool", { agentTools: ["Read", "Edit", "Bash"] }],
+        ["no server", { server: "absent" }],
+        ["an unreadable MCP config", { server: "unreadable" }],
+    ])("stays silent for %s", (_name, facts) => {
+        expect(decideReplaceNudge({ ...speaking, ...facts }).speak).toBe(false);
+    });
+
+    it("reads a tool list inline or as a block, and none when the definition names none", () => {
+        expect(toolsOfDefinition("---\nname: a\ntools: Read, Edit\n---\nbody")).toEqual(["Read", "Edit"]);
+        expect(toolsOfDefinition('---\ntools:\n  - Read\n  - "Grep"\nmodel: sonnet\n---')).toEqual(["Read", "Grep"]);
+        expect(toolsOfDefinition("---\nname: a\n---\ntools: Read")).toBeNull();
+    });
+
+    it("the hook script reads the config and the MCP registration, and prints the line only then", async () => {
+        const home = mkdtempSync(join(tmpdir(), "gt-nudge-"));
+        const claude = join(home, "claude");
+        const project = join(home, "shop");
+
+        mkdirSync(join(home, ".genesis-tools", "agents"), { recursive: true });
+        mkdirSync(claude, { recursive: true });
+        mkdirSync(join(project, ".claude", "agents"), { recursive: true });
+        writeFileSync(join(home, ".genesis-tools", "agents", "hooks.json"), SafeJSON.stringify({ replaceNudge: ON }));
+        writeFileSync(join(project, ".claude", "agents", "reader.md"), "---\ntools: Read, Grep\n---\n");
+
+        const run = async (registration: unknown, agentType: string): Promise<string> => {
+            writeFileSync(join(claude, ".claude.json"), SafeJSON.stringify(registration));
+            const proc = Bun.spawn(["bun", join(import.meta.dir, "..", "..", "bin", "hook-subagent-start.ts")], {
+                env: { ...process.env, GENESIS_TOOLS_HOME: home, CLAUDE_CONFIG_DIR: claude, AGENTS_HOOKS_DISABLE: "" },
+                stdin: new Blob([
+                    SafeJSON.stringify({
+                        hook_event_name: "SubagentStart",
+                        session_id: "s1",
+                        agent_id: "a1",
+                        agent_type: agentType,
+                        cwd: project,
+                    }),
+                ]),
+                stdout: "pipe",
+            });
+
+            const printed = await new Response(proc.stdout).text();
+            expect(await proc.exited).toBe(0);
+            return printed;
+        };
+        const registered = { mcpServers: { "genesis-tools": { command: "tools" } } };
+
+        expect(SafeJSON.parse(await run(registered, "general-purpose"))).toEqual({
+            hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: REPLACE_NUDGE_TEXT },
+        });
+        expect(await run(registered, "reader")).toBe("");
+        expect(
+            await run(
+                { ...registered, projects: { [home]: { disabledMcpServers: ["genesis-tools"] } } },
+                "general-purpose"
+            )
+        ).toBe("");
+        expect(await run({ mcpServers: {} }, "general-purpose")).toBe("");
     });
 });

@@ -441,12 +441,14 @@ every session to another checkout is one repoint of the symlink (`install --targ
 | Stop | `hook-stop.ts`: decisions, question nudge, chat answers, unpushed | one of those is on (unpushed is on by default) |
 | UserPromptSubmit | `hook-prompt.ts`: hand answered decisions to the next prompt | `decisions.stopHook`, `harvest` or `injectAnswers` |
 | Question events | `hook-question.ts` | `questions.claude` or `questions.grok` is on |
+| SubagentStart | `hook-subagent-start.ts`: [the subagent edit nudge](#the-subagent-edit-nudge) | `replaceNudge.harnesses.claude.subagentStart` is on (off by default) |
 
 A failed Bash call gets no PostToolUse, so its edits were never shown: 98 failed calls in a day, 48 of them editing
 files (2026-10-14). That is why PostToolUseFailure has its own entry.
 
 The Bash entries are written whatever the config says; `guard.enabled` and `diff.enabled` switch the work off inside
-them. `doctor` lists what is wired. Every entry has a 15 s timeout (10 s for `hook-question.ts`).
+them. `doctor` lists what is wired. Every entry has a 15 s timeout (10 s for `hook-question.ts`, 5 s for
+`hook-subagent-start.ts`).
 
 ### Harnesses
 
@@ -970,6 +972,29 @@ more than `unpushed.maxCommits` (3) commits are unpushed, or when the oldest unp
 `agentsTalk.hint` (on) lets the genesis-tools plugin's SessionStart hook remind the session about the `agents-talk`
 skill. The plugin hook reads the key itself, so these hooks wire nothing for it.
 
+### The subagent edit nudge
+
+A subagent whose brief does not name `genesis_replace` mostly never uses it: in one large build, 57 of 78 agents that
+were told used it, and 5 of 86 that were not. With this on, Claude Code adds one line to each new subagent's context,
+starting with `[genesis_replace]`, that names `mcp__genesis-tools__genesis_replace`. It is **off** by default.
+
+```bash
+tools agents hooks config set replaceNudge.harnesses.claude.subagentStart on --write
+tools agents hooks install --write      # wires SubagentStart; with the setting off, install removes it again
+```
+
+Only a harness whose driver has a `subagentStart` fact can have it, today Claude Code: `set` answers "not supported"
+for another one. The hook says nothing for a subagent
+that cannot edit (`Explore`, `Plan`, `claude-code-guide`, `statusline-setup`, and a custom agent in
+`~/.claude/agents/` or `<cwd>/.claude/agents/` whose `tools:` list has no `genesis_replace`), and
+when the session has no `genesis-tools` MCP server (absent, disabled for the project, or a config that cannot be
+read). It never fails a subagent's start; errors go to the hooks' diagnostic log.
+
+To measure it, run the `edit-habits.ts` script of the `session-analyzer` skill on a session
+(`bun scripts/edit-habits.ts <session-id> [--since <time>] [--until <time>]`, from the skill folder). It splits the
+agents into told by the brief, nudged by the hook only, and neither, and prints for each how many used the tool and
+what share of their changed files went through it. Compare a session from before the setting went on with one after.
+
 ### Area rules
 
 The genesis-tools plugin's PostToolUse hook (`plugins/genesis-tools/hooks/area-rules.ts`) gives an agent the
@@ -1454,6 +1479,7 @@ the config in effect. `doctor` reports a value that does not parse, and the defa
 | `questions`, `questions.<harness>` | off | See [Structural questions](#structural-questions-questions). |
 | `questions.notify` | `true` | Banner for a new open question. |
 | `agentsTalk.hint` | `true` | The agents-talk SessionStart reminder. |
+| `replaceNudge.harnesses.claude.subagentStart` | `false` | See [The subagent edit nudge](#the-subagent-edit-nudge). |
 | `areaRules.write` / `.agents` | `full` / `same` | See [Area rules](#area-rules). |
 | `areaRules.harnesses.<harness>.<field>` | none | Per-harness area-rules levels. |
 | `mods.*` | see above | See [The Claude Code mods](#the-claude-code-mods). |
