@@ -47,7 +47,7 @@ extension EditorModel {
         ask(method, [:], argv: argv, timeout: 30 * 60) { result in
             switch result {
             case let .success(data):
-                guard let rows = try? JSONDecoder().decode([T].self, from: data) else {
+                guard let rows = try? HubPerf.measure("recorder.fx.decode", "\(data.count) bytes", { try JSONDecoder().decode([T].self, from: data) }) else {
                     done(.failure(FxListFailure(reason: "The answer was not a list this window reads.")))
                     return
                 }
@@ -103,6 +103,7 @@ struct PrivateDataSection: View {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.privateDataSection")
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Hide a text everywhere")
             HStack(spacing: 6) {
@@ -235,6 +236,7 @@ struct SmoothCursorSection: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.smoothCursorSection")
         let smooth = model.project.cursorSmooth
         VStack(alignment: .leading, spacing: 10) {
             SwitchRow("Smooth cursor", isOn: Binding(get: { smooth != nil }, set: { on in
@@ -243,21 +245,16 @@ struct SmoothCursorSection: View {
             .instantTooltip("The cursor glides along a smoothed curve, drops small trembles and fades when it rests. Clicks stay exact.")
             .accessibilityIdentifier("recorder.cursor.smooth")
             if let smooth {
-                SectionLabel(text: "Strength", value: "\(Int((smooth.strength * 100).rounded()))%")
-                Slider(value: Binding(get: { smooth.strength }, set: { value in
-                    model.setLooks { $0.cursorSmooth?.strength = (value * 20).rounded() / 20 }
-                }), in: 0...1)
-                    .accessibilityLabel("Smooth cursor strength")
-                SectionLabel(text: "Ignore moves under", value: String(format: "%.0f pt", smooth.jitterPx))
-                Slider(value: Binding(get: { smooth.jitterPx }, set: { value in
+                InspectorSlider("Strength", words: NumberWords.percent, value: smooth.strength, in: 0...1, step: 1.0 / 20,
+                                spoken: "Smooth cursor strength") { value in model.setLooks { $0.cursorSmooth?.strength = value } }
+                InspectorSlider("Ignore moves under", words: { String(format: "%.0f pt", $0) }, value: smooth.jitterPx, in: EditLimits.smoothJitterPx,
+                                spoken: "Ignore cursor moves under, in points") { value in
                     model.setLooks { $0.cursorSmooth?.jitterPx = value.rounded() }
-                }), in: EditLimits.smoothJitterPx)
-                    .accessibilityLabel("Ignore cursor moves under, in points")
-                SectionLabel(text: "Fade when still after", value: smooth.idleFadeSeconds == 0 ? "never" : String(format: "%.1f s", smooth.idleFadeSeconds))
-                Slider(value: Binding(get: { smooth.idleFadeSeconds }, set: { value in
-                    model.setLooks { $0.cursorSmooth?.idleFadeSeconds = (value * 2).rounded() / 2 }
-                }), in: EditLimits.smoothIdleFadeSeconds)
-                    .accessibilityLabel("Fade the cursor when still after, in seconds")
+                }
+                InspectorSlider("Fade when still after", words: { $0 == 0 ? "never" : String(format: "%.1f s", $0) }, value: smooth.idleFadeSeconds, in: EditLimits.smoothIdleFadeSeconds, step: 1.0 / 2,
+                                spoken: "Fade the cursor when still after, in seconds") { value in
+                    model.setLooks { $0.cursorSmooth?.idleFadeSeconds = value }
+                }
             }
         }
     }
@@ -272,6 +269,7 @@ struct WaitsSection: View {
     @State private var failure: String?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.waitsSection")
         let badge = model.project.autoSpeed
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Typing and waiting", value: waits.map { Plural.count($0.count, "stretch", "stretches") })

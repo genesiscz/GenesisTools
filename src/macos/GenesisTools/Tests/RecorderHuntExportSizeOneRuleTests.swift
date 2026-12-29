@@ -96,6 +96,9 @@ final class RecorderHuntExportSizeOneRuleTests: XCTestCase {
         XCTAssertFalse(slow.budgetCapped)
 
         let fast = EditRenderer.plannedOutput(export: settings, source: source, aspect: nil, nominalFps: 60)
+        // An export's own limit lowers the rate and never raises it.
+        XCTAssertEqual(EditRenderer.plannedOutput(export: settings, source: source, aspect: nil, nominalFps: 60, maxFps: 30).fps, 30)
+        XCTAssertEqual(EditRenderer.plannedOutput(export: settings, source: source, aspect: nil, nominalFps: 25, maxFps: 30).fps, 25)
         XCTAssertEqual(fast.fps, 60)
         XCTAssertEqual(fast.canvas, CGSize(width: 2516, height: 1626))
         XCTAssertEqual(fast.unbudgeted, source, "what HEVC keeps")

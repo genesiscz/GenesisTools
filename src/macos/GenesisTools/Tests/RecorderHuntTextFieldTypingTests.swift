@@ -12,6 +12,20 @@ final class RecorderHuntTextFieldTypingTests: XCTestCase {
         XCTAssertEqual(FieldDraft.shown(draft: "", stored: "Bye"), "Bye", "a refused empty value shows the stored words")
     }
 
+    /// A writer that comes later: the stored words are still the old ones while it is typed.
+    func testADraftThatWaitsForItsWriteStays() {
+        var field = FieldDraft.Waiting()
+        field.typed("ab", stored: "a")
+        XCTAssertEqual(field.shown(stored: "a"), "ab", "the keys are not taken back")
+        field.typed("abc", stored: "a")
+        field.stored("ab")
+        XCTAssertEqual(field.shown(stored: "ab"), "abc", "an earlier write that comes back does not undo the typing")
+        field.stored("abc")
+        XCTAssertEqual(field.shown(stored: "abc"), "abc")
+        field.stored("a")
+        XCTAssertEqual(field.shown(stored: "a"), "a", "an undo or another writer shows")
+    }
+
     /// fixLine and unfixLine as the service applies them, keyed as TranscriptSettings.key keys a line.
     private static func rules(_ project: EditProject, _ op: [String: Any]) throws -> EditProject {
         var next = project

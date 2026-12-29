@@ -3,10 +3,10 @@ import SwiftUI
 
 /// Heights of the effects area: one lane per `EffectLanes.Resolved`, a lane as tall as its rows.
 enum EffectLaneMetrics {
-    static let singleRowHeight: CGFloat = 30
-    static let rowHeight: CGFloat = 18
+    static let singleRowHeight: CGFloat = RecorderSkin.current.shapes.blockHeight
+    static let rowHeight: CGFloat = RecorderSkin.current.shapes.rowHeight
     static let rowGap: CGFloat = 2
-    static let laneGap: CGFloat = 6
+    static let laneGap: CGFloat = RecorderSkin.isCutout ? 5 : 6
     /// Overlapping items take a row each, up to this many; past it they share the last row and a +N chip lists them.
     static let rowsShown = 3
 
@@ -35,25 +35,20 @@ enum EffectLaneMetrics {
 }
 
 extension EffectKind {
-    var color: Color {
+    /// The kind's colours, from the window's skin.
+    var skinKind: EditorSkin.BlockKind {
         switch self {
-        case .zoom: RecorderPalette.zoom
-        case .hide: Color(red: 1, green: 0.62, blue: 0.2)
-        case .spotlight: Color(red: 1, green: 0.88, blue: 0.45)
-        case .text: Color(red: 0.3, green: 0.85, blue: 0.5)
-        case .shape: Color(red: 1, green: 0.45, blue: 0.35)
-        case .speed: Color(red: 0.7, green: 0.55, blue: 1)
-        case .cameraHide: Color(red: 0.35, green: 0.78, blue: 0.95)
+        case .zoom: .zoom
+        case .hide: .hide
+        case .spotlight: .spotlight
+        case .text: .text
+        case .shape: .shape
+        case .speed: .speed
+        case .cameraHide: .cameraHide
         }
     }
 
-    /// Dark text on the light colours, white on the others.
-    var labelColor: Color {
-        switch self {
-        case .zoom, .speed: .white
-        case .hide, .spotlight, .text, .shape, .cameraHide: Color.black.opacity(0.78)
-        }
-    }
+    var color: Color { RecorderSkin.current.block(skinKind).fill }
 }
 
 /// The effect lanes, top to bottom; past `maxLanes` the area scrolls and fades at the cut edge.
@@ -65,6 +60,7 @@ struct EffectLanesArea: View {
     let height: CGFloat
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.effectLanesArea")
         // A scroll view only when the lanes overflow; lanes that fit are a plain stack with nothing to scroll.
         if EffectLaneMetrics.contentHeight(lanes) <= height + 0.5 {
             stack.frame(width: width, height: height, alignment: .topLeading)
@@ -100,22 +96,26 @@ struct EffectLaneView: View {
     @State private var dragStart: CGFloat?
     @State private var dragNow: CGFloat?
     @State private var listingOverflow = false
+    /// Only so that a change in Settings draws the lane again; `CaptionBlocks` reads the value.
+    @AppStorage(CaptionBlocks.joinKey) private var joinsCaptions = true
 
     private var kinds: [EffectKind] { lane.lane.kinds ?? EffectKind.allCases }
     /// What a click adds: every kind the lane holds that can be added at a time (a speed is added over a range only).
     private var addable: [EffectKind] { kinds }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.effectLaneView")
         let rows = lane.rows
         let rowCount = lane.rowCount
         let height = EffectLaneMetrics.height(rows: rowCount)
         let itemHeight = rowCount <= 1 ? height : EffectLaneMetrics.rowHeight
         ZStack(alignment: .topLeading) {
-            gutter(height: height)
+            if !RecorderSkin.isCutout { gutter(height: height) }
             // The offset comes last, after the gesture: `.offset` moves the drawing but not the frame the modifiers
             // after it hit-test (the zoom-lane click once landed one inset right of the pointer).
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(RecorderPalette.lane.opacity(0.7))
+            RoundedRectangle(cornerRadius: RecorderSkin.current.shapes.lane, style: .continuous)
+                // Raised blocks stand on the window itself; only an empty lane shows its place.
+                .fill(RecorderPalette.lane.opacity(RecorderSkin.isCutout && !lane.items.isEmpty ? 0.001 : 0.7))
                 .frame(width: scale.width(model.durationUs), height: height)
                 .overlay(alignment: .center) {
                     if lane.items.isEmpty && dragStart == nil {
@@ -136,7 +136,12 @@ struct EffectLaneView: View {
                     .offset(x: min(dragStart, dragNow))
                     .allowsHitTesting(false)
             }
-            ForEach(lane.items) { item in
+            let captions = captionBlocks(rows), joined = Set(captions.joined().map(\.item.id))
+            ForEach(captions, id: \.first?.item.id) { block in
+                CaptionsBlock(model: model, captions: block, scale: scale, height: itemHeight)
+                    .offset(y: EffectLaneMetrics.rowTop(block.first.flatMap { rows[$0.item.id] } ?? 0, rows: rowCount))
+            }
+            ForEach(lane.items.filter { !joined.contains($0.id) }) { item in
                 let row = rows[item.id] ?? 0
                 let stacked = row >= EffectLaneMetrics.rowsShown && !model.isSelected(item)
                 EffectSegment(model: model, item: item, laneID: lane.id, lanes: lanes, scale: scale, height: itemHeight)
@@ -149,10 +154,27 @@ struct EffectLaneView: View {
             if let overflow = overflow(rows: rows) {
                 overflowChip(overflow, rows: rows)
             }
+            if RecorderSkin.isCutout { gutter(height: height).staysAtTheLeft().zIndex(3) }
         }
         .frame(width: width, height: height, alignment: .topLeading)
         // A lane is a row: its gutter menu and tooltips are controls only under the pointer.
         .liveRow()
+    }
+
+    /// The captions that are too short to read alone, as blocks of neighbours; every other item stands by itself.
+    private func captionBlocks(_ rows: [String: Int]) -> [[CaptionBlocks.Placed]] {
+        let span = HubPerf.begin("recorder.captions.lane", "\(lane.items.count) items")
+        defer { span.end() }
+        let spoken = CaptionBlocks.spoken(model.project.texts ?? [])
+        guard joinsCaptions, RecorderSkin.isCutout, !spoken.isEmpty else { return [] }
+        let chosen = model.selection.ref?.id, placed = TimelineMap.placed(model.project)
+        let captions = lane.items.filter { $0.kind == .text && spoken.contains($0.id) && (rows[$0.id] ?? 0) < EffectLaneMetrics.rowsShown }.compactMap { item -> CaptionBlocks.Placed? in
+            let spans = TimelineMap.outputSpans(fromUs: item.startUs, toUs: item.endUs, placed: placed)
+            guard let first = spans.first, let last = spans.last, last.toUs > first.fromUs else { return nil }
+            return .init(item: item, span: first.fromUs..<last.toUs)
+        }
+        return Dictionary(grouping: captions) { rows[$0.item.id] ?? 0 }.sorted { $0.key < $1.key }
+            .flatMap { CaptionBlocks.joined($0.value, chosen: chosen) { scale.width($0) } }.filter { $0.count > 1 }
     }
 
     private var emptyHint: String {
@@ -160,16 +182,20 @@ struct EffectLaneView: View {
         return first == .speed ? "Drag to play a part faster" : "Click or drag to add \(first.title.lowercased())"
     }
 
-    /// The lane's icon in the space left of the movie's start: its menu (add, move, rename, remove).
+    /// The lane's name (an icon in the classic look) in the space left of the movie's start: its menu (add, move, rename, remove).
     private func gutter(height: CGFloat) -> some View {
         MenuButton(items: { laneMenuItems() }) {
-            Image(systemName: lane.lane.kinds?.first?.symbol ?? "square.stack.3d.up")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(RecorderPalette.dim)
-                .frame(width: scale.inset - 6, height: min(height, 22))
+            if RecorderSkin.isCutout {
+                LaneName(lane.lane.word, height: height)
+            } else {
+                Image(systemName: lane.lane.kinds?.first?.symbol ?? "square.stack.3d.up")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(RecorderPalette.dim)
+                    .frame(width: scale.inset - 6, height: min(height, 22))
+            }
         }
         .instantTooltip("\(lane.lane.title): click for the lane's menu")
-        .frame(width: scale.inset, height: height)
+        .frame(width: scale.inset, height: height, alignment: RecorderSkin.isCutout ? .leading : .center)
         .accessibilityLabel("\(lane.lane.title) lane menu")
     }
 
@@ -179,8 +205,10 @@ struct EffectLaneView: View {
                 // Local points are the lane's own: its left edge is the movie's start, `inset` in from the strip.
                 dragStart = value.startLocation.x + scale.inset
                 dragNow = value.location.x + scale.inset
+                StepPace.step("recorder.lane.add.drag")
             }
             .onEnded { value in
+                StepPace.end("recorder.lane.add.drag")
                 defer { dragStart = nil; dragNow = nil }
                 let start = value.startLocation.x + scale.inset
                 let end = value.location.x + scale.inset
@@ -270,6 +298,7 @@ struct EffectLaneView: View {
         let done: () -> Void
 
         var body: some View {
+            let _ = RenderProbe.hit("recorder.overflowList")
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: Plural.count(items.count, "more item"))
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
@@ -307,6 +336,20 @@ func laneItemName(kindTitle: String, label: String) -> String {
     return "\(kindTitle), \(label)"
 }
 
+extension EffectItem {
+    /// "Zoom 2.0×" for "Zoom 200%", "Hidden: a name" for the name alone, and "Twice as fast".
+    var plainLabel: String {
+        switch kind {
+        case .zoom:
+            guard let percent = Double(label.filter(\.isNumber)) else { return label }
+            return "Zoom \(String(format: "%.1f", locale: Locale(identifier: "en_US"), percent / 100))×"
+        case .hide: return "Hidden: \(label.prefix(1).lowercased() + label.dropFirst())"
+        case .speed: return label == speedLabel(2) ? "Twice as fast" : "Speed \(label)"
+        default: return label
+        }
+    }
+}
+
 struct EffectSegment: View {
     @Bindable var model: EditorModel
     let item: EffectItem
@@ -317,42 +360,37 @@ struct EffectSegment: View {
     @State private var moveFrom: (Int64, Int64)?
 
     private var movable: Bool { item.kind != .speed }
+    private var zoom: EditProject.Zoom? { item.kind == .zoom ? model.project.zooms.first { $0.id == item.id } : nil }
+
+    /// The keys of a text or a zoom, where the block has room for them.
+    @ViewBuilder private func dots(_ look: LaneBlock.Look, from: CGFloat) -> some View {
+        let size = CGSize(width: look.width, height: look.height), id = item.id
+        if size.width > 24 {
+            if let zoom {
+                KeyedDots(model: model, thing: zoom, id: id, scale: scale, from: from, size: size, choose: { model.selectEffect(item, seek: false) }) { change in model.updateZoom(id, change) }
+            } else if item.kind == .text, let note = model.project.texts?.first(where: { $0.id == id }) {
+                KeyedDots(model: model, thing: note, id: id, scale: scale, from: from, size: size, choose: { model.selectEffect(item, seek: false) }) { change in model.updateText(id, change) }
+            }
+        }
+    }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.effectSegment")
         let spans = TimelineMap.outputSpans(fromUs: item.startUs, toUs: item.endUs, in: model.project)
         if let first = spans.first, let last = spans.last {
             let selected = model.isSelected(item)
-            let width = max(8, scale.x(last.toUs) - scale.x(first.fromUs))
-            let radius: CGFloat = height > 22 ? 7 : 5
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(item.kind.color.opacity(selected ? 1 : 0.8))
-                .overlay(alignment: .leading) { ramp(ms: item.easeInMs, total: width, leading: true) }
-                .overlay(alignment: .trailing) { ramp(ms: item.easeOutMs, total: width, leading: false) }
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(selected ? 0.9 : 0), lineWidth: 1.5)
-                        .attentionPulse(trigger: model.flashToken(item.id), style: EditorView.pulse(cornerRadius: radius))
-                }
-                .overlay {
-                    if width > 34 {
-                        Text(verbatim: width > 70 || item.kind != .zoom ? item.label : item.label.replacingOccurrences(of: "Zoom ", with: ""))
-                            .font(.system(size: height > 22 ? 12 : 10.5, weight: .semibold))
-                            .foregroundStyle(item.kind.labelColor)
-                            .lineLimit(1)
-                            .padding(.horizontal, 6)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .overlay(alignment: .leading) { if movable { edgeHandle(leading: true, width: min(8, width / 3)) } }
-                .overlay(alignment: .trailing) { if movable { edgeHandle(leading: false, width: min(8, width / 3)) } }
-                .frame(width: width, height: height)
-                .overlay(alignment: .topLeading) {
-                    if moveFrom != nil { DragTimeTag(project: model.project, startUs: item.startUs, endUs: item.endUs) }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { model.selectEffect(item) }
-                .gesture(moveGesture)
+            let look = look(width: max(8, scale.x(last.toUs) - scale.x(first.fromUs)), selected: selected)
+            LaneBlock(look, can: movable ? [.move, .stretch] : [], flash: model.flashToken(item.id),
+                      flashStyle: EditorPicture.pulse(cornerRadius: look.radius(RecorderSkin.current)),
+                      tag: { DragTimeTag.label(project: model.project, startUs: item.startUs, endUs: item.endUs) },
+                      actions: .init(tap: { model.selectEffect(item) }, grab: { _ in
+                          moveFrom = (item.startUs, item.endUs)
+                          model.selectEffect(item, seek: false)
+                      }, drag: move, drop: {
+                          moveFrom = nil
+                          model.endSnap()
+                      }))
+                .overlay { if RecorderSkin.isCutout, let zoom { ZoomLaneCurve(zoom: zoom) } }
                 .contextMenu { menu() }
                 .instantTooltip(movable ? "\(item.label): click to edit, drag to move, drag an edge to trim, right-click for more"
                                         : "\(item.label): this clip plays at another speed; click to edit it")
@@ -363,6 +401,8 @@ struct EffectSegment: View {
                 // A tap gesture alone gives the element no AXPress, so VoiceOver and agents could not select it.
                 .accessibilityAction { model.selectEffect(item) }
                 .accessibilityAction(named: "Delete") { model.deleteEffect(item) }
+                // Outside the element above, which hides its children: each key stays a button of its own.
+                .overlay(alignment: .topLeading) { dots(look, from: scale.x(first.fromUs)).contextMenu { menu() } }
                 .liveRow(selected: selected)
                 // Last: the segment and its hit area move together (see EffectLaneView).
                 .offset(x: scale.x(first.fromUs))
@@ -387,53 +427,41 @@ struct EffectSegment: View {
         Button(item.kind == .speed ? "Play at Normal Speed" : "Delete", role: .destructive) { model.deleteEffect(item) }
     }
 
-    private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 3).onChanged { value in
-            guard movable else { return }
-            if moveFrom == nil { moveFrom = (item.startUs, item.endUs); model.selectEffect(item, seek: false) }
-            guard let (start, end) = moveFrom else { return }
-            let raw = shift(value.translation.width, start: start, end: end)
+    private func look(width: CGFloat, selected: Bool) -> LaneBlock.Look {
+        let isCutout = RecorderSkin.isCutout, label = isCutout ? item.plainLabel : item.label, isNote = isCutout && item.kind == .text && model.isNote(item.id)
+        var look = LaneBlock.Look(width: width, height: height, kind: isNote ? .note : item.kind.skinKind, label: label,
+                                  shortLabel: item.kind == .zoom ? label.replacingOccurrences(of: "Zoom ", with: "") : nil,
+                                  isSelected: selected, rampIn: isCutout ? 0 : scale.width(Int64(item.easeInMs) * 1000),
+                                  rampOut: isCutout ? 0 : scale.width(Int64(item.easeOutMs) * 1000))
+        look.symbol = isNote ? ToolNames[.notes].symbol : item.kind.symbol
+        look.hasKeys = zoom?.track != nil || item.kind == .text && model.project.texts?.first { $0.id == item.id }?.track != nil
+        return look
+    }
+
+    private func move(_ drag: LaneDrag) {
+        guard let (start, end) = moveFrom else { return }
+        if drag.part == .middle {
+            let raw = shift(drag.points, start: start, end: end)
             let delta = raw + model.snappedMove(start: start + raw, end: end + raw, excluding: item.id)
             let length = end - start
             let moved = min(max(0, start + delta), model.project.source.durationUs - length)
             model.moveEffect(item, startUs: moved, endUs: moved + length)
-        }.onEnded { _ in moveFrom = nil; model.endSnap() }
+            return
+        }
+        let leading = drag.part == .start
+        let delta = TimelineMap.sourceShift(outputDeltaUs: scale.shift(drag.points), atSource: leading ? start : end, in: model.project)
+        let edge = model.snapped(leading ? start + delta : end + delta, excluding: item.id)
+        if leading {
+            model.moveEffect(item, startUs: max(0, min(edge, end - 100_000)), endUs: end)
+        } else {
+            model.moveEffect(item, startUs: start, endUs: max(start + 100_000, edge))
+        }
     }
 
     /// The source shift of a drag, kept inside the recording.
     private func shift(_ points: CGFloat, start: Int64, end: Int64) -> Int64 {
-        let delta = TimelineMap.sourceShift(outputDeltaUs: Int64(Double(points) / scale.pointsPerSecond * 1_000_000),
-                                            atSource: start, in: model.project)
+        let delta = TimelineMap.sourceShift(outputDeltaUs: scale.shift(points), atSource: start, in: model.project)
         return min(max(delta, -start), model.project.source.durationUs - (end - start) - start)
     }
 
-    private func ramp(ms: Int, total: CGFloat, leading: Bool) -> some View {
-        let width = min(total / 2, scale.width(Int64(ms) * 1000))
-        return LinearGradient(colors: [Color.white.opacity(0.32), Color.white.opacity(0)],
-                              startPoint: leading ? .leading : .trailing, endPoint: leading ? .trailing : .leading)
-            .frame(width: max(0, width))
-            .allowsHitTesting(false)
-    }
-
-    private func edgeHandle(leading: Bool, width: CGFloat) -> some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.001))
-            .frame(width: width)
-            .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
-            .gesture(DragGesture(minimumDistance: 1).onChanged { value in
-                if moveFrom == nil { moveFrom = (item.startUs, item.endUs); model.selectEffect(item, seek: false) }
-                guard let (start, end) = moveFrom else { return }
-                let delta = TimelineMap.sourceShift(outputDeltaUs: Int64(Double(value.translation.width) / scale.pointsPerSecond * 1_000_000),
-                                                    atSource: leading ? start : end, in: model.project)
-                let edge = model.snapped(leading ? start + delta : end + delta, excluding: item.id)
-                if leading {
-                    model.moveEffect(item, startUs: max(0, min(edge, end - 100_000)), endUs: end)
-                } else {
-                    model.moveEffect(item, startUs: start, endUs: max(start + 100_000, edge))
-                }
-            }.onEnded { _ in moveFrom = nil; model.endSnap() })
-    }
 }

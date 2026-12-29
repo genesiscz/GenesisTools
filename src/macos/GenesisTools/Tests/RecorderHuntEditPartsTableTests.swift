@@ -1,7 +1,7 @@
 import XCTest
 @testable import GenesisToolsRecorder
 
-/// Every part of an edit has a name and a tab for the undo menu, its own gesture key, and a line in the outside-edit
+/// Every part of an edit has a name and a tool for the undo menu, its own gesture key, and a line in the outside-edit
 /// banner; the banner's times are the times the edit plays, and an item the edit cuts says so.
 final class RecorderHuntEditPartsTableTests: XCTestCase {
     private func project() -> EditProject {
@@ -9,7 +9,7 @@ final class RecorderHuntEditPartsTableTests: XCTestCase {
     }
 
     /// One change per settings part that the undo menu did not name before.
-    private func settingChanges(_ base: EditProject) -> [(String, String, InspectorTab, EditProject)] {
+    private func settingChanges(_ base: EditProject) -> [(String, String, EditorToolID, EditProject)] {
         var intro = base; intro.cards = EditProject.Cards(intro: .init(title: "Hello"))
         var end = base; end.cards = EditProject.Cards(end: .init(text: "Bye"))
         var style = base; style.captionsStyle = EditProject.CaptionsStyle()
@@ -18,23 +18,23 @@ final class RecorderHuntEditPartsTableTests: XCTestCase {
         var badge = base; badge.autoSpeed = EditProject.AutoSpeed()
         var joins = base; joins.redactionJoins = EditProject.RedactionJoins(snapMs: 100)
         return [
-            ("introCard", "Intro Card", .captions, intro),
-            ("endCard", "End Card", .captions, end),
+            ("introCard", "Intro Card", .picture, intro),
+            ("endCard", "End Card", .picture, end),
             ("captionsStyle", "Caption Animation", .captions, style),
             ("progress", "Progress Bar", .captions, progress),
             ("cursorSmooth", "Smooth Cursor", .cursor, smooth),
-            ("autoSpeed", "Speed Badge", .clip, badge),
+            ("autoSpeed", "Speed Badge", .cut, badge),
             ("redactionJoins", "Hidden Part Edges", .hide, joins),
         ]
     }
 
-    func testEverySettingIsNamedWithItsTab() {
+    func testEverySettingIsNamedWithItsTool() {
         let base = project()
-        for (key, name, tab, changed) in settingChanges(base) {
+        for (key, name, tool, changed) in settingChanges(base) {
             XCTAssertEqual(EditorModel.changedParts(base, changed), [key], key)
             let named = EditorModel.changeName(from: base, to: changed)
             XCTAssertEqual(named.name, name, key)
-            XCTAssertEqual(named.tab, tab, key)
+            XCTAssertEqual(named.tool, tool, key)
         }
     }
 

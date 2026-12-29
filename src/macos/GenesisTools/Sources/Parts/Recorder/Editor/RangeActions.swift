@@ -62,7 +62,7 @@ extension EditorModel {
     /// On by default: a drag on the frames lane opens the range's popover. Off, the drag marks the export part (I and
     /// O) instead. View → Ask What to Do With a Dragged Range.
     nonisolated static let rangePopoverKey = "recorder.timeline.rangePopover"
-    nonisolated static var rangePopover: Bool { UserDefaults.standard.object(forKey: rangePopoverKey) as? Bool ?? true }
+    nonisolated static var rangePopover: Bool { UserDefaults.standard.flag(rangePopoverKey, true) }
     nonisolated static let rangeSpeeds = [0.5, 1.5, 2, 4]
 
     /// A drag on the frames lane ended over `range`.
@@ -156,6 +156,7 @@ struct RangeActionsView: View {
     @State private var markerName = ""
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.rangeActionsView")
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: "\(formatClockRange(range.fromUs, range.toUs)) · \(String(format: "%.1f s", Double(range.lengthUs) / 1_000_000))")
                 .font(.system(size: 11.5, weight: .semibold).monospacedDigit())

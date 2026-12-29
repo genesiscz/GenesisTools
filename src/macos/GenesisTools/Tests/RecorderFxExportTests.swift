@@ -120,6 +120,44 @@ final class RecorderFxExportTests: XCTestCase {
     }
 
     /// R5 3 export size: a 2698×1516 export came out of the H.264 budget unasked; a size asks for exact pixels.
+    // MARK: An export that stands still
+
+    func testAnExportIsSaidToStandStillOnlyWhenNothingMoves() {
+        var pulse = ExportPulse(seconds: 1)
+        XCTAssertFalse(pulse.stands(progress: 0, bytes: 0))
+        for look in 1...3 { XCTAssertFalse(pulse.stands(progress: 0, bytes: 0), "look \(look) is inside its second") }
+        XCTAssertFalse(pulse.stands(progress: 0, bytes: 4096), "the file grew")
+        for _ in 1...3 { XCTAssertFalse(pulse.stands(progress: 0, bytes: 4096)) }
+        XCTAssertTrue(pulse.stands(progress: 0, bytes: 4096))
+    }
+
+    /// The media services can go silent in the middle of an export. A drawing step that never answers looks the same from
+    /// outside: no error, no end, and no answer to a cancel.
+    @MainActor
+    func testAnExportThatNeverAnswersIsGivenUpAlsoByAStop() async throws {
+        final class Kept: @unchecked Sendable { var requests: [AVAsynchronousCIImageFilteringRequest] = [] }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("export-silent-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let movie = folder.appendingPathComponent("screen.mp4"), kept = Kept()
+        try await makeMovie(at: movie)
+        func session(_ name: String) throws -> AVAssetExportSession {
+            let asset = AVURLAsset(url: movie)
+            let session = try XCTUnwrap(AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality))
+            session.outputURL = folder.appendingPathComponent(name)
+            session.outputFileType = .mp4
+            session.videoComposition = AVMutableVideoComposition(asset: asset) { kept.requests.append($0) }
+            return session
+        }
+        let still = try session("still.mp4")
+        let end = await ExportWatch().run(still, file: folder.appendingPathComponent("still.mp4"), patience: 1, isCancelled: { false }, onProgress: { _ in })
+        XCTAssertEqual(end, .silent(at: 0))
+        let stopped = try session("stopped.mp4"), before = Date()
+        _ = await ExportWatch().run(stopped, file: folder.appendingPathComponent("stopped.mp4"), patience: 60, isCancelled: { true }, onProgress: { _ in })
+        XCTAssertLessThan(Date().timeIntervalSince(before), 30, "a stop does not wait for a session that is silent")
+        for request in kept.requests { request.finish(with: request.sourceImage, context: nil) }
+    }
+
     func testAnAskedSizeIsExactAndBothSidesMustKeepTheShape() throws {
         let source = CGSize(width: 2940, height: 1912)
         let height = EditRenderer.outputSizes(source: source, maxHeight: 0, aspect: nil, h264Fps: 60, fixed: .init(height: 1080))
@@ -268,6 +306,42 @@ final class RecorderFxExportTests: XCTestCase {
         // The canvas zoom (focus on the lower left) would carry the black block out of its place; its own canvas keeps it.
         XCTAssertTrue(frames.contains { $0.seconds > 2.5 && $0.seconds < 2.75 && $0.values[1] > 20 && $0.values[1] < 95 },
                       "the outgoing still dissolves in its own place after the join")
+    }
+
+    /// A whip is drawn from the edit's own numbers: its export differs from a crossfade's in the middle of the join,
+    /// and both keep the same length.
+    func testAWhipExportsDifferentlyFromACrossfade() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fx-whip-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let movie = folder.appendingPathComponent("screen.mp4")
+        try await makeMovie(at: movie, incoming: true)
+        var project = EditProject.whole(video: movie.path, durationUs: 10_000_000, width: Self.size.width, height: Self.size.height,
+                                        cursor: nil, recording: nil)
+        project.clips = [.init(id: "a", fromUs: 0, toUs: 5_000_000, speed: 2), .init(id: "b", fromUs: 6_200_000, toUs: 10_000_000)]
+        let whip = EditProject.TransitionShape(ms: 420, ease: "snap",
+                                               out: .init(blur: [0, 0.07, 0], shiftX: [0, -1]),
+                                               in: .init(blur: [0, 0.07, 0], shiftX: [1, 0]))
+        var seen: [[Int]] = [], lengths: [Int] = []
+        for (name, transitions) in [
+            ("whip", EditProject.Transitions(default: .init(look: "whip", ms: 500), looks: ["whip": whip])),
+            ("crossfade", EditProject.Transitions(default: .init(kind: .crossfade, ms: 500))),
+        ] {
+            project.transitions = transitions
+            let out = folder.appendingPathComponent("\(name).mp4")
+            _ = try await EditExporter.export(project: project, to: out) { _ in }
+            // The white block of the second piece, as each look brings it in around the join at 2.5 s.
+            let frames = try await brightness(out, blocks: [Self.incomingSecret])
+            XCTAssertGreaterThan(frames.count, 150, "\(name): 2.5 s of the first piece and 3.8 s of the second")
+            let length = try await AVURLAsset(url: out).load(.duration).seconds
+            XCTAssertEqual(length, 6.3, accuracy: 0.1, "\(name): 2.5 s of the first piece and 3.8 s of the second")
+            lengths.append(frames.count)
+            seen.append(frames.filter { abs($0.seconds - 2.5) < 0.2 }.map { $0.values[0] })
+        }
+        XCTAssertEqual(lengths[0], lengths[1], "the two exports have as many frames")
+        XCTAssertEqual(seen[0].count, seen[1].count)
+        let apart = zip(seen[0], seen[1]).map { abs($0 - $1) }.max() ?? 0
+        XCTAssertGreaterThan(apart, 40, "the whip draws another picture than the crossfade: \(seen)")
     }
 
     func testNoTransitionShowsACutOrRedactedSecretInTheExport() async throws {

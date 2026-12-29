@@ -52,7 +52,7 @@ import * as edits from "./edit";
 import { editProject, type OwnedEdit, readUndoSteps, setEditOwner, withEditCancel } from "./edit";
 import { EditSession, EditSessions, type ProjectChanged, SAVE_DELAY_MS, withEditSession } from "./edit-session";
 import type { HeadlessDeps, RecorderHost } from "./host";
-import { editorWindowKeyOf, shortRecordingId } from "./library";
+import { EDITOR_TABS, editorWindowKeyOf, shortRecordingId } from "./library";
 import { chaptersOfPart } from "./moments";
 import { applyEdit, callerParams, redoLastEdit, sendOnce, serviceRoutedMovie, undoLastEdit } from "./movie-client";
 import { editorGolden, helloMethods, protocolJsonSchemas, screenHitOpsFixture } from "./protocol-fixtures";
@@ -2571,6 +2571,24 @@ describe("the protocol fixture the Swift host tests read", () => {
                 RPC_ERRORS.windowBusy,
             ].sort()
         );
+    });
+});
+
+describe("the tools of the editor", () => {
+    test("the tabs the service, the CLI and the REPL accept are the Swift editor's tools and its classic tabs", () => {
+        // The Find tab reached the Swift editor after the service schema was written, so render.snapshot refused
+        // tab "find" (2026-11-05). One list on each side; this test keeps them equal.
+        const editor = join(moduleDir(import.meta), "../../macos/GenesisTools/Sources/Parts/Recorder/Editor");
+        const names = (file: string, list: RegExp) =>
+            (readFileSync(join(editor, file), "utf8").match(list)?.[1] ?? "").split(",").map((name) => name.trim());
+        const tools = names("RecorderTools.swift", /static let ids: \[EditorToolID\] = \[\.([a-z, .]+)\]/).map((name) =>
+            name.replace(/^\./, "")
+        );
+        const tabs = names("Model/EditorModelTypes.swift", /enum ClassicTab: String[^{]*\{\s*case ([a-z, ]+)\n/);
+        expect(tools).toContain("cut");
+        expect(tabs).toContain("clip");
+        const accepted: string[] = [...EDITOR_TABS];
+        expect(accepted).toEqual([...tools, ...tabs.filter((tab) => !tools.includes(tab))]);
     });
 });
 

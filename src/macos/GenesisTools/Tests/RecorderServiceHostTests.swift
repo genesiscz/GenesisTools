@@ -135,15 +135,15 @@ private final class FakeRecorderService: @unchecked Sendable {
 /// The face's windows and camera, recorded instead of opened.
 @MainActor
 private final class FakeFace: RecorderHostFace {
-    var opened: [(path: String, focus: Bool, atSeconds: Double?, tab: InspectorTab?)] = []
+    var opened: [(path: String, focus: Bool, atSeconds: Double?, tool: EditorToolID?)] = []
     var shown: [String] = []
     var camera: CameraBubble.StartAnswer = .started(windowIDs: [4242])
     var cameraFolders: [String] = []
     var windows: [String: Any] = ["open": [["path": "/r/demo", "title": "Demo", "window": 41]], "front": ["path": "/r/demo", "title": "Demo", "window": 41]]
     var closed: [(path: String?, window: Int?)] = []
 
-    func openEditor(path: String, focus: Bool, atSeconds: Double?, tab: InspectorTab?) async throws -> Int {
-        opened.append((path, focus, atSeconds, tab))
+    func openEditor(path: String, focus: Bool, atSeconds: Double?, tool: EditorToolID?) async throws -> Int {
+        opened.append((path, focus, atSeconds, tool))
         return 41
     }
 
@@ -344,8 +344,8 @@ final class RecorderServiceHostTests: XCTestCase {
         XCTAssertEqual(face.opened.first?.path, "/tmp/rec")
         XCTAssertEqual(face.opened.first?.focus, false)
         XCTAssertEqual(face.opened.first?.atSeconds, 4.5)
-        XCTAssertEqual(face.opened.first?.tab, .zoom)
-        let badTab = try await ask(11, "window.open", ["path": "/tmp/rec", "tab": "colour"])
+        XCTAssertEqual(face.opened.first?.tool, .zoom)
+        let badTab = try await ask(11, "window.open", ["path": "/tmp/rec", "tab": "glitter"])
         XCTAssertEqual(errorCode(badTab), -32602)
         let relative = try await ask(12, "window.open", ["path": "rec"])
         XCTAssertEqual(errorCode(relative), -32602)
@@ -549,7 +549,7 @@ final class RecorderServiceHostTests: XCTestCase {
         XCTAssertEqual(options.width, 1200)
         XCTAssertEqual(options.height, 920, "unset options keep the --snapshot defaults")
         XCTAssertEqual(options.atSeconds, 3)
-        XCTAssertEqual(options.tab, .export)
+        XCTAssertEqual(options.tool, .export)
         XCTAssertEqual(options.selectZoom, 1)
         XCTAssertEqual(options.part?.from, 1.5)
         XCTAssertEqual(options.part?.to, 4)

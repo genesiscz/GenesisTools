@@ -13,13 +13,35 @@ struct TranscriptLineWords: Decodable, Equatable {
         let end: Double
         /// Timed from where its letters sit in the line, not by the transcriber.
         let estimated: Bool
+        /// The level at which `cutFillers` takes it; nil for every other word.
+        var filler: FillerLevel?
+        /// What the corrected line says here; "" where the word before says it too. Nil while the line says what was heard.
+        var now: String?
+        /// The corrected line leaves it out: he says it, and no caption shows it.
+        var hidden: Bool?
+        /// How the window around writes it (EditorDesk.heard).
+        var listed: String?
+
+        /// The word as the text shows it. A cut is made with `word`, which has the time.
+        var reads: String { now ?? listed ?? word }
+        var isHidden: Bool { hidden == true }
+        /// The word before stands for this one too, as "navíc" does for "na" and "víc".
+        var isMerged: Bool { now?.isEmpty == true }
     }
 
     /// Source seconds.
     let start: Double
     let end: Double
     let text: String
-    let words: [Word]
+    var words: [Word]
+
+    /// With the words of the window around, which only stand for the heard ones when they are as many.
+    func written(as heard: [Int: [String]]) -> Self {
+        let theirs = heard[Int((start * 1000).rounded())], fits = theirs?.count == words.count
+        var line = self
+        for index in words.indices { line.words[index].listed = fits ? theirs?[index] : nil }
+        return line
+    }
 }
 
 /// What a read of the transcript's words came from: the cached transcript file's date and the edit's line fixes.
@@ -31,7 +53,7 @@ struct TranscriptWordsSource: Equatable {
 
 /// Which filler words "Cut Fillers" takes: the sounds only (ehm, hm, um), or also the fillers that are real words
 /// (jako, like). The `cutFillers` op's `level`.
-enum FillerLevel: String, CaseIterable, Identifiable {
+enum FillerLevel: String, Codable, CaseIterable, Identifiable {
     case sounds, all
     var id: String { rawValue }
 
@@ -72,19 +94,23 @@ extension EditorModel {
     func readLineWords() {
         guard hasTranscript, !isReadingLineWords else { return }
         isReadingLineWords = true
+        lineWordsFailure = nil
         let source = transcriptWordsSource()
         let target = FileManager.default.fileExists(atPath: store.url.path) ? store.url.path : project.source.video
         ask("lineWords", recording: target, argv: ["recorder", "words", target]) { [weak self] result in
             guard let self else { return }
             self.isReadingLineWords = false
             let decoded = result.flatMap { data in
-                Result { try JSONDecoder().decode([TranscriptLineWords].self, from: data) }.mapError { ApplyFailure(reason: $0.localizedDescription) }
+                Result { try HubPerf.measure("recorder.words.decode", "\(data.count) bytes") { try JSONDecoder().decode([TranscriptLineWords].self, from: data) } }.mapError { ApplyFailure(reason: $0.localizedDescription) }
             }
             switch decoded {
             case let .success(lines):
-                self.lineWords = lines
+                self.lineWords = lines.map { $0.written(as: self.heard) }
                 self.lineWordsSource = source
-            case let .failure(failure): self.show("The transcript's words did not load: \(failure.reason)", error: true)
+                if let awaited = self.awaitedWords { self.pick(seconds: awaited) }
+            case let .failure(failure):
+                self.lineWordsFailure = failure.reason
+                self.show("The transcript's words did not load: \(failure.reason)", error: true)
             }
         }
     }
@@ -168,6 +194,7 @@ struct FillerCutRow: View {
     @AppStorage(EditorModel.fillerLevelKey) private var level: FillerLevel = .sounds
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.fillerCutRow")
         VStack(alignment: .leading, spacing: 6) {
             SectionLabel(text: "Cut filler words")
             GenSegmentedTabs("Fillers", items: FillerLevel.allCases.map { .init($0, $0.title) }, selection: $level,
@@ -182,6 +209,17 @@ struct FillerCutRow: View {
     }
 }
 
+/// The words did not load: what went wrong, and another try.
+struct LineWordsFailed: View {
+    let model: EditorModel
+    let reason: String
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.lineWordsFailed")
+        FailureInline(message: reason, outcome: "The words did not load", action: "Read the words of the transcript", area: "recorder", identifier: "recorder.words.failure", retry: { model.readLineWords() })
+    }
+}
+
 /// The scissors of a caption line: a popover with the line's words to pick and cut.
 struct CaptionLineCutButton: View {
     let model: EditorModel
@@ -189,8 +227,10 @@ struct CaptionLineCutButton: View {
     @State private var open = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.captionLineCutButton")
         IconButton(systemName: "scissors", tooltip: "Cut words of this line", size: 10) {
             model.readLineWordsIfChanged()
+            HubMainBusy.measure("recorder.wordCut.open")
             open = true
         }
         .popover(isPresented: $open, arrowEdge: .leading) {
@@ -205,7 +245,6 @@ struct TranscriptWordPicker: View {
     let model: EditorModel
     let line: CaptionTrack.Line
     let close: () -> Void
-    @State private var anchor: Int?
     @State private var picked: ClosedRange<Int>?
 
     init(model: EditorModel, line: CaptionTrack.Line, picked: ClosedRange<Int>? = nil, close: @escaping () -> Void) {
@@ -213,10 +252,10 @@ struct TranscriptWordPicker: View {
         self.line = line
         self.close = close
         _picked = State(initialValue: picked)
-        _anchor = State(initialValue: picked?.lowerBound)
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.transcriptWordPicker")
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Cut words of this line").font(.system(size: 13, weight: .semibold))
@@ -226,11 +265,7 @@ struct TranscriptWordPicker: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let words = model.words(of: line) {
-                WrapLayout(spacing: 4, lineSpacing: 4) {
-                    ForEach(Array(words.words.enumerated()), id: \.offset) { index, word in
-                        chip(word.word, index: index)
-                    }
-                }
+                WordChips(words.words.map(\.word), hint: "Picks this word to cut; with Shift, every word up to it", picked: $picked)
                 if let picked, words.words[picked].contains(where: \.estimated) {
                     Text("These times are estimated from the letters of the line; play the cut to check it.")
                         .font(.system(size: 10.5)).foregroundStyle(.secondary)
@@ -250,6 +285,8 @@ struct TranscriptWordPicker: View {
                     .disabled(picked == nil || model.isCuttingTranscript)
                     .accessibilityIdentifier("recorder.captions.cutWords")
                 }
+            } else if !model.isReadingLineWords, let failure = model.lineWordsFailure, model.lineWords == nil {
+                LineWordsFailed(model: model, reason: failure)
             } else if model.isReadingLineWords || model.lineWords == nil {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
@@ -263,36 +300,5 @@ struct TranscriptWordPicker: View {
         }
         .padding(12)
         .frame(width: 320, alignment: .leading)
-    }
-
-    private func chip(_ word: String, index: Int) -> some View {
-        let on = picked?.contains(index) == true
-        return Button {
-            pick(index, extending: NSEvent.modifierFlags.contains(.shift))
-        } label: {
-            Text(verbatim: word)
-                .font(.system(size: 12))
-                .padding(.horizontal, 6).padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color.red.opacity(0.32) : Color.white.opacity(0.07)))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(on ? Color.red.opacity(0.7) : Color.clear))
-                .strikethrough(on)
-                .contentShape(RoundedRectangle(cornerRadius: 5))
-        }
-        .buttonStyle(.genHoverPlain())
-        .accessibilityLabel(word)
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint("Picks this word to cut; with Shift, every word up to it")
-    }
-
-    private func pick(_ index: Int, extending: Bool) {
-        if extending, let anchor {
-            picked = min(anchor, index)...max(anchor, index)
-        } else if picked == index...index {
-            picked = nil
-            anchor = nil
-        } else {
-            picked = index...index
-            anchor = index
-        }
     }
 }

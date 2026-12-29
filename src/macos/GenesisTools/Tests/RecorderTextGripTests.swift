@@ -72,8 +72,16 @@ final class RecorderTextGripTests: XCTestCase {
 
     /// The grip, a share of the picture from its top left, in Core Image's bottom-up pixels of `size`.
     private func gripPixel(_ note: EditProject.TextNote, canvas: CGSize) -> CGPoint {
-        let grip = TextGrip.point(note, canvas: canvas)
+        let grip = frameMiddle(note, canvas: canvas)
         return CGPoint(x: grip.x * size.width, y: (1 - grip.y) * size.height)
+    }
+
+    /// The middle of the part of a text's frame that the picture shows, as the editor draws it (TextHandles).
+    private func frameMiddle(_ note: EditProject.TextNote, canvas: CGSize) -> CGPoint {
+        let project = EditProject.whole(video: "/a.mov", durationUs: 10_000_000, width: 1920, height: 1080, cursor: nil, recording: nil)
+        let area = TextArea.of(note, in: project, atSourceUs: 5_000_000, canvas: canvas, ink: TextCardInk())?.rect ?? .null
+        let shown = area.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        return CGPoint(x: shown.midX, y: shown.midY)
     }
 
     func testTheGripSitsOnThePlateTheRendererDraws() throws {
@@ -145,7 +153,7 @@ final class RecorderTextGripTests: XCTestCase {
         let note = overflowing
         let rect = try XCTUnwrap(Looks.textPlateRect(note, size: size))
         XCTAssertGreaterThan(rect.height, 2 * size.height, "the case needs a plate more than twice the canvas's height")
-        let grip = TextGrip.point(note, canvas: size)
+        let grip = frameMiddle(note, canvas: size)
         XCTAssertTrue(CGRect(x: 0, y: 0, width: 1, height: 1).contains(grip), "the grip at \(grip) is off the picture")
         XCTAssertTrue(try drawnPlate(note).contains(gripPixel(note, canvas: size)), "the grip is off the drawn plate")
     }
