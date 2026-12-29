@@ -52,6 +52,23 @@ export function ItemChip({ refs, title, state }: { refs: readonly string[]; titl
     );
 }
 
+/**
+ * After a menu closed: a menu opened by a key or from the command menu has no trigger to give the focus back to, so
+ * it lands on the body. The cursor row takes it then. A focus the dialog could restore (in the detail) stays.
+ */
+function focusCursorRow(): void {
+    // After the dialog's own restore has run.
+    setTimeout(() => {
+        const active = document.activeElement;
+
+        if (active === null || active === document.body) {
+            document
+                .querySelector<HTMLElement>(".work-main [data-focused] [data-task-id]")
+                ?.focus({ preventScroll: true });
+        }
+    }, 0);
+}
+
 /** The small dialog every item menu opens in. Escape and a click outside close it; `onEscape` may step back instead. */
 export function MenuShell({
     name,
@@ -75,6 +92,7 @@ export function MenuShell({
                 showCloseButton={false}
                 className="top-[22%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-md"
                 data-e2e={e2e}
+                onCloseAutoFocus={focusCursorRow}
                 onEscapeKeyDown={(event) => {
                     event.preventDefault();
                     (onEscape ?? onClose)();
