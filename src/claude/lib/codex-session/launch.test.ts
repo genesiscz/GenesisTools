@@ -1,5 +1,14 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    lstatSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    statSync,
+    symlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isError, namedAccount } from "@app/ai-proxy/lib/sessions/accounts";
@@ -271,6 +280,32 @@ describe("the shared settings model guard (a /model pick must not become every s
         writeFileSync(path, SafeJSON.stringify({ model: "sonnet" }));
         expect(restoreSharedModel(path, "opus")).toBeUndefined();
         expect(read(path)).toEqual({ model: "sonnet" });
+    });
+
+    it("writes through a settings file that is a link into a dotfiles repo, and keeps the link", () => {
+        const target = settingsFile({ model: "codex/gpt-6-astra", hooks: {} });
+        const link = join(mkdtempSync(join(tmpdir(), "codex-linked-settings-")), "settings.json");
+        symlinkSync(target, link);
+
+        expect(restoreSharedModel(link, "opus")).toBe("codex/gpt-6-astra");
+        expect(lstatSync(link).isSymbolicLink()).toBe(true);
+        expect(read(target)).toEqual({ model: "opus", hooks: {} });
+    });
+
+    it("watches the folder of the linked file, because a save through the link changes nothing in the link's folder", () => {
+        const target = settingsFile({ model: "opus" });
+        const link = join(mkdtempSync(join(tmpdir(), "codex-linked-settings-")), "settings.json");
+        symlinkSync(target, link);
+        const watched: string[] = [];
+        const guard = guardSharedModel(link, {
+            watchFolder: (folder) => {
+                watched.push(folder);
+                return { close() {} };
+            },
+        });
+        guard.stop();
+
+        expect(watched).toEqual([dirname(realpathSync(target))]);
     });
 
     it("repairs a file that already holds a session-only id at launch, and drops the key on stop when there was none", () => {
