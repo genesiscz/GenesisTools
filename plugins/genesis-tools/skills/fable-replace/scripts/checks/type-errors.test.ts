@@ -115,7 +115,8 @@ describe("checkTypes: what runs", () => {
         link("bin/tsc-rs");
         process.env.PATH = `${path.join(dir, "bin")}:/usr/bin:/bin`;
         expect((await run([file])).ran[0]).toContain("tsc-rs --noEmit --pretty false");
-    });
+        // Three process starts: more than the default 5 s on a loaded Mac.
+    }, 30_000);
 });
 
 describe("checkTypes: added is the difference to the last recorded check", () => {
