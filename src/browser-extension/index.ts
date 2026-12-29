@@ -22,6 +22,7 @@ import { describeCheckouts, openFile, openTerminal } from "./lib/open";
 import { planReview, startReview } from "./lib/review";
 import { routeLink } from "./lib/router";
 import { verifyExtension } from "./lib/verify";
+import { xTabsService } from "./lib/x-tabs/client";
 
 const program = new Command()
     .name("browser-extension")
@@ -164,7 +165,8 @@ program
     .description("Extension id, launcher, per-browser registration and config path")
     .option("--json", "machine-readable output")
     .action((opts: { json?: boolean }) => {
-        const status = { ...hostStatus(), configPath: configPath(), dist: DIST_DIR };
+        const offersX = xTabsService() !== undefined;
+        const status = { ...hostStatus(), configPath: configPath(), dist: DIST_DIR, offersX };
 
         if (opts.json) {
             out.result(status);
@@ -185,6 +187,9 @@ program
 
         out.println(`config        ${status.configPath}`);
         out.println(`dist          ${status.dist}`);
+        out.println(
+            `X posts       ${offersX ? "a browser offers them to tools x now" : "off (options page: Allow x.com)"}`
+        );
     });
 
 program

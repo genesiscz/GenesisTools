@@ -146,6 +146,9 @@ The dock appears only on a page whose project has a local checkout (see `repoRoo
   the same page buttons, your configured page actions for this URL, and an update offer when the build is behind.
 - **The options page**: the config as JSON (saved through the host, which validates it), an example action, and one
   **Grant `<host>`** button per entry in `gitlabHosts`. The page script runs on a GitLab host only after that grant.
+- **X posts for `tools x`**: the button **Allow x.com** on the options page. With it, [`tools x`](../x/README.md) may open X
+  posts in background tabs of this browser and read them as you. It is off until you press it, and the same button takes
+  it back. The extension opens posts only, at most 6 at once, closes its tabs again and never touches yours.
 - **Router links**: link-host links, alias hosts, dashboard names and some typed loopback addresses go to the
   extension's route page before any request leaves the browser (see
   [Router links and typed loopback addresses](#router-links-and-typed-loopback-addresses)).
@@ -157,6 +160,7 @@ The dock appears only on a page whose project has a local checkout (see `repoRoo
 - `~/.genesis-tools/browser-extension/prompts/`: one file per agent session prompt (Review with agent and page
   actions), named `<time>-<kind>-<id>.md`. Page text goes only into this file; the agent's command line names the
   file and nothing else. Explain writes no file: it sends its prompt to the headless agent on stdin.
+- `~/.genesis-tools/browser-extension/x-tabs/`: the socket through which `tools x` asks for posts, while a browser offers it.
 - `<checkout>/dist/browser-extension/`: the build that the browser loads, with its `build.json` (build id, content
   stamp, commit) and `router-hosts.json` (the router hosts the build catches).
 - `~/Library/Application Support/<browser>/NativeMessagingHosts/com.genesiscz.genesistools.browser_extension.json`:
@@ -196,6 +200,12 @@ extension (browser)  --connectNative-->  browser starts the host  -->  host (Bun
    handler in `lib/host/dispatch.ts`; there is no command that runs a caller's argv. Commands that change something
    (config, page actions, router routes, a rebuild) are accepted only from the extension's own pages
    (`EXTENSION_PAGE_COMMANDS`), never from a content script inside a web page.
+
+One port is different: while x.com is allowed, `extension/x-tabs.ts` opens a port with `x.serve` and keeps it. The host
+then listens on a socket (`lib/x-tabs/host.ts`), and `tools x` sends its requests there: open a post by its id, scroll, ask
+whether somebody is signed in, close. There is no request for another address. The host runs as long as the browser does
+(about 85 MB of memory, almost no CPU), and it starts again by itself when its code changes. The reasons are in
+[ADR 0159](../../docs/adr/0159-the-terminal-reads-x-through-the-extension-by-a-port-it-keeps.md).
 
 Values from a page are checked before they reach a command (`lib/values.ts`): 1 to 200 printable characters, never
 starting with `-`, a positive line number, and a plain repository-relative path (no `..`, no leading `/`). A branch
@@ -413,6 +423,9 @@ cannot take a built-in name, and an unknown placeholder fails when the config is
 - **The browser runs your old code.** A `!` badge on the toolbar icon means the build is behind: click **Reload** or
   **Rebuild and reload** in the popup. `build` prints "Reload ... by hand: brave://extensions > Reload" when the
   browser serves no DevTools port.
+- **`tools x drivers` says that no browser allows x.com, but it is allowed.** `status` shows whether a browser offers it now.
+  The build in the browser may be older than `tools x` (reload it), or its host may be (run `install-host`). After a host
+  that ended at once, the extension waits five minutes; a reload of the extension asks again immediately.
 - **The browser still runs host code from another checkout or worktree.** The launcher imports the host from the
   checkout that ran `install-host`. Run `install-host` from the checkout you want the browser to use.
 - **A typed `http://localhost:<port>` loads as typed and does not start its server.** That port's flag is false, or

@@ -55,6 +55,9 @@ import {
 } from "./router";
 import { checkPageValue, checkRelativePath, fillArgv } from "./values";
 import { loopbackGrantCheck } from "./verify";
+import { openXTab } from "./x-tabs/client";
+import { hostXTabs } from "./x-tabs/host";
+import { isXTabAsk, X_TABS_AT_ONCE, type XPageAnswer, type XTabAsk } from "./x-tabs/protocol";
 
 const base = makeTempDir("browser-extension-");
 const root = join(base, "app");
@@ -1210,6 +1213,131 @@ describe("extension freshness", () => {
         expect(await buildStamp(dir, "id-two")).toBe(first);
         writeFileSync(join(dir, "a.js"), 'const build = "id-two"; const extra = 1;');
         expect(await buildStamp(dir, "id-two")).not.toBe(first);
+        rmSync(dir, { recursive: true, force: true });
+    });
+});
+
+describe("X posts in background tabs", () => {
+    /** Plays the extension: it opens a tab for each post, and tells what it was asked. */
+    async function playExtension() {
+        const dir = makeTempDir("gt-x-");
+        const asked: XTabAsk[] = [];
+        let nextTab = 100;
+        const host = await hostXTabs(
+            (message) => {
+                if (!isXTabAsk(message)) {
+                    throw new Error("the host sent what the extension does not take");
+                }
+
+                asked.push(message);
+                const data = message.op === "open" ? nextTab++ : message.op === "signedIn" ? true : null;
+                queueMicrotask(() => host?.receive({ id: message.id, ok: true, data }));
+            },
+            { dir }
+        );
+
+        if (!host) {
+            throw new Error("the host did not start");
+        }
+
+        return {
+            dir,
+            host,
+            open: (post: string) => openXTab(post, new AbortController().signal, dir),
+            of: (op: XTabAsk["op"]) => asked.filter((one) => one.op === op),
+            stop: () => {
+                host.stop("test");
+                rmSync(dir, { recursive: true, force: true });
+            },
+        };
+    }
+
+    async function settle(done: () => boolean): Promise<void> {
+        for (let i = 0; i < 200 && !done(); i++) {
+            await Bun.sleep(5);
+        }
+
+        expect(done()).toBe(true);
+    }
+
+    it("a reader hears its own tab only, and a tab that is closed is closed in the browser", async () => {
+        const played = await playExtension();
+
+        try {
+            const [a, b] = await Promise.all([played.open("1"), played.open("2")]);
+            const heard: XPageAnswer[] = [];
+            const other: XPageAnswer[] = [];
+            const answer = { name: "TweetDetail", status: 200, resetAt: null, body: "{}" };
+            // This one comes before anybody listens.
+            played.host.receive({ event: "answer", tab: 100, ...answer });
+            expect(await a.signedIn()).toBe(true);
+            a.onAnswer((one) => heard.push(one));
+            b.onAnswer((one) => other.push(one));
+            played.host.receive({ event: "answer", tab: 100, ...answer, body: "second" });
+            await a.scroll();
+            expect(heard.map((one) => one.body)).toEqual(["{}", "second"]);
+            expect(other).toEqual([]);
+            await Promise.all([a.close(), b.close()]);
+            expect(played.of("close")).toMatchObject([{ tab: 100 }, { tab: 101 }]);
+        } finally {
+            played.stop();
+        }
+    });
+
+    it("reads that wait for a tab do not hold up the ones that have one", async () => {
+        const played = await playExtension();
+
+        try {
+            const reads = Array.from({ length: X_TABS_AT_ONCE + 4 }, async (_, post) => {
+                const tab = await played.open(String(post + 1));
+                await tab.signedIn();
+                expect(played.of("open").length - played.of("close").length).toBeLessThanOrEqual(X_TABS_AT_ONCE);
+                await tab.close();
+            });
+            await Promise.all(reads);
+            expect(played.of("close")).toHaveLength(X_TABS_AT_ONCE + 4);
+        } finally {
+            played.stop();
+        }
+    });
+
+    it("opens nothing but posts, and a second browser does not take over", async () => {
+        const played = await playExtension();
+
+        try {
+            for (const post of ["https://mail.example.com/", "1/../../messages", "", "1 2"]) {
+                await expect(played.open(post)).rejects.toThrow(/takes the id of an X post/);
+            }
+
+            expect(played.of("open")).toEqual([]);
+            expect(await hostXTabs(() => {}, { dir: played.dir })).toBeNull();
+        } finally {
+            played.stop();
+        }
+    });
+
+    it("a reader that ends without a word leaves no tab", async () => {
+        const played = await playExtension();
+
+        try {
+            const left = new AbortController();
+            const waiting = Array.from({ length: X_TABS_AT_ONCE }, (_, post) => played.open(String(post + 1)));
+            const tabs = await Promise.all(waiting);
+            const late = openXTab("99", left.signal, played.dir);
+            left.abort(new Error("the user pressed Ctrl-C"));
+            await expect(late).rejects.toThrow();
+            await Promise.all(tabs.map((tab) => tab.close()));
+            await settle(() => played.of("close").length >= played.of("open").length);
+            // Its place is free again.
+            await (await played.open("100")).close();
+        } finally {
+            played.stop();
+        }
+    });
+
+    it("without a browser that offers it, the reader is told so", async () => {
+        const dir = makeTempDir("gt-x-none-");
+        await expect(openXTab("1", new AbortController().signal, dir)).rejects.toThrow(/no browser/);
         rmSync(dir, { recursive: true, force: true });
     });
 });
