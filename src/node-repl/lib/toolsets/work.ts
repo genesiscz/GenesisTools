@@ -28,12 +28,12 @@ export class WorkToolset extends ReplToolset {
     async bootstrap(): Promise<Record<string, unknown>> {
         // lazy: listing the toolsets loads no store, no git and no T3 lookup
         // lint-rules-ignore: the REPL global work uses the shared TypeScript door (spec P2)
-        const { callWorkHere } = await import("@app/work/doors/service");
+        const { callWorkDoor } = await import("@app/work/doors");
         const work: Record<string, (params?: Record<string, unknown>) => Promise<unknown>> = {};
 
         for (const method of workApi.methods) {
             work[method.name] = (params = {}) =>
-                callWorkHere(method.name, withoutCallOptions(params), callOptionsOf(params));
+                callWorkDoor(method.name, withoutCallOptions(params), callOptionsOf(params));
         }
 
         return { work };

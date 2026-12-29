@@ -26,10 +26,11 @@ import { machineSettingPath, machineSettingValue, setMachineSetting } from "@gen
 import { openWorkDb, withWorkDb } from "@genesiscz/utils/work/store/db";
 import type { Command } from "commander";
 import { openLegacySource } from "../adapters/legacy-source";
-import { callWorkHere } from "../doors/service";
+import { callWorkDoor, routeHere } from "../doors";
 import { checkWork, type DoctorReport } from "../lib/doctor";
 import { batchHelp } from "./batch-help";
 import { cliDoor } from "./emit";
+import { registerStoreCommand } from "./store";
 
 const FORMAT_OPTIONS = [
     { flags: "--json", description: "print the reply object as JSON" },
@@ -54,6 +55,12 @@ const WRITE_OPTIONS = [
         description: "do a write that a role rule refuses; the journal keeps who did it and why",
     },
 ];
+
+/** Every method command takes it: which store the call goes to. */
+const STORE_OPTION = {
+    flags: "--store <name>",
+    description: "the store to call: local, or a joined one (default: the project's)",
+};
 
 const VIEW_OPTIONS: Partial<Record<WorkMethodName, { flags: string; description: string }[]>> = {
     context: [{ flags: "--explain", description: "print the evidence of each fact and the candidates that lost" }],
@@ -131,8 +138,14 @@ export async function runMethod(
         }
     }
 
+    const store = typeof extra.store === "string" ? extra.store : undefined;
+
     if (method === "finish") {
-        const prepared = await prepareFinish(params, extra.runCheck === true, cliFinishIo());
+        const project = typeof params.project === "string" ? params.project : undefined;
+        const remote =
+            routeHere({ ...(store !== undefined ? { store } : {}), ...(project !== undefined ? { project } : {}) })
+                .kind !== "local";
+        const prepared = await prepareFinish(params, extra.runCheck === true, cliFinishIo({ remote }));
 
         if ("refused" in prepared) {
             emitAs(prepared.refused, workFormatters().finish, formatFlags(extra));
@@ -142,7 +155,11 @@ export async function runMethod(
         Object.assign(params, prepared.params);
     }
 
-    const reply = await callWorkHere(method, params, { ...callOptionsOf(extra), quiet: false });
+    const reply = await callWorkDoor(method, params, {
+        ...callOptionsOf(extra),
+        ...(store !== undefined ? { store } : {}),
+        quiet: false,
+    });
     const formatters = workFormatters({
         ...(typeof params.section === "string" ? { section: params.section } : {}),
         ...(extra.explain === true ? { explain: true } : {}),
@@ -306,12 +323,13 @@ export async function prepareFinish(
     return { params: { ...params, proof: proof !== undefined && proof.length > 0 ? `${proof}. ${ran}` : ran } };
 }
 
-function cliFinishIo(): FinishIo {
+/** `remote`: the item lives on a server, so no close check of this machine's store speaks for it, and none runs. */
+function cliFinishIo({ remote }: { remote: boolean }): FinishIo {
     return {
         stdinTTY: process.stdin.isTTY === true,
         stdoutTTY: process.stdout.isTTY === true,
         cwd: process.cwd(),
-        closeCheckOf: (ref) => withWorkDb(undefined, (db) => closeCheckFacts(showItem(db, ref))),
+        closeCheckOf: (ref) => (remote ? null : withWorkDb(undefined, (db) => closeCheckFacts(showItem(db, ref)))),
         say: (line) => out.printlnErr(line),
         confirm: async (message) => (await p.confirm({ message, initialValue: false, cancel: "back" })) === true,
         askProof: async () => {
@@ -384,12 +402,14 @@ export function registerWorkCommands(program: Command): void {
         positional: WORK_CLI_POSITIONAL,
         extra: (method) => [
             ...FORMAT_OPTIONS,
+            STORE_OPTION,
             ...(method.effect === "read" ? [] : WRITE_OPTIONS),
             ...(isMethod(method.name) ? (VIEW_OPTIONS[method.name] ?? []) : []),
         ],
         run: runMethod,
     });
     registerConfigSet(commands.get("config"));
+    registerStoreCommand(program);
     commands.get("batch")?.addHelpText("after", batchHelp());
     // The spec's spelling (P5 decision 5); the method keeps the camel-case name every other door uses.
     commands.get("addMember")?.alias("add-member");

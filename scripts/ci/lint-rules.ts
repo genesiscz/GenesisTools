@@ -894,7 +894,40 @@ export function execCallWithoutDeadline(node: SgNode): boolean {
         );
 }
 
+/** The service door of this machine's store: a name of its two calls, or its module as a whole. */
+const LOCAL_DOOR_CALLS = /\b(?:callWorkHere|depositWorkHere)\b/;
+const LOCAL_DOOR_WHOLE = /(?:\*\s+as\s+\w+\s+from|^import\()\s*["'][^"']*doors\/service["']/;
+
+export function importsLocalWorkDoor(text: string, node: SgNode): boolean {
+    if (node.kind() === "call_expression") {
+        return node.field("function")?.text() === "import" && LOCAL_DOOR_WHOLE.test(text);
+    }
+
+    return LOCAL_DOOR_CALLS.test(text) || LOCAL_DOOR_WHOLE.test(text);
+}
+
 const RULES: Rule[] = [
+    {
+        name: "no-local-work-door",
+        severity: "error",
+        message:
+            "callWorkHere writes this machine's store whatever store the project uses. Call callWorkDoor (or " +
+            'depositWorkDoor) from "src/work/doors", which routes by stores.json; pass store: "local" when the call ' +
+            "belongs to this machine.",
+        kinds: ["import_statement", "export_statement", "call_expression"],
+        matcher: {
+            rule: {
+                any: [
+                    { kind: "import_statement" },
+                    { kind: "export_statement", has: { kind: "string" } },
+                    { kind: "call_expression", has: { field: "function", regex: "^import$" } },
+                ],
+            },
+        },
+        test: importsLocalWorkDoor,
+        // The doors and the hosts are the local door; serve runs one store and names its host.
+        allowedIn: /^src\/work\/(?:doors\/|hosts\/|lib\/server\/serve\.ts$)|\.test\.tsx?$/,
+    },
     {
         name: "enum-flag-optional-value",
         severity: "error",

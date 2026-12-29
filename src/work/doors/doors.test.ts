@@ -1,0 +1,224 @@
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { env } from "@genesiscz/utils/env";
+import { SafeJSON } from "@genesiscz/utils/json";
+import * as security from "@genesiscz/utils/security";
+import type { WorkDoorCall } from "@genesiscz/utils/work/door";
+import { joinStore, leaveStore, listStores, useStore } from "../commands/store";
+import { emptyStores, loadStores, storesPath, storeTokenPath, updateStores } from "../lib/stores";
+import { callWorkDoor, depositWorkDoor } from "./index";
+import { routeOf } from "./route";
+
+const URL_WORK = "https://work.example.com";
+const TOKEN = "gtwork_dana-device-token";
+const PROJECT = "Bound";
+/** A click in the hub: the owner, with no session of the test's own environment. */
+const HUB: WorkDoorCall = { caller: { kind: "surface", project: PROJECT, surface: "hub" } };
+const ref = { type: "secure" as const, path: storeTokenPath("team") };
+const entry = { url: URL_WORK, token: ref, device: "d1", person: "dana", joinedTs: "2026-12-29T10:00:00.000Z" };
+
+interface Sent {
+    method: string;
+    url: string;
+    authorization: string | null;
+    body: string;
+}
+
+const sent: Sent[] = [];
+const restore: (() => void)[] = [];
+
+/** The server: every request is kept; `failures` requests get no answer first. */
+function fakeServer(answer: (request: Sent) => unknown, failures = 0): void {
+    let left = failures;
+    const fake = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        const headers = new Headers(init?.headers);
+        const request = {
+            method: init?.method ?? "GET",
+            url: String(input),
+            authorization: headers.get("authorization"),
+            body: typeof init?.body === "string" ? init.body : "",
+        };
+        sent.push(request);
+
+        if (left > 0) {
+            left -= 1;
+            throw new Error("connection refused");
+        }
+
+        return Response.json(answer(request));
+    };
+    const spy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(fake, { preconnect: fetch.preconnect }));
+    restore.push(() => spy.mockRestore());
+}
+
+const okAnswer = (data: unknown = {}) => ({ v: 1, verb: "add", ok: true, data, diagnostics: [], next: [] });
+const codes = (reply: { diagnostics: { code: string }[] }): string[] => reply.diagnostics.map((d) => d.code);
+const bodyOf = (request: Sent | undefined) => SafeJSON.parse(request?.body ?? "{}", { strict: true });
+
+beforeAll(async () => {
+    const masterKey = randomBytes(32);
+    security._setMasterKeyProvidersForTest([
+        {
+            id: "keychain",
+            available: async () => true,
+            get: async () => masterKey,
+            getSync: () => masterKey,
+            set: async () => {},
+        },
+    ]);
+    security._resetSecretsForTest();
+});
+
+afterEach(() => {
+    for (const undo of restore.splice(0)) {
+        undo();
+    }
+
+    sent.length = 0;
+});
+
+afterAll(() => {
+    security._resetMasterKeyProviders();
+    security._resetSecretsForTest();
+});
+
+describe("routeOf", () => {
+    const file = { ...emptyStores(), stores: { team: entry }, projects: { [PROJECT]: { store: "team" } } };
+
+    test("an unbound project is local; a bound one goes to its server; the flag wins", () => {
+        expect(routeOf({ project: "Other" }, file)).toEqual({ kind: "local" });
+        expect(routeOf({ project: PROJECT }, file)).toEqual({
+            kind: "server",
+            name: "team",
+            url: URL_WORK,
+            token: ref,
+        });
+        expect(routeOf({ project: PROJECT, store: "local" }, file)).toEqual({ kind: "local" });
+        expect(routeOf({ project: "Other", store: "team" }, file).kind).toBe("server");
+    });
+
+    test("a name the file does not hold is never local", () => {
+        expect(routeOf({ project: "Other", store: "gone" }, file).kind).toBe("broken");
+        expect(routeOf({ project: PROJECT }, { ...file, stores: {} }).kind).toBe("broken");
+        expect(routeOf({ project: "Other", store: "constructor" }, file).kind).toBe("broken");
+    });
+});
+
+describe("callWorkDoor", () => {
+    test("with no stores.json the call is local and the vault is never read", async () => {
+        const spy = spyOn(security, "secrets").mockImplementation(async () => {
+            throw new Error("the vault was read");
+        });
+        restore.push(() => spy.mockRestore());
+        fakeServer(() => okAnswer());
+
+        expect(existsSync(storesPath())).toBe(false);
+        expect((await callWorkDoor("list", {}, HUB)).ok).toBe(true);
+        expect(spy).not.toHaveBeenCalled();
+        expect(sent).toEqual([]);
+    });
+
+    test("a bound project posts to its server with the token, the claims and one request id", async () => {
+        await (await security.secrets()).set(ref.path, TOKEN);
+        await updateStores((file) => {
+            file.stores.team = entry;
+            file.projects[PROJECT] = { store: "team" };
+        });
+        fakeServer(() => okAnswer({ id: "w_remote" }), 1);
+
+        const reply = await callWorkDoor("add", { title: "remote item" }, HUB);
+
+        expect(reply).toMatchObject({ ok: true, data: { id: "w_remote" } });
+        // The first attempt got no answer; the retry carries the same body, so the server writes once.
+        expect(sent.length).toBe(2);
+        expect(sent[1]?.body).toBe(sent[0]?.body ?? "");
+        expect(sent[1]).toMatchObject({
+            method: "POST",
+            url: `${URL_WORK}/api/work/call/add`,
+            authorization: `Bearer ${TOKEN}`,
+        });
+        expect(bodyOf(sent[1])).toMatchObject({
+            params: { title: "remote item" },
+            caller: { kind: "owner", harness: "hub", sessionId: null },
+            call: { project: PROJECT, request: expect.any(String) },
+        });
+    });
+
+    test("an unknown and an unbound store are refused, and nothing is sent", async () => {
+        fakeServer(() => okAnswer());
+
+        expect(codes(await callWorkDoor("add", { title: "x" }, { ...HUB, store: "nowhere" }))).toEqual([
+            "STORE_UNKNOWN",
+        ]);
+        await updateStores((file) => {
+            file.projects.Lost = { store: "gone" };
+        });
+        expect(codes(await callWorkDoor("add", { title: "x", project: "Lost" }, HUB))).toEqual(["STORE_UNBOUND"]);
+        expect(sent).toEqual([]);
+    });
+
+    test("an agent saves no secret on a server store", async () => {
+        fakeServer(() => okAnswer());
+        const slot = {
+            kind: "connector-api-token" as const,
+            connector: "tracker",
+            project: PROJECT,
+            baseUrl: "https://tracker.example",
+        };
+
+        await env.testing.withOverrides({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "test-session" }, async () => {
+            expect(codes(await depositWorkDoor(slot, "dana-secret"))).toEqual(["HUMAN_ONLY"]);
+        });
+        expect(sent).toEqual([]);
+    });
+
+    test("a stores.json that does not read refuses every call but --store local", async () => {
+        const good = readFileSync(storesPath(), "utf8");
+        writeFileSync(storesPath(), "{ not json");
+        restore.push(() => writeFileSync(storesPath(), good));
+
+        expect(codes(await callWorkDoor("list", {}, HUB))).toEqual(["STORES_BROKEN"]);
+        expect((await callWorkDoor("list", {}, { ...HUB, store: "local" })).ok).toBe(true);
+    });
+});
+
+describe("tools work store", () => {
+    test("join keeps the token in the vault only; leave ends the device and keeps the binding", async () => {
+        const token = "gtwork_alice-joined-token";
+        fakeServer((request) =>
+            request.url.endsWith("/redeem")
+                ? {
+                      person: { id: "p_alice000", handle: "alice", name: "Alice" },
+                      access: "member",
+                      device: "d2",
+                      token,
+                  }
+                : {}
+        );
+
+        const joined = await joinStore({ url: `${URL_WORK}/`, name: "side", code: "ABCD1234" });
+
+        expect(joined).toMatchObject({ ok: true, data: { name: "side", person: "alice", access: "member" } });
+        expect(bodyOf(sent[0])).toMatchObject({ code: "ABCD1234", keep: "token" });
+        expect(readFileSync(storesPath(), "utf8")).not.toContain(token);
+        expect(await (await security.secrets()).get(storeTokenPath("side"))).toBe(token);
+        expect(await useStore({ name: "side", project: "Side" })).toMatchObject({ ok: true });
+        expect(listStores()).toMatchObject({ ok: true });
+
+        expect(await leaveStore("side")).toMatchObject({ ok: true, data: { revoked: true, projects: ["Side"] } });
+        expect(sent.at(-1)).toMatchObject({ method: "DELETE", authorization: `Bearer ${token}` });
+        expect(await (await security.secrets()).has(storeTokenPath("side"))).toBe(false);
+        const loaded = loadStores();
+        expect(loaded.kind === "ok" && loaded.file.projects.Side).toEqual({ store: "side" });
+    });
+
+    test("a plain http address of another machine gets no code", async () => {
+        fakeServer(() => ({}));
+
+        expect(codes(await joinStore({ url: "http://work.example.com", name: "open", code: "ABCD1234" }))).toEqual([
+            "BAD_ADDRESS",
+        ]);
+        expect(sent).toEqual([]);
+    });
+});

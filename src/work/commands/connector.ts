@@ -13,7 +13,7 @@ import { workFormatters } from "@genesiscz/utils/work/formatters";
 import type { Command } from "commander";
 import type { ZodType } from "zod";
 import { actorHere } from "../adapters/actor";
-import { callWorkHere, depositWorkHere } from "../doors/service";
+import { callWorkDoor, depositWorkDoor, routeHere } from "../doors";
 import { hasApiToken } from "../lib/connector-setup";
 import { cliDoor } from "./emit";
 
@@ -83,9 +83,14 @@ export function registerConnectorCommand(program: Command): void {
         )
         .argument("<connector>", "the connector's id, e.g. tracker")
         .option("--project <name>", "the project (default: the project here)")
+        .option("--store <name>", "the store to call: local, or a joined one (default: the project's)")
         .option("--json", "print the reply object as JSON")
-        .action(async (id: string, opts: { project?: string; json?: boolean }) => {
-            const reply = await callWorkHere("connectorShow", { connector: id, project: projectOf(opts) });
+        .action(async (id: string, opts: { project?: string; store?: string; json?: boolean }) => {
+            const reply = await callWorkDoor(
+                "connectorShow",
+                { connector: id, project: projectOf(opts) },
+                { store: opts.store }
+            );
             emit(typed(reply, workMethods.connectorShow.result), workFormatters().connectorShow, opts, cliDoor);
         });
 
@@ -96,9 +101,14 @@ export function registerConnectorCommand(program: Command): void {
         )
         .argument("<connector>", "the connector's id, e.g. tracker")
         .option("--project <name>", "the project to check (default: the project here)")
+        .option("--store <name>", "the store to call: local, or a joined one (default: the project's)")
         .option("--json", "print the reply object as JSON")
-        .action(async (id: string, opts: { project?: string; json?: boolean }) => {
-            const reply = await callWorkHere("connectorCheck", { connector: id, project: projectOf(opts) });
+        .action(async (id: string, opts: { project?: string; store?: string; json?: boolean }) => {
+            const reply = await callWorkDoor(
+                "connectorCheck",
+                { connector: id, project: projectOf(opts) },
+                { store: opts.store }
+            );
             emit(typed(reply, workMethods.connectorCheck.result), workFormatters().connectorCheck, opts, cliDoor);
         });
 
@@ -110,11 +120,19 @@ export function registerConnectorCommand(program: Command): void {
         .option("--way <id>", "the way to use, as connector show lists it (tracker: mcp or api)")
         .option("--on", "turn the connector on for the project")
         .option("--off", "turn the connector off for the project")
+        .option("--store <name>", "the store to call: local, or a joined one (default: the project's)")
         .option("--json", "print the reply object as JSON")
         .action(
             async (
                 id: string,
-                opts: { project?: string; way?: string; on?: boolean; off?: boolean; json?: boolean }
+                opts: {
+                    project?: string;
+                    way?: string;
+                    on?: boolean;
+                    off?: boolean;
+                    store?: string;
+                    json?: boolean;
+                }
             ) => {
                 if (opts.on === true && opts.off === true) {
                     emit(
@@ -127,12 +145,16 @@ export function registerConnectorCommand(program: Command): void {
                 }
 
                 const enabled = opts.on === true ? true : opts.off === true ? false : undefined;
-                const reply = await callWorkHere("connectorUse", {
-                    connector: id,
-                    project: projectOf(opts),
-                    ...(opts.way !== undefined ? { way: opts.way } : {}),
-                    ...(enabled !== undefined ? { enabled } : {}),
-                });
+                const reply = await callWorkDoor(
+                    "connectorUse",
+                    {
+                        connector: id,
+                        project: projectOf(opts),
+                        ...(opts.way !== undefined ? { way: opts.way } : {}),
+                        ...(enabled !== undefined ? { enabled } : {}),
+                    },
+                    { store: opts.store }
+                );
                 emit(typed(reply, workMethods.connectorUse.result), workFormatters().connectorUse, opts, cliDoor);
             }
         );
@@ -146,51 +168,61 @@ export function registerConnectorCommand(program: Command): void {
         .option("--base-url <url>", "the address of the outside system; without it the saved address stays")
         .option("--project <name>", "the project whose section gets the door (default: the project here)")
         .option("--use", "also make the API the way in use (settings.transport)")
+        .option("--store <name>", "the store to call: local, or a joined one (default: the project's)")
         .option("--json", "print the reply object as JSON")
-        .action(async (id: string, opts: { baseUrl?: string; project?: string; use?: boolean; json?: boolean }) => {
-            const project = projectOf(opts);
-            const shown = typed(
-                await callWorkHere("connectorShow", { connector: id, project }),
-                workMethods.connectorShow.result
-            );
+        .action(
+            async (
+                id: string,
+                opts: { baseUrl?: string; project?: string; use?: boolean; store?: string; json?: boolean }
+            ) => {
+                const project = projectOf(opts);
+                const shown = typed(
+                    await callWorkDoor("connectorShow", { connector: id, project }, { store: opts.store }),
+                    workMethods.connectorShow.result
+                );
 
-            if (!shown.ok) {
-                emit(shown, depositFormatter, opts, cliDoor);
-                return;
-            }
+                if (!shown.ok) {
+                    emit(shown, depositFormatter, opts, cliDoor);
+                    return;
+                }
 
-            const savedApi = savedApiOf(shown.data.settings);
-            const baseUrl = opts.baseUrl ?? savedApi.baseUrl;
+                const savedApi = savedApiOf(shown.data.settings);
+                const baseUrl = opts.baseUrl ?? savedApi.baseUrl;
 
-            if (baseUrl === undefined) {
+                if (baseUrl === undefined) {
+                    emit(
+                        failReply("connector api", [
+                            errorDiagnostic(
+                                "NO_ADDRESS",
+                                `No address is saved for ${id} in ${project}. Give one: ${toolCommand("work connector api", id, "--base-url", "https://tracker.example")}`
+                            ),
+                        ]),
+                        depositFormatter,
+                        opts,
+                        cliDoor
+                    );
+                    return;
+                }
+
+                const use = opts.use === true;
+                // Enter keeps a token only when the vault has one for this address; another host has its own.
+                // A server's vault is not this one, so there the reply of the server says whether it keeps a token.
+                const local = routeHere({ store: opts.store, project }).kind === "local";
+                const kept = local ? await hasApiToken(id, baseUrl) : savedApi.saved && savedApi.baseUrl === baseUrl;
+                const token = await readToken(kept);
+                const deposited = await depositWorkDoor(
+                    { kind: "connector-api-token", connector: id, project, baseUrl, use },
+                    token,
+                    { store: opts.store }
+                );
                 emit(
-                    failReply("connector api", [
-                        errorDiagnostic(
-                            "NO_ADDRESS",
-                            `No address is saved for ${id} in ${project}. Give one: ${toolCommand("work connector api", id, "--base-url", "https://tracker.example")}`
-                        ),
-                    ]),
+                    deposited.ok
+                        ? { ...deposited, data: { connector: id, project, baseUrl, saved: deposited.data.saved, use } }
+                        : deposited,
                     depositFormatter,
                     opts,
                     cliDoor
                 );
-                return;
             }
-
-            const use = opts.use === true;
-            // Enter keeps a token only when the vault has one for this address; another host has its own.
-            const token = await readToken(await hasApiToken(id, baseUrl));
-            const deposited = await depositWorkHere(
-                { kind: "connector-api-token", connector: id, project, baseUrl, use },
-                token
-            );
-            emit(
-                deposited.ok
-                    ? { ...deposited, data: { connector: id, project, baseUrl, saved: deposited.data.saved, use } }
-                    : deposited,
-                depositFormatter,
-                opts,
-                cliDoor
-            );
-        });
+        );
 }

@@ -12,7 +12,7 @@ import { type WorkMethodName, workMethods } from "@genesiscz/utils/work/api";
 import { callOptionsOf, withoutCallOptions, workCallEnvelope } from "@genesiscz/utils/work/door";
 import { workFormatters } from "@genesiscz/utils/work/formatters";
 import type { CallOptions } from "@genesiscz/utils/work/handlers";
-import { callWorkHere } from "../doors/service";
+import { callWorkDoor } from "../doors";
 
 const OWN_TOOLS = (Object.keys(workMethods) as WorkMethodName[]).filter(
     (name) => workMethods[name].effect === "read" || name === "spot" || name === "reopen"
@@ -39,7 +39,7 @@ async function answer(
     call: CallOptions,
     view: { section?: string; explain?: boolean }
 ) {
-    const reply = await callWorkHere(method, params, call);
+    const reply = await callWorkDoor(method, params, call);
     // The door answers unknown data, so the formatter of this method is widened to match.
     const formatter = workFormatters(view)[method] as Formatter<unknown>;
     return replyToToolAnswer(reply, formatter, mcpDoor);
