@@ -501,6 +501,45 @@ test("a Write always draws and splits the fold: the summary above it counts the 
     expect(open).toContain('Write({"file_path":"out.md","content":"x"})');
 });
 
+// Martin, 2026-12-29: a script that starts with a Write showed its code above the Write only, and the row of the calls
+// after it looked like a script whose code is missing.
+test("the part after a Write says that it goes on and opens the script's code at its own row", async ($, on) => {
+    engine(on, { codemode: { enabled: true, code: "open" } }, []);
+    mock.clock(on);
+    sendScript(on, "Write, then run");
+    on("tool.call", async () => ({ result: { stdout: "ok", stderr: "", interrupted: false, isImage: false } }));
+
+    for await (const _chunk of $.turn.step({ turnId: "t1", index: 0, model: "claude-test-model", messageCount: 1 })) {
+        // The stage notes the REPL call as the stream passes.
+    }
+
+    const write = { file_path: "/work/app/walk.ts", content: "x" };
+    await $.tool.call({ tool: "Write", tool_use_id: "repl_w1", ...write } as unknown as Parameters<
+        Engine["tool"]["call"]
+    >[0]);
+
+    for (const n of [1, 2, 3, 4, 5]) {
+        await $.tool.call({ tool: "Bash", tool_use_id: `repl_b${n}`, command: `echo ${n}` } as unknown as Parameters<
+            Engine["tool"]["call"]
+        >[0]);
+    }
+
+    const code = "await Read(...)";
+    const first = await mountRow($, "repl_w1", "Write", write);
+    expect(await textOf(first)).toContain(code);
+    expect(await textOf(first)).not.toContain("continued");
+
+    const later = await mountRow($, "repl_b1", "Bash", { command: "echo 1" });
+    const closed = await textOf(later);
+    expect(closed).toContain("script continued");
+    expect(closed).toContain("5 calls: Bash 5");
+    expect(closed).not.toContain(code);
+    await later.press({ key: "toolu_s1:1:code" });
+    expect(await textOf(later)).toContain(code);
+    // The first part keeps its own state.
+    expect(await textOf(first)).toContain(code);
+});
+
 test("edits of one file one after another are one row with the whole run's diff", async ($, on) => {
     engine(on, CODE_ON, []);
     mock.clock(on);
