@@ -140,6 +140,7 @@ export async function sendMedia({
     remote: first,
     io,
     again,
+    partBytes = PART_BYTES,
 }: {
     context: PublisherContext;
     endpoints: XEndpoints;
@@ -148,6 +149,7 @@ export async function sendMedia({
     io: UploadIo;
     /** A new upload place, when the old one has ended. */
     again: () => Promise<RemotePost>;
+    partBytes?: number;
 }): Promise<void> {
     let remote = first;
 
@@ -166,14 +168,14 @@ export async function sendMedia({
         await io.moved(remote);
     }
 
-    const count = Math.ceil(clip.bytes / PART_BYTES);
+    const count = Math.ceil(clip.bytes / partBytes);
     let part = Number(remote.data.next ?? 0);
     let tries = 0;
 
     while (remote.data.finalized !== "yes" && part < count) {
         context.signal.throwIfAborted();
-        const from = part * PART_BYTES;
-        const to = Math.min(from + PART_BYTES, clip.bytes);
+        const from = part * partBytes;
+        const to = Math.min(from + partBytes, clip.bytes);
         io.progress(from, clip.bytes);
         const { body, type } = await partBody(clip.path, part, from, to);
         await io.sending(false);

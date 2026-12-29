@@ -67,8 +67,13 @@ const SITES = [
     ["instagram", /\/media_publish$/, () => at.posting.sites.instagram.published],
 ] as const;
 
+// A true kill leaves the lock of a dead process behind, which the matrix only imitates. Two sites show that. Every site
+// and both clicks are played in the matrix, at "the last request arrived, its answer is lost".
 describe("the sender dies between the answer of the site and the record", () => {
-    const clicks = SITES.flatMap((site) => [false, true].map((isNew) => ({ site, isNew })));
+    const clicks = [
+        { site: SITES[0], isNew: false },
+        { site: SITES[2], isNew: true },
+    ];
 
     for (const { site, isNew } of clicks) {
         const [platform, path, made] = site;
@@ -144,8 +149,9 @@ describe("TikTok has the whole file, and then something goes wrong", () => {
 describe("the service dies between the answer of the site and the record", () => {
     const jobs = () => new JobStore(clipsDir("jobs")).list();
 
-    // YouTube keeps the time itself, so the clock sends nothing there.
-    for (const [platform, path, made] of SITES.filter(([name]) => name !== "youtube")) {
+    // YouTube keeps the time itself, so the clock sends nothing there. X cannot say what became of a post, TikTok can.
+    // Instagram's kill at this moment is a cell of the matrix.
+    for (const [platform, path, made] of SITES.filter(([name]) => name === "x" || name === "tiktok")) {
         test(`${platform}: the next service goes on with the job on the disk, and there is one post`, async () => {
             await connect(platform);
             await click({ ...wanted(platform), at: later() });

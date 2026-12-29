@@ -72,7 +72,8 @@ function yesNo(input: { id: string; label: string; value: string | undefined; bl
     };
 }
 
-export function createTikTok(endpoints: TikTokEndpoints = TIKTOK_LIVE): Publisher {
+/** `partBytes` is for a test, which sends a small film in as many parts as a real one has. */
+export function createTikTok(endpoints: TikTokEndpoints = TIKTOK_LIVE, partBytes?: number): Publisher {
     async function whoIs(
         context: Pick<PublisherContext, "http" | "signal" | "withToken">,
         scopes: string[]
@@ -95,7 +96,7 @@ export function createTikTok(endpoints: TikTokEndpoints = TIKTOK_LIVE): Publishe
     }
 
     async function init(context: PublisherContext, bytes: number, content: PostContent): Promise<RemotePost> {
-        const { chunkSize, count } = planParts(bytes);
+        const { chunkSize, count } = planParts(bytes, partBytes);
         const source_info = {
             source: "FILE_UPLOAD",
             video_size: bytes,
@@ -380,7 +381,15 @@ export function createTikTok(endpoints: TikTokEndpoints = TIKTOK_LIVE): Publishe
         prepare: (context, clip, content) => init(context, clip.bytes, content),
 
         upload: (context, clip, content, remote, io) =>
-            sendParts({ context, endpoints, clip, remote, io, again: () => init(context, clip.bytes, content) }),
+            sendParts({
+                context,
+                endpoints,
+                clip,
+                remote,
+                io,
+                partBytes,
+                again: () => init(context, clip.bytes, content),
+            }),
 
         // TikTok goes on by itself after the last part.
         publish: async (_, remote) => remote,

@@ -2,7 +2,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { holePlaces, holesOf, type MediaHole, missingSec } from "@genesiscz/utils/video/holes";
 import { z } from "zod";
 import { readCacheFile, writeJsonFile } from "./json-file";
-import { movieMark } from "./movie-mark";
+import { movieMark, unlessRefused } from "./movie-mark";
 
 const VERSION = 2;
 export const WITH_HOLES = "holes";
@@ -36,7 +36,7 @@ export async function movieHoles(movie: string, signal?: AbortSignal): Promise<M
     let holes: MediaHole[];
 
     try {
-        holes = await holesOf(movie, { signal });
+        holes = await unlessRefused("holes", movie, () => holesOf(movie, { signal }));
     } catch (error) {
         signal?.throwIfAborted();
         logger.warn({ error, movie }, "[clips] nobody knows whether this movie has holes");

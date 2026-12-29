@@ -4,24 +4,24 @@ import type { ClipFile, PublisherContext, RemotePost, UploadIo } from "../types"
 import { callTikTok, type TikTokEndpoints } from "./api";
 
 /** Each part 5 to 64 MB, the last one up to 128 MB with the rest in it; a file under 5 MB goes whole. */
-const PART_BYTES = 10_000_000;
+export const PART_BYTES = 10_000_000;
 const PART_TIMEOUT_MS = 5 * 60_000;
 const TRIES = 4;
 
-export function planParts(bytes: number): { chunkSize: number; count: number } {
-    const chunkSize = Math.min(bytes, PART_BYTES);
+export function planParts(bytes: number, partBytes = PART_BYTES): { chunkSize: number; count: number } {
+    const chunkSize = Math.min(bytes, partBytes);
     return { chunkSize, count: Math.floor(bytes / chunkSize) };
 }
 
-export function partRange(bytes: number, index: number): { from: number; to: number } {
-    const { chunkSize, count } = planParts(bytes);
+export function partRange(bytes: number, index: number, partBytes = PART_BYTES): { from: number; to: number } {
+    const { chunkSize, count } = planParts(bytes, partBytes);
     const from = index * chunkSize;
     return { from, to: index === count - 1 ? bytes : from + chunkSize };
 }
 
 /** The part after the received bytes, or null when they end inside a part. TikTok's header may name the last byte. */
-export function nextPart(bytes: number, received: number): number | null {
-    const { chunkSize, count } = planParts(bytes);
+export function nextPart(bytes: number, received: number, partBytes = PART_BYTES): number | null {
+    const { chunkSize, count } = planParts(bytes, partBytes);
 
     if (received >= bytes - 1) {
         return count;
@@ -76,6 +76,7 @@ export async function sendParts({
     remote: first,
     io,
     again,
+    partBytes = PART_BYTES,
 }: {
     context: PublisherContext;
     endpoints: TikTokEndpoints;
@@ -84,9 +85,10 @@ export async function sendParts({
     io: UploadIo;
     /** Asks for a new upload address, when the old one has ended. */
     again: () => Promise<RemotePost>;
+    partBytes?: number;
 }): Promise<void> {
     const { http, host, signal } = context;
-    const { count } = planParts(clip.bytes);
+    const { count } = planParts(clip.bytes, partBytes);
     const file = Bun.file(clip.path);
     let remote = first;
     let tries = 0;
@@ -101,7 +103,7 @@ export async function sendParts({
             return count;
         }
 
-        const next = nextPart(clip.bytes, received);
+        const next = nextPart(clip.bytes, received, partBytes);
         return next ?? restart();
     };
     const restart = async (): Promise<number> => {
@@ -126,7 +128,7 @@ export async function sendParts({
 
         const isLast = part === count - 1;
         await io.sending(isLast);
-        const { from, to } = partRange(clip.bytes, part);
+        const { from, to } = partRange(clip.bytes, part, partBytes);
         io.progress(from, clip.bytes);
         let status = 0;
 

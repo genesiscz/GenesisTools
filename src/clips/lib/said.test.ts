@@ -161,6 +161,13 @@ describe("the words of a clip as they are now", () => {
         learnWords("streamer-said", [{ was: "quér", now: "kvér" }], { now: before });
         expect(saidLines(movie)?.[0].fixed).toBe(false);
         learnWords("streamer-said", [{ was: "quér", now: "kvér" }], { now: before });
+        // Two corrections are enough for a word that the dictionary lacks. Its own file: only macOS ships one.
+        const dictionary = join(movie, "..", "words");
+        writeFileSync(dictionary, "house\n");
+        const transcriptPath = join(movie, "..", "movie.transcript.json");
+        expect(heardListFor("streamer-said", transcriptPath, dictionary)).toHaveLength(1);
+        // Asked for with "always", it needs no dictionary, so the lines show it on every system.
+        learnWords("streamer-said", [{ was: "quér", now: "kvér" }], { now: before, always: true });
         expect(saidLines(movie)?.[0]).toMatchObject({ text: "si kvér", fixed: "from his list" });
 
         const old = new Date(before.getTime() - 60_000);

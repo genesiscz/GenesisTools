@@ -9,7 +9,7 @@ import { planRows } from "../post-place";
 import { type PostRequest, previewPost } from "../post-preview";
 import { listPosts, postLockPath, readPost } from "../post-record";
 import { startPost } from "../posting";
-import { CHANNEL_ID, CLIP_ID, fakePosting, saveTestClip, type TestPosting } from "../test-posting";
+import { CHANNEL_ID, CLIP_ID, fakePosting, SMALL_PART_BYTES, saveTestClip, type TestPosting } from "../test-posting";
 import type { Event, MatrixSite, Moment } from "./matrix";
 
 const HOUR = 3_600_000;
@@ -37,7 +37,7 @@ export type WireSite = Exclude<MatrixSite, "manual">;
 
 export const SITES: Record<WireSite, SiteFacts> = {
     tiktok: {
-        bytes: 20_000_000,
+        bytes: 2 * SMALL_PART_BYTES,
         settings: { way: "direct", privacy: "PUBLIC_TO_EVERYONE" },
         login: {
             method: "browser",
@@ -61,7 +61,7 @@ export const SITES: Record<WireSite, SiteFacts> = {
         made: ({ sites }) => sites.instagram.published,
     },
     x: {
-        bytes: 5 * 1024 * 1024,
+        bytes: SMALL_PART_BYTES + 250,
         login: { method: "browser", values: () => ({ clientId: "fake-id" }) },
         first: /^X upload place$/,
         part: /^X upload, part/,
@@ -71,7 +71,7 @@ export const SITES: Record<WireSite, SiteFacts> = {
         made: ({ sites }) => sites.x.posts.length,
     },
     youtube: {
-        bytes: 9 * 1024 * 1024,
+        bytes: SMALL_PART_BYTES + 125,
         settings: { privacy: "public", kids: "no" },
         login: { method: "browser", values: () => ({ clientId: "fake-id", clientSecret: "fake-secret" }) },
         first: /^YouTube upload place$/,
@@ -105,7 +105,7 @@ export interface Played {
 
 /** A clip, the fake sites and one post that something happens to. The caller holds an empty test home. */
 export async function playCell(site: MatrixSite, moment: Moment, event: Event): Promise<Played> {
-    const posting = fakePosting();
+    const posting = fakePosting({}, undefined, undefined, SMALL_PART_BYTES);
 
     try {
         return site === "manual"

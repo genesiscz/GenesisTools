@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { endPrograms, noteChild } from "@genesiscz/utils/process/child-scope";
-import { descendantPids } from "@genesiscz/utils/process/processes";
+import { descendantPids, readProcess } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import { wholeProject } from "@genesiscz/utils/recording-editor/project";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
@@ -90,6 +90,9 @@ function queueWith(change: Partial<MacNow> = {}) {
     });
     return { queue, heard, facts };
 }
+
+/** A killed program that nobody has collected yet still stands in the table, as on Linux, and lives no more. */
+const lives = (pid: number) => readProcess(pid)?.zombie === false;
 
 const untilStopped = (signal: AbortSignal) =>
     new Promise<never>((_done, stop) => signal.addEventListener("abort", () => stop(signal.reason), { once: true }));
@@ -244,13 +247,14 @@ describe("Stop all", () => {
         return child.exited;
     }
 
-    test("two seconds later no program lives but the post, and Go on takes each job up once", async () => {
+    test("Stop all ends every program but the post's, and Go on takes each job up once", async () => {
         const { queue, facts } = queueWith();
         const began: string[] = [];
         let isPosted = () => {};
         const posted = new Promise<void>((done) => {
             isPosted = done;
         });
+        let postPid = 0;
         /** The first try hangs until it is stopped; the next one ends at once. */
         const once = async (name: string, hang: () => Promise<unknown>) => {
             began.push(name);
@@ -295,6 +299,7 @@ describe("Stop all", () => {
             run: async ({ signal }: { signal: AbortSignal }) => {
                 began.push("post");
                 const child = Bun.spawn(["/bin/sleep", "300"], { env: process.env });
+                postPid = child.pid;
                 noteChild(child.pid);
                 await posted;
                 child.kill("SIGKILL");
@@ -305,14 +310,17 @@ describe("Stop all", () => {
         });
         await until("all began", () => ["load", "scan", "order", "post"].every((name) => began.includes(name)));
         await until("their programs", () => descendantPids(process.pid).length >= 7);
+        // Read before the stop: a program whose shell ended first is no descendant any more, and may still run.
+        const started = descendantPids(process.pid);
 
         facts.paused = true;
         queue.stopAll();
         queue.look();
         expect(workLine(queue)).toMatchObject({ say: "Stopping…", stopping: true, paused: true });
-        await Bun.sleep(1900);
-        // Only the one program of the post is left.
-        expect(descendantPids(process.pid)).toHaveLength(1);
+        const left = () => started.filter(lives);
+        // Only the one program of the post is left. WorkRegister ends the others after one second.
+        await until("only the post's program", () => left().join() === String(postPid), 10_000);
+        await until("the stopped jobs", () => !workLine(queue).stopping, 10_000);
         const line = workLine(queue);
         expect(line).toMatchObject({ stopping: false, running: 1, waiting: 4 });
         expect(line.say).toBe("You stopped all work. A post is on its way to TikTok and cannot be stopped.");
@@ -406,8 +414,7 @@ describe("Stop all", () => {
         await client.call("clip.export", { clipId: "v-1" });
         await until("the renderer", () => calls().some((line) => line.startsWith("renderer")));
         await stopAll();
-        await Bun.sleep(1900);
-        expect(descendantPids(child.pid)).toEqual([]);
+        await until("the renderer is ended", () => !descendantPids(child.pid).some(lives), 10_000);
         expect(readdirSync(join(clipDir("v-1"), "exports"))).toEqual([]);
         writeFileSync(clipsDir("finish"), "");
         await goOn();

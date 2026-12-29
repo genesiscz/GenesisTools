@@ -72,7 +72,7 @@ const price = (amount: number) => `$${amount.toFixed(3)}`;
 const priceOf = (caption: string) => (linksIn(caption).length > 0 ? X_PRICES.postWithLink : X_PRICES.post);
 const premiumOf = (account: AccountView | null) => account?.facts.premium === true;
 
-export function createX(endpoints: XEndpoints = X_LIVE, port?: number): Publisher {
+export function createX(endpoints: XEndpoints = X_LIVE, port?: number, partBytes?: number): Publisher {
     const seen = new Map<string, { at: number; view: AccountView }>();
 
     async function whoIs(context: Pick<PublisherContext, "http" | "signal" | "withToken">) {
@@ -363,7 +363,7 @@ export function createX(endpoints: XEndpoints = X_LIVE, port?: number): Publishe
 
         upload(context, clip, content, remote, io) {
             const again = () => this.prepare(context, clip, content);
-            return sendMedia({ context, endpoints, clip, remote, io, again });
+            return sendMedia({ context, endpoints, clip, remote, io, again, partBytes });
         },
 
         async publish(context, remote, io) {

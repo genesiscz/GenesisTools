@@ -3,7 +3,7 @@ import type { Levels } from "./cut-edges";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { soundLevels } from "./loudness";
 import { holesStamp, movieHoles } from "./movie-holes";
-import { movieMark } from "./movie-mark";
+import { movieMark, unlessRefused } from "./movie-mark";
 
 const levelsSchema = z.object({
     version: z.literal(1),
@@ -34,7 +34,9 @@ export async function levelsOf(movie: string, signal?: AbortSignal): Promise<Lev
         return { fromSec: 0, ...saved };
     }
 
-    const db = await soundLevels({ path: movie, windowSec: LEVEL_STEP_SEC, signal });
+    const db = await unlessRefused("levels", movie, () =>
+        soundLevels({ path: movie, windowSec: LEVEL_STEP_SEC, signal })
+    );
     const next = { version: 1 as const, mark, stepSec: LEVEL_STEP_SEC, input: holesStamp(movie), db };
     return { fromSec: 0, ...writeJsonFile(levelsPathFor(movie), levelsSchema, next) };
 }

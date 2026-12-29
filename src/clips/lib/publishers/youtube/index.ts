@@ -25,7 +25,7 @@ const channelSchema = z.object({
         .default([]),
 });
 
-export function createYouTube(endpoints: YouTubeEndpoints = YOUTUBE_LIVE): Publisher {
+export function createYouTube(endpoints: YouTubeEndpoints = YOUTUBE_LIVE, partBytes?: number): Publisher {
     async function channelOf(context: Pick<PublisherContext, "http" | "signal" | "withToken">) {
         const { items } = await context.withToken((token) =>
             callYouTube({
@@ -198,7 +198,8 @@ export function createYouTube(endpoints: YouTubeEndpoints = YOUTUBE_LIVE): Publi
                 data: { ...remote.data, privacy: content.publishAt ? "public" : (content.settings.privacy ?? "") },
             })),
 
-        upload: (context, clip, content, remote, io) => sendVideo({ context, endpoints, clip, content, remote, io }),
+        upload: (context, clip, content, remote, io) =>
+            sendVideo({ context, endpoints, clip, content, remote, io, partBytes }),
 
         async publish(context, remote, io) {
             const { videoId, picture, pictureDone } = remote.data;
