@@ -35,7 +35,8 @@ private final class ClipsBench {
     init(_ request: ClipsRequest, output: String) {
         self.request = request
         bench = BenchRun(output: output, only: request.only)
-        let suite = "com.genesiscz.genesistools.clips-bench.\(getpid())"
+        // A path as the name: a suite with a new name for each run would stay in ~/Library/Preferences for ever.
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("clips-bench-\(UUID().uuidString)").path
         let defaults = UserDefaults(suiteName: suite) ?? .standard
         for (key, value) in UserDefaults.standard.dictionaryRepresentation() where ["clips.", "featureSettings.appearance."].contains(where: key.hasPrefix) {
             defaults.set(value, forKey: key)
