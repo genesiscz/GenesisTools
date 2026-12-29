@@ -12,6 +12,7 @@ import {
     approvalDenyReason,
     createRmRequest,
     DEFAULT_APPROVAL_DEPS,
+    freshMeasurement,
     hardDenyReason,
     kickDrainer,
     listRmRequests,
@@ -55,6 +56,8 @@ import {
     waitingPutBack,
     waitingPutBackLine,
 } from "../lib/approve";
+import { freesNote } from "../lib/display";
+import { measureFreeable } from "../lib/freeable";
 import {
     buildRequestViews,
     renderPickerLegend,
@@ -82,7 +85,10 @@ function approvalLines(
 ) {
     const lines = entries.map(({ wanted }, index) => {
         const bytes = sizes[index];
-        const size = bytes === undefined ? "" : `  ${formatBytes(bytes)}`;
+        const own = loadRmMeasurementOf(request.id, wanted);
+        const fresh = own ? freshMeasurement({ requestId: request.id, items: [own] }, wanted) : null;
+        const frees = freesNote([{ bytes, freeable: fresh?.freeable }]);
+        const size = bytes === undefined ? "" : `  ${formatBytes(bytes)}${frees ? `, ${frees}` : ""}`;
 
         if (cameBack(wanted)) {
             return `${shown(wanted.path, ctx.cwd)}${size}  (${CAME_BACK_REASON}: ${wanted.stored})`;
@@ -136,6 +142,24 @@ function pickRequests(flags: RequestsFlags, now: Date): RmRequest[] {
 /** The size a listing shows for a path: the measurement pass's number, else the one an older aside move recorded. */
 function listedSize(request: RmRequest, target: RmRequestTarget): number | undefined {
     return loadRmMeasurementOf(request.id, target)?.bytes ?? target.bytes;
+}
+
+function listedFreeable(request: RmRequest, target: RmRequestTarget): number | undefined {
+    return loadRmMeasurementOf(request.id, target)?.freeable;
+}
+
+const LISTED = { sizeOf: listedSize, freeableOf: listedFreeable };
+
+/** A request as `--json` prints it: each path with its size and, when the pass could tell, what deleting it frees. */
+function withSizes(request: RmRequest) {
+    return {
+        ...request,
+        targets: request.targets.map((target) => ({
+            ...target,
+            bytes: listedSize(request, target),
+            freeable: listedFreeable(request, target),
+        })),
+    };
 }
 
 /** Runs `decide` while this process holds request `id`'s decision lock; a busy request prints `busyLine` and returns false. */
@@ -695,7 +719,7 @@ async function pickAndDecide(ctx: RunContext): Promise<void> {
     }
 
     const now = new Date();
-    const views = buildRequestViews(requests, { sizeOf: listedSize }).sort(
+    const views = buildRequestViews(requests, LISTED).sort(
         (a, b) =>
             (a.request.caller?.sessionId ?? "").localeCompare(b.request.caller?.sessionId ?? "") ||
             a.request.createdAt.localeCompare(b.request.createdAt)
@@ -995,11 +1019,11 @@ export function registerRequestCommands(program: Command): void {
                 }
 
                 if (flags.json) {
-                    out.result(request);
+                    out.result(withSizes(request));
                     return;
                 }
 
-                const [view] = buildRequestViews([request], { sizeOf: listedSize, coverage: coverageOf(ctx) });
+                const [view] = buildRequestViews([request], { ...LISTED, coverage: coverageOf(ctx) });
                 out.println(view ? renderRequestDetail(view, now).join("\n") : "");
                 return;
             }
@@ -1007,7 +1031,7 @@ export function registerRequestCommands(program: Command): void {
             const requests = pickRequests(flags, now);
 
             if (flags.json) {
-                out.result(requests);
+                out.result(requests.map(withSizes));
                 return;
             }
 
@@ -1016,7 +1040,7 @@ export function registerRequestCommands(program: Command): void {
                 return;
             }
 
-            const views = buildRequestViews(requests, { sizeOf: listedSize, coverage: coverageOf(ctx) });
+            const views = buildRequestViews(requests, { ...LISTED, coverage: coverageOf(ctx) });
 
             if (flags.long) {
                 out.println(views.map((view) => renderRequestDetail(view, now).join("\n")).join("\n\n"));
@@ -1121,7 +1145,7 @@ export function registerRequestCommands(program: Command): void {
         )
         .argument("<id>", "the request id")
         .action(async (id: string) => {
-            const result = await measureRmRequest(id);
+            const result = await measureRmRequest(id, { freeable: measureFreeable });
             out.println(
                 result.busy
                     ? `Request ${id} is measured by another run.`

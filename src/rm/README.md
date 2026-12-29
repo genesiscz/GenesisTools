@@ -366,6 +366,17 @@ that still runs, or walked by `approve` itself), and the total under the rows ap
 facts follow the same way. The typed code prints the sizes as they come. Only the dialog (the fallback when
 GenesisTools.app cannot ask) cannot change once it shows, so it lists only the sizes known when it opened.
 
+#### What a delete frees
+
+A size is what `du` counts, so an APFS clone counts in full although deleting it frees nothing while another copy
+holds its blocks. After the sizes, the measurement pass also works out what the delete frees (the `du` clone engine,
+one scan at a time, 120 s per path, never downloading cloud files). `tools rm requests`, the terminal approval and
+`--json` (`freeable`) show it, as `124.6 GB  frees 0.7 GB`, only when it is below 90% of the size, and
+`--sort size` orders by it. For several paths it reads `frees at least`: blocks two of them share count for neither.
+The window shows it in the row's reason when it was known at open time. There is none off macOS or APFS, or when the
+tree could not be read whole. It does not see a clone that was changed afterwards and still shares some blocks with a
+copy outside the tree, so it can read high there.
+
 ### The trash and the drain
 
 - Items go to `/tmp/GenesisTools/rm/<batch>/` (setting `trash-root`; it must contain a `GenesisTools` folder). A
