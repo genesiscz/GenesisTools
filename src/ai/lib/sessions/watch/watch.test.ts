@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { AgentParent, AgentsTree } from "@app/hub/lib/agents/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { AgentSessionRow } from "../agent-session-rows";
-import { closedSessions, selectSessions, withProcess } from "./active";
+import { closedSessions, isRunning, selectSessions, withProcess } from "./active";
 import { watchRunSettings } from "./args";
 import { eventLine, renderEvent } from "./format";
 import type { WatchSource } from "./source";
@@ -62,6 +62,15 @@ describe("selectSessions", () => {
         );
 
         expect(picked.map(({ row }) => row.sessionId)).toEqual(["aaaaaa01", "cccccc03"]);
+    });
+
+    test("a session that only one reader sees running is in, and its exit is not reported", () => {
+        const missedByScan = source([row("aaaaaa01", 300, { alive: true })], [parent("aaaaaa01", false)]);
+        const picked = selectSessions(missedByScan, { sinceMs: 20 * MIN, now: NOW });
+
+        expect(picked.map(({ row }) => row.sessionId)).toEqual(["aaaaaa01"]);
+        expect(closedSessions({ source: missedByScan, sinceMs: 0, now: NOW, sessionIds: ["aaaaaa01"] })).toEqual([]);
+        expect(isRunning({ row: row("bbbbbb02", 1, { alive: false }), parent: parent("bbbbbb02", false) })).toBe(false);
     });
 
     test("host and session filters", () => {
