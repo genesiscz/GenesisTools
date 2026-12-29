@@ -896,11 +896,13 @@ export function execCallWithoutDeadline(node: SgNode): boolean {
 
 /** The service door of this machine's store: a name of its two calls, or its module as a whole. */
 const LOCAL_DOOR_CALLS = /\b(?:callWorkHere|depositWorkHere)\b/;
-const LOCAL_DOOR_WHOLE = /(?:\*\s+as\s+\w+\s+from|^import\()\s*["'][^"']*doors\/service["']/;
+const LOCAL_DOOR_WHOLE =
+    /(?:\*(?:\s+as\s+[\w$]+)?\s*from|^(?:import|require)\()\s*["'`][^"'`]*doors\/service(?:\.[jt]s)?["'`]/;
+const LOCAL_DOOR_LOADERS = new Set(["import", "require"]);
 
 export function importsLocalWorkDoor(text: string, node: SgNode): boolean {
     if (node.kind() === "call_expression") {
-        return node.field("function")?.text() === "import" && LOCAL_DOOR_WHOLE.test(text);
+        return LOCAL_DOOR_LOADERS.has(node.field("function")?.text() ?? "") && LOCAL_DOOR_WHOLE.test(text);
     }
 
     return LOCAL_DOOR_CALLS.test(text) || LOCAL_DOOR_WHOLE.test(text);
@@ -920,7 +922,7 @@ const RULES: Rule[] = [
                 any: [
                     { kind: "import_statement" },
                     { kind: "export_statement", has: { kind: "string" } },
-                    { kind: "call_expression", has: { field: "function", regex: "^import$" } },
+                    { kind: "call_expression", has: { field: "function", regex: "^(?:import|require)$" } },
                 ],
             },
         },
