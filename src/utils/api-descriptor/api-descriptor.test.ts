@@ -381,4 +381,51 @@ describe("toCliCommands", () => {
         ]);
         await expect(run(["edit", "x", "--no-title"])).rejects.toThrow();
     });
+
+    test("a word written with dots takes every word that follows, and the default method needs no name", async () => {
+        const { Command } = await import("commander");
+        const api = defineApi({
+            id: "demo",
+            global: "demo",
+            title: "Demo",
+            summary: "A demo.",
+            methods: [
+                defineMethod({
+                    name: "read",
+                    params: z.object({ refs: z.array(z.string()), depth: z.number().optional() }),
+                    result: z.unknown(),
+                    effect: "read",
+                    doc: "Read.",
+                }),
+                defineMethod({
+                    name: "status",
+                    params: z.object({}),
+                    result: z.unknown(),
+                    effect: "read",
+                    doc: "Status.",
+                }),
+            ],
+        });
+        const calls: [string, Record<string, unknown>][] = [];
+        const run = async (argv: string[]) => {
+            const program = new Command().exitOverride();
+            toCliCommands(api, program, {
+                positional: { read: ["refs..."] },
+                defaultMethod: "read",
+                run: async (method, params) => {
+                    calls.push([method, params]);
+                },
+            });
+            await program.parseAsync(argv, { from: "user" });
+        };
+
+        await run(["read", "a", "b,c", "--depth", "2"]);
+        await run(["a", "b"]);
+        await run(["status"]);
+        expect(calls).toEqual([
+            ["read", { refs: ["a", "b", "c"], depth: 2 }],
+            ["read", { refs: ["a", "b"] }],
+            ["status", {}],
+        ]);
+    });
 });
