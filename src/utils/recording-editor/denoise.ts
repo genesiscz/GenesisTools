@@ -32,9 +32,19 @@ export const denoiseSchema = z.object({
 });
 export type DenoiseSettings = z.infer<typeof denoiseSchema>;
 
+/** `afftdn` answers this much late, at every sample rate (measured at 16, 24, 44.1 and 48 kHz). */
+const AFFTDN_LATE_SEC = 0.025;
+
 const DENOISE_FILTERS: Record<DenoiseMethod, (reductionDb: number) => string> = {
-    // nf: the noise floor it starts from (dB); tn: it keeps tracking the noise, which suits a room that changes.
-    afftdn: (reductionDb) => `afftdn=nr=${reductionDb}:nf=-50:tn=1`,
+    // nf: the noise floor it starts from (dB); tn: it keeps tracking the noise, which suits a room that changes. Around
+    // it: some silence at the end, so that nothing of the sound stays inside the filter, and its delay taken back.
+    afftdn: (reductionDb) =>
+        [
+            `apad=pad_dur=${AFFTDN_LATE_SEC}`,
+            `afftdn=nr=${reductionDb}:nf=-50:tn=1`,
+            `atrim=start=${AFFTDN_LATE_SEC}`,
+            `asetpts=PTS-${AFFTDN_LATE_SEC}/TB`,
+        ].join(","),
 };
 
 /** The filter for one audio track: its own strength when it has one, else the settings' `reductionDb`. */
@@ -77,7 +87,33 @@ export function denoisedSourceArgv(options: {
     ];
 }
 
+/** The number of sound tracks of a file that was asked before, until the file changes. A page asks for sixty at once. */
+const trackCounts = new Map<string, { stamp: string; count: number }>();
+const MOST_COUNTS = 500;
+
 export async function audioTrackCount(source: string): Promise<number> {
+    const file = statSync(source, { throwIfNoEntry: false });
+    const stamp = file ? `${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}` : null;
+    const known = trackCounts.get(source);
+
+    if (stamp && known?.stamp === stamp) {
+        return known.count;
+    }
+
+    const count = await probeTrackCount(source);
+
+    if (stamp) {
+        if (trackCounts.size >= MOST_COUNTS) {
+            trackCounts.clear();
+        }
+
+        trackCounts.set(source, { stamp, count });
+    }
+
+    return count;
+}
+
+async function probeTrackCount(source: string): Promise<number> {
     const stdout = await runVideoCommand({
         command: [
             "ffprobe",
@@ -96,11 +132,13 @@ export async function audioTrackCount(source: string): Promise<number> {
     return stdout.split("\n").filter((line) => line.trim()).length;
 }
 
-/** `.denoise/<stem>-<hash>.mp4` beside the source: the hash covers the source's size and time and the settings. */
+/** `.denoise/<stem>-<hash>.mp4` beside the source: the hash covers the source's size and time, the settings and the filter. */
 export function denoisedSourcePath(source: string, settings: DenoiseSettings): string {
     const stat = statSync(source);
     const key = createHash("sha256")
-        .update(SafeJSON.stringify({ size: stat.size, mtimeMs: stat.mtimeMs, settings }))
+        .update(
+            SafeJSON.stringify({ size: stat.size, mtimeMs: stat.mtimeMs, settings, filter: denoiseFilter(settings, 0) })
+        )
         .digest("hex")
         .slice(0, 12);
     return join(dirname(source), ".denoise", `${basename(source, extname(source))}-${key}.mp4`);

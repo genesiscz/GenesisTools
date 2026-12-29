@@ -1,6 +1,7 @@
 import { handleHandlers, toRpcTable } from "@genesiscz/utils/api-descriptor";
 import { logger } from "@genesiscz/utils/logger";
 import type { EditProject } from "@genesiscz/utils/recording-editor/project";
+import { styleHandlers } from "@genesiscz/utils/recording-editor/style-library/methods";
 import type { RpcCallContext } from "@genesiscz/utils/rpc/peer";
 import { type ServiceHost, startServiceHost } from "@genesiscz/utils/rpc/service-host";
 import type { RpcConnection } from "@genesiscz/utils/rpc/socket-server";
@@ -17,7 +18,7 @@ import {
     withEditSession,
 } from "./edit-session";
 import { ConnectedAppHost, type HeadlessDeps, HeadlessHost, type HostCallContext, type RecorderHost } from "./host";
-import { listLibrary } from "./library";
+import { listLibrary, runFaceProcess } from "./library";
 import { searchLibrary } from "./moments";
 import { setRecorderHostResolver } from "./service-client";
 import {
@@ -38,6 +39,7 @@ import {
     serviceApi,
     serviceSocketPath,
 } from "./service-protocol";
+import { renderLooks } from "./style-render";
 import { Movie, moviesApi } from "./toolset";
 
 const { log } = logger.scoped("recorder-service");
@@ -284,6 +286,10 @@ export async function startRecorderService(options: RecorderServiceOptions = {})
     const version = protocolVersion(allMethods);
 
     const serviceHandlers = toRpcTable<typeof serviceApi, HandlerContext>(serviceApi, {
+        ...styleHandlers({
+            render: renderLooks(options.headless?.runFace ?? runFaceProcess),
+            signalOf: ({ context }: HandlerContext) => context.signal,
+        }),
         hello: (params, { connection }: HandlerContext) => {
             if (params.protocol !== SERVICE_PROTOCOL) {
                 throw new RpcError(

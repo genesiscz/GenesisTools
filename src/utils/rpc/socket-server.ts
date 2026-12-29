@@ -47,6 +47,8 @@ export interface RpcSocketServerOptions<S> {
     logFields?: Record<string, unknown>;
     /** A method whose newer call on a connection cancels its older ones (`RpcPeerOptions.supersedes`). */
     supersedes?: (method: string) => string | undefined;
+    /** A method that is answered beside the queue of its connection (`RpcPeerOptions.ahead`). */
+    ahead?: (method: string) => boolean;
 }
 
 class Connection<S> implements RpcConnection<S> {
@@ -63,11 +65,13 @@ class Connection<S> implements RpcConnection<S> {
             logFields?: Record<string, unknown>;
             call: (connection: Connection<S>, call: Omit<RpcCall<S>, "connection">) => Promise<unknown>;
             supersedes?: (method: string) => string | undefined;
+            ahead?: (method: string) => boolean;
         }
     ) {
         this.peerPid = unixSocketPeerPid(socket);
         this.peer = new RpcPeer({
             ...(options.supersedes ? { supersedes: options.supersedes } : {}),
+            ...(options.ahead ? { ahead: options.ahead } : {}),
             write: (bytes) => socket.write(bytes),
             // A subscriber that stopped reading is disconnected; the recording or service it watched goes on.
             onBacklogFull: () => socket.end(),
@@ -118,6 +122,7 @@ export class RpcSocketServer<S> {
             logFields: options.logFields,
             call: (connection: Connection<S>, call: Omit<RpcCall<S>, "connection">) => this.answer(connection, call),
             ...(options.supersedes ? { supersedes: options.supersedes } : {}),
+            ...(options.ahead ? { ahead: options.ahead } : {}),
         };
         this.listener = Bun.listen<Connection<S>>({
             unix: options.socket,

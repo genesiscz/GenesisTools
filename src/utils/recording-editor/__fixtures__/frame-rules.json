@@ -394,6 +394,7 @@
             "clip": "c2",
             "atUs": 4000000,
             "kind": "none",
+            "look": "cut",
             "ms": 300,
             "halfUs": 0,
             "own": false
@@ -456,6 +457,7 @@
             "clip": "c3",
             "atUs": 6000000,
             "kind": "crossfade",
+            "look": "crossfade",
             "ms": 600,
             "halfUs": 300000,
             "own": false
@@ -524,6 +526,7 @@
             "clip": "c2",
             "atUs": 1000000,
             "kind": "zoom",
+            "look": "zoom",
             "ms": 1000,
             "halfUs": 200000,
             "own": false
@@ -532,6 +535,7 @@
             "clip": "c3",
             "atUs": 1400000,
             "kind": "blur",
+            "look": "blur",
             "ms": 2000,
             "halfUs": 200000,
             "own": true
@@ -600,6 +604,7 @@
             "clip": "c2",
             "atUs": 2000000,
             "kind": "none",
+            "look": "cut",
             "ms": 300,
             "halfUs": 0,
             "own": true
@@ -608,6 +613,7 @@
             "clip": "c3",
             "atUs": 4000000,
             "kind": "crossfade",
+            "look": "crossfade",
             "ms": 400,
             "halfUs": 200000,
             "own": false
@@ -664,6 +670,7 @@
             "clip": "c2",
             "atUs": 500000,
             "kind": "crossfade",
+            "look": "crossfade",
             "ms": 600,
             "halfUs": 250000,
             "own": false
@@ -726,6 +733,7 @@
             "clip": "c2",
             "atUs": 2000000,
             "kind": "crossfade",
+            "look": "crossfade",
             "ms": 300,
             "halfUs": 150000,
             "own": false

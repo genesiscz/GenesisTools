@@ -162,6 +162,171 @@
         "width": 2336,
         "height": 1752
       }
+    },
+    {
+      "name": "an upright movie on an upright canvas keeps its size",
+      "source": {
+        "width": 1080,
+        "height": 1920
+      },
+      "export": {
+        "codec": "h264",
+        "maxHeight": 0
+      },
+      "aspect": "9:16",
+      "nominalFps": 30,
+      "fps": 30,
+      "canvas": {
+        "width": 1080,
+        "height": 1920
+      }
+    },
+    {
+      "name": "an upright movie on an upright canvas at an asked size",
+      "source": {
+        "width": 1080,
+        "height": 1920
+      },
+      "export": {
+        "codec": "h264",
+        "maxHeight": 0,
+        "size": {
+          "width": 1080,
+          "height": 1920
+        }
+      },
+      "aspect": "9:16",
+      "nominalFps": 30,
+      "fps": 30,
+      "canvas": {
+        "width": 1080,
+        "height": 1920
+      }
+    },
+    {
+      "name": "an upright movie on an upright canvas capped at 720",
+      "source": {
+        "width": 1080,
+        "height": 1920
+      },
+      "export": {
+        "codec": "h264",
+        "maxHeight": 720
+      },
+      "aspect": "9:16",
+      "nominalFps": 30,
+      "fps": 30,
+      "canvas": {
+        "width": 720,
+        "height": 1280
+      }
+    },
+    {
+      "name": "a small upright movie is not made larger by a cap",
+      "source": {
+        "width": 720,
+        "height": 1280
+      },
+      "export": {
+        "codec": "h264",
+        "maxHeight": 1080
+      },
+      "aspect": "9:16",
+      "nominalFps": 30,
+      "fps": 30,
+      "canvas": {
+        "width": 720,
+        "height": 1280
+      }
+    },
+    {
+      "name": "an odd upright size",
+      "source": {
+        "width": 1081,
+        "height": 1921
+      },
+      "export": {
+        "codec": "h264",
+        "maxHeight": 0
+      },
+      "aspect": "9:16",
+      "nominalFps": 30,
+      "fps": 30,
+      "canvas": {
+        "width": 1080,
+        "height": 1920
+      }
+    },
+    {
+      "name": "a phone narrower than 9:16 keeps its height",
+      "source": {
+        "width": 886,
+        "height": 1920
+      },
+      "export": {
+        "codec": "h264",
+        "maxHeight": 0
+      },
+      "aspect": "9:16",
+      "nominalFps": 30,
+      "fps": 30,
+      "canvas": {
+        "width": 1080,
+        "height": 1920
+      }
+    },
+    {
+      "name": "a square movie on an upright canvas",
+      "source": {
+        "width": 1080,
+        "height": 1080
+      },
+      "export": {
+        "codec": "h264",
+        "maxHeight": 0
+      },
+      "aspect": "9:16",
+      "nominalFps": 30,
+      "fps": 30,
+      "canvas": {
+        "width": 1080,
+        "height": 1920
+      }
+    },
+    {
+      "name": "an upright movie on a wide canvas",
+      "source": {
+        "width": 1080,
+        "height": 1920
+      },
+      "export": {
+        "codec": "h264",
+        "maxHeight": 0
+      },
+      "aspect": "16:9",
+      "nominalFps": 30,
+      "fps": 30,
+      "canvas": {
+        "width": 3412,
+        "height": 1920
+      }
+    },
+    {
+      "name": "an upright movie of its own shape is capped by its height",
+      "source": {
+        "width": 1080,
+        "height": 1920
+      },
+      "export": {
+        "codec": "h264",
+        "maxHeight": 1080
+      },
+      "nominalFps": 30,
+      "fps": 30,
+      "canvas": {
+        "width": 606,
+        "height": 1080
+      }
     }
   ]
 }

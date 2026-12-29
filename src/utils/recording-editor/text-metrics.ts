@@ -61,6 +61,11 @@ function advances(px: number): Float64Array {
     return widths;
 }
 
+/** The width of one character of the semibold system font at a font size, in pixels. */
+export function advancesOf(char: string, px: number): number {
+    const widths = advances(px);
+    return widths[INDEX.get(char) ?? widths.length - 1] * px;
+}
 /** The kerning (em) between two of the table's characters at a font size; none beside a character outside it. */
 function kerning(left: number | undefined, right: number | undefined, px: number): number {
     if (left === undefined || right === undefined) {

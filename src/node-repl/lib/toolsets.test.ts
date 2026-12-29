@@ -2090,7 +2090,7 @@ describe("movie chapters", () => {
         writeProject(path, project);
         writeFileSync(join(root, "talk.transcript.json"), SafeJSON.stringify({ segments: transcriptCuts.segments }));
 
-        expect(await transcriptWords(path)).toEqual(transcriptWordsFixture.lines);
+        expect<unknown>(await transcriptWords(path)).toEqual(transcriptWordsFixture.lines);
     });
 
     test("an edit that hides an item warns, and an edit that changes nothing saves nothing", async () => {

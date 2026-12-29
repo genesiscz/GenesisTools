@@ -8,14 +8,21 @@ import {
     readFileSync,
     statSync,
     unlinkSync,
+    utimesSync,
     writeFileSync,
 } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { OverwriteInputError } from "@genesiscz/utils/jobs";
 import { SafeJSON } from "@genesiscz/utils/json";
+import {
+    matteNameFor,
+    TEXT_SIZE_MAX,
+    TEXT_SIZE_MAX_BEHIND,
+    textSizeMax,
+} from "@genesiscz/utils/recording-editor/behind";
 import {
     alignCameraMovie,
     bubbleFromSidecar,
@@ -44,6 +51,7 @@ import {
     removeComment,
     updateComment,
 } from "@genesiscz/utils/recording-editor/comments";
+import { focusAt, focusKeySchema } from "@genesiscz/utils/recording-editor/focus-track";
 import {
     editorFrozenRanges,
     FreezePrint,
@@ -93,9 +101,10 @@ import { RECORDING_MANIFEST, readRecordingManifest } from "@genesiscz/utils/scre
 import { skip } from "@genesiscz/utils/test/skip";
 import { prepareVideoEvidence } from "@genesiscz/utils/video/evidence";
 import { probeVideo } from "@genesiscz/utils/video/probe";
+import * as videoProcess from "@genesiscz/utils/video/process";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { createCanvas } from "@napi-rs/canvas";
-import { ZodError } from "zod";
+import { ZodError, z } from "zod";
 import cameraOps from "./__fixtures__/camera-ops.json";
 import cardVoiceovers from "./__fixtures__/card-voiceovers.json";
 import editMarkers from "./__fixtures__/edit-markers.json";
@@ -106,16 +115,19 @@ import partAudio from "./__fixtures__/part-audio.json";
 import transcriptCuts from "./__fixtures__/transcript-cuts.json";
 import type { AudioFacts, AudioLane } from "./audio-lanes";
 import {
+    audioTrackCount,
     denoisedSourceArgv,
     denoisedSourcePath,
     denoisePreviewArgv,
     denoisePreviewPath,
     denoiseSchema,
+    ensureDenoisedSource,
     removeOldDenoisePreviews,
     syncDenoisedTranscript,
 } from "./denoise";
 import { MAX_SAMPLE_TIMES, RecordingEditor, sampleTimes } from "./editor";
 import { atempoChain, concatList, exportVideoArgv, sampleFpsFilter, speedArgv, trimArgv } from "./ffmpeg";
+import focusCases from "./focus-track.cases.json";
 import { transitionJoins } from "./fx";
 import layerCases from "./layers.cases.json";
 import { PICTURE_EXTENSIONS } from "./overlays";
@@ -123,10 +135,19 @@ import { parseEditPlan, timeToUs } from "./plan";
 import { redactionBoxAt } from "./private-data";
 import * as projectOps from "./project";
 import { locateSource } from "./source";
+import { splitAround, splitAtGaps } from "./split-text";
 import { formatSubtitles, subtitleCues } from "./subtitles";
 import { layoutText } from "./text-metrics";
 import textCases from "./text-metrics.cases.json";
-import { cutRanges, fillerCuts, fillerList, transcriptSegmentSchema, wordCuts, wordSpans } from "./transcript-cuts";
+import {
+    cutRanges,
+    fillerCuts,
+    fillerList,
+    transcriptSegmentSchema,
+    wordCuts,
+    wordSpans,
+    wordsNow,
+} from "./transcript-cuts";
 import { voiceoverSchema } from "./voiceovers";
 import { pointerBusyRanges } from "./waits";
 
@@ -1785,6 +1806,17 @@ describe("edit project (edit.json)", () => {
         });
         wide = applyOp(wide, { op: "text", from: 1, to: 4, text: "Pick the account", x: 0.6, y: 0.5 });
         expect(checkProject(wide, facts).filter((issue) => issue.kind === "text-overlap")).toHaveLength(1);
+        // The narrow letters of a look need less room for the same words than the usual ones.
+        const narrow = [
+            { text: "Open the settings", x: 0.38 },
+            { text: "Pick the account", x: 0.62 },
+        ].reduce(
+            (now, text) => applyOp(now, { op: "text", from: 1, to: 4, y: 0.5, look: "white-strip", ...text }),
+            wholeProject(source)
+        );
+        expect(checkProject(narrow, facts).filter((issue) => issue.kind === "text-overlap")).toEqual([]);
+        const usual = { ...narrow, texts: narrow.texts?.map((text) => ({ ...text, look: undefined })) };
+        expect(checkProject(usual, facts).filter((issue) => issue.kind === "text-overlap")).toHaveLength(1);
         // The canvas's shape counts: 0.3 apart across a 9:16 canvas is less room than across 16:9.
         const box = textBox({ text: "Hello", size: 0.05, x: 0.5, y: 0.5 }, canvasShape(wholeProject(source)));
         // The renderer's plate for "Hello" at 54 px is 200 px wide on a 1080 px short side.
@@ -2699,11 +2731,15 @@ describe("edit project (edit.json)", () => {
             return args[args.indexOf("-filter_complex") + 1];
         };
 
+        // Without it a part that is missing in the file is no silence, and what comes after it is heard too early.
+        const clock = "aresample=async=1:first_pts=0";
         expect(audibleTracks(2, { include: true, mutedTracks: [] })).toEqual([0, 1]);
         expect(filterOf(audibleTracks(2, { include: true, mutedTracks: [] }))).toStartWith(
-            "[0:a:0][0:a:1]amix=inputs=2:normalize=0,silencedetect=n=-45dB:d=2,"
+            `[0:a:0]${clock}[t0];[0:a:1]${clock}[t1];[t0][t1]amix=inputs=2:normalize=0,silencedetect=n=-45dB:d=2,`
         );
-        expect(filterOf(audibleTracks(2, { include: true, mutedTracks: [0] }))).toStartWith("[0:a:1]silencedetect=");
+        expect(filterOf(audibleTracks(2, { include: true, mutedTracks: [0] }))).toStartWith(
+            `[0:a:1]${clock},silencedetect=`
+        );
         expect(audibleTracks(2)).toEqual([0, 1]);
         expect(audibleTracks(2, { include: false, mutedTracks: [] })).toEqual([]);
         expect(audibleTracks(2, { include: true, mutedTracks: [0, 1] })).toEqual([]);
@@ -3023,8 +3059,12 @@ describe("edit project (edit.json)", () => {
         // R4 6 animated captions and texts: karaoke by default once set; a text's animate with its default length;
         // "fade" with no length is the default and leaves no key; setText changes it.
         const karaoke = applyOp(project, { op: "captionsStyle" });
-        expect(karaoke.captionsStyle).toEqual({ kind: "karaoke", color: "#FFD60A" });
-        expect(applyOp(karaoke, { op: "captionsStyle", enabled: false }).captionsStyle).toBeUndefined();
+        expect(karaoke.captionsLook).toBe("karaoke");
+        expect(karaoke.looks?.karaoke?.said).toMatchObject({ fill: { color: "#FFD60A" }, keep: true });
+        expect(applyOp(karaoke, { op: "captionsStyle", enabled: false }).captionsLook).toBeUndefined();
+        const orange = applyOp(karaoke, { op: "captionsStyle", color: "#FF9F0A" });
+        expect(orange.looks?.karaoke?.said?.fill?.color).toBe("#FF9F0A");
+        expect(applyOp(orange, { op: "captionsStyle", kind: "line" }).captionsLook).toBeUndefined();
         const typed = applyOp(project, { op: "text", from: 1, to: 3, text: "Hi", animate: { kind: "typewriter" } });
         const typedNote = typed.texts?.[0];
         expect(typedNote?.animate).toEqual({ kind: "typewriter", ms: 600 });
@@ -3642,6 +3682,27 @@ describe("the editor window's item ops", () => {
         expect(() => applyOp(project, { op: "deleteClip", clip: right.id })).toThrow("last clip");
     });
 
+    test("moveClip changes only the order, and an end past the last place is the last place", () => {
+        let project = applyOp(wholeProject(source), { op: "split", at: 3 });
+        project = applyOp(project, { op: "split", at: 6 });
+        const [first, second, third] = project.clips.map((clip) => clip.id);
+        project = applyOp(project, { op: "transition", clip: third, look: "whip" });
+        const moved = applyOp(project, { op: "moveClip", clip: third, to: 0 });
+        expect(moved.clips.map((clip) => clip.id)).toEqual([third, first, second]);
+        expect({ ...moved, clips: project.clips }).toEqual(project);
+        expect(outputDurationUs(moved)).toBe(outputDurationUs(project));
+        const back = applyOp(moved, { op: "moveClip", clip: third, to: 99 });
+        expect(back).toEqual(project);
+        expect(() => applyOp(project, { op: "moveClip", clip: "none", to: 0 })).toThrow("none");
+    });
+    test("a layer takes round corners, a shadow and a blur after it was added, and keeps them through a new place", () => {
+        const added = applyOp(wholeProject(source), { op: "layerAdd", kind: "image", file: "logo.png", startUs: 0 });
+        const id = added.layers?.media[0].id ?? "";
+        const styled = applyOp(added, { op: "layer", id, corner: 0.2, shadow: 0.6, soft: 0.1 });
+        const moved = applyOp(styled, { op: "layer", id, x: 0.2 });
+        expect(moved.layers?.media[0]).toMatchObject({ corner: 0.2, shadow: 0.6, soft: 0.1, x: 0.2 });
+        expect(() => editOpSchema.parse({ op: "layer", id, shadow: 1.5 })).toThrow();
+    });
     test("duplicate copies a zoom after any zoom it meets and other items right after themselves", () => {
         let project = applyOp(wholeProject(source), { op: "zoom", from: 1, to: 2, scale: 2.5 });
         project = applyOp(project, { op: "zoom", from: 2.2, to: 3 });
@@ -3680,6 +3741,19 @@ describe("the editor window's item ops", () => {
         project = applyOp(project, { op: "cameraShow", id: part.id });
         expect(project.camera?.hidden.map((item) => item.startUs)).toEqual([5_000_000]);
         expect(() => applyOp(project, { op: "cameraShow", id: part.id, from: 1, to: 2 })).toThrow("not both");
+    });
+
+    test("fixLine at the start of a line fixes that line, also when the line before goes on over it", () => {
+        const transcript = [
+            { text: "We take the car over", start: 1, end: 3.4000000000000004 },
+            { text: "the old bridge", start: 3.4, end: 5 },
+        ];
+        const fixed = applyOp(
+            wholeProject(source),
+            { op: "fixLine", from: 3.4, text: "the new bridge" },
+            { transcript }
+        );
+        expect(fixed.transcript?.fixes).toEqual({ "3400": "the new bridge" });
     });
 
     // Regression test: deep test 2026-11-06 RE6 — fixLine at a time inside a line saved a fix no line starts at.
@@ -4157,7 +4231,7 @@ describe("noise reduction on export", () => {
         });
 
         expect(argv.join(" ")).toContain(
-            "-c:v copy -c:a:0 copy -filter:a:1 afftdn=nr=12:nf=-50:tn=1 -c:a:1 aac -b:a:1 192k"
+            "-c:v copy -c:a:0 copy -filter:a:1 apad=pad_dur=0.025,afftdn=nr=12:nf=-50:tn=1,atrim=start=0.025,asetpts=PTS-0.025/TB -c:a:1 aac -b:a:1 192k"
         );
         expect(argv.at(-1)).toBe("/rec/.denoise/screen-x.mp4");
     });
@@ -4255,11 +4329,35 @@ describe("noise reduction on export", () => {
             audioTracks: 3,
             settings: denoiseSchema.parse({ ...project.audio.denoise, tracks: [0, 2] }),
         }).join(" ");
-        expect(argv).toContain("-filter:a:0 afftdn=nr=6:nf=-50:tn=1");
+        expect(argv).toContain("-filter:a:0 apad=pad_dur=0.025,afftdn=nr=6:nf=-50:tn=1,");
         expect(argv).toContain("-c:a:1 copy");
-        expect(argv).toContain("-filter:a:2 afftdn=nr=10:nf=-50:tn=1");
+        expect(argv).toContain("-filter:a:2 apad=pad_dur=0.025,afftdn=nr=10:nf=-50:tn=1,");
         expect(() => applyOp(project, { op: "denoise", trackReductionDb: { "0": 60 } })).toThrow();
     });
+
+    test.skipIf(skip.integration)(
+        "a click stays where it was, also in a sound that starts later than the picture",
+        async () => {
+            const dir = mkdtempSync(join(tmpdir(), "gt-denoise-late-"));
+            const run = (args: string[]) => runVideoCommand({ command: ["ffmpeg", "-v", "error", "-y", ...args] });
+            const click = "aevalsrc='if(between(t,0.25,0.251),0.9,0)+0.0005*random(0)':s=48000:d=1";
+            await run(["-f", "lavfi", "-i", click, "-c:a", "pcm_s16le", join(dir, "click.wav")]);
+
+            for (const startsAt of [0, 0.3]) {
+                const source = join(dir, `late-${startsAt}.mov`);
+                const picture = ["-f", "lavfi", "-i", "color=black:s=64x64:r=30:d=2"];
+                const sound = ["-itsoffset", String(startsAt), "-i", join(dir, "click.wav")];
+                await run([...picture, ...sound, "-map", "0:v", "-map", "1:a", "-c:a", "copy", source]);
+                const { path } = await ensureDenoisedSource({ source, settings: denoiseSchema.parse({}) });
+                const raw = join(dir, "heard.raw");
+                await run(["-i", path, "-vn", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-f", "f32le", raw]);
+                const heard = new Float32Array(await Bun.file(raw).arrayBuffer());
+                const loudest = heard.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+                const at = heard.findIndex((value) => Math.abs(value) > loudest / 2) / 48_000;
+                expect(Math.abs(at - startsAt - 0.25)).toBeLessThan(0.002);
+            }
+        }
+    );
 
     test("the copy's name changes with the settings and the source, so a stale copy is never reused", () => {
         const dir = mkdtempSync(join(tmpdir(), "gt-denoise-"));
@@ -4314,6 +4412,22 @@ describe("cutting by the transcript", () => {
             ],
         },
     ];
+
+    test("a word is found whether its accents are letters of their own or not", () => {
+        const line = { text: "jdu na víc", start: 0, end: 3 };
+        const cut = wordCuts({ segments: [line], atSec: 1, words: "víc".normalize("NFD"), padMs: 0 });
+        expect(cut.map(({ text }) => text)).toEqual(["víc"]);
+    });
+
+    test("a corrected line says for each heard word what stands there now", () => {
+        const now = (text: string) => wordsNow(["jdu", "na", "víc", "teď"], text);
+        expect(now("Jdu na víc teď.")).toEqual(["Jdu", "na", "víc", "teď."]);
+        expect(now("jdu navíc teď")).toEqual(["jdu", "navíc", "", "teď"]);
+        expect(now("jdu na to víc teď")).toEqual(["jdu", "na to", "víc", "teď"]);
+        expect(now("no jdu na víc")).toEqual(["no jdu", "na", "víc", null]);
+        expect(now("")).toEqual([null, null, null, null]);
+        expect(wordsNow([], "nobody spoke")).toEqual([]);
+    });
 
     test("a word's time is estimated from its letters, and the provider's word times win when present", () => {
         expect(wordSpans(segments[0])[1]).toEqual({
@@ -4678,6 +4792,76 @@ describe("recording layer contract", () => {
         expect(removed.layers?.media.map((item) => item.id)).toEqual([nextId]);
     });
 
+    test("something behind the person names the matte, and an edit without the new fields stays as it was", () => {
+        const movie = wholeProject(source);
+        const op = (raw: unknown, edit = movie) => applyOp(edit, editOpSchema.parse(raw));
+        const matte = `${basename(source.video)}.matte.json`;
+        const word = op({ op: "text", from: 1, to: 2, text: "HORN", size: 0.3, style: "plain", behind: "person" });
+        expect(word.matte).toBe(matte);
+        expect(word.texts?.[0]).toMatchObject({ behind: "person", size: 0.3 });
+        expect(() => op({ op: "text", from: 1, to: 2, text: "HORN", size: 0.3 })).toThrow("up to 0.15");
+        // An emoji is a sticker: it has to cover a mouth that is near.
+        const sticker = op({ op: "text", from: 1, to: 2, text: "🤐", size: 0.3 });
+        expect(sticker.texts?.[0].size).toBe(0.3);
+        expect(textSizeMax({ text: " \n" })).toBe(TEXT_SIZE_MAX);
+        expect(textSizeMax({ text: "🤐 🔥" })).toBe(TEXT_SIZE_MAX_BEHIND);
+        // A flag of a part of a country is one emoji, written as a black flag and tag characters.
+        const england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+        expect(textSizeMax({ text: england })).toBe(TEXT_SIZE_MAX_BEHIND);
+        expect(matteNameFor("C:\\clips\\demo.mp4")).toBe("demo.mp4.matte.json");
+        const worded = op({ op: "setText", id: sticker.texts?.[0].id, text: "Shh 🤐" }, sticker);
+        expect(worded.texts?.[0].size).toBe(0.15);
+        const id = word.texts?.[0].id;
+        const front = op({ op: "setText", id, behind: "none" }, word);
+        expect(front.texts?.[0].behind).toBeUndefined();
+        expect(front.texts?.[0].size).toBe(0.15);
+
+        const cutOut = op({ op: "layerAdd", kind: "video", source: "movie", behind: "person", width: 1 });
+        expect(cutOut.matte).toBe(matte);
+        expect(cutOut.layers?.media[0]).toMatchObject({ source: "movie", behind: "person" });
+        const crop = { x: 0, y: 0, width: 0.5, height: 0.5 };
+        expect(() => op({ op: "layerAdd", kind: "video", source: "movie", behind: "person", crop })).toThrow(
+            "whole movie"
+        );
+
+        const path = join(workspace(), "word.edit.json");
+        writeProject(path, word);
+        expect(readProject(path)).toMatchObject({ matte, texts: word.texts });
+        const old = op(
+            { op: "text", from: 1, to: 2, text: "Old" },
+            op({ op: "layerAdd", kind: "image", file: "a.png" })
+        );
+        writeProject(path, old);
+        const text = readFileSync(path, "utf8");
+        expect(text).not.toContain("behind");
+        expect(text).not.toContain("matte");
+        expect(readProject(path)).toMatchObject({ texts: old.texts, layers: old.layers });
+    });
+
+    test("a new video layer stands under the texts, and one of an older edit stays over them", () => {
+        const add = { op: "layerAdd", kind: "video", file: "other.mp4", startUs: 0, endUs: 1_000_000 };
+        const made = applyOp(wholeProject(source), editOpSchema.parse(add));
+        const layer = made.layers!.media[0];
+        expect(layer.behind).toBe("texts");
+        const over = applyOp(made, editOpSchema.parse({ op: "layer", id: layer.id, behind: "none" }));
+        expect(over.layers?.media[0].behind).toBeUndefined();
+        expect(
+            applyOp(over, editOpSchema.parse({ op: "layer", id: layer.id, x: 0.4 })).layers?.media[0].behind
+        ).toBeUndefined();
+        expect(made.matte).toBeUndefined();
+    });
+
+    test("one frame at the slowest speed is a freeze in one clip", () => {
+        const frozen = applyOp(
+            wholeProject(source),
+            editOpSchema.parse({ op: "speed", from: 2, to: 2.016668, factor: 0.02 })
+        );
+        expect(frozen.clips.filter((clip) => clip.speed === 0.02)).toHaveLength(1);
+        expect(editOpSchema.safeParse({ op: "speed", from: 2, to: 3, factor: 0.01 }).success).toBe(false);
+        const path = join(workspace(), "frozen.edit.json");
+        writeProject(path, frozen);
+        expect(readProject(path).clips).toEqual(frozen.clips);
+    });
     test("layerRemove refuses the camera and names the eye operation", () => {
         expect(() => applyOp(withCamera(), editOpSchema.parse({ op: "layerRemove", id: "camera" }))).toThrow(
             'layer {id: "camera", hidden: true}'
@@ -4789,6 +4973,112 @@ describe("recording layer contract", () => {
         const reset = applyOp(trimmed, editOpSchema.parse({ op: "layer", id: layer.id, shape: null }));
         expect(reset.layers?.media[0]).not.toHaveProperty("shape");
         expect(() => applyOp(reset, editOpSchema.parse({ op: "layer", id: layer.id, endUs: 4_999_999 }))).toThrow();
+    });
+
+    test("a part of the movie is a layer without a file of its own, and replacing its file makes it an ordinary one", () => {
+        const crop = { x: 0.739, y: 0, width: 0.261, height: 0.314 };
+        const add = editOpSchema.parse({ op: "layerAdd", kind: "video", source: "movie", crop, y: 0.19, width: 1 });
+        const face = applyOp(wholeProject(source), add);
+        const layer = face.layers!.media[0];
+        expect(layer).toMatchObject({ source: "movie", crop, startUs: 0, endUs: source.durationUs });
+        expect(layer.file).toBe(basename(source.video));
+        const layerOp = (change: object) => applyOp(face, editOpSchema.parse({ op: "layer", id: layer.id, ...change }));
+        expect(layerOp({ crop: null }).layers!.media[0]).not.toHaveProperty("crop");
+        expect(layerOp({ x: 0.4 }).layers!.media[0]).toMatchObject({ x: 0.4, source: "movie", crop });
+        const replaced = layerOp({ file: "logo.png", kind: "image" }).layers!.media[0];
+        expect(replaced).not.toHaveProperty("source");
+        expect(replaced).not.toHaveProperty("crop");
+        expect(() => layerOp({ loop: true })).toThrow("plays with it");
+        expect(() => applyOp(face, editOpSchema.parse({ op: "layerAdd", kind: "video" }))).toThrow("needs a file");
+        expect(() => applyOp(face, editOpSchema.parse({ ...add, kind: "image" }))).toThrow('kind "video"');
+        expect(() => editOpSchema.parse({ ...add, crop: { ...crop, width: 0.5 } })).toThrow("leaves the picture");
+    });
+
+    test("a camera path is saved in time order, survives another frame op, wins over the cursor and [] removes it", () => {
+        const framed = applyOp(
+            wholeProject(source),
+            editOpSchema.parse({
+                op: "frame",
+                aspect: "9:16",
+                fit: "cover",
+                padding: 0,
+                layout: {
+                    focusTrack: [
+                        { atUs: 2_000_000, x: 0.8, y: 0.5 },
+                        { atUs: 0, x: 0.2, y: 0.5 },
+                    ],
+                },
+            })
+        );
+        const path = [
+            { atUs: 0, x: 0.2, y: 0.5 },
+            { atUs: 2_000_000, x: 0.8, y: 0.5 },
+        ];
+        expect(framed.frame?.layout?.focusTrack).toEqual(path);
+        const moved = applyOp(framed, { op: "frame", layout: { align: "bottom" } });
+        expect(moved.frame?.layout).toEqual({ align: "bottom", scale: 1, focusTrack: path });
+        const shown = frameCrop(framed, { x: 0.9, y: 0.5 }, focusAt(path, 1_000_000));
+        expect(shown.x + shown.width / 2).toBeCloseTo(0.5, 6);
+        expect(applyOp(framed, { op: "frame", layout: { focusTrack: [] } }).frame).not.toHaveProperty("layout");
+    });
+
+    test("the shared camera path cases (FocusTrack.swift computes the same)", () => {
+        const track = z.array(focusKeySchema).parse(focusCases.track);
+
+        for (const { atUs, x, y } of focusCases.cases) {
+            const at = focusAt(track, atUs);
+            expect(at?.x).toBeCloseTo(x, 6);
+            expect(at?.y).toBeCloseTo(y, 6);
+        }
+
+        expect(focusAt([], 0)).toBeUndefined();
+    });
+
+    test("an edit from before the crop and the camera path loads and saves unchanged", () => {
+        const path = join(workspace(), "edit.json");
+        const old = {
+            version: 1,
+            source,
+            clips: [{ id: "c1", fromUs: 0, toUs: source.durationUs, speed: 1 }],
+            zooms: [],
+            audio: { include: true, volume: 1, mutedTracks: [] },
+            export: { codec: "h264", maxHeight: 0, output: "" },
+            revision: 3,
+            updatedBy: "agent",
+            frame: {
+                aspect: "9:16",
+                background: { kind: "color", colors: ["#000000"] },
+                padding: 0,
+                cornerRadius: 0,
+                shadow: false,
+                layout: { align: "bottom", scale: 1.5, focus: { x: 0.2, y: 1 } },
+            },
+            layers: {
+                order: ["l1"],
+                media: [
+                    {
+                        id: "l1",
+                        kind: "video",
+                        file: "inset.mov",
+                        startUs: 0,
+                        endUs: 1_000_000,
+                        x: 0.5,
+                        y: 0.5,
+                        width: 0.35,
+                        opacity: 1,
+                        hidden: false,
+                        videoStartMs: 0,
+                        videoSound: false,
+                        loop: false,
+                    },
+                ],
+            },
+        };
+        writeFileSync(path, SafeJSON.stringify(old));
+        const read = readProject(path);
+        expect<unknown>(read).toEqual(old);
+        writeProject(path, read, "agent");
+        expect(SafeJSON.parse(readFileSync(path, "utf8"))).toEqual({ ...old, revision: 4 });
     });
 
     test("check names missing files, stale order ids and a clipped span, then saving repairs the stack", () => {
@@ -5529,3 +5819,100 @@ interface ExportSizeCases {
         canvas: { width: number; height: number };
     }>;
 }
+
+describe("an instant replay", () => {
+    const movie = wholeProject({ video: "/tmp/a.mp4", durationUs: 10_000_000, width: 1920, height: 1080 });
+    const played = (project: projectOps.EditProject) =>
+        project.clips.map((clip) => [clip.fromUs / 1e6, clip.toUs / 1e6, clip.speed]);
+
+    test("plays the range again, slower, where replayAt says, and keeps the first pass", () => {
+        const next = applyOp(movie, { op: "speed", from: 2, to: 4, factor: 0.5, replayAt: 6 });
+        expect(played(next)).toEqual([
+            [0, 6, 1],
+            [2, 4, 0.5],
+            [6, 10, 1],
+        ]);
+        expect(outputDurationUs(next)).toBe(14_000_000);
+        expect(new Set(next.clips.map((clip) => clip.id)).size).toBe(3);
+    });
+
+    test("a second replay of the same moment plays the first pass and not the first replay", () => {
+        const twice = [0.5, 1].reduce(
+            (project, factor) => applyOp(project, { op: "speed", from: 2, to: 4, factor, replayAt: 6 }),
+            movie
+        );
+        expect(played(twice)).toEqual([
+            [0, 6, 1],
+            [2, 4, 0.5],
+            [2, 4, 1],
+            [6, 10, 1],
+        ]);
+    });
+
+    test("can stand at the end of the movie, skips a cut, and refuses to stand inside its range", () => {
+        const atTheEnd = applyOp(movie, { op: "speed", from: 8, to: 10, factor: 0.5, replayAt: 10 });
+        expect(played(atTheEnd).at(-1)).toEqual([8, 10, 0.5]);
+        const cut = applyOp(movie, { op: "cut", from: 2, to: 3 });
+        expect(played(applyOp(cut, { op: "speed", from: 1, to: 4, factor: 0.5, replayAt: 5 })).slice(2, 4)).toEqual([
+            [1, 2, 0.5],
+            [3, 4, 0.5],
+        ]);
+        expect(() => applyOp(movie, { op: "speed", from: 2, to: 4, factor: 0.5, replayAt: 3 })).toThrow(
+            "inside itself"
+        );
+    });
+
+    test("can come before its range, as a hook at the start", () => {
+        const next = applyOp(movie, { op: "speed", from: 7, to: 9, factor: 1, replayAt: 0 });
+        expect(played(next)).toEqual([
+            [7, 9, 1],
+            [0, 10, 1],
+        ]);
+    });
+
+    test("a video layer starts inside its file, and a part of the movie cannot", () => {
+        const layer = { op: "layerAdd", kind: "video", startUs: 0, endUs: 1_000_000, videoStartMs: 1500 } as const;
+        expect(applyOp(movie, { ...layer, file: "other.mp4" }).layers?.media[0].videoStartMs).toBe(1500);
+        expect(() => applyOp(movie, { ...layer, source: "movie" })).toThrow("video file");
+    });
+});
+
+describe("a text block that a cut leaves nothing of", () => {
+    const block = { from: 0, to: 1, text: "ahoj", words: [{ from: 0.4, to: 0.6 }] };
+
+    test("goes, instead of staying over the time that was cut", () => {
+        expect(splitAround(block, { from: 0.3, to: 0.7 })).toEqual([]);
+        expect(splitAtGaps([block], [{ from: 0.3, to: 0.7 }])).toEqual([]);
+    });
+
+    test("goes also when both pieces are only a flash", () => {
+        expect(splitAtGaps([{ from: 0, to: 0.5, text: "ahoj" }], [{ from: 0.1, to: 0.4 }])).toEqual([]);
+    });
+
+    test("stays when the cut only reaches into it", () => {
+        expect(splitAtGaps([block], [{ from: 0.9, to: 2 }])).toEqual([block]);
+    });
+});
+
+describe("the number of sound tracks of a file that was asked before", () => {
+    test("is asked again when the file was written over with the same size and its old time", async () => {
+        const path = join(workspace(), "source.mov");
+        const asked = spyOn(videoProcess, "runVideoCommand").mockResolvedValueOnce("1\n").mockResolvedValue("1\n2\n");
+
+        try {
+            writeFileSync(path, "one track");
+            const { atime, mtime } = statSync(path);
+            utimesSync(path, atime, mtime);
+            expect(await audioTrackCount(path)).toBe(1);
+            expect(await audioTrackCount(path)).toBe(1);
+
+            await Bun.sleep(10);
+            writeFileSync(path, "two tracks".slice(0, 9));
+            utimesSync(path, atime, mtime);
+            expect(await audioTrackCount(path)).toBe(2);
+            expect(asked).toHaveBeenCalledTimes(2);
+        } finally {
+            asked.mockRestore();
+        }
+    });
+});

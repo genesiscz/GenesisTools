@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
+import { mayStartChild, noteChild } from "@genesiscz/utils/process/child-scope";
 
 /**
  * R8: read a stretch of a movie on the EDITOR's time base.
@@ -164,7 +165,9 @@ export async function readGridGray(
 
     for (const read of plan.reads) {
         const command = ["ffmpeg", "-nostdin", "-v", "error", ...read.args, "-f", "rawvideo", "-pix_fmt", "gray", "-"];
+        mayStartChild();
         const child = Bun.spawn(command, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+        noteChild(child.pid);
         const timer = setTimeout(() => child.kill(), options.timeoutMs);
 
         try {
@@ -225,7 +228,9 @@ export async function* readGridPictures(
 
     for (const read of plan.reads) {
         const command = ["ffmpeg", "-nostdin", "-v", "error", ...read.args, "-f", "image2pipe", "-c:v", "png", "-"];
+        mayStartChild();
         const child = Bun.spawn(command, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+        noteChild(child.pid);
         const stderr = new Response(child.stderr).text();
         const reader = child.stdout.getReader();
         const pictures = pngSplitter();
