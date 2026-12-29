@@ -248,7 +248,7 @@ describe("what the answer says about a replace by name", () => {
         const all = warned("whole", "save(): void {\n    this.a();\n}");
         expect(all).toContain("the doc comment of Model.save is gone");
         expect(all).toContain("@logged of Model.save is gone");
-        expect(all).toContain("a comment inside Model.save is gone: // Order matters here.");
+        expect(all).toContain('a comment inside Model.save is gone: "// Order matters here."');
         const renamed = warned("whole", "store(): void {\n    // Order matters here.\n    this.a();\n}");
         expect(renamed).toContain("does not declare Model.save any more");
         expect(renamed).toContain("the doc comment of Model.save is gone");
@@ -257,14 +257,14 @@ describe("what the answer says about a replace by name", () => {
 
     test("a comment inside a body is quoted when the new body has none, and a removal or a new comment says nothing", () => {
         expect(warned("body", 'this.b("https://example.com");')).toContain(
-            "a comment inside Model.save is gone: // Order matters here."
+            'a comment inside Model.save is gone: "// Order matters here."'
         );
         expect(warned("body", "// a comes first, b reads it.\nthis.a();\nthis.b();")).toBeUndefined();
         expect(warned("body", "")).toBeUndefined();
         expect(warned("whole", "")).toBeUndefined();
         const two = save.replace("        this.b", "        /* Never twice. */\n        this.b");
         expect(warned("body", "this.a();", two)).toContain(
-            "2 comments inside Model.save are gone, the first: // Order matters here."
+            '2 comments inside Model.save are gone, the first: "// Order matters here."'
         );
     });
 

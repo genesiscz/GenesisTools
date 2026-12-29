@@ -248,7 +248,7 @@ const lostWith = (content: string, place: FoundPlace, part: PlacePart, text: str
         const attributes = content.slice(doc.to, signature.from).match(/(?<=^|\s)(?:@[\w.]+|#\[\s*[\w\\]+)/g) ?? [];
         const gone = attributes.filter((name) => !text.includes(name));
         if (gone.length > 0) {
-            lost.push(`${gone.join(", ")} of ${place.name} is gone: "whole" replaces it too`);
+            lost.push(`${gone.join(", ")} of ${place.name} is gone too`);
         }
 
         before = content.slice(signature.from, range.to);
@@ -260,7 +260,7 @@ const lostWith = (content: string, place: FoundPlace, part: PlacePart, text: str
     const count = were.length - kept.length;
     const first = were.find((comment) => !kept.includes(comment));
     if (count > 0 && first !== undefined) {
-        const quote = first.length > QUOTED ? `${first.slice(0, QUOTED)}…` : first;
+        const quote = `"${first.length > QUOTED ? `${first.slice(0, QUOTED)}…` : first}"`;
         lost.push(
             count === 1
                 ? `a comment inside ${place.name} is gone: ${quote}`
