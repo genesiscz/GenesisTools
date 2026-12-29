@@ -1804,6 +1804,10 @@ What did not help, so nobody tries it again:
   A folder that is only listed again for a growing file now keeps its private sum and adds the growth in place, which
   nobody shares: 40 to 58 s wall and 78 to 160 s CPU (load average 20 to 25). The first full walk with private sizes and 2 walkers took 337 s.
 
+A walk without a state costs what it did: `--index --threads 2` on this checkout, old and new binary alternating, 5 rounds,
+load average 16: median CPU 4.74 s before and 4.35 s after, `--no-private` 2.37 s and 2.31 s. The listing asks for one more
+time stamp per entry.
+
 Semantic control: `growth.test.ts` makes every kind of change (add, delete, move, new nested folders, a log that grows in
 place, a disk image that grows) and compares the incremental index with a fresh full one, all sums of all folders. It fails
 when the rule for fresh files, the rule for big files or the change-time check is taken out. Totals of a walk without

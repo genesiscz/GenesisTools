@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
+import { parseDuration } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { buildIndex } from "../index/build";
 import { freeBytesAt, openIndexDbForRead } from "../index/db";
 import { attributeToLeaves, diffIndex } from "../index/diff";
-import type { BuildResult, DiffRowOut } from "../index/types";
+import { type BuildResult, type DiffRowOut, IndexError } from "../index/types";
 import type { GrowthRoot } from "./roots";
 
 const log = logger.child({ component: "du:growth" });
@@ -63,7 +64,7 @@ export interface GrowthReport {
 }
 
 export interface GrowthOptions {
-    /** A duration back from now (`3h`), an ISO date. The newest snapshot at or before it is the start. */
+    /** A duration back from now (`3h`) or an ISO date. The snapshot nearest to it is the start. */
     since: string;
     limit: number;
     minDelta: number;
@@ -109,11 +110,33 @@ function leafRows(rows: DiffRowOut[]): DiffRowOut[] {
     return attributeToLeaves(real).flatMap((row) => byPath.get(row.path) ?? []);
 }
 
-function snapshotCount(db: string): number {
+function sinceMs(since: string, now: number): number {
+    const back = parseDuration(since);
+    const at = back !== null && back > 0 ? now - back : Date.parse(since);
+
+    if (!Number.isFinite(at)) {
+        throw new IndexError("usage", `--since takes a duration like 3h or 2d, or an ISO date (got "${since}").`);
+    }
+
+    return at;
+}
+
+/**
+ * The snapshot nearest to `at`, never the one the index stands at now. Nearest, not "at or before": with snapshots from
+ * eight days ago and from three minutes ago, "since 1h" must not answer for eight days.
+ */
+function nearestSnapshot(db: string, at: number): number | null {
     const handle = openIndexDbForRead(db);
 
     try {
-        return handle.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM snapshots").get()?.n ?? 0;
+        return (
+            handle
+                .query<{ id: number }, [number]>(
+                    `SELECT id FROM snapshots WHERE id != (SELECT MAX(id) FROM scans WHERE status = 'done')
+                     ORDER BY ABS(taken_at_ms - ?) LIMIT 1`
+                )
+                .get(at)?.id ?? null
+        );
     } finally {
         handle.close();
     }
@@ -134,27 +157,25 @@ export function readGrowth(roots: GrowthRoot[], options: GrowthOptions): GrowthR
         baseline_only: [],
     };
 
+    const at = sinceMs(options.since, now);
+
     for (const root of roots) {
-        if (!existsSync(root.db) || snapshotCount(root.db) === 0) {
+        const from = existsSync(root.db) ? nearestSnapshot(root.db, at) : null;
+
+        if (from === null) {
             report.baseline_only.push(root.path);
             continue;
         }
 
         const diff = diffIndex({
             db: root.db,
-            from: options.since,
+            from: String(from),
             minDelta: 0,
             limit: Number.MAX_SAFE_INTEGER,
             attribute: "all",
             withPrivate: true,
             now: () => now,
         });
-
-        // The walk that just ran is also the only one: it was compared with itself.
-        if (diff.from.scan_id === diff.to.scan_id) {
-            report.baseline_only.push(root.path);
-            continue;
-        }
 
         const { before, privateNow } = rootFacts(root.db, diff.from.snapshot_id);
 
