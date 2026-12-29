@@ -1061,6 +1061,9 @@ describe("no-local-work-door", () => {
             'export { callWorkHere } from "./doors/service";',
             'import * as door from "./doors/service";',
             'const { callWorkHere } = await import("@app/work/doors/service");',
+            'export * from "@app/work/doors/service";',
+            'export * as door from "./doors/service.ts";',
+            'const door = require("@app/work/doors/service");',
         ]) {
             expect({ source, rules: rules(source, "src/work/example.ts") }).toEqual({
                 source,

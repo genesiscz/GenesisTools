@@ -238,7 +238,8 @@ lacks. The loopback dashboard runs the same handler with the loopback entry. The
 
 ## A project on a server: `tools work store`
 
-A Mac can send the work of a project to a hosted store. With no joined store every project is local, as before.
+A Mac can send the work of a project to a hosted store. With no joined store and no binding, every project is local, as
+before.
 
 - `tools work store join <url> --name <name>`: takes an invite code from standard input or a hidden prompt, never
   from a flag. The device token goes into the vault; `work/stores.json` keeps the address, the person and a pointer
@@ -250,14 +251,19 @@ A Mac can send the work of a project to a hosted store. With no joined store eve
   projects are refused until `store use`, and none turns local by itself.
 
 The CLI, the MCP tools, the REPL, the app and the triggers call one routed door (`src/work/doors/`). Each method command
-and `connector` command takes `--store <name|local>`, which wins over the project's binding. The trigger daemon and the
+and `connector` command takes `--store <name|local>`, which wins over the project's binding. Without it, the projects
+that a call names decide (`project`, `projects`, the `scope` of `tagSet`, the calls of a `batch`), else the project
+of the folder. A call whose projects are in different stores is refused (`STORE_MIXED`). The trigger daemon and the
 dashboard of this Mac always use the local store, and so do `dump`, `doctor`, `migrate` and `config set`. A command that
 needs this machine (`triggersInstall`, `machineSet`) in a bound project needs `--store local`. `finish --run-check`
 runs no command for an item of a server.
 
 A name that `stores.json` does not hold is refused (`STORE_UNKNOWN`, `STORE_UNBOUND`), and so is every call while the
-file does not read (`STORES_BROKEN`), except `--store local`. An agent cannot save a secret on a server store
-(`HUMAN_ONLY`).
+file does not read (`STORES_BROKEN`), except `--store local`.
+
+A secret deposit that says it comes from an agent is refused (`HUMAN_ONLY`), on this Mac and on the server. This is not
+proof of who sends it: an agent that holds the device token and leaves out the caller claim is not refused. See the
+header `x-work-caller` in [ADR 0070](../../docs/adr/0070-work-hosted-door.md).
 
 ## Batch
 
