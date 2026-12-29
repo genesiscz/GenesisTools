@@ -38,10 +38,14 @@ Measured on 2026-12-29 with public posts, one of them with 849 replies and a vid
 5. **One headless browser per kind for the whole Mac**, on a kept profile. Processes join it under a lock and open tabs; the
    last one closes it. The user's own browser only ever gets background tabs, which are closed again.
 6. **X's page signs its own requests.** The browser drivers read what the page receives. No cookie leaves the browser.
-7. **Drivers with an account** read at most 60 pages per 15 minutes and can be switched off for a call.
-8. **The parts that need no browser are in `src/utils/x/`**, so `tools transcribe` reads X through them too.
+7. **Drivers with an account** read at most 60 pages per 15 minutes together and can be switched off for a call.
+8. **More at a price needs a yes.** X gives a guest the first replies only, but opens each reply as a conversation of its own:
+   15 replies for 6 requests on a post where the plain read gave 1. A driver names the most extra requests of such a deep read
+   (`deepRequests`) and never exceeds it. The read first answers with that number and with what is left, sends nothing, and
+   tells an agent to ask the user. The owner asked for this: the free requests are shared by every read of the computer.
+9. **The parts that need no browser are in `src/utils/x/`**, so `tools transcribe` reads X through them too.
 
-Main disadvantage: three of the seven drivers depend on things that change without notice: two free services run by
+Main disadvantage: three of the eight drivers depend on things that change without notice: two free services run by
 volunteers, and the query ids of X's web client. The ids are looked up again when X drops them, from a public list that a
 bot refreshes daily; when that list goes away, the ids need an edit in `guest-queries.ts`.
 

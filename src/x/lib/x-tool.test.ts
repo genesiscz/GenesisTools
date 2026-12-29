@@ -4,13 +4,16 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { XBusyError, type XConversation, XReader, XStore } from "@genesiscz/utils/x";
 import { classicTweet, detailAnswer, type FakePost, fxConversation } from "@genesiscz/utils/x/fixtures";
 import { toolGroup } from "../mcp/genesis-tools";
-import { driverRow, xApi } from "./api";
-import { readStatusPage, type StatusPage } from "./browser/read-page";
+import { xApi, xCalls } from "./api";
+import { readStatusPage } from "./browser/read-page";
 import { BrowserSession } from "./browser/session";
+import { type DevToolsTab, devToolsPage } from "./browser/status-page";
+import { deepWarning } from "./deep";
 import { X_DRIVER_IDS, X_DRIVERS } from "./drivers";
 import { answerOf, renderConversation } from "./render";
+import { driverRow } from "./status";
 
-type Listener = Parameters<StatusPage["on"]>[0];
+type Listener = Parameters<DevToolsTab["on"]>[0];
 
 /** Plays X's page: it sends the first answer after the navigation and one more for each scroll. */
 function playPage(answers: object[], { signedIn = true, status = 200 }: { signedIn?: boolean; status?: number } = {}) {
@@ -34,7 +37,7 @@ function playPage(answers: object[], { signedIn = true, status = 200 }: { signed
         });
     };
 
-    const page: StatusPage = {
+    const tab: DevToolsTab = {
         on: (listener) => void listeners.add(listener),
         off: (listener) => void listeners.delete(listener),
         navigate: async () => {
@@ -51,7 +54,7 @@ function playPage(answers: object[], { signedIn = true, status = 200 }: { signed
         },
         responseBody: async (id) => ({ body: SafeJSON.stringify(answers[Number(id)]) }),
     };
-    return { page, sent: () => next, listeners };
+    return { page: devToolsPage(tab), sent: () => next, listeners };
 }
 
 const ROOT: FakePost = { id: "1", handle: "alice", replies: 90 };
@@ -226,6 +229,44 @@ describe("the doors", () => {
         const { text, empty } = answerOf("read", { posts: [bad] }, "cli");
         expect(empty).toBe(true);
         expect(text).toContain("profile: tools x login");
+    });
+});
+
+describe("before a deep read", () => {
+    const { guest, fx } = X_DRIVERS;
+    const refs = ["https://x.com/alice/status/1", "1", "2"];
+
+    test("the warning names the most it takes, what is left, and the driver that needs none of it", async () => {
+        const store = new XStore(":memory:");
+
+        try {
+            store.spend("guest", guest.limit, Date.now());
+            const warning = await deepWarning({ drivers: { fx, guest }, store, refs, replies: 30 });
+            expect(warning).toMatchObject({ severity: "warning", stop: true });
+            expect(warning?.text).toContain("deep read of 2 posts takes up to 60 of the 249 free requests");
+            expect(warning?.text).toContain("without this cost: fx.");
+            expect(warning?.text).not.toContain("more than what is left");
+
+            const large = await deepWarning({
+                drivers: { guest },
+                store,
+                refs: ["1", "2", "3", "4", "5"],
+                replies: 60,
+            });
+            expect(large?.text).toContain("more than what is left");
+            expect(large?.text).not.toContain("without this cost");
+            expect(await deepWarning({ drivers: { fx, guest }, store, refs, replies: 0 })).toBeNull();
+            expect(await deepWarning({ drivers: { fx }, store, refs })).toBeNull();
+        } finally {
+            store.close();
+        }
+    });
+
+    test("nobody gets a deep read without a yes, through any door", async () => {
+        const asked = xCalls.call("read", { refs: ["1"], deep: true, driver: "guest" }, {});
+        await expect(asked).rejects.toMatchObject({ name: "AgentInstructionsError", instructions: { stop: true } });
+        const { entries } = toolGroup();
+        expect(Object.keys(Object(entries.x_read.inputSchema).properties)).toContain("confirm");
     });
 });
 

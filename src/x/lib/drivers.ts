@@ -1,16 +1,21 @@
+import { xTabsService } from "@app/browser-extension/lib/x-tabs/client";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { defineDriver, defineDrivers, X_HTTP_DRIVERS, type XLimit } from "@genesiscz/utils/x";
+import { withExtensionPage } from "./browser/extension";
 import { findOwnBrowser } from "./browser/own";
 import { PROFILE_DIR_NAME, signInOf } from "./browser/profile";
 import { readStatusPage } from "./browser/read-page";
 import { BrowserSession, TABS_AT_ONCE } from "./browser/session";
 import { browserDir, headlessBrowserId, joinSharedBrowser } from "./browser/shared";
+import { devToolsPage } from "./browser/status-page";
 
 /** An account is read at the pace of a person, not of a program: X may lock one that reads too fast. */
-const ACCOUNT_LIMIT: XLimit = { requests: 60, windowMs: 15 * 60_000, parallel: TABS_AT_ONCE };
+const ACCOUNT_LIMIT: XLimit = { requests: 60, windowMs: 15 * 60_000, parallel: TABS_AT_ONCE, pool: "account" };
 
 const DEBUG_PORT_FIX = toolCommand("chrome-devtools restart", "--browser", "brave", "--port", "9222");
 const SIGN_IN_FIX = toolCommand("x login");
+const ALLOW_FIX =
+    'open the options of the GenesisTools extension in your browser and press "Allow x.com" (the extension must be loaded and up to date)';
 
 const ownSession = new BrowserSession(async () => {
     const own = await findOwnBrowser();
@@ -37,7 +42,7 @@ const brave = defineDriver({
     },
     read: ({ ref, replies }, ctx) =>
         ownSession.withPage(ctx.signal, (page) =>
-            readStatusPage(page, {
+            readStatusPage(devToolsPage(page), {
                 ref,
                 replies,
                 ctx,
@@ -45,6 +50,28 @@ const brave = defineDriver({
             })
         ),
     close: () => ownSession.close(),
+});
+
+/** The user's own running browser again, for the usual day on which it has no debug port. */
+const extension = defineDriver({
+    label: "your own browser through the GenesisTools extension, in background tabs, as you",
+    access: "account",
+    gives: "all-replies",
+    limit: ACCOUNT_LIMIT,
+    async ready() {
+        return xTabsService()
+            ? { ok: true }
+            : { ok: false, reason: "no browser with the GenesisTools extension allows x.com now", fix: ALLOW_FIX };
+    },
+    read: ({ ref, replies }, ctx) =>
+        withExtensionPage(ctx.signal, (page) =>
+            readStatusPage(page, {
+                ref,
+                replies,
+                ctx,
+                signIn: { message: "your browser is not signed in to x.com", fix: "sign in to x.com in it" },
+            })
+        ),
 });
 
 const profileSession = new BrowserSession(() =>
@@ -65,7 +92,7 @@ const profile = defineDriver({
     },
     read: ({ ref, replies }, ctx) =>
         profileSession.withPage(ctx.signal, (page) =>
-            readStatusPage(page, {
+            readStatusPage(devToolsPage(page), {
                 ref,
                 replies,
                 ctx,
@@ -90,7 +117,7 @@ const anonymous = defineDriver({
             : { ok: false, reason: "no Chromium browser is installed (Chrome, Brave, Edge or Chromium)", fix: null };
     },
     read: ({ ref, replies }, ctx) =>
-        anonymousSession.withPage(ctx.signal, (page) => readStatusPage(page, { ref, replies, ctx })),
+        anonymousSession.withPage(ctx.signal, (page) => readStatusPage(devToolsPage(page), { ref, replies, ctx })),
     close: () => anonymousSession.close(),
 });
 
@@ -98,7 +125,7 @@ const anonymous = defineDriver({
  * Every way to read X, in the order they are asked: the free doors first, then the browsers. A new one is a
  * `defineDriver` and one entry here (or in `X_HTTP_DRIVERS` when it needs no browser).
  */
-export const X_DRIVERS = defineDrivers({ ...X_HTTP_DRIVERS, brave, profile, anonymous });
+export const X_DRIVERS = defineDrivers({ ...X_HTTP_DRIVERS, brave, extension, profile, anonymous });
 
 export type XDriverId = keyof typeof X_DRIVERS;
 export const X_DRIVER_IDS = [
@@ -107,6 +134,7 @@ export const X_DRIVER_IDS = [
     "vx",
     "oembed",
     "brave",
+    "extension",
     "profile",
     "anonymous",
 ] as const satisfies readonly XDriverId[];

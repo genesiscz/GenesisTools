@@ -15,6 +15,7 @@ import {
     XNotReadyError,
     type XReady,
     XRefusedError,
+    type XWant,
 } from "./drivers/define";
 import { parseXRef, type XRef } from "./ref";
 import type { XBudget, XStore } from "./store";
@@ -39,6 +40,8 @@ export interface XReadOptions {
     fresh?: boolean;
     /** Ask this driver only. */
     driver?: string;
+    /** true: drivers may pay for more replies with extra requests. Ask `deepCost` first, and the user with it. */
+    deep?: boolean;
 }
 
 export interface XReaderDeps {
@@ -136,7 +139,7 @@ export class XReader {
             );
         }
 
-        const key = [ref.id, options.replies, options.account, options.driver, options.fresh].join(":");
+        const key = [ref.id, options.replies, options.account, options.driver, options.fresh, options.deep].join(":");
         const known = this.running.get(key);
 
         if (known) {
@@ -204,7 +207,9 @@ export class XReader {
             const known = store.recall({ id: ref.id, replies, since });
             const signedIn = known?.drivers.some((id) => this.deps.drivers[id]?.access === "account");
 
-            if (known && (options.account !== false || !signedIn)) {
+            const enough = known && (!options.deep || missing(known, replies) !== "all-replies");
+
+            if (enough && (options.account !== false || !signedIn)) {
                 return cut(known, replies);
             }
         }
@@ -254,7 +259,8 @@ export class XReader {
                 continue;
             }
 
-            const rank = depthRank(driver.gives);
+            const deep = options.deep === true && driver.deepRequests !== undefined;
+            const rank = depthRank(deep ? "all-replies" : driver.gives);
             const helps = !climb.tree || (rank > climb.depth && climb.depth < depthRank(missing(climb.tree, replies)));
 
             if (!helps || (loginOnly && driver.access === "anonymous")) {
@@ -276,7 +282,7 @@ export class XReader {
             }
 
             try {
-                const got = await this.ask(id, driver, { ref, replies });
+                const got = await this.ask(id, driver, { ref, replies, deep });
                 const part = climb.part ? mergeParts(climb.part, got) : got;
                 const tree = arrange(ref.id, part);
 
@@ -291,10 +297,11 @@ export class XReader {
 
                 if (got.stopped) {
                     skip(
-                        `${got.stopped.message}; it takes requests again at ${formatLocalDateTimeStamp(this.restsUntil(id, got.stopped))}`
+                        `${got.stopped.message}; it takes requests again at ${formatLocalDateTimeStamp(this.restsUntil(id, driver, got.stopped))}`
                     );
                 } else {
                     this.deps.store.answered(id);
+                    this.deps.store.answered(poolOf(id, driver));
                 }
             } catch (error) {
                 this.signal.throwIfAborted();
@@ -302,7 +309,7 @@ export class XReader {
                 log.debug({ error, driver: id, id: ref.id }, "an X driver did not answer");
 
                 if (error instanceof XBusyError || error instanceof XRefusedError) {
-                    const until = this.restsUntil(id, error);
+                    const until = this.restsUntil(id, driver, error);
                     climb.freeAt = Math.min(climb.freeAt ?? until, until);
                     skip(`${message}; it takes requests again at ${formatLocalDateTimeStamp(until)}`);
                 } else if (error instanceof XLoginNeededError) {
@@ -330,8 +337,10 @@ export class XReader {
     }
 
     /** When a driver takes requests again; a refusal by its source starts the cooldown that every process keeps. */
-    private restsUntil(id: string, error: XBusyError | XRefusedError): number {
-        return error instanceof XBusyError ? error.until : this.deps.store.refused(id, error, this.now());
+    private restsUntil(id: string, driver: XDriver, error: XBusyError | XRefusedError): number {
+        return error instanceof XBusyError
+            ? error.until
+            : this.deps.store.refused(poolOf(id, driver), error, this.now());
     }
 
     private ready(id: string, driver: XDriver): Promise<XReady> {
@@ -349,7 +358,7 @@ export class XReader {
         return check;
     }
 
-    private async ask(id: string, driver: XDriver, want: { ref: XRef; replies: number }): Promise<XPart> {
+    private async ask(id: string, driver: XDriver, want: XWant): Promise<XPart> {
         const gate = this.gates.get(id) ?? semaphore(driver.limit.parallel);
         this.gates.set(id, gate);
 
@@ -368,7 +377,13 @@ export class XReader {
         const { store } = this.deps;
         return {
             spend: () => {
-                const slot = store.spend(id, driver.limit, this.now());
+                const { coolUntil, lastError } = budgetOf(store, id, driver, this.now());
+
+                if (coolUntil) {
+                    throw new XBusyError(lastError ?? "it did not answer a moment ago", coolUntil);
+                }
+
+                const slot = store.spend(poolOf(id, driver), driver.limit, this.now());
 
                 if (!slot.ok) {
                     throw new XBusyError(slot.why, slot.until);
@@ -384,6 +399,50 @@ export class XReader {
             },
         };
     }
+}
+
+/** The name that a driver's requests are counted under. */
+function poolOf(id: string, driver: XDriver): string {
+    return driver.limit.pool ?? id;
+}
+
+/** What a driver has left: the requests of its pool, and the later end of its own rest and the pool's. */
+function budgetOf(store: XStore, id: string, driver: XDriver, now: number): XBudget {
+    const own = store.budget(id, driver.limit, now);
+    const pool = store.budget(poolOf(id, driver), driver.limit, now);
+    return (own.coolUntil ?? 0) > (pool.coolUntil ?? 0)
+        ? { ...pool, coolUntil: own.coolUntil, lastError: own.lastError }
+        : pool;
+}
+
+export interface XDeepCost {
+    driver: string;
+    /** The most extra requests that the read sends. */
+    requests: number;
+    /** Requests the driver may still send now, of `limit.requests` per window. */
+    left: number;
+    limit: XDriver["limit"];
+    /** When all of them are free again, or null when none is used. */
+    until: number | null;
+}
+
+/** What a deep read of so many posts takes at most. It reads the store only, so nobody is asked anything. */
+export function deepCost(
+    drivers: Record<string, XDriver>,
+    store: XStore,
+    { posts, replies, now = Date.now() }: { posts: number; replies: number; now?: number }
+): XDeepCost[] {
+    return Object.entries(drivers).flatMap(([id, driver]): XDeepCost[] => {
+        const requests = posts * (driver.deepRequests?.(replies) ?? 0);
+
+        if (requests === 0) {
+            return [];
+        }
+
+        const { used, coolUntil, windowEnds } = budgetOf(store, id, driver, now);
+        const left = coolUntil ? 0 : Math.max(0, driver.limit.requests - used);
+        return [{ driver: id, requests, left, limit: driver.limit, until: coolUntil ?? windowEnds }];
+    });
 }
 
 export interface XDriverStatus {
@@ -409,7 +468,7 @@ export function driverStatuses(
             access: driver.access,
             gives: driver.gives,
             ready: await driver.ready(),
-            budget: store.budget(id, driver.limit, now),
+            budget: budgetOf(store, id, driver, now),
             limit: driver.limit,
         }))
     );

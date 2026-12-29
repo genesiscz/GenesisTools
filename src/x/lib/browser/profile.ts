@@ -8,11 +8,11 @@ import { findFreePort } from "@genesiscz/utils/net/free-port";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/storage";
 import { z } from "zod";
 import { browserDir, closeBrowser, headlessBrowserId, otherUsers, runningOn, withBrowserLock } from "./shared";
+import { SIGNED_IN } from "./status-page";
 
 const { log } = logger.scoped("x-browser");
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const LOOK_EVERY_MS = 1_500;
-const SIGNED_IN = "/(?:^|; )twid=/.test(document.cookie)";
 
 export const PROFILE_DIR_NAME = "profile";
 

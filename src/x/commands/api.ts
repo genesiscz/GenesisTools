@@ -1,3 +1,4 @@
+import { AgentInstructionsError, outputAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
 import { toCliCommands } from "@genesiscz/utils/api-descriptor/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { createProgressReporter } from "@genesiscz/utils/cli/progress";
@@ -14,9 +15,22 @@ export function registerApiCommands(program: Command): void {
         extra: () => [{ flags: "--json", description: "print the result as JSON" }],
         async run(method, params, extra) {
             const reporter = createProgressReporter();
-            const result = await withInterrupt((signal) =>
-                xCalls.call(method, params, { signal, progress: reporter.onProgress })
-            ).finally(() => reporter.stop());
+            let result: unknown;
+
+            try {
+                result = await withInterrupt((signal) =>
+                    xCalls.call(method, params, { signal, progress: reporter.onProgress })
+                ).finally(() => reporter.stop());
+            } catch (error) {
+                if (!(error instanceof AgentInstructionsError)) {
+                    throw error;
+                }
+
+                outputAgentInstructions(error.instructions, { json: extra.json === true });
+                process.exitCode = 1;
+                return;
+            }
+
             const { text, failed } = answerOf(method, result, "cli");
 
             if (extra.json === true) {

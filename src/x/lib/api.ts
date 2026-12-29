@@ -7,7 +7,6 @@ import {
     DEFAULT_REPLIES,
     driverStatuses,
     saveMedia,
-    type XDriverStatus,
     type XFile,
     XReader,
     type XReadOutcome,
@@ -18,7 +17,9 @@ import {
     xSkipSchema,
 } from "@genesiscz/utils/x";
 import { z } from "zod";
+import { askBeforeDeep } from "./deep";
 import { X_DRIVER_IDS, X_DRIVERS } from "./drivers";
+import { type DriverRow, driverRow, statusSchema } from "./status";
 
 const { log } = logger.scoped("x");
 
@@ -45,6 +46,13 @@ const readParams = z.object({
     account,
     fresh,
     driver: z.enum(X_DRIVER_IDS).optional().describe("ask this driver only"),
+    deep: z
+        .boolean()
+        .optional()
+        .describe(
+            "true spends extra guest requests on the conversations under the first replies, for when no other driver gives them. It first answers with what that costs and sends nothing; ask the user"
+        ),
+    confirm: z.boolean().optional().describe("true when the user agreed to the cost that deep named"),
 });
 
 const outcomeSchema = z.union([
@@ -117,19 +125,6 @@ export const media = defineMethod({
     mcp: { openWorld: true },
 });
 
-const statusSchema = z.object({
-    driver: z.string(),
-    label: z.string(),
-    access: z.enum(["anonymous", "account"]),
-    gives: z.string(),
-    ready: z.boolean(),
-    note: z.string().nullable(),
-    fix: z.string().nullable(),
-    used: z.number(),
-    limit: z.string(),
-    restsUntil: z.string().nullable(),
-});
-
 export const drivers = defineMethod({
     name: "drivers",
     params: z.object({}),
@@ -153,7 +148,6 @@ export const xApi = defineApi({
 
 export type ReadResult = { posts: XReadOutcome[] };
 export type MediaResult = { dir: string; files: MediaFile[]; failed: { ref: string; error: string }[] };
-export type DriverRow = z.infer<typeof statusSchema>;
 export type DriversResult = { drivers: DriverRow[] };
 
 export interface XCallContext {
@@ -204,28 +198,16 @@ function whyNot(outcome: { error: string; skipped: XSkip[] }): string {
     return fixes.length > 0 ? `${outcome.error}. To open another way: ${fixes.join("; ")}` : outcome.error;
 }
 
-export function driverRow({ driver, label, access, gives, ready, budget, limit }: XDriverStatus): DriverRow {
-    const usedUp = budget.used >= limit.requests;
-    const rests = budget.coolUntil ?? (usedUp ? budget.windowEnds : null);
-    const resting = budget.coolUntil ? (budget.lastError ?? "it refused") : "its budget is used up";
-
-    return {
-        driver,
-        label,
-        access,
-        gives,
-        ready: ready.ok && rests === null,
-        note: ready.ok ? (rests ? resting : (ready.note ?? null)) : ready.reason,
-        fix: ready.ok ? null : ready.fix,
-        used: budget.used,
-        limit: `${limit.requests} per ${limit.windowMs / 60_000} min`,
-        restsUntil: rests ? new Date(rests).toISOString() : null,
-    };
-}
-
 const handlers: RpcHandlers<typeof xApi, XCallContext> = {
-    read: ({ refs: posts, ...options }, { signal }): Promise<ReadResult> =>
-        withReader(signal, async (reader) => ({ posts: await reader.readMany(posts, options) })),
+    read: async ({ refs: posts, confirm, ...options }, { signal }): Promise<ReadResult> => {
+        if (options.deep && !confirm) {
+            const { driver, replies, account: signedIn } = options;
+            const asked = driver ? { [driver]: X_DRIVERS[driver] } : X_DRIVERS;
+            await askBeforeDeep({ drivers: asked, refs: posts, replies, account: signedIn });
+        }
+
+        return withReader(signal, async (reader) => ({ posts: await reader.readMany(posts, options) }));
+    },
 
     media: (
         { refs: posts, dir = toolDataDir("x", "media"), maxHeight, all, account: signedIn },

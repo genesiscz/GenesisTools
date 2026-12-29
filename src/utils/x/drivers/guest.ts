@@ -1,9 +1,19 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { replyCount } from "../conversation";
+import { arrange, mergeParts, replyCount, type XPart } from "../conversation";
 import { graphqlPosts, hasMoreReplies, unavailableReason } from "../parse/graphql";
 import { at, list, text } from "../parse/pick";
-import { defineDriver, type XDriverContext, XGoneError, XLoginNeededError } from "./define";
+import type { XRef } from "../ref";
+import type { XPost } from "../types";
+import {
+    defineDriver,
+    XBusyError,
+    type XDriverContext,
+    XGoneError,
+    XLoginNeededError,
+    XRefusedError,
+    type XWant,
+} from "./define";
 import { GUEST_QUERIES, type GuestQueries, type GuestQuery, QUERY_DOCUMENT, readGuestQueries } from "./guest-queries";
 import { askJson, type JsonAnswer } from "./http";
 
@@ -105,6 +115,85 @@ async function ask(ctx: XDriverContext, which: keyof GuestQueries, asked: Record
     return answer.body;
 }
 
+/** A deep request brought one to three new replies on 2026-12-29, so there is never a reason to send more than replies. */
+const MOST_DEEP_REQUESTS = 60;
+const DEEP_AT_ONCE = 4;
+
+function deepRequests(replies: number): number {
+    return Math.min(replies, MOST_DEEP_REQUESTS);
+}
+
+/** The number of requests that the user agreed to is used. */
+class DeepEndError extends Error {
+    override name = "DeepEndError";
+}
+
+/** Replies that X says have answers which are not here yet, the most answered first. */
+function unopened(ref: XRef, posts: XPost[], opened: Set<string>): XPost[] {
+    const tree = arrange(ref.id, { posts, allReplies: false });
+    const here = Map.groupBy(posts, (post) => post.replyTo?.id);
+    const waits = (post: XPost) => (post.counts.replies ?? 0) - (here.get(post.id)?.length ?? 0);
+    return [...(tree?.thread ?? []), ...(tree?.replies ?? [])]
+        .filter((post) => !opened.has(post.id) && waits(post) > 0)
+        .sort((a, b) => waits(b) - waits(a));
+}
+
+/**
+ * X gives a guest no second page of replies, but it opens each reply as a conversation of its own. This walks down
+ * those, until there are enough replies, nothing is left to open, or the agreed number of requests is sent.
+ */
+async function openReplies({ ref, replies }: XWant, first: XPart, ctx: XDriverContext): Promise<XPart> {
+    const opened = new Set([ref.id]);
+    let part = first;
+    let left = deepRequests(replies);
+    let end: Error | null = null;
+    const paid: XDriverContext = {
+        ...ctx,
+        spend: () => {
+            if (left === 0) {
+                throw new DeepEndError("the agreed number of requests is sent");
+            }
+
+            left--;
+            ctx.spend();
+        },
+    };
+
+    while (!end && replyCount(ref.id, part.posts) < replies) {
+        const next = unopened(ref, part.posts, opened).slice(0, DEEP_AT_ONCE);
+
+        if (next.length === 0) {
+            break;
+        }
+
+        const answers = await Promise.allSettled(
+            next.map((post) => ask(paid, "conversation", { focalTweetId: post.id }))
+        );
+        ctx.signal.throwIfAborted();
+
+        for (const [index, answer] of answers.entries()) {
+            opened.add(next[index].id);
+
+            if (answer.status === "fulfilled") {
+                part = mergeParts(part, { posts: graphqlPosts(answer.value), allReplies: false });
+                continue;
+            }
+
+            const { reason } = answer;
+
+            if (reason instanceof DeepEndError || reason instanceof XBusyError || reason instanceof XRefusedError) {
+                end = reason;
+            } else {
+                log.debug({ error: reason, id: next[index].id }, "one reply could not be opened");
+            }
+        }
+    }
+
+    // Answers to answers count here too, so the number of them never proves that every direct reply was seen.
+    const stopped = end instanceof XBusyError || end instanceof XRefusedError ? { stopped: end } : {};
+    return { posts: part.posts, allReplies: first.allReplies, ...stopped };
+}
+
 /**
  * X's own web API as a visitor who is not signed in, with no browser. A conversation read gives the post, its parents
  * and the first few replies, and X offers a guest no further page. X's header allows 300 of them per 15 minutes.
@@ -115,15 +204,18 @@ export const guest = defineDriver({
     gives: "first-replies",
     limit: { requests: 250, windowMs: 15 * 60_000, parallel: 4 },
     ready: async () => ({ ok: true }),
-    async read({ ref }, ctx) {
+    deepRequests,
+    async read(want, ctx) {
+        const { ref, replies, deep } = want;
         const conversation = await ask(ctx, "conversation", { focalTweetId: ref.id });
         const posts = graphqlPosts(conversation);
         const post = posts.find((one) => one.id === ref.id);
 
         if (post) {
-            const replies = replyCount(ref.id, posts);
-            const all = !hasMoreReplies(conversation) && replies >= (post.counts.replies ?? Number.POSITIVE_INFINITY);
-            return { posts, allReplies: all };
+            const got = replyCount(ref.id, posts);
+            const all = !hasMoreReplies(conversation) && got >= (post.counts.replies ?? Number.POSITIVE_INFINITY);
+            const first = { posts, allReplies: all };
+            return deep && !all && got < replies ? openReplies(want, first, ctx) : first;
         }
 
         // The conversation answer leaves an unreadable post out without a word; the single read says why.

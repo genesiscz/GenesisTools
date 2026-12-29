@@ -19,6 +19,8 @@ export interface XLimit {
     windowMs: number;
     /** Reads at once in one process; for a browser this is its number of tabs. */
     parallel: number;
+    /** Drivers that name the same pool share one budget and one rest: X sees one account behind all of them. */
+    pool?: string;
 }
 
 export type XReady = { ok: true; note?: string } | { ok: false; reason: string; fix: string | null };
@@ -40,6 +42,13 @@ export interface XDriverContext {
 /** The callable part of `fetch`, so a test need not fake `preconnect`. */
 export type XFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+export interface XWant {
+    ref: XRef;
+    replies: number;
+    /** The caller agreed to pay for more replies with the requests that `deepRequests` names. */
+    deep: boolean;
+}
+
 export interface XDriver {
     /** One line for `tools x drivers`. */
     label: string;
@@ -49,7 +58,12 @@ export interface XDriver {
     limit: XLimit;
     /** Whether it can run now, without changing anything. */
     ready(): Promise<XReady>;
-    read(want: { ref: XRef; replies: number }, ctx: XDriverContext): Promise<XPart>;
+    read(want: XWant, ctx: XDriverContext): Promise<XPart>;
+    /**
+     * For a driver that can read further than `gives` at a price: the most extra requests that a deep read of one post
+     * sends. It is never exceeded, because the user agrees to this number.
+     */
+    deepRequests?(replies: number): number;
     /** Releases what the driver holds open (browser tabs). */
     close?(): Promise<void>;
 }

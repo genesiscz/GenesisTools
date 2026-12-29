@@ -22,7 +22,7 @@ import { graphqlPosts, hasMoreReplies, unavailableReason } from "./parse/graphql
 import { oembedPost } from "./parse/oembed";
 import { count, isoTime } from "./parse/pick";
 import { vxPost } from "./parse/vx";
-import { XReader } from "./read";
+import { deepCost, XReader } from "./read";
 import { parseXRef } from "./ref";
 import { XStore } from "./store";
 
@@ -455,6 +455,125 @@ describe("the guest driver", () => {
         await reader.read("8", { fresh: true });
         expect(net.count("twitter-openapi")).toBe(1);
         expect(net.count("/TweetDetail")).toBe(3);
+    });
+});
+
+describe("a deep read", () => {
+    /** A post with two replies; every reply has one more answer, which only its own conversation gives. */
+    function endless({ refuseAfter = Number.POSITIVE_INFINITY } = {}) {
+        let opened = 0;
+        return web({
+            ...guestRoutes("1"),
+            "/TweetDetail": (url) => {
+                const id = /focalTweetId%22%3A%22(\d+)/.exec(url)?.[1] ?? "";
+
+                if (id === "1") {
+                    return json(
+                        detailAnswer([
+                            classicTweet({ id: "1", handle: "alice", replies: 900 }),
+                            classicTweet({
+                                id: "10",
+                                handle: "bob",
+                                replies: 5,
+                                replyTo: { id: "1", handle: "alice" },
+                            }),
+                            classicTweet({ id: "20", handle: "carol", replyTo: { id: "1", handle: "alice" } }),
+                        ])
+                    );
+                }
+
+                if (++opened > refuseAfter) {
+                    return json({}, { status: 429 });
+                }
+
+                const answer = { id: `${id}1`, handle: "dave", replies: 5, replyTo: { id, handle: "bob" } };
+                return json(detailAnswer([classicTweet(answer)]));
+            },
+        });
+    }
+
+    const drivers = { guest: X_HTTP_DRIVERS.guest };
+
+    test("opens the answered replies until there are enough, and only when it was asked for", async () => {
+        const net = endless();
+        const reader = new XReader({ drivers, store: storeAt(), fetch: net.fetch });
+        expect((await reader.read("1", { replies: 5 })).replies).toHaveLength(2);
+        expect(net.count("/TweetDetail")).toBe(1);
+
+        // What the plain read left in the store is not enough for a deep one.
+        const deep = await reader.read("1", { replies: 5, deep: true });
+        expect(deep.replies.map((reply) => reply.id)).toEqual(["10", "20", "101", "1011", "10111"]);
+        expect(deep.coverage.replies).toBe(false);
+        // The reply without answers was never opened.
+        expect(net.count("focalTweetId%22%3A%2220%22")).toBe(0);
+        expect(net.count("/TweetDetail")).toBe(5);
+    });
+
+    test("never sends more than the number that the user agreed to", async () => {
+        const net = endless();
+        const store = storeAt();
+        const [cost] = deepCost(drivers, store, { posts: 2, replies: 400 });
+        expect(cost).toMatchObject({ driver: "guest", requests: 120, left: 250, until: null });
+
+        const reader = new XReader({ drivers, store, fetch: net.fetch });
+        const { replies } = await reader.read("1", { replies: 400, deep: true });
+        expect(replies).toHaveLength(62);
+        // One read of the post itself, and 60 for its replies.
+        expect(net.count("/TweetDetail")).toBe(61);
+        expect(deepCost(drivers, store, { posts: 1, replies: 400 })[0]).toMatchObject({ requests: 60, left: 188 });
+    });
+
+    test("a refusal on the way keeps what is there, and rests the driver", async () => {
+        const store = storeAt();
+        const reader = new XReader({ drivers, store, fetch: endless({ refuseAfter: 2 }).fetch });
+        const { replies, skipped } = await reader.read("1", { replies: 50, deep: true });
+        expect(replies.map((reply) => reply.id)).toEqual(["10", "20", "101", "1011"]);
+        expect(skipped).toMatchObject([{ driver: "guest", reason: expect.stringContaining("HTTP 429") }]);
+        expect(deepCost(drivers, store, { posts: 1, replies: 50 })[0].left).toBe(0);
+    });
+});
+
+describe("drivers of one account", () => {
+    const limit = { requests: 2, windowMs: 60_000, parallel: 1, pool: "account" };
+    const access = "account";
+    const ready: XDriver["ready"] = async () => ({ ok: true });
+
+    test("share their budget and a refusal, but not a failure of one browser", async () => {
+        const store = storeAt();
+        const post = { posts: fxPosts(fxConversation({ id: "1", handle: "alice" })), allReplies: true };
+        let refuse = false;
+        const read: XDriver["read"] = async (_want, ctx) => {
+            ctx.spend();
+
+            if (refuse) {
+                throw new XRefusedError("too fast");
+            }
+
+            return post;
+        };
+        const drivers: Record<string, XDriver> = {
+            one: { label: "one", access, gives: "all-replies", limit, ready, read },
+            two: { label: "two", access, gives: "all-replies", limit, ready, read },
+        };
+        let now = 1_000_000;
+        const reader = new XReader({ drivers, store, now: () => now, waitMs: 0 });
+        await reader.read("1", { driver: "one" });
+        await reader.read("1", { driver: "two" });
+        await expect(reader.read("1", { driver: "one" })).rejects.toThrow(/budget of 2 is used up/);
+
+        now += 60_000;
+        refuse = true;
+        await expect(reader.read("1", { driver: "one" })).rejects.toThrow(/too fast/);
+        await expect(reader.read("1", { driver: "two" })).rejects.toThrow(/too fast/);
+
+        now += 30 * 60_000;
+        refuse = false;
+        for (let i = 0; i < 3; i++) {
+            store.stumbled("one", "its window is closed", now);
+        }
+
+        await expect(reader.read("1", { driver: "one" })).rejects.toThrow(/its window is closed/);
+        expect((await reader.read("1", { driver: "two" })).post.id).toBe("1");
     });
 });
 

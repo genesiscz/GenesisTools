@@ -1,4 +1,4 @@
-import type { Page } from "@app/chrome-devtools/lib/cdp";
+import type { XPageAnswer } from "@app/browser-extension/lib/x-tabs/protocol";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import {
@@ -15,21 +15,15 @@ import {
     type XPart,
     type XRef,
     XRefusedError,
-    xPostUrl,
 } from "@genesiscz/utils/x";
+import type { StatusPage } from "./status-page";
 
 const { log } = logger.scoped("x-browser");
 const FIRST_ANSWER_MS = 25_000;
 const NEXT_ANSWER_MS = 7_000;
 /** A page of replies holds about 20, so this ends near 800 replies. */
 const MOST_PAGES = 40;
-const CONVERSATION = /\/graphql\/[\w-]+\/(TweetDetail|TweetResultByRestId)\b/;
 const LOGIN_REASON = /protected|nsfw|loggedout|age|sensitive/i;
-const SIGNED_IN = "/(?:^|; )twid=/.test(document.cookie)";
-const SCROLL_DOWN = "window.scrollTo(0, document.documentElement.scrollHeight)";
-
-/** What the reader needs of a CDP page, so a test can play one. */
-export type StatusPage = Pick<Page, "on" | "off" | "navigate" | "evaluate" | "responseBody">;
 
 export interface ReadPageOptions {
     ref: XRef;
@@ -41,55 +35,28 @@ export interface ReadPageOptions {
     nextAnswerMs?: number;
 }
 
-/**
- * Collects the answers X's own page gets while it loads and scrolls. The page signs and sends its requests itself; we
- * only read what comes back, and no cookie or token leaves the browser.
- */
+/** What X's own page got so far, while it loads and scrolls. */
 class Answers {
     part: XPart = { posts: [], allReplies: false };
     more = false;
     conversation = false;
     reason: string | null = null;
     refusal: XRefusedError | null = null;
-    private readonly pending = new Map<string, string>();
     private wake: () => void = () => {};
 
-    constructor(private readonly page: StatusPage) {}
-
-    readonly listen = (method: string, params: Record<string, unknown>): void => {
-        const id = String(params.requestId);
-
-        if (method === "Network.responseReceived") {
-            const { url, status, headers } = Object(params.response);
-            const name = CONVERSATION.exec(String(url))?.[1];
-
-            if (name && status === 429) {
-                const reset = Number(new Headers(headers).get("x-rate-limit-reset")) * 1000;
-                this.refusal = new XRefusedError("X refused the browser with HTTP 429", reset > 0 ? reset : null);
-                this.wake();
-            } else if (name) {
-                this.pending.set(id, name);
-            }
-        }
-
-        const name = this.pending.get(id);
-
-        if (method === "Network.loadingFinished" && name) {
-            this.pending.delete(id);
-            void this.take(id, name);
-        }
-    };
-
-    private async take(id: string, name: string): Promise<void> {
+    readonly take = ({ name, status, resetAt, body }: XPageAnswer): void => {
         try {
-            const { body, base64Encoded } = await this.page.responseBody(id);
-            const raw = base64Encoded ? Buffer.from(body ?? "", "base64").toString("utf8") : (body ?? "");
-            const answer: unknown = SafeJSON.parse(raw, { strict: true });
+            if (status === 429) {
+                this.refusal = new XRefusedError("X refused the browser with HTTP 429", resetAt);
+                return;
+            }
+
+            const answer: unknown = SafeJSON.parse(body, { strict: true });
             this.part = mergeParts(this.part, { posts: graphqlPosts(answer), allReplies: false });
             this.reason ??= unavailableReason(answer);
 
             // The page asks before it has its guest token too, and that answer holds nothing.
-            if (name === "TweetDetail" && raw.includes("instructions")) {
+            if (name === "TweetDetail" && body.includes("instructions")) {
                 this.conversation = true;
                 this.more = hasMoreReplies(answer);
             }
@@ -98,7 +65,7 @@ class Answers {
         } finally {
             this.wake();
         }
-    }
+    };
 
     /** Resolves when `done()` holds after an answer, or at the deadline. */
     async until(done: () => boolean, ms: number, signal: AbortSignal): Promise<boolean> {
@@ -136,21 +103,21 @@ class Answers {
 /** Reads one post and its replies in a tab of a browser. */
 export async function readStatusPage(page: StatusPage, options: ReadPageOptions): Promise<XPart> {
     const { ref, replies, ctx, signIn } = options;
-    const answers = new Answers(page);
+    const answers = new Answers();
     const has = () => answers.part.posts.some((post) => post.id === ref.id);
     const count = () => replyCount(ref.id, answers.part.posts);
     let stopped: XPart["stopped"];
     ctx.spend();
-    page.on(answers.listen);
+    const off = page.onAnswer(answers.take);
 
     try {
-        await page.navigate(xPostUrl(ref.id));
+        await page.open(ref.id);
         await answers.until(
             () => answers.refusal !== null || (answers.conversation && has()) || (answers.reason !== null && !has()),
             options.firstAnswerMs ?? FIRST_ANSWER_MS,
             ctx.signal
         );
-        const signedIn = (await page.evaluate(SIGNED_IN)) === true;
+        const signedIn = await page.signedIn();
 
         if (signIn && !signedIn) {
             throw new XNotReadyError(signIn.message, signIn.fix);
@@ -174,7 +141,7 @@ export async function readStatusPage(page: StatusPage, options: ReadPageOptions)
                 throw error;
             }
 
-            await page.evaluate(SCROLL_DOWN);
+            await page.scroll();
             const grew = await answers.until(
                 () => answers.refusal !== null || answers.part.posts.length > before || !answers.more,
                 options.nextAnswerMs ?? NEXT_ANSWER_MS,
@@ -192,7 +159,7 @@ export async function readStatusPage(page: StatusPage, options: ReadPageOptions)
         const all = answers.conversation && !answers.more && (signedIn || (reported !== null && count() >= reported));
         return { posts: answers.part.posts, allReplies: all && !stopped, ...(stopped ? { stopped } : {}) };
     } finally {
-        page.off(answers.listen);
+        off();
     }
 }
 

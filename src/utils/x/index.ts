@@ -14,6 +14,7 @@ export {
     XNotReadyError,
     type XReady,
     XRefusedError,
+    type XWant,
 } from "./drivers/define";
 export { X_HTTP_DRIVERS } from "./drivers/index";
 export { type SaveMediaOptions, saveMedia, type XFile, type XSavedMedia } from "./media";
@@ -21,7 +22,9 @@ export { graphqlPosts, hasMoreReplies, unavailableReason } from "./parse/graphql
 export { pickMp4, variantSize } from "./parse/media";
 export {
     DEFAULT_REPLIES,
+    deepCost,
     driverStatuses,
+    type XDeepCost,
     type XDriverStatus,
     XReadError,
     XReader,
