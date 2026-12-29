@@ -436,7 +436,7 @@ struct WorkMain: View {
                     guard screen.outlinePreferences.verbKeys, !(NSApp.keyWindow?.firstResponder is NSTextView),
                           let key = WorkItemKey(characters: press.characters, shift: press.modifiers.contains(.shift),
                                                  otherModifiers: !press.modifiers.isDisjoint(with: [.command, .control, .option])),
-                          screen.press(key) else { return .ignored }
+                          screen.pressKey(key) else { return .ignored }
                     return .handled
                 }
                 // ⌘A (Edit → Select All) while the list has the focus: every shown row. A text field takes it first.

@@ -31,21 +31,36 @@ struct WorkStateRow: Identifiable, Equatable {
             }
         }
 
+        /// What the verb does to the item, for the three that ask (the web's `VERB_EFFECT`).
+        var effect: String {
+            switch self {
+            case .finish: return "It closes as done. The proof goes into its log."
+            case .drop: return "Nobody will do it. The reason goes into its log."
+            case .reopen: return "It opens again, and its worker is told. The reason goes into its log."
+            default: return ""
+            }
+        }
+
         /// The inspector's popover keeps its words under the same name, so both fields share one draft.
         var draftPurpose: String { rawValue }
 
-        func action(ref: String, words: String) -> WorkScreenAction {
+        func action(ref: String, words: String, commits: [String] = []) -> WorkScreenAction {
             switch self {
             case .unaccept: return .unaccept(ref: ref)
             case .accept: return .accept(ref: ref)
             case .release: return .release(ref: ref)
             case .claim: return .claim(ref: ref)
-            case .finish: return .finish(ref: ref, proof: words)
+            case .finish: return .finish(ref: ref, proof: words, commits: commits)
             case .confirm: return .confirm(refs: [ref])
             case .drop: return .drop(ref: ref, why: words)
             case .reopen: return .reopen(ref: ref, why: words)
             }
         }
+    }
+
+    /// Commit ids as a person types them: with commas or spaces between them.
+    static func commits(_ typed: String) -> [String] {
+        typed.split { $0 == "," || $0.isWhitespace }.map(String.init)
     }
 
     static let states = ["spotted", "open", "active", "fixed", "done", "dropped", "reopened"]
@@ -173,6 +188,8 @@ private struct WorkMenuChoice: Identifiable {
     var color: Color = .secondary
     var refusal: String?
     var disabled = false
+    /// The item's state now.
+    var checked = false
     var run: () -> Void
 }
 
@@ -201,13 +218,16 @@ private struct WorkMenuList: View {
                             }
                         }
                         Spacer(minLength: 0)
+                        if choice.checked {
+                            Image(systemName: "checkmark").font(.system(size: 11)).accessibilityLabel("Current state")
+                        }
                     }
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     .background(index == active ? Color.primary.opacity(0.08) : .clear,
                                 in: RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle())
-                    .opacity(choice.disabled || choice.refusal != nil ? 0.55 : 1)
+                    .opacity((choice.disabled && !choice.checked) || choice.refusal != nil ? 0.55 : 1)
                 }
                 .buttonStyle(.genHoverPlain())
                 .disabled(choice.disabled || choice.refusal != nil)
@@ -250,6 +270,8 @@ struct WorkStateMenu: View {
     let item: WorkItemDetail.Item
     @State private var answers: [String: WorkDryAnswer]
     @State private var asked: WorkStateRow?
+    /// The row whose words the verb dialog asks for, when the settings say "dialog".
+    @State private var dialog: WorkStateRow?
     @State private var failure: String?
     @FocusState private var wordsFocused: Bool
 
@@ -267,7 +289,9 @@ struct WorkStateMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let asked {
-                followUp(asked)
+                followUp(asked, inDialog: false)
+                    // Escape steps back to the states; a second one closes the menu.
+                    .onExitCommand { self.asked = nil }
             } else {
                 WorkMenuList(choices: WorkStateRow.rows(from: item.state, answers: answers).map(choice))
             }
@@ -275,6 +299,9 @@ struct WorkStateMenu: View {
                 Text(verbatim: failure).font(.system(size: 11)).foregroundStyle(KitPalette.modified)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.bottom, 10)
             }
+        }
+        .sheet(item: $dialog) { row in
+            followUp(row, inDialog: true).frame(width: 440)
         }
         .task(id: item.state) {
             // Drawn first; the verbs are judged after.
@@ -292,9 +319,12 @@ struct WorkStateMenu: View {
                        symbol: WorkStateLook.symbol(row.state), color: WorkStateLook.color(row.state),
                        refusal: row.refusal,
                        // An unjudged row waits for its dry run, so a refused move cannot be picked early.
-                       disabled: row.current || row.answer == nil || model.pending.contains(item.id)) {
+                       disabled: row.current || row.answer == nil || model.pending.contains(item.id),
+                       checked: row.current) {
             failure = nil
-            if row.verb.asks != nil { asked = row } else { run(row, words: "") }
+            if row.verb.asks == nil { run(row, words: "") }
+            else if model.webSettings.asksInDialog { dialog = row }
+            else { asked = row }
         }
     }
 
@@ -302,12 +332,17 @@ struct WorkStateMenu: View {
         .init(ref: item.id, purpose: row.verb.draftPurpose)
     }
 
-    private func followUp(_ row: WorkStateRow) -> some View {
+    private var commitsKey: WorkItemInspectorDrafts.Key { .init(ref: item.id, purpose: "finish-commits") }
+
+    private func followUp(_ row: WorkStateRow, inDialog: Bool) -> some View {
         let text = drafts.binding(key(row))
+        let commits = drafts.binding(commitsKey)
+        let verb = row.verb.rawValue.capitalized
         let empty = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: "\(WorkWords.state(item.state)) → \(WorkWords.state(row.state)), runs \(row.verb.rawValue)")
-                .font(.system(size: 12, weight: .medium))
+            Text(verbatim: inDialog ? "\(verb) “\(item.title)”"
+                 : "\(WorkWords.state(item.state)) → \(WorkWords.state(row.state)), runs \(row.verb.rawValue)")
+                .font(.system(size: inDialog ? 14 : 12, weight: inDialog ? .semibold : .medium))
             TextField(row.verb.asks ?? "", text: text, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(2...6)
@@ -315,13 +350,30 @@ struct WorkStateMenu: View {
                 .onAppear { wordsFocused = true }
                 .onSubmit { run(row, words: text.wrappedValue) }
                 .accessibilityIdentifier("work.menu.words")
-            ForEach(row.answer?.notes ?? [], id: \.self) { note in
+            if row.verb == .finish {
+                TextField("Commits, when there are some (for example abc1234, def5678)", text: commits)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { run(row, words: text.wrappedValue) }
+                    .accessibilityIdentifier("work.menu.commits")
+            }
+            ForEach([row.verb.effect] + (row.answer?.notes ?? []), id: \.self) { note in
                 Text(verbatim: note).font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if inDialog, let failure {
+                Text(verbatim: failure).font(.system(size: 11)).foregroundStyle(KitPalette.modified)
             }
             HStack {
                 Spacer()
-                KitButton("Back", kind: .ghost, size: .small, identifier: "work.menu.back") { asked = nil }
-                KitButton(row.verb.rawValue.capitalized, kind: .primary, size: .small, identifier: "work.menu.run") {
+                KitButton(inDialog ? "Cancel" : "Back", kind: .ghost, size: .small, identifier: "work.menu.back") {
+                    // Cancel in the dialog throws the words away, as the web's does; Escape keeps them.
+                    if inDialog {
+                        text.wrappedValue = ""
+                        commits.wrappedValue = ""
+                        dialog = nil
+                    } else { asked = nil }
+                }
+                KitButton(inDialog ? "\(verb) item" : verb, kind: .primary, size: .small, identifier: "work.menu.run") {
                     run(row, words: text.wrappedValue)
                 }
                 .disabled(empty || model.pending.contains(item.id))
@@ -335,8 +387,11 @@ struct WorkStateMenu: View {
         guard row.verb.asks == nil || !words.isEmpty else { return }
         let ref = item.id
         Task {
-            if await model.write(row.verb.action(ref: ref, words: words)) {
+            let commits = row.verb == .finish ? WorkStateRow.commits(drafts.binding(commitsKey).wrappedValue) : []
+            if await model.write(row.verb.action(ref: ref, words: words, commits: commits)) {
                 if row.verb.asks != nil { drafts.binding(key(row)).wrappedValue = "" }
+                if row.verb == .finish { drafts.binding(commitsKey).wrappedValue = "" }
+                dialog = nil
                 model.closeMenu()
             } else {
                 failure = model.lastOutcome?.message ?? "The change did not run."
@@ -356,7 +411,9 @@ struct WorkWorkerMenu: View {
     static let shownSessions = 7
 
     static func live(_ sessions: [WorkSessionValue], project: String?) -> [WorkSessionValue] {
-        Array(sessions.filter { $0.live == true && $0.project == project }.prefix(shownSessions))
+        guard let project else { return [] }
+        return Array(sessions.filter { $0.live == true && ($0.project == project || $0.projects.contains(project)) }
+            .prefix(shownSessions))
     }
 
     var body: some View {

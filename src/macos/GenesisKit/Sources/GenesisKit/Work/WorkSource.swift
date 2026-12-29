@@ -261,7 +261,7 @@ public enum WorkScreenAction: Equatable, Sendable {
     case comment(ref: String, text: String)
     case accept(ref: String)
     case drop(ref: String, why: String)
-    case finish(ref: String, proof: String)
+    case finish(ref: String, proof: String, commits: [String] = [])
     case reopen(ref: String, why: String)
     case addMember(ref: String, handoff: String)
     // A tree member can belong to another project. Its own settings decide which connector gets the push.
@@ -304,7 +304,7 @@ public enum WorkScreenAction: Equatable, Sendable {
 
     public var ref: String {
         switch self {
-        case let .claim(ref), let .release(ref), let .comment(ref, _), let .accept(ref), let .drop(ref, _), let .finish(ref, _), let .reopen(ref, _),
+        case let .claim(ref), let .release(ref), let .comment(ref, _), let .accept(ref), let .drop(ref, _), let .finish(ref, _, _), let .reopen(ref, _),
              let .addMember(ref, _), let .unpair(ref, _, _), let .sync(ref, _), let .move(ref, _, _, _),
              let .addChild(ref, _, _), let .setTags(ref, _), let .edit(ref, _), let .untrigger(ref, _),
              let .snooze(ref, _), let .unsnooze(ref), let .block(ref, _, _, _), let .unblock(ref, _),
@@ -1098,8 +1098,9 @@ public final class LiveWorkSource: WorkSource {
                                     becomes: "open", done: action.done)
         case let .drop(ref, why):
             outcome = try decode(await rpc.work.drop(WorkDropParams(refs: [ref], why: why, call: .init(project: project))))
-        case let .finish(ref, proof):
-            outcome = try decode(await rpc.work.finish(WorkFinishParams(ref: ref, proof: proof, call: .init(project: project))))
+        case let .finish(ref, proof, commits):
+            outcome = try decode(await rpc.work.finish(WorkFinishParams(ref: ref, proof: proof,
+                                                                        commits: commits.isEmpty ? nil : commits, call: .init(project: project))))
         case let .reopen(ref, why):
             let result: ReopenData = try reply(await rpc.work.reopen(WorkReopenParams(ref: ref, why: why, call: .init(project: project))))
             return WorkActionOutcome(ok: true, message: result.message)
@@ -1184,7 +1185,7 @@ public final class LiveWorkSource: WorkSource {
             outcome = try decode(await rpc.work.accept(.init(refs: [ref], call: .init(dryRun: true, project: project))))
         case let .unaccept(ref):
             outcome = try decode(await rpc.work.unaccept(.init(refs: [ref], call: .init(dryRun: true, project: project))))
-        case let .finish(ref, proof):
+        case let .finish(ref, proof, _):
             outcome = try decode(await rpc.work.finish(.init(ref: ref, proof: proof, call: .init(dryRun: true, project: project))))
         case let .confirm(refs):
             outcome = try decode(await rpc.work.confirm(.init(refs: refs, call: .init(dryRun: true, project: project))))

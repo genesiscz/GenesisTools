@@ -44,6 +44,10 @@ public struct WorkWebSettings: Equatable, Sendable {
     public let historyTime: WorkHistoryTime
     /// The whole days an item may stay in a state before it is stale (the web's `staleDays`).
     public let stateDays: [String: Int]
+    /// The A key claims at once instead of opening the worker menu (`assignKey`: "claim").
+    public let claimsAtOnce: Bool
+    /// A state change asks for its proof or reason in a dialog, not inside the state menu (`stateFollowUp`: "dialog").
+    public let asksInDialog: Bool
 
     public static let defaults = WorkWebSettings(jsonData: nil)
 
@@ -66,6 +70,8 @@ public struct WorkWebSettings: Equatable, Sendable {
             .flatMap(WorkLabelFill.init(rawValue:)) ?? .soft
         historyTime = WorkUIJSON.string(fields["activityTime"]).flatMap(WorkHistoryTime.init(rawValue:)) ?? .dayTime
         stateDays = Self.stateDays(fields["staleDays"])
+        claimsAtOnce = WorkUIJSON.string(fields["assignKey"]) == "claim"
+        asksInDialog = WorkUIJSON.string(fields["stateFollowUp"]) == "dialog"
     }
 
     private static func time(_ value: GenesisToolsJSON?) -> WorkTimeOptions {

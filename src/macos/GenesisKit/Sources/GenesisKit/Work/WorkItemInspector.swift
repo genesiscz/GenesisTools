@@ -346,7 +346,7 @@ public struct WorkItemInspector: View {
                 }
                 if WorkItemKey.claim.isOffered(state: state, claimed: claimed) {
                     action("Claim", symbol: "person.crop.circle.badge.checkmark", id: "claim", pending: pending,
-                           key: .assign) {
+                           key: model.webSettings.claimsAtOnce ? .assign : nil) {
                         await model.write(.claim(ref: ref))
                     }
                 }
