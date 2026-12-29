@@ -182,8 +182,15 @@ has no store of its own: every read and write goes through the method table abov
   so a filtered address opened in another tab shows the same rows. Named views are kept in `work.db` (see UI state above). The epics of
   the open project are a tree in the sidebar; a pick scopes the workspace to that epic.
 - **Selection**: the bar at the foot accepts, claims, confirms, tags and drops the selected items. `.` or Cmd K opens the
-  command menu, `?` lists the keys.
-- **Item detail** (a side panel, a dialog or a page of its own, by setting): the path, the state with the verbs it
+  command menu, `?` lists the keys. With a row selected or an item open, the command menu starts with that item and its actions.
+- **Keys** (one table, `src/work/ui/lib/keys.ts`, also used by the hub's Work screen, ADR 0157): `s` opens the state menu, which
+  asks for the proof or the reason inside it (`stateFollowUp` moves that step into a dialog); `a` opens the worker menu with Me
+  first, so `a` then Return claims (`assignKey: claim` claims at once); Shift+D the due day, `t` or `l` the tags, `c` and Shift+C
+  create (a panel, or an inline row by `createWith`), Cmd+B list or board, Cmd+. copies the ref, `[` the sidebar. A menu takes a
+  number as a pick.
+- **Status bar** (`statusBar`: on, hints or off): the last write with its time, the selected count, the tracker state and the
+  connection; a refused write names its rule there and in a toast (ADR 0158).
+- **Item detail** (a page of its own by default, or a side panel or a dialog, by setting; n and N walk the list order, Esc goes back to the row): the path, the state with the verbs it
   allows, every property with an edit in place, the text and the acceptance, the children, the references, the
   commits, the outside copies and one timeline of comments, work log and changes. The children are a tree of the
   levels below the item, down to 32 (a line says when items lie deeper): Levels (1, 2, 3, All) says how many show open, a chevron opens or folds one row, Open only
