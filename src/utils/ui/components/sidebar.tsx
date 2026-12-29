@@ -37,6 +37,19 @@ function readSidebarWidth(): number | null {
     }
 }
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
+/** The key that opens and closes the sidebar; `mod` asks for Cmd or Ctrl with it. */
+export interface SidebarShortcut {
+    key: string;
+    mod: boolean;
+}
+
+const DEFAULT_SHORTCUT: SidebarShortcut = { key: SIDEBAR_KEYBOARD_SHORTCUT, mod: true };
+
+/** A field that takes typed text keeps a key that has no Cmd or Ctrl. */
+function takesText(target: EventTarget | null): boolean {
+    return target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
+}
+
 /** One arrow press on the rail; with Shift, four of them. */
 const SIDEBAR_KEY_STEP = 16;
 
@@ -113,8 +126,11 @@ function SidebarProvider({
     className,
     style,
     children,
+    shortcut = DEFAULT_SHORTCUT,
     ...props
 }: React.ComponentProps<"div"> & {
+    /** Null: no key toggles the sidebar. */
+    shortcut?: SidebarShortcut | null;
     defaultOpen?: boolean;
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
@@ -151,16 +167,28 @@ function SidebarProvider({
 
     // Adds a keyboard shortcut to toggle the sidebar.
     React.useEffect(() => {
+        if (shortcut === null) {
+            return;
+        }
+
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                toggleSidebar();
+            const chord = event.metaKey || event.ctrlKey;
+
+            if (event.key !== shortcut.key || chord !== shortcut.mod) {
+                return;
             }
+
+            if (!shortcut.mod && (event.defaultPrevented || takesText(event.target))) {
+                return;
+            }
+
+            event.preventDefault();
+            toggleSidebar();
         };
 
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [toggleSidebar]);
+    }, [toggleSidebar, shortcut]);
 
     // undefined until the stored width is read, so the first render does not overwrite what is stored.
     const [storedWidth, setWidth] = React.useState<number | null | undefined>(undefined);

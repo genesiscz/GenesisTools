@@ -1,5 +1,5 @@
 import { Separator } from "@ui/components/separator";
-import { SidebarInset, SidebarProvider, SidebarTrigger } from "@ui/components/sidebar";
+import { SidebarInset, SidebarProvider, type SidebarShortcut, SidebarTrigger } from "@ui/components/sidebar";
 import { cn } from "@ui/lib/utils";
 import { ThemeProvider } from "@ui/theme/provider";
 import type React from "react";
@@ -27,6 +27,8 @@ interface AppShellProps {
     /** Registry key of this dashboard; shows the look switch in the top bar. Pass the
      *  matching `useDashboardTheme(key).className` as `themeClass`. */
     themeKey?: DashboardKey;
+    /** The key that toggles the sidebar; absent: Cmd or Ctrl with B. Null: none. */
+    sidebarShortcut?: SidebarShortcut | null;
     gridBackground?: boolean;
     scanLinesEffect?: boolean;
     /** A 44 px top bar for a dense app. Default: the 64 px bar. */
@@ -48,6 +50,7 @@ export function AppShell({
     glowVariant = "subtle",
     themeClass,
     themeKey,
+    sidebarShortcut,
     gridBackground,
     scanLinesEffect,
     compact,
@@ -57,7 +60,7 @@ export function AppShell({
 }: AppShellProps) {
     return (
         <ThemeProvider variant="nexus">
-            <SidebarProvider className={cn("nexus", themeClass)}>
+            <SidebarProvider className={cn("nexus", themeClass)} shortcut={sidebarShortcut}>
                 <div className="fixed inset-0 -z-20 bg-background pointer-events-none" />
                 <div data-glow-orbs className="fixed inset-0 -z-10 overflow-hidden pointer-events-none">
                     <GlowOrbsNexus variant={glowVariant} />

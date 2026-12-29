@@ -15,9 +15,11 @@ import {
 import { ItemKeys } from "@app/work/ui/features/filters/ItemKeys";
 import { SavedViews } from "@app/work/ui/features/filters/SavedViews";
 import { useGridOutline } from "@app/work/ui/features/grid/data";
+import { ToolbarSlot } from "@app/work/ui/features/grid/GridToolbar";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useWorkKeys } from "@app/work/ui/lib/keys";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
+import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { FilterToolbar } from "@ui/arc/filter-toolbar/filter-toolbar";
 import { SearchField } from "@ui/arc/search-field/search-field";
 import { LoaderCircle } from "lucide-react";
@@ -59,7 +61,13 @@ export function FilterBar(props: FilterBarProps) {
         "view-tree": () => onSearchChange({ view: "tree" }),
         "view-list": () => onSearchChange({ view: "list" }),
         // The page across projects has no board.
-        ...(allProjects ? {} : { "view-board": () => onSearchChange({ view: "board" }) }),
+        ...(allProjects
+            ? {}
+            : {
+                  "view-board": () => onSearchChange({ view: "board" }),
+                  "toggle-board": () =>
+                      onSearchChange({ view: (search.view ?? settings.defaultView) === "board" ? "list" : "board" }),
+              }),
         "view-timeline": () => onSearchChange({ view: "timeline" }),
     });
 
@@ -74,7 +82,7 @@ export function FilterBar(props: FilterBarProps) {
                     onSearchChange({ ...withOperators(search, patch), q: rest.length === 0 ? undefined : rest });
                 }}
             />
-            <div className={styles.filters}>
+            <div className={cn(styles.filters, settings.filterLine === "line" && styles.ownLine)}>
                 <FilterToolbar
                     label="Filters"
                     filters={toolbarChips(chips)}
@@ -89,9 +97,11 @@ export function FilterBar(props: FilterBarProps) {
                 >
                     <AddFilter specs={specs} open={adding} onOpenChange={setAdding} onSearchChange={onSearchChange} />
                     <DueRange search={search} onSearchChange={onSearchChange} />
+                    <ToolbarSlot name="count" className={styles.count} />
                     <SavedViews project={project} search={search} onSearchChange={onSearchChange} />
                 </FilterToolbar>
             </div>
+            <ToolbarSlot name="display" className={styles.display} />
             <span className={styles.status} role="status" aria-live="polite">
                 {busy && (
                     <span className="flex items-center gap-1 text-muted-foreground text-xs" data-e2e="work-filter-busy">
