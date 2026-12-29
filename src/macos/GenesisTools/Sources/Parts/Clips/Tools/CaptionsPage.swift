@@ -62,19 +62,24 @@ struct CaptionLines: View {
                 StreamPart(model: model).padding(.top, 14)
             } else {
                 // Beside the picture the list follows him. At the end of a page it would pull the whole page along.
-                let heard = model.captionNow
-                VStack(spacing: 0) {
-                    // lint-rules-ignore: short list (the lines of one clip, and what is cut out is one row)
-                    ForEach(Self.stretches(lines, plays: { model.plays(($0.fromSec + $0.toSec) / 2) })) { stretch in
-                        if stretch.isOut, words.isEmpty, !opened.contains(stretch.id) {
-                            FoldedLines(count: stretch.lines.count, from: stretch.lines[0].fromSec) { opened.insert(stretch.id) }
-                        } else {
-                            // lint-rules-ignore: short list (the same lines)
-                            ForEach(stretch.lines) { line in CaptionRow(model: model, item: line).background { if line.id == heard, place == .desk { ScrollHere(token: model.clipID ?? "") } } }
+                // The line that is heard changes every few seconds, and the list is read again only then.
+                ClockReader({ model.captionNow }) { heard in
+                    VStack(spacing: 0) {
+                        // lint-rules-ignore: short list (the lines of one clip, and what is cut out is one row)
+                        ForEach(Self.stretches(lines, plays: { model.plays(($0.fromSec + $0.toSec) / 2) })) { stretch in
+                            if stretch.isOut, words.isEmpty, !opened.contains(stretch.id) {
+                                FoldedLines(id: stretch.id, count: stretch.lines.count, from: stretch.lines[0].fromSec) { opened.insert(stretch.id) }.equatable()
+                            } else {
+                                // lint-rules-ignore: short list (the same lines)
+                                ForEach(stretch.lines) { line in
+                                    CaptionRow(model: model, item: line, isOn: model.isChosen(line), isOut: stretch.isOut).equatable()
+                                        .background { if line.id == heard, place == .desk { ScrollHere(token: model.clipID ?? "") } }
+                                }
+                            }
                         }
                     }
+                    .padding(.top, 5).padding(.horizontal, -2)
                 }
-                .padding(.top, 5).padding(.horizontal, -2)
             }
         }
         .padding(3)
@@ -107,7 +112,10 @@ struct CaptionLines: View {
 }
 
 /// Lines that nobody hears in the clip. A click shows them.
-private struct FoldedLines: View {
+private struct FoldedLines: View, Equatable {
+    nonisolated static func == (a: FoldedLines, b: FoldedLines) -> Bool { MainActor.assumeIsolated { a.id == b.id && a.count == b.count && a.from == b.from } }
+
+    let id: String
     let count: Int
     let from: Double
     let open: () -> Void
@@ -147,15 +155,22 @@ private struct ScrollHere: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
-private struct CaptionRow: View {
+/// A row takes values and reads the model only in its action: an undo changes the clip, and every row was drawn again.
+private struct CaptionRow: View, Equatable {
+    nonisolated static func == (a: CaptionRow, b: CaptionRow) -> Bool {
+        MainActor.assumeIsolated { a.model === b.model && a.item == b.item && a.isOn == b.isOn && a.isOut == b.isOut }
+    }
+
     let model: ClipsWindowModel
     let item: ClipsItem
+    let isOn: Bool
+    let isOut: Bool
     @State private var isPointed = false
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
         let _ = RenderProbe.hit("clips.captionRow")
-        let isOn = model.isChosen(item), isOut = !model.plays((item.fromSec + item.toSec) / 2), color = ToolNames[.captions].color
+        let color = ToolNames[.captions].color
         Button { model.choose(item.ref) } label: {
             HStack(spacing: 12) {
                 Text(verbatim: ClipsTime.clock(item.fromSec)).font(ClipsFont.label(12.5)).monospacedDigit().foregroundStyle(isOn ? skin(.inkSecond) : skin(.second)).frame(width: 38, alignment: .leading)
@@ -184,7 +199,11 @@ private struct CaptionRow: View {
         let player: ClipsPlayer
         let item: ClipsItem
 
-        var body: some View { if item.holds(player.second) { Capsule().fill(ToolNames[.captions].color).frame(width: 3, height: 17) } }
+        var body: some View {
+            ClockReader(key: item, { item.holds(player.second) }) { isNow in
+                if isNow { Capsule().fill(ToolNames[.captions].color).frame(width: 3, height: 17) }
+            }
+        }
     }
 }
 

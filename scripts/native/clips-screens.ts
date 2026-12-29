@@ -21,7 +21,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
-import { launch, picksOf, Skip } from "./clips-screens.data";
+import { failedNow, launch, picksOf, Skip } from "./clips-screens.data";
 import { writePages } from "./clips-screens.pages";
 import { blank, capture, publish, sizeOf } from "./clips-screens.pictures";
 import {
@@ -397,6 +397,8 @@ async function main(): Promise<number> {
         return 2;
     }
 
+    const ran = new Set<string>();
+
     for (const [index, step] of STEPS.entries()) {
         if (only && !only.includes(step.id)) {
             continue;
@@ -447,6 +449,7 @@ async function main(): Promise<number> {
 
         entry.seconds = Math.round((Date.now() - started) / 100) / 10;
         entries.set(step.id, entry);
+        ran.add(step.id);
         const word = entry.ok ? "ok" : entry.skipped ? "skipped" : "FAILED";
         out.println(`${String(number).padStart(2, "0")} ${step.id}: ${word} ${entry.seconds}s ${entry.reason ?? ""}`);
 
@@ -461,8 +464,8 @@ async function main(): Promise<number> {
         await Bun.write(journey, `${SafeJSON.stringify(data, null, 2)}\n`);
     }
 
-    const made = [...entries.values()];
-    const failed = made.filter((entry) => !entry.ok && !entry.skipped);
+    const made = [...entries.values()].filter((entry) => ran.has(entry.id));
+    const failed = failedNow(made, ran);
     const skipped = made.filter((entry) => entry.skipped).length;
     out.println(`${made.filter((e) => e.ok).length} ok, ${failed.length} failed, ${skipped} skipped. ${journey}`);
 

@@ -37,7 +37,7 @@ private struct LayoutsOfClip: View {
         ToolTiles(tiles, chosen: chosen, columns: 3, height: 142, title: { model.title(of: $0) }, pick: choose) { option in
             LayoutTile(option: option, picture: model.edit.tiles[shown(option)], note: option.blocked ?? model.edit.tileNotes[shown(option)])
         }
-        .task(id: Rest(second: (model.tileSecond * 5).rounded() / 5, isPlaying: model.player.isPlaying, look: look)) {
+        .clockTask({ Rest(second: model.player.isPlaying ? -1 : (model.tileSecond * 5).rounded() / 5, isPlaying: model.player.isPlaying, look: look) }) {
             // The small pictures show the moment that the large one shows, so they follow it where it rests.
             guard !model.player.isPlaying else { return }
             if model.edit.tiles.isEmpty { await model.pictures(andLayouts: false, within: .seconds(3)) } else { try? await Task.sleep(for: .milliseconds(400)) }
@@ -239,15 +239,22 @@ private struct InThePicture: View {
     let model: ClipsWindowModel
     @Environment(\.clipsSkin) private var skin
 
-    private struct Thing: Identifiable { let ref: ItemRef; let title: String; let symbol: String; let tool: EditorToolID; var id: ItemRef { ref } }
+    private struct Thing: Identifiable, Equatable { let ref: ItemRef; let title: String; let symbol: String; let tool: EditorToolID; var id: ItemRef { ref } }
+    private struct Shown: Equatable { let at: String; let things: [Thing] }
 
     var body: some View {
+        // The second moves with a playing clip and with the stream beside it. The list changes only when a thing comes or goes.
+        ClockReader({ Shown(at: ClipsTime.clock(model.restSecond), things: things(at: model.restSecond)) }) { shown in
+            list(shown)
+        }
+    }
+
+    @ViewBuilder private func list(_ shown: Shown) -> some View {
         let _ = RenderProbe.hit("clips.inThePicture")
-        let things = things(at: model.restSecond)
-        if !things.isEmpty {
-            ToolSection("In the picture at \(ClipsTime.clock(model.restSecond))") {
+        if !shown.things.isEmpty {
+            ToolSection("In the picture at \(shown.at)") {
                 VStack(spacing: 0) {
-                    ForEach(things) { thing in
+                    ForEach(shown.things) { thing in
                         Button { model.choose(thing.ref) } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: thing.symbol).font(.system(size: 11.5, weight: .bold)).foregroundStyle(skin(.ink)).frame(width: 24, height: 24)

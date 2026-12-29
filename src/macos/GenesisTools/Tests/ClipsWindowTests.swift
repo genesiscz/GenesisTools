@@ -177,6 +177,19 @@ final class ClipsWindowTests: ClipsWindowCase {
         XCTAssertLessThan(times[30], 12)
     }
 
+    /// A draw asks for the width of a word several times, and a playing or hovered clip is drawn again and again. A word
+    /// is measured once: the second draw of the same words measures nothing.
+    func testADrawMeasuresNoWordASecondTime() {
+        let words = (0..<100).map { ClipsSpoken(index: $0, line: $0 / 5, fromSec: Double($0) * 0.4, toSec: Double($0) * 0.4 + 0.3, text: "word\($0)") }
+        let phrases = TimelineWords.phrases(words)
+        let row = CGRect(x: 0, y: 0, width: 900, height: 26), scale = ClipWindow(duration: 40, width: 900)
+        let first = TimelineWords.chips(words, phrases, scale: scale, row: row)
+        let before = TimelineWords.measured
+        XCTAssertGreaterThan(before, 0)
+        XCTAssertEqual(TimelineWords.chips(words, phrases, scale: scale, row: row), first)
+        XCTAssertEqual(TimelineWords.measured, before)
+    }
+
     // MARK: Pieces
 
     func testWhatWasTakenOutHasNoRoomOnTheTimeline() {

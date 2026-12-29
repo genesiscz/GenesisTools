@@ -31,6 +31,18 @@ final class ClipsVideosTests: ClipsWindowCase {
         return (model, backend)
     }
 
+    /// A dial that cannot be read says why; before, it turned for ever.
+    func testADialThatCannotBeReadSaysSo() async throws {
+        let (model, backend) = try await openVideo()
+        backend.failures["audience.video"] = ClipsFailure(sentence: "The disk is full.")
+        do {
+            _ = try await model.readAudience()
+            XCTFail("the failure has to reach the dial")
+        } catch {
+            XCTAssertEqual(ClipsService.failure(error, of: "audience.video").sentence, "The disk is full.")
+        }
+    }
+
     // MARK: What the board says
 
     func testSixClipsAreSixWagonsWithFiveJoinsAndSixNotes() async throws {

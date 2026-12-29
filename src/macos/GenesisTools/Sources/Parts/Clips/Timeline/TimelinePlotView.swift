@@ -103,6 +103,19 @@ final class TimelinePlotView: NSView {
         let from: CGFloat
     }
 
+    private let clock = ClockWatch<Double>()
+
+    /// The playhead goes with the clock by itself, so that a playing clip draws no view of the window.
+    func follow(_ second: @escaping @MainActor () -> Double) {
+        clock.took = { [weak self] second in
+            self?.movePlayhead(to: second)
+            self?.placeLayers()
+        }
+        clock.follow(second)
+    }
+
+    var playheadSecond: Double { playhead }
+
     /// How many times the rows were drawn, for the measurement.
     private(set) var redraws = 0
 
@@ -672,12 +685,12 @@ final class TimelinePlotView: NSView {
     override func accessibilityPerformDecrement() -> Bool { actions.seek(max(0, playhead - 5)); return true }
 }
 
-/// The plot in SwiftUI. `second` is read here and nowhere above, so a playing clip updates this one view.
+/// The plot in SwiftUI. `second` is read by the view itself, so a playing clip draws no SwiftUI view for it.
 struct TimelinePlot: NSViewRepresentable {
     let content: TimelineContent
     let state: TimelineState
     let selected: String?
-    let second: Double
+    let second: @MainActor () -> Double
     var word: Int?
     var media: TimelineMedia?
     /// The pictures come one after the other, and each time there is more to draw.
@@ -697,6 +710,7 @@ struct TimelinePlot: NSViewRepresentable {
         view.actions.setRange = { [state] in state.range = $0 }
         view.actions.hover = { [state] in if state.hover != $0 { state.hover = $0 } }
         view.actions.take = { [state] in if state.taken != $0 { state.taken = $0 } }
-        view.update(content: content, scale: state.scale, selected: selected, taken: state.taken, range: state.range, playhead: second, word: word, media: media, tint: tint, cuts: cuts, hill: hill)
+        view.update(content: content, scale: state.scale, selected: selected, taken: state.taken, range: state.range, playhead: view.playheadSecond, word: word, media: media, tint: tint, cuts: cuts, hill: hill)
+        view.follow(second)
     }
 }

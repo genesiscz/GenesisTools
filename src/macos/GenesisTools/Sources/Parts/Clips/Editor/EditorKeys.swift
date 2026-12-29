@@ -24,19 +24,22 @@ struct EditorKeys: View {
     }
 
     @ViewBuilder private func cuts(_ isNarrow: Bool) -> some View {
-        Button {
-            HubMainBusy.measure("clips.editor.split")
-            model.split()
-        } label: {
-            HStack(spacing: 6) {
-                Snip(size: 17, mood: .looks).padding(.vertical, -6)
-                KeyLabel(title: "Split", letter: isNarrow ? nil : "S")
+        // Why there can be no cut follows the playhead. Read here it would rebuild the whole row thirty times a second.
+        ClockReader({ model.splitRefusal }) { refusal in
+            Button {
+                HubMainBusy.measure("clips.editor.split")
+                model.split()
+            } label: {
+                HStack(spacing: 6) {
+                    Snip(size: 17, mood: .looks).padding(.vertical, -6)
+                    KeyLabel(title: "Split", letter: isNarrow ? nil : "S")
+                }
             }
+            .buttonStyle(.clipsKey())
+            .fixedSize()
+            .instantTooltip(refusal ?? "Cut the clip in two at the playhead (S)")
+            .accessibilityLabel("Split")
         }
-        .buttonStyle(.clipsKey())
-        .fixedSize()
-        .instantTooltip(model.splitRefusal ?? "Cut the clip in two at the playhead (S)")
-        .accessibilityLabel("Split")
         Button {
             HubMainBusy.measure("clips.editor.remove")
             _ = model.removeSelected()

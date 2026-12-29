@@ -64,8 +64,15 @@ struct LayoutHands: View {
     private var player: ClipsPlayer { model.player }
 
     var body: some View {
+        // The parts in hand depend on the scene under the playhead, so they are read behind the view.
+        ClockReader(key: layout, { model.partsInHand(of: layout) }) { saved in
+            hands(saved)
+        }
+    }
+
+    @ViewBuilder private func hands(_ saved: SourceParts?) -> some View {
         let _ = RenderProbe.hit("clips.layoutHands")
-        if let saved = model.partsInHand(of: layout) {
+        if let saved {
             let parts = live ?? saved
             ZStack(alignment: .topLeading) {
                 if let frame, live != nil || !model.edit.isCaughtUp { PartsPicture(parts: parts, image: frame.image, picture: picture) }
@@ -77,7 +84,7 @@ struct LayoutHands: View {
                     }
                 }
             }
-            .task(id: player.isPlaying ? -1 : player.second) { await readFrame() }
+            .clockTask({ player.isPlaying ? -1 : player.second }) { await readFrame() }
             .onChange(of: model.edit.isCaughtUp) { _, isCaughtUp in if isCaughtUp, start == nil { live = nil } }
         }
     }

@@ -17,13 +17,15 @@ struct PictureEdit: View {
                         .position(x: picture.midX, y: picture.midY)
                 }
                 // The two halves lie over everything else that a hand could take, so they are here only with their tool.
-                if model.tool == .layout, let layout = model.layoutInHand, model.hasTwoParts { LayoutHands(model: model, layout: layout, picture: picture) }
+                if model.tool == .layout, let layout = model.layoutInHand {
+                    ClockReader({ model.hasTwoParts }) { has in if has { LayoutHands(model: model, layout: layout, picture: picture) } }
+                }
                 MarkHands(model: model, picture: picture)
                 ElementHands(model: model, picture: picture)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .task(id: Rest(second: (model.player.second * 20).rounded() / 20, isPlaying: model.player.isPlaying)) {
+        .clockTask({ Rest(second: model.player.isPlaying ? -1 : (model.player.second * 20).rounded() / 20, isPlaying: model.player.isPlaying) }) {
             // The picture stands: a still says what can be taken on it, and shows the edit when the movie is older.
             guard !model.player.isPlaying, edit.isAhead || !model.preview.isResult && !model.isLive else { return }
             try? await Task.sleep(for: .milliseconds(120))

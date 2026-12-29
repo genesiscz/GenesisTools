@@ -34,7 +34,8 @@ public struct ToolRail: View {
                             ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
                                 if index > 0 { skin.colors.hairline.frame(width: 34, height: 1).frame(height: row.gap) }
                                 ForEach(group, id: \.id) { tool in
-                                    ToolSign(tool: tool, isOn: tool.id == open, badge: tool.badge(context), height: row.pitch - 3) { context.open(tool.id == open ? nil : tool.id) }
+                                    ToolSign(id: tool.id, name: tool.name, key: tool.key, isOn: tool.id == open, badge: tool.badge(context), height: row.pitch - 3) { context.open(tool.id == open ? nil : tool.id) }
+                                        .equatable()
                                         .frame(height: row.pitch)
                                         .id(tool.id)
                                 }
@@ -61,8 +62,11 @@ public struct ToolRail: View {
     }
 }
 
-private struct ToolSign: View {
-    let tool: EditorTool
+/// Equal signs are not drawn again. The press is left out of the comparison: it only says which tool this sign opens.
+private struct ToolSign: View, Equatable {
+    let id: EditorToolID
+    let name: ToolName
+    let key: String?
     let isOn: Bool
     let badge: String?
     let height: CGFloat
@@ -70,9 +74,11 @@ private struct ToolSign: View {
     @Environment(\.editorSkin) private var skin
     @State private var isPointed = false
 
+    static func == (a: ToolSign, b: ToolSign) -> Bool { a.name == b.name && a.key == b.key && a.isOn == b.isOn && a.badge == b.badge && a.height == b.height }
+
     var body: some View {
         let _ = RenderProbe.hit("kit.toolSign")
-        let name = tool.name, isRoomy = height > 47, isLow = height < 38
+        let isRoomy = height > 47, isLow = height < 38
         let letters: CGFloat = name.word.count > 9 ? 10.2 : isRoomy ? 11.5 : 10.5
         // lint-rules-ignore: short list (at most 18 tools)
         Button(action: act) {
@@ -91,11 +97,11 @@ private struct ToolSign: View {
         }
         .buttonStyle(.plain)
         .onHover { isPointed = $0 }
-        .instantTooltip([name.title, tool.key.map { "(\($0))" }].compactMap { $0 }.joined(separator: " "))
+        .instantTooltip([name.title, key.map { "(\($0))" }].compactMap { $0 }.joined(separator: " "))
         .accessibilityLabel(name.title)
         .accessibilityValue(badge ?? "")
         .accessibilityAddTraits(isOn ? .isSelected : [])
-        .accessibilityIdentifier("tool.\(tool.id.rawValue)")
+        .accessibilityIdentifier("tool.\(id.rawValue)")
     }
 }
 

@@ -290,6 +290,19 @@ final class ClipsCheckTests: ClipsWindowCase {
         XCTAssertEqual(sent, ["path": "/invented/holiday.mp4"], "the service refuses a file beside an address")
     }
 
+    /// One file that the service refuses does not stop the ones after it, and the sentence says which of them it was.
+    func testADropGoesOnAfterAFileThatIsRefused() async throws {
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../src/clips/lib/service/areas/compilation/fixture.json").standardizedFileURL
+        let videos = try VideosFake(file: fixtures)
+        videos.failures["clip.add"] = ClipsFailure(sentence: "The disk is full.")
+        let shell = ShellModel(work: ClipsWindowModel(backend: videos, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults))
+        shell.drop([URL(fileURLWithPath: "/invented/one.mp4"), URL(fileURLWithPath: "/invented/two.mp4")])
+        try await until("the sentence") { shell.work.notice != nil }
+        XCTAssertEqual(videos.named("clip.add").count, 2)
+        XCTAssertEqual(shell.work.notice?.text, "“one.mp4” was not added: The disk is full. “two.mp4” was not added: The disk is full.")
+        XCTAssertEqual(shell.work.notice?.isError, true)
+    }
+
     /// "Who does what" and "Disk" on the invented answers of the service.
     func testMoneyIsNeverChosenByOneClick() async throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../src/clips/lib/service/areas/settings/fixture.json").standardizedFileURL

@@ -96,7 +96,7 @@ final class ShellModel {
     }
     var query = "" { didSet { if query != oldValue { stageFollowsWall() } } }
 
-    private(set) var chosen: String?
+    private(set) var chosen: String? { didSet { light() } }
     /// What a person decided and the service has not said yet, so that a late answer never puts an old word back.
     var decided: [String: ClipCard.Stage] = [:]
     var steps: [Step] = []
@@ -630,7 +630,41 @@ final class ShellModel {
     var isDecided: Bool { today.value.map { today in !today.clips.contains { $0.ready && stage(of: $0) == .new } } ?? false }
 
     /// The card that a measurement holds the pointer on. A person's pointer is known to the card alone.
-    var pointed: String?
+    var pointed: String? { didSet { light() } }
+
+    /// Whether one card is chosen and pointed at, as a value of its own: a card that read `chosen` was drawn again at every
+    /// choice, so one click drew every card of the wall.
+    @Observable
+    @MainActor
+    final class CardMark {
+        fileprivate(set) var isChosen = false
+        fileprivate(set) var isPointed = false
+    }
+
+    @ObservationIgnored private var marks: [String: CardMark] = [:]
+    /// The two cards that are lit. The mark of a new card is made from these, so that making it reads nothing that changes.
+    @ObservationIgnored private var lit: (chosen: String?, pointed: String?) = (nil, nil)
+
+    func mark(_ id: String) -> CardMark {
+        if let mark = marks[id] { return mark }
+        let mark = CardMark()
+        (mark.isChosen, mark.isPointed) = (lit.chosen == id, lit.pointed == id)
+        marks[id] = mark
+        return mark
+    }
+
+    private func light() {
+        let next = (chosen: chosen, pointed: pointed)
+        if next.chosen != lit.chosen {
+            lit.chosen.flatMap { marks[$0] }?.isChosen = false
+            next.chosen.flatMap { marks[$0] }?.isChosen = true
+        }
+        if next.pointed != lit.pointed {
+            lit.pointed.flatMap { marks[$0] }?.isPointed = false
+            next.pointed.flatMap { marks[$0] }?.isPointed = true
+        }
+        lit = next
+    }
 
     /// Grows with each step of the keys, for a page that scrolls after them.
     var walked = 0

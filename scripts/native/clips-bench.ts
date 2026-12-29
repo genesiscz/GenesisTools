@@ -12,6 +12,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { loadavg } from "node:os";
 import { join, resolve } from "node:path";
+import { parsePositiveInt } from "@genesiscz/utils/cli/parse";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -45,7 +46,7 @@ interface Report {
 interface Options {
     out: string;
     home?: string;
-    rounds: string;
+    rounds: number;
     only?: string;
     clip?: string;
     width?: string;
@@ -163,16 +164,29 @@ function summarize(reports: Report[]): Map<string, Row | string> {
     return rows;
 }
 
-function table(here: Map<string, Row | string>, there?: Map<string, Row | string>): string {
+export function table(here: Map<string, Row | string>, there?: Map<string, Row | string>): string {
     const headers = ["scenario", "steps", "p50 ms", "p95 ms", "max ms", ">33", "bodies/step"];
 
     if (there) {
         headers.push("other p95", "p95 diff");
     }
 
-    const rows = [...here].map(([name, row]) => {
+    const names = new Set([...here.keys(), ...(there?.keys() ?? [])]);
+    const rows = [...names].map((name) => {
+        const row = here.get(name) ?? "not run here";
+        const other = there?.get(name);
+        const has = typeof other === "object";
+        const compared = there ? [has ? other.p95.toFixed(1) : (other ?? "-")] : [];
+
         if (typeof row === "string") {
-            return [name, row, ...headers.slice(2).map(() => "")];
+            // The other side stands on its own; only the difference needs both.
+            return [
+                name,
+                row,
+                ...headers.slice(2, there ? -2 : undefined).map(() => ""),
+                ...compared,
+                ...(there ? ["-"] : []),
+            ];
         }
 
         const cells = [
@@ -186,9 +200,7 @@ function table(here: Map<string, Row | string>, there?: Map<string, Row | string
         ];
 
         if (there) {
-            const other = there.get(name);
-            const has = typeof other === "object";
-            cells.push(has ? other.p95.toFixed(1) : "-", has ? (row.p95 - other.p95).toFixed(1) : "-");
+            cells.push(...compared, has ? (row.p95 - other.p95).toFixed(1) : "-");
         }
 
         return cells;
@@ -210,7 +222,7 @@ async function main(options: Options): Promise<void> {
     const reports = new Map<string, Report[]>(sides.map((side) => [side.name, []]));
     const loads: number[][] = [];
 
-    for (let round = 1; round <= Number(options.rounds); round++) {
+    for (let round = 1; round <= options.rounds; round++) {
         for (const side of sides) {
             loads.push(loadavg());
             reports.get(side.name)?.push(await run(side.binary, join(folder, `${side.name}-${round}.json`), options));
@@ -248,16 +260,18 @@ async function main(options: Options): Promise<void> {
     out.println(text);
 }
 
-await new Command()
-    .requiredOption("--out <dir>", "folder for the JSON reports and the table")
-    .option("--home <dir>", "GENESIS_TOOLS_HOME of the run")
-    .option("--rounds <n>", "how often each side runs", "1")
-    .option("--only <names>", "scenarios, comma separated")
-    .option("--clip <id>", "the clip the editor scenarios work on")
-    .option("--width <pt>")
-    .option("--height <pt>")
-    .option("--app <bundle>", "a GenesisTools.app other than the installed one")
-    .option("--binary <path>", "a bare app binary")
-    .option("--compare <app>", "another app or binary, run in turns with this one")
-    .action(main)
-    .parseAsync();
+if (import.meta.main) {
+    await new Command()
+        .requiredOption("--out <dir>", "folder for the JSON reports and the table")
+        .option("--home <dir>", "GENESIS_TOOLS_HOME of the run")
+        .option("--rounds <n>", "how often each side runs", parsePositiveInt("--rounds"), 1)
+        .option("--only <names>", "scenarios, comma separated")
+        .option("--clip <id>", "the clip the editor scenarios work on")
+        .option("--width <pt>")
+        .option("--height <pt>")
+        .option("--app <bundle>", "a GenesisTools.app other than the installed one")
+        .option("--binary <path>", "a bare app binary")
+        .option("--compare <app>", "another app or binary, run in turns with this one")
+        .action(main)
+        .parseAsync();
+}

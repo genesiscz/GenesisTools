@@ -25,6 +25,7 @@ struct VideoAudienceKey: View {
     let isTight: Bool
     @State private var isOpen = false
     @State private var shown: ClipsVideoAudience?
+    @State private var problem: String?
     @State private var tried: String?
     @Environment(\.clipsSkin) private var skin
 
@@ -64,11 +65,27 @@ struct VideoAudienceKey: View {
                     Spacer(minLength: 0)
                     if video.compilation.audience != nil { Button("As each clip says") { set(nil) }.buttonStyle(.clipsKey(.quiet)).fixedSize() }
                 }
+            } else if let problem {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: problem).font(ClipsFont.read()).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
+                    Button("Try again") { Task { await read() } }.buttonStyle(.clipsKey(.quiet)).fixedSize()
+                }
+                .frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 90)
             }
         }
-        .task(id: video.compilation.audience) { shown = await model.readAudience() ?? shown }
+        .task(id: video.compilation.audience) { await read() }
+    }
+
+    /// A read that fails leaves the dial that was read before.
+    private func read() async {
+        problem = nil
+        do {
+            shown = try await model.readAudience() ?? shown
+        } catch {
+            problem = ClipsService.failure(error, of: "audience.video").sentence
+        }
     }
 
     private func set(_ level: String?) {
@@ -78,13 +95,13 @@ struct VideoAudienceKey: View {
 }
 
 extension CompilationModel {
-    func readAudience() async -> ClipsVideoAudience? {
+    func readAudience() async throws -> ClipsVideoAudience? {
         guard let openId else { return nil }
         do {
             return try await backend.call(ClipsAPI.VideoAudience.self, .init(id: openId))
         } catch {
             HubPerf.log("clips: no levels of a video: \(ClipsService.failure(error, of: "audience.video").sentence)")
-            return nil
+            throw error
         }
     }
 }

@@ -8,7 +8,7 @@ struct StreamDesk: View {
         let _ = RenderProbe.hit("clips.streamDesk")
         VStack(alignment: .leading, spacing: 0) {
             StreamPart(model: model, asks: true)
-            DeskHead("Add at \(ClipsTime.clock(model.addSecond))").padding(.top, 14)
+            ClockReader({ ClipsTime.clock(model.addSecond) }) { at in DeskHead("Add at \(at)").padding(.top, 14) }
             AddKeys(model: model).padding(.top, 7)
         }
         .padding(.bottom, 8)

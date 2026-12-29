@@ -11,8 +11,11 @@ final class ClipsInputTests: ClipsWindowCase {
     private final class Pinch: NSEvent {
         var amount: CGFloat = 0
         var place = NSPoint.zero
+        var step = NSEvent.Phase.changed
         override var magnification: CGFloat { amount }
         override var locationInWindow: NSPoint { place }
+        /// An event that AppKit did not make raises an Objective-C exception here, and that ends the whole test process.
+        override var phase: NSEvent.Phase { step }
     }
 
     private func window(_ view: NSView) -> NSWindow {

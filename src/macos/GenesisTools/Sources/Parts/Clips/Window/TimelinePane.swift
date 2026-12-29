@@ -16,14 +16,14 @@ struct TimelinePane: View {
     }
 }
 
-/// Reads the playing second, so the panes around it do not.
+/// The playing second goes straight to the plot, so no view here reads it.
 private struct LivePlot: View {
     let model: ClipsWindowModel
     let content: TimelineContent
 
     var body: some View {
         let _ = RenderProbe.hit("clips.livePlot")
-        TimelinePlot(content: content, state: model.timeline, selected: model.chosen?.id, second: model.player.second, word: model.edit.word, media: model.media,
+        TimelinePlot(content: content, state: model.timeline, selected: model.chosen?.id, second: { [model] in model.player.second }, word: model.edit.word, media: model.media,
                      mediaVersion: model.media.version, tint: model.around?.card()?.reason ?? .other, cuts: model.stripCuts, hill: model.sound(of: model.around?.card()), actions: actions)
     }
 

@@ -21,16 +21,18 @@ struct StreamWithFrames: View {
                 shade(size)
                 // The taken one lies over the others, so that its grips can be reached.
                 ForEach(model.streamParts.filter { $0 != model.chosenPart } + [model.chosenPart].compactMap { $0 }, id: \.self) { part in if let box = model.box(part) { frame(part, box, size) } }
-                ForEach(marks) { item in if let box = held?.item == item.id ? held?.box : model.streamBox(of: item) { mark(item, box, size) } }
+                ClockReader({ marks }) { marks in
+                    ForEach(marks) { item in if let box = held?.item == item.id ? held?.box : model.streamBox(of: item) { mark(item, box, size) } }
+                }
                 HandleGuideLines(guides, size: size).allowsHitTesting(false)
             }
             .coordinateSpace(.named(Self.space))
         }
         .aspectRatio(model.sourceShape, contentMode: .fit)
-        .task(id: Rest(second: model.player.second, isPlaying: model.player.isPlaying)) {
+        .clockTask({ Rest(second: model.player.isPlaying ? (model.player.second * 4).rounded(.down) / 4 : model.player.second, isPlaying: model.player.isPlaying) }) {
             // A playing clip has a new frame four times a second here: enough to find a moment, and it costs little.
             try? await Task.sleep(for: .milliseconds(model.player.isPlaying ? 0 : 60))
-            guard !Task.isCancelled, !model.player.isPlaying || abs(model.layout.second - model.player.second) > 0.24 else { return }
+            guard !Task.isCancelled, !model.player.isPlaying || abs(model.layout.second - model.player.second) > 0.2 else { return }
             model.followStream(model.player.second)
         }
         .accessibilityElement(children: .contain)

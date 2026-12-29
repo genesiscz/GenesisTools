@@ -18,10 +18,19 @@ public struct TransportClock: View {
         self.label = label
     }
 
+    private struct Read: Equatable { let clock: ObjectIdentifier; let durationUs: Int64 }
+
     public var body: some View {
+        // The clock of a live edit moves 30 times a second and the text ten times.
+        ClockReader(key: Read(clock: ObjectIdentifier(clock), durationUs: durationUs)) { label(clock.outUs) } content: { time in
+            face(time)
+        }
+    }
+
+    @ViewBuilder private func face(_ time: String) -> some View {
         let _ = RenderProbe.hit("kit.transportClock")
         HStack(spacing: 6) {
-            Text(verbatim: label(clock.outUs)).foregroundStyle(skin.colors.text)
+            Text(verbatim: time).foregroundStyle(skin.colors.text)
             Text(verbatim: "/").foregroundStyle(skin.colors.dim)
             Text(verbatim: label(durationUs)).foregroundStyle(skin.colors.dim)
         }
@@ -29,7 +38,7 @@ public struct TransportClock: View {
         // One element, "Time, 00:12.5 of 00:44.8", not three texts with a bare slash between them.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Time")
-        .accessibilityValue("\(label(clock.outUs)) of \(label(durationUs))")
+        .accessibilityValue("\(time) of \(label(durationUs))")
         .accessibilityIdentifier(identifier)
     }
 }

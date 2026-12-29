@@ -261,9 +261,15 @@ private struct ChapterRow: View {
     let height: CGFloat
 
     var body: some View {
-        let _ = RenderProbe.hit("clips.chapterRow")
+        ClockReader(key: [chapter.atSec, next], { isOn }) { isOn in
+            let _ = RenderProbe.hit("clips.chapterRow")
+            ChapterFace(chapter: chapter, reason: reason, height: height, isOn: isOn) { model.seek(chapter.atSec) }.equatable()
+        }
+    }
+
+    private var isOn: Bool {
         let now = model.videoSecond
-        ChapterFace(chapter: chapter, reason: reason, height: height, isOn: now >= chapter.atSec - 0.05 && now < next - 0.05) { model.seek(chapter.atSec) }.equatable()
+        return now >= chapter.atSec - 0.05 && now < next - 0.05
     }
 }
 

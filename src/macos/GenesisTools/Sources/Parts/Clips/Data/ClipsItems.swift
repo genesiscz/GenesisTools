@@ -45,7 +45,7 @@ struct ClipsItem: Decodable, Equatable, Identifiable {
 
     var ref: ItemRef { ItemRef(kind: kind, id: id) }
     /// Its box lies on the streamer's picture and not on the clip.
-    var isOnStream: Bool { ["zoom", "shape", "redaction"].contains(kind) }
+    var isOnStream: Bool { space != .canvas && ["zoom", "shape", "redaction"].contains(kind) }
     func holds(_ second: Double) -> Bool { fromSec <= second && second < toSec }
 
     var motion: MotionTrack? {

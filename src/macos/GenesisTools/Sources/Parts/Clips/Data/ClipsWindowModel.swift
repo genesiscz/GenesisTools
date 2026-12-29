@@ -11,6 +11,10 @@ enum ClipsLoad<Value> {
     var failure: ClipsFailure? { if case .failed(let failure) = self { failure } else { nil } }
 }
 
+/// Without this an @Observable model tells every reader of a value that an answer of the service assigned it again, although
+/// nothing differs. It compares first, so only a change draws.
+extension ClipsLoad: Equatable where Value: Equatable {}
+
 /// The open clip and what a person does with it. The service owns the data; this holds the clip, the selection and the steps
 /// ⌘Z takes back. The views read it; only this class changes what the service said (this file and its extensions: +Lists,
 /// +Decisions, +Edit, +Pieces, +Layout, +Captions, +Work, +Prepare and the webcam question). A recording has a model of its

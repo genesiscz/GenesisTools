@@ -84,12 +84,10 @@ struct ScanRequest {
             case "--languages": languages = value.split(separator: ",").map(String.init)
             case "--max-load": maxLoad = min(100, max(5, Double(value) ?? maxLoad))
             case "--webcam-box":
-                let sides = value.split(separator: ",").compactMap { Double($0) }
-                guard sides.count == 4 else { return nil }
+                guard let sides = numberFields(Substring(value), count: 4) else { return nil }
                 knownBox = CGRect(x: sides[0], y: sides[1], width: sides[2], height: sides[3])
             case "--track-at":
-                let numbers = value.split(separator: ",").compactMap { Double($0) }
-                guard numbers.count == 3, (0...1).contains(numbers[0]), (0...1).contains(numbers[1]), numbers[2] >= 0 else { return nil }
+                guard let numbers = numberFields(Substring(value), count: 3), (0...1).contains(numbers[0]), (0...1).contains(numbers[1]), numbers[2] >= 0 else { return nil }
                 seed = .init(x: numbers[0], y: numbers[1], atSec: numbers[2])
             case "--sounds":
                 // A file, because a print has some thousand letters: {"<id>": "<print>"}.
@@ -102,10 +100,15 @@ struct ScanRequest {
                 guard parts.count == 3, let from = Double(parts[1]), let to = Double(parts[2]), to > from else { return nil }
                 printOf = (String(parts[0]), from, to)
             case "--measures": watch.measures = value.split(separator: ",").map(String.init)
+            // One that does not read fails the request: a scan of fewer regions would look like one of all of them.
             case "--windows":
-                watch.windows = value.split(separator: ";").compactMap { CGRect(sides: $0) }
+                let parts = value.split(separator: ";")
+                watch.windows = parts.compactMap { CGRect(sides: $0) }
+                guard watch.windows.count == parts.count else { return nil }
             case "--zones":
-                watch.zones = value.split(separator: ";").compactMap(Zone.init)
+                let parts = value.split(separator: ";")
+                watch.zones = parts.compactMap(Zone.init)
+                guard watch.zones.count == parts.count else { return nil }
             case "--faces-per-sec": watch.facesPerSec = min(30, max(0.1, Double(value) ?? watch.facesPerSec))
             case "--track-size": size = Double(value)
             case "--track-for": forSec = Double(value)
@@ -117,8 +120,7 @@ struct ScanRequest {
                 cutoutAt = at
             case "--matte-spans":
                 for part in value.split(separator: ";") {
-                    let numbers = part.split(separator: ",").compactMap { Double($0) }
-                    guard numbers.count == 6, numbers[1] > numbers[0] else { return nil }
+                    guard let numbers = numberFields(part, count: 6), numbers[1] > numbers[0] else { return nil }
                     matteSpans.append(.init(fromSec: numbers[0], toSec: numbers[1],
                                             box: CGRect(x: numbers[2], y: numbers[3], width: numbers[4], height: numbers[5])))
                 }
@@ -144,7 +146,7 @@ final class ScanLines: @unchecked Sendable {
     func write(_ line: [String: Any]) {
         guard var data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
         data.append(0x0A)
-        lock.withLock { FileHandle.standardOutput.write(data) }
+        lock.withLock { AnswerPipe.write(data) }
     }
 
     func fact(_ kind: String, _ fields: [String: Any]) {
@@ -160,27 +162,36 @@ final class Pace {
 
     init(maxLoad: Double) { self.maxLoad = maxLoad }
 
-    func restSeconds(afterBusy busy: Double) -> Double {
+    func restSeconds(afterBusy busy: Double, isFirst: Bool = false) -> Double {
+        guard maxLoad < 100 else { return 0 }
+        let share = busy * (100 / maxLoad - 1)
         // The first call of a model loads it for up to a minute; a rest of that length would only look like a hang.
-        maxLoad >= 100 ? 0 : min(2, busy * (100 / maxLoad - 1))
+        return isFirst ? min(2, share) : share
     }
 
     func work<T>(_ stage: String, _ body: () throws -> T) rethrows -> T {
         let start = ContinuousClock.now
         let result = try body()
         let busy = (ContinuousClock.now - start) / .seconds(1)
+        let isFirst = spent[stage] == nil
         spent[stage, default: 0] += busy
-        let rest = restSeconds(afterBusy: busy)
+        let rest = restSeconds(afterBusy: busy, isFirst: isFirst)
         if rest > 0 { Thread.sleep(forTimeInterval: rest) }
         return result
     }
 }
 
+/// Exactly `count` finite numbers between commas; a field that is empty or no number spoils them all.
+private func numberFields(_ text: Substring, count: Int) -> [Double]? {
+    let fields = text.split(separator: ",", omittingEmptySubsequences: false)
+    let numbers = fields.compactMap { Double($0) }.filter(\.isFinite)
+    return fields.count == count && numbers.count == count ? numbers : nil
+}
+
 extension CGRect {
     /// "x,y,width,height" as the options write it.
     init?(sides text: Substring) {
-        let sides = text.split(separator: ",").compactMap { Double($0) }
-        guard sides.count == 4, sides[2] > 0, sides[3] > 0 else { return nil }
+        guard let sides = numberFields(text, count: 4), sides[2] > 0, sides[3] > 0 else { return nil }
         self.init(x: sides[0], y: sides[1], width: sides[2], height: sides[3])
     }
 

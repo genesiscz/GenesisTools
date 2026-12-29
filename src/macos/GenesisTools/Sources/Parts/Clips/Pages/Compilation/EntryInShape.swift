@@ -10,19 +10,24 @@ struct EntryInShape: View {
 
     private struct Rest: Equatable { let entry: String; let second: Double; let isPlaying: Bool; let isReady: Bool }
 
+    private var rest: Rest {
+        Rest(entry: entry.id, second: (model.player.second * 10).rounded() / 10, isPlaying: model.player.isPlaying, isReady: model.player.status == .ready)
+    }
+
     var body: some View {
         let _ = RenderProbe.hit("clips.entryInShape")
-        let rest = Rest(entry: entry.id, second: (model.player.second * 10).rounded() / 10, isPlaying: model.player.isPlaying, isReady: model.player.status == .ready)
+        let isPlaying = model.player.isPlaying
         ZStack {
-            if let picture, !rest.isPlaying { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fill) }
-            if rest.isPlaying {
+            if let picture, !isPlaying { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fill) }
+            if isPlaying {
                 Text("This is the upright clip. Pause to see it as the video shows it.").font(ClipsFont.label(12)).foregroundStyle(.white)
                     .padding(.horizontal, 12).padding(.vertical, 7).background(.black.opacity(0.7), in: Capsule())
                     .frame(maxHeight: .infinity, alignment: .top).padding(.top, 10).padding(.horizontal, 10)
             }
         }
         .allowsHitTesting(false)
-        .task(id: rest) {
+        .clockTask({ rest }) {
+            let rest = rest
             guard rest.isReady, !rest.isPlaying, entry.clip.gone == nil else { return }
             if picture != nil { try? await Task.sleep(for: .milliseconds(250)) }
             guard !Task.isCancelled else { return }
