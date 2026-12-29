@@ -1,0 +1,1226 @@
+{
+    "title": "League of Legends",
+    "categories": [
+        "League of Legends"
+    ],
+    "zones": {
+        "banner": {
+            "x": 0.25,
+            "y": 0.05,
+            "width": 0.5,
+            "height": 0.2,
+            "everySec": 2
+        },
+        "centre": {
+            "x": 0.25,
+            "y": 0.24,
+            "width": 0.5,
+            "height": 0.26
+        }
+    },
+    "events": [
+        {
+            "id": "pentakill",
+            "title": "Pentakills",
+            "noun": "pentakill",
+            "phrase": "a pentakill comes",
+            "none": "no pentakill comes",
+            "zone": "banner",
+            "score": 1,
+            "say": "PENTAKILL",
+            "leadSec": 30,
+            "tailSec": 10,
+            "suits": [
+                "instant-replay",
+                "freeze-frame",
+                "punch-in"
+            ],
+            "texts": {
+                "en": [
+                    "PENTAKILL"
+                ],
+                "cs": [
+                    "PĚTIZÁŘEZ"
+                ],
+                "de": [
+                    "PENTAKILL"
+                ],
+                "fr": [
+                    "QUINTUPLÉ"
+                ],
+                "es": [
+                    "PENTAKILL"
+                ],
+                "pl": [
+                    "PENTAKILL"
+                ]
+            }
+        },
+        {
+            "id": "quadrakill",
+            "title": "Quadra kills",
+            "noun": "quadra kill",
+            "phrase": "a quadra kill comes",
+            "none": "no quadra kill comes",
+            "zone": "banner",
+            "score": 0.85,
+            "say": "QUADRA KILL",
+            "leadSec": 22,
+            "tailSec": 8,
+            "suits": [
+                "instant-replay",
+                "freeze-frame",
+                "punch-in"
+            ],
+            "texts": {
+                "en": [
+                    "QUADRA KILL"
+                ],
+                "cs": [
+                    "ČTYŘZÁŘEZ"
+                ],
+                "de": [
+                    "QUADRAKILL"
+                ],
+                "fr": [
+                    "QUADRUPLÉ"
+                ],
+                "es": [
+                    "ASESINATO CUÁDRUPLE"
+                ],
+                "pl": [
+                    "QUADRA KILL"
+                ]
+            }
+        },
+        {
+            "id": "triplekill",
+            "title": "Triple kills",
+            "noun": "triple kill",
+            "phrase": "a triple kill comes",
+            "none": "no triple kill comes",
+            "zone": "banner",
+            "score": 0.7,
+            "say": "TRIPLE KILL",
+            "leadSec": 20,
+            "tailSec": 8,
+            "suits": [
+                "instant-replay",
+                "punch-in"
+            ],
+            "texts": {
+                "en": [
+                    "TRIPLE KILL"
+                ],
+                "cs": [
+                    "TROJZÁŘEZ"
+                ],
+                "de": [
+                    "TRIPLEKILL"
+                ],
+                "fr": [
+                    {
+                        "pattern": "^\\W*TRIPLÉ\\W*$"
+                    }
+                ],
+                "es": [
+                    "ASESINATO TRIPLE"
+                ],
+                "pl": [
+                    "TRZY TRUPY"
+                ]
+            }
+        },
+        {
+            "id": "doublekill",
+            "title": "Double kills",
+            "noun": "double kill",
+            "phrase": "a double kill comes",
+            "none": "no double kill comes",
+            "zone": "banner",
+            "score": 0.45,
+            "say": "DOUBLE KILL",
+            "leadSec": 15,
+            "tailSec": 7,
+            "suits": [
+                "punch-in"
+            ],
+            "texts": {
+                "en": [
+                    "DOUBLE KILL"
+                ],
+                "cs": [
+                    "DVOJZÁŘEZ"
+                ],
+                "de": [
+                    "DOPPELKILL"
+                ],
+                "fr": [
+                    {
+                        "pattern": "^\\W*DOUBLÉ\\W*$"
+                    }
+                ],
+                "es": [
+                    "ASESINATO DOBLE"
+                ],
+                "pl": [
+                    "DWA TRUPY"
+                ]
+            }
+        },
+        {
+            "id": "kill",
+            "title": "His kills",
+            "noun": "kill of his own",
+            "phrase": "he kills somebody",
+            "none": "he kills nobody",
+            "zone": "banner",
+            "score": 0.35,
+            "say": "he killed somebody",
+            "leadSec": 12,
+            "tailSec": 6,
+            "suits": [
+                "punch-in"
+            ],
+            "texts": {
+                "en": [
+                    "You have slain an enemy"
+                ],
+                "cs": [
+                    "Podařilo se ti zabít nepřítele"
+                ],
+                "de": [
+                    "Du hast einen Gegner getötet"
+                ],
+                "fr": [
+                    "Vous avez tué un ennemi"
+                ],
+                "es": [
+                    "Has asesinado a un enemigo"
+                ],
+                "pl": [
+                    "Udało ci się zabić wroga"
+                ]
+            }
+        },
+        {
+            "id": "death",
+            "title": "His deaths",
+            "noun": "death of his own",
+            "phrase": "he dies",
+            "none": "he never dies",
+            "zone": "banner",
+            "score": 0.35,
+            "say": "he died",
+            "leadSec": 12,
+            "tailSec": 6,
+            "suits": [
+                "dramatic-stop",
+                "freeze-frame"
+            ],
+            "texts": {
+                "en": [
+                    "You have been slain",
+                    "You have been executed"
+                ],
+                "cs": [
+                    "Zabili tě",
+                    "Popravili tě"
+                ],
+                "de": [
+                    "Du wurdest getötet",
+                    "Du wurdest exekutiert"
+                ],
+                "fr": [
+                    "Vous avez été tué",
+                    "Vous avez été exécuté"
+                ],
+                "es": [
+                    "Te han asesinado",
+                    "Te han ejecutado"
+                ],
+                "pl": [
+                    "Zabito cię",
+                    "Wykończono cię"
+                ]
+            }
+        },
+        {
+            "id": "ace",
+            "title": "Aces",
+            "noun": "ace",
+            "phrase": "a whole team dies",
+            "none": "no team dies whole",
+            "zone": "banner",
+            "score": 0.65,
+            "say": "ACE",
+            "leadSec": 25,
+            "tailSec": 8,
+            "suits": [
+                "instant-replay"
+            ],
+            "texts": {
+                "en": [
+                    {
+                        "pattern": "^\\W*ACE\\W*$"
+                    }
+                ],
+                "cs": [
+                    {
+                        "pattern": "^\\W*ESO\\W*$"
+                    }
+                ],
+                "de": [
+                    {
+                        "pattern": "^\\W*ASS\\W*$"
+                    }
+                ],
+                "fr": [
+                    {
+                        "pattern": "^\\W*ACE\\W*$"
+                    }
+                ],
+                "es": [
+                    "Aniquilados"
+                ],
+                "pl": [
+                    {
+                        "pattern": "^\\W*AS\\W*$"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "first-blood",
+            "title": "First blood",
+            "noun": "first blood",
+            "phrase": "the first kill of the match comes",
+            "none": "no first kill comes",
+            "zone": "banner",
+            "score": 0.45,
+            "say": "FIRST BLOOD",
+            "leadSec": 15,
+            "tailSec": 7,
+            "suits": [
+                "punch-in"
+            ],
+            "texts": {
+                "en": [
+                    "FIRST BLOOD"
+                ],
+                "cs": [
+                    "PRVNÍ PROLITÁ KREV"
+                ],
+                "de": [
+                    "ERSTES BLUT"
+                ],
+                "fr": [
+                    "PREMIER SANG"
+                ],
+                "es": [
+                    "PRIMERA SANGRE"
+                ],
+                "pl": [
+                    "PIERWSZA KREW"
+                ]
+            }
+        },
+        {
+            "id": "shutdown",
+            "title": "Shutdowns",
+            "noun": "shutdown",
+            "phrase": "a killing spree is ended",
+            "none": "no spree is ended",
+            "zone": "banner",
+            "score": 0.55,
+            "say": "SHUT DOWN",
+            "leadSec": 18,
+            "tailSec": 7,
+            "suits": [
+                "punch-in",
+                "freeze-frame"
+            ],
+            "texts": {
+                "en": [
+                    "SHUT DOWN"
+                ],
+                "cs": [
+                    "PŘEKAŽENO"
+                ],
+                "de": [
+                    "TERMINIERT"
+                ],
+                "fr": [
+                    "INTERRUPTION"
+                ],
+                "es": [
+                    "SE ACABÓ"
+                ],
+                "pl": [
+                    "KONIEC SERII"
+                ]
+            }
+        },
+        {
+            "id": "spree",
+            "title": "Killing sprees",
+            "noun": "killing spree",
+            "phrase": "somebody is on a killing spree",
+            "none": "nobody is on a spree",
+            "zone": "banner",
+            "score": 0.4,
+            "say": "a killing spree",
+            "leadSec": 15,
+            "tailSec": 7,
+            "suits": [
+                "punch-in"
+            ],
+            "texts": {
+                "en": [
+                    {
+                        "pattern": "is\\s*on\\s*a\\s*killing\\s*spree"
+                    },
+                    {
+                        "pattern": "is\\s*on\\s*a\\s*rampage"
+                    },
+                    {
+                        "pattern": "is\\s*unstoppable"
+                    },
+                    {
+                        "pattern": "is\\s*dominating"
+                    },
+                    {
+                        "pattern": "is\\s*godlike"
+                    },
+                    {
+                        "pattern": "is\\s*legendary"
+                    }
+                ],
+                "cs": [
+                    {
+                        "pattern": "je\\s*nekompromisní"
+                    },
+                    {
+                        "pattern": "je\\s*k\\s*nezastavení"
+                    },
+                    {
+                        "pattern": "dominuje"
+                    },
+                    {
+                        "pattern": "je\\s*boží"
+                    },
+                    {
+                        "pattern": "je\\s*legendární"
+                    }
+                ],
+                "de": [
+                    {
+                        "pattern": "verfällt\\s*in\\s*einen\\s*Blutrausch"
+                    },
+                    {
+                        "pattern": "wird\\s*zum\\s*Berserker"
+                    },
+                    {
+                        "pattern": "ist\\s*nicht\\s*aufzuhalten"
+                    },
+                    {
+                        "pattern": "dominiert"
+                    },
+                    {
+                        "pattern": "ist\\s*gottgleich"
+                    },
+                    {
+                        "pattern": "ist\\s*legendär"
+                    }
+                ],
+                "fr": [
+                    {
+                        "pattern": "a\\s*entamé\\s*une\\s*série\\s*meurtrière"
+                    },
+                    {
+                        "pattern": "est\\s*imbattable"
+                    },
+                    {
+                        "pattern": "entre\\s*dans\\s*une\\s*folie\\s*meurtrière"
+                    },
+                    {
+                        "pattern": "est\\s*un\\s*génie"
+                    },
+                    {
+                        "pattern": "domine"
+                    },
+                    {
+                        "pattern": "est\\s*divin"
+                    },
+                    {
+                        "pattern": "est\\s*légendaire"
+                    }
+                ],
+                "es": [
+                    {
+                        "pattern": "está\\s*en\\s*una\\s*racha\\s*de\\s*asesinatos"
+                    },
+                    {
+                        "pattern": "está\\s*arrasando"
+                    },
+                    {
+                        "pattern": "es\\s*imparable"
+                    },
+                    {
+                        "pattern": "está\\s*dominando"
+                    },
+                    {
+                        "pattern": "es\\s*invencible"
+                    },
+                    {
+                        "pattern": "es\\s*de\\s*leyenda"
+                    }
+                ],
+                "pl": [
+                    {
+                        "pattern": "wykonuje\\s*serię\\s*zabójstw"
+                    },
+                    {
+                        "pattern": "sieje\\s*spustoszenie"
+                    },
+                    {
+                        "pattern": "jest\\s*nie\\s*do\\s*powstrzymania"
+                    },
+                    {
+                        "pattern": "dominuje"
+                    },
+                    {
+                        "pattern": "jest\\s*boski"
+                    },
+                    {
+                        "pattern": "jest\\s*legendą"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "steal",
+            "title": "Steals",
+            "noun": "steal",
+            "phrase": "a dragon or Baron is stolen",
+            "none": "nothing is stolen",
+            "zone": "banner",
+            "score": 0.9,
+            "say": "a steal",
+            "leadSec": 25,
+            "tailSec": 10,
+            "suits": [
+                "instant-replay",
+                "freeze-frame",
+                "vote-bar"
+            ],
+            "texts": {
+                "en": [
+                    {
+                        "pattern": "Your\\s*team\\s*has\\s*stolen\\s*Baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "Enemy\\s*team\\s*has\\s*stolen\\s*Baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "Red\\s*team\\s*has\\s*stolen\\s*Baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "Blue\\s*team\\s*has\\s*stolen\\s*Baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "Your\\s*team\\s*has\\s*stolen\\s*the\\s*Elder\\s*Dragon"
+                    },
+                    {
+                        "pattern": "Enemy\\s*team\\s*has\\s*stolen\\s*the\\s*Elder\\s*Dragon"
+                    },
+                    {
+                        "pattern": "Your\\s*team\\s*has\\s*stolen\\s*the\\s*Ocean\\s*Drake"
+                    },
+                    {
+                        "pattern": "Enemy\\s*team\\s*has\\s*stolen\\s*the\\s*Ocean\\s*Drake"
+                    },
+                    {
+                        "pattern": "Blue\\s*team\\s*has\\s*stolen\\s*the\\s*Ocean\\s*Drake"
+                    },
+                    {
+                        "pattern": "Your\\s*team\\s*has\\s*stolen\\s*the\\s*Infernal\\s*Drake"
+                    },
+                    {
+                        "pattern": "Enemy\\s*team\\s*has\\s*stolen\\s*the\\s*Infernal\\s*Drake"
+                    },
+                    {
+                        "pattern": "Red\\s*team\\s*has\\s*stolen\\s*the\\s*Infernal\\s*Drake"
+                    },
+                    {
+                        "pattern": "Your\\s*team\\s*has\\s*stolen\\s*the\\s*Mountain\\s*Drake"
+                    },
+                    {
+                        "pattern": "Enemy\\s*team\\s*has\\s*stolen\\s*the\\s*Mountain\\s*Drake"
+                    },
+                    {
+                        "pattern": "Blue\\s*team\\s*has\\s*stolen\\s*the\\s*Mountain\\s*Drake"
+                    },
+                    {
+                        "pattern": "Your\\s*team\\s*has\\s*stolen\\s*the\\s*Cloud\\s*Drake"
+                    },
+                    {
+                        "pattern": "Enemy\\s*team\\s*has\\s*stolen\\s*the\\s*Cloud\\s*Drake"
+                    },
+                    {
+                        "pattern": "Red\\s*team\\s*has\\s*stolen\\s*the\\s*Cloud\\s*Drake"
+                    },
+                    {
+                        "pattern": "Blue\\s*team\\s*has\\s*stolen\\s*the\\s*Rift\\s*Herald"
+                    },
+                    {
+                        "pattern": "Enemy\\s*team\\s*has\\s*stolen\\s*the\\s*Rift\\s*Herald"
+                    }
+                ],
+                "cs": [
+                    {
+                        "pattern": "Tvůj\\s*tým\\s*ukradl\\s*barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Nepřátelský\\s*tým\\s*ukradl\\s*barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Červený\\s*tým\\s*ukradl\\s*barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Modrý\\s*tým\\s*ukradl\\s*barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Tvůj\\s*tým\\s*ukradl\\s*staršího\\s*draka"
+                    },
+                    {
+                        "pattern": "Nepřátelský\\s*tým\\s*ukradl\\s*staršího\\s*draka"
+                    },
+                    {
+                        "pattern": "Tvůj\\s*tým\\s*ukradl\\s*mořského\\s*draka"
+                    },
+                    {
+                        "pattern": "Nepřátelský\\s*tým\\s*ukradl\\s*mořského\\s*draka"
+                    },
+                    {
+                        "pattern": "Modrý\\s*tým\\s*ukradl\\s*mořského\\s*draka"
+                    },
+                    {
+                        "pattern": "Tvůj\\s*tým\\s*ukradl\\s*pekelného\\s*draka"
+                    },
+                    {
+                        "pattern": "Nepřátelský\\s*tým\\s*ukradl\\s*pekelného\\s*draka"
+                    },
+                    {
+                        "pattern": "Červený\\s*tým\\s*ukradl\\s*pekelného\\s*draka"
+                    },
+                    {
+                        "pattern": "Tvůj\\s*tým\\s*ukradl\\s*horského\\s*draka"
+                    },
+                    {
+                        "pattern": "Nepřátelský\\s*tým\\s*ukradl\\s*horského\\s*draka"
+                    },
+                    {
+                        "pattern": "Modrý\\s*tým\\s*ukradl\\s*horského\\s*draka"
+                    },
+                    {
+                        "pattern": "Tvůj\\s*tým\\s*ukradl\\s*oblačného\\s*draka"
+                    },
+                    {
+                        "pattern": "Nepřátelský\\s*tým\\s*ukradl\\s*oblačného\\s*draka"
+                    },
+                    {
+                        "pattern": "Červený\\s*tým\\s*ukradl\\s*oblačného\\s*draka"
+                    },
+                    {
+                        "pattern": "Modrý\\s*tým\\s*ukradl\\s*žlebového\\s*heralda"
+                    },
+                    {
+                        "pattern": "Nepřátelský\\s*tým\\s*ukradl\\s*žlebového\\s*heralda"
+                    }
+                ],
+                "de": [
+                    {
+                        "pattern": "Dein\\s*Team\\s*hat\\s*Baron\\s*Nashor\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Der\\s*Gegner\\s*hat\\s*Baron\\s*Nashor\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Das\\s*rote\\s*Team\\s*hat\\s*Baron\\s*Nashor\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Das\\s*blaue\\s*Team\\s*hat\\s*Baron\\s*Nashor\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Dein\\s*Team\\s*hat\\s*den\\s*Ahnendrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Der\\s*Gegner\\s*hat\\s*den\\s*Ahnendrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Dein\\s*Team\\s*hat\\s*den\\s*Meeresdrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Der\\s*Gegner\\s*hat\\s*den\\s*Meeresdrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Das\\s*blaue\\s*Team\\s*hat\\s*den\\s*Meeresdrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Dein\\s*Team\\s*hat\\s*den\\s*Höllendrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Der\\s*Gegner\\s*hat\\s*den\\s*Höllendrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Das\\s*rote\\s*Team\\s*hat\\s*den\\s*Höllendrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Dein\\s*Team\\s*hat\\s*den\\s*Bergdrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Der\\s*Gegner\\s*hat\\s*den\\s*Bergdrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Das\\s*blaue\\s*Team\\s*hat\\s*den\\s*Bergdrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Dein\\s*Team\\s*hat\\s*den\\s*Wolkendrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Der\\s*Gegner\\s*hat\\s*den\\s*Wolkendrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Das\\s*rote\\s*Team\\s*hat\\s*den\\s*Wolkendrachen\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Das\\s*blaue\\s*Team\\s*hat\\s*den\\s*Herold\\s*der\\s*Kluft\\s*gestohlen"
+                    },
+                    {
+                        "pattern": "Der\\s*Gegner\\s*hat\\s*den\\s*Herold\\s*der\\s*Kluft\\s*gestohlen"
+                    }
+                ],
+                "fr": [
+                    {
+                        "pattern": "Votre\\s*équipe\\s*a\\s*volé\\s*le\\s*baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*ennemie\\s*a\\s*volé\\s*le\\s*baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*rouge\\s*a\\s*volé\\s*le\\s*baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*bleue\\s*a\\s*volé\\s*le\\s*baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "Votre\\s*équipe\\s*a\\s*volé\\s*le\\s*dragon\\s*ancestral"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*ennemie\\s*a\\s*volé\\s*le\\s*dragon\\s*ancestral"
+                    },
+                    {
+                        "pattern": "Votre\\s*équipe\\s*a\\s*volé\\s*le\\s*dragon\\s*des\\s*océans"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*ennemie\\s*a\\s*volé\\s*le\\s*dragon\\s*des\\s*océans"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*bleue\\s*a\\s*volé\\s*le\\s*dragon\\s*des\\s*océans"
+                    },
+                    {
+                        "pattern": "Votre\\s*équipe\\s*a\\s*volé\\s*le\\s*dragon\\s*infernal"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*ennemie\\s*a\\s*volé\\s*le\\s*dragon\\s*infernal"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*rouge\\s*a\\s*volé\\s*le\\s*dragon\\s*infernal"
+                    },
+                    {
+                        "pattern": "Votre\\s*équipe\\s*a\\s*volé\\s*le\\s*dragon\\s*des\\s*montagnes"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*ennemie\\s*a\\s*volé\\s*le\\s*dragon\\s*des\\s*montagnes"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*bleue\\s*a\\s*volé\\s*le\\s*dragon\\s*des\\s*montagnes"
+                    },
+                    {
+                        "pattern": "Votre\\s*équipe\\s*a\\s*volé\\s*le\\s*dragon\\s*des\\s*nuages"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*ennemie\\s*a\\s*volé\\s*le\\s*dragon\\s*des\\s*nuages"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*rouge\\s*a\\s*volé\\s*le\\s*dragon\\s*des\\s*nuages"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*bleue\\s*a\\s*volé\\s*le\\s*héraut\\s*de\\s*la\\s*Faille"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*ennemie\\s*a\\s*volé\\s*le\\s*héraut\\s*de\\s*la\\s*Faille"
+                    }
+                ],
+                "es": [
+                    {
+                        "pattern": "Tu\\s*equipo\\s*ha\\s*robado\\s*el\\s*Barón\\s*Nashor"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*enemigo\\s*ha\\s*robado\\s*el\\s*Barón\\s*Nashor"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*rojo\\s*ha\\s*robado\\s*el\\s*Barón\\s*Nashor"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*azul\\s*ha\\s*robado\\s*el\\s*Barón\\s*Nashor"
+                    },
+                    {
+                        "pattern": "Tu\\s*equipo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*anciano"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*enemigo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*anciano"
+                    },
+                    {
+                        "pattern": "Tu\\s*equipo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*de\\s*océano"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*enemigo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*de\\s*océano"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*azul\\s*ha\\s*robado\\s*el\\s*Dragón\\s*de\\s*océano"
+                    },
+                    {
+                        "pattern": "Tu\\s*equipo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*infernal"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*enemigo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*infernal"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*rojo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*infernal"
+                    },
+                    {
+                        "pattern": "Tu\\s*equipo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*de\\s*montaña"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*enemigo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*de\\s*montaña"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*azul\\s*ha\\s*robado\\s*el\\s*Dragón\\s*de\\s*montaña"
+                    },
+                    {
+                        "pattern": "Tu\\s*equipo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*de\\s*nube"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*enemigo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*de\\s*nube"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*rojo\\s*ha\\s*robado\\s*el\\s*Dragón\\s*de\\s*nube"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*azul\\s*ha\\s*robado\\s*el\\s*Heraldo\\s*de\\s*la\\s*Grieta"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*enemigo\\s*ha\\s*robado\\s*el\\s*Heraldo\\s*de\\s*la\\s*Grieta"
+                    }
+                ],
+                "pl": [
+                    {
+                        "pattern": "Twoja\\s*drużyna\\s*ukradła\\s*Barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Wroga\\s*drużyna\\s*ukradła\\s*Barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Czerwona\\s*drużyna\\s*ukradła\\s*Barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Niebieska\\s*drużyna\\s*ukradła\\s*Barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Twoja\\s*drużyna\\s*ukradła\\s*Starszego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Wroga\\s*drużyna\\s*ukradła\\s*Starszego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Twoja\\s*drużyna\\s*ukradła\\s*Oceanicznego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Wroga\\s*drużyna\\s*ukradła\\s*Oceanicznego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Niebieska\\s*drużyna\\s*ukradła\\s*Oceanicznego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Twoja\\s*drużyna\\s*ukradła\\s*Piekielnego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Wroga\\s*drużyna\\s*ukradła\\s*Piekielnego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Czerwona\\s*drużyna\\s*ukradła\\s*Piekielnego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Twoja\\s*drużyna\\s*ukradła\\s*Górskiego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Wroga\\s*drużyna\\s*ukradła\\s*Górskiego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Niebieska\\s*drużyna\\s*ukradła\\s*Górskiego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Twoja\\s*drużyna\\s*ukradła\\s*Podniebnego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Wroga\\s*drużyna\\s*ukradła\\s*Podniebnego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Czerwona\\s*drużyna\\s*ukradła\\s*Podniebnego\\s*Smoka"
+                    },
+                    {
+                        "pattern": "Niebieska\\s*drużyna\\s*ukradła\\s*Herolda"
+                    },
+                    {
+                        "pattern": "Wroga\\s*drużyna\\s*ukradła\\s*Herolda"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "baron",
+            "title": "Barons",
+            "noun": "Baron fight",
+            "phrase": "a team kills Baron",
+            "none": "nobody kills Baron",
+            "zone": "banner",
+            "score": 0.5,
+            "say": "Baron is down",
+            "leadSec": 25,
+            "tailSec": 8,
+            "suits": [
+                "punch-in"
+            ],
+            "texts": {
+                "en": [
+                    {
+                        "pattern": "Your\\s*team\\s*has\\s*slain\\s*Baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "Enemy\\s*team\\s*has\\s*slain\\s*Baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "Blue\\s*team\\s*has\\s*slain\\s*Baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "Red\\s*team\\s*has\\s*slain\\s*Baron\\s*Nashor"
+                    }
+                ],
+                "cs": [
+                    {
+                        "pattern": "Tvůj\\s*tým\\s*skolil\\s*barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Nepřátelský\\s*tým\\s*skolil\\s*barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Modrý\\s*tým\\s*skolil\\s*barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Červený\\s*tým\\s*skolil\\s*barona\\s*Nashora"
+                    }
+                ],
+                "de": [
+                    {
+                        "pattern": "Dein\\s*Team\\s*hat\\s*Baron\\s*Nashor\\s*getötet"
+                    },
+                    {
+                        "pattern": "Der\\s*Gegner\\s*hat\\s*Baron\\s*Nashor\\s*getötet"
+                    },
+                    {
+                        "pattern": "Das\\s*blaue\\s*Team\\s*hat\\s*Baron\\s*Nashor\\s*getötet"
+                    },
+                    {
+                        "pattern": "Das\\s*rote\\s*Team\\s*hat\\s*Baron\\s*Nashor\\s*getötet"
+                    }
+                ],
+                "fr": [
+                    {
+                        "pattern": "Votre\\s*équipe\\s*a\\s*tué\\s*le\\s*baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*ennemie\\s*a\\s*tué\\s*le\\s*baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*bleue\\s*a\\s*tué\\s*le\\s*baron\\s*Nashor"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*rouge\\s*a\\s*tué\\s*le\\s*baron\\s*Nashor"
+                    }
+                ],
+                "es": [
+                    {
+                        "pattern": "Tu\\s*equipo\\s*ha\\s*matado\\s*al\\s*Barón\\s*Nashor"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*enemigo\\s*ha\\s*matado\\s*al\\s*Barón\\s*Nashor"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*azul\\s*ha\\s*matado\\s*al\\s*Barón\\s*Nashor"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*rojo\\s*ha\\s*matado\\s*al\\s*Barón\\s*Nashor"
+                    }
+                ],
+                "pl": [
+                    {
+                        "pattern": "Twoja\\s*drużyna\\s*zgładziła\\s*Barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Drużyna\\s*przeciwna\\s*zgładziła\\s*Barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Niebieska\\s*drużyna\\s*zabiła\\s*Barona\\s*Nashora"
+                    },
+                    {
+                        "pattern": "Czerwona\\s*drużyna\\s*zabiła\\s*Barona\\s*Nashora"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "dragon",
+            "title": "Dragons",
+            "noun": "dragon fight",
+            "phrase": "a team kills a dragon",
+            "none": "nobody kills a dragon",
+            "zone": "banner",
+            "score": 0.3,
+            "say": "a dragon is down",
+            "leadSec": 20,
+            "tailSec": 6,
+            "suits": [],
+            "texts": {
+                "en": [
+                    {
+                        "pattern": "Blue\\s*team\\s*has\\s*slain\\s*the\\s*Dragon"
+                    },
+                    {
+                        "pattern": "Red\\s*team\\s*has\\s*slain\\s*the\\s*Dragon"
+                    },
+                    {
+                        "pattern": "has\\s*slain\\s*the\\s*\\w+\\s*Drake"
+                    }
+                ],
+                "cs": [
+                    {
+                        "pattern": "Modrý\\s*tým\\s*skolil\\s*draka"
+                    },
+                    {
+                        "pattern": "Červený\\s*tým\\s*skolil\\s*draka"
+                    }
+                ],
+                "de": [
+                    {
+                        "pattern": "Das\\s*blaue\\s*Team\\s*hat\\s*den\\s*Drachen\\s*getötet"
+                    },
+                    {
+                        "pattern": "Das\\s*rote\\s*Team\\s*hat\\s*den\\s*Drachen\\s*getötet"
+                    }
+                ],
+                "fr": [
+                    {
+                        "pattern": "L'équipe\\s*bleue\\s*a\\s*tué\\s*le\\s*dragon"
+                    },
+                    {
+                        "pattern": "L'équipe\\s*rouge\\s*a\\s*tué\\s*le\\s*dragon"
+                    }
+                ],
+                "es": [
+                    {
+                        "pattern": "El\\s*equipo\\s*azul\\s*ha\\s*matado\\s*al\\s*dragón"
+                    },
+                    {
+                        "pattern": "El\\s*equipo\\s*rojo\\s*ha\\s*matado\\s*al\\s*dragón"
+                    }
+                ],
+                "pl": [
+                    {
+                        "pattern": "Niebieska\\s*drużyna\\s*zabiła\\s*smoka"
+                    },
+                    {
+                        "pattern": "Czerwona\\s*drużyna\\s*zabiła\\s*smoka"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "turret",
+            "title": "Turrets",
+            "noun": "fallen turret",
+            "phrase": "a turret falls",
+            "none": "no turret falls",
+            "zone": "banner",
+            "score": 0.2,
+            "say": "a turret fell",
+            "leadSec": 10,
+            "tailSec": 5,
+            "suits": [],
+            "texts": {
+                "en": [
+                    "Ally turret destroyed",
+                    "Enemy turret destroyed",
+                    "Blue turret destroyed",
+                    "Red turret destroyed",
+                    {
+                        "pattern": "destroyed\\s*the\\s*first\\s*turret"
+                    }
+                ],
+                "cs": [
+                    "Vaše věž byla zničena",
+                    "Nepřátelská věž byla zničena",
+                    "Modrá věž byla zničena",
+                    "Červená věž byla zničena"
+                ],
+                "de": [
+                    "Verbündeter Turm zerstört",
+                    "Gegnerischer Turm zerstört",
+                    "Blauer Turm zerstört",
+                    "Roter Turm zerstört"
+                ],
+                "fr": [
+                    "Tourelle alliée détruite",
+                    "Tourelle ennemie détruite",
+                    "Tourelle bleue détruite",
+                    "Tourelle rouge détruite"
+                ],
+                "es": [
+                    "Torreta aliada destruida",
+                    "Torreta enemiga destruida",
+                    "Torreta azul destruida",
+                    "Torreta roja destruida"
+                ],
+                "pl": [
+                    "Sojusznicza wieża zniszczona",
+                    "Wroga wieża zniszczona",
+                    "Niebieska wieża zniszczona",
+                    "Czerwona wieża zniszczona"
+                ]
+            }
+        },
+        {
+            "id": "victory",
+            "title": "Wins",
+            "noun": "win of a match",
+            "phrase": "he wins the match",
+            "none": "he wins no match",
+            "zone": "centre",
+            "score": 0.7,
+            "say": "he won the match",
+            "leadSec": 25,
+            "tailSec": 8,
+            "suits": [
+                "freeze-frame",
+                "punch-in"
+            ],
+            "texts": {
+                "en": [
+                    {
+                        "pattern": "^\\W*VICTORY\\W*$"
+                    }
+                ],
+                "cs": [
+                    {
+                        "pattern": "^\\W*VÍTĚZSTVÍ\\W*$"
+                    }
+                ],
+                "de": [
+                    {
+                        "pattern": "^\\W*SIEG\\W*$"
+                    }
+                ],
+                "fr": [
+                    {
+                        "pattern": "^\\W*VICTOIRE\\W*$"
+                    }
+                ],
+                "es": [
+                    {
+                        "pattern": "^\\W*VICTORIA\\W*$"
+                    }
+                ],
+                "pl": [
+                    {
+                        "pattern": "^\\W*ZWYCIĘSTWO\\W*$"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "defeat",
+            "title": "Losses",
+            "noun": "lost match",
+            "phrase": "he loses the match",
+            "none": "he loses no match",
+            "zone": "centre",
+            "score": 0.55,
+            "say": "he lost the match",
+            "leadSec": 25,
+            "tailSec": 8,
+            "suits": [
+                "dramatic-stop",
+                "freeze-frame"
+            ],
+            "texts": {
+                "en": [
+                    {
+                        "pattern": "^\\W*DEFEAT\\W*$"
+                    }
+                ],
+                "cs": [
+                    {
+                        "pattern": "^\\W*PORÁŽKA\\W*$"
+                    }
+                ],
+                "de": [
+                    {
+                        "pattern": "^\\W*NIEDERLAGE\\W*$"
+                    }
+                ],
+                "fr": [
+                    {
+                        "pattern": "^\\W*DÉFAITE\\W*$"
+                    }
+                ],
+                "es": [
+                    {
+                        "pattern": "^\\W*DERROTA\\W*$"
+                    }
+                ],
+                "pl": [
+                    {
+                        "pattern": "^\\W*PORAŻKA\\W*$"
+                    }
+                ]
+            }
+        }
+    ],
+    "suits": {
+        "shout": [
+            "punch-in",
+            "freeze-frame"
+        ],
+        "scream": [
+            "punch-in"
+        ],
+        "laugh": [
+            "punch-in"
+        ],
+        "clip-that": [
+            "instant-replay"
+        ]
+    },
+    "warns": []
+}

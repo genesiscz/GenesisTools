@@ -1,0 +1,60 @@
+import { type FactsFile, factsOf } from "../facts";
+import type { ClipContext } from "../proposals";
+import { type SwearLevel, swearLevel } from "../swears";
+import { heardSpan, type Said } from "./cover";
+
+/** Two words never begin this close together; captions that spread a line over its time can say so. */
+const ONE_WORD_SEC = 0.1;
+
+type Knows = Pick<ClipContext, "streamer" | "swears">;
+
+/** How rude a word is for this streamer: what a person said himself goes before the lists. */
+export const rudeness = (text: string, { streamer, swears }: Knows): SwearLevel | undefined =>
+    swearLevel(text, swears?.always ?? streamer?.words.swear, swears?.never);
+
+/** Every rude word of the clip by itself, in the order in which they are said, also the ones that YouTube left out. */
+export function saidRudely(facts: FactsFile, knows: Knows): Said[] {
+    const said = factsOf(facts, "word").flatMap((word): Said[] => {
+        const level = rudeness(word.text, knows);
+        const text = word.text.trim();
+        return level
+            ? [{ word: heardSpan(word, text.length), text, level, estimated: word.estimated, censored: false }]
+            : [];
+    });
+    const hidden = factsOf(facts, "censored").map(
+        (item): Said => ({
+            ...{ word: heardSpan(item), text: "", level: "strong" },
+            ...{ estimated: item.estimated, censored: true },
+        })
+    );
+    return [...said, ...hidden]
+        .sort((a, b) => a.word.fromSec - b.word.fromSec)
+        .reduce<Said[]>((all, item) => {
+            const last = all.at(-1);
+
+            if (!last || item.word.fromSec - last.word.fromSec >= ONE_WORD_SEC) {
+                return [...all, item];
+            }
+
+            const toSec = Math.max(last.word.toSec, item.word.toSec);
+            return [...all.slice(0, -1), { ...last, word: { ...last.word, toSec } }];
+        }, []);
+}
+
+/** The word that is said at a second, whether it is rude or not; half a second when nobody speaks there. */
+export function saidAt(facts: FactsFile, atSec: number, knows: Knows): Said {
+    const rude = saidRudely(facts, knows).find(({ word }) => word.fromSec <= atSec + 0.02 && word.toSec > atSec);
+
+    if (rude) {
+        return rude;
+    }
+
+    const words = factsOf(facts, "word").filter((item) => item.text.trim() !== "");
+    const word =
+        words.find((item) => item.fromSec <= atSec + 0.001 && item.toSec > atSec) ??
+        words.find((item) => item.fromSec <= atSec + 0.15 && item.toSec >= atSec - 0.05);
+    const text = word?.text.trim() ?? "";
+    return word
+        ? { word: heardSpan(word, text.length), text, level: null, estimated: word.estimated, censored: false }
+        : { word: { fromSec: atSec, toSec: atSec + 0.5 }, text, level: null, estimated: false, censored: false };
+}

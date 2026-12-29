@@ -1,0 +1,42 @@
+{
+    "title": "Just talking",
+    "categories": [
+        "Just Chatting",
+        "IRL",
+        "Talk Shows & Podcasts"
+    ],
+    "zones": {},
+    "events": [],
+    "suits": {
+        "laugh": [
+            "punch-in"
+        ],
+        "shout": [
+            "punch-in",
+            "slow-push"
+        ],
+        "scream": [
+            "punch-in"
+        ],
+        "repeat": [
+            "rewind"
+        ],
+        "quiet-after-loud": [
+            "dramatic-stop"
+        ],
+        "clip-that": [
+            "instant-replay"
+        ],
+        "chat-spike": [
+            "chat-storm",
+            "chat-punchline"
+        ],
+        "cry": [
+            "slow-push"
+        ],
+        "sing": [
+            "mood-line"
+        ]
+    },
+    "warns": []
+}
