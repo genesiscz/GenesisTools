@@ -24,8 +24,9 @@ describe("bun-test-no-preload", () => {
     const lib = join(project, "src", "lib");
     const own = join(project, "apps", "own");
     const plain = join(base, "plain", "src");
+    const spaced = join(project, "my lib");
 
-    for (const folder of [lib, own, plain]) {
+    for (const folder of [lib, own, plain, spaced]) {
         mkdirSync(folder, { recursive: true });
     }
 
@@ -45,6 +46,28 @@ describe("bun-test-no-preload", () => {
         expect(hits("cd src/lib && bun test a.test.ts", project)).toEqual(["bun test a.test.ts"]);
         expect(hits("cd src/lib; bun test", project)).toEqual(["bun test"]);
         expect(detectShellViolations("bun test", bunTestRules, { cwd: lib })[0].detail).toContain(project);
+    });
+
+    it("reads a quoted folder, also one with a space, and guesses no folder that it cannot read", () => {
+        for (const command of [
+            'cd "src/lib" && bun test',
+            "cd 'my lib' && bun test",
+            'cd "my lib"; bun test',
+            "cd src/lib&&bun test",
+        ]) {
+            expect({ command, hits: hits(command, project) }).toEqual({ command, hits: ["bun test"] });
+        }
+
+        for (const command of [
+            "cd && bun test",
+            'cd "$X" && bun test',
+            'cd "src"/lib && bun test',
+            "cd my\\ lib && bun test",
+        ]) {
+            expect({ command, hits: hits(command, project) }).toEqual({ command, hits: [] });
+        }
+
+        expect(hits('cd "." && bun test', project)).toEqual([]);
     });
 
     it("stays quiet in the root, in a package with its own preload, and where no preload is", () => {

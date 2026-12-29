@@ -85,7 +85,7 @@ export const swiftpmStalePlan: ShellRule = {
                     const args = tokens.slice(cmd + 1).map((token) => rawToken(scan.command, token));
 
                     if (word === "cd") {
-                        folder = folderAfterCd(scan.command, tokens[cmd + 1], folder);
+                        folder = folderAfterCd(scan.command, tokens[cmd], folder);
                         continue;
                     }
 

@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isTestFile } from "./test-signals";
 
@@ -39,7 +39,8 @@ export function unprotectedTestRun({ entrypoint, preloaded, root }: RunFacts): s
 
     const file = relative(real(root), real(entrypoint));
 
-    if (file.startsWith(`..${sep}`) || file === "") {
+    // On Windows the way to another drive is an absolute path.
+    if (file.startsWith(`..${sep}`) || file === "" || isAbsolute(file)) {
         return null;
     }
 

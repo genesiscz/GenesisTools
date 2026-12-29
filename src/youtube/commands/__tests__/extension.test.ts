@@ -14,7 +14,12 @@ function mockSpawn(exitCode: number): void {
         spawnCalls.push(cmd);
         spawnEnvs.push(
             options?.env
-                ? { NODE_ENV: options.env.NODE_ENV, EXT_TARGET: options.env.EXT_TARGET, EXT_DEV: options.env.EXT_DEV }
+                ? {
+                      NODE_ENV: options.env.NODE_ENV,
+                      EXT_TARGET: options.env.EXT_TARGET,
+                      EXT_DEV: options.env.EXT_DEV,
+                      EXT_OUT_DIR: options.env.EXT_OUT_DIR,
+                  }
                 : undefined
         );
         return { exited: Promise.resolve(exitCode) };
@@ -59,6 +64,7 @@ describe("youtube extension command", () => {
                         NODE_ENV: "production",
                         EXT_TARGET: target,
                         EXT_DEV: devReload ? "1" : "0",
+                        EXT_OUT_DIR: outDir,
                     });
                 }
 
