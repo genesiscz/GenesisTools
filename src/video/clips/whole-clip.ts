@@ -55,7 +55,7 @@ async function copyClip({
  * Loads a clip into `output` and reads the file afterwards: a clip with a hole is loaded once more, and then it is an
  * error, because ffmpeg says nothing about a part it left out. The parts lie beside `output`, in the private folder that
  * the caller removes. `lengthSec` is how long the site says the clip is; the playlist's own length counts instead, when
- * there is a playlist. Without either, a copy that stopped early looks whole.
+ * there is a playlist. Without either, a copy that stopped early looks whole. Returns the length that counted.
  */
 export async function writeWholeClip({
     provider,
@@ -69,7 +69,7 @@ export async function writeWholeClip({
     output: string;
     lengthSec?: number;
     signal?: AbortSignal;
-}): Promise<void> {
+}): Promise<number | undefined> {
     for (let load = 1; ; load++) {
         const partsDir = `${output}.load-${load}`;
         const playlistSec = await copyClip({ provider, url, output, partsDir, signal });
@@ -77,7 +77,7 @@ export async function writeWholeClip({
         const holes = await holesOf(output, { lengthSec: expectedSec, signal });
 
         if (holes.length === 0) {
-            return;
+            return expectedSec;
         }
 
         logger.warn({ provider: provider.id, load, holes, lengthSec: expectedSec }, "A loaded clip has holes");

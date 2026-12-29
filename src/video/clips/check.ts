@@ -26,6 +26,8 @@ export interface CheckedClipFile {
     state: ClipFileState;
     /** What was missing before a repair. */
     holes: MediaHole[];
+    /** How much of the clip the site itself has, when its page names more. */
+    siteSec?: number;
     /** Why it was kept or could not be read. */
     error?: string;
 }
@@ -50,11 +52,13 @@ async function recordFile({
     dir,
     clipId,
     file,
+    siteSec,
 }: {
     provider: ClipProvider;
     dir: string;
     clipId: string;
     file: string;
+    siteSec?: number;
 }): Promise<void> {
     await updateManifestFile({
         dir,
@@ -64,14 +68,17 @@ async function recordFile({
             if (record) {
                 const bytes = regularFileBytes(join(dir, file));
                 const quality = recordedQuality(record, file);
-                record.files[file] = { bytes, quality, recordedAt: new Date().toISOString() };
+                record.files[file] = { bytes, quality, recordedAt: new Date().toISOString(), siteSec };
                 record.bytes = record.file === file ? bytes : record.bytes;
             }
         },
     });
 }
 
-/** Loads the clip again beside the old file, which it replaces only when the new one is whole and not shorter. */
+/**
+ * Loads the clip again beside the old file, which it replaces only when the new one is whole and not shorter. Returns how
+ * much of the clip the site has, when that is less than its page says: loading it a third time would bring no more.
+ */
 async function loadAgain({
     provider,
     clip,
@@ -84,15 +91,22 @@ async function loadAgain({
     file: string;
     path: string;
     signal?: AbortSignal;
-}): Promise<void> {
+}): Promise<number | undefined> {
     const known = provider.clipQualities ? (recordedQuality(clip, file) ?? undefined) : undefined;
     const page = await provider.fetchClip(clip.id, signal);
     const media = await provider.clipMedia({ clip: page, quality: known, signal });
+    let siteSec: number | undefined;
     await writeThenPublish({
         output: path,
         force: true,
         write: async (part) => {
-            await writeWholeClip({ provider, url: media.url, output: part, lengthSec: page.durationSec, signal });
+            siteSec = await writeWholeClip({
+                provider,
+                url: media.url,
+                output: part,
+                lengthSec: page.durationSec,
+                signal,
+            });
             const [before, after] = await Promise.all(
                 [path, part].map(async (input) => (await readMediaFacts({ input, signal })).durationSec ?? 0)
             );
@@ -104,6 +118,7 @@ async function loadAgain({
             }
         },
     });
+    return siteSec !== undefined && siteSec < page.durationSec - SHORTER_SEC ? siteSec : undefined;
 }
 
 async function checkFile({
@@ -130,7 +145,7 @@ async function checkFile({
 
     try {
         // The site's length, because a file that stops early holds no packet that would show it.
-        row.holes = await holesOf(path, { lengthSec: clip.durationSec, signal });
+        row.holes = await holesOf(path, { lengthSec: clip.files[file]?.siteSec ?? clip.durationSec, signal });
     } catch (error) {
         signal?.throwIfAborted();
         logger.warn({ error, file }, "A saved clip cannot be read");
@@ -139,7 +154,7 @@ async function checkFile({
 
     if (row.holes.length === 0) {
         if (repair && isStale(clip, file, regularFileBytes(path))) {
-            await recordFile({ provider, dir, clipId: clip.id, file });
+            await recordFile({ provider, dir, clipId: clip.id, file, siteSec: clip.files[file]?.siteSec });
         }
 
         return { ...row, state: "whole" };
@@ -149,16 +164,18 @@ async function checkFile({
         return { ...row, state: "holes" };
     }
 
+    let siteSec: number | undefined;
+
     try {
-        await loadAgain({ provider, clip, file, path, signal });
+        siteSec = await loadAgain({ provider, clip, file, path, signal });
     } catch (error) {
         signal?.throwIfAborted();
         logger.debug({ error, provider: provider.id, clip: clip.id, file }, "A clip with holes keeps its old file");
         return { ...row, state: "kept", error: reasonOf(error) };
     }
 
-    await recordFile({ provider, dir, clipId: clip.id, file });
-    return { ...row, state: "repaired" };
+    await recordFile({ provider, dir, clipId: clip.id, file, siteSec });
+    return { ...row, state: "repaired", siteSec };
 }
 
 interface ClipFilesRun {
@@ -217,12 +234,13 @@ export function repairClipFiles(run: ClipFilesRun): Promise<ClipFilesRead> {
 }
 
 /** What a person reads beside the file. */
-export function sayCheck({ state, holes, error }: CheckedClipFile): string {
+export function sayCheck({ state, holes, siteSec, error }: CheckedClipFile): string {
     const said = holes.length > 0 ? sayHoles(holes) : "";
+    const all = siteSec === undefined ? "" : `. The site has only its first ${siteSec.toFixed(1)} s`;
     return {
         whole: "whole",
         holes: said,
-        repaired: `loaded again; before, ${said}`,
+        repaired: `loaded again; before, ${said}${all}`,
         kept: `the old file stays, ${said}. ${error ?? ""}`,
         gone: "the manifest names it, but it is not in the folder",
         unreadable: `cannot be read: ${error ?? ""}`,

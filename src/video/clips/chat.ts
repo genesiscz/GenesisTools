@@ -11,12 +11,13 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
+import { readLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
 import { CHAT_SOURCES } from "./chat-sources";
-import { regularFileBytes, writeThenPublish } from "./files";
+import { publishIfFree, regularFileBytes, writeThenPublish } from "./files";
 import { type DownloadProgress, progressCounter } from "./progress";
 import { CHAT_SOURCE_IDS, type ChatMessage, type ChatRecording, type ChatSource, type Vod } from "./types";
 import { vodPartFileName } from "./vod";
@@ -172,6 +173,40 @@ function linesOf(messages: string[]): string {
     return messages.map((line) => `${line}\n`).join("");
 }
 
+/** Starts the part file of this run from what an earlier one closed; the messages are on the disk, not held. */
+function restartPart({ path, header }: { path: string; header: z.infer<typeof headerSchema> }) {
+    const { doneToSec, messages } = resumePart({ path, header });
+    const done = linesOf(messages);
+    // Replaced in one step: a run stopped here keeps the chunks of the run before.
+    atomicWriteFileSync(path, `${SafeJSON.stringify(header)}\n${done}${SafeJSON.stringify({ doneToSec })}\n`);
+    return { doneToSec, count: messages.length, bytes: Buffer.byteLength(done) };
+}
+
+/** How much is held before it is written out. */
+const COPY_CHARS = 1 << 20;
+
+/** The messages of a whole part file, without its header and its `doneToSec` lines, a piece at a time. */
+function copyMessages(part: string, path: string): void {
+    let batch = "";
+    let isHeader = true;
+    writeFileSync(path, "");
+
+    for (const line of readLinesSync(part)) {
+        if (!isHeader && line && !line.startsWith('{"doneToSec"')) {
+            batch += `${line}\n`;
+        }
+
+        isHeader = false;
+
+        if (batch.length >= COPY_CHARS) {
+            appendFileSync(path, batch);
+            batch = "";
+        }
+    }
+
+    appendFileSync(path, batch);
+}
+
 /** Saves the chat of `fromSec`..`toSec` as one JSON line per message. A stopped run continues at its last saved chunk. */
 export async function downloadChat({
     recording,
@@ -206,14 +241,8 @@ export async function downloadChat({
     }
 
     const part = `${output}.part`;
-    const saved = resumePart({ path: part, header });
-    const messages = saved.messages;
-    const done = linesOf(messages);
-    // Replaced in one step: a run stopped here keeps the chunks of the run before.
-    atomicWriteFileSync(
-        part,
-        `${SafeJSON.stringify(header)}\n${done}${SafeJSON.stringify({ doneToSec: saved.doneToSec })}\n`
-    );
+    const saved = restartPart({ path: part, header });
+    let messages = saved.count;
 
     const chunks: Array<{ fromSec: number; toSec: number }> = [];
 
@@ -225,7 +254,7 @@ export async function downloadChat({
         unit: "chat seconds",
         total: Math.round(toSec - fromSec),
         resumed: Math.round(saved.doneToSec - fromSec),
-        resumedBytes: Buffer.byteLength(done),
+        resumedBytes: saved.bytes,
         report: onProgress,
     });
     // Chunks end in any order; the file grows only by the next one, so its end always names all that is saved.
@@ -244,7 +273,7 @@ export async function downloadChat({
                 const text = linesOf(lines);
                 const { fromSec: chunkFrom, toSec: chunkTo } = chunks[next];
                 appendFileSync(part, `${text}${SafeJSON.stringify({ doneToSec: chunkTo })}\n`);
-                messages.push(...lines);
+                messages += lines.length;
                 progress.add(Math.round(chunkTo - chunkFrom), Buffer.byteLength(text));
                 waiting.delete(next);
                 next++;
@@ -256,9 +285,7 @@ export async function downloadChat({
     const status = await writeThenPublish({
         output,
         force: force || isStale,
-        write: async (path) => {
-            writeFileSync(path, linesOf(messages));
-        },
+        write: async (path) => copyMessages(part, path),
     });
 
     if (status === "saved") {
@@ -266,8 +293,8 @@ export async function downloadChat({
     }
 
     rmSync(part, { force: true });
-    logger.debug({ vod: vod.id, output, fromSec, toSec, messages: messages.length, status }, "Chat saved");
-    return { output, status, messages: messages.length, bytes: statSync(output).size };
+    logger.debug({ vod: vod.id, output, fromSec, toSec, messages, status }, "Chat saved");
+    return { output, status, messages, bytes: statSync(output).size };
 }
 
 /** How often a running recording is written down. */
@@ -385,9 +412,18 @@ export async function recordLiveChat({
         atomicWriteFileSync(live, linesOf(resumeLive(live).sort((a, b) => at(a) - at(b))));
     }
 
-    // The record goes first: a run stopped in between has the chat under its live name still, and goes on.
+    // A recording takes hours, so whether the name is free is asked again in the step that takes it.
+    if (force) {
+        renameSync(live, output);
+    } else if (publishIfFree(live, output) === "exists") {
+        logger.warn({ vod: vod.id, output, live }, "[video] a file took the name while the chat was recorded");
+        const messages = readFileSync(output, "utf8").split("\n").filter(Boolean).length;
+        return { output, status: "exists", messages, bytes: statSync(output).size };
+    }
+
+    // The record is of the file that this run published, so it comes after it.
     writeRecord(output, record);
-    renameSync(live, output);
+    rmSync(live, { force: true });
     rmSync(chatRecordPath(live), { force: true });
     return { output, status: "saved", messages: seen.size, bytes: statSync(output).size };
 }

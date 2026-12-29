@@ -959,7 +959,11 @@ async function runDownloadChat(provider: ClipProvider, input: string, flags: Cha
                     return;
                 }
 
-                out.println(`${saved.messages} messages written to ${saved.output}`);
+                out.println(
+                    saved.status === "exists"
+                        ? `${saved.output} is there already and was not replaced. What was recorded stays beside it in .live; --force replaces the file.`
+                        : `${saved.messages} messages written to ${saved.output}`
+                );
                 return;
             }
 

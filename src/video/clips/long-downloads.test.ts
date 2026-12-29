@@ -32,7 +32,7 @@ import { readKickEmotes } from "./chat-sources/kick-replay";
 import { type ChatSocket, liveChatSource, uncovered } from "./chat-sources/live";
 import { daysOf, twitchLogReader } from "./chat-sources/twitch-log";
 import { twitchReplayReader } from "./chat-sources/twitch-replay";
-import { checkClipFiles, repairClipFiles } from "./check";
+import { checkClipFiles, repairClipFiles, sayCheck } from "./check";
 import { registerClipCommands } from "./command";
 import { clipFileName, downloadClip } from "./download";
 import { copyToMp4Command } from "./files";
@@ -433,6 +433,24 @@ describe("chat downloads that are read again", () => {
         }
     });
 
+    it("copies every message into the finished file as it was saved, also over a stopped run", async () => {
+        const output = join(dir, "chat.jsonl");
+        // JSON keeps U+2028 raw, so only "\n" may end a line of the part file.
+        const said = (offsetSec: number): ChatMessage => ({ ...message(offsetSec), text: "one\u2028two" });
+        const source = (failFrom?: number): ChatSource => ({
+            ...reader(current, [], failFrom),
+            read: async (ask) => {
+                await reader(current, [], failFrom).read(ask);
+                return [said(ask.fromSec)];
+            },
+        });
+        await expect(run(source(300), output)).rejects.toThrow("the site is down");
+        const saved = await run(source(), output);
+
+        expect(saved.messages).toBe(2);
+        expect(readFileSync(output, "utf8")).toBe([0, 300].map((at) => `${SafeJSON.stringify(said(at))}\n`).join(""));
+    });
+
     it("keeps the saved chunks when the rewrite of the part stops", async () => {
         const output = join(dir, "chat.jsonl");
         await expect(run(reader(current, [], 300), output)).rejects.toThrow("the site is down");
@@ -517,6 +535,23 @@ describe("recording a running chat", () => {
         writeFileSync(output, "mine\n");
         expect((await record(output, 30)).status).toBe("exists");
         expect(readFileSync(output, "utf8")).toBe("mine\n");
+    });
+
+    it("leaves a file that took the name while the stream was recorded", async () => {
+        const output = join(dir, "live.jsonl");
+        const saved = await recordLiveChat({
+            recording: { vod },
+            source,
+            output,
+            lookUp: async () => {
+                writeFileSync(output, "mine\n");
+                return { live: false, durationSec: 30 };
+            },
+        });
+
+        expect(saved.status).toBe("exists");
+        expect(readFileSync(output, "utf8")).toBe("mine\n");
+        expect(offsets(`${output}.live`)).toEqual([1]);
     });
 
     it("reads a stopped recording of an older reader again, and keeps what it had", async () => {
@@ -1391,6 +1426,31 @@ describe.skipIf(!Bun.which("ffmpeg"))("a Kick clip, whose parts are byte ranges 
     }
 
     const recordedBytes = () => providerSection(readManifest(dir), "kick").clips[`clip_${FIRST}`].bytes;
+
+    it("is whole when it has all that the site has, also when its page names more", async () => {
+        const long = { ...clip(FIRST), durationSec: 42 };
+        const server = stubSite();
+        const page = spyOn(kickProvider, "fetchClip").mockResolvedValue(long);
+        const run = { provider: kickProvider, dir, jobs: 1 };
+
+        try {
+            await downloadClip({ provider: kickProvider, clip: clip(FIRST), outDir: dir, force: false });
+            const path = await recordOne(42, 1);
+            await recordOne(42, readFileSync(path).length);
+            expect((await checkClipFiles(run)).files[0].state).toBe("holes");
+            const [repaired] = (await repairClipFiles(run)).files;
+            expect(repaired.state).toBe("repaired");
+            expect(repaired.siteSec).toBeCloseTo(18, 0);
+            expect(sayCheck(repaired)).toContain("The site has only its first 18.0 s");
+        } finally {
+            page.mockRestore();
+            server.done();
+        }
+
+        // The next check knows it, and no repair loads the same clip again and again.
+        expect((await checkClipFiles(run)).files[0].state).toBe("whole");
+        expect((await repairClipFiles(run)).files[0].state).toBe("whole");
+    });
 
     it("finds a file that stops before the end the site names", async () => {
         const server = stubSite();

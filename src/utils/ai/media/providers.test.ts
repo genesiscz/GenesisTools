@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -664,6 +664,8 @@ describe("the tool of Higgsfield, for the credits of its web plan", () => {
             "4",
         ]);
         expect(first?.at(-3)).toBe("--start-image");
+        // The copy of the picture that was written for the tool is gone again.
+        expect(existsSync(first?.at(-2) ?? "")).toBe(false);
         expect(first).not.toContain("--wait");
     });
 

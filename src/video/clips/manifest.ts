@@ -37,6 +37,8 @@ const manifestFileSchema = z.object({
     /** Null for a file only read by `--backfill`. */
     quality: z.string().nullable(),
     recordedAt: z.string(),
+    /** How long the site's own copy is, when that is less than its page says. The file is whole at this length. */
+    siteSec: z.number().positive().optional(),
 });
 
 const manifestClipSchema = z.object({

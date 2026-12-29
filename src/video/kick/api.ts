@@ -571,12 +571,18 @@ export async function fetchKickClip(id: string, signal?: AbortSignal): Promise<C
         });
         return { ...toClip(data, old.livestream_id ?? null), vodOffsetSec: siteOffset(old.vod_starts_at) };
     } catch (error) {
-        if (error instanceof KickApiError && error.status === 404) {
-            logger.debug({ id }, "Kick names no VOD and no stream for this clip");
-            return toClip(data, null);
+        if (signal?.aborted) {
+            throw error;
         }
 
-        throw error;
+        // The clip itself was answered; only the number that groups it with others is missing.
+        if (error instanceof KickApiError && error.status === 404) {
+            logger.debug({ id }, "Kick names no VOD and no stream for this clip");
+        } else {
+            logger.warn({ error, id }, "Kick did not say which stream this clip is from");
+        }
+
+        return toClip(data, null);
     }
 }
 
