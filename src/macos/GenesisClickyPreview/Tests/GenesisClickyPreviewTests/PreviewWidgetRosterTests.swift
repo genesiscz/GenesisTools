@@ -1,12 +1,7 @@
-import GenesisKitTestHooks
 import XCTest
 @testable import GenesisClickyPreview
 
 final class PreviewWidgetRosterTests: XCTestCase {
-    override func setUp() {
-        GenesisKitTestHomeRestore()
-    }
-
     private func run(script: String, in folder: URL) throws -> String {
         let tools = folder.appendingPathComponent("tools-\(UUID().uuidString)")
         try script.write(to: tools, atomically: true, encoding: .utf8)

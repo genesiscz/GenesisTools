@@ -7,8 +7,7 @@ let package = Package(
     dependencies: [.package(path: "../GenesisKit")],
     targets: [
         .executableTarget(name: "GenesisClickyPreview", dependencies: ["GenesisKit"], path: "Sources"),
-        .testTarget(name: "GenesisClickyPreviewTests",
-                    dependencies: ["GenesisClickyPreview", .product(name: "GenesisKitTestHooks", package: "GenesisKit")],
+        .testTarget(name: "GenesisClickyPreviewTests", dependencies: ["GenesisClickyPreview"],
                     path: "Tests/GenesisClickyPreviewTests"),
     ]
 )
