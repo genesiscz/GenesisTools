@@ -4,6 +4,7 @@ import { FILTER_KEYS } from "@app/work/ui/features/filters/filters";
 import { GridView } from "@app/work/ui/features/grid/GridView";
 import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
+import { useItemLinkOpensPage } from "@app/work/ui/lib/item-link";
 import { parseWorkSearch, patchWorkSearch, usePageSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { createFileRoute } from "@tanstack/react-router";
@@ -58,6 +59,8 @@ function AllProjects() {
 
     const viewProps: WorkViewProps = { project: "", search, onSearchChange, onOpenItem };
 
+    useItemLinkOpensPage(search.item);
+
     return (
         <div className="work-page">
             <div className="work-bar">
@@ -83,7 +86,7 @@ function AllProjects() {
                         <GridView {...viewProps} mode={view} allProjects />
                     )}
                 </div>
-                {search.item !== undefined && settings.detailPlacement !== "modal" && (
+                {search.item !== undefined && settings.detailPlacement === "drawer" && (
                     <aside className="work-detail" aria-label="Item detail">
                         <ItemPanel
                             itemRef={search.item}

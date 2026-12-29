@@ -6,6 +6,7 @@ import { FILTER_KEYS } from "@app/work/ui/features/filters/filters";
 import { GridView } from "@app/work/ui/features/grid/GridView";
 import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
+import { useItemLinkOpensPage } from "@app/work/ui/lib/item-link";
 import {
     parseWorkSearch,
     patchWorkSearch,
@@ -81,6 +82,8 @@ function Workspace() {
 
     const viewProps: WorkViewProps = { project, search, onSearchChange, onOpenItem };
 
+    useItemLinkOpensPage(search.item);
+
     return (
         <div className="work-page">
             <div className="work-bar">
@@ -106,7 +109,7 @@ function Workspace() {
                 <div className="work-main" id="work-items" tabIndex={-1}>
                     {VIEW_BODY[view](viewProps)}
                 </div>
-                {search.item !== undefined && settings.detailPlacement !== "modal" && (
+                {search.item !== undefined && settings.detailPlacement === "drawer" && (
                     <aside className="work-detail" aria-label="Item detail">
                         <ItemPanel
                             itemRef={search.item}
