@@ -171,7 +171,7 @@ private struct CaptionRow: View, Equatable {
     var body: some View {
         let _ = RenderProbe.hit("clips.captionRow")
         let color = ToolNames[.captions].color
-        Button { model.choose(item.ref) } label: {
+        LiveButton(tooltip: nil) { model.choose(item.ref) } label: {
             HStack(spacing: 12) {
                 Text(verbatim: ClipsTime.clock(item.fromSec)).font(ClipsFont.label(12.5)).monospacedDigit().foregroundStyle(isOn ? skin(.inkSecond) : skin(.second)).frame(width: 38, alignment: .leading)
                 Text(verbatim: item.title).font(ClipsFont.label(14)).foregroundStyle(isOn ? skin(.ink) : skin(.text)).lineLimit(1)
@@ -188,10 +188,10 @@ private struct CaptionRow: View, Equatable {
             .opacity(isOut ? 0.4 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .onHover { isPointed = $0 }
         .accessibilityLabel("\(item.title), \(ClipsTime.clock(item.fromSec))")
         .accessibilityAddTraits(isOn ? .isSelected : [])
+        .liveRow(selected: isOn)
     }
 
     /// The line that is on the picture now. It alone reads the running second.

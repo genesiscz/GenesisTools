@@ -53,9 +53,11 @@ extension ClipsShellTests {
         await model.changing?.value
         final class Told: @unchecked Sendable { var names: [String] = [] }
         let told = Told()
+        // lint-rules-ignore: one shot on purpose, the test asks whether anything is told at all
         withObservationTracking { _ = model.overview } onChange: { told.names.append("overview") }
         await model.loadOverview()
         await model.loadOverview()
+        // lint-rules-ignore: one shot on purpose, as above
         withObservationTracking { _ = model.clip } onChange: { told.names.append("clip") }
         await model.refreshClip("the-bridge")
         XCTAssertEqual(told.names, [], "nothing differs, so nothing is drawn again")
