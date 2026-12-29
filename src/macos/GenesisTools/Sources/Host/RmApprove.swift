@@ -76,6 +76,10 @@ struct RmApproveItem: Decodable {
     var alsoIn: [String]?
     /// Its size is still measured; an `rm.item` update brings it.
     var measuring: Bool?
+    /// What deleting it frees (an APFS clone counts in full in `bytes`); an older CLI sends none.
+    var freeable: Int64?
+    /// `reason` without the "Frees …" sentence the CLI puts there for a build that does not read `freeable`.
+    var plainReason: String?
 }
 
 /// One row change the CLI sends after the window opened: `{"method":"rm.item","params":{"path":…,"bytes":…}}`.
@@ -88,6 +92,7 @@ struct RmApproveItemUpdate: Decodable {
     var folderStats: RmApproveFolderStats?
     var git: RmApproveGit?
     var measuring: Bool?
+    var freeable: Int64?
 }
 
 /// A line of the CLI's stdin; a method this build does not know is skipped.
@@ -173,6 +178,7 @@ extension RmApproveParams {
             if let stats = update.folderStats { item.folderStats = stats }
             if let git = update.git { item.git = git }
             if let measuring = update.measuring { item.measuring = measuring }
+            if let freeable = update.freeable { item.freeable = freeable }
             request.items[index] = item
         }
         var next = self
@@ -363,6 +369,23 @@ struct RmWindowContent {
         ]
     }
 
+    /// A second number is shown only when a delete frees clearly less than the size; the CLI has the same rule
+    /// (`freesNote` in src/utils/rm/measure.ts).
+    static func freesClearlyLess(_ freeable: Int64, than bytes: Int64) -> Bool {
+        Double(freeable) < Double(bytes) * 0.9
+    }
+
+    /// "frees at least 896 MB" under the total: only when every size is in and each has its number. Several items are
+    /// a floor, since blocks two of them share count for neither.
+    static func totalFrees(_ present: [RmApproveItem]) -> String? {
+        let sized = present.filter { ($0.bytes ?? 0) > 0 }
+        let known = sized.compactMap(\.freeable)
+        guard !sized.isEmpty, known.count == sized.count else { return nil }
+        let freed = known.reduce(0, +)
+        guard freesClearlyLess(freed, than: sized.compactMap(\.bytes).reduce(0, +)) else { return nil }
+        return "\(present.count > 1 ? "frees at least" : "frees") \(ByteFormat.file(freed))"
+    }
+
     /// "5 items, 34 kB, 1 already gone"; "5 items, measuring 2 sizes" until every size is in. A size that could not
     /// be measured keeps the total from reading as complete: "2 items, at least 2 kB, 1 size unknown".
     static func summary(_ items: [RmApproveItem]) -> String {
@@ -380,6 +403,7 @@ struct RmWindowContent {
         } else if bytes > 0 {
             parts.append(ByteFormat.file(bytes))
         }
+        if measuring == 0, unknown == 0, let frees = totalFrees(present) { parts.append(frees) }
         if gone > 0 { parts.append("\(gone) already gone") }
         return parts.joined(separator: ", ")
     }
@@ -392,7 +416,8 @@ struct RmWindowContent {
         if item.kind == "dir", item.empty == true { return ByteFormat.file(0) }
         guard let bytes = item.bytes else { return nil }
         if bytes == 0, item.kind == "file" { return "Empty file" }
-        return ByteFormat.file(bytes)
+        guard let freeable = item.freeable, freesClearlyLess(freeable, than: bytes) else { return ByteFormat.file(bytes) }
+        return "\(ByteFormat.file(bytes)), frees \(ByteFormat.file(freeable))"
     }
 
     /// "12 files, newest 2 hours ago." for a folder with stats; nothing for an empty one (its chip says so). A walk
@@ -421,7 +446,7 @@ struct RmWindowContent {
             name: (item.path as NSString).lastPathComponent,
             folder: folderLabel((item.path as NSString).deletingLastPathComponent, cwd: cwd, home: home),
             size: size(item),
-            reason: item.reason,
+            reason: item.plainReason ?? item.reason,
             gone: gone,
             aside: item.storedAt != nil,
             isFolder: isFolder,

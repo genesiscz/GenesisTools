@@ -2,6 +2,7 @@ import { formatAgentInstructions } from "@genesiscz/utils/ai/agent-instructions"
 import { toolCommand } from "@genesiscz/utils/cli";
 import { formatBytes, formatClock } from "@genesiscz/utils/format";
 import {
+    freesNote,
     type RmCaller,
     type RmRequest,
     type RmRequestLive,
@@ -12,20 +13,12 @@ import {
     requestLive,
     requestsAlsoNaming,
     ruledLine,
+    type SizedPath,
 } from "@genesiscz/utils/rm";
 import { stripAnsi } from "@genesiscz/utils/string";
 import { type DotStatusKind, formatDotStatus, truncateDisplay } from "@genesiscz/utils/table";
 import pc from "picocolors";
-import {
-    displayContext,
-    formatAgeCell,
-    freesNote,
-    LOST_COPY_CAUSE,
-    middleCut,
-    type SizedPath,
-    shortRmPath,
-    tailCut,
-} from "./display";
+import { displayContext, formatAgeCell, LOST_COPY_CAUSE, middleCut, shortRmPath, tailCut } from "./display";
 
 /** One request as the listing shows it: its live state on disk, its sizes, and the other requests naming its paths. */
 export interface RequestView {

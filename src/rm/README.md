@@ -64,7 +64,7 @@ tools rm request-root <dir> --reason "<why>"   # ask the user to trust a folder 
 tools rm ask <id>                   # an agent opens the user's approval window (run it in the background)
 tools rm deny <id>                  # close a request and put its aside paths back (an agent may cancel its own)
 tools rm prune [-n] [--json]        # close the requests nobody can decide (every path gone, or in place past 24 h)
-tools rm measure <id>               # measure a request's paths and save the sizes (tools rm starts it itself)
+tools rm measure <id...>            # measure a request's paths and save the sizes (tools rm starts it itself)
 
 # (person)
 tools rm approve <id>
@@ -373,9 +373,15 @@ holds its blocks. After the sizes, the measurement pass also works out what the 
 one scan at a time, 120 s per path, never downloading cloud files). `tools rm requests`, the terminal approval and
 `--json` (`freeable`) show it, as `124.6 GB  frees 0.7 GB`, only when it is below 90% of the size, and
 `--sort size` orders by it. For several paths it reads `frees at least`: blocks two of them share count for neither.
-The window shows it in the row's reason when it was known at open time. There is none off macOS or APFS, or when the
-tree could not be read whole. It does not see a clone that was changed afterwards and still shares some blocks with a
-copy outside the tree, so it can read high there.
+A terminal prints it as it arrives, and the window shows it per row and under the total (an app build from before it
+shows it in the row's reason, when it was known at open time). There is none off macOS or APFS, or when the tree could
+not be read whole; such a try is remembered, and only a timeout is tried again, after a day. A size saved without the
+number gets the scan alone, from `tools rm measure`, from `approve`, or from the daily pass that starts it for the
+waiting requests.
+
+It reads high in one case: two or more files inside the tree are clones that share blocks with a copy outside it, and
+a file was changed since (measured 2026-12-29: two clones of a 64 MB outside file, one 4 KB block changed in each,
+read as 64 MB and freed 24 KB). A single changed clone inside the tree reads right.
 
 ### The trash and the drain
 

@@ -12,6 +12,7 @@ import {
     writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { formatBytes } from "@genesiscz/utils/format";
 import { type WalkError, walkFiles } from "@genesiscz/utils/fs/disk-usage";
 import { keepFromTmpCleaner } from "@genesiscz/utils/fs/tmp-cleaner";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -43,6 +44,8 @@ export interface RmMeasuredItem {
      * in `bytes`, and frees nothing while another copy holds its blocks. Absent for measurements saved before it.
      */
     freeable?: number;
+    /** A scan of `freeable` that gave nothing, so it is not repeated: a timeout may be tried again after a day. */
+    freeableTried?: { at: string; timedOut: boolean };
     /** A folder with nothing in it. */
     empty?: boolean;
     folderStats?: FolderStats;
@@ -68,8 +71,57 @@ const YIELD_EVERY = 2000;
 const SCAN_LOCK_WAIT_MS = 10 * 60_000;
 const SCAN_LOCK_POLL_MS = 1000;
 
-/** What deleting `location` frees, or null when it cannot be told. The caller (`src/rm`) owns the engine. */
-export type FreeableMeasurer = (location: string) => Promise<number | null>;
+/** A timed-out scan is tried again after this long: under a day, so a daily pass that runs early still retries. */
+const TIMEOUT_RETRY_MS = 20 * 3_600_000;
+
+/** What deleting a location frees, or why that cannot be told. */
+export type FreeableResult = { bytes: number } | { bytes: null; timedOut: boolean };
+
+/** The caller (`src/rm`) owns the engine. `signal` ends a scan nobody waits for. */
+export type FreeableMeasurer = (location: string, signal?: AbortSignal) => Promise<FreeableResult>;
+
+/** A saved entry that still wants its scan: no number, and no earlier try that stands. */
+export function needsFreeable(item: RmMeasuredItem, now = Date.now()): boolean {
+    if (item.freeable !== undefined) {
+        return false;
+    }
+
+    const tried = item.freeableTried;
+    return !tried || (tried.timedOut && now - Date.parse(tried.at) >= TIMEOUT_RETRY_MS);
+}
+
+/** A size is worth a second number only when the delete frees clearly less than it. The app has the same rule. */
+const FREEABLE_SHOWN_BELOW = 0.9;
+
+export interface SizedPath {
+    bytes?: number;
+    freeable?: number;
+}
+
+/**
+ * "frees 0.7 GB" for the paths of one request (or one row), else null: when a measured path has no `freeable`, and
+ * when the difference is small. Several paths are a floor ("at least"): blocks two of them share count for neither.
+ */
+export function freesNote(paths: readonly SizedPath[]): string | null {
+    const sized = paths.filter((path) => path.bytes !== undefined);
+    let bytes = 0;
+    let freed = 0;
+
+    for (const path of sized) {
+        if (path.freeable === undefined) {
+            return null;
+        }
+
+        bytes += path.bytes ?? 0;
+        freed += path.freeable;
+    }
+
+    if (freed >= bytes * FREEABLE_SHOWN_BELOW) {
+        return null;
+    }
+
+    return `${paths.length > 1 ? "frees at least" : "frees"} ${formatBytes(freed)}`;
+}
 
 export function rmMeasurementsDir(requestsDir = rmRequestsDir()): string {
     return join(requestsDir, "measured");
@@ -461,48 +513,73 @@ export interface MeasureRequestResult {
 }
 
 /**
- * Adds `freeable` to the entries this pass just saved, one scan at a time across every pass on the machine. A path
- * the measurer cannot tell, or one that fails, keeps its size alone.
+ * The `freeable` of one saved, still fresh entry: the saved number, else one scan, without walking the tree again. One
+ * scan at a time across every process on the machine. Null when there is no fresh entry, the scan cannot tell (which is
+ * saved, see `needsFreeable`), or `signal` ended it.
  */
-async function saveFreeable(input: {
+export async function fillFreeable(input: {
     id: string;
-    items: readonly RmMeasuredItem[];
+    target: Pick<RmRequestTarget, "path" | "stored">;
     measure: FreeableMeasurer;
-    requestsDir: string;
-}): Promise<void> {
-    if (input.items.length === 0) {
-        return;
+    requestsDir?: string;
+    signal?: AbortSignal;
+}): Promise<number | null> {
+    const { id, target, signal } = input;
+    const requestsDir = input.requestsDir ?? rmRequestsDir();
+    const current = (): RmMeasuredItem | null => {
+        const own = loadRmMeasurementOf(id, target, requestsDir);
+        return freshMeasurement(own ? { requestId: id, items: [own] } : null, target);
+    };
+    const before = current();
+
+    if (!before || !needsFreeable(before)) {
+        return before?.freeable ?? null;
     }
 
-    const release = await waitForScanLock(input.requestsDir);
+    const release = await waitForScanLock(requestsDir, signal);
 
     if (!release) {
-        logger.debug({ id: input.id }, "rm: another scan held the lock too long; no freeable size");
-        return;
+        logger.debug({ id, path: target.path }, "rm: no turn for the freeable scan");
+        return null;
     }
 
     try {
-        for (const item of input.items) {
-            try {
-                const freeable = await input.measure(item.location);
+        // Another process may have scanned it while this one waited.
+        const item = current();
 
-                if (freeable !== null) {
-                    saveRmMeasurement(input.id, { ...item, freeable }, input.requestsDir);
-                }
-            } catch (error) {
-                logger.debug({ location: item.location, error }, "rm: could not tell what a delete frees");
-            }
+        if (!item || !needsFreeable(item)) {
+            return item?.freeable ?? null;
         }
+
+        let result: FreeableResult;
+
+        try {
+            result = await input.measure(item.location, signal);
+        } catch (error) {
+            logger.debug({ location: item.location, error }, "rm: could not tell what a delete frees");
+            result = { bytes: null, timedOut: false };
+        }
+
+        if (signal?.aborted) {
+            return null;
+        }
+
+        const found =
+            result.bytes === null
+                ? { freeableTried: { at: new Date().toISOString(), timedOut: result.timedOut } }
+                : { freeable: result.bytes, freeableTried: undefined };
+        saveRmMeasurement(id, { ...item, ...found }, requestsDir);
+        return result.bytes;
     } finally {
         release();
     }
 }
 
-async function waitForScanLock(requestsDir: string): Promise<(() => void) | null> {
+async function waitForScanLock(requestsDir: string, signal?: AbortSignal): Promise<(() => void) | null> {
     const file = join(rmMeasurementsDir(requestsDir), "freeable.lock");
     const until = Date.now() + SCAN_LOCK_WAIT_MS;
 
-    while (true) {
+    while (!signal?.aborted) {
         const release = acquireDrainerLock(file);
 
         if (release || Date.now() >= until) {
@@ -511,6 +588,8 @@ async function waitForScanLock(requestsDir: string): Promise<(() => void) | null
 
         await Bun.sleep(SCAN_LOCK_POLL_MS);
     }
+
+    return null;
 }
 
 /**
@@ -540,8 +619,6 @@ export async function measureRmRequest(
     }
 
     try {
-        const walked: RmMeasuredItem[] = [];
-
         for (const target of request.targets) {
             if (target.stored) {
                 // Real time, not `options.now`: the times must hold against the real cleaner's next run.
@@ -565,13 +642,14 @@ export async function measureRmRequest(
             if (item) {
                 recordRmMeasurement({ request, target, item, requestsDir });
                 result.measured++;
-                walked.push(item);
             }
         }
 
         // After every size is saved: a slow scan of one path never delays the size of the next.
         if (options.freeable) {
-            await saveFreeable({ id, items: walked, measure: options.freeable, requestsDir });
+            for (const target of request.targets) {
+                await fillFreeable({ id, target, measure: options.freeable, requestsDir });
+            }
         }
     } finally {
         release();

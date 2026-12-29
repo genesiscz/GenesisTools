@@ -1,6 +1,5 @@
 import { homedir, tmpdir } from "node:os";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { formatBytes } from "@genesiscz/utils/format";
 import type { RmCaller } from "@genesiscz/utils/rm";
 
 /**
@@ -109,37 +108,4 @@ export function formatAgeCell(createdAt: string, now: Date): { text: string; lev
               : `${Math.floor(minutes / 1440)}d`;
     const level: AgeLevel = minutes >= 3 * 1440 ? "old" : minutes >= 1440 ? "day" : "fresh";
     return { text, level };
-}
-
-/** A size is worth a second number only when the delete frees clearly less than it. */
-const FREEABLE_SHOWN_BELOW = 0.9;
-
-export interface SizedPath {
-    bytes?: number;
-    freeable?: number;
-}
-
-/**
- * "frees 0.7 GB" for the paths of one request (or one row), else null: when a measured path has no `freeable`, and
- * when the difference is small. Several paths are a floor ("at least"): blocks two of them share count for neither.
- */
-export function freesNote(paths: readonly SizedPath[]): string | null {
-    const sized = paths.filter((path) => path.bytes !== undefined);
-    let bytes = 0;
-    let freed = 0;
-
-    for (const path of sized) {
-        if (path.freeable === undefined) {
-            return null;
-        }
-
-        bytes += path.bytes ?? 0;
-        freed += path.freeable;
-    }
-
-    if (freed >= bytes * FREEABLE_SHOWN_BELOW) {
-        return null;
-    }
-
-    return `${paths.length > 1 ? "frees at least" : "frees"} ${formatBytes(freed)}`;
 }
