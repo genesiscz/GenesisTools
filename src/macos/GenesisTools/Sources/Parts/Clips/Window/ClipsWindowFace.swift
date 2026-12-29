@@ -264,7 +264,9 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
                 backend = ClipsService()
             }
             // A picture never changes what the real window opens with.
-            let defaults = UserDefaults(suiteName: "clips.snapshot.\(getpid())") ?? .standard
+            // A path as the name: a suite with a new name for each picture would stay in ~/Library/Preferences for ever.
+            let suite = FileManager.default.temporaryDirectory.appendingPathComponent("clips-snapshot-\(UUID().uuidString)").path
+            let defaults = UserDefaults(suiteName: suite) ?? .standard
             defaults.set(false, forKey: ClipsPreferences.playOnSelect.key)
             let model = ClipsWindowModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults)
             let shell = ShellModel(work: model)
