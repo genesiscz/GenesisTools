@@ -24,6 +24,7 @@ export const AI_REGISTRARS: LazyRegistrar[] = [
     { names: ["cmux"], load: async () => (await import("./commands/cmux")).registerCmuxCommands },
     { names: ["config"], load: async () => (await import("./commands/config")).registerConfigCommands },
     { names: ["gate"], load: async () => (await import("./commands/gate")).registerGateCommands },
+    { names: ["media"], load: async () => (await import("./commands/media")).registerMediaCommands },
     {
         names: ["session-host"],
         load: async () => (await import("./commands/session-host")).registerSessionHostCommands,
@@ -76,6 +77,7 @@ export const AI_REGISTRARS: LazyRegistrar[] = [
             };
         },
     },
+    { names: ["video"], load: async () => (await import("./commands/video")).registerVideoCommand },
     {
         names: ["warmup"],
         load: async () => {

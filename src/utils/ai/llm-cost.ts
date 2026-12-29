@@ -40,6 +40,11 @@ export interface LlmCallCostOpts {
     outputTokens: number;
 }
 
+/** USD for a made part: so much for each second, picture or 1,000 letters. The rates stand in `catalog/media/<provider>.ts`. */
+export function mediaCostUsd(usdPerUnit: number, units: number): number {
+    return Math.round(usdPerUnit * units * 1e6) / 1e6;
+}
+
 /** USD for one LLM call. null = no pricing known for the model. */
 export function estimateLlmCallCostUsd({ pricing, inputTokens, outputTokens }: LlmCallCostOpts): number | null {
     if (!pricing) {

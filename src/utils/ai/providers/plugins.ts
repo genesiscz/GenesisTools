@@ -3,9 +3,12 @@ import { aiProxyPlugin } from "./plugins/ai-proxy";
 import { anthropicSubPlugin } from "./plugins/anthropic-sub";
 import { apiKeyPlugins } from "./plugins/api-key";
 import { asrVendorPlugins } from "./plugins/asr-vendors";
+import { byteplusPlugin } from "./plugins/byteplus";
 import { elevenLabsPlugin } from "./plugins/elevenlabs";
 import { githubCopilotPlugin } from "./plugins/github-copilot";
 import { grokSubPlugin } from "./plugins/grok-sub";
+import { higgsfieldPlugin } from "./plugins/higgsfield";
+import { higgsfieldCliPlugin } from "./plugins/higgsfield-cli";
 import { huggingFacePlugin } from "./plugins/huggingface";
 import { openAiSubPlugin } from "./plugins/openai-sub";
 import { openRouterPlugin } from "./plugins/openrouter";
@@ -33,6 +36,9 @@ export function registerBuiltInPlugins(): void {
     registerPlugin(aiProxyPlugin);
     registerPlugin(huggingFacePlugin);
     registerPlugin(elevenLabsPlugin);
+    registerPlugin(higgsfieldPlugin);
+    registerPlugin(higgsfieldCliPlugin);
+    registerPlugin(byteplusPlugin);
     // The id must stay exactly "openrouter": seven files key off it, plus the
     // grandfathered `acc_env_openrouter` account and every user config already
     // naming it.

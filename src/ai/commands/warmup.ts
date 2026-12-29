@@ -2,6 +2,8 @@ import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { ACCOUNT_PROVIDER_ALIASES, providerAliasOf, resolveProviderAlias } from "@genesiscz/utils/ai/providers/aliases";
 import { selectWarmupAccounts, type WarmupResult, warmupAccounts } from "@genesiscz/utils/ai/warmup";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
+import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { createQuietSpinner } from "@genesiscz/utils/cli/quiet-spinner";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
@@ -89,13 +91,13 @@ export function registerWarmupCommand(program: Command, opts: { provider?: strin
         }
 
         const selection = { provider, ...(names.length > 0 ? { names } : {}) };
-        const spinner = flags.json ? undefined : p.spinner();
-        spinner?.start(`Warming up ${names.length > 0 ? names.join(", ") : "every account"}...`);
+        const spinner = flags.json || isQuietOutput() ? createQuietSpinner() : p.spinner();
+        spinner.start(`Warming up ${names.length > 0 ? names.join(", ") : "every account"}...`);
         const results = await warmupAccounts({ store, ...selection });
         const skipped = results.filter((r) => r.skipped).length;
         const failed = results.filter((r) => !r.ok && !r.skipped).length;
         const skippedNote = skipped > 0 ? `, ${skipped} skipped (nothing to start)` : "";
-        spinner?.stop(
+        spinner.stop(
             failed === 0
                 ? `${results.length - skipped} account(s) warmed up${skippedNote}`
                 : `${failed} of ${results.length} failed${skippedNote}`
