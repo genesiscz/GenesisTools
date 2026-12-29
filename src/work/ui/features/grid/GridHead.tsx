@@ -245,7 +245,7 @@ export function GridHead({ columns, sorting, onSort, widthOf, onResize, onMove, 
             <span
                 role="columnheader"
                 aria-sort={onSort ? (sortOf("ref") ?? "none") : undefined}
-                className="w-[var(--row-col-key)] shrink-0"
+                className="work-row-ref w-[var(--row-col-key)] shrink-0"
             >
                 <span className="sr-only">Ref</span>
             </span>
