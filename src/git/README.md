@@ -613,7 +613,8 @@ that sets `git.worktrees.shareSource` itself keeps its own choice. Sharing is pa
    line in `~/.genesis-tools/git/worktree-share.jsonl`: the worktree, how it started (`hook`, `init`, `manual`), the
    files shared and kept, the time, and the error if there was one. A worktree with no line was never touched by it.
 2. `tools git worktree share <path> --check` reads every tracked file and compares it with git's own hash. "Exactly the
-   content git has" means sharing is not the cause. A changed file is an edit in most cases: `git diff` shows it.
+   content git has" means sharing is not the cause. It exits 1 only for a file that differs although `git status` shows
+   nothing. Edits, an unfinished merge and a sparse checkout are counted, not reported as damage.
 3. `git worktree add` got slower: sharing is part of it, and `ms` in the log says how much of it.
 4. A worktree still looks big: `du` and Finder count a clone in full. `tools du clonesize --freeable <path>` gives what
    the folder really holds. Deleting a shared worktree frees only that.

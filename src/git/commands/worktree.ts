@@ -36,7 +36,6 @@ import {
     type WorktreeSection,
     writeLocalRepoConfig,
 } from "@genesiscz/utils/git";
-import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
 import { batchCwd } from "@genesiscz/utils/process/cwd";
 import { listProcessRows } from "@genesiscz/utils/process/processes";
@@ -456,29 +455,34 @@ async function runShareEverywhere(value: string | boolean): Promise<number> {
 
 async function runShareCheck(cwd: string, repoRoot: string): Promise<number> {
     const check = await checkSharedSource(cwd, repoRoot);
+    const present = check.files - check.sparse;
     out.println(
-        `${check.shared} of ${check.files} tracked files share ${formatBytes(check.sharedBytes)} with ${repoRoot}; the others are this worktree's own.`
+        `${check.shared} of ${present} tracked files share ${formatBytes(check.sharedBytes)} with ${repoRoot}; the others are this worktree's own.`
     );
-    const odd = [
-        ...check.different.map((path) => `changed  ${path}`),
-        ...check.missing.map((path) => `missing  ${path}`),
-        ...check.unchecked.map((path) => `not checked  ${SafeJSON.stringify(path)}`),
-    ];
 
-    if (odd.length === 0) {
-        out.log.success("Every tracked file has exactly the content git has for it");
+    for (const [count, text] of [
+        [check.sparse, "left out on purpose by its sparse checkout"],
+        [check.edited.length, "edited or deleted by someone; git status shows them too"],
+        [check.unmerged.length, "in a merge that is not finished"],
+        [check.unchecked.length, "not checked: a line break in the name"],
+    ] as const) {
+        if (count > 0) {
+            out.println(pc.dim(`${count} files: ${text}`));
+        }
+    }
+
+    if (check.hidden.length === 0) {
+        out.log.success("Every other tracked file has exactly the content git has for it");
         return 0;
     }
 
-    out.log.warn(
-        `${odd.length} tracked files differ from what git has: someone's edits, or a real problem. git diff shows them`
-    );
+    out.log.error(`${check.hidden.length} files are not what git has, and git status does not show them:`);
 
-    for (const line of odd.slice(0, 20)) {
-        out.println(`  ${line}`);
+    for (const path of check.hidden.slice(0, 20)) {
+        out.println(`  ${path}`);
     }
 
-    return 0;
+    return 1;
 }
 
 /** Programs that stand in the worktree: they may hold a file open, or watch it. */
