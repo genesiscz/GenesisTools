@@ -2,17 +2,19 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { execFileSync } from "node:child_process";
 import {
     chmodSync,
+    linkSync,
     mkdirSync,
     mkdtempSync,
     readFileSync,
     realpathSync,
     rmSync,
     statSync,
+    utimesSync,
     writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sameBytes, shareTrackedFiles } from "@genesiscz/utils/git/share-source";
+import { sameBytes, shareDependencyFiles, shareTrackedFiles } from "@genesiscz/utils/git/share-source";
 import { hermeticGitEnv } from "@genesiscz/utils/git/test-repo";
 import {
     getMainRepoRootSync,
@@ -208,6 +210,59 @@ describe.skipIf(process.platform !== "darwin")("shareTrackedFiles", () => {
         expect(read(worktree, "gone.txt")).toBe("gone\n");
         expect(statSync(join(worktree, "run.sh")).mode & 0o111).toBe(0o111);
         expect(git(worktree, "status", "--porcelain")).toBe("");
+    });
+
+    itClones(
+        "keeps each file's own time, an edit made while it was compared, and a file with a second name",
+        async () => {
+            const old = new Date("2026-01-02T03:04:05.678Z");
+            utimesSync(join(main, "same.txt"), new Date("2025-05-05T05:05:05Z"), new Date("2025-05-05T05:05:05Z"));
+            utimesSync(join(worktree, "same.txt"), old, old);
+            const timeNs = () => statSync(join(worktree, "same.txt"), { bigint: true }).mtimeNs;
+            const before = timeNs();
+            linkSync(join(worktree, "run.sh"), join(outer, "second-name"));
+
+            const result = await shareTrackedFiles({
+                from: main,
+                to: worktree,
+                onCompared: (path) => {
+                    if (path === "src/edited.ts") {
+                        writeFileSync(join(worktree, path), "mid\n");
+                    }
+                },
+            });
+
+            expect(result).toMatchObject({ shared: 2, kept: 2 });
+            expect(timeNs()).toBe(before);
+            expect(getCloneId(join(worktree, "same.txt"))).toBe(getCloneId(join(main, "same.txt")));
+            expect(read(worktree, "src/edited.ts")).toBe("mid\n");
+            expect(statSync(join(worktree, "run.sh")).ino).toBe(statSync(join(outer, "second-name")).ino);
+        }
+    );
+
+    itClones("shares equal files of installed packages, and leaves other ignored files alone", async () => {
+        for (const root of [main, worktree]) {
+            mkdirSync(join(root, "app/node_modules/pkg/vendor"), { recursive: true });
+            mkdirSync(join(root, "cache"), { recursive: true });
+            writeFileSync(join(root, "app/node_modules/pkg/vendor/equal.js"), "x".repeat(9_000));
+            writeFileSync(join(root, "cache/equal.bin"), "y".repeat(9_000));
+        }
+        writeFileSync(join(main, "app/node_modules/pkg/patched.js"), "1".repeat(9_000));
+        writeFileSync(join(worktree, "app/node_modules/pkg/patched.js"), "2".repeat(9_000));
+
+        expect(await shareDependencyFiles({ from: main, to: worktree })).toEqual({ shared: 1, bytes: 9_000, kept: 1 });
+        const same = (name: string) => getCloneId(join(main, name)) === getCloneId(join(worktree, name));
+        expect(same("app/node_modules/pkg/vendor/equal.js")).toBe(true);
+        expect(same("cache/equal.bin")).toBe(false);
+        expect(read(worktree, "app/node_modules/pkg/patched.js")).toBe("2".repeat(9_000));
+    });
+
+    itClones("a second run changes nothing", async () => {
+        const first = await shareTrackedFiles({ from: main, to: worktree });
+        const inode = statSync(join(worktree, "same.txt")).ino;
+
+        expect(await shareTrackedFiles({ from: main, to: worktree })).toEqual(first);
+        expect(statSync(join(worktree, "same.txt")).ino).toBe(inode);
     });
 
     itClones("with core.ignoreStat, a new worktree still gets the committed content", async () => {

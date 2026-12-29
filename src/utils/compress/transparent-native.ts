@@ -1,5 +1,7 @@
 import { dlopen, FFIType } from "bun:ffi";
-import { lstatSync } from "node:fs";
+
+// afsctool truncates sub-microsecond timestamps; this restores them without JS Date rounding.
+export { restoreFileTimes } from "@genesiscz/utils/fs/file-times";
 
 export type TransparentAlgorithm = "zlib" | "lzvn" | "lzfse";
 // 0x900 dispatches to lzvn_encode_buffer in macOS libcompression. The public SDK's 0x100 is LZ4.
@@ -30,35 +32,6 @@ export function encodedSampleBytes(bytes: Uint8Array, algorithm: TransparentAlgo
         )
     );
     return result || bytes.length;
-}
-
-let times: ReturnType<typeof loadTimes> | undefined;
-function loadTimes() {
-    return dlopen("/usr/lib/libSystem.B.dylib", {
-        utimensat: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
-    });
-}
-
-/** afsctool truncates sub-microsecond timestamps; restore through timespec, without JS Date rounding. */
-export function restoreFileTimes(source: string, target: string): void {
-    const original = lstatSync(source, { bigint: true });
-    const spec = Buffer.alloc(32);
-    for (const [offset, value] of [
-        [0, original.atimeNs],
-        [16, original.mtimeNs],
-    ] as const) {
-        spec.writeBigInt64LE(value / 1_000_000_000n, offset);
-        spec.writeBigInt64LE(value % 1_000_000_000n, offset + 8);
-    }
-
-    times ??= loadTimes();
-    if (times.symbols.utimensat(-2, Buffer.from(`${target}\0`), spec, 0) !== 0) {
-        throw new Error(`Could not preserve timestamps: ${target}`);
-    }
-
-    if (lstatSync(target, { bigint: true }).mtimeNs !== original.mtimeNs) {
-        throw new Error(`Timestamp verification failed: ${target}`);
-    }
 }
 
 let xattrs: ReturnType<typeof loadXattrs> | undefined;

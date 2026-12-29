@@ -12,11 +12,12 @@
  * pointer. The refusal names the command that fixes it.
  */
 
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
+import { formatDateTime } from "@genesiscz/utils/date";
 import { formatBytes } from "@genesiscz/utils/format";
 import {
     assertLocalRepoConfigReplaceable,
@@ -28,13 +29,17 @@ import {
     loadRepoConfig,
     planWorktreeBackup,
     type RepoConfig,
+    shareDependencyFiles,
     shareTrackedFiles,
     type WorktreeBackupPlan,
     type WorktreeBackupResult,
     type WorktreeSection,
     writeLocalRepoConfig,
 } from "@genesiscz/utils/git";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
+import { batchCwd } from "@genesiscz/utils/process/cwd";
+import { listProcessRows } from "@genesiscz/utils/process/processes";
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Storage } from "@genesiscz/utils/storage";
 import type { Command } from "commander";
@@ -46,7 +51,9 @@ import {
     worktreeDirName,
     worktreePolicy,
 } from "../lib/worktree/policy";
+import { checkSharedSource } from "../lib/worktree/share-check";
 import { gitRunsConfigHooks, SHARE_MIN_BYTES, setShareHook, shareHookStatus } from "../lib/worktree/share-everywhere";
+import { recentShareRuns, recordShareRun, type ShareRun, shareJournalPath } from "../lib/worktree/share-journal";
 
 const log = logger.scoped("git-worktree").log;
 
@@ -347,21 +354,45 @@ async function runInit(options: WorktreeOptions): Promise<number> {
 }
 
 /** Best effort: a worktree with its own copy of every file works just as well, so a failure is only reported. */
-async function shareSource({ worktreeRoot, repoRoot }: { worktreeRoot: string; repoRoot: string }): Promise<void> {
+async function shareSource({
+    worktreeRoot,
+    repoRoot,
+    how,
+    dependencies = false,
+}: {
+    worktreeRoot: string;
+    repoRoot: string;
+    how: ShareRun["how"];
+    /** Share `node_modules` and `vendor` instead of the tracked files. */
+    dependencies?: boolean;
+}): Promise<void> {
     const startedAt = Date.now();
+    const run = { at: new Date(startedAt).toISOString(), how, dependencies, worktree: worktreeRoot, from: repoRoot };
 
     try {
-        const { shared, bytes, kept } = await shareTrackedFiles({ from: repoRoot, to: worktreeRoot });
-        log.info({ worktreeRoot, shared, bytes, kept, ms: Date.now() - startedAt }, "worktree source shared");
-        out.log.info(`Shares ${shared} source files (${formatBytes(bytes)}) with ${repoRoot}`);
+        const share = dependencies ? shareDependencyFiles : shareTrackedFiles;
+        const { shared, bytes, kept } = await share({ from: repoRoot, to: worktreeRoot });
+        log.debug({ worktreeRoot, shared, bytes, kept, ms: Date.now() - startedAt }, "worktree source shared");
+        recordShareRun({ ...run, shared, bytes, kept, ms: Date.now() - startedAt });
+        out.log.info(
+            `Shares ${shared} ${dependencies ? "dependency" : "source"} files (${formatBytes(bytes)}) with ${repoRoot}`
+        );
     } catch (err) {
         log.warn({ worktreeRoot, err }, "worktree source not shared");
+        recordShareRun({
+            ...run,
+            ms: Date.now() - startedAt,
+            error: err instanceof Error ? err.message : String(err),
+        });
         out.log.warn(`Could not share the source files with ${repoRoot}; the worktree has its own copy`);
     }
 }
 
 interface ShareOptions {
     hook?: boolean;
+    check?: boolean;
+    dependencies?: boolean;
+    force?: boolean;
     everywhere?: string | boolean;
     minMb?: string;
 }
@@ -402,7 +433,60 @@ async function runShareEverywhere(value: string | boolean): Promise<number> {
             ? `on: every new worktree of every repository shares its source files${status.stale ? pc.yellow(" (the script is gone: turn it on again)") : ""}`
             : "off: only repositories with git.worktrees.shareSource do it"
     );
+
+    if (status.command) {
+        out.println(pc.dim(`git config --global hook.gt-share-source.command: ${status.command}`));
+    }
+
+    const runs = recentShareRuns(5);
+
+    if (runs.length > 0) {
+        out.println(`Last runs (all of them: ${shareJournalPath()}):`);
+
+        for (const run of runs) {
+            const result = run.error
+                ? pc.red(`failed: ${run.error}`)
+                : `${formatBytes(run.bytes ?? 0)} in ${run.shared} ${run.dependencies ? "dependency " : ""}files, ${run.kept} kept, ${(run.ms / 1000).toFixed(1)} s`;
+            out.println(`  ${formatDateTime(run.at)}  ${run.how.padEnd(6)}  ${result}  ${run.worktree}`);
+        }
+    }
+
     return 0;
+}
+
+async function runShareCheck(cwd: string, repoRoot: string): Promise<number> {
+    const check = await checkSharedSource(cwd, repoRoot);
+    out.println(
+        `${check.shared} of ${check.files} tracked files share ${formatBytes(check.sharedBytes)} with ${repoRoot}; the others are this worktree's own.`
+    );
+    const odd = [
+        ...check.different.map((path) => `changed  ${path}`),
+        ...check.missing.map((path) => `missing  ${path}`),
+        ...check.unchecked.map((path) => `not checked  ${SafeJSON.stringify(path)}`),
+    ];
+
+    if (odd.length === 0) {
+        out.log.success("Every tracked file has exactly the content git has for it");
+        return 0;
+    }
+
+    out.log.warn(
+        `${odd.length} tracked files differ from what git has: someone's edits, or a real problem. git diff shows them`
+    );
+
+    for (const line of odd.slice(0, 20)) {
+        out.println(`  ${line}`);
+    }
+
+    return 0;
+}
+
+/** Programs that stand in the worktree: they may hold a file open, or watch it. */
+async function processesIn(folder: string): Promise<number[]> {
+    const root = realpathSync(folder);
+    const own = new Set([process.pid, process.ppid]);
+    const pids = (await listProcessRows()).map((row) => row.pid).filter((pid) => !own.has(pid));
+    return [...batchCwd(pids)].filter(([, cwd]) => cwd === root || cwd.startsWith(`${root}/`)).map(([pid]) => pid);
 }
 
 async function runShare(path: string | undefined, options: ShareOptions): Promise<number> {
@@ -424,6 +508,21 @@ async function runShare(path: string | undefined, options: ShareOptions): Promis
 
     const repoRoot = await repoRootOf(cwd);
 
+    if (options.check) {
+        return runShareCheck(cwd, repoRoot);
+    }
+
+    if (!options.hook && !options.force && path !== undefined) {
+        const busy = await processesIn(cwd);
+
+        if (busy.length > 0) {
+            out.log.error(
+                `${busy.length} program(s) work in ${cwd} (pid ${busy.slice(0, 5).join(", ")}). Stop them first, or pass --force`
+            );
+            return 1;
+        }
+    }
+
     if (options.hook) {
         // A repository that made its own choice keeps it: `true` runs from its own hook, `false` means no.
         const own = (await loadRepoConfig(cwd)).config.git?.worktrees?.shareSource;
@@ -436,7 +535,12 @@ async function runShare(path: string | undefined, options: ShareOptions): Promis
         }
     }
 
-    await shareSource({ worktreeRoot: cwd, repoRoot });
+    await shareSource({ worktreeRoot: cwd, repoRoot, how: options.hook ? "hook" : "manual" });
+
+    if (options.dependencies) {
+        await shareSource({ worktreeRoot: cwd, repoRoot, how: "manual", dependencies: true });
+    }
+
     return 0;
 }
 
@@ -447,7 +551,7 @@ async function finishWorktree(args: {
     json: boolean;
 }): Promise<number> {
     if (args.policy.shareSource) {
-        await shareSource(args);
+        await shareSource({ ...args, how: "init" });
     }
 
     if (args.policy.install) {
@@ -697,6 +801,12 @@ export function registerWorktreeCommand(program: Command, _storage: Storage): vo
             "--everywhere [state]",
             "on | off | status: do it for every new worktree of every repository, with one hook in your global git config"
         )
+        .option("--dependencies", "Also share equal files in node_modules and vendor, after an install")
+        .option(
+            "--check",
+            "Change nothing: read every tracked file, compare it with git's hash, and count what is shared"
+        )
+        .option("--force", "Share a worktree although a program works in it")
         .option("--hook", "Internal: called by the global hook from inside a new worktree")
         .option("--min-mb <n>", "Internal: with --hook, skip a repository with less source than this")
         .action(async (path: string | undefined, options: ShareOptions) => {
