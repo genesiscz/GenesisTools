@@ -1,0 +1,87 @@
+import { describe, expect, it } from "bun:test";
+import { applyOp, type EditProject, wholeProject } from "@genesiscz/utils/recording-editor/project";
+import { proposalSchema } from "../../proposals";
+import { keptText } from "../clock";
+import { onAt, timeOf } from "../on-screen";
+import { changeOf, drawnTexts, type Grey, SOURCE_LOOK } from "./evidence";
+import { strayEnds, textAgain } from "./stray-rules";
+
+type Point = (x: number, y: number) => number;
+const { width, height } = SOURCE_LOOK;
+const frames = (...pictures: Point[]): Grey[] =>
+    pictures.map((picture, frame) => ({
+        atSec: frame / 30,
+        light: Uint8Array.from({ length: width * height }, (_, index) =>
+            picture(index % width, Math.floor(index / width))
+        ),
+    }));
+/** A street with houses, seen by a camera that has moved by so many points. */
+const street =
+    (moved: number): Point =>
+    (x, y) =>
+        (y > 50 ? 60 : 190) + 50 * Math.sin((x + moved) / 14);
+/** A bright menu on the left and nothing on the right. */
+const menu: Point = (x) => (x < 60 ? 230 : 15);
+const ride = [0, 2, 4, 6, 8, 10, 12, 14].map(street);
+const whole = (): EditProject =>
+    wholeProject({ video: "/tmp/movie.mp4", durationUs: 20_000_000, width: 1920, height: 1080 });
+const ends = (start: Grey[], end: Grey[]) => ({ start, end, stepSec: 1 / 30 });
+
+/** 3 to 5 s once more at half speed, after 6 s: they play from 6 to 10 s of the result. */
+const REPLAY = proposalSchema.parse({
+    id: "instant-replay-60",
+    effect: "instant-replay",
+    atSec: 6,
+    toSec: 10,
+    size: "large",
+    reason: "the crash",
+    score: 0.8,
+    state: "accepted",
+    ops: [{ op: "speed", from: 3, to: 5, factor: 0.5, replayAt: 6 }],
+});
+const replayed = () => REPLAY.ops.reduce((project, op) => applyOp(project, op), whole());
+
+describe("frames of another scene at the ends", () => {
+    it("names them and cuts them off, also at the start", () => {
+        const [end] = strayEnds({ project: whole(), ends: ends(frames(...ride), frames(...ride, menu, menu)) });
+        expect(end).toMatchObject({ rule: "stray", weight: "fix" });
+        expect(end.sees).toContain("The last 0.07 s");
+        expect(end.repair?.ops).toEqual([{ op: "cut", from: 19.9, to: 20 }]);
+        const [start] = strayEnds({ project: whole(), ends: ends(frames(menu, menu, ...ride), frames(...ride)) });
+        expect(start.repair?.ops).toEqual([{ op: "cut", from: 0, to: 0.067 }]);
+    });
+
+    it("a camera that swings round, and a flash that goes back to the scene, are none", () => {
+        const still = Array.from({ length: 8 }, () => street(0));
+        const swing = frames(...[40, 32, 24, 16, 8].map(street), ...still);
+        const flash = frames(...ride, menu, ...still);
+        expect(changeOf(swing[0].light, swing[1].light)).toBeGreaterThan(15);
+        expect(strayEnds({ project: whole(), ends: ends(swing, flash) })).toEqual([]);
+        expect(strayEnds({ project: whole(), ends: ends([], []) })).toEqual([]);
+    });
+});
+
+describe("seconds that come again", () => {
+    it("the replay is named where it plays, and not at the second behind which it stands", () => {
+        const project = replayed();
+        const on = (plays: number) => onAt({ project, proposals: [REPLAY], plays });
+        expect([on(4), on(7), on(9), on(12)]).toEqual([[], ["Instant replay"], ["Instant replay"], []]);
+        expect(timeOf(REPLAY, project)).toBe("shows 3 to 5 s once more, at 6 to 10 s of the result");
+        expect(onAt({ project, proposals: [], plays: 7 })).toEqual(["0.5x speed"]);
+    });
+
+    it("a text under a replay stands there twice, and ends before it when it can be read until then", () => {
+        const at = (from: number, to: number) => {
+            const project = applyOp(replayed(), { op: "text", from, to, text: "Just a ride" });
+            return textAgain({ project, proposals: [REPLAY], texts: drawnTexts(project) });
+        };
+        expect(at(0, 2.5)).toEqual([]);
+        expect(at(1, 4)[0]).toMatchObject({ rule: "text-again", repair: { ops: [{ op: "retime", to: 3 }] } });
+        expect(at(2.5, 4)[0].advice).toContain("seconds that the replay does not show");
+    });
+
+    it("says a frame that stands still in words", () => {
+        const project = applyOp(whole(), { op: "speed", from: 4, to: 4.02, factor: 0.02 });
+        expect(keptText(project)).toBe("0 to 4 s, 4 s stands still for 1 s, 4.02 to 20 s");
+    });
+});

@@ -196,6 +196,11 @@ function helpText(name?: string): string {
         return [...CORE_HELP, ...(listed.length > 0 ? listed : ["No toolsets are loaded (--toolset a,b)."])].join("\n");
     }
 
+    // help("clips.open") asks for one method, which is what describe() prints.
+    if (name.includes(".")) {
+        return globalThis.describe(name);
+    }
+
     const toolset = toolsets.find((one) => one.id === name || one.api.global === name);
     const failure = failedToolsets.find((one) => one.id === name);
 
@@ -450,7 +455,11 @@ async function disposeToolsets(): Promise<string[]> {
  *
  * Colour stays off: the turn text is data for the caller, not a terminal, and the default
  * `colorMode: "auto"` paints inspected values whenever FORCE_COLOR is set in the environment.
+ *
+ * The depth is the one of a turn's last value (Bun.inspect). Node's own is 2, so console.log of a method's answer said
+ * [Object] where the same answer as the last value was whole, and a caller had to ask twice.
  */
+const LOGGED_DEPTH = 8;
 const turnStream = new Writable({
     write(chunk: Buffer | string, _encoding, done): void {
         const text = String(chunk).replace(/\n$/, "");
@@ -460,7 +469,12 @@ const turnStream = new Writable({
         done();
     },
 });
-const turnConsole = new Console({ stdout: turnStream, stderr: turnStream, colorMode: false });
+const turnConsole = new Console({
+    stdout: turnStream,
+    stderr: turnStream,
+    colorMode: false,
+    inspectOptions: { depth: LOGGED_DEPTH },
+});
 const turnMethods = new Set([
     ...Object.keys(turnConsole),
     ...Object.getOwnPropertyNames(Object.getPrototypeOf(turnConsole)),

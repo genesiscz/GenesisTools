@@ -55,6 +55,15 @@ export const TOOL_GROUPS: readonly ToolGroupRow[] = [
         load: () => import("@app/ai/mcp/genesis-tools").then((m) => m.toolGroup()),
     },
     {
+        // Clips of streams: only an agent that edits videos needs them, and a picture is a path here, so the REPL
+        // toolset `clips` is the better door for one that can look.
+        id: "clips",
+        prefix: "clips_",
+        optIn: true,
+        // lint-rules-ignore: the MCP server loads a tool group only when a capability list exposes it
+        load: () => import("@app/clips/mcp/genesis-tools").then((m) => m.toolGroup()),
+    },
+    {
         // The work store (handoffs, tasks, spotted items). On by default since the store became the truth for handoffs
         // (work-items P6, decision 17 a); that landing cost every running session one prompt-cache miss.
         id: "work",

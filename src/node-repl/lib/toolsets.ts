@@ -58,6 +58,14 @@ export const REPL_TOOLSETS = {
             return new MeetingsToolset();
         },
     },
+    clips: {
+        summary:
+            "Make a finished 9:16 clip from a stream: start one from an address, a file or a found moment, look at strips of the result, change anything, check it like an editor and export it with its caption.",
+        load: async (): Promise<ReplToolset> => {
+            const { ClipsToolset } = await import("./toolsets/clips");
+            return new ClipsToolset();
+        },
+    },
     // Its own row, not a field of computer's: ControlToolset wraps a ComputerToolset and renames the binding.
     control: {
         summary:

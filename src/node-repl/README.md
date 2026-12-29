@@ -62,7 +62,7 @@ tools node-repl run --toolset computer --file steps.js
 | Flag | Default | Meaning |
 |---|---|---|
 | `--file <path>` | | Read the code from a file. |
-| `--timeout <ms>` | `30000` | Wall-clock budget; `600000` with the `movies`, `recorder` or `editor` toolset. |
+| `--timeout <ms>` | `30000` | Wall-clock budget; `600000` with the `movies`, `recorder`, `editor` or `clips` toolset. |
 | `--toolset [list]` | none | Comma-separated toolsets to preload. |
 | `--max-output <chars>` | `20000` | As for `mcp`. |
 
@@ -204,6 +204,7 @@ were also written to.
 | `recorder` | Start, attach to and control frames recordings (PNG frames for `editor`). |
 | `editor` | Cut recordings and videos into frames, grids, trims, speed changes and exports. |
 | `movies` | Record the screen as a movie, then cut, speed up, zoom and export it. |
+| `clips` | Make a finished 9:16 clip from a stream: start, look, change, check, export (`src/clips/lib/agent/`). |
 | `meetings` | Meetings: transcripts, evidence and items; suggest, confirm and reject items; name speakers. |
 | `browser` | Open, read, navigate, screenshot and close browser tabs through Chrome DevTools. |
 | `hub` | Read pull requests across repository hosts. |

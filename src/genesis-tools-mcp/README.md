@@ -54,7 +54,7 @@ environment variable `GENESIS_TOOLS_MCP_CAPABILITIES` configures it (see [Config
 
 ## Tools and capabilities
 
-Every tool belongs to a capability. Unset, a host gets every capability except the opt-in `alza` and `waze`.
+Every tool belongs to a capability. Unset, a host gets every capability except the opt-in `alza`, `clips` and `waze`.
 
 - `question_answer`: `question_answer`, `inbox_send`.
 - `inbox`: `inbox_send` alone.
@@ -69,6 +69,7 @@ Every tool belongs to a capability. Unset, a host gets every capability except t
 - `fetch`: `fetch_markdown`, `fetch_raw`, `fetch_jsonld`.
 - `usage`: `usage_limits`, `usage_series`, `usage_forecast`, `usage_advise`.
 - `alza` (opt-in): `alza_*`, 43 tools.
+- `clips` (opt-in): `clips_*`, 10 tools.
 - `waze` (opt-in): `waze_*`, 15 tools.
 - `work`: `work_*`, 6 tools.
 
@@ -246,6 +247,9 @@ tool added there appears here with no edit to this server.
   reviews, price history, basket, orders, watchdogs and the PC builder. Nothing places an order or pays. Account tools
   need a sign-in, which the user runs in a terminal: `tools alza auth login`. See
   [`../alza/README.md`](../alza/README.md).
+- `clips` (`src/clips/mcp/genesis-tools.ts`, opt-in). Makes a finished 9:16 clip from a stream: the methods of the REPL
+  toolset `clips` by their names, grouped into tools that look, change, start and prepare a post. A picture comes back
+  as a path. Nothing here sends a post.
 - `waze` (`src/waze/mcp/genesis-tools.ts`, opt-in). The tools `tools waze mcp` serves, prefixed `waze_`: police and
   every report along a trip, route, jams, departure times, exports, history, hotspots and `waze_doctor`. It is opt-in
   because it drives the user's real Brave over CDP, in one background live-map tab. See
@@ -310,7 +314,7 @@ See [`../mcp-manager/README.md`](../mcp-manager/README.md) for the gateway.
 `GENESIS_TOOLS_MCP_CAPABILITIES` is a comma-delimited list of capability names.
 
 - Names are trimmed and lowercased.
-- Unset or empty enables every capability except the opt-in `alza` and `waze`.
+- Unset or empty enables every capability except the opt-in `alza`, `clips` and `waze`.
 - An unknown name enables nothing. The retired `boards` capability enables nothing.
 - A list replaces the default set. There is no "everything plus `alza`" value: name each capability you want. The
   default set is `question_answer`, `question_ask`, `handoff`, `annotate`, `replace`, `jev`, `control`, `fetch`,
@@ -381,8 +385,8 @@ Other settings that change what the server says:
   a terminal. An agent hands the command to the user.
 - **`install` says `<agent> has no config file`.** The harness never started on this Mac. Start it once, then run
   `install` again.
-- **A tool is missing from `tools/list`.** Check the capability list: an unknown name enables nothing, `alza` and
-  `waze` need their names, and `inbox_send` needs the native inbox. The day log shows what the server resolved:
+- **A tool is missing from `tools/list`.** Check the capability list: an unknown name enables nothing, `alza`,
+  `clips` and `waze` need their names, and `inbox_send` needs the native inbox. The day log shows what the server resolved:
   `rg "tool registry resolved" ~/.genesis-tools/logs/<date>.log` prints the capabilities, the tools, the
   `askViaQuestionTool` setting and the inbox state.
 - **A change does not show.** A stdio entry keeps the server it started with. Restart the host session after a code
