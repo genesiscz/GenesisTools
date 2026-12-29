@@ -2,6 +2,45 @@ import Combine
 import Foundation
 import SwiftUI
 
+/// A verb of the open item that has a key: the key, its cap on the button, and when the button is offered.
+public enum WorkVerbKey: CaseIterable, Sendable {
+    case claim, finish, move
+
+    public var cap: String {
+        switch self {
+        case .claim: return "A"
+        case .finish: return "⇧F"
+        case .move: return "M"
+        }
+    }
+
+    /// The verb of a press: "a" and "m" alone, "f" with Shift. Another chord is nobody's.
+    public init?(characters: String, shift: Bool, otherModifiers: Bool) {
+        guard !otherModifiers else { return nil }
+        switch (characters.lowercased(), shift) {
+        case ("a", false): self = .claim
+        case ("f", true): self = .finish
+        case ("m", false): self = .move
+        default: return nil
+        }
+    }
+
+    public func isOffered(state: String, claimed: Bool) -> Bool {
+        switch self {
+        case .claim: return ["open", "reopened"].contains(state) && !claimed
+        case .finish: return ["open", "active", "reopened"].contains(state)
+        case .move: return ["spotted", "open", "active", "fixed", "reopened"].contains(state)
+        }
+    }
+}
+
+public struct WorkVerbRequest: Equatable, Sendable {
+    public let ref: String
+    public let verb: WorkVerbKey
+    /// Each press is a new request, so the same key twice closes what it opened.
+    public let id = UUID()
+}
+
 /// The view options of the plan tree, kept in the app's defaults so they outlast the window.
 @MainActor
 public final class WorkOutlinePreferences: ObservableObject {
@@ -9,6 +48,9 @@ public final class WorkOutlinePreferences: ObservableObject {
     static let openLevelsKey = "genesiskit.work.outline.openLevels"
     static let dragKey = "genesiskit.work.outline.dragToMove"
     static let rowActionsKey = "genesiskit.work.rowActions"
+    static let oneLineRowsKey = "genesiskit.work.oneLineRows"
+    static let verbKeysKey = "genesiskit.work.verbKeys"
+    static let emptySectionsKey = "genesiskit.work.emptySections"
     /// The plan-tree rows a reader opened or closed against the open-levels setting, per project (`WorkFoldStore`).
     static let foldKey = "genesiskit.work.outline.fold"
     private let store: UserDefaults
@@ -27,8 +69,26 @@ public final class WorkOutlinePreferences: ObservableObject {
         didSet { store.set(actionsOnRows, forKey: Self.rowActionsKey) }
     }
 
+    /// A row of a list with an inspector is one line: severity, ref, state, title and facts. Off: a long title wraps,
+    /// the ref shows while searching by words, and a spotted row keeps its words under it.
+    @Published public var oneLineRows: Bool {
+        didSet { store.set(oneLineRows, forKey: Self.oneLineRowsKey) }
+    }
+    /// A, ⇧F and M claim, finish and move the open item from the list, and their buttons show the keys.
+    @Published public var verbKeys: Bool {
+        didSet { store.set(verbKeys, forKey: Self.verbKeysKey) }
+    }
+    /// The item details keep a section with nothing in it (waiting, blockers, triggers, close check). Off: a "+" chip
+    /// adds it.
+    @Published public var showsEmptySections: Bool {
+        didSet { store.set(showsEmptySections, forKey: Self.emptySectionsKey) }
+    }
+
     public init(store: UserDefaults = .standard) {
         self.store = store
+        oneLineRows = store.object(forKey: Self.oneLineRowsKey) as? Bool ?? true
+        verbKeys = store.object(forKey: Self.verbKeysKey) as? Bool ?? true
+        showsEmptySections = store.object(forKey: Self.emptySectionsKey) as? Bool ?? false
         openLevels = store.object(forKey: Self.openLevelsKey) as? Int ?? WorkOutlineFolds.defaultOpenLevels
         dragToMove = store.object(forKey: Self.dragKey) as? Bool ?? true
         actionsOnRows = store.object(forKey: Self.rowActionsKey) as? Bool ?? false
@@ -40,6 +100,12 @@ public final class WorkOutlinePreferences: ObservableObject {
         let drag = store.object(forKey: Self.dragKey) as? Bool ?? true
         if openLevels != levels { openLevels = levels }
         if dragToMove != drag { dragToMove = drag }
+        let oneLine = store.object(forKey: Self.oneLineRowsKey) as? Bool ?? true
+        let keys = store.object(forKey: Self.verbKeysKey) as? Bool ?? true
+        let empty = store.object(forKey: Self.emptySectionsKey) as? Bool ?? false
+        if oneLineRows != oneLine { oneLineRows = oneLine }
+        if verbKeys != keys { verbKeys = keys }
+        if showsEmptySections != empty { showsEmptySections = empty }
     }
 
     /// The depth above which rows start open.
@@ -149,7 +215,9 @@ public final class WorkScreenModel: ObservableObject {
             }
         }
     }
-    @Published public private(set) var itemRef: String?
+    @Published public private(set) var itemRef: String? {
+        didSet { if itemRef != oldValue { verbRequest = nil } }
+    }
     /// The selected row's own fields while its read runs, so the inspector shows its title in the frame of the click.
     @Published public private(set) var itemPreview: WorkItemDetail.Item?
     /// How the newest selection came; the list reads it to decide whether to scroll.
@@ -194,6 +262,8 @@ public final class WorkScreenModel: ObservableObject {
     }
     /// Items with a write on its way; their row shows it and refuses a second click.
     @Published public private(set) var pending: Set<String> = []
+    /// A verb key pressed for the open item, for the inspector button that opens a popover.
+    @Published public private(set) var verbRequest: WorkVerbRequest?
     @Published public private(set) var notifyPending: [String: String] = [:]
     @Published public private(set) var notifyCommand: String?
     public let noticeStack = NoticeStackModel()
@@ -900,6 +970,21 @@ public final class WorkScreenModel: ObservableObject {
     }
 
     public var isMultiSelection: Bool { selectedRefs.count > 1 }
+
+    /// Presses a verb key on the open item: claims it at once, or asks its inspector to open the finish or move
+    /// popover. False when no verb of that key is offered for the item.
+    @discardableResult
+    public func pressVerbKey(_ verb: WorkVerbKey) -> Bool {
+        guard !isMultiSelection, let item = itemDetail?.item, item.id == itemRef, !pending.contains(item.id),
+              verb.isOffered(state: item.state, claimed: item.worker?.isEmpty == false || item.state == "active")
+        else { return false }
+        if verb == .claim {
+            Task { await write(.claim(ref: item.id)) }
+        } else {
+            verbRequest = WorkVerbRequest(ref: item.id, verb: verb)
+        }
+        return true
+    }
 
     /// The selected rows as the list read them (title, type, state); a row it cannot find is left out.
     public var selectedItems: [WorkItemDetail.Item] { selectedRefs.compactMap(previewItem(for:)) }

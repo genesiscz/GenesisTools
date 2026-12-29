@@ -356,6 +356,16 @@ struct WorkFindControlsLayout: Layout {
             }
             return frames
         }
+        // Where every facet fits one line under the field at its own width, that line is the filter.
+        if facets.reduce(0, +) + CGFloat(facets.count - 1) * gap <= width {
+            var frames = [CGRect(x: 0, y: 0, width: width, height: rowHeight)]
+            var x: CGFloat = 0
+            for facetWidth in facets {
+                frames.append(CGRect(x: x, y: rowHeight + gap, width: facetWidth, height: rowHeight))
+                x += facetWidth + gap
+            }
+            return frames
+        }
         // As many columns as hold the widest facet in each cell, so no label is cut; two at the least.
         let fits: (Int) -> Bool = { (width - CGFloat($0 - 1) * gap) / CGFloat($0) >= (facets.max() ?? 0) }
         let columns = width >= 560 && fits(facets.count) ? facets.count : width >= 400 && fits(3) ? 3 : 2

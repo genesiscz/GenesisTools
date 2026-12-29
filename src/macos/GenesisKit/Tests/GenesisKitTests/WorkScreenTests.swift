@@ -1688,8 +1688,11 @@ final class WorkScreenTests: XCTestCase {
     func testAFindBarTakesOnlyTheColumnsWhoseCellsHoldEveryFacet() {
         let layout = WorkFindControlsLayout()
         let ideal: [CGFloat] = [60, 150, 76, 50, 104]
-        XCTAssertEqual(layout.frames(width: 600, ideal: ideal)[1].width, (600 - 16) / 3,
-                       "three columns: five of 113 points would cut a 150 point facet")
+        let line = layout.frames(width: 560, ideal: ideal)
+        XCTAssertEqual(line.dropFirst().map(\.width), ideal, "five facets of 440 points fit one line at 560")
+        XCTAssertEqual(Set(line.dropFirst().map(\.minY)).count, 1, "one line under the search field")
+        XCTAssertEqual(layout.frames(width: 460, ideal: ideal)[1].width, (460 - 8) / 2,
+                       "a line that does not fit takes columns")
         XCTAssertEqual(layout.frames(width: 420, ideal: ideal)[1].width, (420 - 8) / 2,
                        "two columns: three of 134 points would cut it too")
         XCTAssertEqual(layout.frames(width: 700, ideal: ideal).count, 6)
@@ -1858,6 +1861,19 @@ extension WorkScreenTests {
 }
 
 extension WorkScreenTests {
+    // MARK: - The verb keys and the sections with nothing in them
+
+    func testAVerbKeyIsItsOwnPressAndOnlyForAStateThatOffersIt() {
+        XCTAssertEqual(WorkVerbKey(characters: "a", shift: false, otherModifiers: false), .claim)
+        XCTAssertEqual(WorkVerbKey(characters: "F", shift: true, otherModifiers: false), .finish)
+        XCTAssertEqual(WorkVerbKey(characters: "m", shift: false, otherModifiers: false), .move)
+        XCTAssertNil(WorkVerbKey(characters: "f", shift: false, otherModifiers: false), "f alone adds a filter")
+        XCTAssertNil(WorkVerbKey(characters: "a", shift: false, otherModifiers: true), "⌘A selects all")
+        XCTAssertFalse(WorkVerbKey.claim.isOffered(state: "open", claimed: true))
+        XCTAssertFalse(WorkVerbKey.finish.isOffered(state: "spotted", claimed: false))
+        XCTAssertFalse(WorkVerbKey.move.isOffered(state: "done", claimed: false))
+    }
+
     // MARK: - The item list's rows, an item found elsewhere and a failed second read
 
     private static let pragueCalendar: Calendar = {
@@ -1899,10 +1915,18 @@ extension WorkScreenTests {
             WorkSessionValue(sessionId: Self.titledSession, harness: "claude-code", harnessLabel: "Claude Code",
                              title: "Polish the parser", model: "sonnet-9", items: 1),
         ])
+        let suite = "genesiskit-tests-work-long-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = WorkOutlinePreferences(store: defaults)
+        // The wrapping row is the choice beside the default of one line.
+        preferences.oneLineRows = false
+        preferences.dragToMove = false
         func drawn(_ width: CGFloat) throws -> String {
             let list = WorkItemsView(snapshot: snapshot,
                                      projection: WorkItemsProjection(snapshot: snapshot, expanded: ["h_long0001"]),
-                                     filter: .default, selection: nil, pending: [], select: { _ in },
+                                     filter: .default, selection: nil, pending: [], outlinePreferences: preferences,
+                                     select: { _ in },
                                      toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {}, retryIndex: {},
                                      looks: looks, perform: { _ in true })
             return try render(list.frame(width: width, alignment: .topLeading), name: "work-row-long-\(Int(width))")

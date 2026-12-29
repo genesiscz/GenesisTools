@@ -410,16 +410,90 @@ struct WorkItemWaits: View {
     let write: @MainActor (WorkScreenAction, WorkScreenAction?) async -> Bool
     let readTriggers: @MainActor () async throws -> WorkTriggers
     let externalLink: (String, URL) -> AnyView
+    /// Sections with nothing in them stay, each with its words. Off: a chip under the sections adds one.
+    var showsEmpty = true
+    /// A half-typed edit keeps its section on screen.
+    var drafts: WorkItemInspectorDrafts?
     /// The add forms open from the "Add" of their section's heading row.
     @State private var addingBlocker = false
     @State private var addingTrigger = false
+    /// The empty sections a chip opened.
+    @State private var opened: Set<Part> = []
+
+    enum Part: String, CaseIterable {
+        case wait, blockers, triggers, closeCheck
+
+        var chip: String {
+            switch self {
+            case .wait: return "Waiting for"
+            case .blockers: return "Outside blocker"
+            case .triggers: return "Trigger"
+            case .closeCheck: return "Close check"
+            }
+        }
+    }
+
+    /// Whether the item has something for this section.
+    static func holds(_ part: Part, _ item: WorkItemDetail.Item) -> Bool {
+        switch part {
+        case .wait: return item.wait != nil
+        case .blockers: return !item.blockers.isEmpty
+        case .triggers: return !item.triggers.isEmpty
+        case .closeCheck: return item.closeCheck != nil
+        }
+    }
+
+    /// A closed item waits for nothing and nothing blocks it, so no chip offers that.
+    static func offers(_ part: Part, _ item: WorkItemDetail.Item) -> Bool {
+        part == .triggers || part == .closeCheck || WorkRowValue.openStates.contains(item.state)
+    }
+
+    private func shows(_ part: Part) -> Bool {
+        showsEmpty || Self.holds(part, item) || opened.contains(part) || hasDraft(part)
+            || (part == .blockers && addingBlocker) || (part == .triggers && addingTrigger)
+    }
+
+    private func hasDraft(_ part: Part) -> Bool {
+        let fields: [String]
+        switch part {
+        case .wait: fields = ["work.detail.wait.note", "work.detail.wait.link"]
+        case .closeCheck: fields = ["work.detail.close-check.text", "work.detail.close-check.command"]
+        case .blockers, .triggers: fields = []
+        }
+        return fields.contains { drafts?.inline(item.id, $0) != nil }
+    }
+
+    private var chips: [Part] { Part.allCases.filter { !shows($0) && Self.offers($0, item) } }
 
     var body: some View {
+        if shows(.wait) { waitSection }
+        if shows(.blockers) { blockersSection }
+        if shows(.triggers) { triggersSection }
+        if shows(.closeCheck) { closeCheckSection }
+        if !chips.isEmpty {
+            WrapLayout(spacing: 8, lineSpacing: 6) {
+                ForEach(chips, id: \.self) { part in
+                    KitButton(part.chip, symbol: "plus", kind: .ghost, size: .small,
+                              tooltip: "Add: \(part.chip.lowercased())",
+                              identifier: "work.detail.add.\(part.rawValue)") {
+                        opened.insert(part)
+                        if part == .blockers { addingBlocker = true }
+                        if part == .triggers { addingTrigger = true }
+                    }
+                }
+            }
+        }
+    }
+
+    private var waitSection: some View {
         WorkInspectorSection(item.wait?.isSnooze == true ? "Snoozed" : "Waiting for", identifier: "work.detail.wait") {
             WorkWaitBlock(item: item, pending: pending, write: write, externalLink: externalLink)
         } accessory: {
             WorkWaitActions(item: item, pending: pending, write: write)
         }
+    }
+
+    private var blockersSection: some View {
         WorkInspectorSection("Outside blockers", count: item.blockers.count, identifier: "work.detail.blockers") {
             WorkBlockersBlock(item: item, pending: pending, adding: $addingBlocker, write: write, externalLink: externalLink)
         } accessory: {
@@ -431,6 +505,9 @@ struct WorkItemWaits: View {
                     .accessibilityIdentifier("work.detail.blockers.add")
             }
         }
+    }
+
+    private var triggersSection: some View {
         WorkInspectorSection("Triggers", count: item.triggers.count, identifier: "work.detail.triggers") {
             WorkTriggersBlock(item: item, pending: pending, adding: $addingTrigger, write: write, read: readTriggers,
                               externalLink: externalLink)
@@ -443,6 +520,9 @@ struct WorkItemWaits: View {
                     .accessibilityIdentifier("work.detail.triggers.add")
             }
         }
+    }
+
+    private var closeCheckSection: some View {
         WorkInspectorSection("Close check", identifier: "work.detail.close-check") {
             WorkCloseCheckBlock(item: item, pending: pending, write: write)
         }
