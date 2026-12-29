@@ -1,3 +1,4 @@
+import { nextGreater } from "@genesiscz/utils/array";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
@@ -84,8 +85,9 @@ export function rollingWords(cues: readonly Cue[], videoStartSec: number): SiteW
         before = cue.words;
     }
 
+    const nexts = nextGreater(starts.map(({ start }) => start));
     return starts.map(({ word, start }, index) => {
-        const next = starts.slice(index + 1).find((other) => other.start > start)?.start;
+        const next = nexts[index];
         return { word, start, end: Math.min(next ?? start + LONGEST_WORD_SEC, start + LONGEST_WORD_SEC) };
     });
 }

@@ -61,7 +61,16 @@ export async function fetchWithCheckedRedirects({
 }
 
 /** Decode at most maxBytes, cancelling the response as soon as its bound is reached. */
-export async function readResponseTextBounded({
+export async function readResponseTextBounded(input: {
+    response: Response;
+    maxBytes: number;
+    truncate?: boolean;
+}): Promise<string> {
+    return new TextDecoder().decode(await readResponseBytesBounded(input));
+}
+
+/** The bytes of a body, with the same bound: nothing past maxBytes is held. */
+export async function readResponseBytesBounded({
     response,
     maxBytes,
     truncate = false,
@@ -69,9 +78,9 @@ export async function readResponseTextBounded({
     response: Response;
     maxBytes: number;
     truncate?: boolean;
-}): Promise<string> {
+}): Promise<Uint8Array> {
     if (!response.body) {
-        return "";
+        return new Uint8Array();
     }
 
     const reader = response.body.getReader();
@@ -106,5 +115,5 @@ export async function readResponseTextBounded({
         reader.releaseLock();
     }
 
-    return new TextDecoder().decode(Buffer.concat(chunks));
+    return Buffer.concat(chunks);
 }

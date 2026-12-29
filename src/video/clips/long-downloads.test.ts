@@ -500,6 +500,18 @@ describe("recording a running chat", () => {
         expect(offsets(output)).toEqual([5, 6]);
     });
 
+    it("refuses to go on in the saved lines of another recording, and leaves them as they are", async () => {
+        const output = join(dir, "live.jsonl");
+        const theirs = `${SafeJSON.stringify(message(500))}\n{"id":"cut`;
+        writeFileSync(`${output}.live`, theirs);
+        writeFileSync(
+            chatRecordPath(`${output}.live`),
+            SafeJSON.stringify({ chatOf: "twitch:999", fromSec: 0, toSec: null, source: "twitch-live", version: 1 })
+        );
+        await expect(record(output, 30)).rejects.toThrow("another recording");
+        expect(readFileSync(`${output}.live`, "utf8")).toBe(theirs);
+    });
+
     it("does not replace a finished file", async () => {
         const output = join(dir, "live.jsonl");
         writeFileSync(output, "mine\n");
@@ -756,6 +768,21 @@ describe("download-chat of a running stream", () => {
         writeFileSync(file, "");
         const args = ["--from", "1:00", "--out", join(dir, "out.jsonl")];
         await expect(run(args, file)).rejects.toThrow("after it ends");
+    });
+
+    it("reports how far the recording is with --json --progress", async () => {
+        const file = join(dir, "in.jsonl");
+        writeFileSync(file, "");
+        const result = spyOn(out, "result").mockImplementation(() => {});
+        const errors = spyOn(process.stderr, "write").mockImplementation(() => true);
+
+        try {
+            await run(["--json", "--progress", "--out", join(dir, "out.jsonl")], file);
+            expect(errors.mock.calls.map(([line]) => String(line)).join("")).toContain('"doneToSec":30');
+        } finally {
+            result.mockRestore();
+            errors.mockRestore();
+        }
     });
 
     it("answers --json with JSON", async () => {
@@ -1077,23 +1104,31 @@ describe.skipIf(!Bun.which("ffmpeg"))("a long cut whose first part the site no l
         });
 
         try {
-            const saved = await downloadVodPart({
-                vod: { ...VOD, durationSec: 660 },
-                playback: {
-                    variantUrl: `${BASE}index.m3u8`,
-                    variantName: "small",
-                    bandwidth: 100_000,
-                    durationSec: 660,
-                    startAt: null,
-                },
-                fromSec: 5,
-                toSec: 650,
-                outDir: dir,
-                force: false,
-                fetchPlaylist: async (url) => ({ text, url }),
-                jobs: 4,
-            });
-            expect(saved.holes).toEqual([{ kind: "lost", fromSec: 0, toSec: 10 }]);
+            const ask = () =>
+                downloadVodPart({
+                    vod: { ...VOD, durationSec: 660 },
+                    playback: {
+                        variantUrl: `${BASE}index.m3u8`,
+                        variantName: "small",
+                        bandwidth: 100_000,
+                        durationSec: 660,
+                        startAt: null,
+                    },
+                    fromSec: 5,
+                    toSec: 650,
+                    outDir: dir,
+                    force: false,
+                    fetchPlaylist: async (url) => ({ text, url }),
+                    jobs: 4,
+                });
+            const saved = await ask();
+            const lost = [{ kind: "lost" as const, fromSec: 0, toSec: 10 }];
+            expect(saved.holes).toEqual(lost);
+            // The second run finds the file, and knows its holes as well as the first.
+            expect(await ask()).toMatchObject({ status: "exists", holes: lost });
+            // A file from before the holes were written down: nobody knows, which is not "none".
+            rmSync(`${saved.output}.holes.json`);
+            expect((await ask()).holes).toBeNull();
         } finally {
             fake.mockRestore();
         }

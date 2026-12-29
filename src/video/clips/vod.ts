@@ -1,10 +1,12 @@
-import { statfsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatBytes, formatTimecode } from "@genesiscz/utils/format";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { slugify } from "@genesiscz/utils/string";
 import { firstPictureSec, holesOf } from "@genesiscz/utils/video/holes";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
+import { z } from "zod";
 import { discardParts, partsDirFor } from "../stream/download";
 import {
     copyToMp4Command,
@@ -43,8 +45,42 @@ export interface VodPartResult {
     output: string;
     status: "saved" | "exists";
     bytes: number;
-    /** Stretches the site no longer has, or serves without sound, or that the stream itself does not have. */
-    holes: VodHole[];
+    /**
+     * Stretches the site no longer has, or serves without sound, or that the stream itself does not have. Null: a file
+     * that was cut before the holes were written down, so nobody knows.
+     */
+    holes: VodHole[] | null;
+}
+
+const holeRecordSchema = z.object({
+    version: z.literal(1),
+    /** The size of the file the holes were found in: another file under the same name has no record. */
+    bytes: z.number(),
+    holes: z.array(
+        z.object({ kind: z.enum(["lost", "muted", "gap"]), fromSec: z.number(), toSec: z.number() }).strict()
+    ),
+});
+
+const holeRecordPath = (output: string) => `${output}.holes.json`;
+
+function writeHoles(output: string, bytes: number, holes: VodHole[]): void {
+    writeFileSync(holeRecordPath(output), SafeJSON.stringify({ version: 1, bytes, holes }));
+}
+
+function readHoles(output: string, bytes: number): VodHole[] | null {
+    const path = holeRecordPath(output);
+
+    if (!existsSync(path)) {
+        return null;
+    }
+
+    try {
+        const record = holeRecordSchema.parse(SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }));
+        return record.bytes === bytes ? record.holes : null;
+    } catch (error) {
+        logger.warn({ error, path }, "The record of the holes of a cut could not be read");
+        return null;
+    }
 }
 
 /** `1-02-03`, with milliseconds when the boundary has them (`1-02-03.250`), so two different cuts never share a name. */
@@ -220,7 +256,7 @@ export async function downloadVodPart({
     const present = force ? 0 : regularFileBytes(output);
 
     if (present > 0) {
-        return { output, status: "exists", bytes: present, holes: [] };
+        return { output, status: "exists", bytes: present, holes: readHoles(output, present) };
     }
 
     const lengthSec = toSec - fromSec;
@@ -284,7 +320,15 @@ export async function downloadVodPart({
         discardParts(partsDir);
         const size = statSync(output).size;
         logger.debug({ provider: vod.provider, vod: vod.id, output, fromSec, toSec, size, holes }, "VOD parts joined");
-        return { output, status: joined, bytes: size, holes: [...holes, ...gaps] };
+
+        // "exists": another run published first, and the file and its record are that run's.
+        if (joined !== "saved") {
+            return { output, status: joined, bytes: size, holes: readHoles(output, size) };
+        }
+
+        const missing = [...holes, ...gaps];
+        writeHoles(output, size, missing);
+        return { output, status: joined, bytes: size, holes: missing };
     }
 
     const input = requireProviderMediaUrl(playback.variantUrl, vod.provider);
@@ -299,5 +343,11 @@ export async function downloadVodPart({
     });
     const bytes = statSync(output).size;
     logger.debug({ provider: vod.provider, vod: vod.id, output, fromSec, toSec, bytes, status }, "VOD part saved");
+
+    if (status !== "saved") {
+        return { output, status, bytes, holes: readHoles(output, bytes) };
+    }
+
+    writeHoles(output, bytes, gaps);
     return { output, status, bytes, holes: gaps };
 }

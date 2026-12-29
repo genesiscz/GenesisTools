@@ -186,11 +186,13 @@ function refuseShort(order: MediaOrder, wish: Wish, orders: readonly MediaOrder[
 /** Finds the order of a wish or writes a new one, under one lock, so two windows get the same. Nothing is paid here. */
 export function placeOrder(wish: Wish): Promise<{ order: MediaOrder; isNew: boolean }> {
     return withLedger(async () => {
-        const { order: known, take, recipe } = servedBy(listOrders(), wish);
+        const orders = listOrders();
+        const { order: known, take, recipe } = servedBy(orders, wish);
 
         if (known) {
             const order = await refreshed(known, wish);
-            refuseShort(order, wish, listOrders());
+            // Takes do not change under this lock, so the list of before the refresh names the same next one.
+            refuseShort(order, wish, orders);
             return { order, isNew: false };
         }
 

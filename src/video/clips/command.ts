@@ -38,7 +38,7 @@ import {
     updateManifestFile,
     visitOverlaps,
 } from "./manifest";
-import { progressReporter } from "./progress";
+import { liveProgressReporter, progressReporter } from "./progress";
 import { CLIP_PROVIDERS } from "./providers";
 import {
     CHAT_SOURCE_IDS,
@@ -870,7 +870,11 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
             reporter.stop(result.status === "saved" ? "Cut saved" : "Cut already there");
             out.log.info(`${result.output} (${formatBytes(result.bytes)})`);
 
-            for (const hole of result.holes) {
+            if (result.holes === null) {
+                out.log.warn("Whether this cut has holes was not written down: cut it again with --force to check");
+            }
+
+            for (const hole of result.holes ?? []) {
                 const span = `${formatTimecode(hole.fromSec)}-${formatTimecode(hole.toSec)}`;
                 const why = {
                     lost: `is missing: ${provider.label} no longer has these parts`,
@@ -934,6 +938,11 @@ async function runDownloadChat(provider: ClipProvider, input: string, flags: Cha
             if (vod.live) {
                 const output = resolve(flags.out ?? chatFileName({ vod, fromSec: 0, toSec: vod.durationSec }));
                 mkdirSync(dirname(output), { recursive: true });
+                const reporter = liveProgressReporter({
+                    title: `Live chat of ${escapeTerminalControls(vod.title)}`,
+                    json: Boolean(flags.json),
+                    progress: Boolean(flags.progress),
+                });
                 const saved = await recordLiveChat({
                     recording,
                     source,
@@ -941,7 +950,9 @@ async function runDownloadChat(provider: ClipProvider, input: string, flags: Cha
                     force: Boolean(flags.force),
                     lookUp: () => provider.fetchVod(vod.id, signal),
                     signal,
+                    onProgress: reporter.report,
                 });
+                reporter.stop(`${saved.messages} messages`);
 
                 if (flags.json) {
                     out.result({ provider: provider.id, vodId: vod.id, vodPageUrl: vod.pageUrl, ...saved });

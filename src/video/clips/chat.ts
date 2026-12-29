@@ -321,7 +321,14 @@ export async function recordLiveChat({
     const live = `${output}.live`;
     const { vod } = recording;
     const chat = { chatOf: `${vod.provider}:${vod.id}`, fromSec: 0, toSec: null };
-    const isStale = isFromOlderReader(readRecord(live), chat);
+    const known = readRecord(live);
+
+    // Looked at before anything is read or cut: the saved lines of one stream never get those of another.
+    if (known && known.chatOf !== chat.chatOf && regularFileBytes(live) > 0) {
+        throw new Error(`${live} holds the chat of another recording; move it away or pass another --out`);
+    }
+
+    const isStale = isFromOlderReader(known, chat);
     const seen = new Set<string>();
     let doneToSec = 0;
 
@@ -340,7 +347,12 @@ export async function recordLiveChat({
     }
 
     const record = { ...chat, source: source.id, version: source.version };
-    let isRecorded = false;
+
+    // Before the first line, so no run stopped at any point leaves lines that nobody can name. A stale record stays
+    // until everything is read again, so a stopped run reads it all once more.
+    if (!isStale) {
+        writeRecord(live, record);
+    }
 
     for (;;) {
         const now = await lookUp();
@@ -354,12 +366,6 @@ export async function recordLiveChat({
         }
 
         appendFileSync(live, linesOf(fresh.map((message) => SafeJSON.stringify(message))));
-
-        // A stale record stays until everything is read again, so a stopped run reads it all once more.
-        if (!isRecorded && !isStale) {
-            writeRecord(live, record);
-            isRecorded = true;
-        }
 
         // A quiet stretch writes nothing; the time still says that somebody is recording this stream.
         const writtenAt = new Date();
