@@ -116,6 +116,22 @@ describe("acquireRemoteAudio", () => {
         await acquired.cleanup();
     });
 
+    it("says that a video has no sound instead of printing what ffmpeg says", async () => {
+        const acquire = (message: string) =>
+            tempDir().then((dir) =>
+                acquireRemoteAudio(
+                    { driver: "direct", url: "https://cdn.example.com/silent.mp4" },
+                    {
+                        dir,
+                        fetch: async () => new Response("video", { headers: { "content-type": "video/mp4" } }),
+                        convert: () => Promise.reject(new Error(message)),
+                    }
+                )
+            );
+        await expect(acquire("ffmpeg failed: Stream map '' matches no streams.")).rejects.toThrow(/no sound track/);
+        await expect(acquire("ffmpeg failed: disk full")).rejects.toThrow(/disk full/);
+    });
+
     it("keeps a direct mp3 without transcoding", async () => {
         const dir = await tempDir();
         let converted = false;

@@ -192,7 +192,16 @@ async function materializeAudio(
         return saved;
     }
 
-    return convert(saved, output);
+    try {
+        return await convert(saved, output);
+    } catch (error) {
+        // ffmpeg's words for a file with a picture and no sound track, common for short clips on X.
+        if (error instanceof Error && /matches no streams/.test(error.message)) {
+            throw new Error("The video has no sound track, so there is nothing to transcribe.", { cause: error });
+        }
+
+        throw error;
+    }
 }
 
 async function convertHls(playlistUrl: string, output: string, convert: MediaConvert): Promise<string> {
