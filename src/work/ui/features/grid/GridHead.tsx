@@ -1,18 +1,20 @@
 /**
- * The column heads of the grid, on the kit row's own geometry so every name stands over its cells. A head sorts on a
+ * The column heads of the list, on the row's own flex line so every name stands over its cells. A head sorts on a
  * press (Shift adds it as one more key), says its order to a screen reader (aria-sort), drags to another place among
- * the trailing heads, and its right edge drags the column wider or narrower (a double click takes the default back).
+ * the other heads, and its right edge drags the column wider or narrower (a double click takes the default back). The
+ * tags, worker and age heads keep the row's fixed end.
  */
 import { headWords } from "@app/work/ui/features/grid/column-words";
-import { CELL_WIDTH, COLUMN_DETAIL, COLUMN_LABEL, KIT_CELL } from "@app/work/ui/features/grid/columns";
+import { COLUMN_DETAIL, COLUMN_LABEL, cellStyle, rowCells } from "@app/work/ui/features/grid/columns";
 import { type GridColumn, type SortKey, sortWords } from "@app/work/ui/features/grid/rows";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { ArrowDown, ArrowUp } from "@ui/vitrinka/atoms/icons";
 import { KICKER_FACE } from "@ui/vitrinka/atoms/text";
-import { type DragEvent, type KeyboardEvent, type PointerEvent, useRef, useState } from "react";
+import { Circle } from "lucide-react";
+import { type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from "react";
 
 export interface GridHeadProps {
-    /** The shown trailing columns, in order. */
+    /** Every shown column, in order. */
     columns: readonly GridColumn[];
     sorting: readonly SortKey[];
     /** Absent: the heads do not sort (the tree keeps its own order). */
@@ -129,11 +131,14 @@ export function GridHead({ columns, sorting, onSort, widthOf, onResize, onMove, 
     const [dragging, setDragging] = useState<GridColumn>();
     const [over, setOver] = useState<{ column: GridColumn; after: boolean }>();
     const several = sorting.length > 1;
+    const cells = rowCells(columns);
+    /** The end of the row is in a fixed order, so only the heads before it drag. */
+    const movable = (column: GridColumn) => column !== "tags" && column !== "worker" && column !== "updated";
 
-    const label = (column: GridColumn) => {
+    const label = (column: GridColumn, mark?: ReactNode) => {
         const at = sorting.findIndex((key) => key.id === column);
         const key = sorting[at];
-        const words = (
+        const words = mark ?? (
             <span className="kit-head-label truncate" style={CUT_WORDS}>
                 {headWords(column)}
             </span>
@@ -203,9 +208,9 @@ export function GridHead({ columns, sorting, onSort, widthOf, onResize, onMove, 
             event.preventDefault();
 
             if (dragging !== undefined && over !== undefined) {
-                const at = columns.indexOf(over.column);
-                const before = over.after ? columns[at + 1] : over.column;
-                onMove(dragging, before === dragging ? columns[at + 2] : before);
+                const at = cells.indexOf(over.column);
+                const before = over.after ? cells[at + 1] : over.column;
+                onMove(dragging, before === dragging ? cells[at + 2] : before);
             }
 
             setDragging(undefined);
@@ -214,83 +219,81 @@ export function GridHead({ columns, sorting, onSort, widthOf, onResize, onMove, 
     });
 
     return (
-        <div className="kit-tasks-head min-w-0">
-            <div
-                role="row"
-                aria-label="Column heads"
-                className={cn(
-                    "kit-task kit-task-head kit-rule relative -mx-2 grid h-[var(--row-table)] items-center gap-x-2 px-2",
-                    KICKER_FACE
-                )}
-            >
-                <span role="columnheader" className="kit-task-type flex items-center">
-                    <input
-                        type="checkbox"
-                        className="work-head-pick"
-                        checked={select.checked}
-                        aria-label={select.label}
-                        ref={(el) => {
-                            if (el) {
-                                el.indeterminate = !select.checked && select.indeterminate;
-                            }
-                        }}
-                        onChange={(event) => select.onChange(event.currentTarget.checked)}
-                    />
-                </span>
-                <span
-                    role="columnheader"
-                    aria-sort={onSort ? (sortOf("ref") ?? "none") : undefined}
-                    className="kit-task-key flex items-center"
-                >
-                    <span className="sr-only">Ref</span>
-                </span>
-                <span
-                    role="columnheader"
-                    aria-sort={onSort ? (sortOf("title") ?? "none") : undefined}
-                    className="kit-task-title relative flex min-w-0 items-center"
-                >
-                    {label("title")}
-                    <ResizeEdge column="title" widthOf={widthOf} onResize={onResize} />
-                </span>
-                <span className="kit-task-cells flex items-center gap-x-2">
-                    {columns.map((column) => {
-                        const kit = KIT_CELL[column];
-
-                        if (kit === undefined || CELL_WIDTH[column] === undefined) {
-                            return null;
+        <div
+            role="row"
+            aria-label="Column heads"
+            className={cn(
+                "work-grid-head kit-rule relative -mx-2 flex h-[var(--row-table)] items-center gap-2 px-2",
+                KICKER_FACE
+            )}
+        >
+            <span role="columnheader" className="flex w-4 shrink-0 items-center justify-center">
+                <input
+                    type="checkbox"
+                    className="work-head-pick"
+                    checked={select.checked}
+                    aria-label={select.label}
+                    ref={(el) => {
+                        if (el) {
+                            el.indeterminate = !select.checked && select.indeterminate;
                         }
-
-                        return (
-                            <span
-                                key={column}
-                                role="columnheader"
-                                aria-sort={onSort ? (sortOf(column) ?? "none") : undefined}
-                                className={cn(
-                                    "kit-cell relative cursor-grab",
-                                    dragging === column && "opacity-40",
-                                    over?.column === column && (over.after ? "work-drop-after" : "work-drop-before")
-                                )}
-                                data-cell={kit}
-                                data-region="cell"
-                                draggable
-                                onDragStart={(event) => {
-                                    event.dataTransfer.effectAllowed = "move";
-                                    event.dataTransfer.setData("text/plain", column);
-                                    setDragging(column);
-                                }}
-                                onDragEnd={() => {
-                                    setDragging(undefined);
-                                    setOver(undefined);
-                                }}
-                                {...dropProps(column)}
-                            >
-                                {label(column)}
-                                <ResizeEdge column={column} widthOf={widthOf} onResize={onResize} />
-                            </span>
-                        );
-                    })}
+                    }}
+                    onChange={(event) => select.onChange(event.currentTarget.checked)}
+                />
+            </span>
+            <span className="w-3.5 shrink-0" />
+            <span
+                role="columnheader"
+                aria-sort={onSort ? (sortOf("ref") ?? "none") : undefined}
+                className="w-[var(--row-col-key)] shrink-0"
+            >
+                <span className="sr-only">Ref</span>
+            </span>
+            <span
+                role="columnheader"
+                aria-sort={onSort && columns.includes("state") ? (sortOf("state") ?? "none") : undefined}
+                className="flex w-4 shrink-0 items-center justify-center"
+            >
+                {columns.includes("state") && label("state", <Circle className="size-3 shrink-0" aria-hidden="true" />)}
+            </span>
+            <span
+                role="columnheader"
+                aria-sort={onSort ? (sortOf("title") ?? "none") : undefined}
+                className="flex min-w-40 flex-1 items-center gap-3"
+            >
+                {label("title")}
+                {columns.includes("progress") && label("progress")}
+            </span>
+            {cells.map((column) => (
+                <span
+                    key={column}
+                    role="columnheader"
+                    aria-sort={onSort ? (sortOf(column) ?? "none") : undefined}
+                    className={cn(
+                        "relative flex min-w-0 shrink items-center",
+                        column === "updated" ? "justify-end" : "justify-start",
+                        movable(column) && "cursor-grab",
+                        dragging === column && "opacity-40",
+                        over?.column === column && (over.after ? "work-drop-after" : "work-drop-before")
+                    )}
+                    style={cellStyle(column, "list")}
+                    data-cell={column}
+                    draggable={movable(column)}
+                    onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", column);
+                        setDragging(column);
+                    }}
+                    onDragEnd={() => {
+                        setDragging(undefined);
+                        setOver(undefined);
+                    }}
+                    {...(movable(column) ? dropProps(column) : {})}
+                >
+                    {label(column)}
+                    <ResizeEdge column={column} widthOf={widthOf} onResize={onResize} />
                 </span>
-            </div>
+            ))}
         </div>
     );
 }

@@ -1,7 +1,7 @@
 /**
- * The rows of the grid on the kit's row face: an item row (a grip to drag, drop, tick, inline title edit, a title
- * that is a real link, the verbs on hover), a project row on the page across projects, the quick add row and a group
- * head of the list. Each one carries `data-index`, so the window measures its real height.
+ * The rows of the grid, each one flex line: an item row (tick, severity, ref, state shape, the title with its grip,
+ * caret and progress ring, then the agent chips and the cells), a project row on the page across projects, the quick
+ * add row and a group head of the list. Each one carries `data-index`, so the window measures its real height.
  */
 
 import { KeptLine } from "@app/work/ui/components/DraftLine";
@@ -16,14 +16,25 @@ import { TimeCell } from "@app/work/ui/components/TimeCell";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
 import { snoozeDay, waitSaid } from "@app/work/ui/features/detail/waits-model";
-import { type GridFeatures, groupWords, isProjectNode, kitCellOf, TypeGlyph } from "@app/work/ui/features/grid/columns";
+import {
+    AgentChips,
+    cellStyle,
+    type GridFeatures,
+    gridColumnOf,
+    groupWords,
+    isProjectNode,
+    ProgressRing,
+    rowCells,
+    SeverityBars,
+    TypeGlyph,
+} from "@app/work/ui/features/grid/columns";
 import { useGridContext } from "@app/work/ui/features/grid/context";
 import { type DropZone, type GridItem, refLabel, type Tick } from "@app/work/ui/features/grid/rows";
 import { openPower } from "@app/work/ui/features/power/open";
 import { useFavorites } from "@app/work/ui/features/views/pins";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useKeptField } from "@app/work/ui/lib/drafts";
-import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
+import { typeFace } from "@app/work/ui/lib/vocab";
 import { useDraggable } from "@dnd-kit/core";
 import {
     DropdownMenu,
@@ -41,13 +52,11 @@ import { ITEM_TYPES, type ItemState, type ItemType } from "@genesiscz/utils/work
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { Link } from "@tanstack/react-router";
 import { flexRender, type Row } from "@tanstack/react-table";
-import { type TaskColumn, TaskRow } from "@ui/vitrinka/domain/task-row";
 import { ChevronRight, Ellipsis, GripVertical, Hourglass, Moon, Plus } from "lucide-react";
 import {
     type KeyboardEvent,
     type MouseEvent,
     memo,
-    type ReactNode,
     useCallback,
     useEffect,
     useLayoutEffect,
@@ -59,9 +68,18 @@ import { toast } from "sonner";
 /** How far one level of the tree steps the title in. */
 const INDENT_REM = 1;
 
-/** The kit's title face, on our own control: the title shares its slot with the tree's caret. */
+/** The title, on our own control. The row's bar and wash show the cursor, so the link draws no outline of its own. */
 const TITLE_CLASS =
-    "pm-row-btn kit-task-name min-w-0 truncate rounded-[var(--r-check)] text-left [font:var(--t-ui)] font-medium no-underline outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vk-accent";
+    "pm-row-btn min-w-0 truncate rounded-[var(--r-check)] text-left [font:var(--t-ui)] font-medium no-underline outline-none";
+
+/** A row is one flex line of the density's height (32 or 40 px); `work-grid-row` paints its grounds (grid.module.css). */
+const ROW_CLASS = "work-grid-row relative -mx-2 flex h-[var(--work-row-h)] items-center gap-2 px-2";
+
+/** The places before the title, the same in every row, so refs and states stand in columns. */
+const PICK_SLOT = "work-row-pick flex w-4 shrink-0 items-center justify-center";
+const SEVERITY_SLOT = "flex w-3.5 shrink-0 items-center justify-center";
+const REF_SLOT = "work-row-ref w-[var(--row-col-key)] shrink-0 truncate font-mono text-[0.75rem] text-muted-foreground";
+const STATE_SLOT = "work-row-state flex w-4 shrink-0 items-center justify-center";
 
 const DROP_CLASS: Record<DropZone, string> = {
     before: "shadow-[inset_0_2px_0_0_var(--primary)]",
@@ -86,6 +104,7 @@ export interface ItemRowProps {
     mode: "tree" | "list";
     showType: boolean;
     showRef: boolean;
+    /** The state column is shown: the shape opens the state menu. Hidden, the shape only says the state. */
     showState: boolean;
     tick: Tick;
     focused: boolean;
@@ -378,9 +397,9 @@ export const ItemRow = memo(function ItemRow({
         [measure, setDragRef]
     );
 
-    // The kit's pick is a plain checkbox; a parent with part of its rows ticked shows the mixed mark.
+    // The pick is a plain checkbox; a parent with part of its rows ticked shows the mixed mark.
     useLayoutEffect(() => {
-        const input = own.current?.querySelector<HTMLInputElement>(".kit-lead-pick input");
+        const input = own.current?.querySelector<HTMLInputElement>(".work-row-pick input");
 
         if (input !== null && input !== undefined) {
             input.indeterminate = tick === "some";
@@ -388,15 +407,16 @@ export const ItemRow = memo(function ItemRow({
     });
 
     const canExpand = mode === "tree" && expandable;
-    const trailing: Partial<Record<TaskColumn, ReactNode>> = {};
-
-    for (const cell of row.getVisibleCells()) {
-        const kit = kitCellOf(cell.column.id);
-
-        if (kit !== undefined) {
-            trailing[kit] = flexRender(cell.column.columnDef.cell, cell.getContext());
-        }
-    }
+    const cells = new Map(
+        row
+            .getVisibleCells()
+            .map((cell) => [
+                gridColumnOf(cell.column.id),
+                { id: cell.column.id, node: flexRender(cell.column.columnDef.cell, cell.getContext()) },
+            ])
+    );
+    const trailing = rowCells(row.getVisibleCells().flatMap((cell) => gridColumnOf(cell.column.id) ?? []));
+    const showProgress = cells.has("progress");
 
     const title = editing ? (
         <TitleEditor title={node.title} onDone={(next) => onEditDone(item, next)} />
@@ -444,161 +464,191 @@ export const ItemRow = memo(function ItemRow({
         "data-match": String(node.match),
         "data-drop": dropZone,
         "data-project-row": project ? "true" : undefined,
+        "data-selected": current ? "true" : undefined,
+        "data-focused": focused ? "true" : undefined,
+        "data-checked": tick === "all" ? "true" : tick === "some" ? "mixed" : undefined,
     };
 
-    if (tick === "some") {
-        // The kit shows the pick at rest only on a ticked row; a mixed parent must show its mark too.
-        data["data-checked"] = "mixed";
-    }
+    // A modified click on the title link is the browser's (a new tab), on a tag chip it hides the tag; anywhere else it
+    // selects.
+    const pickClick = (event: MouseEvent<HTMLDivElement>): void => {
+        const onLink =
+            event.target instanceof Element && event.target.closest("[data-row-link], [data-tag-filter]") !== null;
+
+        if (!onLink && !project && (event.shiftKey || event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            event.stopPropagation();
+            onPick(item, event);
+        }
+    };
+
+    // A plain click on the row's own ground opens the item. A click in a menu that the row opened reaches here too
+    // (React bubbles through portals), so the target has to be inside the row and no control.
+    const openClick = (event: MouseEvent<HTMLDivElement>): void => {
+        const { target, currentTarget, defaultPrevented } = event;
+
+        if (
+            project ||
+            editing ||
+            defaultPrevented ||
+            !(target instanceof Element) ||
+            !currentTarget.contains(target) ||
+            target.closest("a, button, input, [role=separator], [role=menuitem], [data-tag-filter]") !== null ||
+            window.getSelection()?.toString()
+        ) {
+            return;
+        }
+
+        onOpen(node.ref);
+    };
 
     return (
-        <TaskRow
-            // A project row is said by its name, not by the key of its row ("project:atlas-api", Z-06).
-            task={{
-                key: project ? node.project : node.ref,
-                title: node.title,
-                stateWord: project ? "Project" : stateFace(node.state).label,
-            }}
-            lead={showState || project ? false : <StateGlyph state={node.state} />}
-            type={
-                showType ? (
-                    project ? (
-                        // The project's own label, as the sidebar, the search and the filters draw it (Y-14).
-                        <LabelIcon kind="project" value={node.project} />
-                    ) : current ? (
-                        <TypeCell item={item} onVerb={onVerb} />
-                    ) : (
-                        <TypeGlyph type={node.type} />
-                    )
-                ) : null
-            }
-            keyCell={showRef && !project ? <RefCell node={node} mode={mode} /> : ""}
-            title={
-                <span
-                    className="work-title-cell flex min-w-0 flex-1 items-center gap-1"
-                    style={mode === "tree" ? { paddingInlineStart: `${node.depth * INDENT_REM}rem` } : undefined}
-                >
-                    {canDrag && !editing ? (
-                        <span
-                            className="work-row-grip relative flex size-4 shrink-0 items-center justify-center text-vk-muted-foreground after:absolute after:-start-1 after:-end-0.5 after:-inset-y-2 after:content-['']"
-                            aria-label={`Drag ${node.title} to another place`}
-                            title="Drag to move it. Alt and an arrow move it too."
-                            {...drag.attributes}
-                            {...drag.listeners}
-                        >
-                            <GripVertical className="size-3.5" />
-                        </span>
-                    ) : (
-                        mode === "tree" && <span aria-hidden="true" className="size-4 shrink-0" />
-                    )}
-                    {mode === "tree" &&
-                        (canExpand ? (
-                            <button
-                                type="button"
-                                className={CARET_CLASS}
-                                aria-expanded={expanded}
-                                aria-label={`${expanded ? "Collapse" : "Expand"} ${node.title}`}
-                                onClick={row.getToggleExpandedHandler()}
-                            >
-                                <ChevronRight
-                                    className={cn("size-3.5 transition-transform", expanded && "rotate-90")}
-                                />
-                            </button>
-                        ) : (
-                            <span aria-hidden="true" className="size-4 shrink-0" />
-                        ))}
-                    {title}
-                    {!editing && path !== undefined && (
-                        // Only the room the title and its badges leave: a zero basis that grows up to the whole path.
-                        <ItemPath
-                            project={allProjects ? node.project : undefined}
-                            steps={path}
-                            className="max-w-max flex-[1_1_0] text-[0.75rem]"
-                        />
-                    )}
-                    {!project && seenTs !== undefined && node.updatedTs > seenTs && (
-                        <span
-                            role="img"
-                            aria-label="Changed since your last look"
-                            title={`Changed ${formatDate(node.updatedTs, "relative")}, after your last look (${formatDate(seenTs, "dayTime")})`}
-                            className="size-1.5 shrink-0 rounded-full bg-[var(--primary)]"
-                            data-changed=""
-                        />
-                    )}
-                    {!project && (
-                        // The row's badges keep their place after the title; in a narrow title cell they shorten to
-                        // their glyph (grid.module.css), so they never push the title to nothing.
-                        <span className="work-row-badges flex flex-none items-center gap-1 empty:hidden">
-                            <BlockedBadge
-                                blockedBy={node.blockedBy}
-                                outside={node.outsideBlockers}
-                                itemRef={node.ref}
-                            />
-                            {node.waiting?.until !== undefined ? (
-                                <SnoozeBadge until={node.waiting.until} state={node.state} />
-                            ) : (
-                                waitBadge === true && node.waiting !== undefined && <WaitBadge wait={node.waiting} />
-                            )}
-                            <ChecksChip checks={node.checks} />
-                        </span>
-                    )}
-                    {deeper && (
-                        <button
-                            type="button"
-                            className="work-count shrink-0 rounded-sm px-1 hover:bg-[var(--work-wash)] hover:text-foreground"
-                            title="This read stops above them. Show only this item and what is under it."
-                            onClick={() => onDive(node.ref)}
-                        >
-                            {node.children} below
-                        </button>
-                    )}
-                    {project ? (
-                        <span className="work-count shrink-0 ps-2">
-                            {node.rollup.open} open of {node.rollup.total}
-                        </span>
-                    ) : (
-                        !editing && <RowVerbs item={item} onVerb={onVerb} />
-                    )}
-                </span>
-            }
-            cells={trailing}
-            onOpen={project ? undefined : () => onOpen(node.ref)}
-            selected={current}
-            focused={focused}
-            checked={tick === "all"}
-            select={
-                project
-                    ? undefined
-                    : {
-                          checked: tick === "all",
-                          onChange: () => onTick(item, tick),
-                          label: `Select ${node.title}`,
-                      }
-            }
+        <div
+            ref={rowRef}
+            role="row"
+            {...data}
             className={cn(
+                ROW_CLASS,
+                !project && "cursor-pointer",
                 !node.match && !project && "opacity-60",
                 project && "font-medium",
                 drag.isDragging && "opacity-40",
                 dropZone && DROP_CLASS[dropZone]
             )}
-            data={data}
-            rowRef={rowRef}
-            rowProps={{
-                onClickCapture: (event: MouseEvent<HTMLDivElement>) => {
-                    // A modified click on the title link is the browser's (a new tab), on a tag chip it hides the tag;
-                    // anywhere else it selects.
-                    const onLink =
-                        event.target instanceof Element &&
-                        event.target.closest("[data-row-link], [data-tag-filter]") !== null;
+            onClickCapture={pickClick}
+            onClick={openClick}
+        >
+            <span role="cell" className={PICK_SLOT}>
+                {!project && (
+                    <input
+                        type="checkbox"
+                        checked={tick === "all"}
+                        aria-label={`Select ${node.title}`}
+                        onChange={() => onTick(item, tick)}
+                        onClick={(event) => event.stopPropagation()}
+                    />
+                )}
+            </span>
+            <span role="cell" className={SEVERITY_SLOT}>
+                {!project && <SeverityBars severity={node.severity} />}
+            </span>
+            <span role="cell" className={REF_SLOT}>
+                {showRef && !project && <RefCell node={node} mode={mode} />}
+            </span>
+            <span role="cell" className={STATE_SLOT}>
+                {project ? null : showState ? cells.get("state")?.node : <StateGlyph state={node.state} />}
+            </span>
+            <span
+                role="cell"
+                className="work-title-cell flex h-full min-w-40 flex-1 items-center gap-1"
+                style={mode === "tree" ? { paddingInlineStart: `${node.depth * INDENT_REM}rem` } : undefined}
+            >
+                {canDrag && !editing ? (
+                    <span
+                        className="work-row-grip relative flex size-4 shrink-0 items-center justify-center text-vk-muted-foreground after:absolute after:-start-1 after:-end-0.5 after:-inset-y-2 after:content-['']"
+                        aria-label={`Drag ${node.title} to another place`}
+                        title="Drag to move it. Alt and an arrow move it too."
+                        {...drag.attributes}
+                        {...drag.listeners}
+                    >
+                        <GripVertical className="size-3.5" />
+                    </span>
+                ) : (
+                    mode === "tree" && <span aria-hidden="true" className="size-4 shrink-0" />
+                )}
+                {mode === "tree" &&
+                    (canExpand ? (
+                        <button
+                            type="button"
+                            className={CARET_CLASS}
+                            aria-expanded={expanded}
+                            aria-label={`${expanded ? "Collapse" : "Expand"} ${node.title}`}
+                            onClick={row.getToggleExpandedHandler()}
+                        >
+                            <ChevronRight className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
+                        </button>
+                    ) : (
+                        <span aria-hidden="true" className="size-4 shrink-0" />
+                    ))}
+                {showType &&
+                    (project ? (
+                        // The project's own label, as the sidebar, the search and the filters draw it (Y-14).
+                        <LabelIcon kind="project" value={node.project} />
+                    ) : node.type === "task" ? null : current ? (
+                        <TypeCell item={item} onVerb={onVerb} />
+                    ) : (
+                        <TypeGlyph type={node.type} />
+                    ))}
+                {title}
+                {!editing && showProgress && !project && <ProgressRing node={node} />}
+                {!editing && path !== undefined && (
+                    // Only the room the title and its badges leave: a zero basis that grows up to the whole path.
+                    <ItemPath
+                        project={allProjects ? node.project : undefined}
+                        steps={path}
+                        className="max-w-max flex-[1_1_0] text-[0.75rem]"
+                    />
+                )}
+                {!project && seenTs !== undefined && node.updatedTs > seenTs && (
+                    <span
+                        role="img"
+                        aria-label="Changed since your last look"
+                        title={`Changed ${formatDate(node.updatedTs, "relative")}, after your last look (${formatDate(seenTs, "dayTime")})`}
+                        className="size-1.5 shrink-0 rounded-full bg-[var(--primary)]"
+                        data-changed=""
+                    />
+                )}
+                {!project && (
+                    // The row's badges keep their place after the title; in a narrow title cell they shorten to
+                    // their glyph (grid.module.css), so they never push the title to nothing.
+                    <span className="work-row-badges flex flex-none items-center gap-1 empty:hidden">
+                        <BlockedBadge blockedBy={node.blockedBy} outside={node.outsideBlockers} itemRef={node.ref} />
+                        {node.waiting?.until !== undefined ? (
+                            <SnoozeBadge until={node.waiting.until} state={node.state} />
+                        ) : (
+                            waitBadge === true && node.waiting !== undefined && <WaitBadge wait={node.waiting} />
+                        )}
+                        <ChecksChip checks={node.checks} />
+                    </span>
+                )}
+                {deeper && (
+                    <button
+                        type="button"
+                        className="work-count shrink-0 rounded-sm px-1 hover:bg-[var(--work-wash)] hover:text-foreground"
+                        title="This read stops above them. Show only this item and what is under it."
+                        onClick={() => onDive(node.ref)}
+                    >
+                        {node.children} below
+                    </button>
+                )}
+                {project ? (
+                    <span className="work-count shrink-0 ps-2">
+                        {node.rollup.open} open of {node.rollup.total}
+                    </span>
+                ) : (
+                    !editing && <RowVerbs item={item} onVerb={onVerb} />
+                )}
+            </span>
+            {!project && <AgentChips node={node} />}
+            {trailing.map((column) => {
+                const cell = cells.get(column);
 
-                    if (!onLink && !project && (event.shiftKey || event.metaKey || event.ctrlKey)) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        onPick(item, event);
-                    }
-                },
-            }}
-        />
+                return cell === undefined ? null : (
+                    <span
+                        key={cell.id}
+                        role="cell"
+                        className={cn(
+                            "work-cell flex min-w-0 shrink items-center",
+                            column === "updated" ? "justify-end" : "justify-start"
+                        )}
+                        style={cellStyle(column, mode)}
+                        data-cell={column}
+                    >
+                        {cell.node}
+                    </span>
+                );
+            })}
+        </div>
     );
 });
 
@@ -652,11 +702,16 @@ export function AddRow({
     }, [place]);
 
     return (
-        <TaskRow
-            task={{ key: "", title: "" }}
-            lead={false}
-            keyCell=""
-            type={
+        <div ref={measure} role="row" data-index={index} data-add="true" className={ROW_CLASS}>
+            <span role="cell" className={PICK_SLOT} />
+            <span role="cell" className={SEVERITY_SLOT} />
+            <span role="cell" className={REF_SLOT} />
+            <span role="cell" className={STATE_SLOT} />
+            <span
+                role="cell"
+                className="flex min-w-0 flex-1 items-center gap-1"
+                style={mode === "tree" ? { paddingInlineStart: `calc(${depth * INDENT_REM}rem + 1.25rem)` } : undefined}
+            >
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <button
@@ -676,13 +731,8 @@ export function AddRow({
                         ))}
                     </DropdownMenuContent>
                 </DropdownMenu>
-            }
-            title={
                 <form
                     className="flex min-w-0 flex-1 items-center"
-                    style={
-                        mode === "tree" ? { paddingInlineStart: `calc(${depth * INDENT_REM}rem + 1.25rem)` } : undefined
-                    }
                     onSubmit={(event) => {
                         event.preventDefault();
                         const words = title.trim();
@@ -749,10 +799,8 @@ export function AddRow({
                         </div>
                     )}
                 </form>
-            }
-            data={{ "data-index": index, "data-add": "true" }}
-            rowRef={measure}
-        />
+            </span>
+        </div>
     );
 }
 
@@ -789,7 +837,7 @@ export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
             ref={measure}
             role="row"
             data-index={index}
-            className="kit-row relative -mx-2 flex min-h-[var(--row-list)] items-center gap-2 px-2"
+            className={ROW_CLASS}
             style={{ paddingInlineStart: `calc(${row.depth * INDENT_REM}rem + 0.5rem)` }}
         >
             <button
