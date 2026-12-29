@@ -26,10 +26,10 @@ import { machineSettingPath, machineSettingValue, setMachineSetting } from "@gen
 import { openWorkDb, withWorkDb } from "@genesiscz/utils/work/store/db";
 import type { Command } from "commander";
 import { openLegacySource } from "../adapters/legacy-source";
-import { callWorkDoor, routeHere } from "../doors";
+import { callWorkDoor, movedStore, routeHere } from "../doors";
 import { checkWork, type DoctorReport } from "../lib/doctor";
 import { batchHelp } from "./batch-help";
-import { cliDoor } from "./emit";
+import { cliDoorFor } from "./emit";
 import { registerStoreCommand } from "./store";
 
 const FORMAT_OPTIONS = [
@@ -89,8 +89,8 @@ function formatFlags(extra: Record<string, unknown>): FormatFlags {
     };
 }
 
-function emitAs<T>(reply: Reply<T>, formatter: Formatter<T>, flags: FormatFlags): void {
-    emit(reply, formatter, flags, cliDoor);
+function emitAs<T>(reply: Reply<T>, formatter: Formatter<T>, flags: FormatFlags, store?: string): void {
+    emit(reply, formatter, flags, cliDoorFor(store));
 }
 
 /** Runs one method of `workApi` for the CLI and prints its reply. */
@@ -142,13 +142,21 @@ export async function runMethod(
 
     if (method === "finish") {
         const project = typeof params.project === "string" ? params.project : undefined;
-        const remote =
-            routeHere({ ...(store !== undefined ? { store } : {}), ...(project !== undefined ? { project } : {}) })
-                .kind !== "local";
+        const ask = { ...(store !== undefined ? { store } : {}), ...(project !== undefined ? { project } : {}) };
+        const route = routeHere(ask);
+        const remote = route.kind !== "local";
         const prepared = await prepareFinish(params, extra.runCheck === true, cliFinishIo({ remote }));
 
         if ("refused" in prepared) {
-            emitAs(prepared.refused, workFormatters().finish, formatFlags(extra));
+            emitAs(prepared.refused, workFormatters().finish, formatFlags(extra), store);
+            return;
+        }
+
+        // The check and the typed proof took time; a broken route is refused by the door itself.
+        const moved = route.kind === "broken" ? undefined : movedStore("finish", route, ask);
+
+        if (moved !== undefined) {
+            emitAs(moved, workFormatters().finish, formatFlags(extra), store);
             return;
         }
 
@@ -166,7 +174,7 @@ export async function runMethod(
     });
     // The formatter of this method; the door returns its reply as unknown, so the door widens the formatter.
     const formatter = formatters[method] as Formatter<unknown>;
-    emitAs(reply, formatter, formatFlags(extra));
+    emitAs(reply, formatter, formatFlags(extra), store);
 }
 
 const fileFormatter = defineFormatter<{ file: string }>({ text: (d) => [`wrote ${d.file}`] });

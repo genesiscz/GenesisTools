@@ -13,9 +13,9 @@ import { workFormatters } from "@genesiscz/utils/work/formatters";
 import type { Command } from "commander";
 import type { ZodType } from "zod";
 import { actorHere } from "../adapters/actor";
-import { callWorkDoor, depositWorkDoor, routeHere } from "../doors";
+import { callWorkDoor, depositWorkDoor, movedStore, routeHere } from "../doors";
 import { hasApiToken } from "../lib/connector-setup";
-import { cliDoor } from "./emit";
+import { cliDoorFor } from "./emit";
 
 interface ApiDeposited {
     connector: string;
@@ -25,15 +25,21 @@ interface ApiDeposited {
     use: boolean;
 }
 
-const depositFormatter = defineFormatter<ApiDeposited>({
-    text: (d) => [
-        d.saved ? `saved the token of ${d.connector} in the vault` : `kept the saved token of ${d.connector}`,
-        `set the API door of ${d.connector} for ${d.project}: ${d.baseUrl}`,
-        d.use
-            ? "the API is now the way in use"
-            : `the way in use did not change; ${toolCommand("work connector use", d.connector, "--project", d.project, "--way", "api")} switches to the API`,
-    ],
-});
+/** The flag a follow-up command needs to reach the store this command was given. */
+function storeArgs(store: string | undefined): string[] {
+    return store === undefined ? [] : ["--store", store];
+}
+
+const depositFormatter = (store: string | undefined) =>
+    defineFormatter<ApiDeposited>({
+        text: (d) => [
+            d.saved ? `saved the token of ${d.connector} in the vault` : `kept the saved token of ${d.connector}`,
+            `set the API door of ${d.connector} for ${d.project}: ${d.baseUrl}`,
+            d.use
+                ? "the API is now the way in use"
+                : `the way in use did not change; ${toolCommand("work connector use", d.connector, "--project", d.project, "--way", "api", ...storeArgs(store))} switches to the API`,
+        ],
+    });
 
 /** A method's reply, its data checked against the method's own result schema. */
 function typed<T>(reply: Reply<unknown>, schema: ZodType<T>): Reply<T> {
@@ -91,7 +97,12 @@ export function registerConnectorCommand(program: Command): void {
                 { connector: id, project: projectOf(opts) },
                 { store: opts.store }
             );
-            emit(typed(reply, workMethods.connectorShow.result), workFormatters().connectorShow, opts, cliDoor);
+            emit(
+                typed(reply, workMethods.connectorShow.result),
+                workFormatters().connectorShow,
+                opts,
+                cliDoorFor(opts.store)
+            );
         });
 
     connector
@@ -109,7 +120,12 @@ export function registerConnectorCommand(program: Command): void {
                 { connector: id, project: projectOf(opts) },
                 { store: opts.store }
             );
-            emit(typed(reply, workMethods.connectorCheck.result), workFormatters().connectorCheck, opts, cliDoor);
+            emit(
+                typed(reply, workMethods.connectorCheck.result),
+                workFormatters().connectorCheck,
+                opts,
+                cliDoorFor(opts.store)
+            );
         });
 
     connector
@@ -120,6 +136,7 @@ export function registerConnectorCommand(program: Command): void {
         .option("--way <id>", "the way to use, as connector show lists it (tracker: mcp or api)")
         .option("--on", "turn the connector on for the project")
         .option("--off", "turn the connector off for the project")
+        .option("--request-id <id>", "a repeat with the same id returns the stored reply and writes nothing")
         .option("--store <name>", "the store to call: local, or a joined one (default: the project's)")
         .option("--json", "print the reply object as JSON")
         .action(
@@ -131,6 +148,7 @@ export function registerConnectorCommand(program: Command): void {
                     on?: boolean;
                     off?: boolean;
                     store?: string;
+                    requestId?: string;
                     json?: boolean;
                 }
             ) => {
@@ -139,7 +157,7 @@ export function registerConnectorCommand(program: Command): void {
                         failReply("connectorUse", [errorDiagnostic("BAD_FLAGS", "Give --on or --off, not both.")]),
                         workFormatters().connectorUse,
                         opts,
-                        cliDoor
+                        cliDoorFor(opts.store)
                     );
                     return;
                 }
@@ -153,9 +171,14 @@ export function registerConnectorCommand(program: Command): void {
                         ...(opts.way !== undefined ? { way: opts.way } : {}),
                         ...(enabled !== undefined ? { enabled } : {}),
                     },
-                    { store: opts.store }
+                    { store: opts.store, ...(opts.requestId !== undefined ? { request: opts.requestId } : {}) }
                 );
-                emit(typed(reply, workMethods.connectorUse.result), workFormatters().connectorUse, opts, cliDoor);
+                emit(
+                    typed(reply, workMethods.connectorUse.result),
+                    workFormatters().connectorUse,
+                    opts,
+                    cliDoorFor(opts.store)
+                );
             }
         );
 
@@ -176,13 +199,16 @@ export function registerConnectorCommand(program: Command): void {
                 opts: { baseUrl?: string; project?: string; use?: boolean; store?: string; json?: boolean }
             ) => {
                 const project = projectOf(opts);
+                const ask = { ...(opts.store !== undefined ? { store: opts.store } : {}), project };
+                // The one store this command reads and writes; the door below routes the same way.
+                const route = routeHere(ask);
                 const shown = typed(
                     await callWorkDoor("connectorShow", { connector: id, project }, { store: opts.store }),
                     workMethods.connectorShow.result
                 );
 
                 if (!shown.ok) {
-                    emit(shown, depositFormatter, opts, cliDoor);
+                    emit(shown, depositFormatter(opts.store), opts, cliDoorFor(opts.store));
                     return;
                 }
 
@@ -194,12 +220,12 @@ export function registerConnectorCommand(program: Command): void {
                         failReply("connector api", [
                             errorDiagnostic(
                                 "NO_ADDRESS",
-                                `No address is saved for ${id} in ${project}. Give one: ${toolCommand("work connector api", id, "--base-url", "https://tracker.example")}`
+                                `No address is saved for ${id} in ${project}. Give one: ${toolCommand("work connector api", id, "--project", project, "--base-url", "https://tracker.example", ...storeArgs(opts.store))}`
                             ),
                         ]),
-                        depositFormatter,
+                        depositFormatter(opts.store),
                         opts,
-                        cliDoor
+                        cliDoorFor(opts.store)
                     );
                     return;
                 }
@@ -207,9 +233,17 @@ export function registerConnectorCommand(program: Command): void {
                 const use = opts.use === true;
                 // Enter keeps a token only when the vault has one for this address; another host has its own.
                 // A server's vault is not this one, so there the reply of the server says whether it keeps a token.
-                const local = routeHere({ store: opts.store, project }).kind === "local";
+                const local = route.kind === "local";
                 const kept = local ? await hasApiToken(id, baseUrl) : savedApi.saved && savedApi.baseUrl === baseUrl;
                 const token = await readToken(kept);
+                // The prompt takes time: the token must not go to a store other than the one the address came from.
+                const moved = movedStore("connector api", route, ask);
+
+                if (moved !== undefined) {
+                    emit(moved, depositFormatter(opts.store), opts, cliDoorFor(opts.store));
+                    return;
+                }
+
                 const deposited = await depositWorkDoor(
                     { kind: "connector-api-token", connector: id, project, baseUrl, use },
                     token,
@@ -219,9 +253,9 @@ export function registerConnectorCommand(program: Command): void {
                     deposited.ok
                         ? { ...deposited, data: { connector: id, project, baseUrl, saved: deposited.data.saved, use } }
                         : deposited,
-                    depositFormatter,
+                    depositFormatter(opts.store),
                     opts,
-                    cliDoor
+                    cliDoorFor(opts.store)
                 );
             }
         );

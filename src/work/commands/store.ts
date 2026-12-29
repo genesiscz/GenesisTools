@@ -15,7 +15,15 @@ import type { Command } from "commander";
 import { z } from "zod";
 import { actorHere } from "../adapters/actor";
 import { carriesTokenSafely } from "../connectors/tracker/vitrinka-api";
-import { LOCAL_STORE, loadStores, STORE_NAME, storesPath, storeTokenPath, updateStores } from "../lib/stores";
+import {
+    LOCAL_STORE,
+    loadStores,
+    STORE_NAME,
+    storesPath,
+    storeTokenPath,
+    updateStores,
+    withStoreNameLock,
+} from "../lib/stores";
 import { cliDoor } from "./emit";
 
 const log = logger.child({ component: "work:store" });
@@ -57,6 +65,13 @@ export async function joinStore(input: { url: string; name: string; code: string
         return refuse(verb, "BAD_ADDRESS", `The address must be https, or http to this machine; not ${input.url}.`);
     }
 
+    // One join of a name at a time: the second sees the entry of the first, and keeps its invite code.
+    return withStoreNameLock(name, () => redeemAndSave({ url, name, code: input.code }));
+}
+
+async function redeemAndSave(input: { url: string; name: string; code: string }): Promise<Reply<JoinedStore>> {
+    const verb = "store join";
+    const { url, name } = input;
     const loaded = loadStores();
 
     if (loaded.kind === "broken") {
@@ -90,7 +105,11 @@ export async function joinStore(input: { url: string; name: string; code: string
         }
 
         if (error instanceof WorkOfflineError) {
-            return refuse(verb, "STORE_OFFLINE", `No answer from ${url}.`);
+            return refuse(
+                verb,
+                "STORE_OFFLINE",
+                `No answer from ${url}. If the code no longer works, a device was made: remove it there under Account.`
+            );
         }
 
         // The parse error of an answer can quote it, token included; only its kind is logged.
@@ -113,15 +132,26 @@ export async function joinStore(input: { url: string; name: string; code: string
         });
     } catch (error) {
         // A device that this machine cannot keep must not stay live on the server.
-        await deviceClient(url, async () => token)
-            .leave()
-            .catch((leaveError: unknown) => log.warn({ err: leaveError }, "work store join: the device stays live"));
+        let undone = true;
+
+        try {
+            await deviceClient(url, async () => token).leave();
+        } catch (leaveError) {
+            undone = false;
+            log.warn({ err: leaveError }, "work store join: the device stays live");
+        }
+
+        try {
+            await (await secrets()).delete(storeTokenPath(name));
+        } catch (vaultError) {
+            log.warn({ err: vaultError, store: name }, "work store join: the token stays in the vault");
+        }
+
         const reason = error instanceof Error ? error.message : String(error);
-        return refuse(
-            verb,
-            "NOT_SAVED",
-            `Joined, but this machine could not save it, so the join was undone: ${reason}`
-        );
+        const outcome = undone
+            ? "so the join was undone"
+            : "and the server did not end the new device; remove it there under Account";
+        return refuse(verb, "NOT_SAVED", `Joined, but this machine could not save it, ${outcome}: ${reason}`);
     }
 
     return okReply(verb, { name, url, person: joined.person.handle, access: joined.access });
@@ -197,6 +227,11 @@ export interface LeftStore {
 
 /** Ends this machine's device on the server and forgets the store. The bindings stay, so nothing turns local. */
 export async function leaveStore(name: string): Promise<Reply<LeftStore>> {
+    // Under the name's lock, so a join of the same name cannot lose its new token to this leave.
+    return withStoreNameLock(name, () => endAndForget(name));
+}
+
+async function endAndForget(name: string): Promise<Reply<LeftStore>> {
     const verb = "store leave";
     const loaded = loadStores();
 
@@ -245,9 +280,11 @@ const usedFormatter = defineFormatter<{ name: string; project: string }>({
     text: (d) => [`the project ${d.project} uses the ${d.name === LOCAL_STORE ? "local store" : `store ${d.name}`}`],
 });
 
-const listFormatter = defineFormatter<{ stores: ListedStore[]; unbound: { project: string; store: string }[] }>({
+export const listFormatter = defineFormatter<{ stores: ListedStore[]; unbound: { project: string; store: string }[] }>({
     text: (d) => [
-        ...(d.stores.length === 0 ? ["no joined store; every project is local"] : []),
+        ...(d.stores.length > 0
+            ? []
+            : [d.unbound.length === 0 ? "no joined store; every project is local" : "no joined store"]),
         ...d.stores.map((s) => `${s.name}  ${s.url}  as ${s.person}  projects: ${s.projects.join(", ") || "none"}`),
         ...d.unbound.map((u) => `${u.project} is bound to ${u.store}, which is not joined: its calls are refused`),
     ],

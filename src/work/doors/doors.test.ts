@@ -5,9 +5,10 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import * as security from "@genesiscz/utils/security";
 import type { WorkDoorCall } from "@genesiscz/utils/work/door";
-import { joinStore, leaveStore, listStores, useStore } from "../commands/store";
+import { cliDoorFor } from "../commands/emit";
+import { joinStore, leaveStore, listFormatter, listStores, useStore } from "../commands/store";
 import { emptyStores, loadStores, storesPath, storeTokenPath, updateStores } from "../lib/stores";
-import { callWorkDoor, depositWorkDoor } from "./index";
+import { callWorkDoor, depositWorkDoor, movedStore, routeHere } from "./index";
 import { routeOf } from "./route";
 
 const URL_WORK = "https://work.example.com";
@@ -198,7 +199,137 @@ describe("callWorkDoor", () => {
     });
 });
 
+describe("a call that names projects", () => {
+    /** A click in the hub from a folder whose project is bound to nothing. */
+    const UNBOUND: WorkDoorCall = { caller: { kind: "surface", project: "Folder", surface: "hub" } };
+
+    test("projects, a tag scope and a batch call route as project does", async () => {
+        fakeServer(() => okAnswer());
+
+        await callWorkDoor("facets", { projects: [PROJECT] }, UNBOUND);
+        await callWorkDoor("tagSet", { name: "ui", scope: PROJECT }, UNBOUND);
+        await callWorkDoor(
+            "batch",
+            {
+                calls: [
+                    { method: "add", params: { title: "a", project: PROJECT } },
+                    { method: "comment", params: { ref: "$1", text: "b" } },
+                ],
+            },
+            UNBOUND
+        );
+
+        expect(sent.map((request) => request.url.split("/").at(-1))).toEqual(["facets", "tagSet", "batch"]);
+    });
+
+    test("projects of different stores are refused, and nothing is sent", async () => {
+        fakeServer(() => okAnswer());
+
+        expect(codes(await callWorkDoor("facets", { projects: [PROJECT, "Folder"] }, UNBOUND))).toEqual([
+            "STORE_MIXED",
+        ]);
+        const calls = [
+            { method: "add", params: { title: "a", project: PROJECT } },
+            { method: "add", params: { title: "b" } },
+        ];
+        expect(codes(await callWorkDoor("batch", { calls }, UNBOUND))).toEqual(["STORE_MIXED"]);
+        expect(sent).toEqual([]);
+    });
+
+    test("a command that waited is refused when its project moved to another store", async () => {
+        const ask = { project: "Moving" };
+        const before = routeHere(ask);
+        expect(movedStore("connector api", before, ask)).toBeUndefined();
+
+        await updateStores((file) => {
+            file.projects.Moving = { store: "team" };
+        });
+
+        expect(movedStore("connector api", before, ask)).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "STORE_CHANGED" }],
+        });
+    });
+
+    test("an offline deposit asks for no request id", async () => {
+        fakeServer(() => ({}), 5);
+        const slot = {
+            kind: "connector-api-token" as const,
+            connector: "tracker",
+            project: PROJECT,
+            baseUrl: "https://tracker.example",
+        };
+
+        const reply = await depositWorkDoor(slot, "dana-secret", HUB);
+
+        expect(codes(reply)).toEqual(["STORE_OFFLINE"]);
+        expect(reply.diagnostics[0]?.message).toContain("saving the same one again is safe");
+        expect(reply.diagnostics[0]?.message).not.toContain("--request-id");
+    });
+
+    test("a next action keeps the store the command was given", () => {
+        const call = { method: "show", params: { ref: "w_a" } };
+
+        expect(cliDoorFor("team").commandOf(call)).toEndWith(" --store team");
+        expect(cliDoorFor(undefined).commandOf(call)).not.toContain("--store");
+    });
+});
+
 describe("tools work store", () => {
+    const redeemed = (token: string) => ({
+        person: { id: "p_alice000", handle: "alice", name: "Alice" },
+        access: "member",
+        device: "d3",
+        token,
+    });
+
+    test("two joins of one name redeem one code", async () => {
+        fakeServer((request) => (request.url.endsWith("/redeem") ? redeemed("gtwork_alice-twice-token") : {}));
+
+        const replies = await Promise.all([
+            joinStore({ url: URL_WORK, name: "twice", code: "AAAA1111" }),
+            joinStore({ url: URL_WORK, name: "twice", code: "BBBB2222" }),
+        ]);
+
+        expect(replies.map((reply) => reply.ok).sort()).toEqual([false, true]);
+        expect(replies.flatMap(codes)).toEqual(["STORE_EXISTS"]);
+        expect(sent.filter((request) => request.url.endsWith("/redeem")).length).toBe(1);
+        expect((await leaveStore("twice")).ok).toBe(true);
+    });
+
+    test("a join that cannot be saved or ended says the device may stay", async () => {
+        const good = readFileSync(storesPath(), "utf8");
+        restore.push(() => writeFileSync(storesPath(), good));
+        fakeServer((request) => {
+            if (!request.url.endsWith("/redeem")) {
+                throw new Error("connection refused");
+            }
+
+            writeFileSync(storesPath(), "{ not json");
+            return redeemed("gtwork_alice-lost-token");
+        });
+
+        const reply = await joinStore({ url: URL_WORK, name: "lost", code: "CCCC3333" });
+
+        expect(codes(reply)).toEqual(["NOT_SAVED"]);
+        expect(reply.diagnostics[0]?.message).toContain("remove it there under Account");
+        expect(reply.diagnostics[0]?.message).not.toContain("undone");
+        expect(await (await security.secrets()).has(storeTokenPath("lost"))).toBe(false);
+    });
+
+    test("the list claims every project is local only with no binding left", () => {
+        const unbound = [{ project: "Side", store: "side" }];
+
+        const ctx = { tty: false, width: 120 };
+
+        expect(listFormatter.text({ stores: [], unbound: [] }, ctx)).toEqual([
+            "no joined store; every project is local",
+        ]);
+        expect(listFormatter.text({ stores: [], unbound }, ctx)).not.toContain(
+            "no joined store; every project is local"
+        );
+    });
+
     test("join keeps the token in the vault only; leave ends the device and keeps the binding", async () => {
         const token = "gtwork_alice-joined-token";
         fakeServer((request) =>
