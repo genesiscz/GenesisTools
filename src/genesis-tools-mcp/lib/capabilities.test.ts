@@ -225,7 +225,7 @@ describe("the tool group table", () => {
         const unset = enabledToolGroups(TOOL_GROUPS, undefined).map((row) => row.id);
 
         expect(optIn.sort()).toEqual(["alza", "waze"]);
-        expect(unset.sort()).toEqual(["control", "fetch", "jev", "usage", "work"]);
+        expect(unset.sort()).toEqual(["control", "fetch", "jev", "usage", "work", "x"]);
         expect(enabledToolGroups(TOOL_GROUPS, ["question_answer", "jev"]).map((row) => row.id)).toEqual(["jev"]);
     });
 

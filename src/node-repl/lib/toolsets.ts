@@ -95,6 +95,14 @@ export const REPL_TOOLSETS = {
             return new WorkToolset();
         },
     },
+    x: {
+        summary:
+            "Read X (Twitter) posts with their parents, quotes, replies and media, and save their videos and photos.",
+        load: async (): Promise<ReplToolset> => {
+            const { XToolset } = await import("./toolsets/x");
+            return new XToolset();
+        },
+    },
     presets: {
         summary:
             "Save a script that worked as a named preset with parameters, list them, run one again with other values.",
