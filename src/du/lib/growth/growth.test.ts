@@ -1,0 +1,260 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import {
+    appendFileSync,
+    constants,
+    copyFileSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    realpathSync,
+    renameSync,
+    rmSync,
+    statSync,
+    truncateSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Storage } from "@genesiscz/utils/storage";
+import { buildIndex, statePathFor } from "../index/build";
+import { openIndexDbForRead } from "../index/db";
+import { growthLines } from "./commands";
+import { rankBytes, readGrowth, refreshRoots } from "./growth";
+import { decideQuietRun, FULL_WALK_EVERY_MS, FULL_WALK_OVERDUE_MS, OVERDUE_MS, PRESENT_INTERVAL_MS } from "./quiet";
+import { changeGrowthRoots, type GrowthRoot, growthRoots } from "./roots";
+
+const KB = 1024;
+const MB = 1024 * KB;
+const HOUR = 3_600_000;
+const DAY_AGO = new Date(Date.now() - 3 * 24 * HOUR);
+
+/** A file as an earlier day left it: a folder with a fresh file is listed every time and would prove nothing here. */
+function oldFile(path: string, bytes: number): void {
+    writeFileSync(path, Buffer.alloc(bytes, 7));
+    utimesSync(path, DAY_AGO, DAY_AGO);
+}
+
+interface StoredRow {
+    id: number;
+    parent_id: number;
+    name: string;
+    alloc_bytes: number;
+    logical_bytes: number;
+    private_bytes: number;
+    files: number;
+    dirs: number;
+    max_file_bytes: number;
+    newest_mtime_s: number;
+    dir_mtime_ms: number;
+}
+
+/** Every live folder of an index by path, without what two databases may number differently. */
+function storedTree(db: string): Record<string, Omit<StoredRow, "id" | "parent_id" | "name">> {
+    const handle = openIndexDbForRead(db);
+
+    try {
+        const rows = handle
+            .query<StoredRow, []>(
+                `SELECT id, parent_id, name, alloc_bytes, logical_bytes, private_bytes, files, dirs, max_file_bytes,
+                 newest_mtime_s, dir_mtime_ms FROM dirs WHERE (flags & 16) = 0 ORDER BY id`
+            )
+            .all();
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        const pathOf = (row: StoredRow): string => {
+            const parent = byId.get(row.parent_id);
+            return parent ? join(pathOf(parent), row.name) : row.name;
+        };
+        return Object.fromEntries(
+            rows.map((row) => {
+                const { id: _id, parent_id: _parent, name: _name, ...sums } = row;
+                return [pathOf(row), sums];
+            })
+        );
+    } finally {
+        handle.close();
+    }
+}
+
+describe("decideQuietRun", () => {
+    const quiet = { away: true, loadPerCore: 0.3, snapshotAgeMs: 2 * HOUR, fullWalkAgeMs: 24 * HOUR };
+
+    it("takes the cheap snapshot in a quiet moment and the weekly full walk only when nobody is there", () => {
+        expect(decideQuietRun(quiet)).toMatchObject({ run: true, full: false });
+        expect(decideQuietRun({ ...quiet, fullWalkAgeMs: FULL_WALK_EVERY_MS })).toMatchObject({
+            run: true,
+            full: true,
+        });
+        expect(
+            decideQuietRun({
+                ...quiet,
+                away: false,
+                snapshotAgeMs: PRESENT_INTERVAL_MS,
+                fullWalkAgeMs: FULL_WALK_EVERY_MS,
+            })
+        ).toMatchObject({ run: true, full: false });
+    });
+
+    it("leaves someone at work alone while the last snapshot is fresh, and a busy Mac until it is a day old", () => {
+        expect(decideQuietRun({ ...quiet, away: false })).toMatchObject({ run: false });
+        expect(decideQuietRun({ ...quiet, loadPerCore: 1.5 })).toMatchObject({ run: false });
+        expect(decideQuietRun({ ...quiet, loadPerCore: 1.5, snapshotAgeMs: OVERDUE_MS })).toMatchObject({
+            run: true,
+            full: false,
+        });
+    });
+
+    it("never starts the first full walk in front of the user or on a busy Mac", () => {
+        const first = { ...quiet, snapshotAgeMs: null, fullWalkAgeMs: null };
+        expect(decideQuietRun(first)).toMatchObject({ run: true, full: true });
+        expect(decideQuietRun({ ...first, away: false })).toMatchObject({ run: false });
+        expect(decideQuietRun({ ...first, loadPerCore: 2 })).toMatchObject({ run: false });
+    });
+
+    it("stops waiting for an empty chair after three weeks", () => {
+        expect(decideQuietRun({ ...quiet, away: false, fullWalkAgeMs: FULL_WALK_OVERDUE_MS })).toMatchObject({
+            run: true,
+            full: true,
+        });
+    });
+});
+
+describe("growth roots", () => {
+    it("start from the defaults, keep a change, and give every root a database of its own", async () => {
+        const storage = new Storage("du-growth-roots-test");
+        const extra = realpathSync(mkdtempSync(join(tmpdir(), "growth-root-")));
+        const before = await growthRoots(storage);
+        const added = await changeGrowthRoots({ add: [extra] }, storage);
+
+        expect(added.map((root) => root.path)).toEqual([...before.map((root) => root.path), extra]);
+        expect(new Set(added.map((root) => root.db)).size).toBe(added.length);
+        expect((await changeGrowthRoots({ remove: [extra] }, storage)).map((root) => root.path)).toEqual(
+            before.map((root) => root.path)
+        );
+        rmSync(extra, { recursive: true });
+    });
+});
+
+describe.if(process.platform === "darwin")("an incremental index", () => {
+    let base: string;
+    let tree: string;
+    let work: string;
+
+    beforeAll(() => {
+        base = realpathSync(mkdtempSync(join(tmpdir(), "du-growth-")));
+    });
+
+    afterAll(() => {
+        rmSync(base, { recursive: true, force: true });
+    });
+
+    function fresh(name: string): void {
+        tree = join(base, name);
+        work = join(base, `${name}-db`);
+        mkdirSync(work, { recursive: true });
+
+        for (const dir of ["a/deep/er", "b", "c/one", "c/two", "logs", "disk"]) {
+            mkdirSync(join(tree, dir), { recursive: true });
+        }
+
+        for (const path of ["a/1", "a/deep/2", "a/deep/er/3", "b/4", "c/one/5", "c/two/6"]) {
+            oldFile(join(tree, path), 40 * KB);
+        }
+
+        writeFileSync(join(tree, "logs/now.log"), "started\n");
+        oldFile(join(tree, "disk/image.raw"), 2 * MB);
+    }
+
+    const build = (db: string, incremental?: { full?: boolean }) =>
+        buildIndex({ db: join(work, db), root: tree, minDirBytes: 0, snapshotFloor: 0, minFreeBytes: 0, incremental });
+
+    it("equals a fresh full index after every kind of change, and lists only what changed", async () => {
+        fresh("equal");
+        const first = await build("inc.db", {});
+        expect(first.incremental).toMatchObject({ used: false, state: "off" });
+        const again = await build("inc.db", {});
+        // Listed again on purpose: the folder that is written now and the one with a file of 1 MB or more.
+        expect(again.incremental).toMatchObject({ used: true, reused_dirs: again.dirs + 1 - 2 });
+
+        oldFile(join(tree, "a/deep/er/new"), 90 * KB);
+        rmSync(join(tree, "b/4"));
+        renameSync(join(tree, "c/one"), join(tree, "a/moved"));
+        mkdirSync(join(tree, "c/two/brand/new"), { recursive: true });
+        oldFile(join(tree, "c/two/brand/new/7"), 30 * KB);
+        appendFileSync(join(tree, "logs/now.log"), Buffer.alloc(300 * KB, 1));
+        truncateSync(join(tree, "disk/image.raw"), 3 * MB);
+
+        const changed = await build("inc.db", {});
+        await build("full.db");
+
+        expect(changed.incremental?.used).toBe(true);
+        expect(changed.incremental?.reused_dirs).toBeGreaterThan(0);
+        expect(storedTree(join(work, "inc.db"))).toEqual(storedTree(join(work, "full.db")));
+    });
+
+    it("lists everything when asked, when the state does not fit, and when the last full walk is too old", async () => {
+        fresh("full");
+        await build("x.db", {});
+        expect((await build("x.db", { full: true })).incremental).toMatchObject({ used: false, reused_dirs: 0 });
+
+        const db = join(work, "x.db");
+        writeFileSync(statePathFor(db), "not a state file");
+        expect((await build("x.db", {})).incremental).toMatchObject({ used: false, state: "damaged" });
+        expect((await build("x.db", {})).incremental?.used).toBe(true);
+        const options = { db, root: tree, minDirBytes: 0, snapshotFloor: 0, minFreeBytes: 0 };
+        expect((await buildIndex({ ...options, private: false, incremental: {} })).incremental).toMatchObject({
+            used: false,
+            state: "other-options",
+        });
+        expect((await buildIndex({ ...options, incremental: { maxFullAgeMs: 0 } })).incremental?.used).toBe(false);
+    });
+
+    it("leaves no temporary state behind, and writes none for a normal build", async () => {
+        fresh("tidy");
+        await build("plain.db");
+        expect(existsSync(statePathFor(join(work, "plain.db")))).toBe(false);
+        await build("inc.db", {});
+        expect(readdirSync(work).filter((name) => name.includes(".dirs"))).toEqual(["inc.db.dirs"]);
+    });
+
+    it("reports real growth apart from clones, and says when there is nothing to compare", async () => {
+        fresh("report");
+        const root: GrowthRoot = { path: tree, db: join(work, "g.db") };
+        const options = { since: "24h", limit: 20, minDelta: 0 };
+        expect(readGrowth([root], options).baseline_only).toEqual([tree]);
+        await build("g.db", {});
+        expect(growthLines(readGrowth([root], options))[0]).toContain("first snapshot");
+
+        mkdirSync(join(tree, "clones"));
+        copyFileSync(join(tree, "disk/image.raw"), join(tree, "clones/image.raw"), constants.COPYFILE_FICLONE_FORCE);
+        mkdirSync(join(tree, "real"));
+        oldFile(join(tree, "real/video"), 5 * MB);
+        await build("g.db", {});
+
+        const report = readGrowth([root], options);
+        const row = (name: string) => report.rows.find((entry) => entry.path === join(tree, name));
+        expect(row("real")).toMatchObject({
+            status: "new",
+            private_delta: statSync(join(tree, "real/video")).blocks * 512,
+        });
+        expect(row("clones")).toMatchObject({ status: "new", private_delta: 0 });
+        expect(row("clones")?.delta).toBeGreaterThanOrEqual(2 * MB);
+        expect(report.rows[0].path).toBe(join(tree, "real"));
+        expect(report.free_before).toBeGreaterThan(0);
+        expect(growthLines(report).join("\n")).toContain("+5.2 MB");
+    });
+
+    it("refreshes each root into its own database and keeps the snapshot", async () => {
+        fresh("roots");
+        const roots = ["a", "c"].map((name) => ({ path: join(tree, name), db: join(work, `${name}.db`) }));
+        const results = await refreshRoots(roots);
+        expect(results.map((result) => result.root)).toEqual(roots.map((root) => root.path));
+        expect(results.every((result) => result.snapshot_id !== null)).toBe(true);
+    });
+
+    it("ranks a row without private bytes by what du lists", () => {
+        expect(rankBytes({ delta: -7, private_delta: null })).toBe(7);
+        expect(rankBytes({ delta: 100, private_delta: -3 })).toBe(3);
+    });
+});

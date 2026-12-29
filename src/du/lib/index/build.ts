@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { readdirSync, unlinkSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -54,6 +54,12 @@ export interface BuildOptions {
     /** Drop every row first. Needed to point an existing database at another root. */
     reset?: boolean;
     minFreeBytes?: number;
+    /**
+     * Keep a state file beside the database and list only the folders that changed since the last walk (see the state
+     * comment in native/clonesize.c). After `maxFullAgeMs` (default a week) everything is listed once again.
+     * `full` lists everything now and still writes the state.
+     */
+    incremental?: { maxFullAgeMs?: number; full?: boolean };
     /** Give up a folder whose listing makes no progress for this many seconds (default 10; 0 = never). */
     stallSeconds?: number;
     /** Extra environment for the C walker (tests only). */
@@ -71,6 +77,32 @@ export interface BuildOptions {
  */
 export function defaultWalkThreads(withPrivate: boolean): number {
     return Math.min(withPrivate ? 2 : 4, availableParallelism());
+}
+
+/** The walk's directory state belongs to one database: another root or option set would not fit it. */
+export function statePathFor(dbPath: string): string {
+    return `${dbPath}.dirs`;
+}
+
+/** What the state cannot show (a small old file that grows in place) is caught by a full walk this often. */
+export const FULL_WALK_MAX_AGE_MS = 7 * 24 * 3_600_000;
+
+/**
+ * Checking a folder waits for the disk, not for a lock: 1, 2, 4 and 8 walkers took 130, 64, 33 and 25 s for 1.66
+ * million folders, with 33, 33, 34 and 52 s of CPU (2026-12-29, benchmarks-du.md).
+ */
+const INCREMENTAL_THREADS = 8;
+
+/** The state file to start from, or undefined when this walk must list everything. */
+function usableState(db: Database, opts: BuildOptions, now: number): string | undefined {
+    const path = statePathFor(opts.db);
+
+    if (!opts.incremental || opts.incremental.full || opts.reset || !existsSync(path)) {
+        return undefined;
+    }
+
+    const lastFull = Number(getMeta(db, "last_full_walk_at_ms") ?? 0);
+    return now - lastFull < (opts.incremental.maxFullAgeMs ?? FULL_WALK_MAX_AGE_MS) ? path : undefined;
 }
 
 export function progressEvent(p: WalkProgress): ProgressEvent {
@@ -183,6 +215,12 @@ export function applySnapshotRetention(
     return drop.length;
 }
 
+function dropFile(path: string | undefined): void {
+    if (path) {
+        rmSync(path, { force: true });
+    }
+}
+
 function flaggedPaths(nodes: WalkNode[], flag: number): string[] {
     const byId = new Map(nodes.map((n) => [n.i, n]));
     const pathOf = (n: WalkNode): string => {
@@ -204,7 +242,6 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
     const startedAt = now();
     const root = canonicalDir(opts.root);
     const withPrivate = opts.private !== false;
-    const threads = opts.threads ?? defaultWalkThreads(withPrivate);
     const minDirBytes = opts.minDirBytes ?? INDEX_DEFAULTS.minDirBytes;
     const bigFileFloor = opts.bigFileFloor ?? INDEX_DEFAULTS.bigFileFloor;
     const bigFileLimit = opts.bigFileLimit ?? INDEX_DEFAULTS.bigFileLimit;
@@ -230,6 +267,11 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                     );
                 }
 
+                const stateIn = usableState(db, opts, startedAt);
+                const stateOut = opts.incremental ? `${statePathFor(opts.db)}.${process.pid}.tmp` : undefined;
+                const threads =
+                    opts.threads ??
+                    (stateIn ? Math.min(INCREMENTAL_THREADS, availableParallelism()) : defaultWalkThreads(withPrivate));
                 const swept = sweepDeadScans(db, startedAt);
                 const orphans = sweepOrphanTempFiles(toolDataDir("du", "cache"));
                 const options = {
@@ -274,6 +316,8 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                         excludes,
                         includeCloud: opts.includeCloud === true,
                         stallSeconds: opts.stallSeconds,
+                        stateIn,
+                        stateOut,
                         env: opts.walkEnv,
                         signal: opts.signal,
                         onBlocked: (bl) => {
@@ -292,6 +336,7 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                     });
                 } catch (err) {
                     const aborted = opts.signal?.aborted === true;
+                    dropFile(stateOut);
                     finishScan(db, scanId, aborted ? "aborted" : "failed", now());
                     if (aborted) {
                         throw new IndexError("aborted", "The build was cancelled; the previous index is unchanged.");
@@ -301,6 +346,7 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                 }
 
                 if (walk.end.root_errno !== 0 || walk.nodes.length === 0) {
+                    dropFile(stateOut);
                     finishScan(db, scanId, "failed", now());
                     throw new IndexError("walk_failed", `Cannot read ${root} (errno ${walk.end.root_errno}).`);
                 }
@@ -352,12 +398,12 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                     if (opts.snapshot !== false) {
                         snapshotId = scanId;
                         db.run(
-                            "INSERT INTO snapshots (id, taken_at_ms, root, alloc_bytes, files, floor_bytes) VALUES (?, ?, ?, ?, ?, ?)",
-                            [scanId, now(), root, rootNode.a, rootNode.c, snapshotFloor]
+                            "INSERT INTO snapshots (id, taken_at_ms, root, alloc_bytes, files, floor_bytes, free_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            [scanId, now(), root, rootNode.a, rootNode.c, snapshotFloor, freeBytesAt(root)]
                         );
                         db.run(
-                            `INSERT INTO snapshot_dirs (snapshot_id, dir_id, alloc_bytes, logical_bytes, files)
-                         SELECT ?, id, alloc_bytes, logical_bytes, files FROM dirs
+                            `INSERT INTO snapshot_dirs (snapshot_id, dir_id, alloc_bytes, logical_bytes, files, private_bytes)
+                         SELECT ?, id, alloc_bytes, logical_bytes, files, private_bytes FROM dirs
                          WHERE (flags & ${DIR_FLAGS.gone}) = 0 AND alloc_bytes >= ?`,
                             [scanId, snapshotFloor]
                         );
@@ -381,6 +427,7 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                         excludes: SafeJSON.stringify(excludes),
                         include_cloud: opts.includeCloud === true ? "1" : "0",
                         last_build_scan_id: String(scanId),
+                        ...(walk.end.state === "used" ? {} : { last_full_walk_at_ms: String(startedAt) }),
                         tool_version: INDEX_DEFAULTS.toolVersion,
                     };
                     for (const [k, v] of Object.entries(meta)) {
@@ -406,8 +453,15 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                     db.run("COMMIT");
                 } catch (err) {
                     db.run("ROLLBACK");
+                    dropFile(stateOut);
                     finishScan(db, scanId, "failed", now());
                     throw err;
+                }
+
+                if (stateOut && walk.end.state_saved === 1) {
+                    renameSync(stateOut, statePathFor(opts.db));
+                } else {
+                    dropFile(stateOut);
                 }
 
                 const commitAt = now();
@@ -448,6 +502,15 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                     ingest_ms: commitAt - ingestStart,
                     elapsed_ms: doneAt - startedAt,
                     db_bytes: dbBytes(opts.db),
+                    ...(opts.incremental
+                        ? {
+                              incremental: {
+                                  used: walk.end.state === "used",
+                                  reused_dirs: walk.end.reused,
+                                  state: walk.end.state,
+                              },
+                          }
+                        : {}),
                 };
                 log.debug({ ...result, skipped_cloud: undefined, skipped_mounts: undefined }, "index build done");
                 return result;

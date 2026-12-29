@@ -16,6 +16,7 @@ import { registerCloudCommands } from "./lib/cloud-commands";
 import { compressedListing, registerCompressionCommands } from "./lib/compression";
 import { readVolumeInfo, scanPartners, scanWithC, scanWithCFfi } from "./lib/engine";
 import { diffScans, humanBytes, renderDiff, renderHuman, renderPartners, renderTree, renderVolume } from "./lib/format";
+import { registerGrowthCommands } from "./lib/growth/commands";
 import { registerIndexCommands } from "./lib/index/commands";
 import { durationToCutoff, intOpt } from "./lib/options";
 import { type PerformanceMode, performanceOption } from "./lib/performance";
@@ -594,6 +595,7 @@ program
     });
 
 registerIndexCommands(program);
+registerGrowthCommands(program);
 registerCloudCommands(program);
 registerSizeCommand(program);
 
