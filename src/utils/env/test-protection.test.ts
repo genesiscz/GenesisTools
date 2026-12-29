@@ -81,12 +81,13 @@ describe("a run without the test preload", () => {
         expect(unprotectedTestRun({ ...facts, entrypoint: foreign })).toBeNull();
     });
 
-    // The accident of 2026-12-29. HOME is a throwaway here, so a guard that fails hurts nobody.
-    test("bun test --version in a subfolder ends before the first test and writes nothing", () => {
+    // The accident of 2026-12-29, with a file of its own: `--version` ran every test below the folder. HOME is a
+    // throwaway here, so a guard that fails hurts nobody.
+    test("bun test in a subfolder ends before the first test and writes nothing", () => {
         const home = join(folder, "accident-home");
         mkdirSync(home);
         const { NODE_ENV: _node, [TEST_RUNTIME_FLAG]: _flag, GENESIS_TOOLS_HOME: _home, ...rest } = env.getProcessEnv();
-        const run = Bun.spawnSync([process.execPath, "test", "--version"], {
+        const run = Bun.spawnSync([process.execPath, "test", "./envVariables.test.ts"], {
             cwd: import.meta.dir,
             env: { ...rest, HOME: home, NODE_ENV: "development" },
             stdout: "pipe",
@@ -173,8 +174,12 @@ describe("a home in a temporary folder", () => {
         expect(child.exitCode, child.stderr.toString()).toBe(0);
         expect(files.some((name) => /^logs\/\d{4}-\d\d-\d\d\.log$/.test(name))).toBe(true);
         expect(files.filter((name) => name.includes("daily-compress"))).toEqual([]);
-        expect(existsSync(join(home, ".genesis-tools", "bin"))).toBe(false);
-        expect(child.stdout.toString().trim()).toBe(process.execPath);
+
+        // Only macOS checks a program file after its start, so only there the name is left out.
+        if (process.platform === "darwin") {
+            expect(existsSync(join(home, ".genesis-tools", "bin"))).toBe(false);
+            expect(child.stdout.toString().trim()).toBe(process.execPath);
+        }
     });
 });
 
