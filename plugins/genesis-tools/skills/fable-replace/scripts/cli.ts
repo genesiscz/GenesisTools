@@ -222,7 +222,8 @@ const CHECK_LEVELS: readonly CheckLevel[] = ["none", "fast", "full"];
 const VERIFY_CONTROLS = new Map<string, VerifyControl>([["ts", TS_VERIFY_CONTROL]]);
 
 claimControlRun();
-const argv = process.argv.slice(2);
+// The tool and most programs call it a dry run, so both spellings are one flag.
+const argv = process.argv.slice(2).map((arg) => (arg === "--dry-run" ? "--dry" : arg));
 
 /** Stdin can be read once, and the edits door looks into its input before the flags are read. */
 let stdinBytes: Buffer | undefined;

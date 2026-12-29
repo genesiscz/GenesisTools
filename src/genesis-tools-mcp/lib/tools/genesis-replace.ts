@@ -922,8 +922,8 @@ export const GENESIS_REPLACE_DESCRIPTION = [
         'JSON.parse(await tools["mcp__genesis-tools__genesis_replace"](input)). Pass cwd (absolute) and one edit, flat, or ' +
         "edits: an array of edits of any files, which is one transaction. An edit is one of:",
     "- { file, find, replace }: find stands there once, else add count: <n>, all: true or at: <line>. find: { source, " +
-        "flags } is a regex. A find that differs in white space only is taken when one place fits, with a ⚠️ warning.",
-    "- { file, insertAfter | insertBefore: <text of a line>, text } or { file, append }.",
+        "flags } is a regex. A find that differs in white space only is taken when one place fits, with a ⚠️ warning; kind: 'fuzzy' asks for it in Python and YAML too.",
+    "- { file, insertAfter | insertBefore: <text of a line, a part is enough>, text } or { file, append }.",
     "- By name (TS, JS, Swift, PHP): { file, symbol: 'parseRow' or 'Model.reset', part, replace, was }. part: 'body' is " +
         "what stands between the braces (the header, the braces and the doc comment stay), 'signature' the header before " +
         "them, 'params', 'doc' the comment above, 'whole' all of it with comment and attributes. In Markdown: { file, " +
