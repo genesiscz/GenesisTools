@@ -119,9 +119,12 @@ describe("a child or a worker that names no environment", () => {
 
     test("gets the sandbox home from Bun.spawnSync and Bun.spawn, in both call forms", async () => {
         const command = [process.execPath, "-e", PRINT];
+        // lint-rules-ignore: a call without env is what this test is about
         const child = Bun.spawn(command, { stdout: "pipe" });
 
+        // lint-rules-ignore: a call without env is what this test is about
         expect(Bun.spawnSync(command).stdout.toString().trim()).toBe(home());
+        // lint-rules-ignore: a call without env is what this test is about
         expect(Bun.spawnSync({ cmd: command }).stdout.toString().trim()).toBe(home());
         expect((await new Response(child.stdout).text()).trim()).toBe(home());
     });

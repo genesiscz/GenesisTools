@@ -93,7 +93,7 @@ export function stripTestSandboxEnv(target: NodeJS.ProcessEnv): NodeJS.ProcessEn
     const tmpRoot = target.GENESIS_TEST_TMP_ROOT;
     const home = target.GENESIS_TOOLS_HOME;
 
-    // A set TMUX names a server whatever TMUX_TMPDIR says.
+    // lint-rules-ignore: reads the target environment, not the caller's; a set TMUX names a server whatever TMUX_TMPDIR says
     if (tmpRoot && !target.TMUX && target.TMUX_TMPDIR && isInside(target.TMUX_TMPDIR, tmpRoot)) {
         return target;
     }

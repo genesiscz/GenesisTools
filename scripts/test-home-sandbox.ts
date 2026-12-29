@@ -21,6 +21,7 @@ export const HOME_SANDBOX_VARIABLE = "GENESIS_TOOLS_TEST_HOME_SANDBOX";
 const CACHES = [".bun", ".cache", "Library/Caches"];
 
 /** Programs that cannot start inside a sandbox: `ps` and `top` are setuid, and a sandbox cannot hold a second one. */
+// lint-rules-ignore: a path in the sandbox profile, nothing is started here
 const OUTSIDE = ["/bin/ps", "/usr/bin/top", SANDBOX_EXEC];
 
 /** A Chromium brings its own sandbox and crashed in this one. The tests start it headless on a profile of their own. */
