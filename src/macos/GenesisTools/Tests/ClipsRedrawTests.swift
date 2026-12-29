@@ -96,6 +96,37 @@ extension ClipsShellTests {
         }
     }
 
+    /// The rows rest until the pointer is on them, and a resting row must take the first press all the same.
+    func testOnePressChoosesALineThatRests() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        try await until("the elements") { !model.items.isEmpty }
+        model.turnCaptions(on: true)
+        await model.changing?.value
+        try await until("the lines") { model.captionItems.count > 2 }
+        let lines = model.captionItems
+        model.element = nil
+        // A window with a title bar that is not the key window keeps the first press for itself, so this one has none.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.contentView = NSHostingView(rootView: ScrollView { CaptionLines(model: model) }.environment(\.clipsSkin, .cutouts))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        draw()
+        var chosen: Set<String> = []
+        for y in stride(from: CGFloat(890), to: 300, by: -12) {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 200, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                window.sendEvent(event)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            if let element = model.element { chosen.insert("\(element)") }
+        }
+        XCTAssertGreaterThan(chosen.count, 1, "a press on a line chooses it: \(chosen.count) of \(lines.count) lines")
+    }
+
     /// Another size of the captions moves the box of every line, and no row shows a box. This holds while the lines keep their
     /// ids. A change of the look seems to add them anew with new ones, and then every row is still drawn (109 ms for 29 rows).
     func testANewLookOfTheCaptionsDrawsNoRow() async throws {

@@ -189,7 +189,8 @@ struct AddKeys: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.addKeys")
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 260), spacing: 10)], spacing: 11) {
+        // The sign, its room and the longest word, "Picture", need 118.
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 260), spacing: 10)], spacing: 11) {
             ForEach(ClipsAddition.allCases) { one in
                 Button { model.add(one) } label: {
                     HStack(spacing: 10) {

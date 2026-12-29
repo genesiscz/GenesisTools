@@ -179,7 +179,8 @@ private struct CaptionRow: View, Equatable {
     var body: some View {
         let _ = RenderProbe.hit("clips.captionRow")
         let color = ToolNames[.captions].color
-        LiveButton(tooltip: nil) { model.choose(item.ref) } label: {
+        // Pressable at rest too: after a scroll a row lies under the pointer without having heard of it.
+        LiveButton(tooltip: nil, pressable: true) { model.choose(item.ref) } label: {
             HStack(spacing: 12) {
                 Text(verbatim: ClipsTime.clock(item.fromSec)).font(ClipsFont.label(12.5)).monospacedDigit().foregroundStyle(isOn ? skin(.inkSecond) : skin(.second)).frame(width: 38, alignment: .leading)
                 Text(verbatim: item.title).font(ClipsFont.label(14)).foregroundStyle(isOn ? skin(.ink) : skin(.text)).lineLimit(1)
