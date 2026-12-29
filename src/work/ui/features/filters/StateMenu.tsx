@@ -307,7 +307,16 @@ export function StateMenu({ refs, onDone }: { refs: readonly string[]; onDone: (
     // Each item's own state decides its verb, so several items are all read before a row can be picked.
     const others = useQueries({ queries: refs.slice(1).map((ref) => workQuery("show", { ref })) });
     const othersRead = others.every((query) => !query.isPending);
-    const stateOf = (ref: string): string => others[refs.indexOf(ref) - 1]?.data?.item.state ?? from;
+    // Indexed once a render: each row asks for the state of every selected item.
+    const states = new Map<string, string>();
+
+    for (const [index, ref] of refs.entries()) {
+        if (!states.has(ref)) {
+            states.set(ref, others[index - 1]?.data?.item.state ?? from);
+        }
+    }
+
+    const stateOf = (ref: string): string => states.get(ref) ?? from;
     const dryRefs = refs.slice(0, MOST_DRY_REFS);
     const answers = useQueries({
         queries: ITEM_STATES.flatMap((target) =>

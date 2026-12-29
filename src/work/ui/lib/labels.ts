@@ -389,7 +389,7 @@ export function emptyLabelsDoc(): LabelsDoc {
     return { v: 1, kinds: { type: {}, severity: {}, project: {} } };
 }
 
-function parseOverride(raw: unknown): LabelOverride | undefined {
+export function parseOverride(raw: unknown): LabelOverride | undefined {
     if (!isObject(raw)) {
         return undefined;
     }

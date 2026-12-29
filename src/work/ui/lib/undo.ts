@@ -6,20 +6,27 @@
  */
 import { registerCommands } from "@app/work/ui/lib/commands";
 import { typesText } from "@app/work/ui/lib/layers";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { useEffect, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 
+/**
+ * What a run of an undo or redo left alone: the words of the fields that changed after the write ("the title of …"),
+ * which keep their later value. Nothing when everything went back.
+ */
+export type UndoResult = undefined | { kept: string[] };
+
 export interface UndoEntry {
     label: string;
-    undo: () => Promise<void>;
-    redo?: () => Promise<void>;
+    undo: () => Promise<UndoResult> | Promise<void>;
+    redo?: () => Promise<UndoResult> | Promise<void>;
 }
 
 /** How the stack tells the person; the tests pass a recorder. */
 export interface UndoNotifier {
     pushed(entry: UndoEntry, undo: () => void): void;
-    undone(entry: UndoEntry, redo: (() => void) | undefined): void;
-    redone(entry: UndoEntry, undo: () => void): void;
+    undone(entry: UndoEntry, redo: (() => void) | undefined, kept?: string[]): void;
+    redone(entry: UndoEntry, undo: () => void, kept?: string[]): void;
     failed(entry: UndoEntry, what: "undo" | "redo", error: unknown): void;
 }
 
@@ -38,6 +45,107 @@ export interface UndoStack {
     clear(): void;
     /** Changes whenever the stack does, for useSyncExternalStore. */
     version(): number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A list whose entries are told apart by an id (saved views, templates). */
+function isIdList(value: unknown): value is { id: string }[] {
+    return Array.isArray(value) && value.every((entry) => isRecord(entry) && typeof entry.id === "string");
+}
+
+/** One value as text, its keys in order, so two reads of the same document compare as equal. */
+function canonical(value: unknown): string {
+    if (Array.isArray(value)) {
+        return `[${value.map(canonical).join(",")}]`;
+    }
+
+    if (isRecord(value)) {
+        const entries = Object.entries(value)
+            .filter(([, entry]) => entry !== undefined)
+            .sort(([left], [right]) => left.localeCompare(right));
+        return `{${entries.map(([key, entry]) => `${SafeJSON.stringify(key)}:${canonical(entry)}`).join(",")}}`;
+    }
+
+    return SafeJSON.stringify(value) ?? "undefined";
+}
+
+export function sameValue(left: unknown, right: unknown): boolean {
+    return canonical(left) === canonical(right);
+}
+
+interface PutBack {
+    /** What the write left. */
+    written: unknown;
+    before: unknown;
+    /** What the document holds now. */
+    current: unknown;
+}
+
+/**
+ * The rule of `heldFields` for a whole document with no revision of its own: key by key, and entry by entry of a list
+ * with ids, a value goes back only while it is still what the write left. `kept` names the ones that changed since.
+ */
+export function putBack({ written, before, current }: PutBack): { value: unknown; kept: string[] } {
+    const kept: string[] = [];
+    const walk = ({ written, before, current }: PutBack, path: string[]): unknown => {
+        const now = canonical(current);
+
+        // A value the write did not change, or one already back.
+        if (canonical(written) === canonical(before) || now === canonical(before)) {
+            return current;
+        }
+
+        if (now === canonical(written)) {
+            return before;
+        }
+
+        const all = [written, before, current];
+
+        if (isRecord(current) && all.every((one) => one === undefined || isRecord(one))) {
+            const of = (one: unknown, key: string) => (isRecord(one) ? one[key] : undefined);
+            const keys = new Set(all.flatMap((one) => (isRecord(one) ? Object.keys(one) : [])));
+            const merged = Object.fromEntries(
+                [...keys].flatMap((key) => {
+                    const value = walk(
+                        { written: of(written, key), before: of(before, key), current: of(current, key) },
+                        [...path, key]
+                    );
+                    return value === undefined ? [] : [[key, value]];
+                })
+            );
+
+            return before === undefined && Object.keys(merged).length === 0 ? undefined : merged;
+        }
+
+        if (isIdList(written) && isIdList(before) && isIdList(current)) {
+            const byId = (list: { id: string }[]) => new Map(list.map((entry) => [entry.id, entry]));
+            const [wrote, old, held] = [byId(written), byId(before), byId(current)];
+            const merged: unknown[] = current.flatMap((entry) => {
+                const value = walk({ written: wrote.get(entry.id), before: old.get(entry.id), current: entry }, [
+                    ...path,
+                    entry.id,
+                ]);
+                return value === undefined ? [] : [value];
+            });
+
+            // What the write removed returns to its old place, unless somebody added it again.
+            for (const [index, entry] of before.entries()) {
+                if (!held.has(entry.id) && !wrote.has(entry.id)) {
+                    merged.splice(Math.min(index, merged.length), 0, old.get(entry.id));
+                }
+            }
+
+            return merged;
+        }
+
+        kept.push(path.join(" "));
+        return current;
+    };
+    const value = walk({ written, before, current }, []);
+    return { value, kept };
 }
 
 export const UNDO_LIMIT = 50;
@@ -95,9 +203,10 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
             changed();
             const at = pushes;
             const era = clears;
+            let result: Awaited<ReturnType<UndoEntry["undo"]>>;
 
             try {
-                await entry.undo();
+                result = await entry.undo();
             } catch (error) {
                 if (era !== clears) {
                     return undefined;
@@ -125,7 +234,7 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
                 changed();
             }
 
-            notify.undone(entry, entry.redo === undefined ? undefined : () => void stack.redo());
+            notify.undone(entry, entry.redo === undefined ? undefined : () => void stack.redo(), result?.kept);
             return entry;
         },
         async redo() {
@@ -140,9 +249,10 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
             changed();
             const at = pushes;
             const era = clears;
+            let result: Awaited<ReturnType<UndoEntry["undo"]>>;
 
             try {
-                await entry.redo();
+                result = await entry.redo();
             } catch (error) {
                 if (era !== clears) {
                     return undefined;
@@ -167,7 +277,7 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
             changed();
 
             if (pushes === at) {
-                notify.redone(entry, () => void stack.undo());
+                notify.redone(entry, () => void stack.undo(), result?.kept);
             }
 
             return entry;
@@ -192,27 +302,47 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
 
 const NOTE_ID = "work-undo";
 
-/** The notes of the dashboard: one note at a time, replaced by the next write. */
+/** A note's words, with what the run left alone because it changed after the write. */
+export function undoWords(words: string, kept: readonly string[] | undefined): string {
+    return kept === undefined || kept.length === 0 ? words : `${words}. Kept, changed since: ${kept.join(", ")}`;
+}
+
+/**
+ * The notes of the dashboard: one note at a time, replaced by the next write. Sonner merges a note into the one with
+ * the same id, so each names both buttons: an older note's Undo (`madeNote`) must not stay under the new words.
+ */
 export const toastNotifier: UndoNotifier = {
     pushed(entry, undo) {
-        toast(entry.label, { id: NOTE_ID, duration: UNDO_NOTE_MS, action: { label: "Undo", onClick: undo } });
-    },
-    undone(entry, redo) {
-        toast(`Undone: ${entry.label}`, {
-            id: NOTE_ID,
-            duration: UNDO_NOTE_MS,
-            ...(redo === undefined ? {} : { action: { label: "Redo", onClick: redo } }),
-        });
-    },
-    redone(entry, undo) {
-        toast(`Redone: ${entry.label}`, {
+        toast(entry.label, {
             id: NOTE_ID,
             duration: UNDO_NOTE_MS,
             action: { label: "Undo", onClick: undo },
+            cancel: undefined,
+        });
+    },
+    undone(entry, redo, kept) {
+        toast(undoWords(`Undone: ${entry.label}`, kept), {
+            id: NOTE_ID,
+            duration: UNDO_NOTE_MS,
+            action: redo === undefined ? undefined : { label: "Redo", onClick: redo },
+            cancel: undefined,
+        });
+    },
+    redone(entry, undo, kept) {
+        toast(undoWords(`Redone: ${entry.label}`, kept), {
+            id: NOTE_ID,
+            duration: UNDO_NOTE_MS,
+            action: { label: "Undo", onClick: undo },
+            cancel: undefined,
         });
     },
     failed(entry, what, error) {
-        toast.error(`Could not ${what} "${entry.label}": ${messageOf(error)}`, { id: NOTE_ID, duration: UNDO_NOTE_MS });
+        toast.error(`Could not ${what} "${entry.label}": ${messageOf(error)}`, {
+            id: NOTE_ID,
+            duration: UNDO_NOTE_MS,
+            action: undefined,
+            cancel: undefined,
+        });
     },
 };
 

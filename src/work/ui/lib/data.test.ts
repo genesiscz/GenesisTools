@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { failureWords, readErrorWords, refusalWords } from "@app/work/ui/components/Failure";
 import { enterRow } from "@app/work/ui/components/pickers/data";
+import { templatesBack } from "@app/work/ui/features/power/use-templates";
 import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
 import { isOwnRequest, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -10,11 +11,13 @@ import { notifyRestoreParams, planUndo, workKeys, workQuery, workQueryClient, wr
 import { applyWorkChange, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { retag, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
+import { putBack } from "@app/work/ui/lib/undo";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workMethods } from "@genesiscz/utils/work/api";
 import type { ItemState } from "@genesiscz/utils/work/model/vocab";
 import { setWorkNotifyConfig } from "@genesiscz/utils/work/rules/load";
+import type { WorkTemplate } from "@genesiscz/utils/work/templates";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import { QueryClient } from "@tanstack/react-query";
 
@@ -129,6 +132,53 @@ describe("the outline in the cache", () => {
     });
 });
 
+describe("the undo of a saved template list", () => {
+    const one = (id: string, name: string): WorkTemplate => ({ id, name, type: "task", fields: {} });
+
+    test("takes back only the templates still as the save left them", () => {
+        const before = [one("a", "A"), one("b", "B")];
+        const written = [one("a", "A2"), one("c", "C")];
+        const current = [one("a", "A3"), one("c", "C"), one("d", "D")];
+
+        expect(templatesBack({ current, written, before })).toEqual({
+            next: [one("a", "A3"), one("b", "B"), one("d", "D")],
+            kept: ['the template "A3"'],
+        });
+    });
+});
+
+describe("the undo of a whole document", () => {
+    test("puts a value back only while it is what the write left, key by key and entry by entry", () => {
+        const before = {
+            global: { theme: "dark", density: "cozy" },
+            views: [
+                { id: "a", name: "A" },
+                { id: "b", name: "B" },
+            ],
+        };
+        const written = { global: { theme: "light", density: "compact" }, views: [{ id: "a", name: "A2" }] };
+        const current = {
+            global: { theme: "light", density: "roomy" },
+            views: [
+                { id: "a", name: "A2" },
+                { id: "c", name: "C" },
+            ],
+        };
+
+        expect(putBack({ before, written, current })).toEqual({
+            value: {
+                global: { theme: "dark", density: "roomy" },
+                views: [
+                    { id: "a", name: "A" },
+                    { id: "b", name: "B" },
+                    { id: "c", name: "C" },
+                ],
+            },
+            kept: ["global density"],
+        });
+    });
+});
+
 describe("a write through the web door", () => {
     const realFetch = globalThis.fetch;
     const sent: { url: string; body: { params: unknown; call: { request?: string; project?: string } } }[] = [];
@@ -142,6 +192,22 @@ describe("a write through the web door", () => {
             },
             { preconnect: realFetch.preconnect }
         );
+    }
+
+    /** A store of one item: `show` reads what the returned object holds now, every other call is taken. */
+    function store(start: { title: string; parent: string; body?: string }) {
+        const held = { rev: 1, ...start };
+        globalThis.fetch = Object.assign(
+            async (input: RequestInfo | URL, init?: RequestInit) => {
+                sent.push({ url: String(input), body: SafeJSON.parse(String(init?.body), { strict: true }) });
+                const data = String(input).endsWith("/show")
+                    ? { item: { ...held, id: "w_a2", tags: [], fields: {} }, ancestors: [{ ref: held.parent }] }
+                    : { items: [] };
+                return Response.json({ v: 1, verb: "show", ok: true, data, diagnostics: [], next: [] });
+            },
+            { preconnect: realFetch.preconnect }
+        );
+        return held;
     }
 
     function seeded(): { client: QueryClient; key: readonly unknown[] } {
@@ -238,9 +304,38 @@ describe("a write through the web door", () => {
             { project: "demo" }
         );
         const entry = plan?.({ data: {} });
-        answer({ v: 1, verb: "move", ok: true, data: { items: [] }, diagnostics: [], next: [] });
+        store({ title: "w_a2", parent: "w_a" });
         await entry?.undo();
         expect(sent.at(-1)?.body.params).toEqual({ ref: "w_a2", parent: "w_a", after: "w_a1" });
+    });
+
+    test("an undo and a redo of an edit write only the fields nobody changed since", async () => {
+        const held = store({ title: "Old title", body: "Old text", parent: "w_a" });
+        const plan = await planUndo(new QueryClient(), "edit", { ref: "w_a2", title: "New", body: "Cut" }, {});
+        Object.assign(held, { title: "New", body: "Cut", rev: 2 });
+        const entry = plan?.({ data: { items: [{ id: "w_a2", title: "New", body: "Cut", tags: [], fields: {} }] } });
+        held.body = "Written later";
+
+        expect(await entry?.undo()).toEqual({ kept: ['the text of "New"'] });
+        expect(sent.at(-1)?.body.params).toEqual({ ref: "w_a2", title: "Old title", ifRev: 2 });
+
+        Object.assign(held, { title: "Renamed by hand" });
+        const calls = sent.length;
+        expect(await entry?.redo?.()).toEqual({
+            kept: ['the title of "Renamed by hand"', 'the text of "Renamed by hand"'],
+        });
+        // Only the read: nothing may be written.
+        expect(sent.slice(calls).map((call) => call.url)).toEqual(["/api/work/call/show"]);
+    });
+
+    test("the undo of a move leaves an item someone moved elsewhere since", async () => {
+        const { client } = seeded();
+        const plan = await planUndo(client, "move", { ref: "w_a2", parent: "w_b" }, { project: "demo" });
+        const entry = plan?.({ data: {} });
+        store({ title: "Later", parent: "w_c" });
+
+        expect(await entry?.undo()).toEqual({ kept: ['the place of "Later"'] });
+        expect(sent.map((call) => call.url)).toEqual(["/api/work/call/show"]);
     });
 
     test("a refused move puts the old rows back and throws the store's diagnostic", async () => {

@@ -16,7 +16,7 @@ import { callWork, unwrapWork } from "@app/work/ui/lib/api";
 import { useCan } from "@app/work/ui/lib/can";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { Term } from "@app/work/ui/lib/glossary";
-import { useWorkWrite, writeWork } from "@app/work/ui/lib/hooks";
+import { useWorkWrite, whileHeld, writeWork } from "@app/work/ui/lib/hooks";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -117,12 +117,27 @@ export function ProofBlock({ data }: { data: ShowResult }) {
     }
 
     const edited = proofEditedAt(data);
-    const saveProof = (text: string) =>
+    const saveProof = (text: string, ifRev?: number) =>
         writeWork(client, "proofEdit", {
-            params: { ref: data.item.id, text },
+            params: { ref: data.item.id, text, ...(ifRev !== undefined ? { ifRev } : {}) },
             call: { project: data.item.project },
             undo: false,
         });
+    /** Puts `target` back only while the proof still says what `written` left there. */
+    const swapProof = (written: string, target: string) => async () => {
+        const call = { project: data.item.project };
+        const shown = unwrapWork("show", await callWork("show", { ref: data.item.id }, call));
+
+        return whileHeld({
+            now: proofOf(shown.log)?.text.trim(),
+            written: written.trim(),
+            target: target.trim(),
+            words: `the proof of "${shown.item.title}"`,
+            run: async () => {
+                await saveProof(target, shown.item.rev);
+            },
+        });
+    };
 
     const pointed = data.pointers.filter((pointer) => pointer.kind === "commit").map((pointer) => pointer.target);
     const commits = [...new Set([...proof.commits, ...pointed])];
@@ -191,12 +206,8 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                             await saveProof(text);
                             pushUndo({
                                 label: `Corrected the proof of "${data.item.title}"`,
-                                undo: async () => {
-                                    await saveProof(before);
-                                },
-                                redo: async () => {
-                                    await saveProof(text);
-                                },
+                                undo: swapProof(text, before),
+                                redo: swapProof(before, text),
                             });
                         }
 

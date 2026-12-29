@@ -9,7 +9,7 @@ import { InlineError } from "@app/work/ui/components/Failure";
 import { LabelSelect, TYPES_TO_MAKE } from "@app/work/ui/components/LabelSelect";
 import { ChoiceField } from "@app/work/ui/components/pickers/ChoiceField";
 import { useKeptFields } from "@app/work/ui/lib/drafts";
-import { useItem, workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
+import { restoreEdit, useItem, workKeys, writtenValues } from "@app/work/ui/lib/hooks";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQueryClient } from "@tanstack/react-query";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
@@ -18,6 +18,7 @@ import { Button } from "@ui/vitrinka/atoms/button";
 import { Modal, ModalBody, ModalFooter } from "@ui/vitrinka/layout/modal";
 import { useState } from "react";
 import { openPower } from "./open";
+import { recordOf } from "./replies";
 import { madeNote, reasonsOf, runBatch, useOpenItem } from "./run";
 import { linesInSelection, type SplitPlan, type SplitSource, splitCalls, splitLines } from "./split";
 
@@ -79,13 +80,25 @@ function SplitForm({ data, onClose, selection, source: from }: { data: ShowResul
         const plan: SplitPlan = { mode, picked, childType, title, place, removeMoved };
         const before = { acceptance: source.acceptance ?? null, body: source.body ?? null };
 
+        const calls = splitCalls({ ...source, parent }, lines, plan);
+        const cut = calls.findIndex((call) => call.method === "edit");
+
         try {
             const { ids: made, undo } = await runBatch(client, {
                 project: source.project,
-                calls: splitCalls({ ...source, parent }, lines, plan),
+                calls,
                 label: (refs) => `Split "${source.title}" into ${refs.length} ${refs.length === 1 ? "item" : "items"}`,
                 alsoUndo: removeMoved
-                    ? () => writeWorkLoose(client, "edit", { ref: source.id, ...before }, { project: source.project })
+                    ? async (replies) => {
+                          const edited = Array.isArray(replies) ? recordOf(replies[cut]).data : undefined;
+
+                          return restoreEdit(client, {
+                              ref: source.id,
+                              written: writtenValues(edited, { ...before, ...calls[cut]?.params }),
+                              restore: before,
+                              call: { project: source.project },
+                          });
+                      }
                     : undefined,
             });
             void client.invalidateQueries({ queryKey: workKeys.all });

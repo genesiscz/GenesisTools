@@ -6,7 +6,7 @@ import { callWork, newRequestId, WorkCallError } from "@app/work/ui/lib/api";
 import { workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { parseWorkSearch, patchWorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import { pushUndo, UNDO_NOTE_MS, type UndoEntry, workUndo } from "@app/work/ui/lib/undo";
+import { pushUndo, UNDO_NOTE_MS, type UndoEntry, type UndoResult, workUndo } from "@app/work/ui/lib/undo";
 import type { Diagnostic } from "@genesiscz/utils/output/reply";
 import type { QueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
@@ -23,7 +23,7 @@ export interface BatchRun {
     /** The undo note: "Created 3 items". */
     label: (ids: readonly string[]) => string;
     /** More to take back than the made items, run before they are dropped (a split puts the source text back). */
-    alsoUndo?: () => Promise<void>;
+    alsoUndo?: (replies: unknown) => Promise<UndoResult>;
 }
 
 /** What a batch made, and the undo entry it pushed (none when it made nothing), for the note's own Undo. */
@@ -57,8 +57,9 @@ export async function runBatch(client: QueryClient, run: BatchRun): Promise<Batc
         const undo: UndoEntry = {
             label: run.label(ids),
             undo: async () => {
-                await run.alsoUndo?.();
+                const result = await run.alsoUndo?.(reply.data);
                 await drop();
+                return result;
             },
         };
         pushUndo(undo);

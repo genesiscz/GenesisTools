@@ -3,7 +3,7 @@
  * other, and one undo takes back everything the action wrote.
  */
 import { planUndo } from "@app/work/ui/lib/hooks";
-import { pushUndo, type UndoEntry } from "@app/work/ui/lib/undo";
+import { pushUndo, type UndoEntry, type UndoResult } from "@app/work/ui/lib/undo";
 import type { QueryClient } from "@tanstack/react-query";
 
 export interface ItemWrite {
@@ -26,16 +26,18 @@ export interface EachWrite {
 }
 
 /** Runs every step, keeps the ones that failed for the next try, and reports the first failure. */
-function replay(steps: readonly (() => Promise<void>)[]): () => Promise<void> {
+function replay(steps: readonly UndoEntry["undo"][]): () => Promise<UndoResult> {
     let left = steps;
 
     return async () => {
-        const failed: (() => Promise<void>)[] = [];
+        const failed: UndoEntry["undo"][] = [];
+        const kept: string[] = [];
         let first: { error: unknown } | undefined;
 
         for (const step of left) {
             try {
-                await step();
+                const result = await step();
+                kept.push(...(result?.kept ?? []));
             } catch (error) {
                 failed.push(step);
                 first ??= { error };
@@ -47,6 +49,8 @@ function replay(steps: readonly (() => Promise<void>)[]): () => Promise<void> {
         if (first !== undefined) {
             throw first.error;
         }
+
+        return { kept };
     };
 }
 

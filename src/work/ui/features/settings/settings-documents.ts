@@ -8,7 +8,9 @@ import { noticesStore } from "@app/work/ui/features/comments/widget-notices";
 import { parseViewsDoc, WEB_VIEWS_KEY } from "@app/work/ui/features/filters/filters";
 import { viewsStore } from "@app/work/ui/features/filters/views-store";
 import { parseTemplates, WORK_TEMPLATES_KEY } from "@app/work/ui/features/power/templates";
+import { templatesBack } from "@app/work/ui/features/power/use-templates";
 import { countWords } from "@app/work/ui/features/settings/settings-file";
+import { callWork, unwrapWork } from "@app/work/ui/lib/api";
 import { workQuery, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { LABEL_KINDS, parseLabelsDoc, WEB_LABELS_KEY } from "@app/work/ui/lib/labels";
 import {
@@ -21,6 +23,7 @@ import {
     workSettingsStore,
     writeLayerOf,
 } from "@app/work/ui/lib/settings";
+import { putBack, sameValue } from "@app/work/ui/lib/undo";
 import { NOTICES_KEY, parseNotices } from "@genesiscz/utils/work/notices";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -35,6 +38,16 @@ export interface SettingsDocument {
     /** What an undo of an import writes back, where that is not what an export reads. */
     held?(client: QueryClient): Promise<unknown>;
     write(value: unknown, client: QueryClient): Promise<void>;
+    /**
+     * Takes a write back: `before` and `written` are what `held` (or `read`) gave around it. A value that changed
+     * since the write stays; resolves the names of those.
+     */
+    revert(change: SettingsChangeMade, client: QueryClient): Promise<string[]>;
+}
+
+export interface SettingsChangeMade {
+    before: unknown;
+    written: unknown;
 }
 
 /** Keys of `held` set to undefined, which removes them. */
@@ -49,23 +62,62 @@ function gone(held: object): Record<string, undefined> {
  */
 export async function writeSettingsDoc(
     doc: WebSettingsDoc | MineSettingsDoc,
-    store: WorkSettingsStore = workSettingsStore()
+    store: WorkSettingsStore = workSettingsStore(),
+    { changedOnly = false }: { changedOnly?: boolean } = {}
 ): Promise<void> {
     const held = writeLayerOf(store.get());
     const heldProjects = held.projects;
-    let saved = await store.update({ ...gone(held.global), ...doc.global }, { scope: "global" });
+    /** The patch that turns `from` into `to`; with `changedOnly` a key that already holds its value is left out. */
+    const patchOf = (from: object, to: object) => {
+        const patch = { ...gone(from), ...to };
+
+        for (const key of Object.keys(patch)) {
+            if (changedOnly && sameValue(Reflect.get(from, key), Reflect.get(to, key))) {
+                Reflect.deleteProperty(patch, key);
+            }
+        }
+
+        return patch;
+    };
+    let saved = await store.update(patchOf(held.global, doc.global), { scope: "global" });
 
     for (const project of new Set([...Object.keys(heldProjects), ...Object.keys(doc.projects)])) {
-        saved =
-            (await store.update(
-                { ...gone(heldProjects[project] ?? {}), ...doc.projects[project] },
-                { scope: "project", project }
-            )) && saved;
+        const patch = patchOf(heldProjects[project] ?? {}, doc.projects[project] ?? {});
+
+        if (!changedOnly || Object.keys(patch).length > 0) {
+            saved = (await store.update(patch, { scope: "project", project })) && saved;
+        }
     }
 
     if (!saved) {
         throw new Error("The server did not take the settings; this browser keeps them.");
     }
+}
+
+/** Takes a change of the settings back, key by key: the settings have no revision of their own to compare. */
+export async function revertSettings(
+    { before, written }: SettingsChangeMade,
+    store: WorkSettingsStore = workSettingsStore()
+): Promise<string[]> {
+    const { value, kept } = putBack({ before, written, current: writeLayerOf(store.get()) });
+    const doc = store.get().mine === null ? parseSettingsDoc(value) : parseMineDoc(value);
+    await writeSettingsDoc(doc, store, { changedOnly: true });
+    return kept;
+}
+
+/** The same for a document of a UI store, whose change runs again on top of what another writer put there. */
+async function revertDoc<T>(
+    update: (change: (now: T) => T) => Promise<void>,
+    parse: (value: unknown) => T,
+    { before, written }: SettingsChangeMade
+): Promise<string[]> {
+    let kept: string[] = [];
+    await update((now) => {
+        const back = putBack({ before: parse(before), written: parse(written), current: now });
+        kept = back.kept;
+        return parse(back.value);
+    });
+    return kept;
 }
 
 export const SETTINGS_DOCUMENTS: readonly SettingsDocument[] = [
@@ -78,6 +130,7 @@ export const SETTINGS_DOCUMENTS: readonly SettingsDocument[] = [
         // A person's layer holds overrides only, so its file is read without the defaults filled in.
         write: (value) =>
             writeSettingsDoc(workSettingsStore().get().mine === null ? parseSettingsDoc(value) : parseMineDoc(value)),
+        revert: (change) => revertSettings(change),
     },
     {
         key: WEB_LABELS_KEY,
@@ -92,6 +145,7 @@ export const SETTINGS_DOCUMENTS: readonly SettingsDocument[] = [
             return labelsStore().get().value;
         },
         write: (value) => labelsStore().update(() => parseLabelsDoc(value)),
+        revert: (change) => revertDoc(labelsStore().update, parseLabelsDoc, change),
     },
     {
         key: WEB_VIEWS_KEY,
@@ -102,6 +156,12 @@ export const SETTINGS_DOCUMENTS: readonly SettingsDocument[] = [
             return { v: 1, views: [...viewsStore().get().views] };
         },
         write: (value) => viewsStore().update(() => parseViewsDoc(value).views),
+        revert: (change) =>
+            revertDoc(
+                (next) => viewsStore().update((views) => next({ v: 1, views: [...views] }).views),
+                parseViewsDoc,
+                change
+            ),
     },
     {
         key: WORK_TEMPLATES_KEY,
@@ -116,6 +176,21 @@ export const SETTINGS_DOCUMENTS: readonly SettingsDocument[] = [
                 key: WORK_TEMPLATES_KEY,
                 value: { v: 1, templates: parseTemplates(value) },
             }),
+        revert: async ({ before, written }, client) => {
+            const reply = unwrapWork("uiGet", await callWork("uiGet", { keys: [WORK_TEMPLATES_KEY] }));
+            const fresh = reply.values[WORK_TEMPLATES_KEY] ?? null;
+            const { next, kept } = templatesBack({
+                current: parseTemplates(fresh?.value),
+                written: parseTemplates(written),
+                before: parseTemplates(before),
+            });
+            await writeWorkLoose(client, "uiSet", {
+                key: WORK_TEMPLATES_KEY,
+                value: { v: 1, templates: next },
+                ifRev: fresh?.rev ?? 0,
+            });
+            return kept;
+        },
     },
     {
         key: NOTICES_KEY,
@@ -126,5 +201,6 @@ export const SETTINGS_DOCUMENTS: readonly SettingsDocument[] = [
             return noticesStore().get().value;
         },
         write: (value) => noticesStore().update(() => parseNotices(value)),
+        revert: (change) => revertDoc(noticesStore().update, parseNotices, change),
     },
 ];

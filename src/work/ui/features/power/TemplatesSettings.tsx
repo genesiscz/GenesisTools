@@ -27,7 +27,7 @@ const NOT_JUDGED = "none";
 const EVERY_PROJECT = "*";
 
 export function TemplatesSettings() {
-    const { saved, save } = useTemplates();
+    const { saved, save, revert } = useTemplates();
     const [editing, setEditing] = useState<WorkTemplate>();
     const [failure, setFailure] = useState<string>();
     const savedIds = new Set(saved.map((template) => template.id));
@@ -44,7 +44,7 @@ export function TemplatesSettings() {
 
         try {
             await save(next);
-            pushUndo({ label, undo: () => save(before) });
+            pushUndo({ label, undo: () => revert(next, before) });
             return true;
         } catch (error) {
             setFailure(reasonsOf(error));

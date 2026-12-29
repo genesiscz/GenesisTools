@@ -24,10 +24,18 @@ import { WorkerMenu } from "@app/work/ui/features/filters/WorkerMenu";
 import { openPower } from "@app/work/ui/features/power/open";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import { clearDraft, draftScope, formField, useKeptField, useKeptText, verbField } from "@app/work/ui/lib/drafts";
-import { useFacets, useStateVerb, useWorkWrite, workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
+import {
+    heldEdit,
+    useFacets,
+    useStateVerb,
+    useWorkWrite,
+    workKeys,
+    writeWorkLoose,
+    writtenValues,
+} from "@app/work/ui/lib/hooks";
 import { selection, useSelection } from "@app/work/ui/lib/selection";
 import { retag, type TagMode, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
-import { pushUndo } from "@app/work/ui/lib/undo";
+import { pushUndo, type UndoResult } from "@app/work/ui/lib/undo";
 import { severityFace, type Tone, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { formatCount } from "@genesiscz/utils/format";
 import {
@@ -203,8 +211,10 @@ export function BulkActions({ project }: { project: string }) {
     const runBatch = async (
         calls: readonly BulkCall[],
         { keep, say }: Pick<BulkWork, "keep" | "say">
-    ): Promise<{ done: BulkCall[]; error?: unknown }> => {
+    ): Promise<{ done: BulkCall[]; replied: Map<BulkCall, unknown>; error?: unknown }> => {
         const done: BulkCall[] = [];
+        /** What the store answered for a call: its item as the write left it. */
+        const replied = new Map<BulkCall, unknown>();
 
         for (const [where, group] of callsByProject(calls)) {
             try {
@@ -215,6 +225,11 @@ export function BulkActions({ project }: { project: string }) {
                 });
                 keep({ diagnostics: [...reply.diagnostics, ...reply.data.flatMap((one) => one.diagnostics)] });
                 done.push(...group);
+
+                for (const [index, call] of group.entries()) {
+                    const one = reply.data[index];
+                    replied.set(call, one?.ok ? one.data : undefined);
+                }
             } catch (error) {
                 done.push(...group.slice(0, error instanceof WorkCallError ? batchDone(error.diagnostics) : 0));
 
@@ -222,27 +237,75 @@ export function BulkActions({ project }: { project: string }) {
                     say(partialWords(calls, done.length));
                 }
 
-                return { done, error };
+                return { done, replied, error };
             }
         }
 
-        return { done };
+        return { done, replied };
     };
 
-    /** One undo for a whole bulk action (W2-34, M1-7): the inverse writes, and the redo, each as one batch. */
-    const undoBatch = (label: string, inverse: readonly BulkCall[], redo: readonly BulkCall[]): void => {
+    /**
+     * One undo for a whole bulk action (W2-34, M1-7): the inverse writes, and the redo, each as one batch. `inverse`
+     * and `done` are index by index; a field edit goes only where the item still holds what the other direction left.
+     */
+    const undoBatch = (
+        label: string,
+        inverse: readonly BulkCall[],
+        done: readonly BulkCall[],
+        replied: ReadonlyMap<BulkCall, unknown>
+    ): void => {
         if (inverse.length === 0) {
             return;
         }
 
-        const send = async (calls: readonly BulkCall[]): Promise<void> => {
-            for (const [where, group] of callsByProject(calls)) {
+        const written = done.map((call) =>
+            call.method === "edit" ? writtenValues(replied.get(call), call.params) : call.params
+        );
+
+        const send = async (
+            calls: readonly BulkCall[],
+            left: readonly Record<string, unknown>[]
+        ): Promise<UndoResult> => {
+            const kept: string[] = [];
+            const held: BulkCall[] = [];
+
+            for (const [index, one] of calls.entries()) {
+                if (one.method !== "edit") {
+                    held.push(one);
+                    continue;
+                }
+
+                const { ref, ...restore } = one.params;
+                const edit = await heldEdit({
+                    ref: String(ref),
+                    written: left[index] ?? {},
+                    restore,
+                    call: { project: one.project },
+                });
+                kept.push(...edit.kept);
+
+                if (edit.params !== undefined) {
+                    held.push({ ...one, params: edit.params });
+                }
+            }
+
+            for (const [where, group] of callsByProject(held)) {
                 const sent = group.map(({ method, params }) => ({ method, params }));
                 await writeWorkLoose(client, "batch", { calls: sent }, { project: where });
             }
+
+            return { kept };
         };
 
-        pushUndo({ label, undo: () => send(inverse), redo: () => send(redo) });
+        pushUndo({
+            label,
+            undo: () => send(inverse, written),
+            redo: () =>
+                send(
+                    done,
+                    inverse.map((call) => call.params)
+                ),
+        });
     };
 
     const runState = (verb: StateBulkVerb, words = ""): Promise<boolean> =>
@@ -276,13 +339,13 @@ export function BulkActions({ project }: { project: string }) {
                     params:
                         verb === "claim" ? { ref } : verb === "finish" ? { ref, proof: words } : { ref, why: words },
                 }));
-                const { done, error } = await runBatch(calls, { keep, say });
+                const { done, replied, error } = await runBatch(calls, { keep, say });
                 const inverse = done.flatMap((call) => {
                     const back = stateInverse(verb, String(call.params.ref));
                     return back === undefined ? [] : [{ project: call.project, ...back }];
                 });
 
-                undoBatch(`${BULK_VERB_LABEL[verb]}: ${formatCount(done.length, "item")}`, inverse, done);
+                undoBatch(`${BULK_VERB_LABEL[verb]}: ${formatCount(done.length, "item")}`, inverse, done, replied);
 
                 if (error !== undefined) {
                     throw error;
@@ -312,11 +375,11 @@ export function BulkActions({ project }: { project: string }) {
                 method: "edit",
                 params: step.params,
             }));
-            const { done, error } = await runBatch(calls, { keep, say });
+            const { done, replied, error } = await runBatch(calls, { keep, say });
             // Each item gets its own old value back.
             const inverse = done.map((call) => ({ ...call, params: steps[calls.indexOf(call)]?.inverse ?? {} }));
 
-            undoBatch(`${words} on ${formatCount(done.length, "item")}`, inverse, done);
+            undoBatch(`${words} on ${formatCount(done.length, "item")}`, inverse, done, replied);
 
             if (error !== undefined) {
                 throw error;
@@ -355,10 +418,10 @@ export function BulkActions({ project }: { project: string }) {
                 return;
             }
 
-            const { done, error } = await runBatch(calls, { keep, say });
+            const { done, replied, error } = await runBatch(calls, { keep, say });
             const back = done.flatMap((call) => inverse[calls.indexOf(call)] ?? []);
 
-            undoBatch(`Tags on ${formatCount(done.length, "item")}`, back, done);
+            undoBatch(`Tags on ${formatCount(done.length, "item")}`, back, done, replied);
 
             if (error !== undefined) {
                 throw error;
@@ -381,10 +444,10 @@ export function BulkActions({ project }: { project: string }) {
                 return;
             }
 
-            const { done, error } = await runBatch(calls, { keep, say });
+            const { done, replied, error } = await runBatch(calls, { keep, say });
             const inverse = done.map((call) => ({ ...call, method: "unlink" }));
 
-            undoBatch(`Link ${LINK_WORDS[kind]} ${to}: ${formatCount(done.length, "item")}`, inverse, done);
+            undoBatch(`Link ${LINK_WORDS[kind]} ${to}: ${formatCount(done.length, "item")}`, inverse, done, replied);
 
             if (error !== undefined) {
                 throw error;
