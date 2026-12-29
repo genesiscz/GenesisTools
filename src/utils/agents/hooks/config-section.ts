@@ -24,6 +24,7 @@ export const HOOK_ENTRY_KINDS = [
     "diff-post-failure",
     "session-end",
     "questions",
+    "subagent-start",
 ] as const;
 export type HookEntryKind = (typeof HOOK_ENTRY_KINDS)[number];
 
