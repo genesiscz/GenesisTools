@@ -1,8 +1,9 @@
 /**
  * The refs of the open view in the order it shows them, so an item's detail can read "3 / 12" and walk them. A view
- * publishes what it shows and does not clear it when it closes: the item's own page still walks it.
+ * publishes what it shows and does not clear it when it closes: the item's own page still walks it. A page that
+ * publishes no order forgets the last one, so the item page never walks a list the person did not come from.
  */
-import { useMemo, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 
 interface ListOrder {
     scope: string;
@@ -39,6 +40,31 @@ export function publishListOrder(scope: string, refs: readonly string[]): void {
     }
 }
 
+/** Drops the order, so the item page shows no place and no walk until a view publishes again. */
+export function forgetListOrder(): void {
+    if (current.refs.length === 0 && current.scope === "") {
+        return;
+    }
+
+    current = { scope: "", refs: [] };
+
+    for (const listener of listeners) {
+        listener();
+    }
+}
+
+/**
+ * Forgets the order when the page or the view changes. It runs as a layout effect, so it ends before the new view's own
+ * publish. Undefined keeps the order (the item page).
+ */
+export function useForgetListOrder(key: string | undefined): void {
+    useLayoutEffect(() => {
+        if (key !== undefined) {
+            forgetListOrder();
+        }
+    }, [key]);
+}
+
 export function listOrderRefs(): readonly string[] {
     return current.refs;
 }
@@ -62,4 +88,11 @@ export function wantRow(ref: string | undefined): void {
 
 export function wantedRow(): string | undefined {
     return wanted;
+}
+
+/** Ends a request for a row; a newer request for another row stays. */
+export function dropWantedRow(ref: string): void {
+    if (wanted === ref) {
+        wanted = undefined;
+    }
 }

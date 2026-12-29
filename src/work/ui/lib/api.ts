@@ -114,7 +114,17 @@ function refsOf(params: unknown, data: unknown): string[] {
     }
 
     const made = fieldOf(data, "ref");
-    return typeof made === "string" ? [made] : [];
+
+    if (typeof made === "string") {
+        return [made];
+    }
+
+    // An add answers with the items it made.
+    const items = fieldOf(data, "items");
+    return (Array.isArray(items) ? items : []).flatMap((item) => {
+        const id = fieldOf(item, "id");
+        return typeof id === "string" ? [id] : [];
+    });
 }
 
 /** A new id for one write of this tab. */
@@ -180,8 +190,7 @@ async function postWork(method: string, params: unknown, call: WorkCallOptions):
         rememberRequest(call.request);
     }
 
-    const client = await workClient();
-    const started = performance.now();
+    let started = performance.now();
     const record = (ok: boolean, data: unknown, reason?: string): void =>
         emitCall({
             method,
@@ -195,6 +204,9 @@ async function postWork(method: string, params: unknown, call: WorkCallOptions):
     let reply: Reply<unknown>;
 
     try {
+        // Discovery can fail too: the status bar and the toast must hear that the write was not sent.
+        const client = await workClient();
+        started = performance.now();
         reply = await client.call(method, params, { call });
     } catch (error) {
         record(false, undefined, error instanceof Error ? error.message : String(error));

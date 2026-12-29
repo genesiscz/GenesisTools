@@ -1298,6 +1298,43 @@ describe("what waits to be sent (the status bar)", () => {
         await write(ctx("s1"), { verb: "comment", ref: id, text: "a note" });
         expect(waitingToSync(db, "fake", "App")).toBe(1);
         expect(waitingToSync(db, "other", "App")).toBe(0);
+        await runSyncOnce(deps());
+        expect(waitingToSync(db, "fake", "App")).toBe(0);
+    });
+
+    test("counts a held and a failed pairing, which a pass alone does not clear", async () => {
+        const held = await spot("s1", "epic", "held one");
+        const failed = await spot("s1", "epic", "failed one");
+        await runSyncOnce(deps());
+        await write(ctx("other"), { verb: "comment", ref: held, text: "not the poster" });
+        expect((await runSyncOnce(deps())).held).toBe(1);
+        expect(waitingToSync(db, "fake", "App")).toBe(1);
+
+        fake.unavailable = true;
+        await write(ctx("s1"), { verb: "comment", ref: failed, text: "a note" });
+        expect((await runSyncOnce(deps())).failed).toBe(1);
+        expect(waitingToSync(db, "fake", "App")).toBe(2);
+    });
+
+    test("leaves out a change a connector made and a new manual place", async () => {
+        const id = await spot("s1", "epic");
+        await runSyncOnce(deps());
+        const base = { v: 1 as const, item: id, actor: actor("s1") };
+        applyChange(db, {
+            ...base,
+            ts: new Date().toISOString(),
+            kind: "paired",
+            payload: { pairing: selectPairings(db, { item: id })[0] },
+            origin: { via: "connector", id: "fake" },
+        });
+        applyChange(db, {
+            ...base,
+            ts: new Date().toISOString(),
+            kind: "ranked",
+            payload: { rank: "00000001" },
+            origin: { via: "local" },
+        });
+        expect(waitingToSync(db, "fake", "App")).toBe(0);
     });
 });
 

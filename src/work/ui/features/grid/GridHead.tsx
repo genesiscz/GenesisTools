@@ -5,7 +5,7 @@
  * tags, worker and age heads keep the row's fixed end.
  */
 import { headWords } from "@app/work/ui/features/grid/column-words";
-import { COLUMN_DETAIL, COLUMN_LABEL, cellStyle, rowCells } from "@app/work/ui/features/grid/columns";
+import { COLUMN_DETAIL, COLUMN_LABEL, cellStyle, movableColumns, rowCells } from "@app/work/ui/features/grid/columns";
 import { type GridColumn, type SortKey, sortWords } from "@app/work/ui/features/grid/rows";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { ArrowDown, ArrowUp } from "@ui/vitrinka/atoms/icons";
@@ -133,7 +133,8 @@ export function GridHead({ columns, sorting, onSort, widthOf, onResize, onMove, 
     const several = sorting.length > 1;
     const cells = rowCells(columns);
     /** The end of the row is in a fixed order, so only the heads before it drag. */
-    const movable = (column: GridColumn) => column !== "tags" && column !== "worker" && column !== "updated";
+    const draggable = movableColumns(columns);
+    const movable = (column: GridColumn) => draggable.includes(column);
 
     const label = (column: GridColumn, mark?: ReactNode) => {
         const at = sorting.findIndex((key) => key.id === column);
@@ -247,7 +248,7 @@ export function GridHead({ columns, sorting, onSort, widthOf, onResize, onMove, 
                 aria-sort={onSort ? (sortOf("ref") ?? "none") : undefined}
                 className="work-row-ref w-[var(--row-col-key)] shrink-0"
             >
-                <span className="sr-only">Ref</span>
+                {columns.includes("ref") ? label("ref") : <span className="sr-only">Ref</span>}
             </span>
             <span
                 role="columnheader"

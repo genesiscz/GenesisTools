@@ -5,6 +5,7 @@ import { GridView } from "@app/work/ui/features/grid/GridView";
 import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { useItemLinkOpensPage } from "@app/work/ui/lib/item-link";
+import { useForgetListOrder } from "@app/work/ui/lib/list-order";
 import { parseWorkSearch, patchWorkSearch, usePageSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { createFileRoute } from "@tanstack/react-router";
@@ -60,6 +61,7 @@ function AllProjects() {
     const viewProps: WorkViewProps = { project: "", search, onSearchChange, onOpenItem };
 
     useItemLinkOpensPage(search.item);
+    useForgetListOrder(view);
 
     return (
         <div className="work-page">

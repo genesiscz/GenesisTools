@@ -1,7 +1,8 @@
 /**
  * The bar at the bottom of the shell (D26): on the left the last write of this tab with its time and the selection
  * count, on the right the tracker sync of the project and the connection mark. A write that was not saved also shows
- * in a toast. The "statusBar" setting turns it off (the mark then stays in the top bar) or adds the next keys.
+ * in a toast. The "statusBar" setting turns the bar off (the mark then stays in the top bar, and a refusal still
+ * shows its toast) or adds the next keys.
  */
 import { ConnectionMark } from "@app/work/ui/components/ConnectionMark";
 import { onWorkCall } from "@app/work/ui/lib/api";
@@ -41,25 +42,24 @@ export function StatusBar(): ReactNode {
     const selected = useSelection().size;
     const [last, setLast] = useState<LastAction>();
 
-    useEffect(() => {
-        if (!shown) {
-            return;
-        }
+    // It listens with the bar off too: the toast of a refusal stays, and the bar shows the latest write when it returns.
+    useEffect(
+        () =>
+            onWorkCall((call) => {
+                const action = lastActionOf(call);
 
-        return onWorkCall((call) => {
-            const action = lastActionOf(call);
+                if (action === undefined) {
+                    return;
+                }
 
-            if (action === undefined) {
-                return;
-            }
+                setLast(action);
 
-            setLast(action);
-
-            if (!action.ok) {
-                toast.error(action.text, { description: action.reason });
-            }
-        });
-    }, [shown]);
+                if (!action.ok) {
+                    toast.error(action.text, { description: action.reason });
+                }
+            }),
+        []
+    );
 
     if (!shown) {
         return null;

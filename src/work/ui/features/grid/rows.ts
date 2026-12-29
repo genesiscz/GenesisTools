@@ -533,9 +533,17 @@ export function withMoved(
     return rest;
 }
 
-/** The states with one column one shown place earlier (-1) or later (1), passing over the hidden ones. */
-export function withStep(states: readonly ColumnState[], id: GridColumn, by: -1 | 1): ColumnState[] {
-    const shown = shownColumns(states);
+/**
+ * The states with one column one shown place earlier (-1) or later (1), passing over the hidden ones. `within` names the
+ * columns a step counts, when some shown ones stand in a fixed place.
+ */
+export function withStep(
+    states: readonly ColumnState[],
+    id: GridColumn,
+    by: -1 | 1,
+    within?: readonly GridColumn[]
+): ColumnState[] {
+    const shown = within ?? shownColumns(states);
     const at = shown.indexOf(id);
     const other = shown[at + by];
 

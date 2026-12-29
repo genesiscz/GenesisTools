@@ -21,6 +21,7 @@ import { connect, WORK_CLIENT_MODE, WORK_LOOPBACK_MODE } from "@app/work/ui/lib/
 import { CONNECTION_KEY, useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { WORK_KEYS } from "@app/work/ui/lib/keys";
 import { setKnownProjects } from "@app/work/ui/lib/labels";
+import { useForgetListOrder } from "@app/work/ui/lib/list-order";
 import { changedOnScreen, useLiveWork } from "@app/work/ui/lib/live";
 import { decodedSegment, parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings, WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
@@ -124,6 +125,8 @@ function RootDocument({ children }: { children: ReactNode }) {
 
 function RootComponent() {
     const pathname = useRouterState({ select: (state) => state.location.pathname });
+    // A page other than an item forgets the list order; the item page keeps the order of the list it came from.
+    useForgetListOrder(pathname.startsWith("/item/") ? undefined : pathname);
     const shell = (
         <WorkSettingsProvider project={projectOf(pathname)}>
             <WorkShell>

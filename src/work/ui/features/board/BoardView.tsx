@@ -347,7 +347,10 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         [settings.boardFolded, visitFolds]
     );
     // The item page reads "3 / 12" from the order the open view shows.
-    const shownRefs = useMemo(() => (board === null ? [] : visibleRefs(board.columns, isFolded)), [board, isFolded]);
+    const shownRefs = useMemo(
+        () => (board === null ? [] : visibleRefs(board.columns, isFolded, board.bands)),
+        [board, isFolded]
+    );
     useEffect(() => publishListOrder(`${project}:board`, shownRefs), [project, shownRefs]);
     const [refusal, setRefusal] = useState<Refusal | null>(null);
     const [ask, setAsk] = useState<PendingAsk | null>(null);

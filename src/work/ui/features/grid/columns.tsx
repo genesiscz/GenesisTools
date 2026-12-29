@@ -67,10 +67,14 @@ const PLACED_COLUMNS: ReadonlySet<GridColumn> = new Set<GridColumn>([...LEAD_COL
 /** The end of every row, in this order; the other shown columns stand before it, in their own order. */
 const TAIL_COLUMNS: readonly GridColumn[] = ["tags", "worker", "updated"];
 
+/** The shown columns a person can put in another order: not placed in a slot of their own and not at the row's end. */
+export function movableColumns(shown: readonly GridColumn[]): GridColumn[] {
+    return shown.filter((column) => !PLACED_COLUMNS.has(column) && !TAIL_COLUMNS.includes(column));
+}
+
 /** The shown columns that are cells at the row's end, in the order the row draws them. */
 export function rowCells(shown: readonly GridColumn[]): GridColumn[] {
-    const before = shown.filter((column) => !PLACED_COLUMNS.has(column) && !TAIL_COLUMNS.includes(column));
-    return [...before, ...TAIL_COLUMNS.filter((column) => shown.includes(column))];
+    return [...movableColumns(shown), ...TAIL_COLUMNS.filter((column) => shown.includes(column))];
 }
 
 /**

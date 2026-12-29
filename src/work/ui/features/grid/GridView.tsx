@@ -562,8 +562,19 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         () => rows.filter((row) => !row.getIsGrouped()).map((row) => row.original.node.ref),
         [rows]
     );
-    // The visible order, for the detail's "3 / 12" and its walk.
-    useEffect(() => publishListOrder(`${scope}:${mode}`, orderedRefs), [scope, mode, orderedRefs]);
+    // The visible items in order, for the detail's "3 / 12" and its walk: a project row is no item, and an item that
+    // stands twice counts once.
+    const walkRefs = useMemo(
+        () => [
+            ...new Set(
+                rows
+                    .filter((row) => !row.getIsGrouped() && !isProjectNode(row.original.node))
+                    .map((row) => row.original.node.ref)
+            ),
+        ],
+        [rows]
+    );
+    useEffect(() => publishListOrder(`${scope}:${mode}`, walkRefs), [scope, mode, walkRefs]);
     const rowHeight = settings.density === "compact" ? 32 : 40;
     const cursor = Math.min(focus, entries.length - 1);
     const virtual = useVirtualRows({
@@ -1137,32 +1148,31 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
 
     // An item made through any surface (the create panel, the add row) takes the cursor, which scrolls it into the
     // window: the panel cannot find a row that the window has not drawn.
-    const [addedSince, setAddedSince] = useState<number>();
+    const [addedRef, setAddedRef] = useState<string>();
     useEffect(
         () =>
             onWorkCall((call) => {
                 if (call.ok && call.write && call.method === "add") {
-                    // One second of room: the store stamps the item, the browser measured the round trip.
-                    setAddedSince(Date.now() - call.ms - 1000);
+                    setAddedRef(call.refs.at(-1));
                 }
             }),
         []
     );
     useEffect(() => {
-        if (addedSince === undefined) {
+        if (addedRef === undefined) {
             return;
         }
 
         // A filter can keep the new item out of the read: stop looking, so a later read does not move the cursor.
-        const giveUp = window.setTimeout(() => setAddedSince(undefined), 10_000);
+        const giveUp = window.setTimeout(() => setAddedRef(undefined), 10_000);
         return () => window.clearTimeout(giveUp);
-    }, [addedSince]);
+    }, [addedRef]);
     useEffect(() => {
-        if (addedSince === undefined || adding !== undefined) {
+        if (addedRef === undefined || adding !== undefined) {
             return;
         }
 
-        const made = nodes.findLast((node) => Date.parse(node.createdTs) >= addedSince);
+        const made = nodes.find((node) => node.ref === addedRef);
 
         if (made === undefined) {
             return;
@@ -1171,7 +1181,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         const at = entries.findIndex((entry) => entry.kind === "row" && entry.row.original?.node.key === made.key);
 
         if (at >= 0) {
-            setAddedSince(undefined);
+            setAddedRef(undefined);
             setFocus(at);
             return;
         }
@@ -1187,7 +1197,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                 setOverrides({ ...overrides, ...open });
             }
         }
-    }, [addedSince, adding, entries, nodes, mode, overrides, setOverrides]);
+    }, [addedRef, adding, entries, nodes, mode, overrides, setOverrides]);
 
     // The rows are memoized, so they get one object of actions that always calls the latest handlers.
     const latest = useRef({

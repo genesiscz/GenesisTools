@@ -93,6 +93,18 @@ describe("the lanes of the board", () => {
         expect(shown).toContain("w_two");
         expect(visibleRefs(board.columns, () => false)).toContain("w_one");
     });
+
+    test("with swimlanes the refs run band by band inside a column, as the board paints them", () => {
+        const board = buildBoard(sample, { group: "state", lanes: "parent", root: "w_epic" });
+        const bands = [...(board.bands ?? [])].reverse();
+        const painted = board.columns.flatMap((column) =>
+            bands.flatMap((band) => column.cards.filter((card) => card.band === band.id).map((card) => card.node.ref))
+        );
+
+        expect(bands.length).toBeGreaterThan(1);
+        expect(visibleRefs(board.columns, () => false, bands)).toEqual(painted);
+        expect(visibleRefs(board.columns, () => false, bands)).not.toEqual(visibleRefs(board.columns, () => false));
+    });
 });
 
 describe("buildBoard", () => {
