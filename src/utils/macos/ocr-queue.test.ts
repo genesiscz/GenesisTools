@@ -37,7 +37,7 @@ describe("Vision OCR queue (round 6 item 4)", () => {
                     throw timeout();
                 },
             })
-        ).rejects.toThrow(/the frame at 2\.00 s of demo\.mp4 did not answer within 60 s, nor within 180 s.*busy/);
+        ).rejects.toThrow(/the frame at 2\.00 s of demo\.mp4 did not answer within 20 s, nor within 180 s.*busy/);
         await expect(
             recognizeTextBoxesQueued("/frames/3.png", {
                 lockPath: lockPath(),

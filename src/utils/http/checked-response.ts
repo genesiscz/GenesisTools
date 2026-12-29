@@ -1,3 +1,4 @@
+import { loadSignal } from "@genesiscz/utils/process/child-scope";
 import { REDIRECT_STATUSES } from "./redirect";
 import { sensitiveHeaderKind } from "./sensitive-headers";
 
@@ -34,7 +35,11 @@ export async function fetchWithCheckedRedirects({
     let requestInit = init;
     for (let hop = 0; ; hop++) {
         validate(current);
-        const response = await fetch(current, { ...requestInit, redirect: "manual" });
+        const response = await fetch(current, {
+            ...requestInit,
+            redirect: "manual",
+            signal: loadSignal(requestInit?.signal),
+        });
         if (!REDIRECT_STATUSES.has(response.status)) {
             return { response, url: response.url || current };
         }

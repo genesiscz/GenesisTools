@@ -11,10 +11,14 @@ import {
     listTwitchVods,
     parseTwitchTarget,
     TWITCH_CLIP_SORTS,
+    TwitchApiError,
     type TwitchClipSort,
+    twitchChannelHead,
     twitchClipMedia,
+    twitchClipPage,
     twitchVodPlaylistUrl,
 } from "./api";
+import { readTwitchChannel } from "./channel";
 
 /** Twitch clip file names end with `-tw_<slug>.mp4`; slugify never writes `_`, so the title cannot fake it. */
 const FILE_CLIP_SLUG = /-tw_([A-Za-z0-9_-]+)\.mp4$/;
@@ -108,12 +112,16 @@ export const twitchProvider: ClipProvider = {
 
         return listTwitchClips({ ...options, sort });
     },
+    channelHead: twitchChannelHead,
+    clipPage: twitchClipPage,
+    playsAsListed: false,
     fetchClip: fetchTwitchClip,
     clipQualities: true,
     clipTimesFromPlaylist: false,
     clipMedia: ({ clip, quality, signal }) => twitchClipMedia({ slug: clip.id, quality, signal }),
     clipFileId: (clip) => `tw_${clip.id}`,
     clipIdFromFileName: (name) => name.match(FILE_CLIP_SLUG)?.[1] ?? null,
+    readChannel: readTwitchChannel,
     listVods: listTwitchVods,
     fetchVod: fetchTwitchVod,
     vodOfClip: async (clip, signal) => {
@@ -127,6 +135,20 @@ export const twitchProvider: ClipProvider = {
     vodPlayback: async ({ vod, quality, signal }) => {
         const masterUrl = await twitchVodPlaylistUrl(vod.id, signal);
         return readVodPlayback({ masterUrl, quality, fetchText: fetchTwitchText, signal });
+    },
+    fetchPlaylist: fetchTwitchText,
+    refusal: async (vod, signal) => {
+        // Twitch's VOD record says nothing about access; its CDN refuses the playlist of a subscriber-only one.
+        try {
+            await fetchTwitchText(await twitchVodPlaylistUrl(vod.id, signal), signal);
+            return null;
+        } catch (error) {
+            if (error instanceof TwitchApiError && error.status === 403) {
+                return "This recording is for subscribers only, so it is left alone.";
+            }
+
+            throw error;
+        }
     },
     placeClips: placeTwitchClips,
 };

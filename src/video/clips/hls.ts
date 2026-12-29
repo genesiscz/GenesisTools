@@ -76,7 +76,29 @@ async function readMedia({
     return { playlist: read.playlist, url: read.url };
 }
 
-/** The stream time a media playlist covers; null when it carries no program date time. */
+/**
+ * The media playlist of a clip. Kick wraps it in a master playlist for a channel whose clips have subtitles (seen
+ * 2026-12-28 on every new clip of four channels), and then the best variant is the clip.
+ */
+export async function readClipPlaylist({
+    url,
+    fetchText,
+    signal,
+}: {
+    url: string;
+    fetchText: FetchText;
+    signal?: AbortSignal;
+}): Promise<{ playlist: HlsMediaPlaylist; url: string }> {
+    const first = await readPlaylist({ url, fetchText, signal });
+
+    if (first.playlist.kind === "media") {
+        return { playlist: first.playlist, url: first.url };
+    }
+
+    return readMedia({ url: pickVariant(first.playlist.variants).uri, fetchText, signal });
+}
+
+/** The stream time a clip's playlist covers; null when it carries no program date time. */
 export async function readStreamSpan({
     url,
     fetchText,
@@ -86,7 +108,7 @@ export async function readStreamSpan({
     fetchText: FetchText;
     signal?: AbortSignal;
 }): Promise<StreamSpan | null> {
-    return spanOf((await readMedia({ url, fetchText, signal })).playlist);
+    return spanOf((await readClipPlaylist({ url, fetchText, signal })).playlist);
 }
 
 function folderOf(variant: HlsVariant): string {

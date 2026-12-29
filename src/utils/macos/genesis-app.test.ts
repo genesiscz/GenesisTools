@@ -19,6 +19,7 @@ import {
     GENESIS_APP_BUNDLE_ID,
     genesisAppLauncher,
     installedAppAccepts,
+    installedAppDrawing,
     isRunningUnderGenesisApp,
     openGenesisAppWindow,
     responsibleIdentity,
@@ -410,6 +411,18 @@ describe("what the installed app accepts", () => {
         await withManifest(undefined, () => {
             expect(installedAppAccepts("launcher-config")).toBeUndefined();
             expect(launcherConfigArgs()).toEqual([launcherConfigFlag()]);
+        });
+    });
+
+    it("a build says with which code it draws, and an older one says it with its whole source", async () => {
+        await withManifest({ sourceHash: "whole", drawingHash: "drawn" }, () => {
+            expect(installedAppDrawing()).toBe("drawn");
+        });
+        await withManifest({ sourceHash: "whole" }, () => {
+            expect(installedAppDrawing()).toBe("whole");
+        });
+        await withManifest(undefined, () => {
+            expect(installedAppDrawing()).toBeNull();
         });
     });
 

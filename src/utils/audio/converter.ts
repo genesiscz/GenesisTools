@@ -2,6 +2,7 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { endianness, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { hlsInputArgs } from "@genesiscz/utils/hls/ffmpeg-input";
 import { logger } from "@genesiscz/utils/logger";
 
 /**
@@ -417,6 +418,7 @@ export function monoMp3Args(options: { input: string; output: string; tracks?: r
     return [
         "ffmpeg",
         "-y",
+        ...hlsInputArgs(options.input),
         "-i",
         options.input,
         "-vn",

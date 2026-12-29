@@ -2,7 +2,14 @@ import { basename, join } from "node:path";
 import { type JsonDocument, jsonDocument, prettyJson } from "@genesiscz/utils/storage/locked-document";
 import { z } from "zod";
 import type { ClipDownloadRow } from "./download";
-import { CLIP_PROVIDER_IDS, type ClipProviderId, type ClipSource, type Vod, type VodPlayback } from "./types";
+import {
+    CLIP_PROVIDER_IDS,
+    type ClipProviderId,
+    type ClipSource,
+    OFFSET_SOURCES,
+    type Vod,
+    type VodPlayback,
+} from "./types";
 
 /** One file per download folder: every clip saved there, the VODs they came from and the VOD parts cut there. */
 export const CLIPS_MANIFEST_FILE = "clips-manifest.json";
@@ -16,8 +23,13 @@ const clipSourceSchema = z.object({
     endAt: z.string().nullable(),
     vodOffsetSec: z.number().nullable(),
     vodEndOffsetSec: z.number().nullable(),
-    offsetFrom: z.enum(["site", "vod-playlist", "stream-start"]).nullable(),
+    offsetFrom: z.enum(OFFSET_SOURCES).nullable(),
 });
+
+/** A name inside the folder and nothing else: what reads a record joins it to the folder, and a repair replaces it. */
+const plainFileName = z
+    .string()
+    .refine((name) => ![".", "..", ""].includes(name) && basename(name) === name, "a file name leaves the folder");
 
 /** One saved file of a clip; a clip may have several, one per quality. */
 const manifestFileSchema = z.object({
@@ -45,12 +57,12 @@ const manifestClipSchema = z.object({
     views: z.number(),
     likes: z.number(),
     /** The MP4's name inside the folder; null while no download has succeeded. */
-    file: z.string().nullable(),
+    file: plainFileName.nullable(),
     bytes: z.number(),
     /** The quality of `file` (`1080p60`, `source`); absent in records written before qualities were recorded. */
     quality: z.string().nullish(),
     /** Every saved file of the clip by file name, each with its own quality; absent in records written before. */
-    files: z.record(z.string(), manifestFileSchema).default({}),
+    files: z.record(plainFileName, manifestFileSchema).default({}),
     status: z.enum(["saved", "exists", "failed"]),
     error: z.string().optional(),
     recordedAt: z.string(),
@@ -74,7 +86,7 @@ const manifestVodSchema = z.object({
 });
 
 const manifestVodPartSchema = z.object({
-    file: z.string(),
+    file: plainFileName,
     vodId: z.string(),
     streamId: z.string(),
     vodPageUrl: z.string().nullable(),
@@ -93,7 +105,7 @@ const providerSectionSchema = z.object({
     /** By stream id, which is what a clip names. */
     vods: z.record(z.string(), manifestVodSchema),
     /** By file name. */
-    vodParts: z.record(z.string(), manifestVodPartSchema),
+    vodParts: z.record(plainFileName, manifestVodPartSchema),
 });
 
 const manifestSchema = z.object({
@@ -272,10 +284,44 @@ export function recordClips({
     }
 }
 
+/**
+ * Moves the records of a stream to its new key when the site renamed it: in December 2026 Kick gave its VODs new ids and
+ * its web API dropped the stream number these manifests were keyed by. One channel starts one stream at one instant.
+ */
+function adoptRenamedStream(section: ProviderSection, vod: Vod): void {
+    const before = Object.values(section.vods).find(
+        (known) =>
+            known.streamId !== vod.streamId &&
+            known.channel === vod.channel &&
+            Date.parse(known.startedAt) === Date.parse(vod.startedAt)
+    );
+
+    if (!before) {
+        return;
+    }
+
+    delete section.vods[before.streamId];
+    section.vods[vod.streamId] = { ...before, id: vod.id, streamId: vod.streamId, pageUrl: vod.pageUrl };
+    const ids = { streamId: vod.streamId, vodId: vod.id, vodPageUrl: vod.pageUrl };
+
+    for (const clip of Object.values(section.clips)) {
+        if (clip.source?.streamId === before.streamId) {
+            clip.source = { ...clip.source, ...ids };
+        }
+    }
+
+    for (const part of Object.values(section.vodParts)) {
+        if (part.streamId === before.streamId) {
+            Object.assign(part, ids);
+        }
+    }
+}
+
 export function recordVods(section: ProviderSection, vods: Array<{ vod: Vod; playback: VodPlayback | null }>): void {
     const now = new Date().toISOString();
 
     for (const { vod, playback } of vods) {
+        adoptRenamedStream(section, vod);
         section.vods[vod.streamId] = {
             id: vod.id,
             streamId: vod.streamId,

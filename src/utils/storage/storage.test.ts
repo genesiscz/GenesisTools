@@ -26,7 +26,8 @@ import {
     readFileIfExistsSync,
     readJsonFileForUpdateSync,
 } from "./atomic-file";
-import { genesisToolsDir, toolDataDir } from "./root";
+import { genesisToolsDir, inThisHome, toolDataDir } from "./root";
+import { createSharedWindowLimiter } from "./shared-window-limiter";
 import { atomicWriteFileSync, Storage } from "./storage";
 
 describe("toolDataDir", () => {
@@ -720,5 +721,49 @@ describe("a failed write never costs the user the stored file", () => {
 
         expect(result).toEqual({ v: 2 });
         expect(readdirSync(storage.getCacheDir()).filter((name) => name.includes(".corrupt-"))).toEqual([]);
+    });
+});
+
+describe("a path saved below another home", () => {
+    it("is found below this one, from a Windows path and from a network share too", () => {
+        const here = genesisToolsDir("video", "clip.mp4");
+
+        for (const saved of [
+            "/Users/work/.genesis-tools/video/clip.mp4",
+            "C:\\Users\\work\\.genesis-tools\\video\\clip.mp4",
+            "C:/Users/work/.genesis-tools/video/clip.mp4",
+            "\\\\server\\share\\.genesis-tools\\video\\clip.mp4",
+        ]) {
+            expect(inThisHome(saved)).toBe(here);
+        }
+
+        const command = "C:\\bin\\tool.exe --out D:\\home\\.genesis-tools\\x";
+        expect(inThisHome(command)).toBe(command);
+    });
+});
+
+describe("a shared window limit", () => {
+    it("takes a new place when the caller comes back after its place left the window", async () => {
+        const path = join(mkdtempSync(join(tmpdir(), "window-limit-")), "places.json");
+        let now = 0;
+        const waits: number[] = [];
+        const pace = createSharedWindowLimiter({
+            path,
+            limit: 1,
+            windowMs: 1000,
+            clock: {
+                now: () => now,
+                // The first wait ends late, as after a sleep of the Mac.
+                sleep: async (ms) => {
+                    waits.push(ms);
+                    now += waits.length === 1 ? 5000 : ms;
+                },
+            },
+        });
+
+        await pace();
+        await pace();
+
+        expect(SafeJSON.parse(readFileSync(path, "utf8"), { strict: true })).toEqual([5000]);
     });
 });

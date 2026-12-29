@@ -109,6 +109,42 @@ describe("image reader recovery", () => {
     );
 });
 
+describe("a helper that hangs", () => {
+    it.skipIf(process.platform !== "darwin")("is not asked again: the next read goes to a new helper", async () => {
+        const shared = getDarwinKit();
+        const seen: DarwinKit[] = [];
+        const answer = { text: "Demo header", blocks: [] };
+        let isPoisoned = false;
+        const fakeCall = async function (this: DarwinKit) {
+            seen.push(this);
+
+            if (isPoisoned) {
+                throw new Error("(TextRecognition.CRImageReaderError error 1.)");
+            }
+
+            if (this === shared) {
+                throw new Error("Request vision.ocr timed out after 20000ms");
+            }
+
+            return answer;
+        };
+        const call = spyOn(DarwinKit.prototype, "call").mockImplementation(fakeCall as DarwinKit["call"]);
+        const close = spyOn(DarwinKit.prototype, "close").mockImplementation(async () => {});
+        try {
+            const options = { level: "fast" as const, languages: ["en-US"] };
+            await expect(recognizeText("frame.png", options)).rejects.toThrow("timed out after");
+            expect(await recognizeText("frame.png", options)).toEqual(answer);
+            expect(seen.map((client) => client === shared)).toEqual([true, false]);
+            // Two failed reads retire the new helper too, so the next test starts without this fake.
+            isPoisoned = true;
+            await expect(recognizeText("frame.png", options)).rejects.toThrow("CRImageReaderError");
+        } finally {
+            call.mockRestore();
+            close.mockRestore();
+        }
+    });
+});
+
 describe("region tiles", () => {
     it.skipIf(process.platform !== "darwin")(
         "reads the planned regions of the original image with correction off, without an empty fast retry",
