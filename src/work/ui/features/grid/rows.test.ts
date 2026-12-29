@@ -9,6 +9,7 @@ import {
     expandedOf,
     filterKey,
     type GridItem,
+    itemCountWords,
     listItems,
     movedColumns,
     nextOverrides,
@@ -17,6 +18,7 @@ import {
     refChars,
     refLabel,
     refsBelow,
+    snoozedWords,
     sortingOf,
     sortParam,
     stepMove,
@@ -434,5 +436,20 @@ describe("the open rows of a filtered view", () => {
         expect(scratchFor(scratch, "demo", "q=a")).toBe(scratch);
         expect(scratchFor(scratch, "infra", "q=a")).toBeUndefined();
         expect(scratchFor(scratch, "demo", undefined)).toBeUndefined();
+    });
+});
+
+describe("counts from a capped read", () => {
+    test("a cut total is a lower bound, an exact one is not", () => {
+        expect(itemCountWords(3, 12, false)).toBe("3 of 12 items");
+        expect(itemCountWords(3, 12, true)).toBe("3 of 12+ items");
+        expect(itemCountWords(0, 1, true)).toBe("0 of 1+ items");
+        expect(itemCountWords(1, undefined, false)).toBe("1 item");
+        expect(itemCountWords(3, 3, true)).toBe("3 items");
+    });
+
+    test("a cut read of the snoozed items says at least", () => {
+        expect(snoozedWords(1, false)).toBe("One snoozed item is hidden until its day.");
+        expect(snoozedWords(2, true)).toBe("At least 2 snoozed items are hidden until their day.");
     });
 });

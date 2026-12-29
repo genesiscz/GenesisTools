@@ -9,6 +9,7 @@ import { COLUMN_DETAIL, COLUMN_LABEL, movableColumns } from "@app/work/ui/featur
 import {
     type ColumnState,
     FIXED_COLUMNS,
+    itemCountWords,
     type SortKey,
     sortWords,
     withStep,
@@ -122,6 +123,8 @@ export interface GridToolbarProps {
     count: number;
     /** How many the view holds with no filter; undefined while none is on. */
     total?: number;
+    /** The read behind `total` stopped at its limit, so the total is a lower bound. */
+    totalCut: boolean;
     truncated: boolean;
     group: WorkGroup | undefined;
     then: WorkGroup | undefined;
@@ -401,6 +404,7 @@ function sameToolbar(prev: GridToolbarProps, next: GridToolbarProps): boolean {
         prev.mode === next.mode &&
         prev.count === next.count &&
         prev.total === next.total &&
+        prev.totalCut === next.totalCut &&
         prev.truncated === next.truncated &&
         prev.group === next.group &&
         prev.then === next.then &&
@@ -431,6 +435,7 @@ function GridToolbarView({
     mode,
     count,
     total,
+    totalCut,
     truncated,
     group,
     then,
@@ -476,8 +481,7 @@ function GridToolbarView({
                         </span>
                     )}
                     <span className="work-count px-2" aria-live="polite">
-                        {total !== undefined && total > count ? `${count} of ${total}` : count}{" "}
-                        {(total ?? count) === 1 ? "item" : "items"}
+                        {itemCountWords(count, total, totalCut)}
                         {truncated ? ", cut at the read limit" : ""}
                     </span>
                 </>

@@ -864,23 +864,25 @@ export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
             className={ROW_CLASS}
             style={{ paddingInlineStart: `calc(${row.depth * INDENT_REM}rem + 0.5rem)` }}
         >
-            <button
-                type="button"
-                className="flex min-w-0 items-center gap-2 [font:var(--t-ui)] font-medium text-vk-foreground"
-                aria-expanded={expanded}
-                onClick={row.getToggleExpandedHandler()}
-            >
-                <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
-                <span className="truncate" title={label}>
-                    {label}
-                </span>
-            </button>
-            <span className="work-count">{count}</span>
-            {hours > 0 && (
-                <span className="work-count" title="The estimates of the items in this group">
-                    {hours} h
-                </span>
-            )}
+            <span role="cell" className="contents">
+                <button
+                    type="button"
+                    className="flex min-w-0 items-center gap-2 [font:var(--t-ui)] font-medium text-vk-foreground"
+                    aria-expanded={expanded}
+                    onClick={row.getToggleExpandedHandler()}
+                >
+                    <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
+                    <span className="truncate" title={label}>
+                        {label}
+                    </span>
+                </button>
+                <span className="work-count">{count}</span>
+                {hours > 0 && (
+                    <span className="work-count" title="The estimates of the items in this group">
+                        {hours} h
+                    </span>
+                )}
+            </span>
         </div>
     );
 }
