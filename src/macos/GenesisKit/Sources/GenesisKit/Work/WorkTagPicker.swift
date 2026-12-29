@@ -238,15 +238,18 @@ public struct WorkTagField: View {
     /// Writes the tags and says whether the store took them.
     let change: @MainActor ([String]) async -> Bool
     var disabled: Bool
+    /// The key that opens the tags menu, shown on the button.
+    var keyCap: String?
     @State private var picking = false
     @State private var shown: [String]?
 
-    public init(tags: [String], derived: [String] = [], disabled: Bool = false,
+    public init(tags: [String], derived: [String] = [], disabled: Bool = false, keyCap: String? = nil,
                 options: @escaping @MainActor (String) async throws -> [WorkTagValue],
                 change: @escaping @MainActor ([String]) async -> Bool) {
         self.tags = tags
         self.derived = derived
         self.disabled = disabled
+        self.keyCap = keyCap
         self.options = options
         self.change = change
     }
@@ -262,8 +265,11 @@ public struct WorkTagField: View {
                 WorkTagChip(name: tag, remove: disabled ? nil : { name in save(own.filter { $0 != name }) })
             }
             Button { picking = true } label: {
-                Label(own.isEmpty && derived.isEmpty ? "Add tags" : "Edit", systemImage: "tag")
-                    .font(.system(size: 11)).padding(.horizontal, 6).frame(minHeight: 20)
+                HStack(spacing: 5) {
+                    Label(own.isEmpty && derived.isEmpty ? "Add tags" : "Edit", systemImage: "tag")
+                    if let keyCap { WorkKeyCap(keyCap) }
+                }
+                .font(.system(size: 11)).padding(.horizontal, 6).frame(minHeight: 20)
             }
             .buttonStyle(.genHoverPlain())
             .disabled(disabled)

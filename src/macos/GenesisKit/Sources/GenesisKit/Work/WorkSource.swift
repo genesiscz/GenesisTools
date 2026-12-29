@@ -297,13 +297,18 @@ public enum WorkScreenAction: Equatable, Sendable {
     case block(ref: String, target: String, kind: String? = nil, note: String? = nil)
     /// An outside blocker taken off by its id, its address or its label, with the triggers it armed.
     case unblock(ref: String, blocker: String)
+    /// An accepted item taken back to spotted.
+    case unaccept(ref: String)
+    /// The due day (local `YYYY-MM-DD`), or none.
+    case setDue(ref: String, day: String?)
 
     public var ref: String {
         switch self {
         case let .claim(ref), let .release(ref), let .comment(ref, _), let .accept(ref), let .drop(ref, _), let .finish(ref, _), let .reopen(ref, _),
              let .addMember(ref, _), let .unpair(ref, _, _), let .sync(ref, _), let .move(ref, _, _, _),
              let .addChild(ref, _, _), let .setTags(ref, _), let .edit(ref, _), let .untrigger(ref, _),
-             let .snooze(ref, _), let .unsnooze(ref), let .block(ref, _, _, _), let .unblock(ref, _): return ref
+             let .snooze(ref, _), let .unsnooze(ref), let .block(ref, _, _, _), let .unblock(ref, _),
+             let .unaccept(ref), let .setDue(ref, _): return ref
         case let .trigger(request): return request.ref
         case let .confirm(refs), let .acceptMany(refs), let .dropMany(refs, _): return refs.first ?? ""
         case let .create(item): return item.parent ?? ""
@@ -346,6 +351,8 @@ public enum WorkScreenAction: Equatable, Sendable {
         case .untrigger: return "Trigger removed"
         case let .snooze(_, until): return "Snoozed until \(WorkWaitWords.day(until))"
         case .unsnooze: return "Unsnoozed"
+        case .unaccept: return "Back to spotted"
+        case let .setDue(_, day): return day == nil ? "Due day removed" : "Due day saved"
         case .block: return "Blocker added"
         case .unblock: return "Blocker removed"
         }
@@ -375,6 +382,8 @@ public enum WorkScreenAction: Equatable, Sendable {
         case .untrigger: return "remove a trigger from"
         case .snooze: return "snooze"
         case .unsnooze: return "unsnooze"
+        case .unaccept: return "take back"
+        case .setDue: return "set the due day of"
         case .block: return "add a blocker to"
         case .unblock: return "remove a blocker from"
         }
@@ -648,6 +657,8 @@ public protocol WorkSource: AnyObject {
     /// Removes the daemon task that runs the trigger checks on this Mac: the write of `tools work triggers-uninstall`.
     func uninstallTriggers() async throws -> WorkTriggersUninstalled
     func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome
+    /// What a state verb would do, without doing it: the store's refusal, or the state the item would have.
+    func dryRun(_ action: WorkScreenAction, project: String) async throws -> WorkDryAnswer
     /// Store changes from any writer and the service's connection state.
     func changes() -> AsyncStream<WorkSourceEvent>
     // MARK: - Notify
@@ -765,6 +776,10 @@ extension WorkSource {
 
     public func sessions(project: String?, query: String?) async throws -> [WorkSessionValue] {
         throw WorkSourceError("This source cannot read the sessions.")
+    }
+
+    public func dryRun(_ action: WorkScreenAction, project: String) async throws -> WorkDryAnswer {
+        throw WorkSourceError("This source cannot judge a change before it runs.")
     }
 
     public func uiState(keys: [String]) async throws -> [String: Data] {
@@ -1135,6 +1150,11 @@ public final class LiveWorkSource: WorkSource {
         case let .block(ref, target, kind, note):
             outcome = try decode(await rpc.work.block(WorkBlockParams(ref: ref, target: target, kind: kind, note: note,
                                                                       call: .init(project: project))))
+        case let .unaccept(ref):
+            outcome = try decode(await rpc.work.unaccept(WorkUnacceptParams(refs: [ref], call: .init(project: project))))
+        case let .setDue(ref, day):
+            let due: GenesisToolsNullable<String> = day.map { .value($0) } ?? .null
+            outcome = try decode(await rpc.work.edit(WorkEditParams(ref: ref, due: due, call: .init(project: project))))
         case let .unblock(ref, blocker):
             outcome = try decode(await rpc.work.unblock(WorkUnblockParams(ref: ref, blocker: blocker,
                                                                           call: .init(project: project))))
@@ -1151,6 +1171,45 @@ public final class LiveWorkSource: WorkSource {
             return WorkActionOutcome(ok: true, message: "Pushed to \(Plural.count(result.pushed, "connector"))")
         }
         return Self.outcome(outcome, done: action.done)
+    }
+
+    public func dryRun(_ action: WorkScreenAction, project: String) async throws -> WorkDryAnswer {
+        let outcome: Envelope<DryData>
+        switch action {
+        case let .claim(ref):
+            outcome = try decode(await rpc.work.claim(.init(ref: ref, call: .init(dryRun: true, project: project))))
+        case let .release(ref):
+            outcome = try decode(await rpc.work.release(.init(ref: ref, call: .init(dryRun: true, project: project))))
+        case let .accept(ref):
+            outcome = try decode(await rpc.work.accept(.init(refs: [ref], call: .init(dryRun: true, project: project))))
+        case let .unaccept(ref):
+            outcome = try decode(await rpc.work.unaccept(.init(refs: [ref], call: .init(dryRun: true, project: project))))
+        case let .finish(ref, proof):
+            outcome = try decode(await rpc.work.finish(.init(ref: ref, proof: proof, call: .init(dryRun: true, project: project))))
+        case let .confirm(refs):
+            outcome = try decode(await rpc.work.confirm(.init(refs: refs, call: .init(dryRun: true, project: project))))
+        case let .drop(ref, why):
+            outcome = try decode(await rpc.work.drop(.init(refs: [ref], why: why, call: .init(dryRun: true, project: project))))
+        case let .reopen(ref, why):
+            outcome = try decode(await rpc.work.reopen(.init(ref: ref, why: why, call: .init(dryRun: true, project: project))))
+        default:
+            throw WorkSourceError("This change has no dry run.")
+        }
+        guard let value = outcome.value else {
+            return WorkDryAnswer(refusal: outcome.skipped.first?.reason ?? "The work service could not judge it")
+        }
+        func messages(_ severity: String) -> [String] {
+            value.diagnostics.filter { $0.severity == severity }.map(\.message)
+        }
+        if !value.ok {
+            let words = messages("error").joined(separator: " ")
+            return WorkDryAnswer(refusal: words.isEmpty ? value.diagnostics.first?.message ?? "The rules refuse it." : words)
+        }
+        if value.data?.noop == true {
+            let words = messages("info").joined(separator: " ")
+            return WorkDryAnswer(refusal: words.isEmpty ? "Nothing would change." : words)
+        }
+        return WorkDryAnswer(becomes: value.data?.items?.first?.state, notes: messages("warning"))
     }
 
     static func editParams(ref: String, edit: WorkItemEdit, project: String) throws -> WorkEditParams {
@@ -1273,7 +1332,7 @@ public final class LiveWorkSource: WorkSource {
 
     // MARK: Decoding
 
-    private struct Diagnostic: Decodable { var message: String }
+    private struct Diagnostic: Decodable { var message: String; var severity: String? }
     private struct Skipped: Decodable { var reason: String }
     private struct Reply<D: Decodable>: Decodable {
         var ok: Bool
@@ -1286,6 +1345,11 @@ public final class LiveWorkSource: WorkSource {
         var skipped: [Skipped]
     }
     private struct IgnoredData: Decodable {}
+    private struct DryData: Decodable {
+        struct Item: Decodable { var state: String? }
+        var noop: Bool?
+        var items: [Item]?
+    }
     struct ReopenData: Decodable {
         struct Receipt: Decodable { var outcome: String }
         var receipt: Receipt?

@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKit
 import SwiftUI
 
 // The hub's command palette (⌘K). Typed commands read `<project> <keyword> <argument>`:
@@ -36,6 +37,15 @@ enum HubPaletteAction: Equatable {
     case reviewWithAgent
     case toggleGlass
     case setLook(HubLookChoice)
+    /// An action of the selected work item.
+    case workKey(WorkItemKey)
+}
+
+/// The work item selected in the Work screen: the palette starts with it and its actions.
+struct HubPaletteWorkItem: Equatable {
+    let ref: String
+    let title: String
+    let keys: [WorkItemKey]
 }
 
 struct HubPaletteSuggestion: Identifiable, Equatable {
@@ -47,6 +57,8 @@ struct HubPaletteSuggestion: Identifiable, Equatable {
     var completion: String?
     /// Nil for a row that only completes (a project to pick when the word was ambiguous).
     var action: HubPaletteAction?
+    /// The action's key, shown at the row's end.
+    var key: String?
 }
 
 struct HubPaletteContext {
@@ -62,10 +74,11 @@ struct HubPaletteContext {
     var glassAvailable = true
     /// The look the hub shows now: "look" marks it.
     var look: HubLookChoice = .hub
+    var workItem: HubPaletteWorkItem?
 
     /// Changes when anything the rows are built from changes.
     var signature: String {
-        "\(projects.count)|\(sessions.count)|\(prs.count)|\(prsLoaded)|\(worktrees.count)|\(currentPath ?? "")|\(glassAvailable)|\(look.id)"
+        "\(projects.count)|\(sessions.count)|\(prs.count)|\(prsLoaded)|\(worktrees.count)|\(currentPath ?? "")|\(glassAvailable)|\(look.id)|\(workItem?.ref ?? "")|\(workItem?.title ?? "")|\(workItem?.keys.count ?? 0)"
     }
 }
 
@@ -175,7 +188,27 @@ enum HubPaletteEngine {
         return (scored.map(\.0), top.count > 1)
     }
 
+    /// The selected work item's rows: the item itself when nothing is typed, then each action whose words match.
+    static func itemRows(for input: String, item: HubPaletteWorkItem?) -> [HubPaletteSuggestion] {
+        guard let item else { return [] }
+        let words = input.lowercased().split(whereSeparator: \.isWhitespace)
+        let actions = item.keys.filter { key in words.allSatisfy { key.title.lowercased().contains($0) } }
+            .map { key in
+                HubPaletteSuggestion(id: "work-\(key.rawValue)", title: key.title, subtitle: nil, symbol: "return",
+                                     action: .workKey(key), key: key.cap.isEmpty ? nil : key.cap)
+            }
+        guard words.isEmpty else { return actions }
+        return [HubPaletteSuggestion(id: "work-item", title: item.title, subtitle: item.ref, symbol: "checklist")] + actions
+    }
+
     static func suggestions(for input: String, context: HubPaletteContext, limit: Int = 12) -> [HubPaletteSuggestion] {
+        let item = itemRows(for: input, item: context.workItem)
+        let commands = commandSuggestions(for: input, context: context, limit: limit)
+        // A word only the item's actions know must not read as "no such command".
+        return item + (item.isEmpty ? commands : commands.filter { $0.id != "none" })
+    }
+
+    private static func commandSuggestions(for input: String, context: HubPaletteContext, limit: Int) -> [HubPaletteSuggestion] {
         let tokens = input.split(whereSeparator: \.isWhitespace).map(String.init)
         let endsWithSpace = input.last?.isWhitespace == true
         let listed = Self.keywords.filter { $0.word != "glass" || context.glassAvailable }
@@ -420,7 +453,7 @@ struct HubPaletteView: View {
         }
         .onAppear {
             query = initialQuery
-            refresh()
+            refresh(resetSelection: true)
             focused = true
         }
         .onChange(of: query) {
@@ -461,6 +494,11 @@ struct HubPaletteView: View {
                     }
                 }
                 Spacer(minLength: 8)
+                if let key = row.key {
+                    Text(verbatim: key)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.settingsTextMuted)
+                }
                 if row.action == nil, row.completion != nil {
                     Text(verbatim: "tab")
                         .font(.system(size: 10, design: .monospaced))
@@ -484,6 +522,9 @@ struct HubPaletteView: View {
     private func refresh(resetSelection: Bool = false) {
         rows = HubPaletteEngine.suggestions(for: query, context: context)
         active = resetSelection ? 0 : min(active, max(0, rows.count - 1))
+        // The work item's own row is a heading: the first action is the best match. It can arrive after the palette
+        // opened, so this is not only for a new query.
+        if active == 0, rows.count > 1, rows[0].id == "work-item" { active = 1 }
     }
 
     private func move(_ delta: Int) {

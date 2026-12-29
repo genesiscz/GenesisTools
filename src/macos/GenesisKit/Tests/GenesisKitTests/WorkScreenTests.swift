@@ -1863,15 +1863,72 @@ extension WorkScreenTests {
 extension WorkScreenTests {
     // MARK: - The verb keys and the sections with nothing in them
 
-    func testAVerbKeyIsItsOwnPressAndOnlyForAStateThatOffersIt() {
-        XCTAssertEqual(WorkVerbKey(characters: "a", shift: false, otherModifiers: false), .claim)
-        XCTAssertEqual(WorkVerbKey(characters: "F", shift: true, otherModifiers: false), .finish)
-        XCTAssertEqual(WorkVerbKey(characters: "m", shift: false, otherModifiers: false), .move)
-        XCTAssertNil(WorkVerbKey(characters: "f", shift: false, otherModifiers: false), "f alone adds a filter")
-        XCTAssertNil(WorkVerbKey(characters: "a", shift: false, otherModifiers: true), "⌘A selects all")
-        XCTAssertFalse(WorkVerbKey.claim.isOffered(state: "open", claimed: true))
-        XCTAssertFalse(WorkVerbKey.finish.isOffered(state: "spotted", claimed: false))
-        XCTAssertFalse(WorkVerbKey.move.isOffered(state: "done", claimed: false))
+    func testAnItemKeyIsItsOwnPressAndOneSetWithTheWeb() {
+        func key(_ characters: String, shift: Bool = false, chord: Bool = false) -> WorkItemKey? {
+            WorkItemKey(characters: characters, shift: shift, otherModifiers: chord)
+        }
+        XCTAssertEqual(key("s"), .state)
+        XCTAssertEqual(key("a"), .assign)
+        XCTAssertEqual(key("D", shift: true), .due)
+        XCTAssertEqual(key("t"), .tags)
+        XCTAssertEqual(key("l"), .tags)
+        XCTAssertEqual(key("m"), .move)
+        XCTAssertNil(key("d"), "d alone is nobody's")
+        XCTAssertNil(key("F", shift: true), "finish has no key of its own: it is in the state menu")
+        XCTAssertNil(key("a", chord: true), "⌘A selects all")
+        XCTAssertFalse(WorkItemKey.claim.isOffered(state: "open", claimed: true))
+        XCTAssertFalse(WorkItemKey.move.isOffered(state: "done", claimed: false))
+    }
+
+    func testTheStateMenuNamesEachVerbAndKeepsARefusedStateWithItsReason() {
+        let rows = WorkStateRow.rows(from: "active", answers: [
+            "fixed": WorkDryAnswer(becomes: "done"),
+            "spotted": WorkDryAnswer(refusal: "Only an accepted item goes back."),
+        ])
+        XCTAssertEqual(rows.map(\.state), WorkStateRow.states)
+        XCTAssertEqual(rows.map(\.verb.rawValue),
+                       ["unaccept", "release", "claim", "finish", "finish", "drop", "reopen"])
+        XCTAssertEqual(rows[2].hint, "now")
+        XCTAssertEqual(rows[3].hint, "finish, which makes it Done")
+        XCTAssertFalse(rows[0].pickable)
+        XCTAssertEqual(rows[0].refusal, "Only an accepted item goes back.")
+        XCTAssertEqual(WorkStateRow.verb(to: "done", from: "fixed"), .confirm)
+    }
+
+    func testTheWorkerMenuListsOnlyLiveSessionsOfTheProject() {
+        let sessions = [
+            WorkSessionValue(sessionId: "one", harness: "codex", project: "App", live: true, items: 0),
+            WorkSessionValue(sessionId: "two", harness: "codex", project: "Other", live: true, items: 0),
+            WorkSessionValue(sessionId: "three", harness: "codex", project: "App", live: false, items: 0),
+        ]
+        XCTAssertEqual(WorkWorkerMenu.live(sessions, project: "App").map(\.sessionId), ["one"])
+    }
+
+    func testAKeyOpensTheMenuOfTheSelectedItemAndAnotherItemClosesIt() async throws {
+        let (snapshot, _) = planFixture()
+        let model = WorkScreenModel(source: FakeWorkSource(snapshot))
+        model.activate()
+        defer { model.deactivate() }
+        XCTAssertFalse(model.press(.state), "no item is selected")
+        model.openItem("w_feat0001")
+        XCTAssertTrue(model.press(.state))
+        XCTAssertEqual(model.menu, WorkMenuRequest(ref: "w_feat0001", key: .state))
+        model.openItem("w_feat0002")
+        XCTAssertNil(model.menu, "the menu names one item")
+    }
+
+    /// The menus as drawn, for a look (`WORK_SNAPSHOT_DIR`).
+    func testTheStateMenuDrawsItsStatesVerbsAndReasons() throws {
+        let item = WorkItemDetail.Item(id: "w_menu0001", title: "Draw the menu", type: "task", state: "open")
+        let view = WorkStateMenu(model: WorkScreenModel(source: FakeWorkSource(planFixture().0)),
+                                 drafts: WorkItemInspectorDrafts(), item: item,
+                                 answers: ["spotted": WorkDryAnswer(refusal: "Only an accepted item goes back."),
+                                           "open": WorkDryAnswer(), "done": WorkDryAnswer()])
+            .frame(width: 440)
+        let text = try render(view, name: "work-state-menu")
+        for word in ["Spotted", "unaccept", "Only an accepted item goes back.", "Dropped", "drop", "now"] {
+            XCTAssertTrue(text.contains(word), "missing \(word) in:\n\(text)")
+        }
     }
 
     // MARK: - The item list's rows, an item found elsewhere and a failed second read

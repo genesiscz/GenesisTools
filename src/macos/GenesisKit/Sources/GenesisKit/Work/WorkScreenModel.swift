@@ -2,24 +2,43 @@ import Combine
 import Foundation
 import SwiftUI
 
-/// A verb of the open item that has a key: the key, its cap on the button, and when the button is offered.
-public enum WorkVerbKey: CaseIterable, Sendable {
-    case claim, finish, move
+/// A key of the web's table (`src/work/ui/lib/keys.ts`) that acts on the selected item, so both surfaces share one
+/// set of keys: `s` the state menu, `a` the worker menu (Me first, so `a` then Return claims), `⇧D` the due day,
+/// `t` or `l` the tags, `m` the move picker. Claim has no key of its own.
+public enum WorkItemKey: String, CaseIterable, Sendable {
+    case state, assign, claim, due, tags, move
 
     public var cap: String {
         switch self {
-        case .claim: return "A"
-        case .finish: return "⇧F"
+        case .state: return "S"
+        case .assign: return "A"
+        case .claim: return ""
+        case .due: return "⇧D"
+        case .tags: return "T"
         case .move: return "M"
         }
     }
 
-    /// The verb of a press: "a" and "m" alone, "f" with Shift. Another chord is nobody's.
+    /// The action's words in a menu or the command palette.
+    public var title: String {
+        switch self {
+        case .state: return "Change the state…"
+        case .assign: return "Give it to a worker…"
+        case .claim: return "Claim it"
+        case .due: return "Set the due day…"
+        case .tags: return "Edit the tags…"
+        case .move: return "Move to another parent…"
+        }
+    }
+
+    /// The key of a press. Another chord is nobody's.
     public init?(characters: String, shift: Bool, otherModifiers: Bool) {
         guard !otherModifiers else { return nil }
         switch (characters.lowercased(), shift) {
-        case ("a", false): self = .claim
-        case ("f", true): self = .finish
+        case ("s", false): self = .state
+        case ("a", false): self = .assign
+        case ("d", true): self = .due
+        case ("t", false), ("l", false): self = .tags
         case ("m", false): self = .move
         default: return nil
         }
@@ -28,15 +47,21 @@ public enum WorkVerbKey: CaseIterable, Sendable {
     public func isOffered(state: String, claimed: Bool) -> Bool {
         switch self {
         case .claim: return ["open", "reopened"].contains(state) && !claimed
-        case .finish: return ["open", "active", "reopened"].contains(state)
-        case .move: return ["spotted", "open", "active", "fixed", "reopened"].contains(state)
+        case .move: return WorkRowValue.openStates.contains(state)
+        case .state, .assign, .due, .tags: return true
         }
     }
 }
 
+/// A menu of the selected item.
+public struct WorkMenuRequest: Equatable, Sendable {
+    public let ref: String
+    public let key: WorkItemKey
+}
+
+/// A press of the move key, for the inspector button that holds the picker.
 public struct WorkVerbRequest: Equatable, Sendable {
     public let ref: String
-    public let verb: WorkVerbKey
     /// Each press is a new request, so the same key twice closes what it opened.
     public let id = UUID()
 }
@@ -74,7 +99,7 @@ public final class WorkOutlinePreferences: ObservableObject {
     @Published public var oneLineRows: Bool {
         didSet { store.set(oneLineRows, forKey: Self.oneLineRowsKey) }
     }
-    /// A, ⇧F and M claim, finish and move the open item from the list, and their buttons show the keys.
+    /// S, A, ⇧D, T and M act on the selected item (`WorkItemKey`), and its buttons show the keys.
     @Published public var verbKeys: Bool {
         didSet { store.set(verbKeys, forKey: Self.verbKeysKey) }
     }
@@ -216,7 +241,7 @@ public final class WorkScreenModel: ObservableObject {
         }
     }
     @Published public private(set) var itemRef: String? {
-        didSet { if itemRef != oldValue { verbRequest = nil } }
+        didSet { if itemRef != oldValue { verbRequest = nil; menu = nil } }
     }
     /// The selected row's own fields while its read runs, so the inspector shows its title in the frame of the click.
     @Published public private(set) var itemPreview: WorkItemDetail.Item?
@@ -264,6 +289,8 @@ public final class WorkScreenModel: ObservableObject {
     @Published public private(set) var pending: Set<String> = []
     /// A verb key pressed for the open item, for the inspector button that opens a popover.
     @Published public private(set) var verbRequest: WorkVerbRequest?
+    /// The open menu of the selected item.
+    @Published public private(set) var menu: WorkMenuRequest?
     @Published public private(set) var notifyPending: [String: String] = [:]
     @Published public private(set) var notifyCommand: String?
     public let noticeStack = NoticeStackModel()
@@ -971,20 +998,35 @@ public final class WorkScreenModel: ObservableObject {
 
     public var isMultiSelection: Bool { selectedRefs.count > 1 }
 
-    /// Presses a verb key on the open item: claims it at once, or asks its inspector to open the finish or move
-    /// popover. False when no verb of that key is offered for the item.
+    /// Runs a key on the selected item: opens its menu, asks the inspector for the move picker, or claims. False
+    /// when there is no one item, or it does not offer the action.
     @discardableResult
-    public func pressVerbKey(_ verb: WorkVerbKey) -> Bool {
-        guard !isMultiSelection, let item = itemDetail?.item, item.id == itemRef, !pending.contains(item.id),
-              verb.isOffered(state: item.state, claimed: item.worker?.isEmpty == false || item.state == "active")
-        else { return false }
-        if verb == .claim {
-            Task { await write(.claim(ref: item.id)) }
-        } else {
-            verbRequest = WorkVerbRequest(ref: item.id, verb: verb)
+    public func press(_ key: WorkItemKey) -> Bool {
+        guard !isMultiSelection, let ref = itemRef else { return false }
+        let item = itemDetail?.item.id == ref ? itemDetail?.item : nil
+        if key == .claim || key == .move {
+            guard let item, !pending.contains(ref),
+                  key.isOffered(state: item.state, claimed: item.worker?.isEmpty == false || item.state == "active")
+            else { return false }
+        }
+        switch key {
+        case .claim: Task { await write(.claim(ref: ref)) }
+        case .move: verbRequest = WorkVerbRequest(ref: ref)
+        case .state, .assign, .due, .tags: menu = WorkMenuRequest(ref: ref, key: key)
         }
         return true
     }
+
+    public func closeMenu() { menu = nil }
+
+    /// What a state verb would do, in the item's own project.
+    public func dryRun(_ action: WorkScreenAction) async -> WorkDryAnswer {
+        let project = itemDetail?.item.id == action.ref ? itemDetail?.item.project ?? self.project : self.project
+        guard let project else { return WorkDryAnswer(refusal: "No project is open.") }
+        do { return try await source.dryRun(action, project: project) }
+        catch { return WorkDryAnswer(refusal: error.localizedDescription) }
+    }
+
 
     /// The selected rows as the list read them (title, type, state); a row it cannot find is left out.
     public var selectedItems: [WorkItemDetail.Item] { selectedRefs.compactMap(previewItem(for:)) }
@@ -1411,6 +1453,7 @@ public final class WorkScreenModel: ObservableObject {
         case let .dropMany(refs, _): for ref in refs { pendingItemStates[ref] = "dropped" }
         case .reopen: pendingItemStates[action.ref] = "reopened"
         case let .confirm(refs): for ref in refs { pendingItemStates[ref] = "done" }
+        case .unaccept: pendingItemStates[action.ref] = "spotted"
         default: break
         }
         showPendingItemStates()
@@ -1444,7 +1487,7 @@ public final class WorkScreenModel: ObservableObject {
                 shown.message = action.refs.count > 1 ? "Confirmed \(itemTitle)" : "Confirmed: \(itemTitle)"
             case let .addChild(_, childTitle, _):
                 shown.message = "Added “\(childTitle)” below “\(itemTitle)”"
-            case .setTags, .edit, .trigger, .untrigger, .snooze, .unsnooze, .block, .unblock:
+            case .setTags, .edit, .trigger, .untrigger, .snooze, .unsnooze, .block, .unblock, .unaccept, .setDue:
                 shown.message = "\(action.done): \(itemTitle)"
             case .acceptMany, .dropMany:
                 shown.message = action.refs.count > 1 ? "\(action.done) \(itemTitle)" : "\(action.done): \(itemTitle)"
