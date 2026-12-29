@@ -17,14 +17,23 @@ import { activityDay, activityMoment } from "@app/work/ui/lib/dates";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { knownPairing } from "@app/work/ui/lib/pairing";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
+import type { Change } from "@genesiscz/utils/work/model/change";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQueries } from "@tanstack/react-query";
 import { Timeline, type TimelineEvent } from "@ui/arc/timeline/timeline";
 import { Button } from "@ui/vitrinka/atoms/button";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { revealText, useEditAnswer, withEditor } from "./edit-place";
 import { CopyLineLink, lineLink, logAnchor, useLineAnchor } from "./LineLink";
-import { actorLabel, type ChangeLine, changeLine, oneRowPerAction, type TextDiff, valuesBefore } from "./model";
+import {
+    actorLabel,
+    type ChangeLine,
+    changeLine,
+    oneRowPerAction,
+    proofOf,
+    type TextDiff,
+    valuesBefore,
+} from "./model";
 import { Hint } from "./parts";
 
 const MINUTE_MS = 60_000;
@@ -230,7 +239,22 @@ function usePeopleOf(data: ShowResult): string[] {
     }, [data.item.for, data.item.fields.assignee, data.item.fields.waitingFor?.who, data.log, workers.data]);
 }
 
-export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: (ref: string) => void }) {
+/** The line of the log that carries the proof the item shows: its newest move to fixed or done with a proof. */
+function proofLineId(log: readonly Change[]): string | undefined {
+    const line = [...log].sort((a, b) => b.seq - a.seq).find((change) => proofOf([change]) !== null);
+    return line === undefined ? undefined : String(line.seq);
+}
+
+export function Activity({
+    data,
+    onOpenItem,
+    proof,
+}: {
+    data: ShowResult;
+    onOpenItem?: (ref: string) => void;
+    /** The page draws the proof here, at its line of the stream, instead of under the title. */
+    proof?: ReactNode;
+}) {
     const now = useNow();
     const [settings] = useWorkSettings(data.item.project);
     const timeStyle = settings.activityTime;
@@ -269,6 +293,15 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
     const comments = lines.filter((line) => line.text !== undefined || (notesInComments && notes.has(line.id)));
     const shown = show === "comments" ? comments : lines;
     const expandedComments = [...new Set([...comments.map((line) => line.id), ...notes.keys()])];
+    const proofLine = proof === undefined ? undefined : proofLineId(data.log);
+    const proofShown = proofLine !== undefined && shown.some((line) => line.id === proofLine);
+    // Accent, so the proof reads as the one block of the stream that says the item is finished.
+    const proofBlock =
+        proof === undefined ? null : (
+            <div className="[&>section]:border-primary/40 [&>section]:bg-primary/5" data-proof-accent="">
+                {proof}
+            </div>
+        );
     const lastOwn = [...commentById.values()].filter((entry) => entry.own && entry.deleted !== true).at(-1);
     const itemRef = data.item.id;
     const project = data.item.project;
@@ -280,7 +313,9 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                 const note = notes.get(line.id);
                 const meta = note === undefined ? line.meta : metaWithoutNote(line.meta, note);
                 const detail =
-                    note !== undefined ? (
+                    proofShown && line.id === proofLine ? (
+                        <div key={line.id}>{proofBlock}</div>
+                    ) : note !== undefined ? (
                         <CloseNoteBody
                             key={line.id}
                             note={note}
@@ -363,6 +398,9 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
             sessions.data,
             stamps,
             pairings,
+            proof,
+            proofLine,
+            proofShown,
         ]
     );
 
@@ -449,6 +487,8 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                     </Button>
                 ))}
             </div>
+            {/* A proof whose line is not in this view still stands in the stream. */}
+            {!proofShown && proofLineId(data.log) !== undefined && proofBlock}
             {events.length === 0 ? (
                 <Hint>{show === "comments" ? "No comments yet." : "Nothing happened to this item yet."}</Hint>
             ) : (

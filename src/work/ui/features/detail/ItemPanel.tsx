@@ -64,6 +64,8 @@ import { TextBlock } from "./TextBlock";
 import { Waits } from "./Waits";
 
 const CRUMB_CHARS = 40;
+/** The page's side column before the first drag of its grip. */
+const PAGE_ASIDE_WIDTH = 340;
 /** A Page Down moves the panel by this share of what it shows, so a line of the last screen stays in view. */
 const PAGE_SHARE = 0.85;
 
@@ -691,10 +693,23 @@ function ItemDetail({
     const titleMoved = item.title !== titleBase.current.title;
     const headRef = useRef<HTMLDivElement>(null);
     useHeadInView(headRef, onHeadInView);
+    // On its own page the title stands in the main column, the state beside it at the top of the rail, the proof in
+    // the activity, and the path in the page's bar.
+    const page = host === "page";
+
+    const stateControl = (
+        <StateControl
+            itemRef={item.id}
+            title={item.title}
+            state={item.state}
+            project={item.project}
+            outside={item.fields.blockers?.length ?? 0}
+        />
+    );
 
     const head = (
         <div className="flex flex-col gap-2" ref={headRef}>
-            {data.ancestors.length > 0 && (
+            {!page && data.ancestors.length > 0 && (
                 <div data-field="ancestors" className="min-w-0 text-xs">
                     <Breadcrumb items={crumbs} ariaLabel="Path above this item" />
                 </div>
@@ -746,15 +761,9 @@ function ItemDetail({
                     }}
                 />
             </RecordTitle>
-            <StateControl
-                itemRef={item.id}
-                title={item.title}
-                state={item.state}
-                project={item.project}
-                outside={item.fields.blockers?.length ?? 0}
-            />
+            {!page && stateControl}
             {notice !== null && <NoticeBar notice={notice} onDismiss={dismiss} />}
-            <ProofBlock data={data} />
+            {!page && <ProofBlock data={data} />}
         </div>
     );
 
@@ -806,7 +815,7 @@ function ItemDetail({
 
     const propertiesSection = (
         <Section title="Properties">
-            <Properties data={data} onOpenItem={onOpenItem} />
+            <Properties data={data} onOpenItem={onOpenItem} variant={page ? "rail" : "all"} />
         </Section>
     );
 
@@ -841,7 +850,7 @@ function ItemDetail({
 
     const activity = (
         <Section title="Activity">
-            <Activity data={data} onOpenItem={onOpenItem} />
+            <Activity data={data} onOpenItem={onOpenItem} proof={page ? <ProofBlock data={data} /> : undefined} />
         </Section>
     );
 
@@ -859,7 +868,7 @@ function ItemDetail({
             <BackendLinkScope root={data.repository?.root} project={item.project}>
                 <EditPlacesProvider>
                     <div className="work-item-detail @container flex min-w-0 flex-col gap-5" data-variant={host}>
-                        {head}
+                        {!page && head}
                         <div
                             ref={setSplitBox}
                             className={cn(
@@ -867,16 +876,23 @@ function ItemDetail({
                                 split && SPLIT_GRID,
                                 split && "work-item-split"
                             )}
-                            style={split ? asideStyle(aside.saved) : undefined}
+                            style={split ? asideStyle(aside.saved ?? (page ? PAGE_ASIDE_WIDTH : null)) : undefined}
                         >
                             {split && <SplitGrip container={splitBox} width={aside} />}
                             <div className={cn("contents", split && SPLIT_COLUMN)} data-column="main">
+                                {page && <Slot order="-order-2">{head}</Slot>}
+                                {page && (
+                                    <Slot order="order-2">
+                                        <Properties data={data} onOpenItem={onOpenItem} variant="facts" />
+                                    </Slot>
+                                )}
                                 <Slot order="order-3">{text}</Slot>
                                 <Slot order="order-4">{acceptance}</Slot>
                                 <Slot order="order-5">{children}</Slot>
                                 <Slot order="order-10">{activity}</Slot>
                             </div>
                             <div className={cn("contents", split && SPLIT_COLUMN)} data-column="aside">
+                                {page && <Slot order="-order-1">{stateControl}</Slot>}
                                 <Slot order="order-1">{propertiesSection}</Slot>
                                 <Slot order="order-2">
                                     <Waits data={data} />

@@ -19,10 +19,20 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { ChevronDown, ExternalLink, Pencil, X } from "lucide-react";
-import { type ReactElement, useMemo, useState } from "react";
+import { Children, type ReactElement, type ReactNode, useMemo, useState } from "react";
 import { ItemPicker } from "./ItemPicker";
 import { actorLabel, actorTitle, fieldRows, formatHours, parseHours, shortSha } from "./model";
-import { AFFORDANCE, COMBO_CELL, InlineText, PickerField, PropGroup, PropRow, VALUE_CELL } from "./parts";
+import {
+    AFFORDANCE,
+    CHIP,
+    ChipWords,
+    COMBO_CELL,
+    InlineText,
+    PickerField,
+    PropGroup,
+    PropRow,
+    VALUE_CELL,
+} from "./parts";
 
 type EditPatch = Omit<WorkInput<"edit">, "ref">;
 
@@ -74,7 +84,16 @@ function spentHours(data: ShowResult): number {
     return total;
 }
 
-export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: string) => void }) {
+/** "all": every row (the side panel and the dialog). The page splits them: "rail" beside, "facts" in the main column. */
+export function Properties({
+    data,
+    onOpenItem,
+    variant = "all",
+}: {
+    data: ShowResult;
+    onOpenItem: (ref: string) => void;
+    variant?: "all" | "rail" | "facts";
+}) {
     const spent = spentHours(data);
     const item = data.item;
     const save = useEdit(item.id, item.project);
@@ -123,249 +142,41 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
         .filter((part) => part !== undefined)
         .join(" · ");
 
-    return (
-        // Small groups that read as one (the item, its people, its plan, the facts of a bug, its dates), each a grid of
-        // label and value pairs. Two pairs a row once the section itself is 40rem wide (a container query): a wide side
-        // panel or one column of a page; one pair a row in a side panel or beside the document. Pairs never cross a group.
-        <div className="@container flex min-w-0 flex-col gap-5" data-section="properties">
-            <PropGroup title="Item" group="item">
-                <PropRow label="Type" field="type">
-                    <LabelField kind="type" value={item.type}>
-                        {item.type === "handoff" ? (
-                            <span title="A handoff stays a handoff; make a new item instead.">
-                                <LabelChip kind="type" value={item.type} />
-                            </span>
-                        ) : (
-                            <Combobox
-                                label="Type"
-                                trigger="quiet"
-                                className={COMBO_CELL}
-                                value={item.type}
-                                options={TYPE_OPTIONS}
-                                renderValue={() => <LabelChip kind="type" value={item.type} />}
-                                onChange={chooseType}
-                            />
-                        )}
-                    </LabelField>
-                    {pendingType !== null && (
-                        <div
-                            className="mt-1 flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
-                            role="alertdialog"
-                            aria-label="Change the type"
-                        >
-                            <p className="m-0 text-[0.8125rem]">
-                                Change this {typeFace(item.type).label.toLowerCase()} to a{" "}
-                                {typeFace(pendingType).label.toLowerCase()}? It has {data.children.length}{" "}
-                                {data.children.length === 1 ? "child" : "children"} and {below}{" "}
-                                {below === 1 ? "item" : "items"} below it. They stay under it.
-                            </p>
-                            <div className="flex gap-2">
-                                <Button
-                                    size="sm"
-                                    variant="primary"
-                                    onClick={() => {
-                                        pick("type", { type: pendingType });
-                                        setPendingType(null);
-                                    }}
-                                >
-                                    Change the type
-                                </Button>
-                                <Button size="sm" variant="ghost" onClick={() => setPendingType(null)}>
-                                    Cancel
-                                </Button>
-                            </div>
-                        </div>
-                    )}
-                    <InlineError typed={false} error={pickFailure("type")} onRetry={pickRetry("type")} />
-                </PropRow>
-                <PropRow label="Severity" field="severity">
-                    <LabelField kind="severity" value={item.severity}>
-                        <Combobox
-                            label="Severity"
-                            trigger="quiet"
-                            className={COMBO_CELL}
-                            placeholder="Not judged"
-                            value={item.severity ?? ""}
-                            options={SEVERITY_OPTIONS}
-                            renderValue={(_, value) =>
-                                value === "" ? (
-                                    <span className="min-w-0 truncate">Not judged</span>
-                                ) : (
-                                    <LabelChip kind="severity" value={value} />
-                                )
-                            }
-                            onChange={(next) =>
-                                pick("severity", { severity: SEVERITIES.find((severity) => severity === next) })
-                            }
-                        />
-                    </LabelField>
-                    <InlineError typed={false} error={pickFailure("severity")} onRetry={pickRetry("severity")} />
-                </PropRow>
-                <PropRow label="Project" field="project">
-                    <ProjectField data={data} />
-                </PropRow>
-                <PropRow label="Parent" field="parent">
-                    <ParentField data={data} save={save} onOpenItem={onOpenItem} />
-                </PropRow>
-                <PropRow label="Tags" field="tags">
-                    <TagField data={data} onSave={(tags) => pick("tags", { tags })} />
-                    <InlineError typed={false} error={pickFailure("tags")} onRetry={pickRetry("tags")} />
-                </PropRow>
-            </PropGroup>
-            <PropGroup title="People" group="people">
-                <PropRow label="For" field="for">
-                    <PickerField
-                        label="For"
-                        width="w-96"
-                        shown={
-                            item.for !== undefined && item.for !== "" ? (
-                                <WorkerName who={item.for} />
-                            ) : (
-                                <span className="text-muted-foreground">Nobody named</span>
-                            )
-                        }
-                    >
-                        {(close) => (
-                            <PersonPicker
-                                project={item.project}
-                                value={item.for}
-                                onChange={(next) => {
-                                    close();
+    const rail = variant === "rail";
+    const chips: ReactNode[] = [];
+    // In the page's rail a property with no value is a "+ name" chip in one line at the end, never a row of its own.
+    const prop = (label: string, field: string, empty: boolean, content: (chip: boolean) => ReactNode): ReactNode => {
+        if (rail && empty) {
+            chips.push(
+                <div key={field} className="min-w-0 has-[input,textarea]:w-full" data-field={field} data-chip="">
+                    {content(true)}
+                </div>
+            );
+            return null;
+        }
 
-                                    if ((next ?? undefined) !== item.for) {
-                                        pick("for", { for: next ?? "" });
-                                    }
-                                }}
-                            />
-                        )}
-                    </PickerField>
-                    <InlineError typed={false} error={pickFailure("for")} onRetry={pickRetry("for")} />
-                </PropRow>
-                <PropRow label="Assignee" field="fields.assignee">
-                    <PickerField
-                        label="Assignee"
-                        width="w-96"
-                        shown={
-                            item.fields.assignee !== undefined ? (
-                                <WorkerName who={item.fields.assignee} />
-                            ) : (
-                                <span className="text-muted-foreground">Nobody assigned</span>
-                            )
-                        }
-                    >
-                        {(close) => (
-                            <PersonPicker
-                                project={item.project}
-                                value={item.fields.assignee}
-                                sessionAs="id"
-                                onChange={(next) => {
-                                    close();
-
-                                    // Nobody clears it; the worker is who claims it, the assignee who should.
-                                    if ((next ?? undefined) !== item.fields.assignee) {
-                                        pick("assignee", { assignee: next });
-                                    }
-                                }}
-                            />
-                        )}
-                    </PickerField>
-                    <InlineError typed={false} error={pickFailure("assignee")} onRetry={pickRetry("assignee")} />
-                </PropRow>
-                <PropRow label="Worker" field="worker">
-                    <span className="flex min-w-0 items-center gap-1">
-                        {item.worker === undefined ? (
-                            <span className="min-w-0 flex-1 text-muted-foreground">Nobody claimed it</span>
-                        ) : (
-                            <WorkerName who={item.worker} link copy model className="flex-1" />
-                        )}
-                        {/* Point 6: give the item to a session; that sets the assignee, it never fakes a claim. */}
-                        <GiveToSession
-                            project={item.project}
-                            assignee={item.fields.assignee}
-                            onGive={(sessionId) => pick("assignee", { assignee: sessionId })}
-                        />
-                    </span>
-                </PropRow>
-            </PropGroup>
-            <PropGroup title="Plan" group="plan">
-                {(["start", "due"] as const).map((key) => (
-                    <PropRow key={key} label={key === "start" ? "Start" : "Due"} field={key}>
-                        <PickerField
-                            label={key === "start" ? "Start" : "Due"}
-                            shown={
-                                item.fields[key] !== undefined ? (
-                                    <TimeCell
-                                        at={item.fields[key]}
-                                        kind={key}
-                                        state={item.state}
-                                        options={time}
-                                        room="row"
-                                    />
-                                ) : (
-                                    <span className="text-muted-foreground">
-                                        {key === "start" ? "No start day" : "No due day"}
-                                    </span>
-                                )
-                            }
-                        >
-                            {(close) => (
-                                <DateField
-                                    value={item.fields[key]}
-                                    onChange={(next) => {
-                                        close();
-                                        pick(key, key === "start" ? { start: next } : { due: next });
-                                    }}
-                                />
-                            )}
-                        </PickerField>
-                        <InlineError typed={false} error={pickFailure(key)} onRetry={pickRetry(key)} />
-                    </PropRow>
-                ))}
-                <PropRow label="Estimate" field="estimate">
-                    <InlineText
-                        cell
-                        label="Estimate, in hours or minutes"
-                        value={item.fields.estimate === undefined ? "" : formatHours(item.fields.estimate)}
-                        placeholder="Not estimated"
-                        note={<p className="mt-1 text-xs text-muted-foreground">For example 1.5h, 90m or 1h 30m</p>}
-                        onSave={async (next) => {
-                            const hours = parseHours(next);
-
-                            if (hours === undefined) {
-                                throw new Error("Write hours or minutes, for example 1.5h or 90m.");
-                            }
-
-                            return save({ estimate: hours });
-                        }}
-                    />
-                </PropRow>
-                {spent > 0 && (
-                    <PropRow label="Hours spent" field="spent">
-                        <span
-                            className="tabular-nums"
-                            title="The hours its log lines name; log an attempt with hours to add to it."
-                            data-hours-spent
-                        >
-                            {formatHours(spent)}
-                            {item.fields.estimate !== undefined && (
-                                <span className="text-muted-foreground">
-                                    {" "}
-                                    · {formatHours(Math.max(item.fields.estimate - spent, 0))} left
-                                </span>
-                            )}
-                        </span>
-                    </PropRow>
-                )}
-            </PropGroup>
-            {(facts.length > 0 || production) && (
-                <PropGroup title={FACTS_TITLE[item.type] ?? "Facts"} group="facts">
-                    {facts.map((field) => (
-                        <PropRow key={field.key} label={field.label} field={`fields.${field.key}`}>
+        return (
+            <PropRow key={field} label={label} field={field}>
+                {content(false)}
+            </PropRow>
+        );
+    };
+    const filled = (value: unknown): boolean => value !== undefined && value !== "";
+    // The main column of the page shows the filled facts, its rail the empty ones; the other hosts show them all.
+    const showsFact = (value: unknown): boolean => variant === "all" || (variant === "facts") === filled(value);
+    const factsGroup = (facts.length > 0 || production) && (
+        <Group title={FACTS_TITLE[item.type] ?? "Facts"} group="facts">
+            {facts
+                .filter((field) => showsFact(fields[field.key]))
+                .map((field) =>
+                    prop(field.label, `fields.${field.key}`, !filled(fields[field.key]), (chip) => (
+                        <>
                             <div className="flex min-w-0 items-center gap-1">
                                 <div className="min-w-0 flex-1">
                                     <InlineText
                                         cell
                                         label={field.label}
+                                        chip={chip ? field.label : undefined}
                                         multiline={field.multiline}
                                         value={typeof fields[field.key] === "string" ? String(fields[field.key]) : ""}
                                         placeholder={field.empty}
@@ -384,95 +195,399 @@ export function Properties({ data, onOpenItem }: { data: ShowResult; onOpenItem:
                                     </BackendLink>
                                 )}
                             </div>
-                        </PropRow>
-                    ))}
-                    {production && (
-                        <PropRow label="In production" field="fields.production">
-                            <Combobox
-                                label="In production"
-                                trigger="quiet"
-                                className={COMBO_CELL}
-                                placeholder="Not known"
-                                value={fields.production === true ? "yes" : fields.production === false ? "no" : ""}
-                                options={PRODUCTION_OPTIONS}
-                                onChange={(next) => pick("production", { production: next === "yes" })}
-                            />
-                            <InlineError
-                                typed={false}
-                                error={pickFailure("production")}
-                                onRetry={pickRetry("production")}
-                            />
-                        </PropRow>
-                    )}
-                </PropGroup>
-            )}
-            {others.length > 0 && (
-                <PropGroup title="Other fields" group="other">
-                    {others.map((row) => (
-                        <PropRow key={row.key} label={row.label} field={`fields.${row.key}`}>
-                            <span className="whitespace-pre-wrap">{row.value}</span>
-                        </PropRow>
-                    ))}
-                </PropGroup>
-            )}
-            <PropGroup title="Dates" group="dates" quiet>
-                <PropRow label="Created" field="createdTs">
-                    <span className="block whitespace-nowrap">
-                        <TimeCell
-                            at={item.createdTs}
-                            kind="created"
-                            state={item.state}
-                            options={time}
-                            room="row"
-                            className="work-ref"
+                        </>
+                    ))
+                )}
+            {production &&
+                showsFact(fields.production) &&
+                prop("In production", "fields.production", fields.production === undefined, (chip) => (
+                    <>
+                        <Combobox
+                            label="In production"
+                            trigger="quiet"
+                            className={chip ? CHIP : COMBO_CELL}
+                            placeholder="Not known"
+                            renderValue={chip ? () => <ChipWords name="In production" /> : undefined}
+                            value={fields.production === true ? "yes" : fields.production === false ? "no" : ""}
+                            options={PRODUCTION_OPTIONS}
+                            onChange={(next) => pick("production", { production: next === "yes" })}
                         />
-                    </span>
-                    {/* Who made it on its own quiet line, cut with the whole text as its title: the date stays one line. */}
-                    <span
-                        className="flex min-w-0 items-center gap-1 text-xs"
-                        title={[actorTitle(item.createdBy), createdBy].filter(Boolean).join(", ")}
-                    >
-                        <span className="flex-none">by</span>
-                        <WorkerName who={actorLabel(item.createdBy)} copy className="min-w-0" />
-                        {/* Where it was made is context: it gives way before the name does (Y-05). */}
-                        {createdWhere !== undefined && (
-                            <span className="min-w-0 shrink-[100] truncate">· {createdWhere}</span>
+                        <InlineError
+                            typed={false}
+                            error={pickFailure("production")}
+                            onRetry={pickRetry("production")}
+                        />
+                    </>
+                ))}
+        </Group>
+    );
+
+    if (variant === "facts") {
+        return factsGroup ? (
+            <div
+                className="@container flex min-w-0 flex-col [&_dl]:grid-cols-[6rem_minmax(0,1fr)]!"
+                data-section="facts"
+            >
+                {factsGroup}
+            </div>
+        ) : null;
+    }
+
+    return (
+        // Small groups that read as one (the item, its people, its plan, the facts of a bug, its dates), each a grid of
+        // label and value pairs. Two pairs a row once the section itself is 40rem wide (a container query): a wide side
+        // panel or one column of a page; one pair a row in a side panel or beside the document. Pairs never cross a group.
+        <div className="@container flex min-w-0 flex-col gap-5" data-section="properties">
+            <Group title="Item" group="item">
+                {prop("Type", "type", false, () => (
+                    <>
+                        <LabelField kind="type" value={item.type}>
+                            {item.type === "handoff" ? (
+                                <span title="A handoff stays a handoff; make a new item instead.">
+                                    <LabelChip kind="type" value={item.type} />
+                                </span>
+                            ) : (
+                                <Combobox
+                                    label="Type"
+                                    trigger="quiet"
+                                    className={COMBO_CELL}
+                                    value={item.type}
+                                    options={TYPE_OPTIONS}
+                                    renderValue={() => <LabelChip kind="type" value={item.type} />}
+                                    onChange={chooseType}
+                                />
+                            )}
+                        </LabelField>
+                        {pendingType !== null && (
+                            <div
+                                className="mt-1 flex flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2"
+                                role="alertdialog"
+                                aria-label="Change the type"
+                            >
+                                <p className="m-0 text-[0.8125rem]">
+                                    Change this {typeFace(item.type).label.toLowerCase()} to a{" "}
+                                    {typeFace(pendingType).label.toLowerCase()}? It has {data.children.length}{" "}
+                                    {data.children.length === 1 ? "child" : "children"} and {below}{" "}
+                                    {below === 1 ? "item" : "items"} below it. They stay under it.
+                                </p>
+                                <div className="flex gap-2">
+                                    <Button
+                                        size="sm"
+                                        variant="primary"
+                                        onClick={() => {
+                                            pick("type", { type: pendingType });
+                                            setPendingType(null);
+                                        }}
+                                    >
+                                        Change the type
+                                    </Button>
+                                    <Button size="sm" variant="ghost" onClick={() => setPendingType(null)}>
+                                        Cancel
+                                    </Button>
+                                </div>
+                            </div>
                         )}
-                    </span>
-                </PropRow>
-                <PropRow label="Updated" field="updatedTs">
-                    <span className="whitespace-nowrap">
-                        <TimeCell
-                            at={item.updatedTs}
-                            kind="updated"
-                            state={item.state}
-                            options={time}
-                            room="row"
-                            className="work-ref"
+                        <InlineError typed={false} error={pickFailure("type")} onRetry={pickRetry("type")} />
+                    </>
+                ))}
+                {prop("Severity", "severity", item.severity === undefined, (chip) => (
+                    <>
+                        <LabelField kind="severity" value={item.severity}>
+                            <Combobox
+                                label="Severity"
+                                trigger="quiet"
+                                className={chip ? `${CHIP} h-auto text-xs!` : COMBO_CELL}
+                                placeholder="Not judged"
+                                value={item.severity ?? ""}
+                                options={SEVERITY_OPTIONS}
+                                renderValue={(_, value) =>
+                                    value === "" && chip ? (
+                                        <ChipWords name="Severity" />
+                                    ) : value === "" ? (
+                                        <span className="min-w-0 truncate">Not judged</span>
+                                    ) : (
+                                        <LabelChip kind="severity" value={value} />
+                                    )
+                                }
+                                onChange={(next) =>
+                                    pick("severity", { severity: SEVERITIES.find((severity) => severity === next) })
+                                }
+                            />
+                        </LabelField>
+                        <InlineError typed={false} error={pickFailure("severity")} onRetry={pickRetry("severity")} />
+                    </>
+                ))}
+                {prop("Project", "project", false, () => (
+                    <>
+                        <ProjectField data={data} />
+                    </>
+                ))}
+                {prop("Parent", "parent", !data.refs.out.some((ref) => ref.kind === "parent"), (chip) => (
+                    <>
+                        <ParentField data={data} save={save} onOpenItem={onOpenItem} chip={chip} />
+                    </>
+                ))}
+                {prop("Tags", "tags", item.tags.length === 0, (chip) => (
+                    <>
+                        <TagField data={data} onSave={(tags) => pick("tags", { tags })} chip={chip} />
+                        <InlineError typed={false} error={pickFailure("tags")} onRetry={pickRetry("tags")} />
+                    </>
+                ))}
+            </Group>
+            <Group title="People" group="people">
+                {prop("For", "for", !item.for, (chip) => (
+                    <>
+                        <PickerField
+                            label="For"
+                            width="w-96"
+                            chip={chip ? "For" : undefined}
+                            shown={
+                                item.for !== undefined && item.for !== "" ? (
+                                    <WorkerName who={item.for} />
+                                ) : (
+                                    <span className="text-muted-foreground">Nobody named</span>
+                                )
+                            }
+                        >
+                            {(close) => (
+                                <PersonPicker
+                                    project={item.project}
+                                    value={item.for}
+                                    onChange={(next) => {
+                                        close();
+
+                                        if ((next ?? undefined) !== item.for) {
+                                            pick("for", { for: next ?? "" });
+                                        }
+                                    }}
+                                />
+                            )}
+                        </PickerField>
+                        <InlineError typed={false} error={pickFailure("for")} onRetry={pickRetry("for")} />
+                    </>
+                ))}
+                {prop("Assignee", "fields.assignee", item.fields.assignee === undefined, (chip) => (
+                    <>
+                        <PickerField
+                            label="Assignee"
+                            width="w-96"
+                            chip={chip ? "Assignee" : undefined}
+                            shown={
+                                item.fields.assignee !== undefined ? (
+                                    <WorkerName who={item.fields.assignee} />
+                                ) : (
+                                    <span className="text-muted-foreground">Nobody assigned</span>
+                                )
+                            }
+                        >
+                            {(close) => (
+                                <PersonPicker
+                                    project={item.project}
+                                    value={item.fields.assignee}
+                                    sessionAs="id"
+                                    onChange={(next) => {
+                                        close();
+
+                                        // Nobody clears it; the worker is who claims it, the assignee who should.
+                                        if ((next ?? undefined) !== item.fields.assignee) {
+                                            pick("assignee", { assignee: next });
+                                        }
+                                    }}
+                                />
+                            )}
+                        </PickerField>
+                        <InlineError typed={false} error={pickFailure("assignee")} onRetry={pickRetry("assignee")} />
+                    </>
+                ))}
+                {!(rail && item.worker === undefined) &&
+                    prop("Worker", "worker", false, () => (
+                        <>
+                            <span className="flex min-w-0 items-center gap-1">
+                                {item.worker === undefined ? (
+                                    <span className="min-w-0 flex-1 text-muted-foreground">Nobody claimed it</span>
+                                ) : (
+                                    <WorkerName who={item.worker} link copy model className="flex-1" />
+                                )}
+                                {/* Point 6: give the item to a session; that sets the assignee, it never fakes a claim. */}
+                                <GiveToSession
+                                    project={item.project}
+                                    assignee={item.fields.assignee}
+                                    onGive={(sessionId) => pick("assignee", { assignee: sessionId })}
+                                />
+                            </span>
+                        </>
+                    ))}
+            </Group>
+            <Group title="Plan" group="plan">
+                {(["start", "due"] as const).map((key) =>
+                    prop(key === "start" ? "Start" : "Due", key, item.fields[key] === undefined, (chip) => (
+                        <>
+                            <PickerField
+                                label={key === "start" ? "Start" : "Due"}
+                                chip={chip ? (key === "start" ? "Start day" : "Due day") : undefined}
+                                shown={
+                                    item.fields[key] !== undefined ? (
+                                        <TimeCell
+                                            at={item.fields[key]}
+                                            kind={key}
+                                            state={item.state}
+                                            options={time}
+                                            room="row"
+                                        />
+                                    ) : (
+                                        <span className="text-muted-foreground">
+                                            {key === "start" ? "No start day" : "No due day"}
+                                        </span>
+                                    )
+                                }
+                            >
+                                {(close) => (
+                                    <DateField
+                                        value={item.fields[key]}
+                                        onChange={(next) => {
+                                            close();
+                                            pick(key, key === "start" ? { start: next } : { due: next });
+                                        }}
+                                    />
+                                )}
+                            </PickerField>
+                            <InlineError typed={false} error={pickFailure(key)} onRetry={pickRetry(key)} />
+                        </>
+                    ))
+                )}
+                {prop("Estimate", "estimate", item.fields.estimate === undefined, (chip) => (
+                    <>
+                        <InlineText
+                            cell
+                            label="Estimate, in hours or minutes"
+                            chip={chip ? "Estimate" : undefined}
+                            value={item.fields.estimate === undefined ? "" : formatHours(item.fields.estimate)}
+                            placeholder="Not estimated"
+                            note={<p className="mt-1 text-xs text-muted-foreground">For example 1.5h, 90m or 1h 30m</p>}
+                            onSave={async (next) => {
+                                const hours = parseHours(next);
+
+                                if (hours === undefined) {
+                                    throw new Error("Write hours or minutes, for example 1.5h or 90m.");
+                                }
+
+                                return save({ estimate: hours });
+                            }}
                         />
-                    </span>
-                </PropRow>
-                {item.closedTs !== undefined && (
-                    <PropRow label="Closed" field="closedTs">
-                        <span className="whitespace-nowrap">
+                    </>
+                ))}
+                {spent > 0 &&
+                    prop("Hours spent", "spent", false, () => (
+                        <>
+                            <span
+                                className="tabular-nums"
+                                title="The hours its log lines name; log an attempt with hours to add to it."
+                                data-hours-spent
+                            >
+                                {formatHours(spent)}
+                                {item.fields.estimate !== undefined && (
+                                    <span className="text-muted-foreground">
+                                        {" "}
+                                        · {formatHours(Math.max(item.fields.estimate - spent, 0))} left
+                                    </span>
+                                )}
+                            </span>
+                        </>
+                    ))}
+            </Group>
+            {factsGroup}
+            {others.length > 0 && (
+                <Group title="Other fields" group="other">
+                    {others.map((row) =>
+                        prop(row.label, `fields.${row.key}`, false, () => (
+                            <>
+                                <span className="whitespace-pre-wrap">{row.value}</span>
+                            </>
+                        ))
+                    )}
+                </Group>
+            )}
+            <Group title="Dates" group="dates" quiet>
+                {prop("Created", "createdTs", false, () => (
+                    <>
+                        <span className="block whitespace-nowrap">
                             <TimeCell
-                                at={item.closedTs}
-                                kind="closed"
+                                at={item.createdTs}
+                                kind="created"
                                 state={item.state}
                                 options={time}
                                 room="row"
                                 className="work-ref"
                             />
                         </span>
-                    </PropRow>
-                )}
-            </PropGroup>
+                        {/* Who made it on its own quiet line, cut with the whole text as its title: the date stays one line. */}
+                        <span
+                            className="flex min-w-0 items-center gap-1 text-xs"
+                            title={[actorTitle(item.createdBy), createdBy].filter(Boolean).join(", ")}
+                        >
+                            <span className="flex-none">by</span>
+                            <WorkerName who={actorLabel(item.createdBy)} copy className="min-w-0" />
+                            {/* Where it was made is context: it gives way before the name does (Y-05). */}
+                            {createdWhere !== undefined && (
+                                <span className="min-w-0 shrink-[100] truncate">· {createdWhere}</span>
+                            )}
+                        </span>
+                    </>
+                ))}
+                {prop("Updated", "updatedTs", false, () => (
+                    <>
+                        <span className="whitespace-nowrap">
+                            <TimeCell
+                                at={item.updatedTs}
+                                kind="updated"
+                                state={item.state}
+                                options={time}
+                                room="row"
+                                className="work-ref"
+                            />
+                        </span>
+                    </>
+                ))}
+                {item.closedTs !== undefined &&
+                    prop("Closed", "closedTs", false, () => (
+                        <>
+                            <span className="whitespace-nowrap">
+                                <TimeCell
+                                    at={item.closedTs}
+                                    kind="closed"
+                                    state={item.state}
+                                    options={time}
+                                    room="row"
+                                    className="work-ref"
+                                />
+                            </span>
+                        </>
+                    ))}
+            </Group>
+            {chips.length > 0 && (
+                <div className="flex flex-wrap items-start gap-1.5" data-empty-properties="">
+                    {chips}
+                </div>
+            )}
         </div>
     );
 }
 
+/** A group with no row left (every one of its properties is a chip) draws nothing. */
+function Group(props: Parameters<typeof PropGroup>[0]) {
+    return Children.toArray(props.children).length === 0 ? null : <PropGroup {...props} />;
+}
+
 /** The tags as chips; a press opens the tag picker. Tags the store sets from the state stay as they are. */
-function TagField({ data, onSave }: { data: ShowResult; onSave: (tags: string[]) => void }) {
+function TagField({
+    data,
+    onSave,
+    chip = false,
+}: {
+    data: ShowResult;
+    onSave: (tags: string[]) => void;
+    chip?: boolean;
+}) {
     const item = data.item;
     const derived = item.tags.filter((tag) => isDerivedTag(tag));
     const own = item.tags.filter((tag) => !isDerivedTag(tag));
@@ -481,6 +596,7 @@ function TagField({ data, onSave }: { data: ShowResult; onSave: (tags: string[])
         <PickerField
             label="Tags"
             width="w-80"
+            chip={chip ? "Tags" : undefined}
             shown={
                 item.tags.length === 0 ? (
                     <span className="text-muted-foreground">No tags</span>
@@ -604,10 +720,12 @@ function ParentField({
     data,
     save,
     onOpenItem,
+    chip = false,
 }: {
     data: ShowResult;
     save: (patch: EditPatch) => Promise<unknown>;
     onOpenItem: (ref: string) => void;
+    chip?: boolean;
 }) {
     const item = data.item;
     const parent = data.refs.out.find((ref) => ref.kind === "parent")?.to;
@@ -640,9 +758,19 @@ function ParentField({
         <div className="flex min-w-0 flex-col gap-1">
             {parent === undefined ? (
                 picker(
-                    <button type="button" className={VALUE_CELL} aria-label="Parent: none. Choose the parent">
-                        <span className="min-w-0 flex-1 text-muted-foreground">No parent</span>
-                        <ChevronDown className={AFFORDANCE} aria-hidden="true" />
+                    <button
+                        type="button"
+                        className={chip ? CHIP : VALUE_CELL}
+                        aria-label="Parent: none. Choose the parent"
+                    >
+                        {chip ? (
+                            <ChipWords name="Parent" />
+                        ) : (
+                            <>
+                                <span className="min-w-0 flex-1 text-muted-foreground">No parent</span>
+                                <ChevronDown className={AFFORDANCE} aria-hidden="true" />
+                            </>
+                        )}
                     </button>
                 )
             ) : (
