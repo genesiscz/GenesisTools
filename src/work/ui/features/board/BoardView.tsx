@@ -29,6 +29,7 @@ import {
     writeWork,
 } from "@app/work/ui/lib/hooks";
 import { labelColorCss, labelWords, resolveLabelStyle } from "@app/work/ui/lib/labels";
+import { publishListOrder } from "@app/work/ui/lib/list-order";
 import {
     blockedSentence,
     blockersOf,
@@ -42,6 +43,7 @@ import type { BoardLane, WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
 import { formatCount } from "@genesiscz/utils/format";
+import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconButton } from "@ui/vitrinka/atoms/button";
@@ -54,7 +56,7 @@ import {
 } from "@ui/vitrinka/collection/kanban";
 import { EmptyState } from "@ui/vitrinka/layout/empty-state";
 import { CircleAlert, Layers, LayoutGrid, Plus, X } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BoardBar, type BoardChoices } from "./BoardBar";
 import { BoardCardGhost, BoardCardView } from "./BoardCard";
@@ -65,14 +67,17 @@ import {
     type BoardCard,
     type BoardGroup,
     boardGroupOf,
+    boardTracks,
     buildBoard,
     changedNothing,
     columnCount,
     estimateOf,
+    isLaneFolded,
     NO_VALUE,
     rankForSlot,
     stateVerbFor,
     storeSlot,
+    visibleRefs,
     withRank,
 } from "./board-model";
 import { fieldMoveWords, noWayWords, refusedMoveWords, unchangedMoveWords } from "./refusal-words";
@@ -115,6 +120,8 @@ const DUE_TITLE: Record<string, string> = {
 /** The words a verb's dry run carries: the store checks the move, not the words, and writes nothing. */
 const DRY_TEXT = "A dry run of the board";
 const QUIET_DROP_WHY = "Dropped on the board while confirm before a drop is off.";
+/** A card's height with the gap below it, before the lane has measured it. */
+const CARD_ROW = 62;
 /** The columns a limit of items makes sense on: work that is waiting or under way. */
 const WIP_COLUMNS = ["spotted", "open", "active", "fixed", "reopened"];
 
@@ -333,7 +340,15 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         (id: string): string => (group === "worker" ? workerWords(id) : COLUMN_TITLE[group](id)),
         [group, workerWords]
     );
-    const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+    // Columns the reader opened or folded in this visit; the others are as the setting says.
+    const [visitFolds, setVisitFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+    const isFolded = useCallback(
+        (id: string): boolean => isLaneFolded(id, settings.boardFolded, visitFolds),
+        [settings.boardFolded, visitFolds]
+    );
+    // The item page reads "3 / 12" from the order the open view shows.
+    const shownRefs = useMemo(() => (board === null ? [] : visibleRefs(board.columns, isFolded)), [board, isFolded]);
+    useEffect(() => publishListOrder(`${project}:board`, shownRefs), [project, shownRefs]);
     const [refusal, setRefusal] = useState<Refusal | null>(null);
     const [ask, setAsk] = useState<PendingAsk | null>(null);
     const [askBusy, setAskBusy] = useState(false);
@@ -616,40 +631,22 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
             <BoardCardView
                 card={card}
                 fields={fields}
-                group={group}
                 today={today}
                 time={settings.time}
                 selected={selected === card.node.ref}
                 onOpen={open}
             />
         ),
-        [fields, group, today, settings.time, selected, open]
+        [fields, today, settings.time, selected, open]
     );
     const renderGhost = useCallback(
         (card: BoardCard, width: number) => (
-            <BoardCardGhost
-                card={card}
-                fields={fields}
-                group={group}
-                today={today}
-                time={settings.time}
-                width={width}
-            />
+            <BoardCardGhost card={card} fields={fields} today={today} time={settings.time} width={width} />
         ),
-        [fields, group, today, settings.time]
+        [fields, today, settings.time]
     );
     const onFold = useCallback((lane: string, fold: boolean) => {
-        setFolded((previous) => {
-            const next = new Set(previous);
-
-            if (fold) {
-                next.add(lane);
-            } else {
-                next.delete(lane);
-            }
-
-            return next;
-        });
+        setVisitFolds((previous) => new Map(previous).set(lane, fold));
     }, []);
 
     const showClosed = useCallback(() => onSearchChange({ closed: true }), [onSearchChange]);
@@ -687,8 +684,8 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                 title,
                 action: (
                     <>
-                        {parents > 0 ? (
-                            // The parents this lane leaves out: a glyph and their count beside the head, so the head's
+                        {parents > 0 && column.cards.length > 0 ? (
+                            // An empty lane says it in its chip below the head. The parents this lane leaves out: a glyph and their count beside the head, so the head's
                             // words ("Open · 41 · 48 h") read whole instead of "5 parent…" (X-07).
                             <button
                                 type="button"
@@ -731,7 +728,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                     limit,
                     hiddenClosed: hidden,
                 }),
-                folded: folded.has(column.id),
+                folded: isFolded(column.id),
                 headOnly: board.count === 0,
                 tail:
                     column.cards.length > 0 ? undefined : (
@@ -749,7 +746,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
     }, [
         board,
         group,
-        folded,
+        isFolded,
         closedHidden,
         hiddenClosed,
         choices,
@@ -815,6 +812,12 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
             };
         });
     }, [board, group, project, search.under, lanes, titleOf, workerWords]);
+
+    const tracks = {
+        "--board-tracks": boardTracks(
+            kanbanLanes.map((lane) => ({ folded: lane.folded, empty: lane.items.length === 0 }))
+        ),
+    } as CSSProperties;
 
     if (board === null) {
         return outline.error !== null ? (
@@ -885,9 +888,11 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                     />
                 }
             />
-            <div className="min-h-0 flex-1 px-[var(--work-pad-x)] pt-3">
+            <div className="min-h-0 flex-1 px-[var(--work-pad-x)] pt-3" style={tracks}>
                 <Kanban
-                    className={styles.lanes}
+                    // An empty board is the kit's own: its lanes share the frame.
+                    className={cn(styles.lanes, board.count > 0 && styles.tracks)}
+                    estimate={CARD_ROW}
                     lanes={kanbanLanes}
                     itemId={itemId}
                     itemLabel={itemLabel}
@@ -938,10 +943,15 @@ function LaneTail({
 }) {
     if (parents > 0 && (!closedHidden || hidden === 0)) {
         return (
-            <p className="m-0 px-1 py-2 text-[0.75rem] text-muted-foreground">
-                {parentsSentence(parents)}{" "}
-                <button type="button" className="work-link px-1 py-0" onClick={onShowParents}>
-                    Show them
+            <p className="m-0 px-1 py-2">
+                <button
+                    type="button"
+                    className="rounded-full border border-[var(--work-hairline)] px-2 py-0.5 text-left text-[0.75rem] text-muted-foreground hover:bg-[var(--work-wash)] hover:text-foreground"
+                    title={`${parentsSentence(parents)} A click shows them in the lanes.`}
+                    onClick={onShowParents}
+                    data-lane-hidden-chip=""
+                >
+                    {parents === 1 ? "1 epic or feature hidden" : `${parents} epics and features hidden`}
                 </button>
             </p>
         );

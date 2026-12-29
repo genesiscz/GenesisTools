@@ -35,9 +35,19 @@ const VIEW_LABEL: Record<WorkView, string> = { tree: "Tree", list: "List", board
 const VIEW_BODY: Record<WorkView, (props: WorkViewProps) => ReactNode> = {
     tree: (props) => <GridView {...props} mode="tree" />,
     list: (props) => <GridView {...props} mode="list" />,
-    board: (props) => <BoardView {...props} />,
+    board: (props) => <BoardRoute {...props} />,
     timeline: (props) => <TimelineView {...props} />,
 };
+
+/**
+ * A card of the board always opens the item's own page: the board has no room for a panel beside its lanes, so the
+ * `detailPlacement` setting does not apply to it.
+ */
+function BoardRoute(props: WorkViewProps) {
+    const navigate = Route.useNavigate();
+    const openPage = (ref: string): void => void navigate({ to: "/item/$ref", params: { ref } });
+    return <BoardView {...props} onOpenItem={openPage} />;
+}
 
 function Workspace() {
     const { project } = Route.useParams();

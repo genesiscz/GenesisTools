@@ -374,6 +374,39 @@ export function changedNothing(reply: { data: unknown; receipt?: { changes: read
     return reply.receipt !== undefined && reply.receipt.changes.length === 0;
 }
 
+/** A lane as the grid sizes it: folded to its rail, or with no card in it. */
+export interface LaneShape {
+    folded: boolean;
+    empty: boolean;
+}
+
+const RAIL_TRACK = "40px";
+const EMPTY_TRACK = "168px";
+const OPEN_TRACK = "minmax(150px, 1fr)";
+const GAP_TRACK = "8px";
+
+/**
+ * The board's grid columns. The kit places lane i in column 2i+1, so a gap track stands between each pair. A rail is
+ * narrow, an empty column takes less than one with cards, and the others share the rest, so the board fits the pane.
+ */
+export function boardTracks(lanes: readonly LaneShape[]): string {
+    return lanes
+        .map((lane) => (lane.folded ? RAIL_TRACK : lane.empty ? EMPTY_TRACK : OPEN_TRACK))
+        .join(` ${GAP_TRACK} `);
+}
+
+/** Folded as the reader left it in this visit, else as the setting says. */
+export function isLaneFolded(id: string, setting: readonly string[], visit: ReadonlyMap<string, boolean>): boolean {
+    return visit.get(id) ?? setting.includes(id);
+}
+
+/** The refs the board shows, column by column and top to bottom; a folded column shows none. */
+export function visibleRefs(columns: readonly BoardColumn[], folded: (id: string) => boolean): string[] {
+    return columns
+        .filter((column) => !folded(column.id))
+        .flatMap((column) => column.cards.map((card) => card.node.ref));
+}
+
 /** Done and dropped below an item, out of everything below it; null when nothing hangs below it. */
 export function progressOf(node: OutlineNode): { closed: number; total: number } | null {
     return node.rollup.total > 0 ? { closed: node.rollup.total - node.rollup.open, total: node.rollup.total } : null;
