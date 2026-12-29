@@ -1976,8 +1976,23 @@ final class HubModel {
             worktrees: worktrees,
             currentPath: paletteCurrentPath,
             glassAvailable: HubGlassSwitch.available,
-            look: HubLookChoice.currentInHub
+            look: HubLookChoice.currentInHub,
+            workItem: paletteWorkItem
         )
+    }
+
+    /// The one item selected in the Work screen, with the actions it offers.
+    @MainActor
+    private var paletteWorkItem: HubPaletteWorkItem? {
+        let screen = work.screen
+        guard mode == .work, screen.pane == .items, !screen.isMultiSelection, let ref = screen.itemRef else { return nil }
+        let item = screen.itemDetail?.item.id == ref ? screen.itemDetail?.item : nil
+        let claimed = item?.worker?.isEmpty == false || item?.state == "active"
+        let keys = [WorkItemKey.state, .assign, .claim, .due, .tags, .move].filter { key in
+            guard key == .claim || key == .move else { return true }
+            return item.map { key.isOffered(state: $0.state, claimed: claimed) } ?? false
+        }
+        return HubPaletteWorkItem(ref: ref, title: item?.title ?? ref, keys: keys)
     }
 
     /// A history hit: the session in the list, or, when it is older than the list's window, a row made
@@ -2074,6 +2089,8 @@ final class HubModel {
                 togglePane(.changes)
             }
             review?.reveal(path: path)
+        case .workKey(let key):
+            work.screen.press(key)
         case .reviewWithAgent:
             if let pr = prs.selected {
                 if (pr.localWorktree ?? pr.repoRoot) == nil {

@@ -813,6 +813,20 @@ extension HubWorkTests {
         XCTAssertEqual(WorkMain.inspectorWidth, 420)
     }
 
+    /// With a work item selected the palette starts with it and its actions, each with its key.
+    func testThePaletteStartsWithTheSelectedItemAndItsActions() {
+        let item = HubPaletteWorkItem(ref: "w_work0001", title: "Fix the list", keys: [.state, .claim])
+        var context = HubPaletteContext()
+        context.workItem = item
+        let empty = HubPaletteEngine.suggestions(for: "", context: context)
+        XCTAssertEqual(Array(empty.prefix(3)).map(\.id), ["work-item", "work-state", "work-claim"])
+        XCTAssertEqual(empty[1].key, "S")
+        XCTAssertNil(empty[2].key, "claim has no key")
+        XCTAssertTrue(empty.count > 3, "the hub's commands follow")
+        XCTAssertEqual(HubPaletteEngine.suggestions(for: "claim", context: context).first?.action, .workKey(.claim))
+        XCTAssertFalse(HubPaletteEngine.suggestions(for: "claim", context: context).contains { $0.id == "none" })
+    }
+
     /// A click on the Worker's name shows the list filtered to that worker's session.
     func testTheWorkersNameInTheInspectorFiltersTheListToThatWorker() async throws {
         let source = FakeWorkSource()

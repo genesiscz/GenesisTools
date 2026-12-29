@@ -247,6 +247,11 @@ struct WorkMain: View {
         }
         .noticeStack(screen.noticeStack)
         .hubSurface(.content)
+        .overlay { WorkMenuOverlay(model: screen, drafts: drafts) }
+        // The keys go back to the list when a menu closes.
+        .onChange(of: screen.menu) { _, menu in
+            if menu == nil { workFocus = true }
+        }
         .sheet(isPresented: Binding(get: { screen.newItem != nil }, set: { if !$0 { screen.newItem = nil } })) {
             if let draft = screen.newItem {
                 WorkCreateSheet(model: screen, item: draft) { screen.newItem = nil }
@@ -426,12 +431,12 @@ struct WorkMain: View {
                     }
                     return .handled
                 }
-                // A, ⇧F and M: the verbs of the open item, as their buttons show (`WorkVerbKey`).
+                // The web's item keys on the selected row, as its buttons show (`WorkItemKey`).
                 .onKeyPress(characters: .letters, phases: .down) { press in
                     guard screen.outlinePreferences.verbKeys, !(NSApp.keyWindow?.firstResponder is NSTextView),
-                          let verb = WorkVerbKey(characters: press.characters, shift: press.modifiers.contains(.shift),
+                          let key = WorkItemKey(characters: press.characters, shift: press.modifiers.contains(.shift),
                                                  otherModifiers: !press.modifiers.isDisjoint(with: [.command, .control, .option])),
-                          screen.pressVerbKey(verb) else { return .ignored }
+                          screen.press(key) else { return .ignored }
                     return .handled
                 }
                 // ⌘A (Edit → Select All) while the list has the focus: every shown row. A text field takes it first.

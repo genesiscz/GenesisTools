@@ -608,7 +608,7 @@ public struct WorkItemsView: View, Equatable {
                                      identifier: "work-one-line-rows") { preferences.oneLineRows.toggle() })
                 items.append(.action("Show Finish and Drop under every row", checked: preferences.actionsOnRows,
                                      identifier: "work-row-actions") { preferences.actionsOnRows.toggle() })
-                items.append(.action("A, ⇧F and M claim, finish and move the open item", checked: preferences.verbKeys,
+                items.append(.action("S, A, ⇧D, T and M act on the selected item", checked: preferences.verbKeys,
                                      identifier: "work-verb-keys") { preferences.verbKeys.toggle() })
                 items.append(.action("Show empty sections in item details", checked: preferences.showsEmptySections,
                                      identifier: "work-empty-sections") { preferences.showsEmptySections.toggle() })
@@ -1306,10 +1306,6 @@ struct WorkReasonButton: View {
     let busy: Bool
     /// The inspector's actions are plain labelled buttons; a row's are small ghost buttons.
     var plain = false
-    /// The key that opens this button's popover, shown on it.
-    var keyCap: String?
-    /// A new value is a press of that key.
-    var request: UUID?
     var identifier: String?
     /// The caller's draft. The row and the inspector of one item give the same one.
     @Binding var text: String
@@ -1331,12 +1327,7 @@ struct WorkReasonButton: View {
         let _ = RenderProbe.explaining ? Self._printChanges() : ()
         Group {
             if plain {
-                Button(action: toggle) {
-                    HStack(spacing: 5) {
-                        Label(kind.rawValue, systemImage: kind.label.symbol)
-                        if let keyCap { WorkKeyCap(keyCap) }
-                    }
-                }
+                Button(action: toggle) { Label(kind.rawValue, systemImage: kind.label.symbol) }
                     .buttonStyle(.genHoverPlain())
                     .instantTooltip(kind.label.accessibility)
             } else {
@@ -1348,7 +1339,6 @@ struct WorkReasonButton: View {
         .accessibilityHint(title)
         .accessibilityIdentifier(id)
         .disabled(busy || saving)
-        .onChange(of: request) { _, request in if request != nil { toggle() } }
         .popover(isPresented: $asking, arrowEdge: .bottom) {
             WorkReasonPrompt(kind: kind, title: title, id: id, busy: busy, saving: saving, refused: refused,
                              draft: $draft, text: $text, cancel: { asking = false }, confirm: confirm)
