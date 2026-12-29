@@ -1,0 +1,387 @@
+import { abortableSleep, mapPool } from "@genesiscz/utils/async";
+import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
+import { semaphore } from "@genesiscz/utils/eval-engine/semaphore";
+import { logger } from "@genesiscz/utils/logger";
+import { arrange, mergeParts, type XPart, type XTree } from "./conversation";
+import {
+    depthRank,
+    XBusyError,
+    type XDepth,
+    type XDriver,
+    type XDriverContext,
+    type XFetch,
+    XGoneError,
+    XLoginNeededError,
+    XNotReadyError,
+    type XReady,
+    XRefusedError,
+} from "./drivers/define";
+import { parseXRef, type XRef } from "./ref";
+import type { XBudget, XStore } from "./store";
+import type { XConversation, XSkip } from "./types";
+
+const { log } = logger.scoped("x");
+
+export const DEFAULT_REPLIES = 40;
+const DEFAULT_CACHE_MS = 10 * 60_000;
+/** A read that got nothing waits this long at most for the first driver that takes requests again. */
+const DEFAULT_WAIT_MS = 30_000;
+/** Two independent sources that know no such post are believed. */
+const GONE_VOTES = 2;
+const READS_AT_ONCE = 10;
+
+export interface XReadOptions {
+    /** How many replies to try for. Default 40; 0 reads the post, its parents and its quote. */
+    replies?: number;
+    /** false: never use a driver that reads as the signed-in user. */
+    account?: boolean;
+    /** true: do not answer from what was read in the last minutes. */
+    fresh?: boolean;
+    /** Ask this driver only. */
+    driver?: string;
+}
+
+export interface XReaderDeps {
+    drivers: Record<string, XDriver>;
+    store: XStore;
+    fetch?: XFetch;
+    signal?: AbortSignal;
+    now?: () => number;
+    cacheMs?: number;
+    waitMs?: number;
+}
+
+export type XReadOutcome =
+    | { ref: string; ok: true; conversation: XConversation }
+    | { ref: string; ok: false; error: string; skipped: XSkip[] };
+
+/** No driver gave the post. `skipped` says what each of them answered. */
+export class XReadError extends Error {
+    override name = "XReadError";
+
+    constructor(
+        message: string,
+        readonly skipped: XSkip[] = []
+    ) {
+        super(message);
+    }
+}
+
+interface Climb {
+    part: XPart | null;
+    tree: XTree | null;
+    /** The rank of the deepest driver that answered, -1 for none. */
+    depth: number;
+    used: string[];
+    skipped: XSkip[];
+    gone: boolean;
+    /** When the first of the busy drivers takes requests again. */
+    freeAt: number | null;
+}
+
+/** The least a driver must give to fill what is still missing. */
+function missing(tree: XTree, replies: number): XDepth {
+    if (!tree.coverage.replies && tree.replies.length + tree.thread.length < replies) {
+        return "all-replies";
+    }
+
+    return tree.coverage.parents ? "post" : "first-replies";
+}
+
+/** At most the asked number of replies; the store keeps the rest for the next question. */
+function cut(conversation: XConversation, replies: number): XConversation {
+    if (conversation.replies.length <= replies) {
+        return conversation;
+    }
+
+    return {
+        ...conversation,
+        replies: conversation.replies.slice(0, replies),
+        coverage: { ...conversation.coverage, replies: false },
+    };
+}
+
+/**
+ * Reads posts through a table of drivers. Each driver is asked in the table's order, and only while it can add
+ * something that is still missing; what they give is merged. A driver over its budget, or resting after a refusal, is
+ * passed at once, so a batch that uses up one source goes on with the next ones.
+ */
+export class XReader {
+    private readonly gates = new Map<string, ReturnType<typeof semaphore>>();
+    private readonly readiness = new Map<string, Promise<XReady>>();
+    private readonly running = new Map<string, Promise<XConversation>>();
+    private readonly signal: AbortSignal;
+    private readonly now: () => number;
+
+    constructor(private readonly deps: XReaderDeps) {
+        this.signal = deps.signal ?? new AbortController().signal;
+        this.now = deps.now ?? Date.now;
+    }
+
+    /** One post with its conversation. Throws XReadError when no driver has it. */
+    read(input: string, options: XReadOptions = {}): Promise<XConversation> {
+        const ref = parseXRef(input);
+
+        if (!ref) {
+            return Promise.reject(
+                new XReadError(`"${input}" is no X post. Give its link (https://x.com/user/status/123) or its id.`)
+            );
+        }
+
+        const key = [ref.id, options.replies, options.account, options.driver, options.fresh].join(":");
+        const known = this.running.get(key);
+
+        if (known) {
+            return known;
+        }
+
+        const run = this.load(ref, options).finally(() => this.running.delete(key));
+        this.running.set(key, run);
+        return run;
+    }
+
+    /** Many posts at once, each with its own outcome: one that fails does not stop the others. */
+    readMany(inputs: string[], options: XReadOptions = {}): Promise<XReadOutcome[]> {
+        return mapPool({
+            items: inputs,
+            jobs: READS_AT_ONCE,
+            signal: this.signal,
+            task: async (ref): Promise<XReadOutcome> => {
+                try {
+                    return { ref, ok: true, conversation: await this.read(ref, options) };
+                } catch (error) {
+                    this.signal.throwIfAborted();
+                    log.debug({ error, ref }, "an X post could not be read");
+                    const message = error instanceof Error ? error.message : String(error);
+                    return {
+                        ref,
+                        ok: false,
+                        error: message,
+                        skipped: error instanceof XReadError ? error.skipped : [],
+                    };
+                }
+            },
+        });
+    }
+
+    /** Releases what the drivers hold open. */
+    async close(): Promise<void> {
+        await Promise.all(Object.values(this.deps.drivers).map((driver) => driver.close?.()));
+    }
+
+    private async load(ref: XRef, options: XReadOptions): Promise<XConversation> {
+        const { store } = this.deps;
+        const replies = options.replies ?? DEFAULT_REPLIES;
+
+        if (options.driver && !Object.hasOwn(this.deps.drivers, options.driver)) {
+            throw new XReadError(
+                `There is no driver "${options.driver}": ${Object.keys(this.deps.drivers).join(", ")}`
+            );
+        }
+
+        if (!options.fresh && !options.driver) {
+            const since = this.now() - (this.deps.cacheMs ?? DEFAULT_CACHE_MS);
+            const known = store.recall({ id: ref.id, replies, since });
+            const signedIn = known?.drivers.some((id) => this.deps.drivers[id]?.access === "account");
+
+            if (known && (options.account !== false || !signedIn)) {
+                return cut(known, replies);
+            }
+        }
+
+        let climb = await this.climb(ref, replies, options);
+        const waitMs = climb.freeAt === null ? null : climb.freeAt - this.now();
+
+        if (!climb.tree && !climb.gone && waitMs !== null && waitMs <= (this.deps.waitMs ?? DEFAULT_WAIT_MS)) {
+            log.info({ id: ref.id, waitMs }, "every X driver is busy; waiting for the first one");
+            await abortableSleep(Math.max(0, waitMs), this.signal);
+            climb = await this.climb(ref, replies, options);
+        }
+
+        const { tree, used, skipped, gone } = climb;
+
+        if (!tree) {
+            const reasons = skipped.map((skip) => `${skip.driver}: ${skip.reason}`).join("; ");
+            const what = gone ? "does not exist or is not public" : "could not be read";
+            throw new XReadError(`X post ${ref.id} ${what} (${reasons || "no driver was asked"})`, skipped);
+        }
+
+        const conversation: XConversation = {
+            ...tree,
+            coverage: { ...tree.coverage, media: climb.depth >= depthRank("post") },
+            drivers: used,
+            skipped,
+            readAt: new Date(this.now()).toISOString(),
+            cached: false,
+        };
+
+        if (!options.driver) {
+            store.remember(conversation, replies, this.now());
+        }
+
+        return cut(conversation, replies);
+    }
+
+    private async climb(ref: XRef, replies: number, options: XReadOptions): Promise<Climb> {
+        const climb: Climb = { part: null, tree: null, depth: -1, used: [], skipped: [], gone: false, freeAt: null };
+        let goneVotes = 0;
+        let loginOnly = false;
+
+        for (const [id, driver] of Object.entries(this.deps.drivers)) {
+            if (options.driver && options.driver !== id) {
+                continue;
+            }
+
+            const rank = depthRank(driver.gives);
+            const helps = !climb.tree || (rank > climb.depth && climb.depth < depthRank(missing(climb.tree, replies)));
+
+            if (!helps || (loginOnly && driver.access === "anonymous")) {
+                continue;
+            }
+
+            const skip = (reason: string, fix: string | null = null) => climb.skipped.push({ driver: id, reason, fix });
+
+            if (driver.access === "account" && options.account === false) {
+                skip("reading as the signed-in user is switched off");
+                continue;
+            }
+
+            const ready = await this.ready(id, driver);
+
+            if (!ready.ok) {
+                skip(ready.reason, ready.fix);
+                continue;
+            }
+
+            try {
+                const got = await this.ask(id, driver, { ref, replies });
+                const part = climb.part ? mergeParts(climb.part, got) : got;
+                const tree = arrange(ref.id, part);
+
+                if (!tree) {
+                    throw new Error("its answer did not hold the post");
+                }
+
+                climb.part = part;
+                climb.tree = tree;
+                climb.used.push(id);
+                climb.depth = Math.max(climb.depth, rank);
+                this.deps.store.answered(id);
+            } catch (error) {
+                this.signal.throwIfAborted();
+                const message = error instanceof Error ? error.message : String(error);
+                log.debug({ error, driver: id, id: ref.id }, "an X driver did not answer");
+
+                if (error instanceof XBusyError || error instanceof XRefusedError) {
+                    const until =
+                        error instanceof XBusyError ? error.until : this.deps.store.refused(id, error, this.now());
+                    climb.freeAt = Math.min(climb.freeAt ?? until, until);
+                    skip(`${message}; it takes requests again at ${formatLocalDateTimeStamp(until)}`);
+                } else if (error instanceof XLoginNeededError) {
+                    loginOnly = true;
+                    skip(message, error.fix);
+                } else if (error instanceof XNotReadyError) {
+                    skip(message, error.fix);
+                } else if (error instanceof XGoneError) {
+                    goneVotes++;
+                    skip(message);
+                } else {
+                    this.deps.store.stumbled(id, message, this.now());
+                    skip(message);
+                }
+            }
+
+            if (!climb.tree && goneVotes >= GONE_VOTES) {
+                climb.gone = true;
+                break;
+            }
+        }
+
+        return climb;
+    }
+
+    private ready(id: string, driver: XDriver): Promise<XReady> {
+        const known = this.readiness.get(id);
+
+        if (known) {
+            return known;
+        }
+
+        const check = driver.ready().catch((error: unknown): XReady => {
+            log.debug({ error, driver: id }, "an X driver's own check failed");
+            return { ok: false, reason: error instanceof Error ? error.message : String(error), fix: null };
+        });
+        this.readiness.set(id, check);
+        return check;
+    }
+
+    private async ask(id: string, driver: XDriver, want: { ref: XRef; replies: number }): Promise<XPart> {
+        const gate = this.gates.get(id) ?? semaphore(driver.limit.parallel);
+        this.gates.set(id, gate);
+
+        if (!(await gate.acquire(this.signal))) {
+            this.signal.throwIfAborted();
+        }
+
+        try {
+            return await driver.read(want, this.context(id, driver));
+        } finally {
+            gate.release();
+        }
+    }
+
+    private context(id: string, driver: XDriver): XDriverContext {
+        const { store } = this.deps;
+        return {
+            spend: () => {
+                const slot = store.spend(id, driver.limit, this.now());
+
+                if (!slot.ok) {
+                    throw new XBusyError(slot.why, slot.until);
+                }
+            },
+            fetch: this.deps.fetch ?? fetch,
+            signal: this.signal,
+            now: this.now,
+            memo: {
+                get: (key) => store.memo(key, this.now()),
+                set: (key, value, ttlMs) => store.setMemo(key, value, this.now() + ttlMs),
+                drop: (key) => store.dropMemo(key),
+            },
+        };
+    }
+}
+
+export interface XDriverStatus {
+    driver: string;
+    label: string;
+    access: XDriver["access"];
+    gives: XDepth;
+    ready: XReady;
+    budget: XBudget;
+    limit: XDriver["limit"];
+}
+
+/** What each driver would do now. Reads only: `store` is null when nothing was ever read. */
+export function driverStatuses(
+    drivers: Record<string, XDriver>,
+    store: XStore | null,
+    now = Date.now()
+): Promise<XDriverStatus[]> {
+    return Promise.all(
+        Object.entries(drivers).map(async ([id, driver]) => ({
+            driver: id,
+            label: driver.label,
+            access: driver.access,
+            gives: driver.gives,
+            ready: await driver.ready(),
+            budget: store?.budget(id, driver.limit, now) ?? {
+                used: 0,
+                coolUntil: null,
+                windowEnds: null,
+                lastError: null,
+            },
+            limit: driver.limit,
+        }))
+    );
+}

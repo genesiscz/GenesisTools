@@ -231,3 +231,9 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | Number | Decision | Status | Date |
 | --- | --- | --- | --- |
 | 0138 | [A shell rule is off for a model that does not need it](0138-hooks-shell-rules-per-model.md) | Accepted | 2026-12-28 |
+
+## Reading X
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0157 | [X is read through a ladder of drivers that say what they can give, and the answers are merged](0157-x-is-read-through-drivers-that-say-what-they-can-give.md) | Accepted | 2026-12-29 |

@@ -1,0 +1,221 @@
+import { defineApi, defineMethod, type RpcHandlers, toRpcTable } from "@genesiscz/utils/api-descriptor";
+import { toolDataDir } from "@genesiscz/utils/storage/root";
+import {
+    DEFAULT_REPLIES,
+    driverStatuses,
+    existingXStore,
+    saveMedia,
+    type XDriverStatus,
+    type XFile,
+    XReader,
+    type XReadOutcome,
+    type XSkip,
+    XStore,
+    xConversationSchema,
+    xMediaSchema,
+    xSkipSchema,
+} from "@genesiscz/utils/x";
+import { z } from "zod";
+import { X_DRIVER_IDS, X_DRIVERS } from "./drivers";
+
+const refs = z
+    .array(z.string().min(1))
+    .min(1)
+    .max(50)
+    .describe("links or ids of X posts (x.com, twitter.com, fxtwitter.com and the like), up to 50");
+const account = z
+    .boolean()
+    .optional()
+    .describe("false never uses the drivers that read as the signed-in user (default true)");
+const fresh = z.boolean().optional().describe("true reads again instead of using an answer of the last 10 minutes");
+
+const readParams = z.object({
+    refs,
+    replies: z
+        .number()
+        .int()
+        .min(0)
+        .max(800)
+        .optional()
+        .describe(`how many replies to try for, per post (default ${DEFAULT_REPLIES}); 0 is quickest`),
+    account,
+    fresh,
+    driver: z.enum(X_DRIVER_IDS).optional().describe("ask this driver only"),
+});
+
+const outcomeSchema = z.union([
+    z.object({ ref: z.string(), ok: z.literal(true), conversation: xConversationSchema }),
+    z.object({ ref: z.string(), ok: z.literal(false), error: z.string(), skipped: z.array(xSkipSchema) }),
+]);
+
+export const read = defineMethod({
+    name: "read",
+    params: readParams,
+    result: z.object({ posts: z.array(outcomeSchema) }),
+    effect: "read",
+    doc: "Read X posts, each with what it answers (parents), its author's thread, the post it quotes, its replies, media links and counts. Several posts are read at once. coverage says whether replies are missing, skipped says which driver did not run and why.",
+    mcp: { openWorld: true },
+});
+
+const mediaParams = z.object({
+    refs,
+    dir: z.string().optional().describe("the folder for the files (default ~/.genesis-tools/x/media)"),
+    maxHeight: z
+        .number()
+        .int()
+        .min(144)
+        .optional()
+        .describe("the tallest video to take, e.g. 720 (default: the best there is)"),
+    all: z
+        .boolean()
+        .optional()
+        .describe("also the media of parents, thread and replies (default: the post and its quote)"),
+    account,
+});
+
+const fileSchema = z.object({
+    postId: z.string(),
+    type: xMediaSchema.shape.type,
+    path: z.string(),
+    url: z.string(),
+    bytes: z.number(),
+    width: z.number().nullable(),
+    height: z.number().nullable(),
+    durationSec: z.number().nullable(),
+    via: z.enum(["direct", "yt-dlp", "present"]),
+});
+
+export const media = defineMethod({
+    name: "media",
+    params: mediaParams,
+    result: z.object({
+        dir: z.string(),
+        files: z.array(fileSchema),
+        failed: z.array(z.object({ ref: z.string(), error: z.string() })),
+    }),
+    effect: "reversible",
+    doc: "Save the videos (mp4) and photos of X posts to disk and return their paths. A file that is already there is not loaded again.",
+    mcp: { openWorld: true },
+});
+
+const statusSchema = z.object({
+    driver: z.string(),
+    label: z.string(),
+    access: z.enum(["anonymous", "account"]),
+    gives: z.string(),
+    ready: z.boolean(),
+    note: z.string().nullable(),
+    fix: z.string().nullable(),
+    used: z.number(),
+    limit: z.string(),
+    restsUntil: z.string().nullable(),
+});
+
+export const drivers = defineMethod({
+    name: "drivers",
+    params: z.object({}),
+    result: z.object({ drivers: z.array(statusSchema) }),
+    effect: "read",
+    doc: "List the ways to read X in the order they are asked: whether each can run now, the command that makes it ready, and what is left of its budget. Changes nothing.",
+});
+
+/** The one description of the tool: `tools x`, the MCP tools `x_*` and the REPL's `x` are made from it. */
+export const xApi = defineApi({
+    id: "x",
+    global: "x",
+    title: "X",
+    summary: "Read X (Twitter) posts with their parents, quotes, replies and media, and save their videos and photos.",
+    methods: [read, media, drivers],
+    notes: [
+        "A post is named by its link or its id; refs takes up to 50 and reads them at once.",
+        "To look at a video: x.media({ refs }), then the editor toolset or `tools video frames <path>`.",
+    ],
+});
+
+export type ReadResult = { posts: XReadOutcome[] };
+export type MediaResult = { dir: string; files: XFile[]; failed: { ref: string; error: string }[] };
+export type DriverRow = z.infer<typeof statusSchema>;
+export type DriversResult = { drivers: DriverRow[] };
+
+export interface XCallContext {
+    signal?: AbortSignal;
+}
+
+/** One reader for one call. The browser sessions behind it are shared by all calls of this process. */
+async function withReader<T>(signal: AbortSignal | undefined, work: (reader: XReader) => Promise<T>): Promise<T> {
+    const store = new XStore();
+    const reader = new XReader({ drivers: X_DRIVERS, store, signal });
+
+    try {
+        return await work(reader);
+    } finally {
+        await reader.close();
+        store.close();
+    }
+}
+
+function whyNot(outcome: { error: string; skipped: XSkip[] }): string {
+    const fixes = [...new Set(outcome.skipped.flatMap((skip) => skip.fix ?? []))];
+    return fixes.length > 0 ? `${outcome.error}. To open another way: ${fixes.join("; ")}` : outcome.error;
+}
+
+function rowOf({ driver, label, access, gives, ready, budget, limit }: XDriverStatus): DriverRow {
+    return {
+        driver,
+        label,
+        access,
+        gives,
+        ready: ready.ok && budget.coolUntil === null,
+        note: budget.coolUntil ? (budget.lastError ?? "it refused") : ready.ok ? (ready.note ?? null) : ready.reason,
+        fix: ready.ok ? null : ready.fix,
+        used: budget.used,
+        limit: `${limit.requests} per ${limit.windowMs / 60_000} min`,
+        restsUntil: budget.coolUntil ? new Date(budget.coolUntil).toISOString() : null,
+    };
+}
+
+const handlers: RpcHandlers<typeof xApi, XCallContext> = {
+    read: ({ refs: posts, ...options }, { signal }): Promise<ReadResult> =>
+        withReader(signal, async (reader) => ({ posts: await reader.readMany(posts, options) })),
+
+    media: ({ refs: posts, dir = toolDataDir("x", "media"), maxHeight, all, account: signedIn }, { signal }) =>
+        withReader(signal, async (reader): Promise<MediaResult> => {
+            // The replies are needed only when their media is wanted too.
+            const options = { replies: all ? undefined : 0, account: signedIn };
+            const result: MediaResult = { dir, files: [], failed: [] };
+
+            for (const outcome of await reader.readMany(posts, options)) {
+                if (!outcome.ok) {
+                    result.failed.push({ ref: outcome.ref, error: whyNot(outcome) });
+                    continue;
+                }
+
+                const saved = await saveMedia(outcome.conversation, { dir, maxHeight, all, signal });
+                result.files.push(...saved.files);
+                result.failed.push(...saved.failed.map(({ postId, error }) => ({ ref: postId, error })));
+
+                if (saved.files.length + saved.failed.length === 0) {
+                    const { coverage, skipped } = outcome.conversation;
+                    const error = coverage.media
+                        ? "the post has no photo and no video"
+                        : whyNot({ error: "only the text could be read now, so its media is not known", skipped });
+                    result.failed.push({ ref: outcome.ref, error });
+                }
+            }
+
+            return result;
+        }),
+
+    drivers: async (): Promise<DriversResult> => {
+        const store = existingXStore();
+
+        try {
+            return { drivers: (await driverStatuses(X_DRIVERS, store)).map(rowOf) };
+        } finally {
+            store?.close();
+        }
+    },
+};
+
+/** Calls a method by name with parameters that are checked against its schema. */
+export const xCalls = toRpcTable<typeof xApi, XCallContext>(xApi, handlers);
