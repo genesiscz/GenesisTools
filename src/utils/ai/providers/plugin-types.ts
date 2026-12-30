@@ -98,6 +98,8 @@ export interface MediaFeatures {
         load(input: {
             signal?: AbortSignal;
             onFile?: (file: { path: string }, place: number, of: number) => void;
+            /** How far it is, when the runtime can tell. */
+            onBytes?: (done: number, total: number) => void;
         }): Promise<void>;
     };
     /** Null: the answer was lost, or it is no answer that proves that nothing runs. */

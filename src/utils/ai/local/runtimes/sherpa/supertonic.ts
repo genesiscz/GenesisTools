@@ -118,6 +118,8 @@ export interface SupertonicModel {
     load(input?: {
         signal?: AbortSignal;
         onFile?: (file: SupertonicFile, place: number, of: number) => void;
+        /** Bytes that are on this Mac or have arrived, out of all bytes of the model. It moves inside the large file. */
+        onBytes?: (done: number, total: number) => void;
     }): Promise<void>;
     speak(input: {
         text: string;
@@ -205,13 +207,35 @@ export function createSupertonic(options: SupertonicOptions = {}): SupertonicMod
     return {
         present,
 
-        async load({ signal, onFile }: Parameters<SupertonicModel["load"]>[0] = {}) {
-            const fetcher: ArtifactFetcher =
+        async load({ signal, onFile, onBytes }: Parameters<SupertonicModel["load"]>[0] = {}) {
+            const total = files.reduce((sum, { bytes }) => sum + bytes, 0);
+            let done = 0;
+            const ask: ArtifactFetcher =
                 options.fetcher ??
                 ((url) => {
                     const limit = AbortSignal.timeout(FILE_TIMEOUT_MS);
                     return fetch(url, { signal: signal ? AbortSignal.any([signal, limit]) : limit });
                 });
+            const fetcher: ArtifactFetcher = async (url) => {
+                const answer = await ask(url);
+
+                if (!onBytes || !(answer instanceof Response) || !answer.body) {
+                    return answer;
+                }
+
+                let arrived = 0;
+                const counted = new TransformStream<Uint8Array, Uint8Array>({
+                    transform(chunk, controller) {
+                        arrived += chunk.byteLength;
+                        onBytes(Math.min(total, done + arrived), total);
+                        controller.enqueue(chunk);
+                    },
+                });
+                return new Response(answer.body.pipeThrough(counted), {
+                    status: answer.status,
+                    headers: answer.headers,
+                });
+            };
             const dir = dirOf();
             const store = new ArtifactStore({ root: dir, fetcher });
 
@@ -229,6 +253,8 @@ export function createSupertonic(options: SupertonicOptions = {}): SupertonicMod
                 await store.ensure([
                     { source: "url", locator: `${SOURCE}/${file.path}`, file: path, sha256: file.sha256 },
                 ]);
+                done += file.bytes;
+                onBytes?.(done, total);
             }
         },
 

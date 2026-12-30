@@ -317,6 +317,34 @@ describe("supertonic", () => {
         }
     });
 
+    test("a load says how far it is inside a file, not only between files", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "supertonic-progress-"));
+        const halves = (data: Uint8Array) =>
+            new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(data.slice(0, 1));
+                    controller.enqueue(data.slice(1));
+                    controller.close();
+                },
+            });
+        const model = createSupertonic({
+            dir: () => dir,
+            files,
+            fetcher: async (url) => new Response(halves(contents[url.split(/\/resolve\/[0-9a-f]+\//)[1] ?? ""]!)),
+        });
+        const total = files.reduce((sum, { bytes }) => sum + bytes, 0);
+        const said: number[] = [];
+
+        try {
+            await model.load({ onBytes: (done, of) => said.push(of === total ? done : -1) });
+            expect(said[0]).toBe(1);
+            expect(said).toEqual([...said].sort((a, b) => a - b));
+            expect(said.at(-1)).toBe(total);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     test("a load fetches each file, replaces a cut one, and one engine speaks with the converted files", async () => {
         const { dir, fetched, asked, model, engines } = fake();
 
