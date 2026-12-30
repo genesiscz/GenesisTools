@@ -24,6 +24,7 @@ import type {
     CreatedPayload,
     ItemPatch,
     MovedPayload,
+    RankedPayload,
     ReleasedPayload,
     RemindedPayload,
     TriggeredPayload,
@@ -146,6 +147,11 @@ export type WorkCommand =
            * reorder never lands under a parent the caller did not see.
            */
           ifParent?: string | null;
+          /**
+           * The place in the order the caller saw the item hold (its rank). An item reordered since is refused
+           * (MOVE_STALE), so an undo never takes back a later reorder.
+           */
+          ifRank?: string;
           /** Moves the item and its whole subtree to this project. */
           project?: string;
           ifRev?: number;
@@ -161,7 +167,8 @@ export type WorkCommand =
     | { verb: "log"; ref: string; result: LogResult; note?: string; measured?: string; hours?: number }
     | { verb: "comment"; ref: string; text: string; mentions?: string[] }
     /** `comment` is the comment's id (the seq of its change). */
-    | { verb: "comment-edit"; ref: string; comment: string; text: string }
+    /** `ifText`: the text the comment must still hold, compared trimmed; a changed one is refused (COMMENT_STALE). */
+    | { verb: "comment-edit"; ref: string; comment: string; text: string; ifText?: string }
     | { verb: "comment-delete"; ref: string; comment: string }
     /** A new text for the proof of the item's newest finish. */
     | { verb: "proof-edit"; ref: string; text: string; ifRev?: number }
@@ -1171,7 +1178,39 @@ function spreadAround(
 
     return placed
         .filter((entry) => entry.from !== entry.rank)
-        .map((entry) => ({ ...base(env, entry.id), kind: "ranked", payload: { rank: entry.rank } }));
+        .map((entry) => ({
+            ...base(env, entry.id),
+            kind: "ranked",
+            payload: {
+                rank: entry.rank,
+                ...(entry.id !== item.id && entry.from !== undefined ? { spreadFrom: entry.from } : {}),
+            },
+        }));
+}
+
+/** True while the item sits where `rank` put it: it holds that rank, or only re-ranks of its spot changed it since. */
+function stillAt(view: StoreView, id: ItemId, rank: string): boolean {
+    if (view.item(id)?.rank === rank) {
+        return true;
+    }
+
+    for (const change of view.changes(id).toReversed()) {
+        if (change.kind !== "ranked") {
+            continue;
+        }
+
+        const { spreadFrom } = change.payload as RankedPayload;
+
+        if (spreadFrom === undefined) {
+            return false;
+        }
+
+        if (spreadFrom === rank) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /** The item and every item below it through parent references, the item first. */
@@ -1331,7 +1370,10 @@ function decideMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView
     return { ok: true, changes, legacy: [], items: [item.id], diagnostics: [], next: [], ...(noop ? { noop } : {}) };
 }
 
-/** The refusal of a move whose rows no longer sit under the parent the caller saw (`ifParent`), else null. */
+/**
+ * The refusal of a move whose item left the place the caller saw (`ifRank`), or whose rows no longer sit under the
+ * parent the caller saw (`ifParent`), else null.
+ */
 function staleMove({
     cmd,
     view,
@@ -1342,6 +1384,14 @@ function staleMove({
     /** The moved item, already resolved from `cmd.ref`. */
     id: ItemId;
 }): Decision | null {
+    if (cmd.ifRank !== undefined && !stillAt(view, id, cmd.ifRank)) {
+        return fail(
+            "MOVE_STALE",
+            `${id} has another place in the order now; read the tree again before you move it.`,
+            "ifRank"
+        );
+    }
+
     if (cmd.ifParent === undefined) {
         return null;
     }
@@ -1840,6 +1890,14 @@ function decideCommentEdit(
             "NOT_YOUR_COMMENT",
             `Comment ${cmd.comment} on ${id} is another writer's; only its writer or the owner may change it.`,
             "comment"
+        );
+    }
+
+    if (cmd.verb === "comment-edit" && cmd.ifText !== undefined && current.trim() !== cmd.ifText.trim()) {
+        return fail(
+            "COMMENT_STALE",
+            `Comment ${cmd.comment} on ${id} has other words now; read it again before you change it.`,
+            "ifText"
         );
     }
 

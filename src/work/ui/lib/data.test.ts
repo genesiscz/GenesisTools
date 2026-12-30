@@ -1,13 +1,28 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { restoreTagFacts, restoreTagRow } from "@app/work/ui/features/tags/tags-undo";
+import "@genesiscz/utils/work/handlers";
+import type { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { HandoffDeps } from "@app/handoff/executor";
+import { byFor, freshEnv } from "@app/handoff/test-utils";
+import { legacyHandoffs } from "@app/work/adapters";
 import { failureWords, readErrorWords, refusalWords } from "@app/work/ui/components/Failure";
 import { enterRow } from "@app/work/ui/components/pickers/data";
 import { templatesBack } from "@app/work/ui/features/power/use-templates";
 import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
-import { isOwnRequest, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
+import { callWork, isOwnRequest, unwrapWork, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
-import { notifyRestoreParams, planUndo, workKeys, workQuery, workQueryClient, writeWork } from "@app/work/ui/lib/hooks";
+import {
+    notifyRestoreParams,
+    planUndo,
+    restoreComment,
+    restoreEdit,
+    workKeys,
+    workQuery,
+    workQueryClient,
+    writeWork,
+} from "@app/work/ui/lib/hooks";
 import { applyWorkChange, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { retag, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
@@ -15,8 +30,12 @@ import { putBack } from "@app/work/ui/lib/undo";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workMethods } from "@genesiscz/utils/work/api";
+import { callWork as serve, type WorkSession } from "@genesiscz/utils/work/handlers";
 import type { ItemState } from "@genesiscz/utils/work/model/vocab";
+import type { ShowResult } from "@genesiscz/utils/work/read";
 import { setWorkNotifyConfig } from "@genesiscz/utils/work/rules/load";
+import { openWorkDb } from "@genesiscz/utils/work/store/db";
+import type { TagRow } from "@genesiscz/utils/work/tags";
 import type { WorkTemplate } from "@genesiscz/utils/work/templates";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import { QueryClient } from "@tanstack/react-query";
@@ -201,7 +220,11 @@ describe("a write through the web door", () => {
             async (input: RequestInfo | URL, init?: RequestInit) => {
                 sent.push({ url: String(input), body: SafeJSON.parse(String(init?.body), { strict: true }) });
                 const data = String(input).endsWith("/show")
-                    ? { item: { ...held, id: "w_a2", tags: [], fields: {} }, ancestors: [{ ref: held.parent }] }
+                    ? {
+                          item: { ...held, id: "w_a2", tags: [], fields: {} },
+                          ancestors: [{ ref: held.parent }],
+                          refs: { out: [{ kind: "parent", to: held.parent }] },
+                      }
                     : { items: [] };
                 return Response.json({ v: 1, verb: "show", ok: true, data, diagnostics: [], next: [] });
             },
@@ -306,7 +329,7 @@ describe("a write through the web door", () => {
         const entry = plan?.({ data: {} });
         store({ title: "w_a2", parent: "w_a" });
         await entry?.undo();
-        expect(sent.at(-1)?.body.params).toEqual({ ref: "w_a2", parent: "w_a", after: "w_a1" });
+        expect(sent.at(-1)?.body.params).toEqual({ ref: "w_a2", parent: "w_a", after: "w_a1", ifParent: "w_a" });
     });
 
     test("an undo and a redo of an edit write only the fields nobody changed since", async () => {
@@ -653,5 +676,334 @@ describe("the person picker's Enter", () => {
 
         expect(enterRow(rows, "ann").row?.value).toBe("Ann");
         expect(enterRow(rows, "an").row?.value).toBe("Anna");
+    });
+});
+
+describe("an undo never takes back a later change of another writer", () => {
+    const realFetch = globalThis.fetch;
+    let db: Database;
+    let handoffs: HandoffDeps;
+
+    const session: WorkSession = {
+        get ctx() {
+            return {
+                db,
+                actor: {
+                    kind: "agent" as const,
+                    harness: "claude",
+                    sessionId: "s1",
+                    sessionTitle: "session s1",
+                    model: null,
+                    host: null,
+                    subagentId: null,
+                    project: "demo",
+                    repoRoot: null,
+                    branch: null,
+                    commitSha: null,
+                },
+                project: "demo",
+                ports: {
+                    legacy: legacyHandoffs(handoffs),
+                    delivery: {
+                        place: async () => null,
+                        deliver: async () => {
+                            throw new Error("no delivery in this test");
+                        },
+                    },
+                },
+            };
+        },
+        call: {},
+        alive: async () => null,
+        context: async () => {
+            throw new Error("these calls need no context report");
+        },
+    };
+
+    /** The web door on a real store in memory. */
+    beforeEach(() => {
+        const env = freshEnv();
+        handoffs = env.depsFor(byFor("s1", "session s1"));
+        db = openWorkDb(env.dbPath);
+        globalThis.fetch = Object.assign(
+            async (input: RequestInfo | URL, init?: RequestInit) => {
+                const method = String(input).split("/").at(-1) ?? "";
+                const { params } = SafeJSON.parse(String(init?.body), { strict: true }) as { params: object };
+                return Response.json(await serve(method, params, session));
+            },
+            { preconnect: realFetch.preconnect }
+        );
+    });
+
+    afterEach(() => {
+        globalThis.fetch = realFetch;
+        db.close();
+    });
+
+    /** A write of another tab or session, straight to the store. */
+    async function other(method: string, params: Record<string, unknown>): Promise<unknown> {
+        const reply = await serve(method, params, session);
+
+        if (!reply.ok) {
+            throw new Error(reply.diagnostics.map((one) => `${one.code}: ${one.message}`).join("; "));
+        }
+
+        return reply.data;
+    }
+
+    async function added(title: string): Promise<string> {
+        return ((await other("add", { type: "task", title })) as { items: { id: string }[] }).items[0].id;
+    }
+
+    /** A parent with three children, and the move of the last one to the front, with its undo. */
+    async function reordered() {
+        const parent = await added("parent");
+        const [a, b, c] = [await added("a"), await added("b"), await added("c")];
+
+        for (const ref of [a, b, c]) {
+            await other("move", { ref, parent });
+        }
+
+        const client = new QueryClient();
+        const outline = async () => unwrapWork("outline", await callWork("outline", { project: "demo" }));
+        client.setQueryData(workKeys.method("outline", { project: "demo" }), await outline());
+        const order = async () =>
+            (await outline()).nodes.filter((entry) => entry.depth === 1).map((entry) => entry.title);
+        const params = { ref: c, before: a };
+        const plan = await planUndo(client, "move", params, {});
+        const entry = plan?.(await writeWork(client, "move", { params }));
+
+        if (entry?.redo === undefined) {
+            throw new Error("a move has an undo and a redo");
+        }
+
+        return { parent, a, b, c, order, undo: entry.undo, redo: entry.redo };
+    }
+
+    test("a move under the same parent is taken back and made again", async () => {
+        const { order, undo, redo } = await reordered();
+        expect(await order()).toEqual(["c", "a", "b"]);
+        expect(await undo()).toBeUndefined();
+        expect(await order()).toEqual(["a", "b", "c"]);
+        expect(await redo()).toBeUndefined();
+        expect(await order()).toEqual(["c", "a", "b"]);
+    });
+
+    test("a later reorder under the same parent stays", async () => {
+        const { b, c, order, undo } = await reordered();
+        await other("move", { ref: c, after: b });
+
+        expect(await undo()).toEqual({ kept: ['the place of "c"'] });
+        expect(await order()).toEqual(["a", "b", "c"]);
+    });
+
+    test("the store refuses a move whose item was reordered between the read and the write", async () => {
+        const { a, c } = await reordered();
+        const held = ((await other("show", { ref: c })) as { item: { rank: string } }).item.rank;
+        await other("move", { ref: c, after: a });
+        const reply = await serve("move", { ref: c, before: a, ifRank: held }, session);
+
+        expect(reply.diagnostics.map((one) => one.code)).toEqual(["MOVE_STALE"]);
+
+        const elsewhere = await serve("move", { ref: c, before: a, ifParent: null }, session);
+        expect(elsewhere.diagnostics.map((one) => one.code)).toEqual(["MOVE_STALE"]);
+    });
+
+    test("the reorder of a handoff member is taken back and made again", async () => {
+        const [a, b, parent] = [await added("a"), await added("b"), await added("parent")];
+        await other("handoff", { title: "pack", from: [a, b] });
+        const client = new QueryClient();
+        const outline = async () => unwrapWork("outline", await callWork("outline", { project: "demo" }));
+        client.setQueryData(workKeys.method("outline", { project: "demo" }), await outline());
+        const params = { ref: b, before: a };
+        const plan = await planUndo(client, "move", params, {});
+        const entry = plan?.(await writeWork(client, "move", { params }));
+        const rank = async (ref: string) => ((await other("show", { ref })) as ShowResult).item.rank ?? "";
+        const before = async () => (await rank(b)) < (await rank(a));
+
+        expect(await before()).toBe(true);
+        expect(await entry?.undo()).toBeUndefined();
+        expect(await before()).toBe(false);
+        expect(await entry?.redo?.()).toBeUndefined();
+        expect(await before()).toBe(true);
+
+        await other("move", { ref: b, parent });
+        expect(await entry?.undo()).toEqual({ kept: ['the place of "b"'] });
+    });
+
+    test("the undo of a first member takes its neighbour from its own handoff", async () => {
+        const [a, b, c] = [await added("a"), await added("b"), await added("c")];
+        await other("handoff", { title: "first pack", from: [c] });
+        await other("handoff", { title: "second pack", from: [a, b] });
+        const client = new QueryClient();
+        const outline = async () => unwrapWork("outline", await callWork("outline", { project: "demo" }));
+        client.setQueryData(workKeys.method("outline", { project: "demo" }), await outline());
+        const params = { ref: a, after: b };
+        const plan = await planUndo(client, "move", params, {});
+        const entry = plan?.(await writeWork(client, "move", { params }));
+        const rank = async (ref: string) => ((await other("show", { ref })) as ShowResult).item.rank ?? "";
+
+        expect(await entry?.undo()).toBeUndefined();
+        expect((await rank(a)) < (await rank(b))).toBe(true);
+    });
+
+    async function commented() {
+        const ref = await added("talked about");
+        await other("comment", { ref, text: "first words" });
+        const log = async () => ((await other("show", { ref })) as ShowResult).log;
+        const comment = String((await log()).find((change) => change.kind === "commented")?.seq);
+        await other("commentEdit", { ref, comment, text: "my words" });
+        const text = async () => {
+            const line = (await log()).find((change) => change.kind === "commented");
+            return Reflect.get(Object(line?.payload), "text") as string;
+        };
+        return { ref, comment, text };
+    }
+
+    test("a comment edit is taken back, and a later edit stays", async () => {
+        const { ref, comment, text } = await commented();
+        const back = { ref, comment, written: "my words", target: "first words" };
+        expect(await restoreComment(new QueryClient(), back)).toBeUndefined();
+        expect(await text()).toBe("first words");
+
+        await other("commentEdit", { ref, comment, text: "newer words" });
+        expect(await restoreComment(new QueryClient(), back)).toEqual({ kept: ["the comment"] });
+        expect(await text()).toBe("newer words");
+    });
+
+    test("an edit between the undo's read and its write is refused by the store", async () => {
+        const { ref, comment, text } = await commented();
+        const door = globalThis.fetch;
+        globalThis.fetch = Object.assign(
+            async (input: RequestInfo | URL, init?: RequestInit) => {
+                const reply = await door(input, init);
+
+                if (String(input).endsWith("/show")) {
+                    await other("commentEdit", { ref, comment, text: "raced words" });
+                }
+
+                return reply;
+            },
+            { preconnect: realFetch.preconnect }
+        );
+        const back = { ref, comment, written: "my words", target: "first words" };
+
+        expect(await restoreComment(new QueryClient(), back)).toEqual({ kept: ["the comment"] });
+        globalThis.fetch = door;
+        expect(await text()).toBe("raced words");
+    });
+
+    test("a tag fact is taken back, and a change between the read and the write stays", async () => {
+        const facts = async () => {
+            const { tags } = (await other("tags", { all: true })) as { tags: { saved: boolean; color?: string }[] };
+            return [tags[0]?.saved, tags[0]?.color];
+        };
+        const back = {
+            project: "",
+            name: "perf",
+            scope: "",
+            written: { color: "red" },
+            target: { color: null },
+        };
+        await other("tagSet", { name: "perf", saved: true, color: "red" });
+        expect(await restoreTagFacts(new QueryClient(), back)).toEqual({ kept: [] });
+        expect(await facts()).toEqual([true, undefined]);
+
+        await other("tagSet", { name: "perf", color: "red" });
+        const door = globalThis.fetch;
+        globalThis.fetch = Object.assign(
+            async (input: RequestInfo | URL, init?: RequestInit) => {
+                const reply = await door(input, init);
+
+                if (String(input).endsWith("/tags")) {
+                    await other("tagSet", { name: "perf", color: "blue" });
+                }
+
+                return reply;
+            },
+            { preconnect: realFetch.preconnect }
+        );
+        expect(await restoreTagFacts(new QueryClient(), back)).toEqual({ kept: ['the colour of "perf"'] });
+        globalThis.fetch = door;
+        expect(await facts()).toEqual([true, "blue"]);
+    });
+
+    /** Runs `write` once, right after the undo's first read of `method`. */
+    function raceAfter(method: string, write: () => Promise<unknown>): void {
+        const door = globalThis.fetch;
+        let raced = false;
+        globalThis.fetch = Object.assign(
+            async (input: RequestInfo | URL, init?: RequestInit) => {
+                const reply = await door(input, init);
+
+                if (!raced && String(input).endsWith(`/${method}`)) {
+                    raced = true;
+                    await write();
+                }
+
+                return reply;
+            },
+            { preconnect: realFetch.preconnect }
+        );
+    }
+
+    async function tagRow(): Promise<TagRow> {
+        return ((await other("tags", { all: true })) as { tags: TagRow[] }).tags[0];
+    }
+
+    test("a tag row is put back, and a note written between the read and the write stays", async () => {
+        await other("tagSet", { name: "perf", saved: true, note: "speed work" });
+        const before = await tagRow();
+        await other("tagSet", { name: "perf", note: "mine" });
+        const back = async () => ({ project: "", row: before, written: { ...(await tagRow()), note: "mine" } });
+
+        expect(await restoreTagRow(new QueryClient(), await back())).toEqual([]);
+        expect((await tagRow()).note).toBe("speed work");
+
+        await other("tagSet", { name: "perf", note: "mine" });
+        const held = await back();
+        raceAfter("tags", () => other("tagSet", { name: "perf", note: "theirs" }));
+
+        expect(await restoreTagRow(new QueryClient(), held)).toEqual(['the tag "perf"']);
+        expect((await tagRow()).note).toBe("theirs");
+    });
+
+    test("an edit landing between the undo's read and its write is kept, not an error", async () => {
+        const ref = await added("Old title");
+        await other("edit", { ref, title: "New title" });
+        const back = { ref, written: { title: "New title" }, restore: { title: "Old title" } };
+        raceAfter("show", () => other("edit", { ref, title: "Their title" }));
+
+        expect(await restoreEdit(new QueryClient(), back)).toEqual({ kept: ['the title of "New title"'] });
+        expect(((await other("show", { ref })) as ShowResult).item.title).toBe("Their title");
+    });
+
+    test("a re-rank of a crowded spot leaves another move's undo able to run", async () => {
+        const { a, b, c, order, undo, redo } = await reordered();
+        const rank = async (ref: string) => ((await other("show", { ref })) as ShowResult).item.rank;
+        const held = await rank(c);
+
+        // Two items take turns right after c, until the keys at that spot grow too long and c is spread with them.
+        for (let at = 0; at < 200 && (await rank(c)) === held; at++) {
+            await other("move", { ref: at % 2 === 0 ? b : a, after: c });
+        }
+
+        expect(await rank(c)).not.toBe(held);
+        const moved = await serve("move", { ref: c, before: a, ifRank: held }, session);
+        expect(moved.diagnostics.map((one) => one.code)).toEqual([]);
+        expect(await undo()).toBeUndefined();
+        expect(await redo()).toBeUndefined();
+
+        // A real reorder after the re-rank still stays.
+        await other("move", { ref: c, after: b });
+        expect(await undo()).toEqual({ kept: ['the place of "c"'] });
+        expect((await order()).length).toBe(3);
+    });
+
+    test("tagSet refuses a saved state the tag no longer holds", async () => {
+        await other("tagSet", { name: "perf", saved: true });
+        const reply = await serve("tagSet", { name: "perf", saved: true, ifSaved: false }, session);
+
+        expect(reply.diagnostics.map((one) => one.code)).toEqual(["TAG_STALE"]);
     });
 });

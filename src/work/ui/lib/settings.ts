@@ -659,6 +659,13 @@ export interface WorkSettingsStore {
      */
     update(patch: SettingsPatch, target: SettingsTarget & { layer?: SettingsLayer }): Promise<boolean>;
     /**
+     * A change computed from what is stored now, not from this tab's copy: reads the server (else this browser's
+     * storage), hands `change` the layer a change lands in, and writes its answer with the revision just read. A
+     * write that meets a newer one reads again. `change` answers undefined when there is nothing to write. Throws when
+     * the server could not be read or did not take the write.
+     */
+    revise(change: (stored: WebSettingsDoc | MineSettingsDoc) => unknown): Promise<void>;
+    /**
      * Forgets the signed-in person (a sign-out, another person in this tab): their document, its revision and their
      * queued changes. The next `start()` reads the new person's document.
      */
@@ -695,6 +702,9 @@ function readLocal(storage: SettingsStorage): WebSettingsDoc {
 interface SettingsChange extends SettingsTarget {
     patch: SettingsPatch;
 }
+
+/** How often `revise` reads again after a write that met a newer one. */
+const REVISE_ATTEMPTS = 3;
 
 export function createWorkSettingsStore(options: {
     call: CallLoose;
@@ -821,6 +831,67 @@ export function createWorkSettingsStore(options: {
         rev = uiSetReply.parse(unwrapWork("uiSet", reply)).rev;
     };
 
+    /** One read and write of `revise`; false when a newer write came in between. */
+    const reviseOnce = async (change: (stored: WebSettingsDoc | MineSettingsDoc) => unknown): Promise<boolean> => {
+        const asked = person;
+        const mine = await readMine();
+
+        if (mine !== null) {
+            if (asked !== person) {
+                return true;
+            }
+
+            const stored = replayMine(mine);
+            const next = change(stored);
+
+            if (next === undefined) {
+                set({ ...state, mine: stored });
+                return true;
+            }
+
+            const value = parseMineDoc(next);
+            set({ ...state, mine: value });
+            const reply = await options.call("mySet", {
+                key: WEB_SETTINGS_KEY,
+                value,
+                ...(mineRev === undefined ? {} : { ifRev: mineRev }),
+            });
+
+            if (isRevConflict(reply)) {
+                return false;
+            }
+
+            mineRev = uiSetReply.parse(unwrapWork("mySet", reply)).rev;
+            return true;
+        }
+
+        const server = await readServer();
+
+        if (asked !== person) {
+            return true;
+        }
+
+        rev = server?.rev;
+        const stored = server?.doc === undefined ? readLocal(options.storage) : replay(server.doc);
+        const next = change(stored);
+        const doc = next === undefined ? stored : parseSettingsDoc(next);
+        set({ ...state, doc, source: server === undefined ? state.source : "server" });
+        keepLocal(doc);
+
+        if (next === undefined || server === undefined) {
+            return true;
+        }
+
+        const reply = await options.call("uiSet", { key: WEB_SETTINGS_KEY, value: doc, ifRev: rev ?? 0 });
+
+        if (isRevConflict(reply)) {
+            return false;
+        }
+
+        rev = uiSetReply.parse(unwrapWork("uiSet", reply)).rev;
+        return true;
+    };
+
     const store: WorkSettingsStore = {
         get: () => state,
         subscribe(listener) {
@@ -896,6 +967,21 @@ export function createWorkSettingsStore(options: {
             pendingMine = [];
             people = undefined;
             set({ ...state, mine: null });
+        },
+        revise(change) {
+            const revised = writes.then(async () => {
+                for (let attempt = 0; attempt < REVISE_ATTEMPTS; attempt += 1) {
+                    if (await reviseOnce(change)) {
+                        return;
+                    }
+                }
+
+                throw new Error("The settings kept changing elsewhere; nothing was written.");
+            });
+            writes = revised.catch((error: unknown) => {
+                console.debug("[work] the settings were not revised", error);
+            });
+            return revised;
         },
         adopt(doc) {
             const next = replay(doc);

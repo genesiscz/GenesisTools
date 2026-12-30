@@ -137,6 +137,7 @@ import {
     renameInRegistry,
     setTag,
     type TagRow,
+    tagFacts,
     taggedItems,
     tagKey,
 } from "./tags";
@@ -1773,6 +1774,8 @@ export const workHandlers: WorkHandlers = {
                 before: p.before,
                 after: p.after,
                 project: p.project,
+                ifParent: p.ifParent,
+                ifRank: p.ifRank,
                 ifRev: p.ifRev,
             })
         );
@@ -1841,7 +1844,10 @@ export const workHandlers: WorkHandlers = {
     },
 
     async commentEdit(p, session) {
-        return run(session, { verb: "comment-edit", ref: p.ref, comment: p.comment, text: p.text });
+        return run(
+            session,
+            strip({ verb: "comment-edit" as const, ref: p.ref, comment: p.comment, text: p.text, ifText: p.ifText })
+        );
     },
 
     async commentDelete(p, session) {
@@ -2230,10 +2236,26 @@ export const workHandlers: WorkHandlers = {
         const db = session.ctx.db;
         const scope = p.scope?.trim() ?? "";
         const dryRun = session.call.dryRun === true;
+        let stale = false;
         const tag = inTransaction(db, dryRun, () => {
+            const held = tagFacts(db, name, scope);
+            stale =
+                (p.ifSaved !== undefined && held.saved !== p.ifSaved) ||
+                (p.ifColor !== undefined && held.color !== p.ifColor) ||
+                (p.ifNote !== undefined && held.note !== p.ifNote);
+
+            if (stale) {
+                return null;
+            }
+
             setTag(db, strip({ name, scope, saved: p.saved, color: p.color, note: p.note }), nowOf(session));
             return findTag(db, name, scope === "" ? undefined : scope);
         });
+
+        if (stale) {
+            const words = `The tag ${name} has other facts now; read the tags again before you change it.`;
+            return failReply("tagSet", [errorDiagnostic("TAG_STALE", words, "name")]);
+        }
 
         return tag === null
             ? failReply("tagSet", [errorDiagnostic("NOT_FOUND", `No tag ${name}.`, "name")])

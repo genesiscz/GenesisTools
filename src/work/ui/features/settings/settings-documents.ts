@@ -62,31 +62,15 @@ function gone(held: object): Record<string, undefined> {
  */
 export async function writeSettingsDoc(
     doc: WebSettingsDoc | MineSettingsDoc,
-    store: WorkSettingsStore = workSettingsStore(),
-    { changedOnly = false }: { changedOnly?: boolean } = {}
+    store: WorkSettingsStore = workSettingsStore()
 ): Promise<void> {
     const held = writeLayerOf(store.get());
     const heldProjects = held.projects;
-    /** The patch that turns `from` into `to`; with `changedOnly` a key that already holds its value is left out. */
-    const patchOf = (from: object, to: object) => {
-        const patch = { ...gone(from), ...to };
-
-        for (const key of Object.keys(patch)) {
-            if (changedOnly && sameValue(Reflect.get(from, key), Reflect.get(to, key))) {
-                Reflect.deleteProperty(patch, key);
-            }
-        }
-
-        return patch;
-    };
-    let saved = await store.update(patchOf(held.global, doc.global), { scope: "global" });
+    let saved = await store.update({ ...gone(held.global), ...doc.global }, { scope: "global" });
 
     for (const project of new Set([...Object.keys(heldProjects), ...Object.keys(doc.projects)])) {
-        const patch = patchOf(heldProjects[project] ?? {}, doc.projects[project] ?? {});
-
-        if (!changedOnly || Object.keys(patch).length > 0) {
-            saved = (await store.update(patch, { scope: "project", project })) && saved;
-        }
+        const patch = { ...gone(heldProjects[project] ?? {}), ...(doc.projects[project] ?? {}) };
+        saved = (await store.update(patch, { scope: "project", project })) && saved;
     }
 
     if (!saved) {
@@ -94,14 +78,20 @@ export async function writeSettingsDoc(
     }
 }
 
-/** Takes a change of the settings back, key by key: the settings have no revision of their own to compare. */
+/**
+ * Takes a change of the settings back, key by key: the settings have no revision of their own to compare. It compares
+ * with what the server holds now, never with this tab's copy, so a change made elsewhere since stays.
+ */
 export async function revertSettings(
     { before, written }: SettingsChangeMade,
     store: WorkSettingsStore = workSettingsStore()
 ): Promise<string[]> {
-    const { value, kept } = putBack({ before, written, current: writeLayerOf(store.get()) });
-    const doc = store.get().mine === null ? parseSettingsDoc(value) : parseMineDoc(value);
-    await writeSettingsDoc(doc, store, { changedOnly: true });
+    let kept: string[] = [];
+    await store.revise((current) => {
+        const back = putBack({ before, written, current });
+        kept = back.kept;
+        return sameValue(back.value, current) ? undefined : back.value;
+    });
     return kept;
 }
 

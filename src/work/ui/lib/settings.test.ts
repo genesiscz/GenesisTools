@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { writeSettingsDoc } from "@app/work/ui/features/settings/settings-documents";
+import { revertSettings, writeSettingsDoc } from "@app/work/ui/features/settings/settings-documents";
 import {
     createWorkSettingsStore,
     followGlobalPatch,
@@ -381,5 +381,74 @@ describe("the settings store reads the person's document", () => {
         expect(asked).not.toContain("uiSet");
         expect(asked.at(-1)).toBe("mySet");
         expect(store.get().mine?.global).toMatchObject({ density: "compact", showClosed: true });
+    });
+});
+
+describe("an undo of a settings change reads the stored settings, not this tab's copy", () => {
+    /** A tab that changed the tree depth, and the server it wrote to; `elsewhere` is another tab's write. */
+    async function changed() {
+        const server = { rev: 1, value: parseSettingsDoc({ global: { density: "comfortable" } }) };
+        const racing: (() => void)[] = [];
+        const store = createWorkSettingsStore({
+            storage: memoryStorage(),
+            call: async (method, params) => {
+                if (method === "uiGet") {
+                    return okReply<unknown>(method, { values: { [WEB_SETTINGS_KEY]: structuredClone(server) } });
+                }
+
+                racing.shift()?.();
+
+                if (params.ifRev !== server.rev) {
+                    return failReply(method, [errorDiagnostic("REV_CONFLICT", "newer")]);
+                }
+
+                server.rev += 1;
+                server.value = parseSettingsDoc(params.value);
+                return okReply<unknown>(method, { rev: server.rev });
+            },
+        });
+        await store.start();
+        const before = writeLayerOf(store.get());
+        await store.update({ treeOpenLevels: 4 }, { scope: "global" });
+        const written = writeLayerOf(store.get());
+        const elsewhere = (global: Partial<WebSettings>) => {
+            server.rev += 1;
+            server.value = patchDoc(server.value, global, "global");
+        };
+        return { server, store, racing, elsewhere, made: { before, written } };
+    }
+
+    test("a plain undo writes the old value back", async () => {
+        const { server, store, made } = await changed();
+
+        expect(await revertSettings(made, store)).toEqual([]);
+        expect(server.value.global.treeOpenLevels).toBe(WORK_SETTINGS_DEFAULTS.treeOpenLevels);
+    });
+
+    test("a later change of the same setting elsewhere stays and is named", async () => {
+        const { server, store, elsewhere, made } = await changed();
+        elsewhere({ treeOpenLevels: 6 });
+
+        expect(await revertSettings(made, store)).toEqual(["global treeOpenLevels"]);
+        expect(server.value.global.treeOpenLevels).toBe(6);
+    });
+
+    test("a change of another setting elsewhere stays beside the undone one", async () => {
+        const { server, store, elsewhere, made } = await changed();
+        elsewhere({ showClosed: true });
+
+        expect(await revertSettings(made, store)).toEqual([]);
+        expect(server.value.global).toMatchObject({
+            showClosed: true,
+            treeOpenLevels: WORK_SETTINGS_DEFAULTS.treeOpenLevels,
+        });
+    });
+
+    test("a change between the read and the write is read again, not overwritten", async () => {
+        const { server, store, racing, elsewhere, made } = await changed();
+        racing.push(() => elsewhere({ treeOpenLevels: 6 }));
+
+        expect(await revertSettings(made, store)).toEqual(["global treeOpenLevels"]);
+        expect(server.value.global.treeOpenLevels).toBe(6);
     });
 });

@@ -18,6 +18,7 @@ import { clearDraft, draftScope, useKeptField, verbField } from "@app/work/ui/li
 import { Term } from "@app/work/ui/lib/glossary";
 import {
     heldFields,
+    movedRank,
     restoreEdit,
     restorePlace,
     useMove,
@@ -211,6 +212,8 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
             const single = refs.length === 1 && refs[0] !== undefined ? byRef.get(refs[0]) : undefined;
             const title = choice.title.trim() || single?.title;
             let receipt: Receipt = UNCHANGED;
+            // Where the last move of each row left it among its siblings, so an undo keeps a later reorder.
+            const ranks = new Map<string, string | undefined>();
             const changed = await acceptRows({
                 refs,
                 before,
@@ -231,7 +234,8 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                         await edit.mutateAsync({ params: { ref, title: next }, call: { project }, undo: false });
                     },
                     move: async (ref, parent) => {
-                        await move.mutateAsync({ ref, parent });
+                        const reply = await move.mutateAsync({ ref, parent });
+                        ranks.set(ref, movedRank(reply.data, ref));
                     },
                     clearSeverity: async (ref) => {
                         await edit.mutateAsync({ params: { ref, severity: null }, call: { project }, undo: false });
@@ -266,6 +270,8 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                                     const back = await restorePlace(client, {
                                         written: choice.parent ?? null,
                                         params: { ref: row.ref, parent: null },
+                                        ifRank: ranks.get(row.ref),
+                                        onMoved: (rank) => ranks.set(row.ref, rank),
                                         call,
                                     });
                                     kept.push(...(back?.kept ?? []));
@@ -325,6 +331,8 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                                         const again = await restorePlace(client, {
                                             written: null,
                                             params: { ref: row.ref, parent: choice.parent },
+                                            ifRank: ranks.get(row.ref),
+                                            onMoved: (rank) => ranks.set(row.ref, rank),
                                             call,
                                         });
                                         kept.push(...(again?.kept ?? []));

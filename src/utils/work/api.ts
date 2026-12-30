@@ -575,6 +575,10 @@ export const workMethods = {
                 .nullable()
                 .optional()
                 .describe("the parent the caller saw it and its neighbours under; a stale move is refused"),
+            ifRank: z
+                .string()
+                .optional()
+                .describe("the place in the order the caller saw the item hold (its rank); a stale move is refused"),
             ifRev,
         }),
         result: z.unknown(),
@@ -690,6 +694,10 @@ export const workMethods = {
             ref,
             comment: z.string().min(1).describe("the comment's id, as show lists it"),
             text: z.string().min(1),
+            ifText: z
+                .string()
+                .optional()
+                .describe("the text the comment must still hold; a changed comment is refused"),
         }),
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
@@ -896,6 +904,20 @@ export const workMethods = {
             saved: z.boolean().optional().describe("a saved tag shows in the default list and on top of the picker"),
             color: z.string().nullable().optional().describe("a CSS colour; --no-color clears it"),
             note: z.string().nullable().optional().describe("what the tag means; --no-note clears it"),
+            ifSaved: z
+                .boolean()
+                .optional()
+                .describe("the saved state the tag must still hold; refused when it differs"),
+            ifColor: z
+                .string()
+                .nullable()
+                .optional()
+                .describe("the colour the tag must still hold (--no-if-color: none); refused when it differs"),
+            ifNote: z
+                .string()
+                .nullable()
+                .optional()
+                .describe("the note the tag must still hold (--no-if-note: none); refused when it differs"),
         }),
         result: tagSetResultSchema,
         resultName: `${reply}, data: { tag: { name, saved, scope, color?, note?, usages, open, variants, projects } }`,

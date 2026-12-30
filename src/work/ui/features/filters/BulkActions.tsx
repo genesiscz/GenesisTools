@@ -25,7 +25,7 @@ import { openPower } from "@app/work/ui/features/power/open";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import { clearDraft, draftScope, formField, useKeptField, useKeptText, verbField } from "@app/work/ui/lib/drafts";
 import {
-    heldEdit,
+    restoreEdit,
     useFacets,
     useStateVerb,
     useWorkWrite,
@@ -276,17 +276,14 @@ export function BulkActions({ project }: { project: string }) {
                 }
 
                 const { ref, ...restore } = one.params;
-                const edit = await heldEdit({
+                // One write each, not one batch: a refused item keeps its values and the others still go back.
+                const back = await restoreEdit(client, {
                     ref: String(ref),
                     written: left[index] ?? {},
                     restore,
                     call: { project: one.project },
                 });
-                kept.push(...edit.kept);
-
-                if (edit.params !== undefined) {
-                    held.push({ ...one, params: edit.params });
-                }
+                kept.push(...(back?.kept ?? []));
             }
 
             for (const [where, group] of callsByProject(held)) {
