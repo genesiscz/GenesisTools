@@ -614,6 +614,51 @@ describe("the prefix mark", () => {
         expect(digestOf(join(fixtureRoot(), "shorter.jsonl"), content.subarray(0, content.length - 1))).not.toBe(whole);
     });
 
+    test("a long prefix is checked with a bounded read, and a moved, cut or sampled byte still tells", () => {
+        const MB = 1024 * 1024;
+        // Lines of different lengths, so that no shift of the bytes gives the same blocks again.
+        const line = (i: number) => `${i} ${"z".repeat(1000 + (i % 977))}\n`;
+        const long = Buffer.from(Array.from({ length: 29_000 }, (_, i) => line(i)).join(""));
+        expect(long.length).toBeGreaterThan(40 * MB);
+        const file = join(fixtureRoot(), "long.jsonl");
+        const whole = digestOf(file, long);
+
+        const fd = fs.openSync(file, "r");
+        try {
+            for (const start of [0, 5000, 16 * MB - 1, 16 * MB, 16 * MB + 4096, 20 * MB + 77, long.length - 3]) {
+                const prefix = readPrefixMark(fd, start);
+                for (let at = start; at < long.length; at += 3 * MB + 11) {
+                    prefix.update(long.subarray(at, at + 3 * MB + 11));
+                }
+
+                expect(prefix.finish().digest).toBe(whole);
+            }
+
+            const reader = spyOn(fs, "readSync");
+            try {
+                readPrefixMark(fd, long.length - 5000);
+                const read = reader.mock.results.reduce((sum, call) => sum + Number(call.value), 0);
+                expect(read).toBeGreaterThan(16 * MB);
+                expect(read).toBeLessThan(16.3 * MB);
+            } finally {
+                reader.mockRestore();
+            }
+        } finally {
+            fs.closeSync(fd);
+        }
+
+        const other = join(fixtureRoot(), "long-other.jsonl");
+        const at = 30 * MB + 12_345;
+        const inserted = Buffer.concat([long.subarray(0, at), Buffer.from("!"), long.subarray(at, long.length - 1)]);
+        expect(inserted.length).toBe(long.length);
+        expect(digestOf(other, inserted)).not.toBe(whole);
+        for (const edited of [30 * MB + 100, long.length - 5000, long.length - 1, 10 * MB + 5]) {
+            const copy = Buffer.from(long);
+            copy[edited] = copy[edited] === 0x41 ? 0x42 : 0x41;
+            expect(digestOf(other, copy)).not.toBe(whole);
+        }
+    });
+
     test("a file whose generation did not move reuses its verified hash and reads nothing", () => {
         const file = join(fixtureRoot(), "reused.jsonl");
         writeFileSync(file, content);

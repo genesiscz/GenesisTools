@@ -2,7 +2,7 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { isZstdPath, zstdContentBytes } from "@genesiscz/utils/compress/zstd";
 import { readLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { logger } from "@genesiscz/utils/logger";
-import { readPrefixMark } from "./file-scan";
+import { finishPrefix, readPrefixMark } from "./file-scan";
 import { parseTranscriptLine } from "./parse-line";
 import type { TranscriptTurn } from "./types";
 
@@ -225,7 +225,7 @@ export function foldTurnsAppendOnly(
             }
         }
 
-        const checkpoint = prefix.finish();
+        const checkpoint = finishPrefix(fd, prefix);
         entry.mark = checkpoint.digest;
         if (checkpoint.stable) {
             keep(path, entry);

@@ -251,4 +251,5 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 
 | Number | Decision | Status | Date |
 | --- | --- | --- | --- |
+| 0166 | [A long transcript is checked by samples, and its scans outlive the process](0166-a-long-transcript-is-checked-by-samples.md) | Accepted | 2026-12-30 |
 | 0168 | [Burst metrics keep their daily totals, not their single events](0168-burst-metrics-keep-daily-totals.md) | Accepted | 2026-12-30 |

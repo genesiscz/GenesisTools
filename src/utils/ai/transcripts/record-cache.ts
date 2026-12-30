@@ -2,7 +2,7 @@ import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { isZstdPath } from "@genesiscz/utils/compress/zstd";
 import { readLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { logger } from "@genesiscz/utils/logger";
-import { readPrefixMark } from "./file-scan";
+import { finishPrefix, readPrefixMark } from "./file-scan";
 import { parseTranscriptLine } from "./parse-line";
 
 interface RecordsEntry {
@@ -182,7 +182,7 @@ export function readRecordsAppendOnly(
 
         const tail: Record<string, unknown>[] = [];
         parseLines(unfinished.toString("utf8"), tail);
-        const checkpoint = prefix.finish();
+        const checkpoint = finishPrefix(fd, prefix);
         entry.mark = checkpoint.digest;
         if (checkpoint.stable && size >= minCacheBytes && size <= CACHE_MAX_FILE_BYTES) {
             keep(path, entry);

@@ -241,49 +241,55 @@ test("a small file resumes in this process without writing the store, and starts
     expect(applied).toBe(4);
 });
 
-test("a file that grows during a fold leaves no persisted partial snapshot", async () => {
+/** Folds a one-line file into a store, and changes the file while its first line is applied. */
+function foldWhile(change: (path: string) => void) {
     const root = mkdtempSync(join(tmpdir(), "gt-jsonl-changing-"));
     const path = join(root, "rollout.jsonl");
     const storePath = join(root, "store.json");
     writeFileSync(path, '{"n":1}\n');
-    let appended = false;
-    foldJsonlResumable<unknown[]>({
-        path,
-        storePath,
-        parserVersion: "1",
-        initial: () => [],
-        copy: (list) => [...list],
-        resumeMinBytes: 0,
-        validState: (state): state is unknown[] => Array.isArray(state),
-        apply: (list, row) => {
-            list.push(row);
-            if (!appended) {
-                appended = true;
-                appendFileSync(path, '{"n":2}\n');
-            }
-        },
-        onIssue: () => {},
-    });
-    expect(existsSync(storePath)).toBe(false);
-    const issues: string[] = [];
-    let applied = 0;
-    const rows = foldJsonlResumable<unknown[]>({
-        path,
-        storePath,
-        parserVersion: "1",
-        initial: () => [],
-        validState: (state): state is unknown[] => Array.isArray(state),
-        copy: (list) => [...list],
-        resumeMinBytes: 0,
-        apply: (list, row) => {
-            applied++;
-            list.push(row);
-        },
-        onIssue: (message) => issues.push(message),
-    });
-    expect({ rows, issues }).toEqual(await fullScan(path));
+    let changed = false;
+    const read = () => {
+        const issues: string[] = [];
+        let applied = 0;
+        const rows = foldJsonlResumable<unknown[]>({
+            path,
+            storePath,
+            parserVersion: "1",
+            initial: () => [],
+            validState: (state): state is unknown[] => Array.isArray(state),
+            copy: (list) => [...list],
+            resumeMinBytes: 0,
+            apply: (list, row) => {
+                applied++;
+                list.push(row);
+                if (!changed) {
+                    changed = true;
+                    change(path);
+                }
+            },
+            onIssue: (message) => issues.push(message),
+        });
+        return { rows, issues, applied };
+    };
+    read();
+    return { path, stored: existsSync(storePath), read };
+}
+
+test("a file that grows during a fold keeps the lines before it, and the next read adds the new one", async () => {
+    const { path, stored, read } = foldWhile((file) => appendFileSync(file, '{"n":2}\n'));
+    expect(stored).toBe(true);
+    const { applied, ...next } = read();
+    expect(next).toEqual(await fullScan(path));
+    // A long live session grows during every full read of it: thrown away, the read was paid again by each process.
+    expect(applied).toBeLessThanOrEqual(1);
+});
+
+test("a file that is rewritten during a fold leaves no persisted snapshot", async () => {
+    const { path, stored, read } = foldWhile((file) => writeFileSync(file, '{"n":7}\n{"n":8}\n'));
+    expect(stored).toBe(false);
+    const { applied, ...next } = read();
+    expect(next).toEqual(await fullScan(path));
     expect(applied).toBe(2);
-    expect(existsSync(storePath)).toBe(true);
 });
 
 test("malformed fold stores and entries are cache misses, never source failures", async () => {
