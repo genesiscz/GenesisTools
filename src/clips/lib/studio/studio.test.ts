@@ -406,14 +406,15 @@ describe("what a video needs", () => {
         await setScript({ videoId: id, revision, change: { scenes: [scene], voice } });
         const real = await openDoor();
         const absent = real.missing(voice);
-        expect(absent).toMatch(/Supertonic 3 is not on this Mac yet. It is 380.*voice-model/);
+        expect(absent?.inTerminal).toMatch(/Supertonic 3 is not on this Mac yet. It is 380.*voice-model/);
+        expect(absent?.say).not.toContain("voice-model");
         expect(real.missing(SCIENCE.voice)).toBeNull();
 
         const door = fakeDoor(join(home, "absent"), real.offers);
         door.missing = real.missing;
         const { needs, made } = await makeParts({ videoId: id, until: "voice", door, signal });
         expect([made, door.asked]).toEqual([[], []]);
-        expect(needs.map(({ state, why }) => [state, why])).toEqual([["asks", absent]]);
+        expect(needs.map(({ state, why }) => [state, why])).toEqual([["asks", absent?.say ?? null]]);
         await expect(
             makeAgain({ videoId: id, scene: "s1", part: "voice", until: "voice", door, signal })
         ).rejects.toThrow("not on this Mac yet");

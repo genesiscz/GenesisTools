@@ -4,6 +4,7 @@ import { UNTIL } from "../studio/needs";
 import { needRowSchema, studioDetailSchema } from "../studio/overview";
 import { scriptChangeSchema } from "../studio/script";
 import { foundSchema, LICENCES, seriesSchema } from "../studio/types";
+import { studioVoiceSchema } from "../studio/voices";
 
 /** Videos that are made from a script. Every change of one answers it as `studio.get` does. */
 
@@ -177,6 +178,20 @@ export const studioMethods = [
             .strict(),
         result: z.object({ jobs: z.array(z.string()) }),
         doc: "The yes of a person to exactly the bill that he saw, and then its parts are made. It never raises the spending limit. An agent must never send it.",
+        effect: "destructive",
+    }),
+    defineMethod({
+        name: "studio.voices",
+        params: z.object({ language: id }).strict(),
+        result: z.object({ voices: z.array(studioVoiceSchema) }),
+        doc: "The free voices of this Mac that speak this language, with what a post says about each and the model that is still missing. The voices of the system are not in the list.",
+        effect: "read",
+    }),
+    defineMethod({
+        name: "studio.loadVoice",
+        params: z.object({ provider: id, model: id, confirmed: z.literal(true) }).strict(),
+        result: job,
+        doc: "Loads the model of a voice to this Mac, after a person saw how large it is and said yes. An agent must never send it.",
         effect: "destructive",
     }),
     defineMethod({

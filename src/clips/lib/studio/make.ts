@@ -75,7 +75,8 @@ export function nextTake(name: PartName, door: OrderDoor): Wish & { take: number
     const absent = door.missing(wish);
 
     if (absent) {
-        throw new Error(absent);
+        // The window strips the sentence with the command (wordsForWindow).
+        throw new Error(absent.inTerminal);
     }
 
     if (wish.costs !== "free") {

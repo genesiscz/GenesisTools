@@ -49,7 +49,7 @@ export interface OrderDoor {
     /** Whether the made file is still there as it was made. */
     hasFile(file: FileRef): boolean;
     /** Why this maker cannot start: its model is not on this Mac yet. Null when nothing has to be loaded. */
-    missing(maker: Pick<Maker, "provider" | "model">): string | null;
+    missing(maker: Pick<Maker, "provider" | "model">): { say: string; inTerminal: string } | null;
     /** Places the wish and drives it to its end, or to the point where a person has to say something. */
     make(wish: Wish, signal: AbortSignal): Promise<MediaOrder>;
 }
@@ -64,6 +64,8 @@ export interface Need {
     state: NeedState;
     /** One sentence for the person when it does not simply go on. */
     why: string | null;
+    /** The same for the terminal, when it can name a command there. */
+    inTerminal?: string;
 }
 const WORDS_PER_SECOND = 2.7;
 export const guessedSeconds = (say: string) => Math.max(1.2, say.split(/\s+/).length / WORDS_PER_SECOND);
@@ -139,7 +141,8 @@ export function needsOf(input: {
         const absent = maker && door.missing(maker);
 
         if (absent) {
-            return { scene: scene.id, part, wish, order, state: "asks", why: absent };
+            const { say: why, inTerminal } = absent;
+            return { scene: scene.id, part, wish, order, state: "asks", why, inTerminal };
         }
 
         // The limit and the yes of now count, and not the ones of the last try.

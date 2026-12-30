@@ -46,11 +46,11 @@ function untilOf(value: string | true | undefined, usual: Until): Until | null {
     return known ?? null;
 }
 
-const needRow = ({ scene, part, state, why, wish, order }: Need) => ({
+const needRow = ({ scene, part, state, why, inTerminal, wish, order }: Need) => ({
     scene,
     part,
     state,
-    why,
+    why: inTerminal ?? why,
     costs: wish.costs,
     maxUsd: wish.quote.maxUsd,
     order: order?.id ?? null,
@@ -60,8 +60,8 @@ const needRow = ({ scene, part, state, why, wish, order }: Need) => ({
 function needsTable(needs: readonly Need[]): string {
     const table = createBoxTable(["SENTENCE", "PART", "STATE", "WHY"], { rowRules: false });
 
-    for (const { scene, part, state, why } of needs) {
-        table.push([scene, part, state, why ?? ""]);
+    for (const { scene, part, state, why, inTerminal } of needs) {
+        table.push([scene, part, state, inTerminal ?? why ?? ""]);
     }
 
     return needs.length > 0 ? table.toString() : "Nothing is missing: every picture is drawn by code or found.";

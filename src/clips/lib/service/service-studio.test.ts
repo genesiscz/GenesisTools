@@ -291,6 +291,20 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
             const written2 = await settled((await call("studio.write", { videoId })).jobId);
             expect(written2).toMatchObject({ state: "failed", details: expect.stringContaining("--again") });
             await expect(call("studio.write", { videoId: "nobody" })).rejects.toThrow("No video nobody");
+
+            const supertonic = { provider: "supertonic", model: "supertonic-3" };
+            const before = (await call("studio.voices", { language: "cs" })).voices;
+            expect(before.map(({ title, group, missing }) => [title, group, missing?.model])).toEqual([
+                ["Woman, Supertonic 3", "post", "Supertonic 3"],
+                ["Man, Supertonic 3", "post", "Supertonic 3"],
+            ]);
+            expect((await call("studio.voices", { language: "de" })).voices).toEqual([]);
+            const loading = { ...supertonic, confirmed: true };
+            await expect(call("studio.loadVoice", supertonic)).rejects.toThrow("different versions");
+            await expect(call("studio.loadVoice", { ...loading, model: "another" })).rejects.toThrow("No voice needs");
+            const load = await call("studio.loadVoice", loading);
+            expect((await settled(load.jobId)).state).toBe("done");
+            expect((await call("studio.voices", { language: "cs" })).voices[0].missing).toBeNull();
         };
         await studioOverTheSocket();
 

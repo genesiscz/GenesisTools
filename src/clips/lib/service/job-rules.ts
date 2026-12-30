@@ -67,6 +67,8 @@ export const JOB_RULES: Readonly<Record<JobKind, JobRule>> = {
     // They wait for the model and load pages; what is done is saved, so a restart goes on.
     "studio.write": { lane: "wait", afterStop: "again" },
     "studio.judge": { lane: "wait", afterStop: "again" },
+    // It waits for the network and not for this Mac's one heavy job. A file that is there is not loaded twice.
+    "voice.load": { lane: "net", afterStop: "again" },
     // His yes to lose something of the whole counts for the edit that he saw then.
     "compilation.build": { lane: "heavy", afterStop: (params) => (params.confirmed === true ? "ask" : "again") },
     "compilation.export": { lane: "heavy", afterStop: (params) => (params.confirmed === true ? "ask" : "again") },

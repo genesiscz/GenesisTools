@@ -37,7 +37,8 @@ export async function openDoor(): Promise<OrderDoor> {
         hasFile: isWhole,
         missing: ({ provider, model }) => {
             const offer = offers.find((item) => item.provider === provider && item.model === model);
-            return (offer && missingModel(offer)?.say) ?? null;
+            const absent = offer && missingModel(offer);
+            return absent ? { say: absent.say, inTerminal: absent.inTerminal } : null;
         },
         make: (wish, signal) => makeMedia(wish, { app: "clips", signal }),
     };

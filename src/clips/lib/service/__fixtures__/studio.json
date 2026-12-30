@@ -1053,6 +1053,27 @@
       "job-paid"
     ]
   },
+  "studio.voices": {
+    "voices": [
+      {
+        "voice": { "accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1" },
+        "title": "Woman, Supertonic 3",
+        "group": "post",
+        "note": "A post says that the voice is made by AI.",
+        "missing": { "bytes": 398960003, "size": "380.5 MB", "model": "Supertonic 3" }
+      },
+      {
+        "voice": { "accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "M1" },
+        "title": "Man, Supertonic 3",
+        "group": "post",
+        "note": "A post says that the voice is made by AI.",
+        "missing": { "bytes": 398960003, "size": "380.5 MB", "model": "Supertonic 3" }
+      }
+    ]
+  },
+  "studio.loadVoice": {
+    "jobId": "job-voice"
+  },
   "studio.again": {
     "jobId": "job-again"
   },

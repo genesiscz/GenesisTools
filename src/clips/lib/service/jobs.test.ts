@@ -555,7 +555,8 @@ describe("the parts of a video", () => {
     async function studio(change: Partial<OrderDoor> = {}) {
         const { queue } = queueWith();
         const door = { ...fakeDoor(join(folder, "made")), ...change };
-        const deps = { openDoor: async () => door, loadPage: () => Promise.reject(new Error("no page")) };
+        const loadPage = () => Promise.reject(new Error("no page"));
+        const deps = { openDoor: async () => door, loadPage, download: () => undefined };
         const handlers = studioHandlers({ jobs: queue, changed: () => undefined, deps });
         return { queue, door, handlers };
     }
