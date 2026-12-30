@@ -36,4 +36,9 @@ export function claudePromptOf(screen: string): { text: string } | null {
 }
 
 /** One Ctrl+C empties a typed draft and Claude Code keeps running (checked in 2.1.337 on 2026-12-15). */
-export const claudePrompt: PromptPane = { supported: true, read: claudePromptOf, clearKeys: ["ctrl+c"] };
+export const claudePrompt: PromptPane = {
+    supported: true,
+    read: claudePromptOf,
+    clearKeys: ["ctrl+c"],
+    pasteMark: /^\[Pasted text #\d+/,
+};

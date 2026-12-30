@@ -545,7 +545,10 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
             options: {
                 account: blank(options.account),
                 message: blank(options.then),
-                accept: new Set(plan.warnings),
+                // A running subagent is no process, so no plan can warn of it: naming the session accepts that it stops.
+                accept: new Set(
+                    named(plan) || options.force ? [...plan.warnings, "running-items" as const] : plan.warnings
+                ),
                 graceMs: grace * 1000,
                 resumeMs: RESTART_RESUME_MS,
                 // The session the person saw in the plan: a ref that names another one now is refused.

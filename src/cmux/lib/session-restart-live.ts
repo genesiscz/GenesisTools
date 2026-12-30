@@ -67,7 +67,9 @@ export function liveSessionRestartIO(store: SessionStore): RestartIO {
 
             const read = prompt.read(screen);
 
-            return read ? { kind: "read", text: read.text } : { kind: "unread", reason: "the screen shows no prompt" };
+            return read
+                ? { kind: "read", text: read.text, pasteMark: prompt.pasteMark?.test(read.text) === true }
+                : { kind: "unread", reason: "the screen shows no prompt" };
         },
         keepsDraft: (agent) => harnessDriver(agent).parts.prompt.supported,
         async clearDraft(subject) {
@@ -120,6 +122,14 @@ export function liveSessionRestartIO(store: SessionStore): RestartIO {
             const tail = screen.trimEnd().split("\n").slice(-QUESTION_LINES).join("\n");
 
             return question.shows.test(tail) ? question.decline : null;
+        },
+        async exitQuestion(subject) {
+            const question = harnessDriver(subject.agent).parts.launch.exitQuestion;
+            const screen = question ? await sessionTerminal(subject).read(QUESTION_LINES) : null;
+
+            return question && screen !== null && question.shows.test(screen)
+                ? { accept: question.accept, decline: question.decline, items: question.items(screen) }
+                : null;
         },
         pressKey: (subject, key) => sessionTerminal(subject).write({ keys: [key] }),
         shellReady: async (subject) => shellReadyOnTty(subject.tty),

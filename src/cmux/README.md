@@ -612,7 +612,10 @@ session inside tmux restarts in its own pane: the restart reads that pane and ty
 the pane the tab shows now, and it types nothing once the pane left its tmux session, runs on another terminal, or
 belongs to a newer tmux session with the same name. At
 the end it checks that the agent runs in the tab on the wanted account, read from the agent's own process, and
-`--then <text>` sends a message once the session takes input. The report's outcome is `restarted`, `refused`, or
+`--then <text>` sends a message once the session drew its prompt, and checks that it left the prompt: a submit key
+that the starting agent lost is pressed again. An agent that asks before it stops its background work (Claude's "Exit
+and stop tasks") exits when the session was named or `--force` was given, and the report names what stopped; otherwise
+it stays open and the restart is refused. The report's outcome is `restarted`, `refused`, or
 `partial`: `tab-busy` (the tab did not return to its shell, so nothing was typed) or `not-resumed` (the agent did
 not come back on that account). The report carries the resume command for those cases. The command exits 1 when a
 chosen session was not restarted.

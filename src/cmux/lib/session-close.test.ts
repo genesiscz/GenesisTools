@@ -5,6 +5,7 @@ import {
     PLANNED_QUIT_TTL_MS,
     takePlannedQuit,
 } from "@genesiscz/utils/ai/live-sessions/planned-quit";
+import { claudeLaunch } from "@genesiscz/utils/ai/providers/plugins/anthropic-sub/harness-launch";
 import { claudePromptOf } from "@genesiscz/utils/ai/providers/plugins/anthropic-sub/harness-prompt";
 import type { SessionCmuxRefs } from "@genesiscz/utils/cmux/session-refs";
 import type { ProcessEntry } from "@genesiscz/utils/process/processes";
@@ -899,6 +900,8 @@ function restartFake(input: {
     running: boolean[];
     accounts: (string | null)[];
     questions?: (string | null)[];
+    /** What the agent's own exit question lists, per check; null when it asks nothing. */
+    exitQuestions?: (string[] | null)[];
     prompts?: Prompt[];
     items?: RunningItem[];
     shells?: (ShellAfterQuit | null)[];
@@ -938,6 +941,7 @@ function restartFake(input: {
     const running = next(input.running, false);
     const account = next(input.accounts, null);
     const question = next(input.questions ?? [], null);
+    const exitQuestion = next<string[] | null>(input.exitQuestions ?? [], null);
     const prompt = next<Prompt>(input.prompts ?? [], { text: "" });
     const shell = next<ShellAfterQuit | null>(input.shells ?? [], { stays: true, shell: "-zsh" });
     const said = next<{ sent: true } | { sent: false; reason: string }>(input.said ?? [], { sent: true });
@@ -971,6 +975,10 @@ function restartFake(input: {
         runningItems: async () => input.items ?? [],
         shellAfterQuit: async () => shell(),
         launcherQuestion: async () => question(),
+        exitQuestion: async () => {
+            const items = exitQuestion();
+            return items === null ? null : { accept: "enter", decline: "escape", items };
+        },
         pressKey: async (_subject, key) => {
             base.calls.push(`key ${key}`);
         },
@@ -1382,6 +1390,92 @@ test("an accepted unfinished turn is quit, and the message goes out once the ses
     expect(report.command).toContain("'start' 'work' '--' '--resume'");
 });
 
+test("a message whose submit key was lost gets Enter until it leaves the prompt; a text of the person gets no key", async () => {
+    const after = async (prompts: Prompt[]) => {
+        const { io, calls } = restartFake({
+            running: QUITS_AND_RESUMES,
+            accounts: ["work"],
+            // The plan reads the prompt once; then it is not drawn, and drawn for two reads, before the message goes out.
+            prompts: [{ text: "" }, null, { text: "" }, { text: "" }, ...prompts],
+        });
+        const message = "continue. first of all, resume the subagents";
+        const report = await restartSession({ query: "0199cc33", options: { ...RESTART, message }, io });
+        return { report, sent: calls.filter((call) => /^(say|key)/.test(call)) };
+    };
+    const held = { text: "continue. first of all, resume\nthe subagents" };
+    const say = "say continue. first of all, resume the subagents";
+
+    const lost = await after([held, held, { text: "" }]);
+    expect(lost.sent).toEqual([say, "key enter", "key enter"]);
+    expect(lost.report).toMatchObject({ outcome: "restarted", steps: { messageSent: true } });
+
+    const typing = await after([{ text: "cont" }]);
+    expect(typing.sent).toEqual([say]);
+    expect(typing.report.steps.messageSent).toBe(true);
+
+    const stuck = await after([held]);
+    expect(stuck.report).toMatchObject({ outcome: "partial", steps: { resumed: true, messageSent: false } });
+    expect(stuck.report.notes.join(" ")).toContain("still stands in its prompt, not sent");
+
+    const blind = restartFake({ running: QUITS_AND_RESUMES, accounts: ["work"], prompts: [{ text: "" }, null] });
+    const unseen = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, message: "continue" },
+        io: blind.io,
+    });
+    expect(unseen).toMatchObject({ outcome: "partial", steps: { resumed: true, messageSent: false } });
+    expect(blind.calls).not.toContain("say continue");
+});
+
+test("an agent that asks before it stops its background work: accepted, it exits; not accepted, it stays", async () => {
+    const items = ["shell · bun wait.ts", "subagent · fix the lane"];
+    const running = [true, true, true, false, false, false, true];
+    const asks = restartFake({ running, accounts: ["work", "side"], exitQuestions: [items, null] });
+    const ended = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept: new Set<RestartWarning>(["running-items"]) },
+        io: asks.io,
+    });
+
+    expect(ended).toMatchObject({ outcome: "restarted", steps: { agentExited: true, resumed: true } });
+    expect(asks.calls.indexOf("key enter")).toBeGreaterThan(asks.calls.indexOf("exit /exit"));
+    expect(asks.calls.indexOf(RESUME_SIDE)).toBeGreaterThan(asks.calls.indexOf("key enter"));
+    expect(ended.notes).toContain(`its background work ended with the restart: ${items.join("; ")}`);
+
+    const stays = restartFake({ running: [true], accounts: ["work"], exitQuestions: [items, null] });
+    const kept = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: stays.io });
+
+    expect(kept).toMatchObject({ outcome: "refused", reason: "not-accepted", steps: { resumeTyped: false } });
+    expect(acted(stays.calls)).toEqual(["note", "exit /exit", "key escape", "cancel-note"]);
+    expect(kept.notes.join(" ")).toContain("subagent · fix the lane");
+});
+
+test("Claude's exit question is read off the screen with what it would stop, and only while Enter would exit", () => {
+    const question = claudeLaunch.exitQuestion;
+    const screen = (cursor: number) =>
+        [
+            "✻ Waiting for 1 background agent to finish",
+            "▔▔▔▔▔▔▔▔▔▔",
+            "  Background work is running",
+            "  The following will stop when you exit:",
+            "",
+            "  shell · bun '/work/scripts/wait.ts' --max 200",
+            "  subagent · (S) Fix the Swift lane",
+            "",
+            ...["Exit and stop tasks", "Move to background and exit", "Stay"].map(
+                (option, i) => `  ${cursor === i + 1 ? "❯" : " "} ${i + 1}. ${option}`
+            ),
+            "",
+            "  enter to confirm · esc to cancel",
+        ].join("\n");
+
+    expect(question?.shows.test(screen(1))).toBe(true);
+    expect(question?.shows.test(screen(3))).toBe(false);
+    expect(question?.items(screen(1))).toEqual([
+        "shell · bun '/work/scripts/wait.ts' --max 200",
+        "subagent · (S) Fix the Swift lane",
+    ]);
+});
 test("a launcher that still holds the tab with its question gets the decline key before anything is typed", async () => {
     // The launcher outlives the agent (running stays true through the grace), asks once, then ends.
     const { io, calls } = restartFake({

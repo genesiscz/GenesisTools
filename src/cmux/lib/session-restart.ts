@@ -28,7 +28,9 @@ export type RestartReason =
 export type RestartWarning = "prompt-drafted" | "prompt-unread" | "turn-unfinished" | "running-items";
 
 /** The agent's prompt as the tab shows it: its text ("" when empty), or why it could not be read. */
-export type PromptRead = { kind: "read"; text: string } | { kind: "unread"; reason: string };
+export type PromptRead =
+    /** `pasteMark`: the prompt shows a mark for a long pasted text, not the text. */
+    { kind: "read"; text: string; pasteMark?: boolean } | { kind: "unread"; reason: string };
 
 /** A command the agent still runs in the background (a tool shell): a quit ends it. */
 export interface RunningItem {
@@ -129,6 +131,11 @@ export interface RestartIO extends SessionCloseIO {
      * asks to switch accounts when the account is low), or null when it shows none.
      */
     launcherQuestion(subject: AdoptedSession): Promise<string | null>;
+    /**
+     * The question the agent asks on its exit command while it still runs background work: the key that ends the work
+     * and exits, the key that keeps the session, and what would stop; null when the tab shows none.
+     */
+    exitQuestion(subject: AdoptedSession): Promise<{ accept: string; decline: string; items: string[] } | null>;
     pressKey(subject: AdoptedSession, key: string): Promise<void>;
     /** Whether a shell owns the terminal again: it is the only process there, waiting at its prompt. */
     shellReady(subject: AdoptedSession): Promise<boolean>;
@@ -152,6 +159,18 @@ const POLL_MS = 500;
 const TAB_FREE_MS = 30_000;
 /** How long the resumed session may take to draw its prompt and accept input: its hooks and its first drawing. */
 const PROMPT_MS = 45_000;
+/** How many reads in a row must agree before the prompt counts as drawn, or as emptied by the submitted message. */
+const STEADY_READS = 2;
+
+/** How much of a long message must match: the prompt may show only its first lines. */
+const SURE_CHARS = 40;
+
+/** Whether the prompt still holds the message, and not a text of the person or a suggestion. */
+function holdsMessage(prompt: Extract<PromptRead, { kind: "read" }>, message: string): boolean {
+    // The terminal wraps a long line, so white space does not count.
+    const [text, sent] = [prompt.text, message].map((value) => value.replace(/\s+/g, ""));
+    return prompt.pasteMark === true || text === sent || (text.length >= SURE_CHARS && sent.startsWith(text));
+}
 
 /** The shell line that resumes a session in its folder, on an account, through the harness's own resume recipe. */
 export function resumeLine(subject: Pick<AdoptedSession, "agent" | "sessionId" | "cwd">, account: string): string {
@@ -525,14 +544,103 @@ export async function restartSession({
         }
     };
 
+    /** The resumed agent drew its prompt. An agent whose prompt cannot be read is taken at its word. */
+    const promptDrawn = async (): Promise<boolean> => {
+        if (!io.keepsDraft(subject.agent)) {
+            return true;
+        }
+
+        const drawnBy = io.now() + PROMPT_MS;
+
+        for (let steady = 0; io.now() < drawnBy; await io.sleep(POLL_MS)) {
+            steady = (await io.readPrompt(subject)).kind === "read" ? steady + 1 : 0;
+
+            if (steady >= STEADY_READS) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    /**
+     * The message left the prompt. While the prompt still holds it, the submit key was lost and is pressed again; any
+     * other text there is the person's and gets no key. A dialog over the prompt says the message was taken.
+     */
+    const messageLeftPrompt = async (message: string): Promise<boolean> => {
+        if (!io.keepsDraft(subject.agent)) {
+            return true;
+        }
+
+        const leftBy = io.now() + PROMPT_MS;
+
+        for (let gone = 0; io.now() < leftBy; ) {
+            await io.sleep(POLL_MS);
+            const prompt = await io.readPrompt(subject);
+
+            if (prompt.kind === "read" && holdsMessage(prompt, message)) {
+                gone = 0;
+                await io.pressKey(subject, "enter");
+                continue;
+            }
+
+            gone += 1;
+
+            if (gone > STEADY_READS) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
     const cancelNote = io.notePlannedQuit(subject);
+    /** What the agent said would stop, once its exit question was answered with "stay" because nobody accepted that. */
+    const exit: { stayed: string[] | null } = { stayed: null };
+
+    // The agent holds its exit while background work runs, a subagent too, which no process shows in the plan.
+    const answerExitQuestion = async (): Promise<void> => {
+        const question = exit.stayed === null ? await io.exitQuestion(subject) : null;
+
+        if (!question) {
+            return;
+        }
+
+        if (!options.accept.has("running-items")) {
+            exit.stayed = question.items;
+            await io.pressKey(subject, question.decline);
+            return;
+        }
+
+        await io.pressKey(subject, question.accept);
+        const note = `its background work ended with the restart: ${question.items.join("; ") || "not named"}`;
+
+        if (!report.notes.includes(note)) {
+            report.notes.push(note);
+        }
+    };
+
+    const keptOpen = async (items: string[]): Promise<RestartReport> => {
+        cancelNote();
+        await giveDraftBack();
+        return end(
+            "refused",
+            "not-accepted",
+            `not restarted: it still runs background work (${items.join("; ") || "not named"}), and the session stays open. Name it in --only-sessions, or pass --force, to end that work`
+        );
+    };
 
     let quit: CloseReport;
 
     try {
         quit = await closeSession(
             subject.sessionId,
-            { allowUnfinishedTurn: options.accept.has("turn-unfinished"), graceMs: options.graceMs, keepOpen: true },
+            {
+                allowUnfinishedTurn: options.accept.has("turn-unfinished"),
+                graceMs: options.graceMs,
+                keepOpen: true,
+                whileQuitting: answerExitQuestion,
+            },
             io
         );
     } catch (error) {
@@ -574,6 +682,12 @@ export async function restartSession({
     const freeBy = io.now() + TAB_FREE_MS;
 
     while ((await io.agentRunning(subject)) || !(await io.shellReady(subject))) {
+        await answerExitQuestion();
+
+        if (exit.stayed !== null) {
+            return keptOpen(exit.stayed);
+        }
+
         if (io.now() >= freeBy) {
             return end(
                 "partial",
@@ -638,6 +752,17 @@ export async function restartSession({
     report.steps.resumed = true;
 
     if (options.message) {
+        // A text pasted before the agent reads keys lands in its prompt, but the submit key is lost with no error.
+        const drawn = await promptDrawn();
+
+        if (!drawn) {
+            return end(
+                "partial",
+                null,
+                `the session runs again, but the message was not sent: ${subject.surface} showed no prompt within ${PROMPT_MS / 1000} s`
+            );
+        }
+
         const sayBy = io.now() + PROMPT_MS;
         let said = await io.say(subject, options.message);
 
@@ -647,11 +772,19 @@ export async function restartSession({
             said = await io.say(subject, options.message);
         }
 
-        report.steps.messageSent = said.sent;
+        report.steps.messageSent = said.sent && (await messageLeftPrompt(options.message));
 
         if (!said.sent) {
             await giveDraftBack();
             return end("partial", null, `the session runs again, but the message was not sent: ${said.reason}`);
+        }
+
+        if (!report.steps.messageSent) {
+            return end(
+                "partial",
+                null,
+                `the session runs again, but the message still stands in its prompt, not sent: press Enter in ${subject.surface}`
+            );
         }
     }
 
