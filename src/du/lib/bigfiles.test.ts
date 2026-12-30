@@ -154,12 +154,16 @@ describe.skipIf(skip.onWindows || process.platform !== "darwin")("listBigFiles (
         const outer = mkdtempSync(join(tmpdir(), "gt-bigfiles-denied-"));
         try {
             const locked = join(outer, "locked");
+            // Opens (r) and then refuses its listing (no x).
+            const unlisted = join(outer, "unlisted");
             mkdirSync(locked, { recursive: true });
+            mkdirSync(unlisted);
             writeFileSync(join(outer, "big.bin"), Buffer.alloc(2 * MB, 1));
             chmodSync(locked, 0o000);
+            chmodSync(unlisted, 0o644);
 
             const r = await listBigFiles({ roots: [outer], minBytes: MB });
-            expect(r.deniedDirs).toBe(1);
+            expect(r.deniedDirs).toBe(2);
             expect(r.readErrors).toBe(0);
             expect(r.files.map((f) => f.path)).toEqual([join(outer, "big.bin")]);
         } finally {

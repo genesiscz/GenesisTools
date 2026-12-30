@@ -1812,3 +1812,40 @@ Semantic control: `growth.test.ts` makes every kind of change (add, delete, move
 place, a disk image that grows) and compares the incremental index with a fresh full one, all sums of all folders. It fails
 when the rule for fresh files, the rule for big files or the change-time check is taken out. Totals of a walk without
 `--state-in` do not move.
+
+## 2026-12-30 03:36 — `--bigfiles --dir-state`: the daily clones scan reads the folder states of `growth`
+
+`--bigfiles` takes the state files of an `--index` walk. A folder whose change time still equals the recorded one and
+whose largest file was below `--min-bytes` costs one `lstat()`; every other folder is listed. Old and new binary on the
+roots of the saved clones plans, floor 100 KB, `taskpolicy -b`, load average 32 to 44, states two hours old, CPU seconds:
+
+| Roots | Folders | Reused | Without states | With states |
+|---|---|---|---|---|
+| Android SDK and Gradle caches (2 rounds) | 16,624 | 95% | 2.05, 1.70 | 0.32, 0.26 |
+| A: a repository of small apps, 3 checkouts (2 rounds) | 63,875 | 93% | 10.2, 8.3 | 1.8, 1.5 |
+| B: an Angular app, 3 checkouts (2 rounds) | 69,775 | 95% | 10.8, 9.0 | 1.5, 1.1 |
+| This repository, 9 checkouts (1 round) | 137,842 | 76% | 20.9 | 6.8 |
+| C: a PHP backend, 23 checkouts (1 round) | 80,513 | 38% | 11.2 | 8.0 |
+| D: a React Native monorepo, 11 checkouts (1 round) | 335,568 | 96% | 48.9 | 13.4 |
+
+C had worktrees younger than the state, and a folder with a file written in the last day is always listed.
+
+**The scan never used the native walk before this.** `collapse.ts` allowed it from a floor of 1 MB and every saved plan
+uses 100 KB, so 13 of 13 plans took the in-process walk each night: 76 to 90% of the run was the walk, 0.3 to 2.4% hashing.
+Two more reasons kept it away from the biggest tree: a folder with r and without x opens and then refuses its listing,
+which counted as a read error and made the caller fall back. It is a denial now, in `--index` too. One plan end to end
+(`collapseDuplicates` in a fresh process, hashes from the cache, CPU seconds):
+
+| Plan | In-process walk | Native walk | Native walk with states |
+|---|---|---|---|
+| A | 18.6 | 12.1 | 2.8 |
+| B | 9.4 | 4.6 | 1.1 |
+
+The whole daily job (13 plans, 9.3 million files with the trees that `cross-projects` covers twice), dry run in the background class: 98 s of CPU and 4 min 17 s. The five
+nights before took 340 to 494 s of CPU and 11 to 23 minutes. What is left waits for the disk: the first plan over D
+took 94 s for its `lstat` calls, the second one over the same folders 20 s with the metadata in memory.
+
+Semantic control: candidate lists (path, size, mtime, inode) with and without states are equal on all six trees, apart from
+one file that was written between the two runs and one worktree that was checked out between them. The duplicate sets of
+the three walks are equal, by clone family: the representative of a family is the first path of the walk, and the native
+walk sorts. `dir-states.test.ts` covers every kind of change, and names the one that is missed on purpose.

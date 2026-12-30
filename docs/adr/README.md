@@ -269,3 +269,9 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | Number | Decision | Status | Date |
 | --- | --- | --- | --- |
 | 0163 | [A worktree shares its source files after git wrote them](0163-a-worktree-shares-its-source-after-git-wrote-it.md) | Accepted | 2026-12-30 |
+
+## Disk space
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0164 | [The daily clones scan reads the folder states of du growth](0164-the-daily-clones-scan-reads-the-folder-states-of-du-growth.md) | Accepted | 2026-12-30 |

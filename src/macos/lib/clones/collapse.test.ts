@@ -349,4 +349,32 @@ describe.skipIf(process.platform !== "darwin")("collapseDuplicates native walk",
             rmSync(outer, { recursive: true, force: true });
         }
     });
+
+    it("serves the 100 KB floor of the saved plans, and still leaves a floor near zero to the in-process walk", async () => {
+        const outer = realpathSync(mkdtempSync(join(tmpdir(), "gt-cl-floor-")));
+        try {
+            const walks: string[] = [];
+            const onStage = ({ name, detail }: { name: string; detail: string }): void => {
+                if (name === "walk") {
+                    walks.push(/\((\w+) walk\)/.exec(detail)?.[1] ?? detail);
+                }
+            };
+
+            for (const root of ["a", "b"]) {
+                mkdirSync(join(outer, root));
+                writeFileSync(join(outer, root, "asset.bin"), Buffer.alloc(120 * 1024, 7));
+                // A folder that opens and refuses its listing (r, no x) must not send the scan to the slow walk.
+                mkdirSync(join(outer, root, "unlisted"), { mode: 0o644 });
+            }
+
+            const saved = await collapseDuplicates({ roots: [outer], minSize: 102_400, onStage });
+            const low = await collapseDuplicates({ roots: [outer], minSize: 1024, onStage });
+
+            expect(walks).toEqual(["native", "js"]);
+            expect(saved.sets.map((set) => set.members)).toEqual(low.sets.map((set) => set.members));
+            expect(saved.stats?.deniedDirs).toBe(2);
+        } finally {
+            rmSync(outer, { recursive: true, force: true });
+        }
+    });
 });

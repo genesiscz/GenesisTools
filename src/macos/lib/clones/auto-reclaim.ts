@@ -301,7 +301,8 @@ export function armedAuto(
 export const realAutoReclaimDeps = (): AutoReclaimDeps => {
     return {
         presets: listPresets,
-        plan: (selector) => runReclaimPlan({ selector, reuseSnapshot: false, registerDaemon: false }),
+        plan: (selector) =>
+            runReclaimPlan({ selector, reuseSnapshot: false, registerDaemon: false, skipUnchanged: true }),
         apply: applyReclaimPlan,
         saveAuto: (id, auto) => {
             updatePresetAuto(id, auto);

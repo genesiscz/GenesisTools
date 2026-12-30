@@ -476,6 +476,10 @@ export interface BigFilesResult {
     /** Directory listings that failed part way. Non-zero also makes the C
      *  binary exit non-zero, so this never arrives here on its own. */
     readErrors: number;
+    /** Folders taken from `dirStates` instead of a listing; 0 without them. */
+    dirsReused: number;
+    /** What became of each `dirStates` file: `used`, or why it could not serve (`missing`, `other-options`, …). */
+    dirStates: string[];
     files: BigFileEntry[];
 }
 
@@ -487,6 +491,8 @@ interface BigFilesJson {
     threads: number;
     denied_dirs: number;
     read_errors?: number;
+    dirs_reused?: number;
+    dir_states?: string[];
     files: {
         path: string;
         size: number;
@@ -516,6 +522,11 @@ export interface ListBigFilesOptions {
     keepPrefixes?: string[];
     /** List only UF_COMPRESSED (decmpfs) files. */
     compressedOnly?: boolean;
+    /**
+     * State files of an `--index` walk (`dirStatesCovering()`). A folder they prove unchanged and without a file of
+     * `minBytes` is not listed. Not with `keepPrefixes`, which asks for files below `minBytes`.
+     */
+    dirStates?: string[];
     threads?: number;
     /** Kills the subprocess; the returned promise then rejects with `signal.reason`. */
     signal?: AbortSignal;
@@ -549,6 +560,9 @@ export async function listBigFiles(opts: ListBigFilesOptions): Promise<BigFilesR
     }
     if (opts.compressedOnly) {
         args.push("--compressed-only");
+    }
+    for (const state of opts.dirStates ?? []) {
+        args.push("--dir-state", state);
     }
     args.push(...opts.roots);
 
@@ -608,6 +622,8 @@ export async function listBigFiles(opts: ListBigFilesOptions): Promise<BigFilesR
             deniedDirs: raw.denied_dirs,
             roots: rootsWalked,
             readErrors: raw.read_errors ?? 0,
+            dirsReused: raw.dirs_reused ?? 0,
+            dirStates: raw.dir_states ?? [],
             files: raw.files.map((f) => ({
                 path: f.path,
                 size: f.size,

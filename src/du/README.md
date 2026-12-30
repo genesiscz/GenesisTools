@@ -445,9 +445,14 @@ for the full walk that runs once a week.
 **`growth schedule` is off until you turn it on.** The task looks every two hours and mostly does nothing:
 
 - While you use the Mac it takes a snapshot only when the last one is six hours old.
-- With more than one waiting process per core it waits, until the last snapshot is a day old.
+- With a load of more than one per core while you work, or four while nobody is there, it waits until the last snapshot
+  is a day old.
 - The first and the weekly full walk wait until the screen is locked or nobody touched the Mac for 10 minutes.
 - It runs at background priority with two threads, and the power rules of `tools macos battery` can hold it.
+
+The daily clones scan reads the same state files, so the two tasks do not list the same trees twice: it lists only the
+folders that changed or that hold a file it could clone ([`tools macos clones`](../macos/README.md), "The native
+walk"). Without `growth` it lists everything, as before.
 
 ### `index schedule`
 
