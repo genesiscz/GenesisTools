@@ -218,13 +218,14 @@ final class VoicesWindowTests: XCTestCase {
 
     func testTheCommandOfAVoiceIsSafeInAShell() throws {
         var now = try state()
-        now.voices = ["Al $(id) \"x\"", "O'Neil", "-Alice"].enumerated().map { at, name in
+        now.voices = ["Al $(id) \"x\"", "O'Neil", "-Alice", "=cat"].enumerated().map { at, name in
             .init(id: "v-\(at)", name: name, way: "quick", language: "English", languageCode: .en, learnedAt: "", heldAt: nil, canListen: true, problem: nil)
         }
         let commands = now.voices.map { now.command(for: $0) }
         XCTAssertTrue(commands[0].hasPrefix("tools say --voice 'Al $(id) \"x\"' "), commands[0])
         XCTAssertTrue(commands[1].hasPrefix("tools say --voice 'O'\\''Neil' "), commands[1])
         XCTAssertTrue(commands[2].hasPrefix("tools say --voice v-2 "), "a word with a dash in front would be an option")
+        XCTAssertTrue(commands[3].hasPrefix("tools say --voice '=cat' "), "zsh reads =cat as a path")
     }
 
     func testAWindowThatOpensOnAVoiceKnowsItsLanguageAndItsSentence() async throws {
