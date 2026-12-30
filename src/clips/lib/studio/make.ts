@@ -72,6 +72,11 @@ export function needOf({ videoId, scene, part, until }: PartName, door: OrderDoo
 /** The next take of a part. Named before it is made, so that a stop and a second start make one take and not two. */
 export function nextTake(name: PartName, door: OrderDoor): Wish & { take: number } {
     const { wish } = needOf(name, door);
+    const absent = door.missing(wish);
+
+    if (absent) {
+        throw new Error(absent);
+    }
 
     if (wish.costs !== "free") {
         throw new Error("This part costs something, so a person has to say yes to its bill first");

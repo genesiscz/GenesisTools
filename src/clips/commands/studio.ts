@@ -24,6 +24,7 @@ import { listSeries, listVideos, newVideo, readVideo } from "../lib/studio/store
 import { LICENCES } from "../lib/studio/types";
 import { askEverything } from "./studio-ask";
 import { checkLines, videoLines } from "./studio-lines";
+import { registerVoiceModel } from "./studio-voice";
 import { registerWriter } from "./studio-writer";
 
 interface JsonFlag {
@@ -132,7 +133,7 @@ function registerScript(studio: Command): void {
         .option("--series <id>", "the kind of video", "science")
         .option("--id <id>", "its name; else made from the question")
         .option("--language <code>", "another language than the series has, as cs")
-        .option("--voice <name>", "another voice of this Mac")
+        .option("--voice <name>", "another voice of the series' maker, as Zuzana or M1")
         .option("--json", "print as JSON")
         .action(
             async (
@@ -298,7 +299,7 @@ function registerMaking(studio: Command): void {
 
     studio
         .command("make <video>")
-        .description("make the parts that cost nothing: the voice of this Mac")
+        .description("make the parts that cost nothing: the voice made on this Mac")
         .option("--until [step]", UNTIL.join(", "))
         .option("--only <sentences>", "only these, as s1,s4")
         .option("--json", "print as JSON")
@@ -426,4 +427,5 @@ export function registerStudioCommand(program: Command): void {
     registerProof(studio);
     registerWriter(studio);
     registerMaking(studio);
+    registerVoiceModel(studio);
 }

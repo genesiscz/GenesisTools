@@ -2,11 +2,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SUPERTONIC_MEDIA } from "@genesiscz/utils/ai/catalog/media/supertonic";
 import type { MediaOffer } from "@genesiscz/utils/ai/catalog/media/types";
 import { htmlToText } from "@genesiscz/utils/markdown/html-to-text";
 import { createCanvas } from "@napi-rs/canvas";
 import { hasYes, proofOf, videoNeeds } from "./check";
 import { sourceNames } from "./cited";
+import { openDoor } from "./door";
 import { DRAWINGS, drawingNamed } from "./drawings";
 import { countedTo } from "./drawings/cube";
 import { checkSentence, faultsOf, numbersIn, sumOf } from "./evidence";
@@ -16,7 +18,7 @@ import { billOf, type Until } from "./needs";
 import { readyToPaint } from "./paint/canvas";
 import { creditsOf, madeByAiOf, postFaults, sourceLines } from "./post-rules";
 import { maySay, proofKey } from "./proof";
-import { SCIENCE } from "./science";
+import { SCIENCE, voiceNameFor } from "./science";
 import { giveVerdict, OtherWords, setScript } from "./script";
 import { scriptKey } from "./script-key";
 import { panSideOf } from "./shots";
@@ -26,6 +28,7 @@ import { captionWords, unspoken, voiceNeed, wordStarts, wordsKey } from "./spoke
 import { newVideo, readVideo, StaleRevision, studioDir } from "./store";
 import { fakeDoor, PAGE_ONE, PAGE_TWO, sentence, VOICE_ROW, videoWith, yesTo } from "./test-video";
 import type { Fact, See, StudioScene, StudioVideo } from "./types";
+import { downloadAnswer } from "./voice-model";
 
 let home: string;
 const before = process.env.GENESIS_TOOLS_HOME;
@@ -396,6 +399,38 @@ describe("where a sentence stands", () => {
 });
 
 describe("what a video needs", () => {
+    test("no part is ordered for a voice whose model is not on this Mac, and a video in Czech keeps that voice", async () => {
+        const { id, revision } = await newVideo({ series: "science", question: "Which voice?" });
+        const { verdict: _verdict, ...scene } = sentence("s1", "One cloud.");
+        const voice = { accountId: "this-mac", provider: "supertonic", model: "supertonic-3", name: "M1" };
+        await setScript({ videoId: id, revision, change: { scenes: [scene], voice } });
+        const real = await openDoor();
+        const absent = real.missing(voice);
+        expect(absent).toMatch(/Supertonic 3 is not on this Mac yet. It is 380.*voice-model/);
+        expect(real.missing(SCIENCE.voice)).toBeNull();
+
+        const door = fakeDoor(join(home, "absent"), real.offers);
+        door.missing = real.missing;
+        const { needs, made } = await makeParts({ videoId: id, until: "voice", door, signal });
+        expect([made, door.asked]).toEqual([[], []]);
+        expect(needs.map(({ state, why }) => [state, why])).toEqual([["asks", absent]]);
+        await expect(
+            makeAgain({ videoId: id, scene: "s1", part: "voice", until: "voice", door, signal })
+        ).rejects.toThrow("not on this Mac yet");
+        expect(voiceNameFor(voice, "cs")).toBe("M1");
+        expect(voiceNameFor(SCIENCE.voice, "cs")).toBe("Zuzana");
+    });
+
+    test("a download needs a yes: an agent and a program give it with the flag only", () => {
+        const answers = [
+            downloadAnswer({ yes: false, isAgent: false, isTty: true }),
+            downloadAnswer({ yes: false, isAgent: true, isTty: true }),
+            downloadAnswer({ yes: false, isAgent: false, isTty: false }),
+            downloadAnswer({ yes: true, isAgent: true, isTty: false }),
+        ];
+        expect(answers).toEqual(["ask", "refuse", "refuse", "load"]);
+    });
+
     const states = (video: StudioVideo, door: ReturnType<typeof fakeDoor>, until: Until = "draft") =>
         videoNeeds(video, door, until).map(({ scene, part, state }) => `${scene}/${part} ${state}`);
     const maker = { accountId: "acc_paid", provider: "xai", model: "picture" };
@@ -681,6 +716,15 @@ describe("before a post", () => {
             'The text of the post has to carry the line "Voice by a free engine."',
         ]);
         expect(madeByAiOf(video)).toEqual({ made: true, reason: `a generated voice (${SCIENCE.voice.name})` });
+    });
+
+    test("a post with a Supertonic voice has to say that the voice is made by AI, in its language", () => {
+        const voice = { accountId: "this-mac", provider: "supertonic", model: "supertonic-3", name: "F1" };
+        const spoken = { ...video, series: { ...SCIENCE, language: "cs", voice } };
+        const sky = "Sky by alice, CC BY 4.0, https://archive.test/sky";
+        const faults = (text: string) => postFaults(spoken, SUPERTONIC_MEDIA, text).map(({ message }) => message);
+        expect(faults(sky)).toEqual(['The text of the post has to carry the line "Hlas vytvořila umělá inteligence."']);
+        expect(faults(`Hlas vytvořila umělá inteligence. ${sky}`)).toEqual([]);
     });
 
     test("the voice of the movie counts, not a later choice, and a script that changed since has to be built again", () => {

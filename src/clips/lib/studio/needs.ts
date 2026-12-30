@@ -48,6 +48,8 @@ export interface OrderDoor {
     refusal(order: MediaOrder): string | null;
     /** Whether the made file is still there as it was made. */
     hasFile(file: FileRef): boolean;
+    /** Why this maker cannot start: its model is not on this Mac yet. Null when nothing has to be loaded. */
+    missing(maker: Pick<Maker, "provider" | "model">): string | null;
     /** Places the wish and drives it to its end, or to the point where a person has to say something. */
     make(wish: Wish, signal: AbortSignal): Promise<MediaOrder>;
 }
@@ -131,6 +133,13 @@ export function needsOf(input: {
                 state: ORDER_NEEDS[order.state],
                 why: order.why?.text ?? null,
             };
+        }
+
+        // No order is placed for a model that is not here: it would fail, and a failed one stays failed.
+        const absent = maker && door.missing(maker);
+
+        if (absent) {
+            return { scene: scene.id, part, wish, order, state: "asks", why: absent };
         }
 
         // The limit and the yes of now count, and not the ones of the last try.

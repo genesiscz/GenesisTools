@@ -6,7 +6,7 @@ import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { changeJsonFile, readJsonFile, writeJsonFile } from "../json-file";
 import { clipsDir } from "../paths";
 import { chosenMakers, draftOf } from "../who";
-import { SCIENCE, TRY_VOICES } from "./science";
+import { SCIENCE, voiceNameFor } from "./science";
 import { type Series, type StudioVideo, seriesSchema, studioVideoSchema } from "./types";
 
 const SHIPPED: readonly Series[] = [SCIENCE];
@@ -144,7 +144,7 @@ export async function newVideo({
 }: NewVideo): Promise<StudioVideo> {
     const series = readSeries(seriesId);
     const spoken = language ?? series.language;
-    const name = voice ?? (spoken === series.language ? series.voice.name : TRY_VOICES[spoken.slice(0, 2)]);
+    const name = voice ?? (spoken === series.language ? series.voice.name : voiceNameFor(series.voice, spoken));
 
     if (!name) {
         throw new Error(`The series has no voice for ${spoken}. Name one with --voice`);

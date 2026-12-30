@@ -1,7 +1,7 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { checkVideo } from "../check";
-import { TRY_VOICES } from "../science";
+import { TRY_VOICES, voiceNameFor } from "../science";
 import { setScript } from "../script";
 import { addFact, addSource, type LoadPage, siteOf } from "../sources";
 import { changeVideo, readVideo, sourceText } from "../store";
@@ -107,7 +107,7 @@ async function inLanguage(videoId: string, language?: string): Promise<StudioVid
         return video;
     }
 
-    const name = TRY_VOICES[language.slice(0, 2)];
+    const name = voiceNameFor(video.series.voice, language);
 
     if (!name) {
         throw new Error(

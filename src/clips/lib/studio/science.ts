@@ -21,6 +21,13 @@ export const SCIENCE: Series = {
     rules: { claims: "proved", sourcesForHook: 2, licences: ["public-domain", "cc0", "cc-by", "own"] },
 };
 
+/**
+ * The voice of a series in another language. A voice of this Mac speaks one language, so another one is taken; a voice
+ * of a model speaks all of its languages.
+ */
+export const voiceNameFor = (voice: { provider: string; name: string }, language: string): string | undefined =>
+    voice.provider === "macos" ? TRY_VOICES[language.slice(0, 2)] : voice.name;
+
 /** The voice of this Mac for a language, for a try. */
 export const TRY_VOICES: Readonly<Record<string, string>> = {
     en: "Daniel (English (UK))",

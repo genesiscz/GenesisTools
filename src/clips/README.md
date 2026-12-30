@@ -303,6 +303,10 @@ tools clips studio judge <video>   # a second look at every sentence: does the p
   for a person).
 - The voices of macOS may not be published, so the post preview stops a clip that is spoken by one. The label "made by
   AI" comes by itself and cannot be taken away.
+- Two free voices may be published: Supertonic 3, `F1` and `M1`, in Czech, Slovak and English. A video takes one with
+  `studio set`: `{"voice": {"accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1"}}`.
+  `tools clips studio voice-model` shows the size of the model and loads it after your yes; nothing loads it by itself.
+  Every post has to say that the voice is made by AI.
 - What costs money is only named. A yes to it, the limit and the yes to a sentence belong to a person.
 
 ## Compilations: a full video from many clips

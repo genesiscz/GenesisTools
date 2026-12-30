@@ -8,6 +8,7 @@ import { listOrders } from "@genesiscz/utils/ai/media/store";
 import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
 import { contentOf } from "./made-files";
 import type { OrderDoor } from "./needs";
+import { missingModel } from "./voice-model";
 
 /** Whether a made file is still there, with the bytes that were made. */
 export const isWhole = ({ path, sha }: FileRef): boolean => existsSync(path) && contentOf(path) === sha;
@@ -34,6 +35,10 @@ export async function openDoor(): Promise<OrderDoor> {
             return answer.ok || answer.code === "yes" ? null : answer.text;
         },
         hasFile: isWhole,
+        missing: ({ provider, model }) => {
+            const offer = offers.find((item) => item.provider === provider && item.model === model);
+            return (offer && missingModel(offer)?.say) ?? null;
+        },
         make: (wish, signal) => makeMedia(wish, { app: "clips", signal }),
     };
 }

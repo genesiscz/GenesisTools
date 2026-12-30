@@ -27,6 +27,7 @@ const lookDoor = (): Omit<OrderDoor, "make"> => ({
     costsOf: () => "money",
     refusal: () => null,
     hasFile: isWhole,
+    missing: () => null,
 });
 
 /** Whether this order may still be sent: some video has exactly this part, and somebody said yes to its sentence. */
