@@ -1,9 +1,13 @@
+import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
 import { isRecord } from "@genesiscz/utils/ai/usage/transcripts/parse-helpers";
 import type { DriverLineParser, DriverUsageEvent } from "@genesiscz/utils/ai/usage/transcripts/types";
+import { isZstdPath } from "@genesiscz/utils/compress/zstd";
+import { readCompleteLines, readTail } from "@genesiscz/utils/fs/complete-lines";
 import { readLines } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import type { SessionCall, SessionFacts } from "../analysis-types";
+import type { AppendedCalls, CallCursor, SessionCall, SessionFacts } from "../analysis-types";
 
 /**
  * Every non-empty line of a transcript (plain or `.zst`), in file order. Answers why the file could not be read
@@ -87,6 +91,86 @@ export async function callsOfParser(path: string, parser: DriverLineParser): Pro
         calls.sort((a, b) => Date.parse(a.t) - Date.parse(b.t)),
         failed
     );
+}
+
+const MARK_BYTES = 256;
+
+function markBefore(path: string, offset: number, size: number): string {
+    // A compressed transcript never grows and its offsets count decompressed bytes, so its size is what names it.
+    const text = isZstdPath(path) ? `zst ${size}` : readTail(path, Math.max(0, offset - MARK_BYTES), offset);
+    return createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
+
+export interface AppendedCallParser {
+    visit(line: string, emit: (call: SessionCall) => void): void;
+    snapshot(): unknown;
+}
+
+/** A usage line parser as an `AppendedCallParser`; an event without a time is no call, as in `callsOfParser`. */
+export function appendedParserOf(parser: DriverLineParser): AppendedCallParser {
+    return {
+        visit: (line, emit) =>
+            parser.parseLine(line, (event) => {
+                if (event.timestamp) {
+                    emit(callOfDriverEvent(event));
+                }
+            }),
+        snapshot: () => parser.snapshot(),
+    };
+}
+
+/**
+ * The calls appended to a transcript since `since`. A file that shrank or was written anew is read from its start. A
+ * line the harness has not finished stays for the next read.
+ */
+export function readAppendedCalls(input: {
+    path: string;
+    since: CallCursor | undefined;
+    parser: (state: unknown) => AppendedCallParser;
+}): AppendedCalls {
+    const { path, since } = input;
+
+    try {
+        const { size } = statSync(path);
+        const resumes =
+            since !== undefined &&
+            (isZstdPath(path) || since.offset <= size) &&
+            markBefore(path, since.offset, size) === since.mark;
+        const parser = input.parser(resumes ? since.state : undefined);
+        const calls = new Map<string, SessionCall>();
+        const offset = readCompleteLines({
+            file: path,
+            offset: resumes ? since.offset : 0,
+            size,
+            tailReader: readTail,
+            onLines: (lines) => {
+                for (const line of lines.split("\n")) {
+                    if (!line.trim()) {
+                        continue;
+                    }
+
+                    parser.visit(line, (call) => {
+                        const first = calls.get(call.id);
+                        calls.set(call.id, first ? { ...call, t: first.t } : call);
+                    });
+                }
+            },
+        });
+        const state = parser.snapshot();
+
+        return {
+            supported: true,
+            calls: [...calls.values()],
+            cursor: { offset, mark: markBefore(path, offset, size), ...(state === undefined ? {} : { state }) },
+            restarted: !resumes,
+        };
+    } catch (err) {
+        logger.debug({ err, path }, "[session-analysis] could not read the transcript");
+        return {
+            supported: false,
+            reason: `the transcript could not be read: ${err instanceof Error ? err.message : String(err)}`,
+        };
+    }
 }
 
 /** An ISO instant of a row's `timestamp` (ISO text, Unix seconds or milliseconds), or null. */

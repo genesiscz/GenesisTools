@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
@@ -6,7 +6,7 @@ import type { DiscoveredHome } from "@genesiscz/utils/ai/providers/account-featu
 import { byHarness } from "@genesiscz/utils/ai/providers/alias-list";
 import { CLAUDE_ALL_ACCOUNT_ID, CLAUDE_ALL_ACCOUNT_NAME } from "@genesiscz/utils/ai/usage";
 import { isZstdPath } from "@genesiscz/utils/compress/zstd";
-import { readWholeTextSync } from "@genesiscz/utils/fs/read-lines";
+import { readCompleteLines, readTail } from "@genesiscz/utils/fs/complete-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync, Storage } from "@genesiscz/utils/storage/storage";
@@ -23,6 +23,13 @@ import {
 } from "./drivers";
 import { eventCostEstimate } from "./reports/cost";
 import type { PricingTable } from "./types";
+
+export {
+    type CompleteLinesInput,
+    readCompleteLines,
+    readTail,
+    TRANSCRIPT_WINDOW_BYTES,
+} from "@genesiscz/utils/fs/complete-lines";
 
 /**
  * `ai-spend monitor` — today, yesterday, the current week (local timezone,
@@ -505,111 +512,6 @@ function fastCandidates(options: {
     }
 
     return [...out];
-}
-
-/**
- * Read the file from `offset` to EOF (append-only tail).
- *
- * Exported because the series event cache (`events-cache.ts`) needs the exact
- * same incremental read: two implementations of "parse only what was appended"
- * would drift, and the one that drifted would silently lose events.
- */
-export function readTail(path: string, offset: number, size: number): string {
-    // A `.jsonl.zst` (a Codex rollout Codex compressed) never grows: read it whole once, then there is no tail.
-    if (isZstdPath(path)) {
-        return offset === 0 ? readWholeTextSync(path) : "";
-    }
-
-    const length = size - offset;
-    const fd = openSync(path, "r");
-
-    try {
-        const buffer = Buffer.alloc(length);
-        let read = 0;
-
-        while (read < length) {
-            const n = readSync(fd, buffer, read, length - read, offset + read);
-
-            if (n <= 0) {
-                break;
-            }
-
-            read += n;
-        }
-
-        return buffer.subarray(0, read).toString("utf8");
-    } finally {
-        closeSync(fd);
-    }
-}
-
-/**
- * The most one read of a transcript holds. A string cannot pass 2^31 - 1 characters, and a Claude transcript passed
- * 2.4 GB on 2026-12-09: every monitor run then failed on it and saved nothing.
- */
-export const TRANSCRIPT_WINDOW_BYTES = 64 * 1024 * 1024;
-/** A line longer than this is skipped (with a warning) instead of read whole. */
-const MAX_LINE_BYTES = 512 * 1024 * 1024;
-
-export interface CompleteLinesInput {
-    file: string;
-    offset: number;
-    size: number;
-    tailReader: typeof readTail;
-    /** Hands over each run of complete lines, at most a window long. */
-    onLines: (lines: string) => void;
-    windowBytes?: number;
-}
-
-/**
- * Reads `file` from `offset` to `size` in windows that end at a newline, so a file of any size never becomes one
- * string. Returns the offset after the last complete line: a line the writer has not finished is read again on the
- * next run. A `.jsonl.zst` (never appended to, its offsets count decompressed bytes) is read in one call.
- */
-export function readCompleteLines(input: CompleteLinesInput): number {
-    const { file, size, tailReader, onLines } = input;
-    const windowBytes = input.windowBytes ?? TRANSCRIPT_WINDOW_BYTES;
-    let offset = input.offset;
-
-    if (isZstdPath(file)) {
-        const text = tailReader(file, offset, size);
-        const complete = text.slice(0, text.lastIndexOf("\n") + 1);
-        onLines(complete);
-        return offset + Buffer.byteLength(complete, "utf8");
-    }
-
-    let window = windowBytes;
-
-    while (offset < size) {
-        const end = Math.min(size, offset + window);
-        const chunk = tailReader(file, offset, end);
-        const lastNewline = chunk.lastIndexOf("\n");
-
-        if (lastNewline < 0) {
-            if (end === size) {
-                break;
-            }
-
-            if (window < MAX_LINE_BYTES) {
-                window *= 2;
-                continue;
-            }
-
-            logger.warn(
-                { file, offset, skippedBytes: end - offset, maxLineBytes: MAX_LINE_BYTES },
-                "ai-spend: a line longer than the read limit is skipped"
-            );
-            offset = end;
-            continue;
-        }
-
-        const complete = chunk.slice(0, lastNewline + 1);
-        onLines(complete);
-        offset += Buffer.byteLength(complete, "utf8");
-        window = windowBytes;
-    }
-
-    return offset;
 }
 
 interface ParseChunkOptions {
