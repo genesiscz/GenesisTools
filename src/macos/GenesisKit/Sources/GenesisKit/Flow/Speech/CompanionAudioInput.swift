@@ -43,10 +43,14 @@ public final class CompanionMicSource: CompanionAudioSource {
     /// When true and the system default input is a Bluetooth device, record
     /// from the built-in mic instead (see the file header for why).
     public var avoidBluetooth = false
+    /// The UID of the input that a person chose. Nil, or one that is not connected now: the system default.
+    public var device: String?
     var microphoneAuthorizationGranted: () -> Bool = { CompanionSpeechRecognizer.micAuthorized() }
 
     private var engine: AVAudioEngine?
     public private(set) var deviceLabel = "system default"
+
+    public init() {}
 
     public func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws -> AVAudioFormat {
         stop()
@@ -55,7 +59,14 @@ public final class CompanionMicSource: CompanionAudioSource {
         var chosen = defaultDevice
         var engine = AVAudioEngine()
 
-        if avoidBluetooth, let current = defaultDevice, current.isBluetooth,
+        if let device, let wanted = CompanionInputDevices.input(uid: device) {
+            if AudioDevices.applyInputDevice(device, to: engine), Self.formatIsUsable(engine.inputNode) {
+                chosen = wanted
+            } else {
+                FlowFocusLog.speech.warning("stt mic: could not switch to \(wanted.label), staying on \(defaultDevice?.label ?? "the default input")")
+                engine = AVAudioEngine()
+            }
+        } else if avoidBluetooth, let current = defaultDevice, current.isBluetooth,
            let builtIn = CompanionInputDevices.builtInInput() {
             if AudioDevices.applyInputDevice(builtIn.uid, to: engine), Self.formatIsUsable(engine.inputNode) {
                 chosen = builtIn
@@ -301,6 +312,10 @@ public enum CompanionInputDevices {
     public static func defaultInput() -> Device? {
         guard let base = AudioDevices.systemDefaultInput() else { return nil }
         return device(base)
+    }
+
+    public static func input(uid: String) -> Device? {
+        AudioDevices.inputs().first { $0.uid == uid }.map(device)
     }
 
     public static func builtInInput() -> Device? {

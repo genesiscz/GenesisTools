@@ -14,7 +14,7 @@ import GenesisToolsHub
 
 @objc(GenesisKitHostAdapter)
 final class GenesisKitHostAdapter: HubKitAdapter {}
-#elseif GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS || GENESIS_PART_CLIPS
+#elseif GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS || GENESIS_PART_CLIPS || GENESIS_PART_VOICES
 import GenesisKit
 
 @objc(GenesisKitHostAdapter)
@@ -52,8 +52,12 @@ import GenesisToolsMeetings
 import GenesisToolsClips
 #endif
 
+#if GENESIS_PART_VOICES
+import GenesisToolsVoices
+#endif
+
 func registerLinkedParts() {
-    #if GENESIS_PART_HUB || GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS || GENESIS_PART_CLIPS
+    #if GENESIS_PART_HUB || GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS || GENESIS_PART_CLIPS || GENESIS_PART_VOICES
     FailureCapture.enable()
     #endif
     #if GENESIS_PART_FEATURES
@@ -87,6 +91,9 @@ func registerLinkedParts() {
     #endif
     #if GENESIS_PART_CLIPS
     AppParts.register(part: "clips", faces: ["--clips": runClipsWindow, "--clips-scan": runClipsScan])
+    #endif
+    #if GENESIS_PART_VOICES
+    AppParts.register(part: "voices", faces: ["--voices": runVoicesWindow])
     #endif
     registerSettingsPlugins()
 }

@@ -138,6 +138,14 @@ const PARTS = [
         afterPartsList: true,
         summary: `the Clips window, and the sensors of ${toolCommand("clips")}: webcam box, heads, text, sounds and beats of a clip (staging)`,
     },
+    {
+        id: "voices",
+        faces: [{ flag: "--voices", window: true, reopen: "voices", quit: { name: "Voices", order: 75 } }],
+        bundleSteps: [],
+        staging: true,
+        afterPartsList: true,
+        summary: `the Voices window: learn your own voice for ${toolCommand("say")} and the clips (staging)`,
+    },
 ] as const satisfies readonly AppPart[];
 
 /**

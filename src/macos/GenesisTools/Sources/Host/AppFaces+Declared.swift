@@ -14,6 +14,7 @@ extension AppFaces {
         AppFace(flag: "--meetings", aliases: [], part: "meetings", window: true, quit: .init(name: "Meetings", order: 60)),
         AppFace(flag: "--clips", aliases: [], part: "clips", window: true, quit: .init(name: "Clips", order: 70)),
         AppFace(flag: "--clips-scan", aliases: [], part: "clips", window: false, quit: nil),
+        AppFace(flag: "--voices", aliases: [], part: "voices", window: true, quit: .init(name: "Voices", order: 75)),
         AppFace(flag: "--window", aliases: [], part: nil, window: true, quit: .init(name: "Permissions", order: 100)),
         AppFace(flag: "--requests", aliases: [], part: nil, window: true, quit: .init(name: "Requests", order: 101)),
     ]

@@ -1,0 +1,343 @@
+import AVFoundation
+import Foundation
+
+/// The learned voices, the voice that is being made, and the place that the window shows.
+@Observable
+@MainActor
+final class VoicesModel {
+    enum Place: Hashable { case new, settings, voice(String) }
+
+    /// What a new voice is made from.
+    enum Take: Equatable {
+        case recorded(wav: Data, seconds: Double)
+        case file(URL, seconds: Double?)
+
+        var seconds: Double? {
+            switch self {
+            case .recorded(_, let seconds): seconds
+            case .file(_, let seconds): seconds
+            }
+        }
+    }
+
+    /// One sentence in the window: what was done, or why it was not.
+    struct Note: Equatable {
+        var words: String
+        var isProblem = false
+    }
+
+    private static let languageKey = "voices.language"
+    private static let deviceKey = "voices.microphone"
+    static let takeName = "take"
+
+    private(set) var state: VoicesState?
+    private(set) var loadFailure: FailureReport?
+    /// Nil until the first answer: the newest voice, or a new one when there is none.
+    var place: Place?
+
+    // A new voice.
+    var name = ""
+    var language: VoicesState.Language { didSet { defaults.set(language.rawValue, forKey: Self.languageKey) } }
+    var ways: Set<VoicesState.Way> = []
+    var consent: VoiceConsent?
+    private(set) var take: Take?
+    private(set) var learning: VoicesState.Learning?
+    /// This window waits for the answer, so its process has to stay until the voice is made.
+    private(set) var isMaking = false
+    private(set) var isStopping = false
+    var newNote: Note?
+
+    // The microphone.
+    /// The UID of the one that he chose. Nil: the one of the Mac.
+    var microphone: String? { didSet { defaults.set(microphone, forKey: Self.deviceKey) } }
+
+    // A voice that is there.
+    var sentence = ""
+    var spokenLanguage: VoicesState.Language = .en
+    private(set) var isSpeaking = false
+    var voiceNote: Note?
+    private(set) var busyProfiles: Set<String> = []
+    private(set) var isBusy = false
+
+    let recorder: VoiceRecorder
+    let player = VoicePlayer()
+    @ObservationIgnored let client: any VoicesClient
+    @ObservationIgnored private let source: any CompanionAudioSource
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var chosenWays = false
+    @ObservationIgnored private var reading = 0
+    /// Runs when the voice is made, or not made. The window that was closed in the meantime ends the process here.
+    @ObservationIgnored var madeOrNot: () -> Void = {}
+
+    init(client: any VoicesClient, source: (any CompanionAudioSource)? = nil, defaults: UserDefaults = .standard) {
+        let source = source ?? CompanionMicSource()
+        self.client = client
+        self.source = source
+        self.defaults = defaults
+        recorder = VoiceRecorder(source: source)
+        language = defaults.string(forKey: Self.languageKey).flatMap(VoicesState.Language.init(rawValue:)) ?? .preferred()
+        microphone = defaults.string(forKey: Self.deviceKey)
+    }
+
+    // MARK: - Reading
+
+    func start() {
+        Task { await read() }
+        Task {
+            while !Task.isCancelled {
+                await client.listen(changed: { [weak self] in await self?.read() }, progress: { [weak self] in self?.learning = $0 })
+                // The connection ended. The next one can start the service, so it waits until somebody can see the window.
+                try? await Task.sleep(for: .seconds(5))
+                while !isSeen { try? await Task.sleep(for: .seconds(1)) }
+                await read()
+            }
+        }
+    }
+
+    /// Whether somebody can see the window. The face sets it.
+    @ObservationIgnored var isSeen = true
+
+    func read() async {
+        reading += 1
+        let turn = reading, span = HubPerf.begin("voices.read", awaits: true)
+        defer { span.end() }
+        do {
+            let answer = try await client.state()
+            // A later question has a newer answer.
+            guard turn == reading else { return }
+            take(state: answer)
+        } catch {
+            guard turn == reading, state == nil else { return }
+            loadFailure = report(error, outcome: "The voices did not load", action: "Read the learned voices")
+        }
+    }
+
+    private func take(state answer: VoicesState) {
+        (state, loadFailure, learning) = (answer, nil, answer.learning)
+        if !chosenWays, let first = answer.ways.first(where: { $0.why == nil }) { ways = [first.id] }
+        ways.formIntersection(answer.ways.filter { $0.why == nil }.map(\.id))
+        if case .voice(let id) = place, !answer.voices.contains(where: { $0.id == id }) { place = nil }
+        if place == nil { go(answer.voices.first.map { .voice($0.id) } ?? .new) }
+    }
+
+    func go(_ next: Place) {
+        guard place != next else { return }
+        player.stop()
+        place = next
+        guard case .voice = next, let voice else { return }
+        (voiceNote, spokenLanguage) = (nil, voice.languageCode)
+        sentence = state?.reading(in: voice.languageCode)?.sample ?? ""
+    }
+
+    var voice: VoicesState.Voice? {
+        guard case .voice(let id) = place else { return nil }
+        return state?.voices.first { $0.id == id }
+    }
+
+    // MARK: - The recording
+
+    /// Only his press gets here. The permission question of macOS comes before the microphone opens.
+    func record() async {
+        guard let speech = state?.speech, !recorder.isRecording, !isMaking else { return }
+        player.stop()
+        newNote = nil
+        let need = PermissionNeed(.microphone, reason: "The recording of your voice is made with the microphone. It stays in memory until you make the voice.")
+        guard await PermissionCenter.shared.ensure(need) else { return }
+        beginRecording(speech)
+    }
+
+    func beginRecording(_ speech: VoicesState.Speech) {
+        if let mic = source as? CompanionMicSource { (mic.device, mic.avoidBluetooth) = (microphone, microphone == nil) }
+        do {
+            try recorder.start(atMost: speech.atMost) { [weak self] in Task { await self?.endRecording() } }
+            take = nil
+        } catch {
+            newNote = Note(words: "The microphone did not start: \(error.localizedDescription)", isProblem: true)
+        }
+    }
+
+    func endRecording() async {
+        guard let speech = state?.speech else { return }
+        do {
+            guard let made = try await recorder.finish(atMost: speech.atMost) else { return }
+            take = .recorded(wav: made.wav, seconds: made.seconds)
+            if made.seconds < speech.atLeast {
+                newNote = Note(words: "The voice needs at least \(Int(speech.atLeast)) seconds of speech. Record it again.", isProblem: true)
+            }
+        } catch {
+            newNote = Note(words: error.localizedDescription, isProblem: true)
+        }
+    }
+
+    func take(file: URL) {
+        guard !isMaking else { return }
+        recorder.cancel()
+        player.stop()
+        (take, newNote) = (.file(file, seconds: nil), nil)
+        Task {
+            let length = try? await AVURLAsset(url: file).load(.duration).seconds
+            guard case .file(file, _) = take else { return }
+            take = .file(file, seconds: length.flatMap { $0.isFinite && $0 > 0 ? $0 : nil })
+        }
+    }
+
+    func dropTake() {
+        recorder.cancel()
+        player.stop()
+        (take, newNote) = (nil, nil)
+    }
+
+    func playTake() {
+        guard player.playing != Self.takeName else { return player.stop() }
+        switch take {
+        case .recorded(let wav, _):
+            do { try player.play(wav, as: Self.takeName) } catch { newNote = Note(words: "The recording cannot be played: \(error.localizedDescription)", isProblem: true) }
+        case .file(let file, _): player.play(file, as: Self.takeName)
+        case nil: break
+        }
+    }
+
+    // MARK: - Making the voice
+
+    func choose(_ way: VoicesState.Way, on: Bool) {
+        chosenWays = true
+        if on { ways.insert(way) } else { ways.remove(way) }
+    }
+
+    var chosen: [VoicesState.WayRow] { (state?.ways ?? []).filter { ways.contains($0.id) && $0.why == nil } }
+
+    /// The key says what it does: what it loads, and where the recording goes.
+    var makeTitle: String {
+        if let site = chosen.compactMap(\.sendsTo).first { return "Send to \(site) and make the voice" }
+        // Two ways of this Mac share files, so the larger one is what really comes.
+        if let most = chosen.compactMap(\.missing).max(by: { $0.bytes < $1.bytes }) { return "Load \(most.size) and make the voice" }
+        return "Make the voice"
+    }
+
+    /// The first thing that is missing, in the order of the page. Nil: the voice can be made.
+    var stillNeeds: String? {
+        guard let state else { return "" }
+        if learning != nil { return "" }
+        if recorder.isRecording { return "Stop the recording first." }
+        guard let take else { return "Record your voice, or choose a recording." }
+        if let seconds = take.seconds, seconds < state.speech.atLeast { return "The recording needs at least \(Int(state.speech.atLeast)) seconds of speech." }
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { return "Give the voice a name." }
+        if chosen.isEmpty { return "Choose at least one way." }
+        return consent == nil ? "Say whose voice it is." : nil
+    }
+
+    func make() async {
+        guard stillNeeds == nil, !isMaking, let take, let consent else { return }
+        let title = name.trimmingCharacters(in: .whitespaces)
+        player.stop()
+        (isMaking, isStopping, newNote) = (true, false, nil)
+        learning = .init(name: title, words: "Looking at the recording", share: nil)
+        var written: URL?
+        defer {
+            if let written { try? FileManager.default.removeItem(at: written) }
+            (isMaking, isStopping, learning) = (false, false, nil)
+            madeOrNot()
+        }
+        let span = HubPerf.begin("voices.learn", awaits: true)
+        defer { span.end() }
+        do {
+            let path: String
+            switch take {
+            case .file(let file, _): path = file.path
+            case .recorded(let wav, _):
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(UUID().uuidString).wav")
+                written = file
+                guard FileManager.default.createFile(atPath: file.path, contents: wav, attributes: [.posixPermissions: 0o600]) else {
+                    throw AreaAnswer.Refusal(message: "The recording could not be handed over: the folder for temporary files cannot be written.")
+                }
+                path = file.path
+            }
+            let made = try await client.learn(.init(recording: path, name: title, language: language, ways: chosen, consent: consent))
+            await read()
+            let failed = made.failed.map(\.why).joined(separator: " ")
+            guard let first = made.voices.first else {
+                newNote = Note(words: failed.isEmpty ? "No voice was made." : failed, isProblem: true)
+                return
+            }
+            (self.take, self.consent, name) = (nil, nil, "")
+            go(.voice(first.id))
+            if !failed.isEmpty { voiceNote = Note(words: "Another way did not work: \(failed)", isProblem: true) }
+        } catch {
+            newNote = isStopping ? Note(words: "You stopped it. No voice was made.") : Note(words: error.localizedDescription, isProblem: true)
+        }
+    }
+
+    func stopMaking() async {
+        guard learning != nil, !isStopping else { return }
+        isStopping = true
+        do { try await client.stopLearning() } catch {
+            isStopping = false
+            newNote = Note(words: "It did not stop: \(error.localizedDescription)", isProblem: true)
+        }
+    }
+
+    // MARK: - A voice that is there
+
+    func listen() async {
+        guard let voice, !isSpeaking else { return }
+        guard player.playing != voice.id else { return player.stop() }
+        (isSpeaking, voiceNote) = (true, nil)
+        defer { isSpeaking = false }
+        let span = HubPerf.begin("voices.sample", awaits: true)
+        defer { span.end() }
+        do {
+            let text = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sample = try await client.sample(id: voice.id, text: text.isEmpty ? nil : text, language: spokenLanguage)
+            guard self.voice?.id == voice.id else { return }
+            if let note = sample.note { voiceNote = Note(words: note) }
+            player.play(URL(fileURLWithPath: sample.path), as: voice.id)
+        } catch {
+            if self.voice?.id == voice.id { voiceNote = Note(words: error.localizedDescription, isProblem: true) }
+        }
+    }
+
+    /// A sentence that he typed stays. Only the ready one changes with the language.
+    func speak(in next: VoicesState.Language) {
+        if sentence == state?.reading(in: spokenLanguage)?.sample, let ready = state?.reading(in: next)?.sample { sentence = ready }
+        spokenLanguage = next
+    }
+
+    func use(_ voice: VoicesState.Voice, for profile: VoicesState.Profile, on: Bool) async {
+        guard busyProfiles.insert(profile.app).inserted else { return }
+        defer { busyProfiles.remove(profile.app) }
+        await act { try await self.client.use(on ? voice.id : nil, for: profile.app) }
+    }
+
+    func forget(_ voice: VoicesState.Voice) async {
+        player.stop()
+        await act { try await self.client.forget(voice.id) }
+    }
+
+    func removeLearningFiles() async { await act { try await self.client.removeLearningFiles() } }
+
+    func set(_ service: VoicesState.Service, on: Bool) async { await act { try await self.client.set(service, on: on) } }
+
+    /// The page shows what the service holds, so a refused change goes back by itself.
+    private func act(_ change: @escaping () async throws -> Void) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            try await change()
+            voiceNote = nil
+        } catch {
+            voiceNote = Note(words: error.localizedDescription, isProblem: true)
+        }
+        await read()
+    }
+
+    private func report(_ error: Error, outcome: String, action: String) -> FailureReport {
+        .unexpected(error.localizedDescription, outcome: outcome, action: action, area: "voices")
+    }
+
+    // MARK: - Pictures
+
+    func pretend(take: Take?, making: VoicesState.Learning? = nil, note: Note? = nil) {
+        (self.take, newNote) = (take, note)
+        if let making { (learning, isMaking) = (making, true) }
+    }
+}
