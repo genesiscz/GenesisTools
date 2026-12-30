@@ -10,7 +10,7 @@ import {
     statSync,
 } from "node:fs";
 import { dirname } from "node:path";
-import { readPrefixMark } from "@genesiscz/utils/ai/transcripts/file-scan";
+import { finishPrefix, readPrefixMark } from "@genesiscz/utils/ai/transcripts/file-scan";
 import { isZstdPath } from "@genesiscz/utils/compress/zstd";
 import { readLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -277,7 +277,7 @@ export function foldJsonlResumable<S>(options: FoldJsonlOptions<S>): S | null {
             carried = full() ? Buffer.alloc(0) : Buffer.from(bytes.subarray(start));
         }
 
-        const checkpoint = prefix.finish();
+        const checkpoint = finishPrefix(fd, prefix);
         memoryFolds.delete(memory);
         if (checkpoint.stable) {
             fold.mark = checkpoint.digest;

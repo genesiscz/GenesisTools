@@ -1,12 +1,14 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { appendFileSync, mkdirSync, mkdtempSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { readTaskNotifications, scanAppendOnly, scanClaudeToolCalls, scanFileMatches } from "./file-scan";
+import { forgetScans, readTaskNotifications, scanAppendOnly, scanClaudeToolCalls, scanFileMatches } from "./file-scan";
 import type { ResolvedTranscript } from "./resolve";
+import { flushScans } from "./scan-store";
 import { sessionCallsWithAgents } from "./session-calls";
 import { listSubagents, SPAWN_PROMPT_CHARS } from "./subagents";
 
@@ -257,6 +259,81 @@ describe("file scans", () => {
         expect(read()).toEqual(["NEEDLE-ab"]);
         appendFileSync(path, "cdefgh");
         expect(read()).toEqual(["NEEDLE-abcde"]);
+    });
+
+    /** The bytes `run` reads through `readSync`. */
+    const bytesRead = (run: () => void): number => {
+        const reader = spyOn(fs, "readSync");
+        try {
+            run();
+            return reader.mock.results.reduce(
+                (sum, call) => sum + (typeof call.value === "number" ? call.value : 0),
+                0
+            );
+        } finally {
+            reader.mockRestore();
+        }
+    };
+    const MB = 1024 * 1024;
+    const agentCall = (id: string) => `{"type":"tool_use","id":"${id}","name":"Agent"}\n`;
+
+    test("a new process reads only what a transcript gained since the stored scan, and sees the same calls", () => {
+        const path = join(scanRoot, "stored.jsonl");
+        writeFileSync(path, `${agentCall("s1")}${"x".repeat(6 * MB)}\n`);
+        expect(scanClaudeToolCalls(path)?.agentCalls).toEqual(["s1"]);
+        flushScans();
+        forgetScans();
+        expect(bytesRead(() => expect(scanClaudeToolCalls(path)?.agentCalls).toEqual(["s1"]))).toBeLessThan(1024);
+
+        appendFileSync(path, agentCall("s2"));
+        forgetScans();
+        // The prefix is checked (6 MB, under the part that is hashed whole), and nothing is scanned a second time.
+        expect(bytesRead(() => expect(scanClaudeToolCalls(path)?.agentCalls).toEqual(["s1", "s2"]))).toBeLessThan(
+            6.1 * MB
+        );
+
+        writeFileSync(path, `${agentCall("other")}${"x".repeat(6 * MB)}\n${agentCall("s3")}`);
+        forgetScans();
+        expect(scanClaudeToolCalls(path)?.agentCalls).toEqual(["other", "s3"]);
+    });
+
+    test("a transcript nobody writes any more is stored whatever its size, a live small one is not", () => {
+        const read = (name: string, ageMs: number): number => {
+            const path = join(scanRoot, name);
+            writeFileSync(path, `${agentCall("q1")}${"x".repeat(50_000)}\n`);
+            const at = (Date.now() - ageMs) / 1000;
+            utimesSync(path, at, at);
+            scanClaudeToolCalls(path);
+            flushScans();
+            forgetScans();
+            return bytesRead(() => expect(scanClaudeToolCalls(path)?.agentCalls).toEqual(["q1"]));
+        };
+        expect(read("quiet.jsonl", 3_600_000)).toBeLessThan(1024);
+        expect(read("live.jsonl", 0)).toBeGreaterThan(50_000);
+    });
+
+    test("an append while the first scan runs does not throw the scan away", () => {
+        const path = join(scanRoot, "during.jsonl");
+        writeFileSync(path, `${agentCall("d1")}${"x".repeat(MB)}\n`);
+        let appended = false;
+        const scan = () =>
+            scanAppendOnly<{ count: number }>({
+                path,
+                needle: '"type":"tool_use"',
+                window: 100,
+                initial: () => ({ count: 0 }),
+                copy: (state) => ({ ...state }),
+                apply: (state) => {
+                    state.count++;
+                    if (!appended) {
+                        appended = true;
+                        appendFileSync(path, `${agentCall("d2")}${"y".repeat(500)}\n`);
+                    }
+                },
+            });
+        scan();
+        expect(appended).toBe(true);
+        expect(bytesRead(() => expect(scan()?.count).toBe(2))).toBeLessThan(MB / 2);
     });
 
     test("a quoted tool call inside a string is not counted", () => {
