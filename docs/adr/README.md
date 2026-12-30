@@ -244,3 +244,4 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | Number | Decision | Status | Date |
 | --- | --- | --- | --- |
 | 0166 | [A long transcript is checked by samples, and its scans outlive the process](0166-a-long-transcript-is-checked-by-samples.md) | Accepted | 2026-12-30 |
+| 0167 | [One store for every usage event of the agents' transcripts](0167-one-store-for-every-usage-event.md) | Accepted | 2026-12-30 |

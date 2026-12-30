@@ -52,8 +52,8 @@ export interface CompleteLinesInput {
     offset: number;
     size: number;
     tailReader: typeof readTail;
-    /** Hands over each run of complete lines, at most a window long. */
-    onLines: (lines: string) => void;
+    /** Hands over each run of complete lines, at most a window long, and the offset after it. */
+    onLines: (lines: string, end: number) => void;
     windowBytes?: number;
 }
 
@@ -70,8 +70,9 @@ export function readCompleteLines(input: CompleteLinesInput): number {
     if (isZstdPath(file)) {
         const text = tailReader(file, offset, size);
         const complete = text.slice(0, text.lastIndexOf("\n") + 1);
-        onLines(complete);
-        return offset + Buffer.byteLength(complete, "utf8");
+        offset += Buffer.byteLength(complete, "utf8");
+        onLines(complete, offset);
+        return offset;
     }
 
     let window = windowBytes;
@@ -100,8 +101,8 @@ export function readCompleteLines(input: CompleteLinesInput): number {
         }
 
         const complete = chunk.slice(0, lastNewline + 1);
-        onLines(complete);
         offset += Buffer.byteLength(complete, "utf8");
+        onLines(complete, offset);
         window = windowBytes;
     }
 

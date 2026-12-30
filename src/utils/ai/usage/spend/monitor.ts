@@ -1,27 +1,24 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import type { DiscoveredHome } from "@genesiscz/utils/ai/providers/account-features";
 import { byHarness } from "@genesiscz/utils/ai/providers/alias-list";
 import { CLAUDE_ALL_ACCOUNT_ID, CLAUDE_ALL_ACCOUNT_NAME } from "@genesiscz/utils/ai/usage";
-import { readCompleteLines, readTail } from "@genesiscz/utils/fs/complete-lines";
-import { SafeJSON } from "@genesiscz/utils/json";
+import { readTail } from "@genesiscz/utils/fs/complete-lines";
 import { logger } from "@genesiscz/utils/logger";
-import { atomicWriteFileSync, Storage } from "@genesiscz/utils/storage/storage";
+import { Storage } from "@genesiscz/utils/storage/storage";
 import { accountIdForFile, resolveDriverRoots } from "./account-roots";
 import {
-    AGENT_IDS,
     type AgentId,
     agentPluginId,
     type ByAgent,
-    type DriverUsageEvent,
     MONITOR_DRIVERS,
     type MonitorDriver,
     spendAccountRowId,
 } from "./drivers";
-import { eventCostEstimate } from "./reports/cost";
-import { hasOnlyGrown, isUnchanged, type ReadSpan, stampRead } from "./resume";
+import { type SpendEventStore, type TimeWindow, TranscriptTakenError, withSpendStore } from "./event-store";
+import { readIntoStore } from "./resume";
 import type { PricingTable } from "./types";
 
 export {
@@ -40,9 +37,9 @@ export {
  *    midnight six days ago, which always reaches back to the Monday too)
  *    cannot contain events inside the window (transcripts are append-only),
  *    so it is never opened.
- * 2. incremental cache: per file we persist (size, mtime, byte offset, per-day
- *    sums, driver resume state). An unchanged file is never re-read; a grown
- *    file is parsed only from the previous end-of-file offset.
+ * 2. the event store (`event-store.ts`), which `series` and `pivot` read too:
+ *    an unchanged file is never re-read, and a grown one is parsed only from
+ *    the previous end-of-file offset.
  *
  * The walker touches ONLY each driver's fixed roots (~/.claude/projects,
  * ~/.codex/sessions, ~/.grok/sessions and their documented overrides). It never
@@ -241,70 +238,19 @@ function walkLimit(deadline: number, resume?: WalkPoint): WalkLimit {
     return { expired: () => performance.now() >= deadline, resume };
 }
 
-interface DaySums {
-    cost: number;
-    tokens: number;
-}
-
-interface FileCacheEntry extends ReadSpan {
-    /**
-     * Account the file's root belonged to on the LAST run, re-stamped every run
-     * from the current root map. Never trusted across runs: binding a home to
-     * an account later must not leave the cached rows tagged unbound.
-     */
-    accountId?: string;
-    /** One row per usage event; its ids are also the dedup set for the next parse. */
-    events: Array<DaySums & { id: string; day: string; sidechain?: boolean }>;
-    /** Driver resume state (codex's sticky model and cumulative totals). */
-    state?: unknown;
-}
-
-interface AgentCache {
+/** Where the walks of one agent's trees stand, kept in the store between runs. */
+interface Sweep {
     /** Epoch ms of the last FULL tree sweep. */
     sweepAt: number;
     /**
-     * The roots the last sweep walked, sorted and joined.
-     *
-     * Between sweeps the fast path seeds its candidates from every cached file
-     * and the report sums every cached row, neither of which consults the
-     * roots. So `--all-homes` once, then without it inside the TTL, kept the
-     * extra home's money in the second answer (relabelled unbound), and the
-     * same held for disabling or removing an account. A changed root set forces
-     * the sweep, whose live-set prune then drops the rows that left scope.
-     *
-     * Absent on a cache written before this field existed, which reads as
-     * "changed" and costs exactly one extra sweep.
+     * The roots the last sweep walked, sorted and joined. Another set of roots (`--all-homes`, an account that was
+     * removed) forces a sweep: between sweeps only known folders are looked at.
      */
     rootsKey?: string;
     /** First-level children (project dirs) of the roots at the last sweep. */
     rootChildren: string[];
     /** Where a sweep that ran out of time goes on, and the roots it walks in their order. Absent when the last one ended. */
     unfinished?: WalkPoint & { roots: string };
-    files: Record<string, FileCacheEntry>;
-}
-
-/**
- * Bumped to 6 when the window grew from "since Monday" to "the last 7 days":
- * a v5 cache pruned every file older than Monday, so on a Tuesday it holds no
- * rows for the Wednesday-to-Sunday before. Keeping it would report a short
- * yesterday and last 7 days until the next sweep; one full re-parse is cheaper
- * than a wrong number.
- * Bumped to 8 when Codex stopped counting a call twice (record and token_count), which the cached
- * event rows still held.
- * Bumped to 9 when grok's recorded cost stopped being its list price and Claude's one-hour cache
- * writes got their own rate: a cached row holds a cost computed under the old rules.
- * Bumped to 10 when GPT-6.1 Terra got catalog prices: a Terra row cached before them holds a $0 cost.
- * Bumped to 11 when a Claude fast-mode call got its fast-tier rates and Fable 5.2 got catalog prices: a fast row
- * cached before holds a standard-rate cost, and a Fable 5.2 row a $0 cost.
- * Bumped to 12 for GPT-6.3 and GPT-6.2 rates and the end of the GPT-5.6 Sol promotion.
- * Bumped to 5 for Astra context/fast pricing and Codex cache-write tokens.
- * Previously bumped to 4 when file rows gained `accountId`: a v3 row has no account tag,
- * and reporting it under "(unbound)" would be a guess. Discarding the file
- * costs one full re-parse and gets every row tagged from the live root map.
- */
-interface MonitorCache {
-    version: 12;
-    agents: ByAgent<AgentCache>;
 }
 
 /**
@@ -317,101 +263,9 @@ interface MonitorCache {
  */
 const SWEEP_TTL_MS = 10 * 60 * 1000;
 const SWEEP_BUDGET_MS = 8_000;
-const CHECKPOINT_MS = 2_000;
 
-function cachePath(storage: Storage): string {
-    return join(storage.getCacheDir(), "monitor-cache.json");
-}
-
-function freshAgentCache(): AgentCache {
-    return { sweepAt: 0, rootChildren: [], files: {} };
-}
-
-function freshCache(): MonitorCache {
-    return {
-        version: 12,
-        agents: byHarness(() => freshAgentCache()),
-    };
-}
-
-/**
- * The version number alone cannot vouch for a row: two layouts have carried the same number
- * (observed 2026-10-05, a v7 file holding the old `days` rows while the code read `events`, so
- * every `tools ai-spend monitor` died on `entry.events.map` and the usage popup showed it as an
- * error). A row of the wrong shape costs one re-parse of its file, never a crash.
- */
-function isFileEntry(entry: unknown): entry is FileCacheEntry {
-    const row = entry as Partial<FileCacheEntry> | null;
-
-    return (
-        typeof row === "object" &&
-        row !== null &&
-        typeof row.size === "number" &&
-        typeof row.mtimeMs === "number" &&
-        typeof row.offset === "number" &&
-        Array.isArray(row.events) &&
-        row.events.every(isEventRow)
-    );
-}
-
-function isEventRow(event: unknown): boolean {
-    if (typeof event !== "object" || event === null) {
-        return false;
-    }
-
-    const row = event as Record<string, unknown>;
-    return (
-        typeof row.id === "string" &&
-        typeof row.day === "string" &&
-        typeof row.cost === "number" &&
-        typeof row.tokens === "number"
-    );
-}
-
-function loadCache(storage: Storage): MonitorCache {
-    const path = cachePath(storage);
-
-    if (!existsSync(path)) {
-        return freshCache();
-    }
-
-    try {
-        const raw = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }) as MonitorCache;
-
-        if (raw?.version === 12 && raw.agents) {
-            const cache = freshCache();
-
-            for (const id of AGENT_IDS) {
-                const agent = raw.agents[id];
-
-                if (agent?.files) {
-                    const files = Object.entries(agent.files).filter(([, entry]) => isFileEntry(entry));
-                    const dropped = Object.keys(agent.files).length - files.length;
-
-                    if (dropped > 0) {
-                        logger.debug(
-                            { path, agent: id, dropped },
-                            "ai-spend monitor: cache rows of another shape dropped"
-                        );
-                    }
-
-                    // A dropped row's transcript may sit in a directory the fast pass already
-                    // knows, so only a full sweep from the first folder is sure to parse it again.
-                    cache.agents[id] = {
-                        ...agent,
-                        files: Object.fromEntries(files),
-                        ...(dropped > 0 ? { sweepAt: 0, unfinished: undefined } : {}),
-                    };
-                }
-            }
-
-            return cache;
-        }
-    } catch (err) {
-        logger.debug({ err, path }, "ai-spend monitor: cache unreadable, rebuilding");
-    }
-
-    return freshCache();
+function sweepFact(agent: AgentId): string {
+    return `sweep:${agent}`;
 }
 
 function listRootChildren(roots: string[]): string[] {
@@ -440,23 +294,24 @@ function listRootChildren(roots: string[]): string[] {
 function fastCandidates(options: {
     driver: MonitorDriver;
     roots: string[];
-    cache: AgentCache;
+    sweep: Sweep;
+    known: Iterable<string>;
     minMtimeMs: number;
     /** When the walks of new project dirs stop (`performance.now()`). */
     deadline: number;
 }): string[] {
-    const { driver, roots, cache, minMtimeMs, deadline } = options;
-    const out = new Set(Object.keys(cache.files));
+    const { driver, roots, sweep, minMtimeMs, deadline } = options;
+    const out = new Set(options.known);
     const hotDirs = new Set<string>();
 
     for (const file of out) {
         hotDirs.add(join(file, ".."));
     }
 
-    const knownChildren = new Set(cache.rootChildren);
+    const knownChildren = new Set(sweep.rootChildren);
 
-    // ⚠️ This block MUTATES `cache.rootChildren`, and the caller persists the
-    // cache afterwards. That is deliberate: a project directory created since
+    // ⚠️ This block MUTATES `sweep.rootChildren`, and the caller persists the
+    // sweep afterwards. That is deliberate: a project directory created since
     // the last sweep has to be recorded, or every later fast pass would rescan
     // it from scratch. Keep the mutation here rather than hiding it in a helper
     // that reads as pure discovery.
@@ -473,7 +328,7 @@ function fastCandidates(options: {
 
         // A child whose walk was cut stays unknown, so the next pass walks it again.
         if (!limit.stoppedAt) {
-            cache.rootChildren.push(child);
+            sweep.rootChildren.push(child);
         }
     }
 
@@ -510,55 +365,6 @@ function fastCandidates(options: {
     return [...out];
 }
 
-interface ParseChunkOptions {
-    driver: MonitorDriver;
-    file: string;
-    entry: FileCacheEntry;
-    chunk: string;
-    pricing: PricingTable;
-    /** The ids of `entry.events`, built once per file scan: every read window adds to the same set. */
-    seen: Set<string>;
-}
-
-function parseChunk(options: ParseChunkOptions): void {
-    const { driver, entry, chunk, pricing, seen } = options;
-    const parser = driver.createParser({ file: options.file, state: entry.state });
-
-    const emit = (event: DriverUsageEvent): void => {
-        const when = new Date(event.timestamp);
-
-        // Validate BEFORE the dedup bookkeeping. Recording the id first would burn
-        // it on an unusable event, and a later well-formed record carrying the same
-        // id (a streaming rewrite that finally has a timestamp) would be suppressed.
-        if (Number.isNaN(when.getTime())) {
-            logger.debug({ agent: driver.id, id: event.id }, "ai-spend monitor: event has no usable timestamp");
-
-            return;
-        }
-
-        if (seen.has(event.id)) {
-            return;
-        }
-
-        seen.add(event.id);
-
-        const day = localDayString(when);
-        const tokens = event.inputTokens + event.outputTokens + event.cacheCreationTokens + event.cacheReadTokens;
-        // The reports' own policy: a recorded cost wins only where it is the list price.
-        const cost =
-            eventCostEstimate({ ...event, source: driver.id }, pricing, "auto", driver.priceCandidates(event.model))
-                .costUSD ?? 0;
-
-        entry.events.push({ id: event.id, day, cost, tokens, sidechain: event.isSidechain });
-    };
-
-    for (const line of chunk.split("\n")) {
-        parser.parseLine(line, emit);
-    }
-
-    entry.state = parser.snapshot();
-}
-
 export interface BuildMonitorOptions {
     home?: string;
     now?: Date;
@@ -586,8 +392,6 @@ export interface BuildMonitorOptions {
     sweepTtlMs?: number;
     /** How long one agent's sweep may walk before it keeps the known files instead (tests). */
     sweepBudgetMs?: number;
-    /** How often a long parse saves its progress (tests; 0 = after every file). */
-    checkpointMs?: number;
     /** Subset of agents to read. Defaults to all of them. */
     drivers?: readonly MonitorDriver[];
 }
@@ -595,21 +399,18 @@ export interface BuildMonitorOptions {
 interface ScanResult {
     parsedFiles: number;
     recentFiles: number;
-    /** The cache changed, so it must be written back. */
-    dirty: boolean;
+    /** The agent's transcripts in scope, by the store's number, each with the account that owns its root today. */
+    accountOf: Map<number, string | undefined>;
 }
 
 interface ScanOptions {
     driver: MonitorDriver;
-    cache: AgentCache;
+    store: SpendEventStore;
     home: string;
     now: Date;
     minMtimeMs: number;
     sweepTtlMs: number;
     sweepBudgetMs: number;
-    /** Called between two files: saves what has been parsed so far when the last save is old enough. */
-    checkpoint: () => void;
-    pricing: PricingTable;
     tailReader: typeof readTail;
     windowBytes?: number;
     accounts?: readonly AccountEntry[];
@@ -617,7 +418,7 @@ interface ScanOptions {
 }
 
 function scanAgent(options: ScanOptions): ScanResult {
-    const { driver, cache, now, minMtimeMs, pricing, tailReader } = options;
+    const { driver, store, now, minMtimeMs, tailReader, windowBytes } = options;
     const driverRoots = resolveDriverRoots({
         driver,
         userHome: options.home,
@@ -627,29 +428,24 @@ function scanAgent(options: ScanOptions): ScanResult {
     // Sorted, so a reordered account list is no scope change and a stopped walk goes on in the same order.
     const roots = driverRoots.map((root) => root.path).sort();
     const rootsKey = roots.join("\n");
-    const rootsChanged = cache.rootsKey !== rootsKey;
-    const sweepDue = rootsChanged || now.getTime() - cache.sweepAt >= options.sweepTtlMs;
+    const sweep = store.readFact<Sweep>(sweepFact(driver.id)) ?? { sweepAt: 0, rootChildren: [] };
+    const sweepDue = sweep.rootsKey !== rootsKey || now.getTime() - sweep.sweepAt >= options.sweepTtlMs;
+    // The store also holds transcripts of roots that left the scope: another door may still ask for them.
+    const known = new Map(
+        store
+            .transcripts(driver.id, minMtimeMs)
+            .filter(({ path }) => roots.some((root) => path.startsWith(join(root, sep))))
+            .map((transcript) => [transcript.path, transcript])
+    );
+    const deadline = performance.now() + options.sweepBudgetMs;
+    const fast = () => fastCandidates({ driver, roots, sweep, known: known.keys(), minMtimeMs, deadline });
     let files: string[];
     // False when the walk stopped at its time budget: the roots are then not walked to the end.
     let complete = true;
-    let parsedFiles = 0;
-    // A sweep moves sweepAt and may drop rows; anything else marks the cache below.
-    let dirty = sweepDue;
-
-    // The report sums every cached row, so a root that left the scope must not wait for a sweep that ends in time. Asked
-    // on every run: a sweep that stopped early cached rows of roots that `rootsKey` does not name yet.
-    for (const file of Object.keys(cache.files)) {
-        if (!roots.some((root) => file.startsWith(join(root, sep)))) {
-            delete cache.files[file];
-            dirty = true;
-        }
-    }
-
-    const deadline = performance.now() + options.sweepBudgetMs;
-    let unfinished = cache.unfinished;
+    let { unfinished } = sweep;
 
     if (sweepDue) {
-        const resume = cache.unfinished?.roots === rootsKey ? cache.unfinished : undefined;
+        const resume = sweep.unfinished?.roots === rootsKey ? sweep.unfinished : undefined;
         const limit = walkLimit(deadline, resume);
         files = findRecentTranscripts(roots, minMtimeMs, driver, undefined, limit);
         complete = limit.stoppedAt === undefined;
@@ -657,101 +453,61 @@ function scanAgent(options: ScanOptions): ScanResult {
 
         // The known files still count when this walk did not visit every folder, so a slow disk never shrinks a total.
         if (!complete || resume) {
-            files = [...new Set([...files, ...fastCandidates({ driver, roots, cache, minMtimeMs, deadline })])];
+            files = [...new Set([...files, ...fast()])];
         }
     } else {
-        files = fastCandidates({ driver, roots, cache, minMtimeMs, deadline });
+        files = fast();
     }
 
+    const accountOf = new Map<number, string | undefined>();
+    let parsedFiles = 0;
+
     for (const file of files) {
+        store.commitWhenDue();
         let stat: import("node:fs").Stats;
         try {
             stat = statSync(file);
         } catch (err) {
             logger.debug({ err, file }, "ai-spend monitor: file vanished mid-run");
-            dirty ||= file in cache.files;
-            delete cache.files[file];
+            const gone = known.get(file);
+            store.forget(gone ? [gone.file] : []);
             continue;
         }
 
-        const cached = cache.files[file];
+        try {
+            const read = readIntoStore({
+                store,
+                driver,
+                file,
+                stat,
+                known: known.get(file) ?? store.transcript(file),
+                tailReader,
+                windowBytes,
+            });
+            parsedFiles += read.parsed ? 1 : 0;
+            accountOf.set(read.transcript.file, accountIdForFile(file, driverRoots));
+        } catch (err) {
+            if (!(err instanceof TranscriptTakenError)) {
+                throw err;
+            }
 
-        if (cached && isUnchanged(file, cached, stat)) {
-            // Only in memory: a new time without new bytes is no reason to write the whole cache again.
-            cached.mtimeMs = stat.mtimeMs;
-            continue;
-        }
-
-        let entry: FileCacheEntry;
-
-        if (cached && hasOnlyGrown(file, cached, stat)) {
-            // Append-only growth: parse just the tail.
-            entry = cached;
-        } else {
-            entry = { size: 0, mtimeMs: 0, offset: 0, events: [] };
-        }
-
-        // A live agent appends to these files, so a stat can land mid-line. Parse
-        // only through the last newline and leave the offset there: the trailing
-        // fragment is re-read whole once the writer finishes it. Advancing to
-        // stat.size instead would split that line across two runs, and neither
-        // half would parse, so the request would never be counted.
-        const seen = new Set(entry.events.map((event) => event.id));
-        entry.offset = readCompleteLines({
-            file,
-            offset: entry.offset,
-            size: stat.size,
-            tailReader,
-            windowBytes: options.windowBytes,
-            onLines: (chunk) => parseChunk({ driver, file, entry, chunk, pricing, seen }),
-        });
-        stampRead(file, entry, stat);
-        cache.files[file] = entry;
-        parsedFiles++;
-        dirty = true;
-        options.checkpoint();
-    }
-
-    // Re-stamped for every candidate, not just the parsed ones: binding a home
-    // to an account does not touch the transcripts, so a cache-hit file would
-    // otherwise keep yesterday's unbound tag forever.
-    for (const file of files) {
-        const entry = cache.files[file];
-
-        if (entry) {
-            const accountId = accountIdForFile(file, driverRoots);
-            const cutoff = localDayString(new Date(minMtimeMs));
-            const events = entry.events.filter((event) => event.day >= cutoff);
-            dirty ||= entry.accountId !== accountId || events.length !== entry.events.length;
-            entry.accountId = accountId;
-            entry.events = events;
+            logger.debug({ err }, "ai-spend monitor: a transcript is left to the other reader");
         }
     }
 
     // Stamped only here, after every file was read: a run killed before this sweeps again, from where the last one began.
-    cache.unfinished = unfinished;
-
-    if (sweepDue && complete) {
-        cache.sweepAt = now.getTime();
-        cache.rootsKey = rootsKey;
-        cache.rootChildren = listRootChildren(roots);
-        // Drop cache rows for files that fell out of the window (or were deleted).
-        const live = new Set(files);
-
-        for (const [key, entry] of Object.entries(cache.files)) {
-            // A sweep in several parts lists every known file, so the age decides there.
-            if (!live.has(key) || entry.mtimeMs < minMtimeMs) {
-                delete cache.files[key];
-            }
-        }
-    }
+    store.writeFact(sweepFact(driver.id), {
+        ...sweep,
+        unfinished,
+        ...(sweepDue && complete ? { sweepAt: now.getTime(), rootsKey, rootChildren: listRootChildren(roots) } : {}),
+    });
 
     logger.debug(
-        { agent: driver.id, roots, sweepDue, rootsChanged, files: files.length, parsedFiles },
+        { agent: driver.id, roots, sweepDue, files: files.length, parsedFiles },
         "ai-spend monitor: agent scanned"
     );
 
-    return { parsedFiles, recentFiles: files.length, dirty };
+    return { parsedFiles, recentFiles: files.length, accountOf };
 }
 
 function emptyAgentTotals(): AgentTotals {
@@ -763,7 +519,7 @@ function emptyAgentTotals(): AgentTotals {
     };
 }
 
-function addSums(target: MonitorTotals, sums: DaySums): void {
+function addSums(target: MonitorTotals, sums: MonitorTotals): void {
     target.cost += sums.cost;
     target.tokens += sums.tokens;
 }
@@ -789,164 +545,105 @@ function newAccountRow(agent: AgentId, rowId: string, accounts: readonly Account
     };
 }
 
+const WINDOW_NAMES: readonly MonitorWindow[] = ["today", "yesterday", "week", "last7d"];
+
 export function buildMonitorReport(options: BuildMonitorOptions): MonitorReport {
+    const storage = options.storage ?? new Storage("ai-spend");
+    return withSpendStore({ storage }, (store) => monitorReport(store, options));
+}
+
+function monitorReport(store: SpendEventStore, options: BuildMonitorOptions): MonitorReport {
     const now = options.now ?? new Date();
     const home = options.home ?? homedir();
-    const storage = options.storage ?? new Storage("ai-spend");
-    const tailReader = options.readTailFn ?? readTail;
     const drivers = options.drivers ?? MONITOR_DRIVERS;
-    const weekStartDate = mondayOfWeek(now);
-    const todayDate = localDayString(now);
-    const yesterdayDate = localDayString(daysBefore(now, 1));
-    const weekStart = localDayString(weekStartDate);
-    const last7dStartDate = daysBefore(now, 6);
-    const last7dStart = localDayString(last7dStartDate);
-    const cache = loadCache(storage);
+    const today = daysBefore(now, 0);
+    const yesterday = daysBefore(now, 1);
+    const weekStart = mondayOfWeek(now);
+    const last7dStart = daysBefore(now, 6);
+    const end = daysBefore(now, -1).getTime();
+    const windows: Record<MonitorWindow, TimeWindow> = {
+        today: { from: today.getTime(), to: end },
+        yesterday: { from: yesterday.getTime(), to: today.getTime() },
+        week: { from: weekStart.getTime(), to: end },
+        last7d: { from: last7dStart.getTime(), to: end },
+    };
     // Six days back always reaches the Monday as well (a Sunday is six days after
     // it), so one window serves the week and the last seven days. `min` keeps
     // that true even if the week start ever moves.
-    const minMtimeMs = Math.min(weekStartDate.getTime(), last7dStartDate.getTime());
-    const sweepTtlMs = options.sweepTtlMs ?? SWEEP_TTL_MS;
+    const minMtimeMs = Math.min(weekStart.getTime(), last7dStart.getTime());
     const agents: ByAgent<AgentTotals> = byHarness(() => emptyAgentTotals());
+    const overall = emptyAgentTotals();
+    // Only the agents scanned on this run may contribute. An unscanned agent still
+    // has events in the store, and reporting those next to freshly refreshed
+    // ones would silently mix stale and current figures.
+    const agentOf = new Map<number, { agent: AgentId; accountId?: string }>();
     let parsedFiles = 0;
     let recentFiles = 0;
-    let dirty = false;
-    // A run the caller kills (the popup gives it 15 s) keeps what it parsed, so the next one does not start over.
-    let saveFailed = false;
-    const save = (): void => {
-        dirty = false;
 
-        try {
-            atomicWriteFileSync(cachePath(storage), SafeJSON.stringify(cache, { strict: true }));
-        } catch (err) {
-            // The cache only spares the next run a parse, so a full disk must not cost this run its answer.
-            if (!saveFailed) {
-                logger.warn({ err }, "ai-spend monitor: the cache was not saved; the next run parses again");
-            }
-
-            saveFailed = true;
-        }
-    };
-    let savedAt = performance.now();
-    const checkpoint = (): void => {
-        if (performance.now() - savedAt >= (options.checkpointMs ?? CHECKPOINT_MS)) {
-            save();
-            savedAt = performance.now();
-        }
-    };
+    store.setPrices(options.pricing);
+    store.prune(now);
 
     for (const driver of drivers) {
         const result = scanAgent({
             driver,
-            cache: cache.agents[driver.id],
+            store,
             home,
             now,
             minMtimeMs,
-            sweepTtlMs,
+            sweepTtlMs: options.sweepTtlMs ?? SWEEP_TTL_MS,
             sweepBudgetMs: options.sweepBudgetMs ?? SWEEP_BUDGET_MS,
-            checkpoint,
-            pricing: options.pricing,
-            tailReader,
+            tailReader: options.readTailFn ?? readTail,
             windowBytes: options.readWindowBytes,
             accounts: options.accounts,
             discoveredHomes: options.discoveredHomes?.[driver.id],
         });
         parsedFiles += result.parsedFiles;
         recentFiles += result.recentFiles;
-        dirty ||= result.dirty;
-
-        // The cache holds a row per event, so an unchanged run must not pay for rewriting it.
-        if (dirty) {
-            save();
-            savedAt = performance.now();
+        for (const [file, accountId] of result.accountOf) {
+            agentOf.set(file, { agent: driver.id, accountId });
         }
     }
 
-    const overall = emptyAgentTotals();
-
-    // Only the agents scanned on this run may contribute. An unscanned agent still
-    // has cached day sums on disk, and reporting those next to freshly refreshed
-    // ones would silently mix stale and current figures.
-    const scanned = new Set(drivers.map((driver) => driver.id));
+    // The rest only reads: another process need not wait for it.
+    store.commit();
     const wantedAccounts = options.accountIds ? new Set(options.accountIds) : undefined;
     // Keyed by agent AND account: the unbound codex row and the unbound grok row
     // are two different piles of money.
     const rows = new Map<string, MonitorAccountSpend>();
+    const sums = store.sums(
+        new Set(agentOf.keys()),
+        WINDOW_NAMES.map((name) => windows[name])
+    );
 
-    for (const id of AGENT_IDS) {
-        if (!scanned.has(id)) {
+    for (const [file, { agent, accountId }] of agentOf) {
+        const spent = sums.get(file);
+        const rowId = spendAccountRowId(agent, accountId);
+
+        // `--account` restricts the totals too, not just the breakdown: a
+        // number labelled "one account" that summed every account would be
+        // worse than no number at all. Genesis passes no filter, so its four
+        // leaves stay the full sum.
+        if (!spent || (wantedAccounts && !wantedAccounts.has(rowId))) {
             continue;
         }
 
-        const totals = agents[id];
-        const unique = new Map<string, { event: FileCacheEntry["events"][number]; accountId?: string }>();
-        for (const entry of Object.values(cache.agents[id].files)) {
-            for (const event of entry.events) {
-                const existing = unique.get(event.id);
-                if (!existing || (existing.event.sidechain && !event.sidechain)) {
-                    unique.set(event.id, { event, accountId: entry.accountId });
-                }
-            }
-        }
+        const key = `${agent}:${rowId}`;
+        const row = rows.get(key) ?? newAccountRow(agent, rowId, options.accounts ?? []);
+        rows.set(key, row);
 
-        for (const { event, accountId } of unique.values()) {
-            const rowId = spendAccountRowId(id, accountId);
-
-            // `--account` restricts the totals too, not just the breakdown: a
-            // number labelled "one account" that summed every account would be
-            // worse than no number at all. Genesis passes no filter, so its four
-            // leaves stay the full sum.
-            if (wantedAccounts && !wantedAccounts.has(rowId)) {
-                continue;
-            }
-
-            const key = `${id}:${rowId}`;
-            let row = rows.get(key);
-
-            if (!row) {
-                row = newAccountRow(id, rowId, options.accounts ?? []);
-                rows.set(key, row);
-            }
-
-            {
-                const { day } = event;
-                const sums = event;
-                const windows: MonitorWindow[] = [];
-
-                if (day === todayDate) {
-                    windows.push("today");
-                }
-
-                if (day === yesterdayDate) {
-                    windows.push("yesterday");
-                }
-
-                if (day >= weekStart && day <= todayDate) {
-                    windows.push("week");
-                }
-
-                if (day >= last7dStart && day <= todayDate) {
-                    windows.push("last7d");
-                }
-
-                for (const window of windows) {
-                    addSums(totals[window], sums);
-                    addSums(overall[window], sums);
-                    addSums(row[window], sums);
-                }
-            }
+        for (const [i, name] of WINDOW_NAMES.entries()) {
+            addSums(agents[agent][name], spent[i]);
+            addSums(overall[name], spent[i]);
+            addSums(row[name], spent[i]);
         }
     }
 
     return {
-        today: overall.today,
-        yesterday: overall.yesterday,
-        week: overall.week,
-        last7d: overall.last7d,
-        todayDate,
-        yesterdayDate,
-        weekStart,
-        last7dStart,
+        ...overall,
+        todayDate: localDayString(today),
+        yesterdayDate: localDayString(yesterday),
+        weekStart: localDayString(weekStart),
+        last7dStart: localDayString(last7dStart),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         agents,
         accounts: accountBreakdown(rows, options),

@@ -1,5 +1,9 @@
 import { prefixMarkOf } from "@genesiscz/utils/ai/transcripts/file-scan";
 import { isZstdPath } from "@genesiscz/utils/compress/zstd";
+import { readCompleteLines, type readTail } from "@genesiscz/utils/fs/complete-lines";
+import type { MonitorDriver } from "./drivers";
+import type { SpendEventStore, StoredTranscript } from "./event-store";
+import { parseNativeChunk } from "./reports/native";
 
 /** What a spend cache knows of a transcript it has read. */
 export interface ReadSpan {
@@ -41,4 +45,49 @@ export function stampRead(file: string, span: ReadSpan, stat: FileStat): void {
     span.size = stat.size;
     span.mtimeMs = stat.mtimeMs;
     span.mark = prefixMarkOf(file, stat.size);
+}
+
+/**
+ * Brings the store up to date with one transcript and returns what it knows of it then. An unchanged file is not opened, a
+ * grown one is read from where the last read stopped, and any other one from its start.
+ */
+export function readIntoStore(input: {
+    store: SpendEventStore;
+    driver: MonitorDriver;
+    file: string;
+    stat: FileStat;
+    known: StoredTranscript | null;
+    tailReader: typeof readTail;
+    windowBytes?: number;
+}): { transcript: StoredTranscript; parsed: boolean } {
+    const { store, driver, file, stat, known, tailReader, windowBytes } = input;
+
+    if (known && isUnchanged(file, known, stat)) {
+        if (known.mtimeMs !== stat.mtimeMs) {
+            known.mtimeMs = stat.mtimeMs;
+            store.finish(known);
+        }
+
+        return { transcript: known, parsed: false };
+    }
+
+    const transcript = known && hasOnlyGrown(file, known, stat) ? known : store.begin(file, driver.id);
+    let { state } = transcript;
+    // A live agent appends to these files, so a stat can land mid-line. Only complete lines are read, and the offset stays
+    // before the unfinished one: advancing to the size would split it across two runs, and neither half would parse.
+    transcript.offset = readCompleteLines({
+        file,
+        offset: transcript.offset,
+        size: stat.size,
+        tailReader,
+        windowBytes,
+        onLines: (chunk, readTo) => {
+            const read = parseNativeChunk({ driver, source: driver.id, file, chunk, state });
+            state = read.state;
+            store.append(transcript, read.events, { readTo, state });
+        },
+    });
+    stampRead(file, transcript, stat);
+    store.finish(transcript);
+    return { transcript, parsed: true };
 }
