@@ -447,6 +447,13 @@ describe("speakWithProfile with a learned voice", () => {
                 ["zonos3", "alice-1"],
                 ["local", undefined],
             ]);
+
+            speak.mockImplementationOnce(async (_text, how) => {
+                how?.onAudio?.();
+                throw new Error("The sound stopped");
+            });
+            await expect(speakWithProfile({ text: "Ahoj", app: "work" })).rejects.toThrow("The sound stopped");
+            expect(speak).toHaveBeenCalledTimes(4);
         } finally {
             speak.mockRestore();
         }

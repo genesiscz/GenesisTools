@@ -260,8 +260,8 @@ export async function speakForSay({
 
 /**
  * Saves a change that somebody typed for a profile. The name of a learned voice brings its provider and its account along.
- * Another voice than the learned one of the profile starts from what was there before that one. `account` is the one that
- * `patch` names, looked up.
+ * Another voice than the learned one of the profile starts from what was there before that one, and the provider or the
+ * account that it already has changes nothing. `account` is the one that `patch` names, looked up.
  */
 export async function changeSayProfile({
     app,
@@ -276,20 +276,25 @@ export async function changeSayProfile({
     unset?: readonly SettableField[];
     manager?: SayConfigManager;
 }): Promise<void> {
-    const { voice, provider } = patch;
+    const { voice, provider, account: _account, model, ...rest } = patch;
     const learned = typedVoice({ voice: voice ?? undefined, provider: provider ?? undefined, account });
+    const now = await manager.getApp(app);
 
     if (learned) {
-        const { voice: _voice, provider: _provider, account: _account, model: _model, ...rest } = patch;
         await speakForSay({ app, id: learned.id, manager });
         await manager.patchApp(app, rest);
-    } else {
-        const now = await manager.getApp(app);
+    } else if (now && isLearnedSpeaker(now) && NAMES_A_SPEAKER.some((name) => patch[name] || unset.includes(name))) {
+        const own = learnedFor(now, SAVED);
+        const isSameAccount = !patch.account || (account !== undefined && account.id === own?.account);
+        const stays = own && !voice && (!provider || provider === own.provider) && isSameAccount;
 
-        if (now && isLearnedSpeaker(now) && NAMES_A_SPEAKER.some((name) => patch[name] || unset.includes(name))) {
+        if (stays && !NAMES_A_SPEAKER.some((name) => unset.includes(name))) {
+            await manager.patchApp(app, model === undefined ? rest : { ...rest, model });
+        } else {
             await speakForSay({ app, id: null, manager });
+            await manager.patchApp(app, patch);
         }
-
+    } else {
         await manager.patchApp(app, patch);
     }
 

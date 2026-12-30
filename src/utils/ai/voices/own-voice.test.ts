@@ -745,6 +745,19 @@ describe("tools say with a learned voice", () => {
         expect(await manager.getApp("claude")).toMatchObject({ account: "other" });
         await save({ id: "acc_a", name: "a", provider: "elevenlabs" });
         expect(await manager.getApp("claude")).toMatchObject({ provider: "elevenlabs", account: "acc_a" });
+
+        // Its own account again changes nothing. Another one means somebody else.
+        const only = (id: string) =>
+            changeSayProfile({
+                app: "claude",
+                patch: { account: id },
+                account: { id, name: id, provider: "elevenlabs" },
+                manager,
+            });
+        await only("acc_a");
+        expect((await saySpeaker({ app: "claude", manager })).learned?.name).toBe("Alice");
+        await only("acc_b");
+        expect((await saySpeaker({ app: "claude", manager })).learned).toBeNull();
     });
 
     test("a voice whose profiles cannot go back stays, and they still speak with it", async () => {
@@ -787,6 +800,7 @@ describe("tools say with a learned voice", () => {
         await changeSayProfile({ app: "claude", patch: { voice: "Alice", volume: 0.3 }, manager });
         expect(await manager.getApp("claude")).toMatchObject({ voice: id, provider: "zonos3", volume: 0.3 });
         await changeSayProfile({ app: "claude", patch: { rate: 1.2 }, manager });
+        await changeSayProfile({ app: "claude", patch: { provider: "zonos3" }, manager });
         expect(await claude()).toBe("Alice");
         await changeSayProfile({ app: "claude", patch: { voice: "ara" }, manager });
         expect(await claude()).toBe("ara, xAI");

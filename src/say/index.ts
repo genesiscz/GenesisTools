@@ -159,20 +159,18 @@ const program = new Command()
         // Save-only invocation: --save without text. Persist and exit, do not speak,
         // do not enter interactive mode.
         if (opts.save && text == null) {
-            const chosen = opts.voice && opts.account ? await chooseSpeaker({ mgr, opts, unsetList }) : null;
+            const error = await saveProfile({
+                mgr,
+                app: saveApp as string,
+                patch: patch as Partial<SayAppConfig>,
+                unset: unsetList,
+            });
 
-            if (chosen?.error) {
-                out.error(pc.red(`[say] --account: ${chosen.error}`));
+            if (error) {
+                out.error(pc.red(`[say] --account: ${error}`));
                 process.exit(1);
             }
 
-            await changeSayProfile({
-                app: saveApp as string,
-                patch: patch as Partial<SayAppConfig>,
-                account: typedAccount(chosen?.asked),
-                unset: unsetList,
-                manager: mgr,
-            });
             out.println(pc.green(`[say] saved profile "${saveApp}"`));
             return;
         }
@@ -940,6 +938,29 @@ const findAccount = (selector: string): Promise<SayAccount | Error> =>
 const typedAccount = (asked: SayAccount | null | undefined) =>
     asked ? { id: asked.entry.id, name: asked.entry.name, provider: asked.provider } : undefined;
 
+/** Saves what was typed, or says why the account in it cannot be used, and then nothing is saved. */
+async function saveProfile(args: {
+    mgr: SayConfigManager;
+    app: string;
+    patch: Partial<SayAppConfig>;
+    unset: SettableField[];
+}): Promise<string | null> {
+    const { mgr: manager, app, patch, unset } = args;
+    const found = patch.account ? await findAccount(patch.account) : null;
+
+    if (found instanceof Error) {
+        return found.message;
+    }
+
+    try {
+        await changeSayProfile({ app, patch, account: typedAccount(found), unset, manager });
+        return null;
+    } catch (err) {
+        logger.warn({ err, app }, "[say] the profile was not saved");
+        return err instanceof Error ? err.message : String(err);
+    }
+}
+
 /** The settings of this message, and the account that was typed. `error`: that account is not there or does not fit the voice. */
 async function chooseSpeaker(args: {
     mgr: SayConfigManager;
@@ -1371,7 +1392,13 @@ async function editAppFields(mgr: SayConfigManager, app: string): Promise<void> 
         return;
     }
 
-    await changeSayProfile({ app, patch, unset: clearList, manager: mgr });
+    const error = await saveProfile({ mgr, app, patch, unset: clearList });
+
+    if (error) {
+        p.log.error(`Nothing was saved: ${error}`);
+        return;
+    }
+
     p.log.success(`Saved "${app}".`);
 }
 

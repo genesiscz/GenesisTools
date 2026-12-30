@@ -14,7 +14,7 @@ export interface SpeakWithProfileOptions {
 type How = Pick<NonNullable<Parameters<typeof ai.speak>[1]>, "app" | "rate" | "volume" | "wait">;
 
 /** With the key of the account that holds the voice, which pays for the message, or with no account for a voice of this Mac. */
-async function speakLearned(text: string, learned: SayVoice, how: How): Promise<void> {
+async function speakLearned(text: string, learned: SayVoice, how: How, onAudio: () => void): Promise<void> {
     const account = learned.account ? await findSayAccount(learned.account) : null;
     const credential = account ? await checkSayAccountCredential({ account, fallback: false }) : null;
 
@@ -34,6 +34,7 @@ async function speakLearned(text: string, learned: SayVoice, how: How): Promise<
             apiKey: credential?.apiKey,
             onAudio: () => {
                 isPaid = account !== null;
+                onAudio();
             },
         });
     } finally {
@@ -68,9 +69,18 @@ export async function speakWithProfile(options: SpeakWithProfileOptions): Promis
     const how: How = { app: "say", rate: profile.rate ?? undefined, volume, wait };
 
     if (learned) {
+        let isHeard = false;
+
         try {
-            return await speakLearned(text, learned, how);
+            return await speakLearned(text, learned, how, () => {
+                isHeard = true;
+            });
         } catch (error) {
+            // Its beginning was heard, and nobody wants to hear that twice.
+            if (isHeard) {
+                throw error;
+            }
+
             // As in `tools say`: the message is heard anyway, with the voice of this Mac.
             logger.warn({ error, app, provider: learned.provider }, "[say] the learned voice did not speak");
             process.stderr.write(`[say] ${learned.name} did not speak, falling back to macos\n`);
