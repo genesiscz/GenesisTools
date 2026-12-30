@@ -28,7 +28,11 @@ export function wavOfPcm16(pcm: Buffer, rate: number): Buffer {
 export function samplesOfWav(file: Buffer, rate: number): Float32Array | null {
     const bytes = file.length - HEADER_BYTES;
 
-    if (bytes < 0 || !file.subarray(0, HEADER_BYTES).equals(wavHeader({ bytes, rate, channels: 1 }))) {
+    if (
+        bytes < 0 ||
+        bytes % 2 !== 0 ||
+        !file.subarray(0, HEADER_BYTES).equals(wavHeader({ bytes, rate, channels: 1 }))
+    ) {
         return null;
     }
 

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { testSpeech } from "@genesiscz/utils/audio/test-speech";
-import { pcm16 } from "@genesiscz/utils/audio/wav";
+import { pcm16, samplesOfWav, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { env } from "@genesiscz/utils/env";
 import { createConfigStore } from "@genesiscz/utils/genesis-tools/actions/config";
 import { createAreaEventBus } from "@genesiscz/utils/genesis-tools/actions/events";
@@ -27,7 +27,7 @@ import {
     withoutRecording,
 } from "./own-voice";
 import { READ_THIS } from "./reading";
-import { learnedFor, sayProfiles, sayVoiceOf, speakForSay } from "./say-voice";
+import { changeSayProfile, learnedFor, sayProfiles, saySpeaker, sayVoiceOf, speakForSay } from "./say-voice";
 import {
     type LearnedVoiceRow,
     type LearningNow,
@@ -38,7 +38,7 @@ import {
 } from "./schemas";
 import { turnVoiceService, voiceServices } from "./services";
 import { voiceSettingsPath } from "./settings";
-import { listLearnedVoices, voiceDir } from "./store";
+import { getLearnedVoice, listLearnedVoices, saveVoice, voiceDir } from "./store";
 import { type LearnWays, learnInTerminal, learnWithQuestions, type VoiceTerminal } from "./terminal";
 import { fakeLearner, playedElevenLabs, recordingFile } from "./test-voice";
 import type { VoiceLearner } from "./types";
@@ -613,6 +613,11 @@ describe("the Voices window", () => {
     });
 });
 
+test("a recording whose last sample is cut in half is not read as finished sound", () => {
+    expect(samplesOfWav(wavOfPcm16(Buffer.alloc(4), 16_000), 16_000)).toHaveLength(2);
+    expect(samplesOfWav(wavOfPcm16(Buffer.alloc(3), 16_000), 16_000)).toBeNull();
+});
+
 describe("tools say with a learned voice", () => {
     test("a name that is typed finds its voice, and a saved system voice of that name stays", async () => {
         const { id } = await learnedHere("Zuzana");
@@ -663,6 +668,90 @@ describe("tools say with a learned voice", () => {
             "the voice of macOS",
         ]);
         expect(await new SayConfigManager().getApp("codex")).toMatchObject({ volume: 0.2 });
+    });
+
+    test("the learned voice of the base profile speaks only where nobody named another speaker", async () => {
+        const manager = new SayConfigManager();
+        const { id } = await learnedHere();
+        await manager.patchApp("default", { voice: "Samantha", provider: "macos" });
+        await manager.patchApp("codex", { voice: "Daniel" });
+        await manager.patchApp("grok", { provider: "xai" });
+        await speakForSay({ app: "default", id, manager });
+        await speakForSay({ app: "claude", id, manager });
+        const who = async (app: string, typed = {}) => {
+            const { profile, learned } = await saySpeaker({ app, typed, manager });
+            return learned ? learned.name : [profile.voice, profile.provider];
+        };
+
+        expect(await who("unknown")).toBe("Alice");
+        expect(await who("codex")).toEqual(["Daniel", "macos"]);
+        expect(await who("grok")).toEqual(["Samantha", "xai"]);
+        expect(await who("claude", { voice: "Daniel" })).toEqual(["Samantha", "macos"]);
+        expect(await who("codex", { voice: "alice" })).toBe("Alice");
+        expect(await who("claude", { provider: "xai" })).toEqual(["Samantha", "macos"]);
+        expect(await who("claude", { provider: "zonos3" })).toBe("Alice");
+        expect(await who("claude", { dropsVoice: true })).toEqual(["Samantha", "macos"]);
+    });
+
+    test("an account that does not hold the voice is refused, and never replaced by the one that does", async () => {
+        const manager = new SayConfigManager();
+        const { learner } = playedElevenLabs();
+        saveVoice(
+            {
+                ...getLearnedVoice((await learnedHere("Bob")).id),
+                id: "alice-held",
+                name: "Alice",
+                provider: learner.provider,
+                held: { accountId: "acc_a", voiceId: "v_alice" },
+            },
+            []
+        );
+        await speakForSay({ app: "claude", id: "alice-held", manager });
+        const account = (id: string) => ({ id, name: id, provider: "elevenlabs" as const });
+
+        expect((await saySpeaker({ app: "claude", typed: { account: account("acc_a") }, manager })).learned?.name).toBe(
+            "Alice"
+        );
+        for (const typed of [{ account: account("acc_b") }, { account: account("acc_b"), voice: "Alice" }]) {
+            await expect(saySpeaker({ app: "claude", typed, manager })).rejects.toThrow(
+                "acc_b does not hold the voice"
+            );
+        }
+        // A voice of this Mac needs no account, so an account means a voice of its own with that name.
+        expect((await saySpeaker({ typed: { account: account("acc_b"), voice: "Bob" }, manager })).learned).toBeNull();
+    });
+
+    test("a saved name brings its provider along, and another voice takes the learned one away whole", async () => {
+        const manager = new SayConfigManager();
+        await manager.patchApp("default", { provider: "macos" });
+        await manager.patchApp("claude", { voice: "eve", provider: "xai", volume: 0.4 });
+        const { id } = await learnedHere();
+        const claude = async () => (await sayProfiles(manager)).find(({ app }) => app === "claude")?.speaksWith;
+
+        await changeSayProfile({ app: "claude", patch: { voice: "Alice", volume: 0.3 }, manager });
+        expect(await manager.getApp("claude")).toMatchObject({ voice: id, provider: "zonos3", volume: 0.3 });
+        await changeSayProfile({ app: "claude", patch: { rate: 1.2 }, manager });
+        expect(await claude()).toBe("Alice");
+        await changeSayProfile({ app: "claude", patch: { voice: "ara" }, manager });
+        expect(await claude()).toBe("ara, xAI");
+        await changeSayProfile({ app: "claude", patch: { voice: "Alice" }, manager });
+        await changeSayProfile({ app: "claude", patch: {}, unset: ["voice"], manager });
+        expect(await manager.getApp("claude")).toMatchObject({ voice: null, provider: "xai", volume: 0.3 });
+    });
+
+    test("a forgotten voice leaves a system voice of its name alone, and stays when a profile could not go back", async () => {
+        const manager = new SayConfigManager();
+        await manager.patchApp("default", { provider: "macos" });
+        await manager.patchApp("work", { voice: "Zuzana" });
+        const first = await learnedHere("Zuzana");
+        await forgetAtDesk(first.id, () => fakeLearner().learner);
+        expect(await new SayConfigManager().getApp("work")).toMatchObject({ voice: "Zuzana" });
+
+        const { id } = await learnedHere();
+        await speakForSay({ app: "claude", id, manager: new SayConfigManager() });
+        writeFileSync(voiceSettingsPath(), "{");
+        await expect(forgetAtDesk(id, () => fakeLearner().learner)).rejects.toThrow();
+        expect(listLearnedVoices().map((voice) => voice.id)).toEqual([id]);
     });
 
     test("a profile whose voice was taken away by hand says so", async () => {

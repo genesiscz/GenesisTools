@@ -8,6 +8,9 @@ import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import { APPROVAL_TIMEOUT_MS } from "@genesiscz/utils/ai/gate/approve";
 import { ai } from "@genesiscz/utils/ai/tasks/facade";
 import { queryUsage } from "@genesiscz/utils/ai/usage";
+import { speakForSay } from "@genesiscz/utils/ai/voices/say-voice";
+import { saveVoice } from "@genesiscz/utils/ai/voices/store";
+import type { LearnedVoice } from "@genesiscz/utils/ai/voices/types";
 import { env } from "@genesiscz/utils/env";
 import {
     _resetMasterKeyProviders,
@@ -24,6 +27,7 @@ import {
     SayAccountError,
     sayAccountKey,
 } from "./credential";
+import { speakWithProfile } from "./speak";
 
 // A copy: `mock.module` rewrites the live namespace, and the fake below calls the real execTool through it.
 const realCli = { ...(await import("@genesiscz/utils/cli")) };
@@ -407,6 +411,74 @@ describe("tools say --account", () => {
             modelId: "xai-tts",
             meta: { kind: "tts", characters: 5 },
         });
+    });
+});
+
+describe("speakWithProfile with a learned voice", () => {
+    const learned = (voice: Pick<LearnedVoice, "id" | "provider" | "model" | "held">): void =>
+        saveVoice(
+            {
+                version: 1,
+                name: "Alice",
+                way: "test",
+                language: "cs",
+                learnedAt: "2026-12-30T12:00:00.000Z",
+                recording: { sha256: "0".repeat(64), seconds: 20 },
+                consent: { by: "person", kind: "own-voice", at: "2026-12-30T12:00:00.000Z" },
+                ...voice,
+            },
+            []
+        );
+
+    test("a voice of this Mac speaks for its profile, and the voice of macOS when it cannot", async () => {
+        learned({ id: "alice-1", provider: "zonos3", model: "zonos3-mini" });
+        await speakForSay({ app: "work", id: "alice-1" });
+        const speak = spyOn(ai, "speak").mockResolvedValue(undefined);
+
+        try {
+            await speakWithProfile({ text: "Ahoj", app: "work" });
+            expect(speak.mock.calls.map(([, how]) => [how?.provider, how?.voice, how?.language])).toEqual([
+                ["zonos3", "alice-1", "auto"],
+            ]);
+
+            speak.mockRejectedValueOnce(new Error("The program is not here"));
+            await speakWithProfile({ text: "Ahoj", app: "work" });
+            expect(speak.mock.calls.slice(1).map(([, how]) => [how?.provider, how?.voice])).toEqual([
+                ["zonos3", "alice-1"],
+                ["local", undefined],
+            ]);
+        } finally {
+            speak.mockRestore();
+        }
+    });
+
+    test("a voice that an account holds speaks with the key of that account, which books it", async () => {
+        const key = "elevenlabs-fixture-from-vault";
+        await addAccounts([await vaultAccount({ id: "acc_voice", name: "voice", provider: "elevenlabs", key })]);
+        freshProcess();
+        learned({
+            id: "alice-2",
+            provider: "elevenlabs",
+            model: "eleven_v3",
+            held: { accountId: "acc_voice", voiceId: "v_alice" },
+        });
+        await speakForSay({ app: "work", id: "alice-2" });
+        const speak = spyOn(ai, "speak").mockImplementation(async (_text, how) => how?.onAudio?.());
+
+        try {
+            await speakWithProfile({ text: "Ahoj", app: "work" });
+            const [, how] = speak.mock.calls[0] ?? [];
+            expect([how?.provider, how?.voice, how?.apiKey]).toEqual(["elevenlabs", "v_alice", key]);
+            expect(speak).toHaveBeenCalledTimes(1);
+            const range = {
+                from: new Date(Date.now() - 86_400_000).toISOString(),
+                to: new Date(Date.now() + 86_400_000).toISOString(),
+            };
+            const { events } = queryUsage({ ...range, app: "say", accountId: "acc_voice" });
+            expect(events).toMatchObject([{ provider: "elevenlabs", modelId: "eleven_v3" }]);
+        } finally {
+            speak.mockRestore();
+        }
     });
 });
 

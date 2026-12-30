@@ -1,8 +1,11 @@
+import { logger } from "@genesiscz/utils/logger";
 import {
     DEFAULT_APP_NAME,
+    resolveOver,
     type SayAppConfig,
     SayConfigManager,
     type SayProvider,
+    type SettableField,
 } from "@genesiscz/utils/macos/SayConfigManager";
 import { forgetVoice } from "./learn";
 import type { SayProfile } from "./schemas";
@@ -60,6 +63,84 @@ const SAVED = { voice: false, provider: false } as const;
 /** The fields of a profile that say who speaks. The others (volume, mute) stay as they are. */
 const SPEAKS = ["voice", "provider", "account", "model", "language"] as const satisfies readonly (keyof SayAppConfig)[];
 
+const NOBODY = Object.fromEntries(SPEAKS.map((field) => [field, null]));
+
+/** One of these in a profile, or typed for one message, means somebody else than the learned voice that is there. */
+const NAMES_A_SPEAKER = ["voice", "provider", "account"] as const satisfies readonly (keyof SayAppConfig)[];
+
+/**
+ * Whether somebody gave the profile a learned voice, which always writes the provider too. ZONOS3 speaks only with learned
+ * voices, so a profile that names it had one, also when the voice is gone by now.
+ */
+const isLearnedSpeaker = (profile: SayAppConfig): boolean =>
+    profile.provider === "zonos3" || (Boolean(profile.provider) && learnedFor(profile, SAVED) !== null);
+
+/** The profile as it was before it got a learned voice, whose provider and account fit no other voice. */
+function withoutLearned(profile: SayAppConfig): SayAppConfig {
+    if (!isLearnedSpeaker(profile)) {
+        return profile;
+    }
+
+    let before: Record<string, unknown> = {};
+
+    try {
+        before = readVoiceSettings().sayBefore[profile.name] ?? {};
+    } catch (error) {
+        logger.warn({ error, profile: profile.name }, "[voices] what this profile spoke with before cannot be read");
+    }
+
+    return Object.assign({ ...profile }, NOBODY, before);
+}
+
+/** What somebody typed for one message. */
+export interface TypedSpeaker {
+    voice?: string;
+    provider?: SayProvider;
+    account?: { id: string; name: string; provider: SayProvider };
+    /** The profile loses its own voice with this call. */
+    dropsVoice?: boolean;
+}
+
+/**
+ * Who speaks for a profile: the one answer for `tools say`, for the callers of `speakWithProfile` and for the Voices window.
+ * With `learned` that voice speaks, with the provider, model and account that it brings. Without it the profile does, and
+ * nothing in there comes from a learned voice.
+ */
+export async function saySpeaker({
+    app = DEFAULT_APP_NAME,
+    typed = {},
+    manager = new SayConfigManager(),
+}: {
+    app?: string;
+    typed?: TypedSpeaker;
+    manager?: SayConfigManager;
+} = {}): Promise<{ profile: SayAppConfig; learned: SayVoice | null }> {
+    const base = await manager.getDefaultApp();
+    const own = app === DEFAULT_APP_NAME ? undefined : await manager.getApp(app);
+    const over = (top: SayAppConfig, under: SayAppConfig) => ({
+        ...(own ? resolveOver(top, under) : under),
+        name: app,
+    });
+    const isNamed = NAMES_A_SPEAKER.some((field) => own?.[field] != null);
+    const saved = over(own ?? base, isNamed ? withoutLearned(base) : base);
+    const provider = typed.provider ?? typed.account?.provider;
+    const found = typed.voice
+        ? learnedFor({ voice: typed.voice, provider }, { voice: true, provider: Boolean(provider) })
+        : typed.dropsVoice
+          ? null
+          : learnedFor(saved, SAVED);
+    const learned = found && (!provider || provider === found.provider) ? found : null;
+
+    if (learned && typed.account && typed.account.id !== learned.account) {
+        throw new Error(
+            `the account ${typed.account.name} does not hold the voice ${learned.name}, another account does`
+        );
+    }
+
+    const isOther = Boolean(typed.voice || provider || typed.dropsVoice);
+    return { profile: !learned && isOther ? over(withoutLearned(own ?? base), withoutLearned(base)) : saved, learned };
+}
+
 const PROVIDER_NAMES: Readonly<Record<SayProvider, string>> = {
     macos: "macOS",
     xai: "xAI",
@@ -75,18 +156,17 @@ function wordsOf({ voice, provider }: Speaks): string {
 
 export async function sayProfiles(manager = new SayConfigManager()): Promise<SayProfile[]> {
     const rows = (await manager.listApps()).map(async ({ name }): Promise<SayProfile> => {
-        const speaks = await manager.resolveApp(name);
-        const learned = learnedFor(speaks, SAVED);
+        const { profile, learned } = await saySpeaker({ app: name, manager });
         const own = await manager.getApp(name);
         const asDefault = name !== DEFAULT_APP_NAME && !own?.voice && !own?.provider;
-        return { app: name, speaksWith: learned?.name ?? wordsOf(speaks), voiceId: learned?.id ?? null, asDefault };
+        return { app: name, speaksWith: learned?.name ?? wordsOf(profile), voiceId: learned?.id ?? null, asDefault };
     });
     return Promise.all(rows);
 }
 
 /**
  * Ends a learned voice. Each profile that spoke with it speaks with what it had before, so no message of a tool falls
- * silent. A voice that could not be ended at its service keeps its profiles.
+ * silent. A voice that could not be ended at its service keeps its profiles, and one whose profiles could not go back stays.
  */
 export async function endVoice({
     id,
@@ -97,9 +177,16 @@ export async function endVoice({
     learner?: VoiceLearner;
     manager?: SayConfigManager;
 }): Promise<void> {
-    const spoken = (await manager.listApps())
-        .filter((app) => learnedFor(app, SAVED)?.id === id)
-        .map(({ name }) => name);
+    const spoken: string[] = [];
+
+    for (const { name, voice } of await manager.listApps()) {
+        if (voice && (await saySpeaker({ app: name, manager })).learned?.id === id) {
+            spoken.push(name);
+        }
+    }
+
+    // It throws when it cannot be read, and then the voice is still there.
+    readVoiceSettings();
     await forgetVoice(id, learner);
 
     for (const app of spoken) {
@@ -118,7 +205,6 @@ export async function speakForSay({
     manager?: SayConfigManager;
 }): Promise<void> {
     const now = await manager.getApp(app);
-    const own = now ? learnedFor(now, SAVED) : null;
 
     if (id === null) {
         const before = readVoiceSettings().sayBefore[app];
@@ -130,11 +216,48 @@ export async function speakForSay({
 
     const { voice, provider, account } = asSayVoice(getLearnedVoice(id));
 
+    const has = now?.voice ? (await saySpeaker({ app, manager })).learned : null;
+
     // From one learned voice to another, what was there before both of them stays the way back.
-    if (!own) {
+    if (!has) {
         const before = Object.fromEntries(SPEAKS.map((field) => [field, now?.[field] ?? null]));
         changeVoiceSettings((settings) => ({ ...settings, sayBefore: { ...settings.sayBefore, [app]: before } }));
     }
 
     await manager.patchApp(app, { voice, provider, account, model: null, language: null });
+}
+
+/**
+ * Saves a change that somebody typed for a profile. The name of a learned voice brings its provider and its account along.
+ * Another voice than the learned one of the profile starts from what was there before that one.
+ */
+export async function changeSayProfile({
+    app,
+    patch,
+    unset = [],
+    manager = new SayConfigManager(),
+}: {
+    app: string;
+    patch: Partial<Omit<SayAppConfig, "name">>;
+    unset?: readonly SettableField[];
+    manager?: SayConfigManager;
+}): Promise<void> {
+    const typed = { voice: true, provider: Boolean(patch.provider) };
+    const learned = patch.voice ? learnedFor({ voice: patch.voice, provider: patch.provider }, typed) : null;
+
+    if (learned) {
+        const { voice: _voice, provider: _provider, account: _account, model: _model, ...rest } = patch;
+        await speakForSay({ app, id: learned.id, manager });
+        await manager.patchApp(app, rest);
+    } else {
+        const now = await manager.getApp(app);
+
+        if (now && isLearnedSpeaker(now) && NAMES_A_SPEAKER.some((name) => patch[name] || unset.includes(name))) {
+            await speakForSay({ app, id: null, manager });
+        }
+
+        await manager.patchApp(app, patch);
+    }
+
+    await manager.unsetAppFields(app, unset);
 }

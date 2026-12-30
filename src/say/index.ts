@@ -8,7 +8,7 @@ import { getProvidersForTask } from "@genesiscz/utils/ai/providers";
 import { ai } from "@genesiscz/utils/ai/tasks/facade";
 import { Synthesizer } from "@genesiscz/utils/ai/tasks/Synthesizer";
 import type { AIProviderType } from "@genesiscz/utils/ai/types.ts";
-import { learnedFor } from "@genesiscz/utils/ai/voices/say-voice";
+import { changeSayProfile, type SayVoice, saySpeaker } from "@genesiscz/utils/ai/voices/say-voice";
 import { playBuffer } from "@genesiscz/utils/audio/playback";
 import { launcherConfigArgs } from "@genesiscz/utils/bun/launcher-config";
 import { runTool } from "@genesiscz/utils/cli";
@@ -159,7 +159,19 @@ const program = new Command()
         // Save-only invocation: --save without text. Persist and exit, do not speak,
         // do not enter interactive mode.
         if (opts.save && text == null) {
-            await applySave({ mgr, app: saveApp as string, patch: patch as Partial<SayAppConfig>, unsetList });
+            const chosen = opts.voice && opts.account ? await chooseSpeaker({ mgr, opts, unsetList }) : null;
+
+            if (chosen?.error) {
+                out.error(pc.red(`[say] --account: ${chosen.error}`));
+                process.exit(1);
+            }
+
+            await changeSayProfile({
+                app: saveApp as string,
+                patch: patch as Partial<SayAppConfig>,
+                unset: unsetList,
+                manager: mgr,
+            });
             out.println(pc.green(`[say] saved profile "${saveApp}"`));
             return;
         }
@@ -226,7 +238,7 @@ const program = new Command()
             tryRecordCall(request, await captureCallerContext(), "started");
         }
 
-        const effective = await resolveEffective({ mgr, opts, unsetList });
+        const { effective, asked, error: unfit } = await chooseSpeaker({ mgr, opts, unsetList });
         const effectiveForRun: EffectiveSettings = { ...effective };
         let provider: SayProvider = effective.provider ?? "macos";
         let fallbackFrom: SayProvider | null = null;
@@ -234,10 +246,8 @@ const program = new Command()
 
         // The account decides the provider, so it is found before the text overrides run. No key
         // is read here: a phrase routed to macos below must never cost a gate prompt.
-        if (effective.account) {
-            const found = await findSayAccount(effective.account).catch((err: unknown) =>
-                err instanceof Error ? err : new Error(String(err))
-            );
+        if (effective.account || unfit) {
+            const found = unfit ? new Error(unfit) : (asked ?? (await findAccount(effective.account as string)));
             const mismatch =
                 !(found instanceof Error) && isFromCLI(cmd, "provider") && opts.provider !== found.provider
                     ? `--provider ${opts.provider} does not match account ${found.entry.name} (${found.provider})`
@@ -411,7 +421,7 @@ const program = new Command()
         }
 
         if (opts.save && saveApp && patch) {
-            await applySave({ mgr, app: saveApp, patch, unsetList });
+            await changeSayProfile({ app: saveApp, patch, unset: unsetList, manager: mgr });
             out.println(pc.green(`[say] saved profile "${saveApp}"`));
         }
     });
@@ -452,8 +462,9 @@ program
 
 registerCallLogCommands(program);
 
-// They load the drivers that learn a voice, so only the calls that need them pay for that: `say voice …` and the help.
-if (process.argv[2] === "voice" || process.argv.some((arg) => arg === "--help" || arg === "-h")) {
+// They load the drivers that learn a voice, so only the calls that need them pay for that: `say voice …`, also behind an
+// option of `say`, and the help. A message with one of these words only loads more.
+if (process.argv.slice(2).some((arg) => arg === "voice" || arg === "--help" || arg === "-h")) {
     const { registerVoiceCommands } = await import("@genesiscz/utils/ai/voices/commands");
     registerVoiceCommands(program);
 }
@@ -902,33 +913,44 @@ function buildPatchFromCLI(cmd: Command, opts: SayOptions): Partial<SayAppConfig
     return patch;
 }
 
-async function applySave(args: {
-    mgr: SayConfigManager;
-    app: string;
-    patch: Partial<SayAppConfig>;
-    unsetList: SettableField[];
-}): Promise<void> {
-    const { mgr, app, patch, unsetList } = args;
+const findAccount = (selector: string): Promise<SayAccount | Error> =>
+    findSayAccount(selector).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
 
-    if (Object.keys(patch).length > 0) {
-        await mgr.patchApp(app, patch);
-    } else if (unsetList.length === 0) {
-        // Edge: --save with no flags and no --unset → ensure the app exists.
-        await mgr.patchApp(app, {});
-    }
-
-    if (unsetList.length > 0) {
-        await mgr.unsetAppFields(app, unsetList);
-    }
-}
-
-async function resolveEffective(args: {
+/** The settings of this message, and the account that was typed. `error`: that account is not there or does not fit the voice. */
+async function chooseSpeaker(args: {
     mgr: SayConfigManager;
     opts: SayOptions;
     unsetList: SettableField[];
-}): Promise<EffectiveSettings> {
+}): Promise<{ effective: EffectiveSettings; asked: SayAccount | null; error: string | null }> {
     const { mgr, opts, unsetList } = args;
-    const profile = await mgr.resolveApp(opts.app);
+    const found = opts.account ? await findAccount(opts.account) : null;
+    const asked = found instanceof Error ? null : found;
+    const typed = {
+        voice: typeof opts.voice === "string" ? opts.voice : undefined,
+        provider: opts.provider,
+        account: asked ? { id: asked.entry.id, name: asked.entry.name, provider: asked.provider } : undefined,
+        dropsVoice: unsetList.includes("voice") || unsetList.includes("provider"),
+    };
+
+    try {
+        const speaker = await saySpeaker({ app: opts.app, typed, manager: mgr });
+        const error = found instanceof Error ? found.message : null;
+        return { effective: settingsOf({ ...speaker, opts, unsetList }), asked, error };
+    } catch (err) {
+        const { profile } = await saySpeaker({ app: opts.app, manager: mgr });
+        const error = err instanceof Error ? err.message : String(err);
+        return { effective: settingsOf({ profile, learned: null, opts, unsetList }), asked, error };
+    }
+}
+
+function settingsOf(args: {
+    profile: SayAppConfig;
+    learned: SayVoice | null;
+    opts: SayOptions;
+    unsetList: SettableField[];
+}): EffectiveSettings {
+    const { learned, opts, unsetList } = args;
+    const profile = { ...args.profile };
 
     for (const f of unsetList) {
         delete profile[f];
@@ -944,7 +966,6 @@ async function resolveEffective(args: {
         language: opts.language ?? profile.language ?? null,
         account: opts.account ?? profile.account ?? null,
     };
-    const learned = learnedFor(effective, { voice: typeof opts.voice === "string", provider: Boolean(opts.provider) });
 
     if (!learned) {
         return effective;
@@ -1326,14 +1347,7 @@ async function editAppFields(mgr: SayConfigManager, app: string): Promise<void> 
         return;
     }
 
-    if (Object.keys(patch).length > 0) {
-        await mgr.patchApp(app, patch);
-    }
-
-    if (clearList.length > 0) {
-        await mgr.unsetAppFields(app, clearList);
-    }
-
+    await changeSayProfile({ app, patch, unset: clearList, manager: mgr });
     p.log.success(`Saved "${app}".`);
 }
 

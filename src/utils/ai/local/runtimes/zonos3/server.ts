@@ -187,8 +187,11 @@ export function createZonos3Server(options: Zonos3ServerOptions): Zonos3Server {
     return {
         address: () => (running ? { url: running.url, token: running.token, pid: running.proc.pid } : null),
         stop,
-        // The sentence that comes next says why the program did not start.
-        warm: () => void using(async () => undefined).catch(() => undefined),
+        // The sentence that comes next says why the program did not start. When none comes, only the log does.
+        warm: () =>
+            void using(async () => undefined).catch((error) =>
+                logger.debug({ error }, "[zonos3] the program did not start ahead of its first sentence")
+            ),
         generate: (body) =>
             using(async (server) => {
                 const response = await fetch(`${server.url}/v2/generate`, {
