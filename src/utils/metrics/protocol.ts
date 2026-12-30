@@ -61,6 +61,7 @@ export const queryParamsSchema = filterSchema.extend({
     aggregates: z.array(z.enum(METRIC_AGGREGATES)).optional(),
     sort: z.object({ by: z.string(), descending: z.boolean() }).optional(),
     limit: z.number().int().positive().optional(),
+    context: z.array(z.string()).optional(),
 });
 
 export const eventsParamsSchema = filterSchema.extend({

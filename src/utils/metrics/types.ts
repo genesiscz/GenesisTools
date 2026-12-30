@@ -151,6 +151,11 @@ export interface MetricQuery extends MetricFilter {
     sort?: { by: string; descending: boolean };
     /** Default 50. */
     limit?: number;
+    /**
+     * Names of numbers in an event's context to show per group: added up, or the largest when the metric's keep rule
+     * says `max`. `sort.by` takes one as `context.<name>`.
+     */
+    context?: string[];
 }
 
 export interface MetricEventsQuery extends MetricFilter {
@@ -179,6 +184,8 @@ export interface MetricQueryRow {
     values: Partial<Record<MetricAggregate, number | null>>;
     /** Only when the query groups by `checkpoint` and nothing else: the span the group covers. */
     span?: CheckpointSpan;
+    /** With the query's `context`: each name's number in this group; null when nothing holds one. */
+    context?: Record<string, number | null>;
     /** With `span`: each asked count and sum per day of the span; null for a span of no time. */
     perDay?: Partial<Record<RateAggregate, number | null>>;
 }
@@ -194,6 +201,10 @@ export interface MetricQueryResult {
     ms: number;
     /** What the answer cannot say exactly, when days of the range are removed. */
     notes?: string[];
+    /** The query's `context` names. */
+    context?: string[];
+    /** Those of `context` that show the largest number, not the sum. */
+    contextMax?: string[];
 }
 
 /** One single event with its context, as `events` answers it. */

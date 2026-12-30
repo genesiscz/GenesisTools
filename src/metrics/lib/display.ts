@@ -52,6 +52,7 @@ export function printQuery(result: MetricQueryResult): void {
         ...result.groupBy,
         ...(spans ? ["from", "to", "days"] : []),
         ...result.aggregates,
+        ...(result.context ?? []).map((name) => (result.contextMax?.includes(name) ? `max ${name}` : `Σ ${name}`)),
         ...rates.map((name) => `${name}/day`),
     ]);
 
@@ -66,6 +67,7 @@ export function printQuery(result: MetricQueryResult): void {
                   ]
                 : []),
             ...result.aggregates.map((aggregate) => number(row.values[aggregate])),
+            ...(result.context ?? []).map((name) => number(row.context?.[name])),
             ...rates.map((name) => number(row.perDay?.[name])),
         ]);
     }

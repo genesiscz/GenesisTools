@@ -131,6 +131,38 @@ describe("metrics keep pass", () => {
         });
     });
 
+    test("context numbers over removed and present days equal an untouched store's, and sort the rows", async () => {
+        const store = seeded();
+        const untouched = seeded();
+        const context = ["count", "max"];
+        const by = (extra: Partial<MetricQuery>) => ({ groupBy: ["kind"], context, ...extra });
+        const sorted = by({ sort: { by: "context.count", descending: true }, limit: 2 });
+        const plain = run(untouched, sorted);
+        await store.prune({ now: NOW });
+        const pick = (result: MetricQueryResult) => result.rows.map((row) => [row.group.kind, row.context]);
+
+        expect(pick(run(store, sorted))).toEqual(pick(plain));
+        expect(plain.rows).toHaveLength(2);
+        expect(plain.rows[0]?.context?.count).toBeGreaterThanOrEqual(plain.rows[1]?.context?.count ?? 0);
+        expect(plain.contextMax).toEqual(["max"]);
+        const all = run(untouched, { context }).rows[0]?.context;
+        const brute = events().filter((each) => each.metric === "burst.ms");
+        expect(all).toEqual({
+            count: brute.reduce((sum, each) => sum + (each.context as { count: number }).count, 0),
+            max: Math.max(...brute.map((each) => (each.context as { max: number }).max)),
+        });
+        expect(run(store, { context }).rows[0]?.context).toEqual(all);
+        expect(run(store, { context }).notes?.join(" ")).not.toContain("do not hold");
+
+        const missing = run(store, { context: ["draws"] });
+        expect(missing.rows[0]?.context).toEqual({ draws: null });
+        expect(missing.notes?.join(" ")).toContain("do not hold context draws");
+        expect(() => run(store, { context: ["a'b"] })).toThrow(MetricsInputError);
+
+        const ruleless = seeded(false);
+        expect(run(ruleless, { context: ["count"] }).rows[0]?.context?.count).toBe(all?.count);
+    });
+
     test("a dim the totals do not keep reads (not kept), a where on it and a partial day say so", async () => {
         const store = seeded();
         const all = run(store).rows[0]?.values.count ?? 0;

@@ -22,13 +22,14 @@ import {
     MetricsInputError,
 } from "./dims";
 import { applyKeepDay, dayStart, type KeepDayOptions, keepInForce, planKeep, producerKeepOf, userKeepOf } from "./keep";
-import { daysText, queryWithTotals, removedDaysIn } from "./keep-query";
+import { addContext, CONTEXT_SORT, daysText, queryWithTotals, removedDaysIn, sortRows } from "./keep-query";
 import { METRICS_MIGRATION_SCOPE, METRICS_MIGRATIONS } from "./migrations";
 import {
     type AggregateOptions,
     buildAggregateSql,
     buildEventsSql,
     buildFirstAtSql,
+    type ContextField,
     dimIndexName,
     dimIndexSql,
     namesCheckpoint,
@@ -615,12 +616,26 @@ export class MetricsStore {
             aggregates: query.aggregates?.length ? [...new Set(query.aggregates)] : (["count", "sum"] as const),
         };
 
+        const names = [...new Set(query.context ?? [])].map(assertDimName);
+        const { kept, fields } = this.contextFields(id, names);
+        const sortsContext =
+            query.sort?.by.startsWith(CONTEXT_SORT) === true &&
+            names.includes(query.sort.by.slice(CONTEXT_SORT.length));
+        // With context numbers the rows are sorted and limited after those are on them, so SQL gives every group.
+        const sqlQuery = names.length > 0 && sortsContext ? { ...query, sort: undefined } : query;
         // Built even for an unknown metric, so a bad dim name or sort key is refused the same way.
-        const built = buildAggregateSql(id ?? 1, query, { ...this.aggregateOptions(id), checkpoints: marks });
+        const built = buildAggregateSql(id ?? 1, sqlQuery, {
+            ...this.aggregateOptions(id),
+            checkpoints: marks,
+            unlimited: names.length > 0,
+        });
+        const max = fields.filter((field) => field.how === "max").map((field) => field.name);
+        const shown = names.length > 0 ? { context: names, ...(max.length ? { contextMax: max } : {}) } : {};
 
         if (id === undefined) {
             return {
                 ...base,
+                ...shown,
                 aggregates: [...base.aggregates],
                 rows: [],
                 known: false,
@@ -640,6 +655,13 @@ export class MetricsStore {
                     built.aggregates.map((aggregate) => [aggregate.name, numberOrNull(row[aggregate.alias])])
                 ),
             }));
+
+            if (names.length > 0) {
+                const { declared } = this.aggregateOptions(id);
+                const context = { metricId: id, query, groups: base.groupBy, marks, declared, fields, days: [] };
+                addContext(this.db, rows, context);
+                rows = sortRows(rows, query, { groups: base.groupBy, aggregates: base.aggregates });
+            }
         } else {
             ({ rows, notes } = queryWithTotals(this.db, query, {
                 metricId: id,
@@ -648,6 +670,8 @@ export class MetricsStore {
                 groups: base.groupBy,
                 aggregates: base.aggregates,
                 declared: this.aggregateOptions(id).declared,
+                fields,
+                kept,
             }));
         }
 
@@ -657,11 +681,30 @@ export class MetricsStore {
                 : rows;
         return {
             ...base,
+            ...shown,
             aggregates: [...base.aggregates],
             rows: spanned,
             known: true,
             ms: performance.now() - started,
             ...(notes ? { notes } : {}),
+        };
+    }
+
+    /** How each asked context number joins (the rule's `max`, else added up), and the names the rule keeps. */
+    private contextFields(
+        id: number | undefined,
+        names: readonly string[]
+    ): { kept: string[]; fields: ContextField[] } {
+        const row =
+            id === undefined || names.length === 0
+                ? null
+                : this.db
+                      .query<{ keep_json: string | null }, [number]>("SELECT keep_json FROM metrics WHERE id = ?")
+                      .get(id);
+        const rule = producerKeepOf(row?.keep_json ?? null)?.context ?? {};
+        return {
+            kept: Object.keys(rule),
+            fields: names.map((name) => ({ name, how: rule[name] ?? "sum" })),
         };
     }
 

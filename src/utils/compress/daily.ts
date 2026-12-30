@@ -11,6 +11,7 @@ import { carrySavedEntries } from "@genesiscz/utils/fs/identity-cache";
 import { isInTemporaryFolder } from "@genesiscz/utils/fs/temp-folder";
 import { logger } from "@genesiscz/utils/logger";
 import { dayLogDigestsDir, dayOfPlainDayLog } from "@genesiscz/utils/logger/day-logs";
+import type { MetricsParams } from "@genesiscz/utils/metrics/protocol";
 import { openMetricsService } from "@genesiscz/utils/metrics/service-client";
 import { metricsDbPath } from "@genesiscz/utils/metrics/spool";
 import { MetricsStore } from "@genesiscz/utils/metrics/store";
@@ -166,18 +167,34 @@ export interface DailyPassReport {
 /** A first pass over a large store takes minutes; the usual two minutes of a call would give up on it. */
 const KEEP_TIMEOUT_MS = 60 * 60_000;
 
-/**
- * The daily pass's `metrics-keep` step: `tools metrics prune` without `--before` and `--compact`, when a metric has a
- * keep rule. The store file is read first, so a machine without a rule starts no service. Never in a test or in a
- * temporary home, and never throws.
- */
-export async function runMetricsKeepStep(): Promise<MetricPruneResult | null> {
-    const path = metricsDbPath();
+/** `tools metrics prune` through the service, started when none runs. */
+async function pruneThroughService(params: MetricsParams<"prune">): Promise<MetricPruneResult | null> {
+    const opened = await openMetricsService({ start: true });
 
-    if (isTestProcess() || isInTemporaryFolder(path)) {
+    if (opened.status !== "connected") {
+        logger.warn({ reason: opened.reason }, "[compress] daily pass, metrics-keep did not start");
         return null;
     }
 
+    try {
+        return await opened.client.call("prune", params, { timeoutMs: KEEP_TIMEOUT_MS });
+    } finally {
+        opened.client.close();
+    }
+}
+
+/**
+ * The daily pass's `metrics-keep` step: `tools metrics prune` without `--before` and `--compact`, when a metric has a
+ * keep rule. The store file at `path` is read first, so a machine without a rule starts no service. Never throws. The
+ * caller keeps it out of a test and of a temporary home.
+ */
+export async function runMetricsKeepStep({
+    path,
+    prune = pruneThroughService,
+}: {
+    path: string;
+    prune?: (params: MetricsParams<"prune">) => Promise<MetricPruneResult | null>;
+}): Promise<MetricPruneResult | null> {
     try {
         const store = MetricsStore.openReadOnly(path);
         const ruled = store?.keepRules().some((rule) => rule.keep !== undefined) ?? false;
@@ -187,23 +204,16 @@ export async function runMetricsKeepStep(): Promise<MetricPruneResult | null> {
             return null;
         }
 
-        const opened = await openMetricsService({ start: true });
+        const result = await prune({});
 
-        if (opened.status !== "connected") {
-            logger.warn({ reason: opened.reason }, "[compress] daily pass, metrics-keep did not start");
-            return null;
-        }
-
-        try {
-            const result = await opened.client.call("prune", {}, { timeoutMs: KEEP_TIMEOUT_MS });
+        if (result) {
             logger.info(
                 { moved: result.moved, failed: result.failed },
                 "[compress] daily pass, metrics-keep: old single events moved into daily totals"
             );
-            return result;
-        } finally {
-            opened.client.close();
         }
+
+        return result;
     } catch (err) {
         logger.error({ err }, "[compress] daily pass, metrics-keep failed; it removes nothing before it is totalled");
         return null;
@@ -302,6 +312,9 @@ async function compressDailyTargets(options: {
         "[compress] daily pass finished"
     );
     const objectStore = await runObjectStoreStep({ now, ...options.objects });
-    const metricsKeep = await runMetricsKeepStep();
+    const path = metricsDbPath();
+    // A test and a temporary home are sandboxes: a service started there outlives its own program files.
+    const sandbox = isTestProcess() || isInTemporaryFolder(path);
+    const metricsKeep = sandbox ? null : await runMetricsKeepStep({ path });
     return { compression: reports, objectStore, metricsKeep };
 }

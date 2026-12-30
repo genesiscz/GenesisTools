@@ -4,10 +4,14 @@ import { addHistogram, type Histogram, histogramPercentile } from "./histogram";
 import { DAY_MS, dayStart } from "./keep";
 import {
     type BuiltSql,
+    buildContextDaysSql,
+    buildContextSql,
     buildLabelWhereSql,
     buildRawPartSql,
+    buildTotalsContextSql,
     buildTotalsPartSql,
     buildUnkeptDaysSql,
+    type ContextField,
     NOT_KEPT,
     type PartKind,
     percentileOf,
@@ -54,6 +58,10 @@ interface Group {
 
 function groupValueOf(value: unknown): DimValue {
     return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? value : null;
+}
+
+function keyOf(values: readonly DimValue[]): string {
+    return values.map((value) => `${typeof value}:${String(value)}`).join("\u0000");
 }
 
 /** SQLite's order of one column: NULL, then numbers, then text. */
@@ -133,6 +141,9 @@ export interface TotalsQueryContext {
     aggregates: readonly MetricAggregate[];
     /** The metric's declared (indexed) dims. */
     declared: readonly string[];
+    /** The context numbers asked for, and the names the metric's rule keeps in a daily total. */
+    fields: readonly ContextField[];
+    kept: readonly string[];
 }
 
 export function queryWithTotals(
@@ -149,7 +160,7 @@ export function queryWithTotals(
     const read = (built: BuiltSql): void => {
         for (const row of db.query<Record<string, unknown>, typeof built.params>(built.sql).all(...built.params)) {
             const values = groups.map((_, index) => groupValueOf(row[`g${index}`]));
-            const key = values.map((value) => `${typeof value}:${String(value)}`).join("\u0000");
+            const key = keyOf(values);
             let group = merged.get(key);
 
             if (!group) {
@@ -237,11 +248,94 @@ export function queryWithTotals(
         group: Object.fromEntries(groups.map((name, index) => [name, group.values[index] ?? null])),
         values: Object.fromEntries(aggregates.map((aggregate) => [aggregate, aggregateValue(group, aggregate)])),
     }));
+    if (context.fields.length > 0) {
+        addContext(db, rows, { ...context, query, days });
+
+        for (const { name } of days.length > 0 ? context.fields : []) {
+            const built = buildContextDaysSql(metricId, name, days);
+            const held = db.query<{ days: number }, typeof built.params>(built.sql).get(...built.params)?.days ?? 0;
+
+            if (!context.kept.includes(name) || held === 0) {
+                notes.push(`daily totals do not hold context ${name}: of those removed days nothing counts for it`);
+            }
+        }
+    }
+
+    return { rows: sortRows(rows, query, { groups, aggregates }), notes };
+}
+
+/**
+ * Puts each group's context numbers on its row: from the single events, and from the daily totals of `days`. A group
+ * without a number reads null.
+ */
+export function addContext(
+    db: Database,
+    rows: readonly MetricQueryRow[],
+    context: {
+        metricId: number;
+        query: MetricQuery;
+        groups: readonly string[];
+        marks: readonly CheckpointMark[];
+        declared: readonly string[];
+        fields: readonly ContextField[];
+        days: readonly TotalsDay[];
+    }
+): void {
+    const { metricId, query, groups, fields, days } = context;
+    const found = new Map<string, Array<number | null>>();
+    const read = (built: BuiltSql): void => {
+        for (const row of db.query<Record<string, unknown>, typeof built.params>(built.sql).all(...built.params)) {
+            const key = keyOf(groups.map((_, index) => groupValueOf(row[`g${index}`])));
+            const held = found.get(key) ?? fields.map(() => null);
+
+            for (const [index, field] of fields.entries()) {
+                const value = row[`c${index}`];
+                const sofar = held[index] ?? null;
+
+                if (typeof value !== "number") {
+                    continue;
+                }
+
+                held[index] = sofar === null ? value : field.how === "max" ? Math.max(sofar, value) : sofar + value;
+            }
+
+            found.set(key, held);
+        }
+    };
+
+    read(buildContextSql(metricId, query, context));
+
+    if (days.length > 0) {
+        read(buildTotalsContextSql(metricId, query, { groups, days, fields }));
+    }
+
+    for (const row of rows) {
+        const held = found.get(keyOf(groups.map((name) => row.group[name] ?? null)));
+        row.context = Object.fromEntries(fields.map((field, index) => [field.name, held?.[index] ?? null]));
+    }
+}
+
+/** Sorts and limits merged rows by the same rules as the SQL of a plain query; `context.<name>` sorts like an aggregate. */
+export function sortRows(
+    rows: MetricQueryRow[],
+    query: MetricQuery,
+    shape: { groups: readonly string[]; aggregates: readonly MetricAggregate[] }
+): MetricQueryRow[] {
+    const { groups, aggregates } = shape;
     const by = query.sort?.by ?? (aggregates.includes("sum") ? "sum" : (aggregates[0] ?? "count"));
     const descending = query.sort?.descending ?? true;
-    const sortValue = (row: MetricQueryRow): DimValue | undefined =>
-        groups.includes(by) ? row.group[by] : row.values[by as MetricAggregate];
-    rows.sort((a, b) => compare(sortValue(a), sortValue(b)) * (descending ? -1 : 1));
+    const sortValue = (row: MetricQueryRow): DimValue | undefined => {
+        if (groups.includes(by)) {
+            return row.group[by];
+        }
 
-    return { rows: rows.slice(0, queryLimitOf(query.limit)), notes };
+        return by.startsWith(CONTEXT_SORT)
+            ? row.context?.[by.slice(CONTEXT_SORT.length)]
+            : row.values[by as MetricAggregate];
+    };
+    rows.sort((a, b) => compare(sortValue(a), sortValue(b)) * (descending ? -1 : 1));
+    return rows.slice(0, queryLimitOf(query.limit));
 }
+
+/** The prefix of a sort key that names a context number. */
+export const CONTEXT_SORT = "context.";

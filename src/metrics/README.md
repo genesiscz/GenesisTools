@@ -27,7 +27,10 @@ tools metrics query agent-context hook.injection --group-by checkpoint --since 1
 - `record <project> <metric> <value> [--dim name=value]... [--context <json>]`: append one event to the spool.
 - `query <project> <metric>`: group and aggregate. `--group-by a,b` (dims, plus `time:hour`, `time:day` or `checkpoint`),
   `--agg count,sum,avg,min,max,p50,p90,p99` (default `count,sum`), `--sort -sum` (a leading `-` sorts descending;
-  default the sum, descending), `--limit 50`, `--json`.
+  default the sum, descending), `--limit 50`, `--json`. `--context <name>` (repeat) adds a column with a number of the
+  events' context per group: its sum (`Σ name`), or its largest (`max name`) when the metric's keep rule says `max`.
+  It also reads daily totals, and `--sort -context.name` sorts by it. For `mods.render`, `--context count` is the
+  number of draws.
 - `events <project> <metric>`: the single events with dims and context, newest first. `--limit 20`, `--json`,
   `--checkpoint` (each event names the checkpoint it falls under).
 - Both take `--since <when>` and `--until <when>` (`10d`, `2h`, `30m`, a date `2026-11-01`, a time `09:30`, or

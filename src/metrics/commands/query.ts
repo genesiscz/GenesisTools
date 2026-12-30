@@ -94,7 +94,16 @@ export function registerQueryCommands(program: Command): void {
             "dims to group by, comma-separated, and time:hour, time:day or checkpoint (alone it adds each span and the per-day rates)"
         )
         .option("--agg [list]", `aggregates, comma-separated: ${METRIC_AGGREGATES.join(", ")} (default count,sum)`)
-        .option("--sort <key>", "an aggregate or a group key; a leading - sorts descending (default -sum)")
+        .option(
+            "--context <name>",
+            "a number of the events' context per group: its sum, or its largest when the keep rule says so (repeat it)",
+            collect,
+            []
+        )
+        .option(
+            "--sort <key>",
+            "an aggregate, a group key or context.<name>; a leading - sorts descending (default -sum)"
+        )
         .option("--limit <n>", "the most rows (default 50)")
         .action((project: string, metric: string, flags: QueryFlags) => withFlags(() => query(project, metric, flags)));
 

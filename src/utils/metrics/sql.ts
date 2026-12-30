@@ -315,6 +315,8 @@ export interface AggregateOptions {
     declared: readonly string[];
     /** Sorted by time; read only when the query names `checkpoint`. */
     checkpoints?: readonly CheckpointMark[];
+    /** Every group, for a caller that sorts and limits after it added to the rows. */
+    unlimited?: boolean;
 }
 
 /** Whether a query or an events read names the checkpoint, so the store reads the project's checkpoints first. */
@@ -410,7 +412,8 @@ export function buildAggregateSql(metricId: number, query: MetricQuery, options:
     const aggregates = aggregateNames.map((name) => ({ name, alias: `a_${name}` }));
     const aliases = groupNames.map((name, index) => ({ name, alias: `g${index}` }));
     const order = sortSql(query, { groups: aliases, aggregates });
-    const limit = limitOf(query.limit, DEFAULT_QUERY_LIMIT);
+    // SQLite reads a negative LIMIT as none.
+    const limit = options.unlimited ? -1 : limitOf(query.limit, DEFAULT_QUERY_LIMIT);
     const needsWindow = percentiles === "window" && aggregates.some((aggregate) => percentileOf(aggregate.name));
 
     const windows =
@@ -559,6 +562,26 @@ export function buildTotalsPartSql(
     query: MetricQuery,
     context: { groups: readonly string[]; days: readonly TotalsDay[]; kind: PartKind }
 ): BuiltSql {
+    const { groups, clauses, params } = totalsScope(metricId, query, context);
+    const refs = context.groups.map((_, index) => `g${index}`);
+    const select =
+        context.kind === "values"
+            ? ["SUM(count) AS count", "SUM(sum) AS sum", "MIN(min) AS min", "MAX(max) AS max"]
+            : ["bucket.key AS bucket", "SUM(bucket.value) AS count"];
+    const from = context.kind === "values" ? "daily_totals" : "daily_totals, json_each(histogram) AS bucket";
+    const by = context.kind === "values" ? refs : [...refs, "bucket"];
+    return {
+        sql: `SELECT ${[...groups, ...select].join(", ")} FROM ${from} WHERE ${clauses.join(" AND ")}${groupBySql(by)}`,
+        params,
+    };
+}
+
+/** The group keys, the filters and their parameters that every read of the daily totals shares. */
+function totalsScope(
+    metricId: number,
+    query: MetricQuery,
+    context: { groups: readonly string[]; days: readonly TotalsDay[] }
+): { groups: string[]; clauses: string[]; params: SQLQueryBindings[] } {
     const params: SQLQueryBindings[] = [];
     const groups = context.groups.map((name, index) => {
         if (name === CHECKPOINT_GROUP) {
@@ -590,16 +613,64 @@ export function buildTotalsPartSql(
         }
     }
 
+    return { groups, clauses, params };
+}
+
+/** A context number of a query and how its values join: added up, or the largest. */
+export interface ContextField {
+    name: string;
+    how: "sum" | "max";
+}
+
+/** The query's context numbers of the single events per group, as `c0`, `c1`, …; only integers and reals count. */
+export function buildContextSql(
+    metricId: number,
+    query: MetricQuery,
+    context: {
+        groups: readonly string[];
+        marks: readonly CheckpointMark[];
+        declared: readonly string[];
+        fields: readonly ContextField[];
+    }
+): BuiltSql {
+    const params: SQLQueryBindings[] = [];
+    const groups = context.groups.map((name, index) => `${groupExpr(name, context.marks, params)} AS g${index}`);
+    const select = context.fields.map((field, index) => {
+        const path = jsonPath(field.name);
+        const value = `CASE WHEN json_type(context, ${path}) IN ('integer', 'real') THEN json_extract(context, ${path}) END`;
+        return `${field.how === "sum" ? "SUM" : "MAX"}(${value}) AS c${index}`;
+    });
+    const where = filterSql(metricId, query, context.marks, params);
     const refs = context.groups.map((_, index) => `g${index}`);
-    const select =
-        context.kind === "values"
-            ? ["SUM(count) AS count", "SUM(sum) AS sum", "MIN(min) AS min", "MAX(max) AS max"]
-            : ["bucket.key AS bucket", "SUM(bucket.value) AS count"];
-    const from = context.kind === "values" ? "daily_totals" : "daily_totals, json_each(histogram) AS bucket";
-    const by = context.kind === "values" ? refs : [...refs, "bucket"];
     return {
-        sql: `SELECT ${[...groups, ...select].join(", ")} FROM ${from} WHERE ${clauses.join(" AND ")}${groupBySql(by)}`,
+        sql: `SELECT ${[...groups, ...select].join(", ")} FROM events${indexHint(metricId, query, context.declared)} WHERE ${where}${groupBySql(refs)}`,
         params,
+    };
+}
+
+/** The same numbers out of the daily totals' `context`, under the same group keys and filters as their values. */
+export function buildTotalsContextSql(
+    metricId: number,
+    query: MetricQuery,
+    context: { groups: readonly string[]; days: readonly TotalsDay[]; fields: readonly ContextField[] }
+): BuiltSql {
+    const { groups, clauses, params } = totalsScope(metricId, query, context);
+    const select = context.fields.map(
+        (field, index) =>
+            `${field.how === "sum" ? "SUM" : "MAX"}(json_extract(context, ${jsonPath(field.name)})) AS c${index}`
+    );
+    const refs = context.groups.map((_, index) => `g${index}`);
+    return {
+        sql: `SELECT ${[...groups, ...select].join(", ")} FROM daily_totals WHERE ${clauses.join(" AND ")}${groupBySql(refs)}`,
+        params,
+    };
+}
+
+/** How many of those days' totals hold a context number at all. */
+export function buildContextDaysSql(metricId: number, name: string, days: readonly TotalsDay[]): BuiltSql {
+    return {
+        sql: `SELECT COUNT(DISTINCT day) AS days FROM daily_totals WHERE metric_id = ${metricIdText(metricId)} AND day IN (${days.map(() => "?").join(", ")}) AND json_type(context, ${jsonPath(name)}) IS NOT NULL`,
+        params: days.map((each) => each.day),
     };
 }
 
