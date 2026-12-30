@@ -26,6 +26,8 @@ export interface DoorOptions {
     readOnly?: boolean;
     /** The longest one call may take. */
     timeoutMs: number;
+    /** The project whose connector opens the door, so a refusal names it in the command it prints. */
+    project?: string;
 }
 
 /** One way to the tracker. `S` is the part of the connector's settings that belongs to it. */
