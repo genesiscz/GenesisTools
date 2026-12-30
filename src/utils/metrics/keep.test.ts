@@ -244,6 +244,56 @@ describe("metrics keep pass", () => {
         expect(after.sum).toBeCloseTo((all.sum ?? 0) + 5_000, 6);
     });
 
+    test("late events of several kinds merge into their day's totals: every number equals an untouched copy", async () => {
+        const store = seeded();
+        const copy = seeded();
+        await store.prune({ now: NOW });
+        // Smaller and larger than any seeded value, a kind the day has not seen, and one event with no context.
+        const late = (["a", "b", "new"] as const).flatMap((kind, index): StoredEvent[] => [
+            {
+                project: "shop",
+                metric: "burst.ms",
+                at: TODAY - 3 * DAY + index,
+                value: index - 7,
+                dims: { kind },
+                context: { count: 5 + index, max: 40 + index },
+            },
+            { project: "shop", metric: "burst.ms", at: TODAY - 3 * DAY + 9, value: 4_000 + index, dims: { kind } },
+        ]);
+        store.insert(late);
+        copy.insert(late);
+        const pass = await store.prune({ now: NOW });
+        expect(pass.failed).toEqual([]);
+        expect(pass.moved).toBe(late.length);
+
+        const ask = { groupBy: ["kind", "time:day"], context: ["count", "max"], limit: 1_000 };
+        const byGroup = (result: MetricQueryResult) =>
+            result.rows.map((row) => SafeJSON.stringify([row.group, row.context])).sort();
+        // The copy has no rule in force for its maximum, so both ask the store that knows the rule.
+        expect(rowsOf(run(store, ask))).toEqual(rowsOf(run(copy, ask)));
+        expect(byGroup(run(store, ask))).toEqual(byGroup(run(copy, ask)));
+    });
+
+    test("a wrong context sum of the totals removes nothing, and today is never a closed day", async () => {
+        const store = seeded();
+        const before = count(store);
+        const wrong = await store.prune({
+            now: NOW,
+            beforeCheck: ({ db, metricId }) => {
+                db.run("UPDATE daily_totals SET context = json_set(context, '$.count', 1) WHERE metric_id = ?", [
+                    metricId,
+                ]);
+            },
+        });
+        expect(wrong.failed[0]?.message ?? "").toContain("context's count");
+        expect(count(store)).toBe(before);
+
+        const plan = await store.prune({ now: NOW, dryRun: true });
+        const days = plan.metrics.flatMap((metric) => metric.days.map((day) => day.day));
+        expect(days).toHaveLength(4);
+        expect(days).not.toContain(new Date(TODAY).toISOString().slice(0, 10));
+    });
+
     test("a dry run writes nothing, and a metric without a rule is never touched", async () => {
         const store = seeded();
         const plain = count(store, "plain.ms");
