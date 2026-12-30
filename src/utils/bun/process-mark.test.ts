@@ -57,6 +57,11 @@ describe("process marks", () => {
         ]);
     });
 
+    test("the recording of a voice stands in no line, although it is a path", () => {
+        const args = ["studio", "voice", "learn", "/Users/alice/talk.wav", "--name", "Alice", "--written-consent"];
+        expect(shownArgs(args)).toEqual(["studio", "voice", "…", "…", "--name", "…", "--written-consent"]);
+    });
+
     test("Windows drive and share paths are paths", () => {
         const paths = ["C:\\work\\data", "\\\\server\\share\\data", ".\\work"];
         expect(shownArgs(paths)).toEqual(paths);

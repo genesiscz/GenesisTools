@@ -254,6 +254,14 @@ describe("redactArgv", () => {
     });
 });
 
+describe("a command whose words are private", () => {
+    it("keeps no path of a recording, also where a message says it again", () => {
+        const args = ["studio", "voice", "learn", "/Users/alice/talk.wav", "--way", "fingerprint"];
+        expect(redactArgv(args)).toEqual(["studio", "voice", "learn", "[redacted]", "--way", "[redacted]"]);
+        expect(redactRunText("no file /Users/alice/talk.wav", args, {})).toBe("no file [redacted]");
+    });
+});
+
 describe("secret option aliases", () => {
     const program = new Command("wakeup").option("-v, --verbose", "verbose").option("--log <file>", "log file");
     program

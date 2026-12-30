@@ -243,3 +243,11 @@ export function clipsMatteCommand(movie: string): string {
 export function clipsVoiceModelCommand(): string {
     return toolCommand("clips studio voice-model");
 }
+
+export function clipsVoiceListCommand(): string {
+    return toolCommand("clips studio voice list");
+}
+
+export function clipsVoiceForgetCommand(id: string): string {
+    return toolCommand("clips", "studio", "voice", "forget", id, "--yes");
+}

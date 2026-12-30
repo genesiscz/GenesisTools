@@ -17205,6 +17205,48 @@
                 ]
             }
         },
+        "studio.ownVoice": {
+            "params": {},
+            "result": {
+                "ways": [
+                    {
+                        "id": "fingerprint",
+                        "title": "Quick: the sound of the voice",
+                        "note": null,
+                        "missing": { "bytes": 45385728, "size": "43.3 MB" }
+                    },
+                    {
+                        "id": "codes",
+                        "title": "Exact: the voice as it speaks in the recording",
+                        "note": "The files can go again afterwards.",
+                        "missing": { "bytes": 5583346368, "size": "5.2 GB" }
+                    }
+                ],
+                "ready": true,
+                "why": null
+            }
+        },
+        "studio.learnVoice": {
+            "params": {
+                "recording": "/invented/recording.wav",
+                "name": "Alice",
+                "language": "cs",
+                "way": "fingerprint",
+                "consent": "own-voice",
+                "loadsBytes": 45385728,
+                "confirmed": true
+            },
+            "result": {
+                "jobId": "job-6"
+            }
+        },
+        "studio.forgetVoice": {
+            "params": {
+                "id": "alice-0a1b2c",
+                "confirmed": true
+            },
+            "result": {}
+        },
         "studio.loadVoice": {
             "params": {
                 "provider": "supertonic",

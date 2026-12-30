@@ -6,6 +6,7 @@ import { formatOfAspect } from "@genesiscz/utils/recording-editor/formats";
 import { projectPathFor, readProject, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
 import { readClip, saveClip } from "../clip";
 import { saveFacts } from "../facts";
+import { speechFile } from "../studio/test-video";
 import { factsWith, SOURCE } from "../test-facts";
 import { ONLY_STUDIO_METHODS, SHARED_METHODS } from "./__fixtures__/clips-service-methods";
 import { closeClipsWorld, openClipsWorld } from "./__fixtures__/clips-service-world";
@@ -305,6 +306,25 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
             const load = await call("studio.loadVoice", loading);
             expect((await settled(load.jobId)).state).toBe("done");
             expect((await call("studio.voices", { language: "cs" })).voices[0].missing).toBeNull();
+
+            const { ways } = await call("studio.ownVoice", {});
+            const recording = speechFile(join(folder, "his-recording.wav"), 12);
+            const learned = await call("studio.learnVoice", {
+                recording,
+                name: "Alice",
+                language: "cs",
+                way: ways[0].id,
+                consent: "own-voice",
+                loadsBytes: ways[0].missing?.bytes ?? 0,
+                confirmed: true,
+            });
+            const made = await settled(learned.jobId);
+            expect(made.state).toBe("done");
+            expect(made.result?.voice).toMatchObject({ title: "Alice, ZONOS3-Mini", group: "own" });
+            await call("studio.forgetVoice", { id: made.result?.voice?.voice.name ?? "", confirmed: true });
+            expect((await call("studio.voices", { language: "cs" })).voices.map(({ group }) => group)).not.toContain(
+                "own"
+            );
         };
         await studioOverTheSocket();
 

@@ -307,6 +307,22 @@ tools clips studio judge <video>   # a second look at every sentence: does the p
   `studio set`: `{"voice": {"accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1"}}`.
   `tools clips studio voice-model` shows the size of the model and loads it after your yes; nothing loads it by itself.
   Every post has to say that the voice is made by AI.
+- A voice of your own is learned from a recording of 20 to 30 seconds, on this Mac with ZONOS3-Mini. The recording is
+  not kept and not copied, and its path stands in no log. In the window: "Make a voice from a recording…" in the menu of
+  the voice. In a terminal:
+
+  ```bash
+  tools clips studio voice learn <recording> --name "My voice"   # asks whose voice it is, and what it has to load
+  tools clips studio voice learn <recording> --name Alice --written-consent --way codes
+  tools clips studio voice list
+  tools clips studio voice forget <id>                           # to the trash, so it can be undone for a while
+  ```
+
+  Only a person can learn a voice. `--way fingerprint` (the default, 45 MB) takes the sound of the voice; `codes`
+  (5.6 GB) takes it as it speaks in the recording. A video takes it with `studio set`:
+  `{"voice": {"accountId": "this-mac", "provider": "zonos3", "model": "zonos3-mini", "name": "<id>"}}`. The program
+  that learns and speaks is built by `scripts/native/zonos3-build.sh`. A voice that is gone is an error with its name,
+  and no other voice takes its place.
 - What costs money is only named. A yes to it, the limit and the yes to a sentence belong to a person.
 
 ## Compilations: a full video from many clips

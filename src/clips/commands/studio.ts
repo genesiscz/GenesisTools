@@ -24,7 +24,7 @@ import { listSeries, listVideos, newVideo, readVideo } from "../lib/studio/store
 import { LICENCES } from "../lib/studio/types";
 import { askEverything } from "./studio-ask";
 import { checkLines, videoLines } from "./studio-lines";
-import { registerVoiceModel } from "./studio-voice";
+import { registerOwnVoice, registerVoiceModel } from "./studio-voice";
 import { registerWriter } from "./studio-writer";
 
 interface JsonFlag {
@@ -428,4 +428,5 @@ export function registerStudioCommand(program: Command): void {
     registerWriter(studio);
     registerMaking(studio);
     registerVoiceModel(studio);
+    registerOwnVoice(studio);
 }

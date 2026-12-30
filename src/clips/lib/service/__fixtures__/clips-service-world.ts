@@ -20,6 +20,7 @@ import type { PrepareRun } from "../../prepare/state";
 import { fakePosting } from "../../publishers/test-posting";
 import { noTrack } from "../../reader/recording-track";
 import { fakeDoor, PAGE_ONE, VOICE_ROW } from "../../studio/test-video";
+import { fakeLearner } from "../../studio/test-voice";
 import { factsWith, HEAD, heads, SOURCE, speech, WEBCAM } from "../../test-facts";
 import { clipsApi, type Job, NOTIFICATION_SCHEMAS } from "../protocol";
 import { type ClipsService, startClipsService } from "../service";
@@ -177,6 +178,7 @@ export async function openClipsWorld() {
         readAt: "",
     } as const;
     const voiceModel = fakeVoiceModel();
+    const { learner: ownLearner } = fakeLearner();
     const fakeDoorOnce = fakeDoor(join(folder, "voices"), [
         VOICE_ROW,
         { ...studioPicture, price: [{ per: "picture", usd: 0.02 }] },
@@ -223,6 +225,7 @@ export async function openClipsWorld() {
                 openDoor: async () => fakeDoorOnce,
                 loadPage: async (url) => ({ html: PAGE_ONE, url }),
                 download: () => voiceModel,
+                learner: () => ownLearner,
             },
             writer: {
                 openModel: async () => ({

@@ -25,6 +25,7 @@ import type { OrderDoor } from "../studio/needs";
 import { setScript } from "../studio/script";
 import { newVideo } from "../studio/store";
 import { fakeDoor, sentence } from "../studio/test-video";
+import { fakeLearner } from "../studio/test-voice";
 import { throughPauses } from "../through-pauses";
 import { CardFiller } from "./card-filler";
 import { changeOfPath } from "./folder-watch";
@@ -556,7 +557,12 @@ describe("the parts of a video", () => {
         const { queue } = queueWith();
         const door = { ...fakeDoor(join(folder, "made")), ...change };
         const loadPage = () => Promise.reject(new Error("no page"));
-        const deps = { openDoor: async () => door, loadPage, download: () => undefined };
+        const deps = {
+            openDoor: async () => door,
+            loadPage,
+            download: () => undefined,
+            learner: () => fakeLearner().learner,
+        };
         const handlers = studioHandlers({ jobs: queue, changed: () => undefined, deps });
         return { queue, door, handlers };
     }

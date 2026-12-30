@@ -1,5 +1,6 @@
 import type { MediaOffer, VoiceTerms } from "@genesiscz/utils/ai/catalog/media/types";
 import { hasYes, passagesOf, standingSources } from "./check";
+import { voiceLabel } from "./own-voice";
 import { factsUsedBy } from "./proof";
 import { scriptKey } from "./script-key";
 import { picturesOf } from "./shots";
@@ -161,7 +162,8 @@ export function postFaults(
 }
 
 export function voiceReason(voices: readonly UsedVoice[]): string {
-    const names = [...new Set(voices.map(({ name }) => name).filter(Boolean))].join(", ");
+    const said = voices.map(({ provider, name }) => voiceLabel(provider, name)).filter(Boolean);
+    const names = [...new Set(said)].join(", ");
     return `a generated voice${names ? ` (${names})` : ""}`;
 }
 

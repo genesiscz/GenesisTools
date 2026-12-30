@@ -56,7 +56,8 @@ export async function studioVoices({
                 const absent = missingModel(offer, find);
                 return listed.map(({ id, name }) => ({
                     voice: { accountId: THIS_MAC, provider: offer.provider, model: offer.model, name: id },
-                    title: `${whoSpeaks(name)}, ${offer.title}`,
+                    // A learned voice has the name that the person gave it.
+                    title: `${groupOf(offer) === "own" ? name : whoSpeaks(name)}, ${offer.title}`,
                     group: groupOf(offer),
                     note: offer.voice?.sayMadeByAi ? "A post says that the voice is made by AI." : null,
                     missing: absent ? { bytes: absent.bytes, size: absent.size, model: offer.title } : null,
