@@ -188,3 +188,20 @@ describe("readPowerSignals", () => {
         expect(snapshot.signals.thermal?.ok).toBe(false);
     });
 });
+
+describe("desk presence", () => {
+    test.skipIf(process.platform !== "darwin")(
+        "is read with the scheduler's PATH, which has no /usr/sbin",
+        async () => {
+            const module = join(import.meta.dir, "..", "desk-presence.ts");
+            const code = `import { readDeskPresence } from "${module}"; console.log((await readDeskPresence()).idleSeconds);`;
+            const child = Bun.spawn([process.execPath, "-e", code], {
+                env: { ...process.env, PATH: "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin" },
+                stdout: "pipe",
+                stderr: "ignore",
+            });
+            expect((await new Response(child.stdout).text()).trim()).toMatch(/^\d+$/);
+        },
+        30_000
+    );
+});
