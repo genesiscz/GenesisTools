@@ -435,6 +435,19 @@ describe("decide", () => {
         }
     });
 
+    test("in-use holds while somebody works, never behind a locked screen, and an unknown idle time counts as used", () => {
+        const at = (idleSeconds: number | null, locked: boolean | null) =>
+            evaluateCondition({ inUse: 10 }, snap({ presence: { ok: true, value: { idleSeconds, locked } } })).match;
+        expect(at(599, false)).toBe(true);
+        expect(at(600, false)).toBe(false);
+        expect(at(5, true)).toBe(false);
+        expect(at(null, null)).toBe(true);
+        expect(evaluateCondition({ inUse: 10 }, snap({}))).toMatchObject({ match: false });
+        expect(parseConditionText("in-use=10")).toEqual({ ok: true, condition: { inUse: 10 } });
+        expect(conditionText({ inUse: 10 })).toBe("in-use=10");
+        expect(parseAssume("away")).toEqual({ ok: true, assume: { inUse: false } });
+    });
+
     test("signal conditions read only their own signal", () => {
         const inputs = inputsOf({
             presets: {

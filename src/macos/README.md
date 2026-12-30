@@ -296,8 +296,9 @@ hold prints one `warning: <gate> at <where> did not run …` sentence, goes into
 
 - Conditions (`--when`, comma-separated): `on=battery|ac`, `below=<%>`, `adapter-below=<W>`, `draining`,
   `lid-closed[=false]`, `keep-awake[=false]`, `keep-awake-by=<app|app>`, `low-power[=false]`, `hot`,
-  `system-above=<W>`, `wall-below=<W>`. `battery rules` prints the current list.
-- `--assume` takes `ac`, `battery`, a percent, `lid-closed`, `lid-open`, `low-power`, `hot`,
+  `system-above=<W>`, `wall-below=<W>`, `in-use=<min>` (the keyboard or the pointer was used in the last N minutes and
+  the screen is not locked). `battery rules` prints the current list.
+- `--assume` takes `ac`, `battery`, a percent, `lid-closed`, `lid-open`, `low-power`, `hot`, `in-use`, `away`,
   `keep-awake=<app|app>`, `adapter=<W>`, `wall=<W>`, `system=<W>`, laid over the real reading.
 - `GT_POWER=off <command>` runs one command with every gate open. With `CI` set every gate runs.
 - The rules live under `power` in `~/.genesis-tools/GenesisTools/config.json`; pauses in
@@ -308,6 +309,7 @@ tools macos battery
 tools macos battery rules set dev on-battery
 tools macos battery rules preset battery-under-90 --when on=battery,below=90
 tools macos battery rules set pre-push.biome off
+tools macos battery rules preset quiet --when on=battery --when in-use=10
 tools macos battery check --assume battery,40
 tools macos battery pause 2h --reason "release day"
 tools macos battery start

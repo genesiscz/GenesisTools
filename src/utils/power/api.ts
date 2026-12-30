@@ -9,6 +9,7 @@ import {
 } from "@genesiscz/utils/macos/power";
 import { z } from "zod";
 import { BUILTIN_PRESETS, checkGateKey, type GateInfo, listGates } from "./catalog";
+import { NOBODY_THERE } from "./conditions";
 import { decide, describeVerdict, resolveRule } from "./decide";
 import { failedSnapshot, readOverrides } from "./gate";
 import {
@@ -43,6 +44,8 @@ export const assumeSchema = z.strictObject({
     wallWatts: z.number().min(0).optional(),
     systemWatts: z.number().min(0).optional(),
     hot: z.boolean().optional(),
+    /** Somebody works at the Mac now, or nobody does. */
+    inUse: z.boolean().optional(),
 });
 
 export type PowerAssume = z.infer<typeof assumeSchema>;
@@ -70,6 +73,8 @@ export function parseAssume(text: string): { ok: true; assume: PowerAssume } | {
             assume.lowPowerMode = true;
         } else if (bare && name === "hot") {
             assume.hot = true;
+        } else if (bare && (name === "in-use" || name === "away")) {
+            assume.inUse = name === "in-use";
         } else if (name === "keep-awake" && value) {
             assume.keepAwakeBy = value.split("|").filter((app) => app.length > 0);
         } else if (
@@ -82,7 +87,7 @@ export function parseAssume(text: string): { ok: true; assume: PowerAssume } | {
         } else {
             return {
                 ok: false,
-                message: `unknown assumption "${part}" (ac, battery, <percent>, lid-closed, lid-open, low-power, hot, keep-awake=<app|app>, adapter=<W>, wall=<W>, system=<W>)`,
+                message: `unknown assumption "${part}" (ac, battery, <percent>, lid-closed, lid-open, low-power, hot, in-use, away, keep-awake=<app|app>, adapter=<W>, wall=<W>, system=<W>)`,
             };
         }
     }
@@ -172,6 +177,10 @@ export function assumeSnapshot(input: { base: PowerSnapshot | null; assume: Powe
                 ? { level: "assumed", cpuSpeedLimit: null, nominal: false }
                 : { level: "nominal", cpuSpeedLimit: null, nominal: true },
         };
+    }
+
+    if (a.inUse !== undefined) {
+        signals.presence = { ok: true, value: a.inUse ? { idleSeconds: 0, locked: false } : NOBODY_THERE };
     }
 
     return { at: input.now, signals };

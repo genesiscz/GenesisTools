@@ -1,4 +1,5 @@
 import { logger } from "@genesiscz/utils/logger";
+import { type DeskPresence, readDeskPresence } from "@genesiscz/utils/macos/desk-presence";
 import { profiler } from "@genesiscz/utils/profile";
 
 const prof = profiler.scope("power");
@@ -88,6 +89,8 @@ export interface PowerSignals {
     keepAwake: KeepAwakeSignal;
     powerMode: PowerModeSignal;
     thermal: ThermalSignal;
+    /** Not power, but it decides the same thing: whether heavy work may start now. */
+    presence: DeskPresence;
 }
 
 export type PowerSignalName = keyof PowerSignals;
@@ -97,6 +100,7 @@ export const POWER_SIGNAL_NAMES = [
     "keepAwake",
     "powerMode",
     "thermal",
+    "presence",
 ] as const satisfies readonly PowerSignalName[];
 
 /** A signal read: its value, or why it could not be read. A failed read never reads as a value. */
@@ -577,12 +581,18 @@ export async function readThermalSignal(): Promise<SignalRead<ThermalSignal>> {
     return { ok: true, value };
 }
 
+/** Never a failed read: a Mac too busy to answer says null, and the rule then counts it as used. */
+export async function readPresenceSignal(): Promise<SignalRead<DeskPresence>> {
+    return { ok: true, value: await readDeskPresence() };
+}
+
 export const POWER_SIGNAL_READERS: { [K in PowerSignalName]: () => Promise<SignalRead<PowerSignals[K]>> } = {
     battery: readBatterySignal,
     lid: readLidSignal,
     keepAwake: readKeepAwakeSignal,
     powerMode: readPowerModeSignal,
     thermal: readThermalSignal,
+    presence: readPresenceSignal,
 };
 
 /** Reads the named signals at once (in parallel). A signal not named stays absent from the snapshot. */
