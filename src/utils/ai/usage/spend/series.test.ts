@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
@@ -210,6 +220,28 @@ describe("buildSpendSeries", () => {
         expect(statSync(cacheFile).mtimeMs).toBe(original.mtimeMs);
         // Negative control: the cached numbers are still the real ones.
         expect(second.points[0].tokens).toBe(600_000);
+    });
+
+    test("a file that only got a new time is not read again on the next call", async () => {
+        await buildSpendSeries({ ...window(), grain: "day" }, options);
+        const later = new Date(Date.now() + 3_600_000);
+        for (const name of readdirSync(join(homes.work, "sessions"))) {
+            utimesSync(join(homes.work, "sessions", name), later, later);
+        }
+
+        const opened: string[] = [];
+        const next = await buildSpendSeries(
+            { ...window(), grain: "day" },
+            {
+                ...options,
+                readTailFn: (path) => {
+                    opened.push(path);
+                    return "";
+                },
+            }
+        );
+        expect(opened).toEqual([]);
+        expect(next.points[0].tokens).toBe(600_000);
     });
 
     test("two identical historical queries return the same points, cold cache or warm", async () => {

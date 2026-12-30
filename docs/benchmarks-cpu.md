@@ -573,3 +573,19 @@ reads of the old code.
 Parity: 1,497 rows of the tree, old against new code on the live sessions, 1,495 equal; the 2 others belong to a session that wrote between the
 runs. A CPU profile of the new process has no `scanFileMatches` left. The first process after the change pays one full scan (16 GB here).
 The start of the hooks did not change (57 against 58 ms CPU, 11 interleaved runs).
+
+## 2026-12-30 17:11 — A new time on a transcript is no new transcript
+
+Claude Code sets a new modification time on the transcript of every open session once an hour and writes nothing. The spend monitor, the spend series
+cache and the turn index took "same size, new time" for a rewrite and read the file from its start: 814 MB in one second for one session at 17:00,
+then the next one. They keep a prefix mark now (`prefixMarkOf`) and compare it first.
+
+Bun 1.4.2, load 6 to 9, a clone of a 720 MB transcript in an empty home, CPU of one run each:
+
+| Command | Unchanged | After a touch, before | After a touch, now |
+| --- | ---: | ---: | ---: |
+| `ai-spend monitor --json` | 266 ms | 842 ms, and the cache written again | 266 ms, no write |
+| `ai sessions tail <id> --json` | 245 ms | 807 ms | 245 ms |
+| `hub insights <id> --json` | 1,968 ms | 2,761 ms | 1,912 ms |
+
+A cache row from before has no mark, so the first touch after the change still costs one whole read.

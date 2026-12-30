@@ -557,6 +557,42 @@ describe("monitor report", () => {
         expect(statSync(cacheFile).ino).not.toBe(written);
     });
 
+    test("a transcript that only got a new time is not read again; other bytes of the same length are", () => {
+        const storage = new Storage("ai-spend");
+        const cacheFile = join(storage.getCacheDir(), "monitor-cache.json");
+        const ttl = 60 * 60 * 1000;
+        const opened: number[] = [];
+        const run = () =>
+            buildMonitorReport({
+                home,
+                pricing: DEFAULT_PRICING,
+                storage,
+                sweepTtlMs: ttl,
+                readTailFn: (path, offset, size) => {
+                    opened.push(offset);
+                    return readFileSync(path, "utf8").slice(offset, size);
+                },
+            });
+        run();
+        const written = statSync(cacheFile).ino;
+        opened.length = 0;
+
+        const later = new Date(Date.now() + 3_600_000);
+        utimesSync(mainFile, later, later);
+        const touched = run();
+        expect({ opened, parsed: touched.parsedFiles }).toEqual({ opened: [], parsed: 0 });
+        expect(touched.today.cost).toBeCloseTo(3.48, 5);
+        expect(statSync(cacheFile).ino).toBe(written);
+
+        writeFileSync(
+            mainFile,
+            readFileSync(mainFile, "utf8").replace('"input_tokens":1000000', '"input_tokens":3000000')
+        );
+        const rewritten = run();
+        expect({ opened, parsed: rewritten.parsedFiles }).toEqual({ opened: [0], parsed: 1 });
+        expect(rewritten.today.cost).toBeCloseTo(3.48 + 1.6, 5);
+    });
+
     test("the claude roots and findRecentTranscripts never look outside the fixed roots", () => {
         const roots = claudeDriver.roots(home);
         expect(roots).toEqual([join(home, ".claude", "projects"), join(home, ".config", "claude", "projects")]);

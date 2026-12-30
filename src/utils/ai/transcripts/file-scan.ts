@@ -408,6 +408,27 @@ export function markBefore(fd: number, offset: number): string {
 }
 
 /**
+ * The mark of a file's first `offset` bytes, for a cache that knows a file by its size and time. Claude Code sets a new
+ * time on the transcript of every open session once an hour and writes nothing, so a new time alone is no rewrite: the
+ * caches that took it for one read every open session whole, each hour (720 MB for one of them, 2026-12-30).
+ * Undefined when the file cannot be read.
+ */
+export function prefixMarkOf(path: string, offset: number): string | undefined {
+    let fd: number | null = null;
+    try {
+        fd = openSync(path, "r");
+        return markBefore(fd, offset);
+    } catch (error) {
+        logger.debug({ error, path, offset }, "[transcripts] no mark of a file's start");
+        return undefined;
+    } finally {
+        if (fd !== null) {
+            closeSync(fd);
+        }
+    }
+}
+
+/**
  * Most entries kept: one per sub-agent file and parent transcript a hub list reads. Above the number of files one
  * roster read visits (about 9,000 on 2026-12-09), or the read evicts each entry before it comes round again and
  * rescans every file whole (READ_AGENT_CACHE_LIMIT in subagents.ts).

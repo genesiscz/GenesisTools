@@ -5,7 +5,6 @@ import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import type { DiscoveredHome } from "@genesiscz/utils/ai/providers/account-features";
 import { byHarness } from "@genesiscz/utils/ai/providers/alias-list";
 import { CLAUDE_ALL_ACCOUNT_ID, CLAUDE_ALL_ACCOUNT_NAME } from "@genesiscz/utils/ai/usage";
-import { isZstdPath } from "@genesiscz/utils/compress/zstd";
 import { readCompleteLines, readTail } from "@genesiscz/utils/fs/complete-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -22,6 +21,7 @@ import {
     spendAccountRowId,
 } from "./drivers";
 import { eventCostEstimate } from "./reports/cost";
+import { hasOnlyGrown, isUnchanged, type ReadSpan, stampRead } from "./resume";
 import type { PricingTable } from "./types";
 
 export {
@@ -246,17 +246,13 @@ interface DaySums {
     tokens: number;
 }
 
-interface FileCacheEntry {
-    size: number;
-    mtimeMs: number;
+interface FileCacheEntry extends ReadSpan {
     /**
      * Account the file's root belonged to on the LAST run, re-stamped every run
      * from the current root map. Never trusted across runs: binding a home to
      * an account later must not leave the cached rows tagged unbound.
      */
     accountId?: string;
-    /** Byte offset already parsed (== size unless the file shrank). */
-    offset: number;
     /** One row per usage event; its ids are also the dedup set for the next parse. */
     events: Array<DaySums & { id: string; day: string; sidechain?: boolean }>;
     /** Driver resume state (codex's sticky model and cumulative totals). */
@@ -680,14 +676,15 @@ function scanAgent(options: ScanOptions): ScanResult {
 
         const cached = cache.files[file];
 
-        if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+        if (cached && isUnchanged(file, cached, stat)) {
+            // Only in memory: a new time without new bytes is no reason to write the whole cache again.
+            cached.mtimeMs = stat.mtimeMs;
             continue;
         }
 
         let entry: FileCacheEntry;
 
-        // A `.jsonl.zst` is never appended to, and its offset counts decompressed bytes: a changed one is parsed whole.
-        if (cached && stat.size > cached.size && cached.offset > 0 && !isZstdPath(file)) {
+        if (cached && hasOnlyGrown(file, cached, stat)) {
             // Append-only growth: parse just the tail.
             entry = cached;
         } else {
@@ -708,8 +705,7 @@ function scanAgent(options: ScanOptions): ScanResult {
             windowBytes: options.windowBytes,
             onLines: (chunk) => parseChunk({ driver, file, entry, chunk, pricing, seen }),
         });
-        entry.size = stat.size;
-        entry.mtimeMs = stat.mtimeMs;
+        stampRead(file, entry, stat);
         cache.files[file] = entry;
         parsedFiles++;
         dirty = true;
