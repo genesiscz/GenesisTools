@@ -1458,14 +1458,23 @@ final class RecorderEditTests: XCTestCase {
                               backing: .buffered, defer: false)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         func field(in view: NSView) -> NSTextField? {
             if let field = view as? NSTextField { return field }
             return view.subviews.lazy.compactMap { field(in: $0) }.first
         }
-        let found = try XCTUnwrap(field(in: host))
-        let editor = window.firstResponder as? NSTextView
-        XCTAssertTrue(window.firstResponder === found || editor?.delegate === found, "the field has the keyboard")
+        func holdsKeyboard(_ field: NSTextField) -> Bool {
+            window.firstResponder === field || (window.firstResponder as? NSTextView)?.delegate === field
+        }
+        // The field asks for the keyboard on a later turn of the main queue. In the full suite the queue can stay busy
+        // longer than one fixed wait, so the test turns the run loop until the field holds the keyboard, for 5 s at most.
+        let deadline = Date().addingTimeInterval(5)
+        var shown = field(in: host)
+        while !(shown.map(holdsKeyboard) ?? false), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            shown = field(in: host)
+        }
+        let found = try XCTUnwrap(shown)
+        XCTAssertTrue(holdsKeyboard(found), "the field has the keyboard")
 
         let delegate = try XCTUnwrap(found.delegate)
         let handled = delegate.control?(found, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:)))
