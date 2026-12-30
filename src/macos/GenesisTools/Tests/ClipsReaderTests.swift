@@ -10,8 +10,8 @@ final class ClipsReaderTests: ClipsWindowCase {
         return ["words": words, "plan": from == nil ? NSNull() : plan, "job": job ?? NSNull()]
     }
 
-    private static func job(_ state: String, message: String? = nil) -> [String: Any] {
-        ["id": "read-1", "kind": "recording.read", "label": "Reading the words", "progress": 0.5, "state": state, "message": message ?? NSNull(), "target": ["vodId": "rec-1"], "result": NSNull()]
+    private static func job(_ state: String, message: String? = nil, kind: String = "recording.read") -> [String: Any] {
+        ["id": "read-1", "kind": kind, "label": "Reading the words", "progress": 0.5, "state": state, "message": message ?? NSNull(), "target": ["vodId": "rec-1"], "result": NSNull()]
     }
 
     private static func story(_ number: Int, _ from: Double, score: Double, state: String = "new") -> [String: Any] {
@@ -19,10 +19,14 @@ final class ClipsReaderTests: ClipsWindowCase {
         return ["id": "m-\(number)", "fromSec": from, "toSec": from + 40, "state": state, "number": number, "score": score, "reasons": ["He finds a sword in his post"], "told": told]
     }
 
-    private func open(_ reading: [String: Any], _ stories: [[String: Any]] = []) async throws -> (ShellModel, RecordingModel, FixtureBackend) {
+    private func open(_ reading: [String: Any], _ stories: [[String: Any]] = [], more: [String: Any] = [:],
+                      refuses: [String: ClipsFailure] = [:]) async throws -> (ShellModel, RecordingModel, FixtureBackend) {
         let spikes = [ClipsRecordingTests.spike(1, 600, score: 9), ClipsRecordingTests.spike(2, 4000, score: 5)]
         let saved: [String: Any] = ["candidate": ["id": "m-1", "fromSec": 600, "toSec": 640, "state": "dropped"]]
-        let (shell, backend) = try await openShell([], more: ["recording.activity": ClipsRecordingTests.activity(spikes), "recording.candidates": ["candidates": stories], "recording.read": reading, "candidate.set": saved])
+        var answers: [String: Any] = ["recording.activity": ClipsRecordingTests.activity(spikes), "recording.candidates": ["candidates": stories], "recording.read": reading, "candidate.set": saved]
+        answers.merge(more) { _, new in new }
+        let (shell, backend) = try await openShell([], more: answers)
+        for (method, failure) in refuses { backend.failures[method] = failure }
         shell.open(recording: "rec-1")
         let recording = try XCTUnwrap(shell.recording)
         try await until("his words") { recording.isInFront && recording.reading.answer != nil }
@@ -48,6 +52,78 @@ final class ClipsReaderTests: ClipsWindowCase {
         let (_, silent, _) = try await open(Self.reading(share: nil, from: nil))
         XCTAssertEqual(silent.reading.state, .nothing)
         XCTAssertFalse(StoryStrip.shows(silent), "a recording without words keeps its page as it was")
+    }
+
+    private static func plan(job: [String: Any]? = nil) -> [String: Any] {
+        ["status": "confirm", "soundSec": 3600, "workSec": 1740, "say": "This Mac can write it down.", "job": job ?? NSNull()]
+    }
+
+    private static func told(_ state: String, message: String? = nil) throws -> ClipsJob {
+        try JSONDecoder().decode(ClipsJob.self, from: JSONSerialization.data(withJSONObject: job(state, message: message, kind: "recording.transcribe")))
+    }
+
+    func testARecordingWithoutWordsOffersThisMacWithItsMinutesAndThePressStartsIt() async throws {
+        let running = Self.job("running", message: "Writing part 2 of 6", kind: "recording.transcribe")
+        let (_, recording, backend) = try await open(Self.reading(share: nil, from: nil), more: ["recording.transcribe": Self.plan(job: running)])
+        try await until("the plan") { recording.reading.state == .unwritten(workSec: 1740) }
+        XCTAssertTrue(StoryStrip.shows(recording))
+        XCTAssertEqual(StoryStrip.minutes(1740), "29 minutes")
+        XCTAssertEqual(StoryStrip.minutes(30), "1 minute")
+        XCTAssertNil(backend.asked["recording.transcribe"]?["confirmed"], "looking asks for nothing")
+
+        recording.reading.write()
+        XCTAssertEqual(recording.reading.state, .writes(nil), "the press answers at once")
+        try await until("the job") { if case .writes(let job?) = recording.reading.state { return job.progress == 0.5 } else { return false } }
+        XCTAssertEqual(backend.asked["recording.transcribe"]?["confirmed"] as? Bool, true)
+    }
+
+    func testAWritingJobRunsStopsAndFails() async throws {
+        let (shell, recording, backend) = try await open(Self.reading(share: nil, from: nil), more: ["recording.transcribe": Self.plan()])
+        try await until("the plan") { recording.reading.state == .unwritten(workSec: 1740) }
+        shell.hear(.job(try Self.told("running", message: "Writing part 2 of 6")))
+        guard case .writes(let job) = recording.reading.state else { return XCTFail("it writes") }
+        XCTAssertEqual(job?.message, "Writing part 2 of 6")
+
+        let before = backend.calls.filter { $0 == "recording.transcribe" }.count
+        shell.hear(.job(try Self.told("cancelled")))
+        try await until("the key again") { recording.reading.state == .unwritten(workSec: 1740) }
+        XCTAssertGreaterThan(backend.calls.filter { $0 == "recording.transcribe" }.count, before)
+
+        shell.hear(.job(try Self.told("failed", message: "The sound could not be loaded.")))
+        guard case .writeFailed(let failure) = recording.reading.state else { return XCTFail("it says why") }
+        XCTAssertEqual(failure.sentence, "The sound could not be loaded.")
+    }
+
+    func testAPageOpenedWhileTheMacWritesShowsTheRunningJob() async throws {
+        let running = Self.job("running", message: "Writing part 2 of 6", kind: "recording.transcribe")
+        let (_, recording, _) = try await open(Self.reading(share: nil, from: nil), more: ["recording.transcribe": Self.plan(), "job.list": ["jobs": [running]]])
+        try await until("the job") { if case .writes(.some) = recording.reading.state { return true } else { return false } }
+    }
+
+    func testAServiceThatRefusesLeavesAYouTubeVideoWithoutTheKey() async throws {
+        let refusal = ClipsFailure(sentence: "A video of YouTube comes with its captions.", code: -32001)
+        let (_, recording, backend) = try await open(Self.reading(share: nil, from: nil), more: ["recording.transcribe": Self.plan()], refuses: ["recording.transcribe": refusal])
+        try await until("the refusal") { backend.calls.contains("recording.transcribe") }
+        await recording.read()
+        XCTAssertEqual(recording.reading.state, .nothing)
+        XCTAssertFalse(StoryStrip.shows(recording))
+    }
+
+    func testWhoWritesAWholeStreamIsShownAndChangedAndARefusalPutsItBack() async throws {
+        let backend = try fixture()
+        backend.pages = try pages(["who.get": [String: Any](), "words.settings.get": ["wholeStream": "button"], "words.settings.set": ["wholeStream": "by-itself"]])
+        let model = WhoModel(backend: backend)
+        await model.read()
+        XCTAssertEqual(model.wholeStream, "button")
+        model.setWholeStream("by-itself")
+        XCTAssertEqual(model.wholeStream, "by-itself", "the choice shows at once")
+        try await until("the call") { backend.calls.contains("words.settings.set") }
+        XCTAssertEqual(backend.asked["words.settings.set"]?["wholeStream"] as? String, "by-itself")
+
+        backend.failures["words.settings.set"] = ClipsFailure(sentence: "Only a person changes this.", code: -32001)
+        model.setWholeStream("button")
+        try await until("the refusal") { model.problem != nil }
+        XCTAssertEqual(model.wholeStream, "by-itself")
     }
 
     func testTheReadingEndsWithItsStoriesTheBestFirst() async throws {

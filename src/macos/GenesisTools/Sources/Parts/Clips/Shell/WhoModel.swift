@@ -21,6 +21,8 @@ final class WhoModel {
     private(set) var who: ClipsLoad<ClipsWho> = .idle
     private(set) var problem: ClipsFailure?
     var asked: Asked?
+    /// Who writes down a whole recording without words (`ClipsWordsSettings`); nil until read, or for an older service.
+    private(set) var wholeStream: String?
 
     init(backend: ClipsBackend) { self.backend = backend }
 
@@ -29,6 +31,9 @@ final class WhoModel {
         defer { span.end() }
         guard backend.methods.contains(ClipsAPI.WhoGet.name) else { return who = .failed(.newerService("This page")) }
         if who.value == nil { who = .loading }
+        if backend.methods.contains(ClipsAPI.WordsSettingsGet.name) {
+            wholeStream = (try? await backend.call(ClipsAPI.WordsSettingsGet.self, .init()))?.wholeStream ?? wholeStream
+        }
         do { who = .loaded(try await backend.call(ClipsAPI.WhoGet.self, .init())) } catch {
             if who.value == nil { who = .failed(ClipsService.failure(error, of: ClipsAPI.WhoGet.name)) }
         }
@@ -43,6 +48,22 @@ final class WhoModel {
         guard let asked else { return }
         self.asked = nil
         send { [backend] in try await backend.call(ClipsAPI.WhoSet.self, .init(job: asked.job, choice: asked.choice.id, confirmed: true)) }
+    }
+
+    /// Shows the choice at once; a service that refuses it puts the old one back and says why.
+    func setWholeStream(_ choice: String) {
+        guard let before = wholeStream, before != choice else { return }
+        HubMainBusy.measure("clips.who.wholeStream")
+        problem = nil
+        wholeStream = choice
+        Task {
+            do {
+                wholeStream = try await backend.call(ClipsAPI.WordsSettingsSet.self, .init(wholeStream: choice)).wholeStream
+            } catch {
+                wholeStream = before
+                problem = ClipsService.failure(error, of: ClipsAPI.WordsSettingsSet.name)
+            }
+        }
     }
 
     /// Only from the field that a person typed into and the key beside it.

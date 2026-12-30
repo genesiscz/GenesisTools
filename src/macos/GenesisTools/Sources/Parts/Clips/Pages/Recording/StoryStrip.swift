@@ -37,6 +37,16 @@ struct StoryStrip: View {
                 }
             case .isDone: slip("No story stands alone here", "Claude read all of it. The moments above come from the chat, the sound and the viewers.", mood: .sleeps) { EmptyView() }
             case .asking, .nothing: slip("What does he tell?", "Looking for his words") { EmptyView() }
+            case .unwritten(let workSec):
+                slip("Nobody wrote down what he says", "This Mac can do it, for free, in about \(Self.minutes(workSec)).") {
+                    Button("Read this stream") { model.reading.write() }.buttonStyle(.clipsKey(.paper)).instantTooltip("This Mac writes the words down. Nothing is sent anywhere.")
+                }
+            case .writes(let job):
+                runs(job, working: "This Mac writes down what he says", otherwise: "You can go on here. Claude can read it when the words are there.", stopHelp: "What it has written stays")
+            case .writeFailed(let failure):
+                slip("It stopped before the end", failure.sentence, mood: .oops) {
+                    Button("Try again") { model.reading.write() }.buttonStyle(.clipsKey(.paper)).instantTooltip("It goes on where it stopped")
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -63,15 +73,25 @@ struct StoryStrip: View {
     }
 
     private func reads(_ job: ClipsJob?) -> some View {
+        runs(job, working: "Claude reads what he said", otherwise: "You can go on here. The stories come by themselves.", stopHelp: "What it has read stays")
+    }
+
+    /// A job of this page: its share, and the key that stops it.
+    private func runs(_ job: ClipsJob?, working: String, otherwise: String, stopHelp: String) -> some View {
         let isHeld = job?.state == .queued && shell.activity.paused
-        let title = isHeld ? "You stopped all work" : job?.state == .queued ? "It waits for its turn" : "Claude reads what he said"
-        return slip(title, isHeld ? "It starts when all work goes on." : job?.message ?? "You can go on here. The stories come by themselves.", mood: isHeld ? .sleeps : .works, share: job?.state == .running ? job?.progress ?? 0 : nil) {
+        let title = isHeld ? "You stopped all work" : job?.state == .queued ? "It waits for its turn" : working
+        return slip(title, isHeld ? "It starts when all work goes on." : job?.message ?? otherwise, mood: isHeld ? .sleeps : .works, share: job?.state == .running ? job?.progress ?? 0 : nil) {
             if isHeld {
                 Button("Go on") { shell.panel.pause(false) }.buttonStyle(.clipsKey(.paper)).instantTooltip("Starts all work of the app again")
             } else if let job {
-                Button("Stop") { shell.panel.stop(job) }.buttonStyle(.clipsKey(.paper)).instantTooltip("What it has read stays")
+                Button("Stop") { shell.panel.stop(job) }.buttonStyle(.clipsKey(.paper)).instantTooltip(stopHelp)
             }
         }
+    }
+
+    /// Whole minutes, rounded up: "29 minutes".
+    static func minutes(_ workSec: Double) -> String {
+        Plural.count(max(1, Int((workSec / 60).rounded(.up))), "minute")
     }
 
     private func slip(_ title: String, _ words: String, mood: SnipDrawing.Mood? = nil, share: Double? = nil, help: String? = nil, @ViewBuilder key: () -> some View) -> some View {

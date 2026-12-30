@@ -35,6 +35,7 @@ struct PlainWords: Equatable {
         case "recording.open": "The recording could not be read."
         case "recording.measure": "The recording could not be listened to."
         case "recording.read": "His words could not be read to the end."
+        case "recording.transcribe": "His words could not be written down."
         case "post.start", "post.due": "The post did not go out."
         case "publisher.connect": "The sign-in did not work."
         case "captions.preview", "captions.pictures", "captions.set": "The captions could not be drawn."
