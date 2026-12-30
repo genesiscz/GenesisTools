@@ -263,3 +263,9 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0160 | [An edit by name proves what it replaces](0160-an-edit-by-name-proves-what-it-replaces.md) | Accepted | 2026-12-29 |
 | 0161 | [A refused batch is repaired in one part](0161-a-refused-batch-is-repaired-in-one-part.md) | Accepted | 2026-12-29 |
 | 0162 | [A find that differs only in white space is taken, with a warning](0162-a-find-that-differs-in-white-space-is-taken.md) | Accepted | 2026-12-29 |
+
+## Worktrees
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0163 | [A worktree shares its source files after git wrote them](0163-a-worktree-shares-its-source-after-git-wrote-it.md) | Accepted | 2026-12-30 |
