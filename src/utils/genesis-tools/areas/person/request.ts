@@ -28,6 +28,8 @@ export const requestRowSchema = z.object({
      * ticked or not. Absent, a window dims a row that is unticked, as before this field.
      */
     available: z.boolean().optional(),
+    /** `false`: a person cannot tick the row, because what it names cannot be used at all. Absent is true. */
+    selectable: z.boolean().optional(),
 });
 
 /** A request id: the journal stores it whole in the posted event and names the file by its digest. */

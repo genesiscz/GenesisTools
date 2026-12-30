@@ -39,6 +39,8 @@ const useSchema = z.looseObject({
     no: z.looseObject({ at: z.string(), until: z.string().nullable() }).nullable(),
     /** Asked and not answered yet. */
     open: z.looseObject({ request: z.string(), at: z.string() }).nullable(),
+    /** When a person last took the answers back: a run that still holds an older yes stops there. */
+    takenBackAt: z.string().optional(),
 });
 export type UseEntry = z.infer<typeof useSchema>;
 
@@ -69,6 +71,14 @@ export class ConsentUnreadable extends Error {
     ) {
         super(`The saved answers about AI accounts cannot be read (${reason}): ${path}`);
         this.name = "ConsentUnreadable";
+    }
+}
+
+/** The question of an answer is gone: it was taken back, answered already, or a newer one stands. */
+export class QuestionGone extends Error {
+    constructor() {
+        super("The question about the AI account was withdrawn.");
+        this.name = "QuestionGone";
     }
 }
 
@@ -107,10 +117,25 @@ export function readConsent(path = consentPath()): ConsentFile {
     return parsed.data;
 }
 
+function hasEnded(yes: Yes, now: Date): boolean {
+    return yes.until !== null && Date.parse(yes.until) <= now.getTime();
+}
+
 /** A yes that still holds: not past its end, with an account, and a "once" no run took yet. */
 function isLive(yes: Yes, now: Date): boolean {
-    const ended = yes.until !== null && Date.parse(yes.until) <= now.getTime();
-    return !ended && yes.accounts.length > 0 && !(yes.howLong === "once" && yes.takenBy !== null);
+    return !hasEnded(yes, now) && yes.accounts.length > 0 && !(yes.howLong === "once" && yes.takenBy !== null);
+}
+
+/**
+ * The yes that a run holds still counts: not past its end, and not taken back since it was given. A newer yes, which
+ * another run got, takes the place of this one in the file and leaves the run alone.
+ */
+export function stillHolds(entry: UseEntry | undefined, held: Yes, now: Date): boolean {
+    if (!entry?.yes || hasEnded(held, now)) {
+        return false;
+    }
+
+    return !entry.takenBackAt || Date.parse(entry.takenBackAt) <= Date.parse(held.givenAt);
 }
 
 export function stateOf(file: ConsentFile, tool: string, use: string, now: Date): UseState {
@@ -183,15 +208,23 @@ export async function saveOpen(use: AiUse, request: string): Promise<void> {
     });
 }
 
-/** A yes replaces the old one and ticks its accounts for the next question; a "no" leaves a live yes as it is. */
+/**
+ * A yes replaces the old one and ticks its accounts for the next question; a "no" leaves a live yes as it is. With
+ * `request`, the answer counts only while that question is the open one, else {@link QuestionGone} and nothing is written.
+ */
 export async function saveAnswer(
     use: AiUse,
     answer:
         | { yes: { accounts: string[]; howLong: HowLong; capUsd: number | null; via: string; at?: string } }
-        | { no: { until: string | null } }
+        | { no: { until: string | null } },
+    request?: string
 ): Promise<Yes | null> {
     return change((file) => {
         const entry = useEntry(file, use);
+        if (request !== undefined && entry.open?.request !== request) {
+            throw new QuestionGone();
+        }
+
         const now = new Date();
         entry.open = null;
         if ("no" in answer) {
@@ -237,18 +270,25 @@ export async function takeOnce(yesId: string, run: string): Promise<boolean> {
     });
 }
 
-/** Removes each yes and each open question, so no late answer brings one back. A "no" stays. Returns how many. */
-export async function takeBack(tool: string, use?: string): Promise<number> {
+export interface TakenBack {
+    use: string;
+    accounts: string[];
+    howLong: HowLong | null;
+}
+
+/** Removes each yes and each open question, so no late answer brings one back. A "no" stays. Returns what it took. */
+export async function takeBack(tool: string, use?: string): Promise<TakenBack[]> {
     return change((file) => {
-        let taken = 0;
+        const taken: TakenBack[] = [];
         for (const [name, entry] of Object.entries(file.tools[tool]?.uses ?? {})) {
             if ((use !== undefined && name !== use) || (!entry.yes && !entry.open)) {
                 continue;
             }
 
+            taken.push({ use: name, accounts: entry.yes?.accounts ?? [], howLong: entry.yes?.howLong ?? null });
             entry.yes = null;
             entry.open = null;
-            taken += 1;
+            entry.takenBackAt = new Date().toISOString();
         }
 
         return taken;

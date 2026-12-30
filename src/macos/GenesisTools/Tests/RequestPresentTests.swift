@@ -158,7 +158,17 @@ final class RequestPresentTests: XCTestCase {
         XCTAssertTrue(model.selected.isEmpty)
         XCTAssertEqual(model.summary, "Choose an account")
         model.deny()
+        XCTAssertEqual(results.map(\.status), [.value2])
         XCTAssertNil(results.first?.remember)
+    }
+
+    func testARowThatCannotBeUsedCannotBeTicked() throws {
+        var notice = Self.accountQuestion
+        notice["rows"] = [["id": "acc_work", "title": "work", "ticked": true, "available": false, "selectable": false],
+                          ["id": "acc_side", "title": "personal", "ticked": false, "available": false]]
+        let model = RequestWindowContent.build(try Self.question(notice))
+        XCTAssertEqual(model.checks.map(\.selectable), [false, true], "one that is only unavailable can still be ticked")
+        XCTAssertTrue(model.selected.isEmpty)
     }
 
     func testGeneratedNullArmTakesOnlyNull() throws {

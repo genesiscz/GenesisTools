@@ -90,9 +90,9 @@ describe("the saved answers", () => {
         expect(state()).toEqual({ kind: "no", until });
         await yes("always");
         expect(state().kind).toBe("yes");
-        expect(await takeBack("clips")).toBe(1);
+        expect(await takeBack("clips")).toEqual([{ use: "script", accounts: ["acc_work"], howLong: "always" }]);
         expect(state()).toEqual({ kind: "none", over: false });
-        expect(await takeBack("clips", "script")).toBe(0);
+        expect(await takeBack("clips", "script")).toEqual([]);
     });
 
     test("the accounts chosen in the settings replace those of the live yes", async () => {
@@ -244,6 +244,7 @@ describe("the dialog", () => {
             detail: "a, b, c, d, e",
             ticked: false,
             available: false,
+            selectable: false,
         });
     });
 
@@ -267,12 +268,12 @@ describe("the dialog", () => {
         expect(notice.rows?.[1]).toEqual({
             id: "acc_api",
             title: "api",
-            detail: "Costs real money: about $0.04, never more than $1.00 for this yes",
+            detail: "Costs real money: about $0.04, and it stops near $1.00 for this yes",
             ticked: false,
             available: true,
         });
         expect(notice.remember?.map((choice) => choice.id)).not.toContain("always");
-        expect(notice.remember?.[0].title).toBe("Just this once, up to $1.00");
+        expect(notice.remember?.[0].title).toBe("Just this once, up to about $1.00");
         expect(notice.fields?.[2].value).toBe("Your plans cost no money. Some accounts below cost real money");
     });
 });

@@ -145,6 +145,11 @@ final class AiAccountsStore: ObservableObject {
     /// Changes go out one after another, and only the last one reads the truth back.
     private var queue: Task<Void, Never>?
     private var changes = 0
+    /// Changes that are queued or on their way.
+    private var pending = 0
+    private var wasRefused = false
+    /// The last list that the service itself answered with.
+    private var confirmed: AiConsentList?
 
     init(client: any AiAccountsClient) { self.client = client }
 
@@ -154,8 +159,14 @@ final class AiAccountsStore: ObservableObject {
     }
 
     private func read() async {
+        let started = changes
         do {
-            list = try await client.list()
+            let fresh = try await client.list()
+            // An answer that was sent before a change, or while one is on its way, is older than what the page shows.
+            if started == changes, pending == 0 {
+                list = fresh
+                confirmed = fresh
+            }
             loadError = nil
         } catch {
             loadError = error.localizedDescription
@@ -233,13 +244,14 @@ final class AiAccountsStore: ObservableObject {
         return apply(next, row: "notice") { try await $0.setNotice(after) }
     }
 
-    /// Shows the change at once. A refused or failed one puts the old values back and says so on its row.
+    /// Shows the change at once. A refused or failed one says so on its row, and the last one of the queue then shows
+    /// what the service really has.
     private func apply(_ next: AiConsentList, row: String,
                        _ send: @escaping @MainActor (any AiAccountsClient) async throws -> Void) -> Task<Void, Never> {
-        let before = list
         list = next
         rowErrors[row] = nil
         changes += 1
+        pending += 1
         let change = changes
         let previous = queue
         let task = Task {
@@ -247,11 +259,15 @@ final class AiAccountsStore: ObservableObject {
             do {
                 try await send(client)
             } catch {
-                list = before
+                wasRefused = true
                 rowErrors[row] = error.localizedDescription
-                return
             }
-            if change == changes { await read() }
+            pending -= 1
+            guard change == changes else { return }
+            // A snapshot taken before each change would hold values that were only ever on their way.
+            if wasRefused { list = confirmed }
+            wasRefused = false
+            await read()
         }
         queue = task
         return task
@@ -334,17 +350,16 @@ struct AiAccountsSettingsView: View {
                     .accessibilityIdentifier("aiAccounts.\(tool.tool).account.\(row.account.id)")
                     Spacer(minLength: 0)
                     if let turn = row.turn, tool.takes(row.account), row.account.stopped == nil {
-                        Button { store.move(row.account.id, in: tool.tool, by: -1) } label: { Image(systemName: "chevron.up") }
-                            .disabled(turn == 0)
-                            .instantTooltip("Use this account earlier")
-                            .accessibilityLabel("Move \(row.account.name) earlier")
-                        Button { store.move(row.account.id, in: tool.tool, by: 1) } label: { Image(systemName: "chevron.down") }
-                            .disabled(turn == tool.pool.count - 1)
-                            .instantTooltip("Use this account later")
-                            .accessibilityLabel("Move \(row.account.name) later")
+                        IconButton(systemName: "chevron.up", tooltip: "Move \(row.account.name) earlier in the turn") {
+                            store.move(row.account.id, in: tool.tool, by: -1)
+                        }
+                        .disabled(turn == 0)
+                        IconButton(systemName: "chevron.down", tooltip: "Move \(row.account.name) later in the turn") {
+                            store.move(row.account.id, in: tool.tool, by: 1)
+                        }
+                        .disabled(turn == tool.pool.count - 1)
                     }
                 }
-                .buttonStyle(.borderless)
             }
             if !folded.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
@@ -397,10 +412,8 @@ struct AiAccountsSettingsView: View {
     @ViewBuilder
     private func errorLine(_ row: String) -> some View {
         if let error = store.rowErrors[row] {
-            Text(verbatim: "Not saved: \(error)")
-                .font(.system(size: 11)).foregroundStyle(.red)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            FailureInline(message: error, outcome: "The change was not saved", action: "Change the AI accounts",
+                          area: "settings", identifier: "aiAccounts.error.\(row)")
         }
     }
 }

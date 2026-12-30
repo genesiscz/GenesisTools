@@ -75,7 +75,7 @@ function stoppedLine(stopped: StoppedAccount, now: Date): string {
 function accountDetail(account: ConsentAccount, now: Date): string | null {
     const parts = [
         account.costs === "money" && account.usd
-            ? `Costs real money: about ${dollars(account.usd.about)}, never more than ${dollars(account.usd.cap)} for this yes`
+            ? `Costs real money: about ${dollars(account.usd.about)}, and it stops near ${dollars(account.usd.cap)} for this yes`
             : null,
         account.stopped ? stoppedLine(account.stopped, now) : account.room,
     ].filter((part): part is string => Boolean(part));
@@ -162,6 +162,8 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
                 ...(detail ? { detail } : {}),
                 ticked: ticked.has(account.id),
                 available: !account.stopped,
+                // An expired plan or a dead login. One at a limit takes its turn when the limit ends.
+                ...(account.stopped && account.stopped.why !== "limit" ? { selectable: false } : {}),
             };
         });
     if (folded.length) {
@@ -174,6 +176,7 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
                 .slice(0, 500),
             ticked: false,
             available: false,
+            selectable: false,
         });
     }
 
@@ -181,7 +184,7 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
     const hasMoney = accounts.some((account) => account.costs === "money");
     const remember = HOW_LONG.filter((howLong) => !hasMoney || howLong !== "always").map((howLong) => ({
         id: howLong,
-        title: hasMoney ? `${HOW_LONG_TITLES[howLong]}, up to ${dollars(cap)}` : HOW_LONG_TITLES[howLong],
+        title: hasMoney ? `${HOW_LONG_TITLES[howLong]}, up to about ${dollars(cap)}` : HOW_LONG_TITLES[howLong],
     }));
 
     return {

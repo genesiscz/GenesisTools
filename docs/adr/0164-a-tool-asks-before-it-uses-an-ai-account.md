@@ -24,6 +24,8 @@ what.
    runs one account after the other, or stops with a reason. No tool binds an account by itself.
 2. **A yes holds for one kind of work of one tool**, for certain accounts and for a time: once, some hours, today or always.
    Titles for a clip and five hours of reading are different things to say yes to.
+   A run that is open reads the answers again before each call. When the yes has ended or was taken back, it asks again; a
+   call that already runs may end. A money account stops near its cap, because the price of a call is a guess until it ends.
 3. **Nothing is opened before the yes.** The question shows the written limits with their age. A fresh read and the login
    come after it, and only for the accounts that were ticked.
 4. **An account that cannot work is never offered as free**: at its limit it says until when, an expired plan or a dead

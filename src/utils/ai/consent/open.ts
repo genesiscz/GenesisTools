@@ -29,7 +29,17 @@ import { APICallError, RetryError } from "ai";
 import { guessTokens } from "./guess";
 import { unusableAccounts } from "./health";
 import { providerWord } from "./notice";
-import { readConsent, saveAnswer, saveOpen, stateOf, takeBack, takeOnce, type Yes } from "./store";
+import {
+    QuestionGone,
+    readConsent,
+    saveAnswer,
+    saveOpen,
+    stateOf,
+    stillHolds,
+    takeBack,
+    takeOnce,
+    type Yes,
+} from "./store";
 import { limitEvent, usedEvent } from "./tell";
 import {
     type Asker,
@@ -228,7 +238,8 @@ export async function openAiUse(
     let answeredBy: AccountEntry | null = null;
 
     const offered: Offered[] = [];
-    for (const account of await deps.accounts()) {
+    const configured = await deps.accounts();
+    for (const account of configured) {
         const offer = use.offers.find((entry) => entry.provider === account.provider);
         const target = offer ? await deps.target(account, offer.model) : null;
         if (!offer || !target) {
@@ -363,28 +374,33 @@ export async function openAiUse(
     async function record(
         outcome: RequestOutcome,
         ticked: readonly string[],
-        answeredAt: string | undefined
+        answeredAt: string | undefined,
+        request: string
     ): Promise<Yes | null> {
         if (outcome.status === "done") {
             // Without "how long" the surface had no menu: a "once", for what was sent with a tick.
             const ids = known(outcome.remember ? (outcome.picked ?? [...ticked]) : [...ticked]);
             if (ids.length === 0) {
-                await saveAnswer(use, { no: { until: null } });
+                await saveAnswer(use, { no: { until: null } }, request);
                 return null;
             }
 
             const money = ids.some(isMoney);
             const chosen = howLongOf(outcome.remember ?? "once");
             const howLong = money && chosen === "always" ? "today" : chosen;
-            const yes = await saveAnswer(use, {
-                yes: {
-                    accounts: ids,
-                    howLong,
-                    capUsd: money ? MONEY_CAP_USD : null,
-                    via: outcome.via ?? "dialog",
-                    at: answeredAt,
+            const yes = await saveAnswer(
+                use,
+                {
+                    yes: {
+                        accounts: ids,
+                        howLong,
+                        capUsd: money ? MONEY_CAP_USD : null,
+                        via: outcome.via ?? "dialog",
+                        at: answeredAt,
+                    },
                 },
-            });
+                request
+            );
             // The shared trail keeps who may use what and how long, never the text of the work.
             appendGateAudit({ gate: "ai-use", event: "allowed", tool: use.tool, use: use.use, accounts: ids, howLong });
             return yes;
@@ -395,7 +411,8 @@ export async function openAiUse(
         }
 
         const declinedAt = answeredAt ? new Date(answeredAt) : deps.now();
-        await saveAnswer(use, { no: { until: outcome.status === "declined" ? nextMidnight(declinedAt) : null } });
+        const until = outcome.status === "declined" ? nextMidnight(declinedAt) : null;
+        await saveAnswer(use, { no: { until } }, request);
         return null;
     }
 
@@ -408,7 +425,7 @@ export async function openAiUse(
 
         const view = deps.journal().get(open.request);
         if (!view) {
-            await saveAnswer(use, { no: { until: null } });
+            await unlessGone(saveAnswer(use, { no: { until: null } }, open.request));
             return;
         }
 
@@ -418,16 +435,49 @@ export async function openAiUse(
 
         const ticked = (view.request.rows ?? []).filter((row) => row.ticked !== false).map((row) => row.id);
         const answered = view.events.findLast((event) => event.type === "accepted" || event.type === "declined");
-        await record(view.outcome, ticked, answered?.at);
+        await unlessGone(record(view.outcome, ticked, answered?.at, open.request));
+    }
+
+    /** Another run or a take back was first: its word stands, and this answer is dropped. */
+    async function unlessGone<T>(work: Promise<T>): Promise<T | null> {
+        try {
+            return await work;
+        } catch (error) {
+            if (!(error instanceof QuestionGone)) {
+                throw error;
+            }
+
+            log.debug({ use: use.use }, "an answer to a question that is gone was dropped");
+            return null;
+        }
     }
 
     /** Takes what came back from a question, or stops the run with why. */
-    async function answered(outcome: RequestOutcome, ticked: readonly string[]): Promise<Yes> {
+    async function answered(outcome: RequestOutcome, ticked: readonly string[], request: string): Promise<Yes> {
         if (outcome.status === "pending") {
             throw new AiUseStopped("waiting", "The question about the AI account is not answered yet.");
         }
 
-        const yes = await record(outcome, ticked, undefined);
+        let yes: Yes | null = null;
+        try {
+            yes = await record(outcome, ticked, undefined, request);
+        } catch (error) {
+            if (!(error instanceof QuestionGone)) {
+                throw error;
+            }
+
+            // Another run that waited for the same question can have written its yes already. Only an allowing
+            // answer looks for it; a no or no answer at all ends below with its own words.
+            const state = stateOf(readConsent(), use.tool, use.use, deps.now());
+            if (outcome.status === "done") {
+                if (state.kind === "yes") {
+                    return state.yes;
+                }
+
+                throw new AiUseStopped("waiting", "The question was withdrawn. Start the work again.");
+            }
+        }
+
         if (yes) {
             return yes;
         }
@@ -453,7 +503,7 @@ export async function openAiUse(
             options.onWait?.(`Waiting for your answer: may ${use.toolTitle} use your AI account?`);
         }
 
-        return answered(await deps.ask(request, asker, options.signal), request.ticked);
+        return answered(await deps.ask(request, asker, options.signal), request.ticked, request.id);
     }
 
     /** A "once" goes to one run only. */
@@ -470,11 +520,34 @@ export async function openAiUse(
         throw new AiUseStopped("waiting", "Another run took that yes. Start the work again.");
     }
 
+    /** An account that was named and cannot answer is said, never replaced by the accounts of the yes. */
+    function refuseNamed(held: Yes): void {
+        for (const id of ask.prefer ?? []) {
+            const named = configured.find((account) => account.id === id);
+            if (!named || held.accounts.includes(id) || (byId(id) && !dead.has(id))) {
+                continue;
+            }
+
+            const why = dead.get(id)?.why;
+            const reason =
+                why === "plan"
+                    ? "its plan is expired"
+                    : why === "login"
+                      ? "it needs a new login"
+                      : "it has no model for this work";
+            throw new AiUseStopped(
+                "no-account",
+                `"${named.name}" cannot do this work: ${reason}. Without naming it, the accounts you allowed do it.`
+            );
+        }
+    }
+
     async function findYes(): Promise<Yes> {
         await takeLateAnswer();
         const now = deps.now();
         const state = stateOf(readConsent(), use.tool, use.use, now);
         if (state.kind === "yes") {
+            refuseNamed(state.yes);
             const held = known(state.yes.accounts);
             const ids = held.filter((id) => !dead.has(id));
             if (held.length && !ids.length) {
@@ -505,7 +578,7 @@ export async function openAiUse(
                 options.onWait?.(`Waiting for your answer in the window of ${use.toolTitle}.`);
                 const outcome = await journal.wait(state.request, left);
                 const ticked = (view.request.rows ?? []).filter((row) => row.ticked !== false).map((row) => row.id);
-                const yes = await answered(outcome, ticked);
+                const yes = await answered(outcome, ticked, state.request);
                 // The old question did not offer the account that is named now, so it is asked with that one ticked.
                 const unasked = known(ask.prefer ?? []).filter(
                     (id) => !yes.accounts.includes(id) && !ticked.includes(id) && !dead.has(id)
@@ -530,6 +603,19 @@ export async function openAiUse(
     }
 
     let yes = await findYes();
+
+    /** The saved answers are read again before each call: a yes can end or be taken back while the session is open. */
+    async function stillAllowed(): Promise<void> {
+        if (stillHolds(readConsent().tools[use.tool]?.uses[use.use], yes, deps.now())) {
+            return;
+        }
+
+        if (questions >= MAX_QUESTIONS) {
+            throw new AiUseStopped("refused", "Your yes is over. Start the work again.");
+        }
+
+        yes = await findYes();
+    }
 
     /** A money account stays under the cap of its yes: a call with no known price counts as over. */
     function underCap(entry: Offered): boolean {
@@ -593,6 +679,7 @@ export async function openAiUse(
 
     async function call<T>(work: (resolved: ResolvedBinding, tag: UsageTag) => Promise<T>): Promise<T> {
         for (;;) {
+            await stillAllowed();
             const turn = inTurn();
             const affordable = turn.filter(underCap);
             if (affordable.length === 0) {

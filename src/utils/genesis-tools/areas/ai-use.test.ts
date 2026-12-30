@@ -221,6 +221,17 @@ describe("what was said", () => {
         });
     });
 
+    test("the trail of a take back names only what was taken", async () => {
+        await yes();
+        await saveAnswer({ ...use, use: "titles" }, { no: { until: null } });
+        await runAreaAction(AREAS, "aiUse.takeBack", { tool: "clips" }, deps());
+        const revoked = readFileSync(gatesAuditPath(), "utf8")
+            .split("\n")
+            .find((line) => line.includes('"revoked"'));
+        expect(revoked).toContain(`"use":"${use.use}"`);
+        expect(revoked).not.toContain('"titles"');
+    });
+
     test("an agent may take back but not choose the accounts or what is told", async () => {
         await yes();
         for (const [name, args] of [

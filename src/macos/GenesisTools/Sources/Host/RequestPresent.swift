@@ -32,7 +32,7 @@ enum RequestWindowContent {
             links: actions.map(\.link), selectable: !checks.isEmpty, deadlineLabel: "Stops waiting in ", denyTitle: deny,
             checks: checks)
         // A row that says `ticked: false` starts empty; one that says nothing starts ticked.
-        model.selected = Set((params.rows ?? []).filter { $0.ticked != false }.map(\.id))
+        model.selected = Set((params.rows ?? []).filter { $0.ticked != false && $0.selectable != false }.map(\.id))
         model.picture = params.picture
         model.pictureAccent = params.pictureAccent
         return model
@@ -42,7 +42,7 @@ enum RequestWindowContent {
     static func checks(_ params: RequestPresentParams, rowButtons: [String: RequestActionButton]) -> [ApprovalCheck] {
         (params.rows ?? []).map { row in
             ApprovalCheck(id: row.id, title: row.title, quote: row.quote, detail: row.detail, link: rowButtons[row.id]?.link,
-                          dimmed: row.available.map { !$0 })
+                          dimmed: row.available.map { !$0 }, selectable: row.selectable ?? true)
         }
     }
 

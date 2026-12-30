@@ -501,7 +501,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -588,7 +589,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -673,7 +675,8 @@
             "url": "https://example.com/fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -750,7 +753,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -805,7 +809,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -870,7 +875,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -932,7 +938,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1019,7 +1026,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1104,7 +1112,8 @@
             "url": "https://example.com/fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1181,7 +1190,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1236,7 +1246,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1301,7 +1312,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1521,7 +1533,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1607,7 +1620,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1691,7 +1705,8 @@
             "url": "https://example.com/fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1767,7 +1782,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1821,7 +1837,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1885,7 +1902,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -1947,7 +1965,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2037,7 +2056,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2125,7 +2145,8 @@
             "url": "https://example.com/fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2205,7 +2226,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2263,7 +2285,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2331,7 +2354,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2396,7 +2420,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2486,7 +2511,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2574,7 +2600,8 @@
             "url": "https://example.com/fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2654,7 +2681,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2712,7 +2740,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2780,7 +2809,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -2984,7 +3014,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3074,7 +3105,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3162,7 +3194,8 @@
             "url": "https://example.com/fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3242,7 +3275,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3300,7 +3334,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3368,7 +3403,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3433,7 +3469,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3523,7 +3560,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3611,7 +3649,8 @@
             "url": "https://example.com/fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3691,7 +3730,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3749,7 +3789,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3817,7 +3858,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3882,7 +3924,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -3972,7 +4015,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -4060,7 +4104,8 @@
             "url": "https://example.com/fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -4140,7 +4185,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -4198,7 +4244,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -4266,7 +4313,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -25135,7 +25183,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -25186,7 +25235,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -25275,7 +25325,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -25343,7 +25394,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -25398,7 +25450,8 @@
                   "track": "fixture"
                 },
                 "ticked": true,
-                "available": true
+                "available": true,
+                "selectable": true
               }
             ],
             "footnote": "fixture",
@@ -25481,7 +25534,8 @@
               "url": "https://example.com/fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -25535,7 +25589,8 @@
               "url": "https://example.com/fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -25607,7 +25662,8 @@
                   "track": "fixture"
                 },
                 "ticked": true,
-                "available": true
+                "available": true,
+                "selectable": true
               }
             ],
             "footnote": "fixture",
@@ -25680,7 +25736,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -25731,7 +25788,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -25789,7 +25847,8 @@
                   "url": "https://example.com/fixture"
                 },
                 "ticked": true,
-                "available": true
+                "available": true,
+                "selectable": true
               }
             ],
             "footnote": "fixture",
@@ -25867,7 +25926,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -25918,7 +25978,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -25998,7 +26059,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26049,7 +26111,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26129,7 +26192,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26180,7 +26244,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26262,7 +26327,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26313,7 +26379,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26397,7 +26464,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26448,7 +26516,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26528,7 +26597,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26579,7 +26649,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26659,7 +26730,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26710,7 +26782,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26789,7 +26862,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26840,7 +26914,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26921,7 +26996,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -26972,7 +27048,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -27053,7 +27130,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -27104,7 +27182,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -27182,7 +27261,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -27233,7 +27313,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -27315,7 +27396,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -27408,7 +27490,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -27463,7 +27546,8 @@
                   "track": "fixture"
                 },
                 "ticked": true,
-                "available": true
+                "available": true,
+                "selectable": true
               }
             ],
             "footnote": "fixture",
@@ -27550,7 +27634,8 @@
               "url": "https://example.com/fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -27622,7 +27707,8 @@
                   "track": "fixture"
                 },
                 "ticked": true,
-                "available": true
+                "available": true,
+                "selectable": true
               }
             ],
             "footnote": "fixture",
@@ -27699,7 +27785,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -27757,7 +27844,8 @@
                   "url": "https://example.com/fixture"
                 },
                 "ticked": true,
-                "available": true
+                "available": true,
+                "selectable": true
               }
             ],
             "footnote": "fixture",
@@ -27839,7 +27927,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -27923,7 +28012,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -28007,7 +28097,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -28093,7 +28184,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -28181,7 +28273,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -28265,7 +28358,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -28349,7 +28443,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -28432,7 +28527,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -28517,7 +28613,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -28602,7 +28699,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -28684,7 +28782,8 @@
               "track": "fixture"
             },
             "ticked": true,
-            "available": true
+            "available": true,
+            "selectable": true
           }
         ],
         "footnote": "fixture",
@@ -28781,7 +28880,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -28876,7 +28976,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -28931,7 +29032,8 @@
                     "track": "fixture"
                   },
                   "ticked": true,
-                  "available": true
+                  "available": true,
+                  "selectable": true
                 }
               ],
               "footnote": "fixture",
@@ -29020,7 +29122,8 @@
                 "url": "https://example.com/fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -29092,7 +29195,8 @@
                     "track": "fixture"
                   },
                   "ticked": true,
-                  "available": true
+                  "available": true,
+                  "selectable": true
                 }
               ],
               "footnote": "fixture",
@@ -29171,7 +29275,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -29229,7 +29334,8 @@
                     "url": "https://example.com/fixture"
                   },
                   "ticked": true,
-                  "available": true
+                  "available": true,
+                  "selectable": true
                 }
               ],
               "footnote": "fixture",
@@ -29313,7 +29419,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -29399,7 +29506,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -29485,7 +29593,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -29573,7 +29682,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -29663,7 +29773,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -29749,7 +29860,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -29835,7 +29947,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -29920,7 +30033,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -30007,7 +30121,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -30094,7 +30209,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -30178,7 +30294,8 @@
                 "track": "fixture"
               },
               "ticked": true,
-              "available": true
+              "available": true,
+              "selectable": true
             }
           ],
           "footnote": "fixture",
@@ -30528,7 +30645,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -30613,7 +30731,8 @@
             "track": "fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",
@@ -30686,7 +30805,8 @@
             "url": "https://example.com/fixture"
           },
           "ticked": true,
-          "available": true
+          "available": true,
+          "selectable": true
         }
       ],
       "footnote": "fixture",

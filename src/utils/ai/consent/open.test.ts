@@ -83,12 +83,13 @@ function world(accounts: AccountEntry[] = [entry("work"), entry("personal")]): W
                     id: account.provider,
                     kind: account.provider === "anthropic" ? "api-key" : "subscription",
                     bind: async () => {
+                        // Written before the guard: an attempt before the yes shows also when its error is handled.
+                        state.log.push(`bind ${account.name}`);
                         const saved = readConsent().tools.clips?.uses.script?.yes;
                         if (!saved?.accounts.includes(account.id)) {
                             throw new Error("bound before a yes");
                         }
 
-                        state.log.push(`bind ${account.name}`);
                         return { dispose: () => undefined };
                     },
                 },
@@ -417,11 +418,14 @@ describe("accounts that cannot work", () => {
         expect(request.accounts[1].room).toBe("5 h 60% used, week 40% used, read 3 h ago");
         expect(request.ticked).toEqual(["acc_roomy"]);
         const rows = consentNotice(request, w.now).rows ?? [];
-        expect(rows.slice(-3).map((row) => [row.title, row.detail, row.available])).toEqual([
-            ["lapsed", "Its plan is expired", false],
-            ["lost", "Needs a new login", false],
-            ["gone", "Its plan is expired", false],
+        expect(rows.slice(-3).map((row) => [row.title, row.detail, row.available, row.selectable])).toEqual([
+            ["lapsed", "Its plan is expired", false, false],
+            ["lost", "Needs a new login", false, false],
+            ["gone", "Its plan is expired", false, false],
         ]);
+        // One at a limit can still be ticked: it takes its turn when the limit ends.
+        expect(rows.find((row) => row.title === "soon")).toMatchObject({ available: false });
+        expect(rows.find((row) => row.title === "soon")?.selectable).toBeUndefined();
     });
 
     test("a saved yes and a saved pool skip a dead account", async () => {
@@ -540,6 +544,90 @@ describe("accounts in turn", () => {
         expect(readConsent().tools.clips.uses.script.yes?.capUsd).toBe(1);
         expect((await stopOf(session.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
         expect(w.asked.map((a) => a.request.why.kind)).toEqual(["first", "over"]);
+    });
+});
+
+describe("a yes that ends while the session is open", () => {
+    const yesFor = (accounts: string[]) =>
+        saveAnswer(use, { yes: { accounts, howLong: "1h", capUsd: null, via: "dialog" } });
+
+    test("a yes that was taken back is asked again before the next call binds", async () => {
+        const w = world();
+        await yesFor(["acc_work"]);
+        const session = await openAiUse(asking("background"), { deps: w.deps });
+        await session.call((resolved, tag) => spend(resolved, tag));
+        await takeBack("clips");
+        expect((await stopOf(session.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
+        expect(w.log).toEqual(["bind work", "ask"]);
+    });
+
+    test("two runs with a yes for one run each work side by side, and a take back stops both", async () => {
+        const w = world();
+        const once = () =>
+            saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "once", capUsd: null, via: "dialog" } });
+        await once();
+        const first = await openAiUse(asking("background"), { deps: w.deps });
+        await once();
+        const second = await openAiUse(asking("background"), { deps: w.deps });
+        await first.call((resolved, tag) => spend(resolved, tag));
+        await second.call((resolved, tag) => spend(resolved, tag));
+        expect(w.log).toEqual(["bind work", "bind work"]);
+
+        await takeBack("clips");
+        await Bun.sleep(2);
+        await once();
+        const third = await openAiUse(asking("background"), { deps: w.deps });
+        expect((await stopOf(first.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
+        await third.call((resolved, tag) => spend(resolved, tag));
+        expect(w.log).toEqual(["bind work", "bind work", "ask", "bind work"]);
+    });
+
+    test("a yes past its end does not bind", async () => {
+        const w = world();
+        await yesFor(["acc_work"]);
+        const session = await openAiUse(asking("background"), { deps: w.deps });
+        w.now = new Date(Date.now() + 2 * 3_600_000);
+        expect((await stopOf(session.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
+        expect(w.log).toEqual(["ask"]);
+    });
+
+    test("an answer to a question that was taken back saves no yes", async () => {
+        const w = world();
+        w.deps.ask = async (request) => {
+            await takeBack("clips");
+            return { id: request.id, reason: null, via: "app-window", status: "done", remember: "always" };
+        };
+        expect((await stopOf(openAiUse(asking("person"), { deps: w.deps }))).code).toBe("waiting");
+        expect(readConsent().tools.clips.uses.script.yes).toBeNull();
+    });
+
+    test("an answer with no account stops the run, also when an older yes stands", async () => {
+        const w = world();
+        await yesFor(["acc_work"]);
+        w.answers.push({ status: "done", picked: [], remember: "1h" });
+        const stop = await stopOf(openAiUse(asking("person", { prefer: ["acc_personal"] }), { deps: w.deps }));
+        expect(stop.code).toBe("no-account");
+    });
+
+    test("a named account that cannot answer is not replaced by another", async () => {
+        const w = world();
+        w.limits = [
+            {
+                ...{ provider: "anthropic-sub", accountId: "acc_personal", accountName: "personal" },
+                fetchedAt: new Date().toISOString(),
+                limits: [],
+                planState: undefined,
+            } as AccountUsageSnapshot,
+        ];
+        w.deps.target = (
+            (target) => async (account, model) =>
+                account.id === "acc_personal" ? null : target(account, model)
+        )(w.deps.target);
+        await yesFor(["acc_work"]);
+        const stop = await stopOf(openAiUse(asking("person", { prefer: ["acc_personal"] }), { deps: w.deps }));
+        expect(stop.code).toBe("no-account");
+        expect(stop.message).toContain('"personal"');
+        expect(w.log).toEqual([]);
     });
 });
 

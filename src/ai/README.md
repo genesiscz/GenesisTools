@@ -201,7 +201,7 @@ said yes to and take it back. No command gives a yes.
 
 ```bash
 tools ai consent list [--json]                  # each tool and kind of work, with the accounts and the end
-tools ai consent revoke clips script            # take back one kind of work; without it, the whole tool
+tools ai consent revoke clips script            # take back one kind of work; without it, the whole tool. An open run stops before its next call
 tools ai consent pool clips work personal       # the accounts of a tool, in the order of their turn (a person only)
 tools ai consent notice each-run|background|off # when a use is told (a person only)
 ```

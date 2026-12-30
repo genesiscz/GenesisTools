@@ -7,6 +7,10 @@ import XCTest
 private final class FakeAccounts: AiAccountsClient {
     var current: AiConsentList
     var refuses = false
+    /// The next read waits for `release()`, with the answer of the moment it was asked.
+    var holdsNextRead = false
+    private(set) var held: CheckedContinuation<Void, Never>?
+    func release() { held?.resume() }
     private(set) var calls: [String] = []
 
     init(_ current: AiConsentList) { self.current = current }
@@ -15,7 +19,14 @@ private final class FakeAccounts: AiAccountsClient {
         if refuses { throw AiAccountsFailure(message: "Only a person changes this.") }
     }
 
-    func list() async throws -> AiConsentList { current }
+    func list() async throws -> AiConsentList {
+        let answer = current
+        if holdsNextRead {
+            holdsNextRead = false
+            await withCheckedContinuation { held = $0 }
+        }
+        return answer
+    }
 
     func takeBack(tool: String, use: String?) async throws {
         calls.append("takeBack \(tool) \(use ?? "-")")
@@ -153,6 +164,29 @@ final class AiAccountsSettingsTests: XCTestCase {
         XCTAssertNotNil(store.rowErrors["pool:clips"])
     }
 
+    func testAnOlderReadNeverUndoesAChangeMadeWhileItWaited() async throws {
+        let client = FakeAccounts(try list())
+        let store = await store(client)
+        client.holdsNextRead = true
+        let read = store.load()
+        while client.held == nil { await Task.yield() }
+        await store.setNotice(.off).value
+        client.release()
+        await read.value
+        XCTAssertEqual(store.list?.notice.after, "off")
+    }
+
+    func testTwoRefusedChangesLeaveWhatTheServiceHas() async throws {
+        let client = FakeAccounts(try list())
+        let store = await store(client)
+        client.refuses = true
+        let first = store.setNotice(.off)
+        let second = store.setNotice(.background)
+        await first.value
+        await second.value
+        XCTAssertEqual(store.list?.notice.after, "each-run")
+    }
+
     func testNothingAskedYetSaysSoAndAFailedReadSaysWhy() async throws {
         var empty = try list()
         empty.tools = []
@@ -173,7 +207,7 @@ final class AiAccountsSettingsTests: XCTestCase {
         XCTAssertNil(failed.list)
     }
 
-    /// The page as it draws: a yes, a saved account of another kind, and nothing asked.
+    /// The page as it draws: a yes, a saved account of another kind, nothing asked, and two changes that were refused.
     /// `USAGE_SNAPSHOT_DIR=<folder>` writes them.
     func testThePageShots() async throws {
         guard let folder = ProcessInfo.processInfo.environment["USAGE_SNAPSHOT_DIR"] else {
@@ -186,8 +220,14 @@ final class AiAccountsSettingsTests: XCTestCase {
         var empty = try list()
         empty.tools = []
         // The settings window is always dark, so the page has no light picture.
-        for (name, content, scheme) in [("yes", yes, ColorScheme.dark), ("other-kind", other, .dark), ("empty", empty, .dark)] {
-            let store = await store(FakeAccounts(content))
+        for (name, content, scheme) in [("yes", yes, ColorScheme.dark), ("other-kind", other, .dark), ("empty", empty, .dark), ("refused", yes, .dark)] {
+            let client = FakeAccounts(content)
+            let store = await store(client)
+            if name == "refused" {
+                client.refuses = true
+                await store.setNotice(.off).value
+                await store.move(content.tools[0].pool[0].id, in: "clips", by: 1).value
+            }
             // Opaque cards: a glass surface draws white into a cached picture.
             let host = NSHostingView(rootView: AiAccountsSettingsView(store: store)
                 .frame(width: 640)

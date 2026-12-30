@@ -143,24 +143,12 @@ export const aiUse = defineArea({
             result: z.object({ taken: z.number() }),
             native: async (ctx) => {
                 const { tool, use } = ctx.args;
-                const uses = Object.entries(readConsent().tools[tool]?.uses ?? {}).filter(
-                    ([name]) => use === undefined || name === use
-                );
                 const taken = await takeBack(tool, use);
-                if (taken > 0) {
-                    appendGateAudit({
-                        gate: "ai-use",
-                        event: "revoked",
-                        tool,
-                        uses: uses.map(([name, entry]) => ({
-                            use: name,
-                            accounts: entry.yes?.accounts ?? [],
-                            howLong: entry.yes?.howLong ?? null,
-                        })),
-                    });
+                if (taken.length > 0) {
+                    appendGateAudit({ gate: "ai-use", event: "revoked", tool, uses: taken });
                 }
 
-                return { taken };
+                return { taken: taken.length };
             },
         }),
         setPool: defineAction({

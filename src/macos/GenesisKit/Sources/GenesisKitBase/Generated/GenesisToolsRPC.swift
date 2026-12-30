@@ -1239,7 +1239,8 @@ public struct PersonAskParamsRowsItem: Codable, Sendable {
     public var `action`: PersonAskParamsRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonAskParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonAskParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -1247,8 +1248,9 @@ public struct PersonAskParamsRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -1258,6 +1260,7 @@ public struct PersonAskParamsRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(PersonAskParamsRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -1268,6 +1271,7 @@ public struct PersonAskParamsRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -1866,7 +1870,8 @@ public struct PersonConfirmParamsRowsItem: Codable, Sendable {
     public var `action`: PersonConfirmParamsRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonConfirmParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonConfirmParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -1874,8 +1879,9 @@ public struct PersonConfirmParamsRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -1885,6 +1891,7 @@ public struct PersonConfirmParamsRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(PersonConfirmParamsRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -1895,6 +1902,7 @@ public struct PersonConfirmParamsRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -2765,7 +2773,8 @@ public struct PersonWindowNoticeParamsRowsItem: Codable, Sendable {
     public var `action`: PersonWindowNoticeParamsRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonWindowNoticeParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonWindowNoticeParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -2773,8 +2782,9 @@ public struct PersonWindowNoticeParamsRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -2784,6 +2794,7 @@ public struct PersonWindowNoticeParamsRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(PersonWindowNoticeParamsRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -2794,6 +2805,7 @@ public struct PersonWindowNoticeParamsRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -3388,7 +3400,8 @@ public struct PersonShowWindowParamsRowsItem: Codable, Sendable {
     public var `action`: PersonShowWindowParamsRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonShowWindowParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonShowWindowParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -3396,8 +3409,9 @@ public struct PersonShowWindowParamsRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -3407,6 +3421,7 @@ public struct PersonShowWindowParamsRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(PersonShowWindowParamsRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -3417,6 +3432,7 @@ public struct PersonShowWindowParamsRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -4027,7 +4043,8 @@ public struct PersonNotifyThenAskParamsRowsItem: Codable, Sendable {
     public var `action`: PersonNotifyThenAskParamsRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonNotifyThenAskParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonNotifyThenAskParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -4035,8 +4052,9 @@ public struct PersonNotifyThenAskParamsRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -4046,6 +4064,7 @@ public struct PersonNotifyThenAskParamsRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(PersonNotifyThenAskParamsRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -4056,6 +4075,7 @@ public struct PersonNotifyThenAskParamsRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -4878,7 +4898,8 @@ public struct PersonAskNowParamsRowsItem: Codable, Sendable {
     public var `action`: PersonAskNowParamsRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonAskNowParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonAskNowParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -4886,8 +4907,9 @@ public struct PersonAskNowParamsRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -4897,6 +4919,7 @@ public struct PersonAskNowParamsRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(PersonAskNowParamsRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -4907,6 +4930,7 @@ public struct PersonAskNowParamsRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -5517,7 +5541,8 @@ public struct PersonAskElseNotifyParamsRowsItem: Codable, Sendable {
     public var `action`: PersonAskElseNotifyParamsRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonAskElseNotifyParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: PersonAskElseNotifyParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -5525,8 +5550,9 @@ public struct PersonAskElseNotifyParamsRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -5536,6 +5562,7 @@ public struct PersonAskElseNotifyParamsRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(PersonAskElseNotifyParamsRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -5546,6 +5573,7 @@ public struct PersonAskElseNotifyParamsRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -6156,7 +6184,8 @@ public struct TerminalPromptParamsRowsItem: Codable, Sendable {
     public var `action`: TerminalPromptParamsRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: TerminalPromptParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: TerminalPromptParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -6164,8 +6193,9 @@ public struct TerminalPromptParamsRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -6175,6 +6205,7 @@ public struct TerminalPromptParamsRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(TerminalPromptParamsRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -6185,6 +6216,7 @@ public struct TerminalPromptParamsRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -45228,7 +45260,8 @@ public struct RequestsPostParamsInputRowsItem: Codable, Sendable {
     public var `action`: RequestsPostParamsInputRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsPostParamsInputRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsPostParamsInputRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -45236,8 +45269,9 @@ public struct RequestsPostParamsInputRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -45247,6 +45281,7 @@ public struct RequestsPostParamsInputRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(RequestsPostParamsInputRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -45257,6 +45292,7 @@ public struct RequestsPostParamsInputRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -45623,7 +45659,8 @@ public struct RequestsPostResultRequestRowsItem: Codable, Sendable {
     public var `action`: RequestsPostResultRequestRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsPostResultRequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsPostResultRequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -45631,8 +45668,9 @@ public struct RequestsPostResultRequestRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -45642,6 +45680,7 @@ public struct RequestsPostResultRequestRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(RequestsPostResultRequestRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -45652,6 +45691,7 @@ public struct RequestsPostResultRequestRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -46026,7 +46066,8 @@ public struct RequestsPostResultEventsItemOption0RequestRowsItem: Codable, Senda
     public var `action`: RequestsPostResultEventsItemOption0RequestRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsPostResultEventsItemOption0RequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsPostResultEventsItemOption0RequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -46034,8 +46075,9 @@ public struct RequestsPostResultEventsItemOption0RequestRowsItem: Codable, Senda
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -46045,6 +46087,7 @@ public struct RequestsPostResultEventsItemOption0RequestRowsItem: Codable, Senda
         self.`action` = try box.decodeIfPresent(RequestsPostResultEventsItemOption0RequestRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -46055,6 +46098,7 @@ public struct RequestsPostResultEventsItemOption0RequestRowsItem: Codable, Senda
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -46893,7 +46937,8 @@ public struct RequestsGetResultRequestRowsItem: Codable, Sendable {
     public var `action`: RequestsGetResultRequestRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsGetResultRequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsGetResultRequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -46901,8 +46946,9 @@ public struct RequestsGetResultRequestRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -46912,6 +46958,7 @@ public struct RequestsGetResultRequestRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(RequestsGetResultRequestRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -46922,6 +46969,7 @@ public struct RequestsGetResultRequestRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -47296,7 +47344,8 @@ public struct RequestsGetResultEventsItemOption0RequestRowsItem: Codable, Sendab
     public var `action`: RequestsGetResultEventsItemOption0RequestRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsGetResultEventsItemOption0RequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsGetResultEventsItemOption0RequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -47304,8 +47353,9 @@ public struct RequestsGetResultEventsItemOption0RequestRowsItem: Codable, Sendab
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -47315,6 +47365,7 @@ public struct RequestsGetResultEventsItemOption0RequestRowsItem: Codable, Sendab
         self.`action` = try box.decodeIfPresent(RequestsGetResultEventsItemOption0RequestRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -47325,6 +47376,7 @@ public struct RequestsGetResultEventsItemOption0RequestRowsItem: Codable, Sendab
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -48163,7 +48215,8 @@ public struct RequestsListResultItemRequestRowsItem: Codable, Sendable {
     public var `action`: RequestsListResultItemRequestRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsListResultItemRequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsListResultItemRequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -48171,8 +48224,9 @@ public struct RequestsListResultItemRequestRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -48182,6 +48236,7 @@ public struct RequestsListResultItemRequestRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(RequestsListResultItemRequestRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -48192,6 +48247,7 @@ public struct RequestsListResultItemRequestRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -48566,7 +48622,8 @@ public struct RequestsListResultItemEventsItemOption0RequestRowsItem: Codable, S
     public var `action`: RequestsListResultItemEventsItemOption0RequestRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsListResultItemEventsItemOption0RequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestsListResultItemEventsItemOption0RequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -48574,8 +48631,9 @@ public struct RequestsListResultItemEventsItemOption0RequestRowsItem: Codable, S
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -48585,6 +48643,7 @@ public struct RequestsListResultItemEventsItemOption0RequestRowsItem: Codable, S
         self.`action` = try box.decodeIfPresent(RequestsListResultItemEventsItemOption0RequestRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -48595,6 +48654,7 @@ public struct RequestsListResultItemEventsItemOption0RequestRowsItem: Codable, S
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -50024,7 +50084,8 @@ public struct RequestPresentParamsRowsItem: Codable, Sendable {
     public var `action`: RequestPresentParamsRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestPresentParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestPresentParamsRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -50032,8 +50093,9 @@ public struct RequestPresentParamsRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -50043,6 +50105,7 @@ public struct RequestPresentParamsRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(RequestPresentParamsRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -50053,6 +50116,7 @@ public struct RequestPresentParamsRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -50531,7 +50595,8 @@ public struct RequestChangedEventRequestRowsItem: Codable, Sendable {
     public var `action`: RequestChangedEventRequestRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestChangedEventRequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestChangedEventRequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -50539,8 +50604,9 @@ public struct RequestChangedEventRequestRowsItem: Codable, Sendable {
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -50550,6 +50616,7 @@ public struct RequestChangedEventRequestRowsItem: Codable, Sendable {
         self.`action` = try box.decodeIfPresent(RequestChangedEventRequestRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -50560,6 +50627,7 @@ public struct RequestChangedEventRequestRowsItem: Codable, Sendable {
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
@@ -50934,7 +51002,8 @@ public struct RequestChangedEventEventsItemOption0RequestRowsItem: Codable, Send
     public var `action`: RequestChangedEventEventsItemOption0RequestRowsItemAction?
     public var `ticked`: Bool?
     public var `available`: Bool?
-    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestChangedEventEventsItemOption0RequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil) {
+    public var `selectable`: Bool?
+    public init(`id`: String, `title`: String, `quote`: String? = nil, `detail`: String? = nil, `action`: RequestChangedEventEventsItemOption0RequestRowsItemAction? = nil, `ticked`: Bool? = nil, `available`: Bool? = nil, `selectable`: Bool? = nil) {
         self.`id` = `id`
         self.`title` = `title`
         self.`quote` = `quote`
@@ -50942,8 +51011,9 @@ public struct RequestChangedEventEventsItemOption0RequestRowsItem: Codable, Send
         self.`action` = `action`
         self.`ticked` = `ticked`
         self.`available` = `available`
+        self.`selectable` = `selectable`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `quote`; case `detail`; case `action`; case `ticked`; case `available`; case `selectable` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -50953,6 +51023,7 @@ public struct RequestChangedEventEventsItemOption0RequestRowsItem: Codable, Send
         self.`action` = try box.decodeIfPresent(RequestChangedEventEventsItemOption0RequestRowsItemAction.self, forKey: .`action`)
         self.`ticked` = try box.decodeIfPresent(Bool.self, forKey: .`ticked`)
         self.`available` = try box.decodeIfPresent(Bool.self, forKey: .`available`)
+        self.`selectable` = try box.decodeIfPresent(Bool.self, forKey: .`selectable`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -50963,6 +51034,7 @@ public struct RequestChangedEventEventsItemOption0RequestRowsItem: Codable, Send
         try box.encodeIfPresent(`action`, forKey: .`action`)
         try box.encodeIfPresent(`ticked`, forKey: .`ticked`)
         try box.encodeIfPresent(`available`, forKey: .`available`)
+        try box.encodeIfPresent(`selectable`, forKey: .`selectable`)
     }
 }
 
