@@ -26,7 +26,7 @@ import { machineSettingPath, machineSettingValue, setMachineSetting } from "@gen
 import { openWorkDb, withWorkDb } from "@genesiscz/utils/work/store/db";
 import type { Command } from "commander";
 import { openLegacySource } from "../adapters/legacy-source";
-import { callWorkDoor, movedStore, routeHere } from "../doors";
+import { callWorkDoor, movedStore, refusedRoute, routeHere } from "../doors";
 import { checkWork, type DoctorReport } from "../lib/doctor";
 import { batchHelp } from "./batch-help";
 import { cliDoorFor } from "./emit";
@@ -144,7 +144,13 @@ export async function runMethod(
         const project = typeof params.project === "string" ? params.project : undefined;
         const ask = { ...(store !== undefined ? { store } : {}), ...(project !== undefined ? { project } : {}) };
         const route = routeHere(ask);
-        const remote = route.kind !== "local";
+        // Refused before the proof prompt: a store joined during that wait must not receive the finish.
+        if (route.kind === "broken") {
+            emitAs(refusedRoute("finish", store, route), workFormatters().finish, formatFlags(extra), store);
+            return;
+        }
+
+        const remote = route.kind === "server";
         const prepared = await prepareFinish(params, extra.runCheck === true, cliFinishIo({ remote }));
 
         if ("refused" in prepared) {
@@ -152,8 +158,8 @@ export async function runMethod(
             return;
         }
 
-        // The check and the typed proof took time; a broken route is refused by the door itself.
-        const moved = route.kind === "broken" ? undefined : movedStore("finish", route, ask);
+        // The check and the typed proof took time.
+        const moved = movedStore("finish", route, ask);
 
         if (moved !== undefined) {
             emitAs(moved, workFormatters().finish, formatFlags(extra), store);

@@ -3,12 +3,15 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { out } from "@genesiscz/utils/logger";
 import * as security from "@genesiscz/utils/security";
 import type { WorkDoorCall } from "@genesiscz/utils/work/door";
 import { cliDoorFor } from "../commands/emit";
+import { runMethod } from "../commands/register";
 import { joinStore, leaveStore, listFormatter, listStores, useStore } from "../commands/store";
 import { emptyStores, loadStores, storesPath, storeTokenPath, updateStores } from "../lib/stores";
 import { callWorkDoor, depositWorkDoor, movedStore, routeHere } from "./index";
+import { remoteDoor } from "./remote";
 import { routeOf } from "./route";
 
 const URL_WORK = "https://work.example.com";
@@ -16,7 +19,7 @@ const TOKEN = "gtwork_dana-device-token";
 const PROJECT = "Bound";
 /** A click in the hub: the owner, with no session of the test's own environment. */
 const HUB: WorkDoorCall = { caller: { kind: "surface", project: PROJECT, surface: "hub" } };
-const ref = { type: "secure" as const, path: storeTokenPath("team") };
+const ref = { type: "secure" as const, path: storeTokenPath("team", "join-1") };
 const entry = { url: URL_WORK, token: ref, device: "d1", person: "dana", joinedTs: "2026-12-29T10:00:00.000Z" };
 
 interface Sent {
@@ -236,6 +239,42 @@ describe("a call that names projects", () => {
         expect(sent).toEqual([]);
     });
 
+    test("a $n is a reference only in a reference param", async () => {
+        fakeServer(() => okAnswer());
+        const calls = [
+            { method: "tagSet", params: { name: "ui", scope: PROJECT } },
+            { method: "add", params: { title: "$1", type: "task" } },
+        ];
+
+        expect(codes(await callWorkDoor("batch", { calls }, UNBOUND))).toEqual(["STORE_MIXED"]);
+        expect(sent).toEqual([]);
+    });
+
+    test("all switches the projects filter off, so the folder decides the store", async () => {
+        fakeServer(() => okAnswer());
+
+        await callWorkDoor("facets", { projects: [PROJECT, "Folder"], all: true }, UNBOUND);
+        await callWorkDoor("outline", { projects: [PROJECT], all: true }, UNBOUND);
+
+        expect(sent).toEqual([]);
+    });
+
+    test("a finish on a store that is not joined is refused before the close check and the proof", async () => {
+        const printed: string[] = [];
+        const print = spyOn(out, "print").mockImplementation((text) => {
+            printed.push(String(text));
+        });
+        const exitCode = process.exitCode;
+        restore.push(() => {
+            print.mockRestore();
+            process.exitCode = exitCode ?? 0;
+        });
+
+        await runMethod("finish", { ref: "w_a" }, { store: "nowhere", runCheck: true, json: true });
+
+        expect(printed.join("")).toContain("STORE_UNKNOWN");
+    });
+
     test("a command that waited is refused when its project moved to another store", async () => {
         const ask = { project: "Moving" };
         const before = routeHere(ask);
@@ -314,7 +353,7 @@ describe("tools work store", () => {
         expect(codes(reply)).toEqual(["NOT_SAVED"]);
         expect(reply.diagnostics[0]?.message).toContain("remove it there under Account");
         expect(reply.diagnostics[0]?.message).not.toContain("undone");
-        expect(await (await security.secrets()).has(storeTokenPath("lost"))).toBe(false);
+        expect((await (await security.secrets()).list("work/stores/lost")).length).toBe(0);
     });
 
     test("the list claims every project is local only with no binding left", () => {
@@ -348,15 +387,42 @@ describe("tools work store", () => {
         expect(joined).toMatchObject({ ok: true, data: { name: "side", person: "alice", access: "member" } });
         expect(bodyOf(sent[0])).toMatchObject({ code: "ABCD1234", keep: "token" });
         expect(readFileSync(storesPath(), "utf8")).not.toContain(token);
-        expect(await (await security.secrets()).get(storeTokenPath("side"))).toBe(token);
+        const saved = loadStores();
+        const path = saved.kind === "ok" ? (saved.file.stores.side?.token.path ?? "") : "";
+        expect(await (await security.secrets()).get(path)).toBe(token);
         expect(await useStore({ name: "side", project: "Side" })).toMatchObject({ ok: true });
         expect(listStores()).toMatchObject({ ok: true });
 
         expect(await leaveStore("side")).toMatchObject({ ok: true, data: { revoked: true, projects: ["Side"] } });
         expect(sent.at(-1)).toMatchObject({ method: "DELETE", authorization: `Bearer ${token}` });
-        expect(await (await security.secrets()).has(storeTokenPath("side"))).toBe(false);
+        expect(await (await security.secrets()).has(path)).toBe(false);
         const loaded = loadStores();
         expect(loaded.kind === "ok" && loaded.file.projects.Side).toEqual({ store: "side" });
+    });
+
+    test("a call routed before a leave and a new join of the name sends no token of the new server", async () => {
+        const newToken = "gtwork_alice-new-server-token";
+        fakeServer((request) =>
+            request.url.endsWith("/redeem")
+                ? redeemed(request.url.startsWith(URL_WORK) ? "gtwork_alice-old-server-token" : newToken)
+                : okAnswer()
+        );
+        expect((await joinStore({ url: URL_WORK, name: "moved", code: "DDDD4444" })).ok).toBe(true);
+        const before = routeHere({ store: "moved", project: "Folder" });
+
+        if (before.kind !== "server") {
+            throw new Error(`not a server route: ${before.kind}`);
+        }
+
+        await leaveStore("moved");
+        await joinStore({ url: "https://other.example.com", name: "moved", code: "EEEE5555" });
+        sent.length = 0;
+
+        const reply = await remoteDoor(before).call("list", {}, HUB);
+
+        expect(codes(reply)).toEqual(["STORE_TOKEN"]);
+        expect(sent).toEqual([]);
+        await leaveStore("moved");
     });
 
     test("a plain http address of another machine gets no code", async () => {

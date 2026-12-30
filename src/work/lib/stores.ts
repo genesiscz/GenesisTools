@@ -41,9 +41,13 @@ export function storesPath(): string {
     return genesisToolsDir("work", "stores.json");
 }
 
-/** The vault path of the device token of a joined store. */
-export function storeTokenPath(name: string): string {
-    return `work/stores/${name}/token`;
+/**
+ * The vault path of the device token of one join. Each join has its own, so the address and the token pointer of one
+ * read of the file stay a pair: a call that waited across a leave and a new join of the name finds no token, never the
+ * token of the new server.
+ */
+export function storeTokenPath(name: string, join: string): string {
+    return `work/stores/${name}/${join}/token`;
 }
 
 export function emptyStores(): StoresFile {

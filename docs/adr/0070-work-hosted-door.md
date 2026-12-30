@@ -50,7 +50,9 @@ Added 2026-12-29 19:32: the routed door of a Mac is built. The owner chose one p
 door. `callWorkDoor` (`src/work/doors/`) is the one call of every surface of a machine: `stores.json` names the joined
 servers and the project of each, a bound project goes through `remoteDoor` with the device token from the vault, and a
 name the file does not hold is refused, never written locally. With no file, a call without `--store` is local and reads
-no vault; `--store <name>` other than `local` is refused (`STORE_UNKNOWN`). A call that names projects of different
+no vault; `--store <name>` other than `local` is refused (`STORE_UNKNOWN`). Each join keeps its device token at a
+vault path of its own, so the address and the token pointer that one call reads stay a pair: a call that waited across
+a leave and a new join of the name finds no token. A call that names projects of different
 stores is refused (`STORE_MIXED`). The
 lint rule `no-local-work-door` keeps a new surface from calling the local door past the route. The trigger daemon and
 the loopback dashboard stay on the local store. A secret deposit says who sends it in the header `x-work-caller`, so the
