@@ -114,6 +114,8 @@ export interface AgentsInput {
     limit?: number;
     session?: string;
     agent?: string;
+    /** With `session`: its codex and grok workers only. The hub's door sets it; the gateway has no caller for it. */
+    workersOnly?: boolean;
 }
 
 export interface TranscriptInput {

@@ -24,11 +24,14 @@ export interface AgentsFlags {
     session?: string;
     /** One agent with its whole spawn prompt, instead of the list. */
     agent?: string;
+    /** With `session`: its codex and grok workers only. */
+    workers?: boolean;
     json?: boolean;
 }
 
 const COLUMNS = ["AGENT", "HARNESS", "KIND", "STATUS", "MODEL", "TOOLS", "MAIL", "LAST", "ID"];
 const COUNTS_COMMAND = `${toolCommand("hub agents counts")} --session <lead session id> --ids <agent id,agent id> --json`;
+const WORKERS_COMMAND = `${toolCommand("hub agents")} --session <lead session id> --workers --json`;
 const MAIL_COMMAND = `${toolCommand("hub agents mail")} --session <lead session id> --agent <agent id>`;
 
 const STATUS_DOT: Record<AgentStatus, "ok" | "warn" | "err" | "dim"> = {
@@ -136,7 +139,19 @@ export async function printAgentsTree(flags: AgentsFlags, deps: AgentsCommandDep
         return;
     }
 
-    const result = await deps.tree({ hours: flags.since, limit: flags.limit, session: flags.session });
+    if (flags.workers && !flags.session) {
+        out.log.error("--workers needs --session <lead session>");
+        out.log.info(WORKERS_COMMAND);
+        process.exitCode = 1;
+        return;
+    }
+
+    const result = await deps.tree({
+        hours: flags.since,
+        limit: flags.limit,
+        session: flags.session,
+        ...(flags.workers ? { workersOnly: true } : {}),
+    });
 
     if (flags.json) {
         out.result(result);
@@ -167,6 +182,7 @@ export function registerAgentsCommand(program: Command, deps: AgentsCommandDeps 
         .option("--limit <n>", `at most this many parent sessions (default ${DEFAULT_AGENTS_LIMIT})`, limitArg)
         .option("--session <id>", "one parent session (id or id prefix), whatever its age")
         .option("--agent <id>", "one agent (id or name) with its whole spawn prompt, instead of the list")
+        .option("--workers", "with --session: only its codex and grok workers, without a read of any transcript")
         .option("--json", "the tree as JSON on stdout (the hub reads this)")
         .action((flags: AgentsFlags) => printAgentsTree(flags, deps));
 

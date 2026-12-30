@@ -6,12 +6,13 @@ import * as sessionRows from "@app/ai/lib/sessions/agent-session-rows";
 import type { CodexSessionMeta } from "@app/codex/lib/store";
 import type { GrokSessionMeta } from "@app/grok/lib/store";
 import * as historyCatalog from "@genesiscz/utils/agent-sessions/open-service";
+import * as fileScan from "@genesiscz/utils/ai/transcripts/file-scan";
 import * as transcriptResolver from "@genesiscz/utils/ai/transcripts/resolve";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { Command } from "commander";
 import { registerAgentsCommand } from "../../commands/agents";
-import { agentsMailDoor } from "../../server/doors/agents";
+import { agentsMailDoor, agentsTreeDoor } from "../../server/doors/agents";
 import { hubArgs, hubUrl } from "../open";
 import { commitFlagsProblem, isHubCommitSha } from "../pr-ref";
 import * as codexAgents from "./codex-agents";
@@ -456,6 +457,27 @@ describe("hub agents mail", () => {
     });
 });
 
+function workerMeta(name: string): CodexSessionMeta {
+    return {
+        name,
+        daemonPid: 1,
+        cwd: "/tmp",
+        model: "gpt-test",
+        accountName: "work",
+        sandbox: "workspace-write",
+        approvalPolicy: "never",
+        writePolicy: "allow",
+        status: "closed",
+        agentName: `codex_${name}`,
+        rendezvousSession: SESSION,
+        agentsEnabled: true,
+        startedAt: "2026-03-10T10:00:00.000Z",
+        lastEventAt: "2026-03-10T10:10:00.000Z",
+        codexVersion: "0.0.0",
+        pendingApprovals: {},
+    };
+}
+
 describe("hub agents workers", () => {
     const dir = mkdtempSync(join(tmpdir(), "gt-hub-workers-"));
 
@@ -467,24 +489,7 @@ describe("hub agents workers", () => {
             `${[item("userMessage"), item("commandExecution"), item("reasoning"), item("mcpToolCall")].join("\n")}\n`
         );
         writeFileSync(join(dir, "probe-codex.launch.json"), SafeJSON.stringify({ prompt: "measure mail" }));
-        const meta = {
-            name: "probe-codex",
-            daemonPid: 1,
-            cwd: "/tmp",
-            model: "gpt-test",
-            accountName: "work",
-            sandbox: "workspace-write",
-            approvalPolicy: "never",
-            writePolicy: "allow",
-            status: "closed",
-            agentName: "codex_probe-codex",
-            rendezvousSession: SESSION,
-            agentsEnabled: true,
-            startedAt: "2026-03-10T10:00:00.000Z",
-            lastEventAt: "2026-03-10T10:10:00.000Z",
-            codexVersion: "0.0.0",
-            pendingApprovals: {},
-        } satisfies CodexSessionMeta;
+        const meta = workerMeta("probe-codex");
 
         const worker = codexWorkerNode(meta, dir, NOW);
         expect(worker.rendezvousSession).toBe(SESSION);
@@ -739,6 +744,57 @@ describe("spawn prompts: previews in the list, the whole prompt from the one-age
         });
         expect(asked).toEqual([{ session: "5e551011", agent: "aworker-one" }]);
         process.exitCode = 0;
+    });
+});
+
+describe("tools hub agents --session --workers", () => {
+    test("answers the session with its own workers and scans no transcript", async () => {
+        const root = mkdtempSync(join(tmpdir(), "gt-hub-workers-only-"));
+        const filePath = join(root, `${SESSION}.jsonl`);
+        write(filePath, lines(prompt("2026-03-10T10:00:00.000Z", "go")), NOW);
+        const node = (id: string): AgentNode => codexWorkerNode(workerMeta(id), root, NOW).node;
+        const resolved = spyOn(transcriptResolver, "resolveTranscripts").mockImplementation(
+            async (ids, _roots, provider) =>
+                new Map(
+                    ids.map((id) => [
+                        id,
+                        provider === "claude"
+                            ? { provider: "claude" as const, source: "native" as const, sessionId: SESSION, filePath }
+                            : new Error(`No session file found for ${id}`),
+                    ])
+                )
+        );
+        const listed = spyOn(workerListing, "listWorkers").mockImplementation(async () => [
+            { node: node("mine"), rendezvousSession: SESSION },
+        ]);
+        const scans = [
+            spyOn(fileScan, "readTaskNotifications"),
+            spyOn(fileScan, "scanClaudeToolCalls"),
+            spyOn(sessionRows, "listAgentSessionRows"),
+        ];
+        try {
+            const tree = await hubAgents({ session: SESSION.slice(0, 8), workersOnly: true, now: NOW });
+            expect(tree.parents.map((parent) => [parent.sessionId, parent.children.map((child) => child.id)])).toEqual([
+                [SESSION, ["mine"]],
+            ]);
+            expect(listed.mock.calls[0]?.[0].session).toBe(SESSION);
+            for (const scan of scans) {
+                expect(scan).not.toHaveBeenCalled();
+            }
+        } finally {
+            for (const spy of [resolved, listed, ...scans]) {
+                spy.mockRestore();
+            }
+        }
+    });
+
+    test("the server's door takes --workers with a session, and leaves it to the command without one", () => {
+        expect(agentsTreeDoor.match(["hub", "agents", "--session", "s1", "--workers", "--json"])).toMatchObject({
+            session: "s1",
+            workersOnly: true,
+        });
+        expect(agentsTreeDoor.match(["hub", "agents", "--session", "s1", "--json"])).not.toHaveProperty("workersOnly");
+        expect(agentsTreeDoor.match(["hub", "agents", "--workers", "--json"])).toBeNull();
     });
 });
 

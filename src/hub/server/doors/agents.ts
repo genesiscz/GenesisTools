@@ -22,9 +22,10 @@ interface TreeArgs {
     limit?: number;
     session?: string;
     agent?: string;
+    workersOnly?: boolean;
 }
 
-/** `hub agents --json [--session s] [--since d] [--limit n] [--agent id]`: the Agents mode's tree, or one agent. */
+/** `hub agents --json [--session s [--workers]] [--since d] [--limit n] [--agent id]`: the Agents mode's tree, or one agent. */
 export const agentsTreeDoor: CallDoor<TreeArgs> = {
     kind: "call",
     name: "hub agents --json",
@@ -39,6 +40,7 @@ export const agentsTreeDoor: CallDoor<TreeArgs> = {
                 "--since": "value",
                 "--limit": "value",
                 "--agent": "value",
+                "--workers": "bool",
             },
         });
         if (parsed?.flags.get("--json") !== true) {
@@ -47,11 +49,19 @@ export const agentsTreeDoor: CallDoor<TreeArgs> = {
 
         const hours = parsedOrNull(stringFlag(parsed, "--since"), hoursArg);
         const limit = parsedOrNull(stringFlag(parsed, "--limit"), limitArg);
-        if (hours === null || limit === null) {
+        const session = stringFlag(parsed, "--session");
+        const workersOnly = parsed.flags.get("--workers") === true;
+        if (hours === null || limit === null || (workersOnly && !session)) {
             return null;
         }
 
-        return { hours, limit, session: stringFlag(parsed, "--session"), agent: stringFlag(parsed, "--agent") };
+        return {
+            hours,
+            limit,
+            session,
+            agent: stringFlag(parsed, "--agent"),
+            ...(workersOnly ? { workersOnly } : {}),
+        };
     },
     async run(args, { signal }) {
         try {

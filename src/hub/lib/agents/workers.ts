@@ -203,6 +203,8 @@ export interface ListWorkersOptions {
     since: number;
     /** Spawn prompt characters kept per codex worker. Default `SPAWN_PROMPT_CHARS`. */
     promptChars?: number;
+    /** Only the workers that report to this session; the logs of the others are not opened. */
+    session?: string;
 }
 
 /**
@@ -213,8 +215,10 @@ export async function listWorkers({
     now,
     since,
     promptChars = SPAWN_PROMPT_CHARS,
+    session,
 }: ListWorkersOptions): Promise<WorkerAgent[]> {
     const workers: WorkerAgent[] = [];
+    const wanted = (rendezvous: string | undefined): boolean => session === undefined || rendezvous === session;
     const inWindow = (path: string, lastAt: string | undefined): boolean => {
         const at = Math.max(mtimeMs(path) ?? 0, lastAt ? Date.parse(lastAt) || 0 : 0);
         return at >= since;
@@ -224,7 +228,7 @@ export async function listWorkers({
     const codexDir = codexSessionsDir();
     for (const name of codex.listNames()) {
         const meta = codex.readMeta(name);
-        if (!meta) {
+        if (!meta || !wanted(meta.rendezvousSession)) {
             continue;
         }
 
@@ -245,7 +249,7 @@ export async function listWorkers({
 
     for (const name of grok.listNames()) {
         const meta = grok.readMeta(name);
-        if (!meta) {
+        if (!meta || !wanted(meta.rendezvousSession)) {
             continue;
         }
 
