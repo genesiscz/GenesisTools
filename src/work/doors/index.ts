@@ -8,6 +8,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { errorDiagnostic, failReply, type Reply } from "@genesiscz/utils/output/reply";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
 import type { Caller, SecretSlot, WorkDoor, WorkDoorCall } from "@genesiscz/utils/work/door";
+import { refersToEarlierCall } from "@genesiscz/utils/work/handlers";
 import { actorHere } from "../adapters/actor";
 import { LOCAL_STORE, loadStores, storesPath } from "../lib/stores";
 import { remoteDoor } from "./remote";
@@ -43,7 +44,8 @@ export function routeHere(ask: { store?: string; project?: string; caller?: Call
     return routeOf({ ...(ask.store !== undefined ? { store: ask.store } : {}), project }, loaded.file);
 }
 
-function refused(
+/** The reply of a route that leads nowhere; nothing was read or written. */
+export function refusedRoute(
     verb: string,
     store: string | undefined,
     route: Extract<StoreRoute, { kind: "broken" }>
@@ -64,26 +66,19 @@ function fieldOf(value: unknown, key: string): unknown {
         : undefined;
 }
 
+/** The reads where `all` switches the `projects` filter off. In other methods `all` means something else. */
+const ALL_DROPS_PROJECTS: ReadonlySet<string> = new Set(["facets", "outline"]);
+
 /** The projects one method's params name: `project`, `projects`, and the `scope` of `tagSet`. */
 function projectsOf(method: string, params: unknown): string[] {
-    const several = fieldOf(params, "projects");
+    const dropped = ALL_DROPS_PROJECTS.has(method) && fieldOf(params, "all") === true;
+    const several = dropped ? undefined : fieldOf(params, "projects");
     const named = [
         fieldOf(params, "project"),
         ...(typeof several === "string" ? several.split(",") : Array.isArray(several) ? several : []),
         ...(method === "tagSet" ? [fieldOf(params, "scope")] : []),
     ];
     return named.flatMap((name) => (typeof name === "string" && name.trim() !== "" ? [name.trim()] : []));
-}
-
-/** True for a batch call that works on what an earlier call made ("$2"): it goes where that call goes. */
-function followsEarlierCall(params: unknown): boolean {
-    if (params === null || typeof params !== "object") {
-        return false;
-    }
-
-    return Object.values(params)
-        .flat()
-        .some((value) => typeof value === "string" && /^\$\d+$/.test(value));
 }
 
 /**
@@ -100,7 +95,8 @@ function namedProjects(method: string, params: unknown): (string | undefined)[] 
 
     const perCall = calls.map((call) => {
         const inner = fieldOf(call, "params");
-        return { named: projectsOf(String(fieldOf(call, "method")), inner), follows: followsEarlierCall(inner) };
+        // A call that works on what an earlier call made ("$2") goes where that call goes.
+        return { named: projectsOf(String(fieldOf(call, "method")), inner), follows: refersToEarlierCall(inner) };
     });
 
     if (perCall.every((call) => call.named.length === 0)) {
@@ -147,7 +143,7 @@ export async function callWorkDoor(
     const broken = routes.find((route) => route.kind === "broken");
 
     if (broken !== undefined) {
-        return refused(method, store, broken);
+        return refusedRoute(method, store, broken);
     }
 
     // The folder's store when nothing decides, which a batch reaches only when its first call names "$n".
@@ -182,7 +178,7 @@ export async function depositWorkDoor(
     });
 
     if (route.kind === "broken") {
-        return refused("deposit", store, route);
+        return refusedRoute("deposit", store, route);
     }
 
     if (route.kind === "server") {

@@ -62,7 +62,9 @@ async function storeToken(route: ServerRoute): Promise<string> {
     const token = await (await secrets()).get(route.token.path);
 
     if (token === undefined) {
-        throw new Error(`The vault holds no token at ${route.token.path}; join the store again.`);
+        throw new Error(
+            `The vault holds no token at ${route.token.path}: the store was left while the call waited, or join it again.`
+        );
     }
 
     return token;

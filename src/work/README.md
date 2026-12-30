@@ -243,7 +243,8 @@ before.
 
 - `tools work store join <url> --name <name>`: takes an invite code from standard input or a hidden prompt, never
   from a flag. The device token goes into the vault; `work/stores.json` keeps the address, the person and a pointer
-  to the token. The address is https, or http to this machine only.
+  to the token. Each join has its own vault path, so a call that waited across a leave and a new join of the name
+  sends nothing. The address is https, or http to this machine only.
 - `tools work store use <name|local> --project <p>`: binds a project (default: the project here) to a store, or back
   to this machine's store.
 - `tools work store list`: the joined stores and their projects. It reads the file only.

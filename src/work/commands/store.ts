@@ -2,6 +2,7 @@
  * `tools work store`: the work servers this machine joined, and which project's store is which (`stores.json`). The
  * invite code comes from standard input or a hidden prompt, never from a flag, and the device token goes into the vault.
  */
+import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { isInteractive } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -118,9 +119,10 @@ async function redeemAndSave(input: { url: string; name: string; code: string })
     }
 
     const { token } = joined;
+    const tokenPath = storeTokenPath(name, randomUUID());
 
     try {
-        const ref = await (await secrets()).set(storeTokenPath(name), token);
+        const ref = await (await secrets()).set(tokenPath, token);
         await updateStores((file) => {
             file.stores[name] = {
                 url,
@@ -142,7 +144,7 @@ async function redeemAndSave(input: { url: string; name: string; code: string })
         }
 
         try {
-            await (await secrets()).delete(storeTokenPath(name));
+            await (await secrets()).delete(tokenPath);
         } catch (vaultError) {
             log.warn({ err: vaultError, store: name }, "work store join: the token stays in the vault");
         }

@@ -3087,6 +3087,19 @@ const BATCH_REF_PARAMS: ReadonlySet<string> = new Set([
 ]);
 const BATCH_REF = /^\$(\d+)$/;
 
+/** True when a batch call's reference params name an earlier call ("$2"); the same text elsewhere is literal. */
+export function refersToEarlierCall(params: unknown): boolean {
+    if (params === null || typeof params !== "object") {
+        return false;
+    }
+
+    return Object.entries(params).some(
+        ([key, value]) =>
+            BATCH_REF_PARAMS.has(key) &&
+            (Array.isArray(value) ? value : [value]).some((one) => typeof one === "string" && BATCH_REF.test(one))
+    );
+}
+
 function firstItemId(data: unknown): string | undefined {
     if (typeof data !== "object" || data === null || !("items" in data) || !Array.isArray(data.items)) {
         return undefined;
