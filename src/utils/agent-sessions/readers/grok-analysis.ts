@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import type { SessionAnalysisReader } from "../analysis-types";
-import { callsOfParser } from "./analysis-lines";
+import { appendedParserOf, callsOfParser, readAppendedCalls } from "./analysis-lines";
 import { grokCurrentModel } from "./grok-model";
 import { createGrokUsageParser } from "./grok-usage";
 
@@ -31,6 +31,22 @@ export const grokAnalysis: SessionAnalysisReader = {
                 resolveCurrentModel: () => grokCurrentModel(transcriptPath) ?? undefined,
             })
         );
+    },
+
+    async appendedCalls(transcriptPath, since) {
+        const file = updatesPath(transcriptPath);
+        return readAppendedCalls({
+            path: file,
+            since,
+            parser: (state) =>
+                appendedParserOf(
+                    createGrokUsageParser({
+                        file,
+                        state,
+                        resolveCurrentModel: () => grokCurrentModel(transcriptPath) ?? undefined,
+                    })
+                ),
+        });
     },
 
     async compactions() {

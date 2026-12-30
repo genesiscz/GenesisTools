@@ -1,6 +1,6 @@
 import { isRecord } from "@genesiscz/utils/ai/usage/transcripts/parse-helpers";
 import type { SessionAnalysisReader, SessionCall, SessionCompaction } from "../analysis-types";
-import { factsOrFailure, forEachTranscriptLine, isoOf, parseRow } from "./analysis-lines";
+import { factsOrFailure, forEachTranscriptLine, isoOf, parseRow, readAppendedCalls } from "./analysis-lines";
 
 import {
     claudeCall,
@@ -53,6 +53,23 @@ export const claudeAnalysis: SessionAnalysisReader = {
         });
 
         return factsOrFailure(items, failed);
+    },
+
+    async appendedCalls(transcriptPath, since) {
+        return readAppendedCalls({
+            path: transcriptPath,
+            since,
+            parser: () => ({
+                visit(line, emit) {
+                    const row = line.includes('"assistant"') ? decodeClaudeRow(line, transcriptPath) : null;
+                    const call = row && claudeCall(row);
+                    if (call) {
+                        emit(call);
+                    }
+                },
+                snapshot: () => undefined,
+            }),
+        });
     },
 
     async compactions(transcriptPath) {

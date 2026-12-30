@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import type { CallCursor, SessionCall } from "../analysis-types";
 import { claudeHistoryReader, codexHistoryReader, grokHistoryReader } from "../compact-readers";
 
 function transcript(name: string, rows: readonly unknown[]): string {
@@ -338,6 +339,84 @@ describe("the analysis members of the three readers", () => {
             ["secondary", 40],
             ["primary", 6],
         ]);
+    });
+
+    test("the calls of a growing transcript, read piece by piece, are the calls of one full read, for every harness", async () => {
+        const claude = (id: string, second: number, output: number) => ({
+            type: "assistant",
+            timestamp: `2026-11-01T10:00:0${second}Z`,
+            message: {
+                id,
+                model: "m-a",
+                usage: { input_tokens: 2, output_tokens: output, cache_read_input_tokens: 900 },
+            },
+        });
+        const codex = (second: number, total: number) => ({
+            timestamp: `2026-11-01T10:00:0${second}Z`,
+            type: "event_msg",
+            payload: {
+                type: "token_count",
+                info: {
+                    total_token_usage: { input_tokens: total, cached_input_tokens: total / 2, output_tokens: 10 },
+                    last_token_usage: { input_tokens: 1000, cached_input_tokens: 500, output_tokens: 10 },
+                },
+            },
+        });
+        const grok = (event: string, output: number) => ({
+            timestamp: 1_787_418_712 + output,
+            params: {
+                sessionId: "g1",
+                update: { sessionUpdate: "turn_completed", usage: { inputTokens: 10, outputTokens: output } },
+                _meta: { eventId: event, agentTimestampMs: (1_787_418_712 + output) * 1000 },
+            },
+        });
+        const model = { timestamp: "2026-11-01T10:00:00Z", type: "turn_context", payload: { model: "m-codex" } };
+        const cases = [
+            {
+                reader: claudeHistoryReader,
+                name: "grow.jsonl",
+                rows: [claude("m1", 1, 5), claude("m1", 2, 90), claude("m2", 3, 7)],
+            },
+            {
+                reader: codexHistoryReader,
+                name: "rollout-2026-11-01T10-00-00-grow.jsonl",
+                rows: [model, codex(1, 1000), codex(2, 2000)],
+            },
+            { reader: grokHistoryReader, name: "updates.jsonl", rows: [grok("e1", 1), grok("e2", 2)] },
+        ];
+
+        for (const { reader, name, rows } of cases) {
+            const path = transcript(name, []);
+            const asked = name === "updates.jsonl" ? join(path, "..", "chat_history.jsonl") : path;
+            const lines = rows.map((row) => `${SafeJSON.stringify(row)}\n`);
+            const seen = new Map<string, SessionCall>();
+            let cursor: CallCursor | undefined;
+
+            for (let i = 0; i < lines.length; i++) {
+                // The next line is there by half, as while the harness writes it.
+                writeFileSync(path, lines.slice(0, i + 1).join("") + (lines[i + 1] ?? "").slice(0, 20));
+                const read = await reader.analysis.appendedCalls(asked, cursor);
+                if (!read.supported) {
+                    throw new Error(read.reason);
+                }
+
+                expect(read.restarted).toBe(i === 0);
+                for (const call of read.calls) {
+                    seen.set(call.id, { ...call, t: seen.get(call.id)?.t ?? call.t });
+                }
+
+                cursor = SafeJSON.parse(SafeJSON.stringify(read.cursor));
+            }
+
+            const whole = await reader.analysis.callTrace(asked);
+            expect(whole).toEqual({ supported: true, items: [...seen.values()] });
+            expect(seen.size).toBe(2);
+            expect(await reader.analysis.appendedCalls(asked, cursor)).toMatchObject({ calls: [], restarted: false });
+
+            writeFileSync(path, `${" ".repeat(400)}\n${lines.join("")}`);
+            const anew = await reader.analysis.appendedCalls(asked, cursor);
+            expect(anew.supported && [anew.restarted, anew.calls.length]).toEqual([true, 2]);
+        }
     });
 
     test("Claude: a row with an unreadable timestamp is skipped, the rest of the trace stays", async () => {
