@@ -10,7 +10,7 @@
 // resume guard reads too.
 //
 // The session's codex and grok workers (`tools codex spawn`, `tools grok spawn`) are not Claude Code subagents, so
-// `$.agent.list()` never has them. They come from `tools hub agents --session <id> --json` on the band's timer, at
+// `$.agent.list()` never has them. They come from `tools hub agents --session <id> --workers --json` on the band's timer, at
 // most every 30 s, and show as rows of their own. Only a session that ran `tools codex spawn` or `tools grok spawn`
 // (its transcript says so, or a Bash call did it since) asks at all: on 2026-10-27 every open session asked, and 40
 // sessions started 14 `tools hub` processes per 10 s on a Mac already at load 300.
@@ -21,6 +21,7 @@ import { genesisProbe } from "./genesis";
 import { liveAgo, liveSince } from "./live";
 import { bareDescription, modelLabel } from "./model-label";
 import { type Feature, type Host, isRecord, jsonOf, logMod, paceAfter, settingsOf } from "./shared";
+import { cliLacks } from "./shared-run";
 import {
     actionRow,
     dimNote,
@@ -75,6 +76,8 @@ const WORKERS_EVERY_MS = 30_000;
 const NO_WORKERS_EVERY_MS = 5 * 60_000;
 /** Failed or timed-out reads in a row; each doubles the wait before the next (`workersRetryMs`). */
 let workersFailures = 0;
+/** The installed CLI is older than `tools hub agents --workers`: the whole tree is asked, as before. */
+let workersFlagMissing = false;
 
 /**
  * The wait after `failures` failed reads in a row: 30 s, 60 s, 120 s ... at most 5 minutes. On 2026-11-02 a stalled
@@ -254,6 +257,9 @@ async function loadWorkers(host: Host): Promise<void> {
         if (found?.exitCode === 0 || found?.exitCode === 1) {
             startsWorkers = found.exitCode === 0;
             await rememberStartsWorkers(host, startsWorkers);
+        } else {
+            // A grep cut at its limit read gigabytes: the next one waits ten times as long as this one took.
+            workersAt = paceAfter(WORKERS_EVERY_MS, startedAt);
         }
     }
 
@@ -267,9 +273,18 @@ async function loadWorkers(host: Host): Promise<void> {
     }
 
     const sessionId = await host.sessionId();
-    const run = await host
-        .run(["tools", "hub", "agents", "--session", sessionId, "--json"], { timeoutMs: 15_000 })
-        .catch(() => undefined);
+    // `--workers` reads no transcript. Without it one ask scanned the whole session and every sub-agent of it: 5.3 GB for
+    // the longest session, about 290 times a day (2026-12-30).
+    const ask = (narrow: string[]) =>
+        host
+            .run(["tools", "hub", "agents", "--session", sessionId, ...narrow, "--json"], { timeoutMs: 15_000 })
+            .catch(() => undefined);
+    let run = await ask(workersFlagMissing ? [] : ["--workers"]);
+
+    if (!workersFlagMissing && cliLacks(run)) {
+        workersFlagMissing = true;
+        run = await ask([]);
+    }
 
     if (run?.exitCode !== 0) {
         // A read that failed or was killed waits ten times its own length, and longer with each failure in a row.
@@ -826,6 +841,7 @@ export function forgetAgentDetails(): void {
     workers = [];
     workersAt = 0;
     workersFailures = 0;
+    workersFlagMissing = false;
     startsWorkers = undefined;
     sessionDir = undefined;
     expanded = null;

@@ -4969,6 +4969,56 @@ test("the agents band lists the session's running codex and grok workers from to
     expect(workersOf("not json", "sess-1")).toEqual([]);
 });
 
+test("the band asks for the session's workers only, and an older CLI for the whole tree", async () => {
+    const asksOf = async (knowsWorkers: boolean) => {
+        forgetAgentDetails();
+        forgetSettings();
+        forgetGenesisProbe();
+        const base = checkoutHost();
+        const asks: string[] = [];
+        const answer = (exitCode: number, stdout: string, stderr = "") => ({
+            exitCode,
+            stdout,
+            stderr,
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+        });
+        const host: Host = {
+            ...base,
+            async storeGet() {
+                return { "sess-1": true };
+            },
+            async read(file) {
+                return file.endsWith("hooks.json")
+                    ? JSON.stringify({ mods: { agentsBand: { enabled: true } } })
+                    : base.read(file);
+            },
+            async run(argv, init) {
+                if (argv[1] === "genesis-tools") {
+                    return answer(0, JSON.stringify({ tools: true, links: {} }));
+                }
+
+                if (argv[1] !== "hub") {
+                    return base.run(argv, init);
+                }
+
+                asks.push(argv.slice(3).join(" "));
+                return argv.includes("--workers") && !knowsWorkers
+                    ? answer(1, "", "error: unknown option '--workers'")
+                    : answer(0, JSON.stringify({ parents: [] }));
+            },
+        };
+        await refreshAgentDetails(host);
+        forgetAgentDetails();
+        forgetSettings();
+        forgetGenesisProbe();
+        return asks;
+    };
+
+    expect(await asksOf(true)).toEqual(["--session sess-1 --workers --json"]);
+    expect(await asksOf(false)).toEqual(["--session sess-1 --workers --json", "--session sess-1 --json"]);
+});
+
 test("a failed workers read waits 30 s, doubling with each failure in a row, at most 5 minutes", () => {
     expect([1, 2, 3, 4, 5, 9].map(workersRetryMs)).toEqual([30_000, 60_000, 120_000, 240_000, 300_000, 300_000]);
 });
